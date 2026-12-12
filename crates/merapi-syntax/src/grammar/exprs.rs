@@ -2,8 +2,8 @@ use super::decls::{BodyCtx, BodyKind, ParamCtx, annotation, class_body, formal_p
 use super::ident_or_error;
 use super::stmts::{block_named, par_expr, switch_block};
 use super::types::{
-    ParensResult, analyze_parens, at_dims, class_type_rest, dims_opt, is_parameterized_type_prefix,
-    parse_type, type_annotations, type_arguments,
+    ParensResult, analyze_parens, at_dims, class_type_rest, dims_opt, ecj_unnamed_lambda_scan,
+    is_parameterized_type_prefix, parse_type, type_annotations, type_arguments,
 };
 use crate::SyntaxKind::{self, *};
 use crate::literals::{self, FloatLiteralError, IntLiteralError};
@@ -1041,6 +1041,11 @@ fn string_template(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
 
 fn lambda(p: &mut Parser<'_>, has_parens: bool, explicit: bool) -> CompletedMarker {
     let m = p.start();
+    let unnamed_lambda = if explicit {
+        ecj_unnamed_lambda_scan(p)
+    } else {
+        None
+    };
     if explicit {
         let _ = formal_parameters(p, ParamCtx::Lambda, BodyKind::Class, None, false);
     } else {
@@ -1071,7 +1076,22 @@ fn lambda(p: &mut Parser<'_>, has_parens: bool, explicit: bool) -> CompletedMark
     } else {
         expr(p, Ctx::default());
     }
-    m.complete(p, LAMBDA_EXPR)
+    let cm = m.complete(p, LAMBDA_EXPR);
+    if let Some(unnamed) = unnamed_lambda {
+        if unnamed.prim && p.prev_kind() == R_BRACE {
+            let anchor = if p.at(R_PAREN) {
+                p.current_range()
+            } else {
+                p.prev_range()
+            };
+            p.push_error_force_args(
+                anchor,
+                messages::INSERT_TO_COMPLETE,
+                vec![")".to_string(), "Expression".to_string()],
+            );
+        }
+    }
+    cm
 }
 
 fn creator(p: &mut Parser<'_>) -> CompletedMarker {

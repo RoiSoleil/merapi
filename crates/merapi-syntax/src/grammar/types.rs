@@ -511,7 +511,146 @@ fn lax(kind: SyntaxKind) -> bool {
     super::is_lax_ident(kind)
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct EcjUnnamedLambda {
+    pub(crate) prim: bool,
+    pub(crate) span_start: merapi_span::TextSize,
+    pub(crate) final_range: Option<merapi_span::TextRange>,
+}
+
+pub(crate) fn ecj_unnamed_lambda_scan(p: &Parser<'_>) -> Option<EcjUnnamedLambda> {
+    if !p.ecj || !p.nth_at(0, L_PAREN) {
+        return None;
+    }
+    let mut pos = 1usize;
+    let mut count = 0usize;
+    let mut all_prim = true;
+    let mut any_at_final = false;
+    let mut first_span_start = None;
+    let mut first_final_range = None;
+    let mut first_has_at = false;
+    let mut first_has_final = false;
+    let mut first_type_tokens = 0usize;
+    let mut first_prim = false;
+    loop {
+        let param_start = pos;
+        let mut i = pos;
+        let mut has_at = false;
+        let mut has_final = false;
+        let mut final_range = None;
+        loop {
+            if p.nth_at(i, AT) {
+                has_at = true;
+                i = skip_annotation(p, i);
+            } else if p.nth_at(i, FINAL_KW) {
+                has_final = true;
+                final_range = Some(p.nth_range(i));
+                i += 1;
+            } else {
+                break;
+            }
+        }
+        let type_start = i;
+        let tok = p.nth(i);
+        let mut varargs = false;
+        let prim = if tok.is_primitive_type() || tok == VOID_KW {
+            i += 1;
+            loop {
+                let j = skip_annotations(p, i);
+                if p.nth_at(j, ELLIPSIS) {
+                    varargs = true;
+                    i = j + 1;
+                    break;
+                }
+                if p.nth_at(j, L_BRACK) && p.nth_at(j + 1, R_BRACK) {
+                    i = j + 2;
+                } else {
+                    break;
+                }
+            }
+            true
+        } else if tok == IDENT {
+            i = scan_type(p, type_start)?;
+            if p.nth_at(i, ELLIPSIS) {
+                return None;
+            }
+            false
+        } else {
+            return None;
+        };
+        if varargs && !matches!(p.nth(i), R_PAREN) {
+            return None;
+        }
+        if !matches!(p.nth(i), COMMA | R_PAREN) {
+            return None;
+        }
+        if count == 0 {
+            first_prim = prim;
+            first_has_at = has_at;
+            first_has_final = has_final;
+            first_type_tokens = i - type_start;
+            first_final_range = final_range;
+            first_span_start = Some(if prim && has_final && !has_at {
+                p.nth_range(type_start).start()
+            } else {
+                p.nth_range(param_start).start()
+            });
+        }
+        if !prim {
+            all_prim = false;
+        }
+        if has_at && has_final {
+            any_at_final = true;
+        }
+        count += 1;
+        match p.nth(i) {
+            COMMA => pos = i + 1,
+            R_PAREN => {
+                pos = i + 1;
+                break;
+            }
+            _ => return None,
+        }
+    }
+    if !p.nth_at(pos, ARROW) || !p.nth_at(pos + 1, L_BRACE) {
+        return None;
+    }
+    if all_prim {
+        if any_at_final {
+            return None;
+        }
+        if count > 1 && first_has_final {
+            return None;
+        }
+        Some(EcjUnnamedLambda {
+            prim: true,
+            span_start: first_span_start?,
+            final_range: if count == 1 && !first_has_at {
+                first_final_range
+            } else {
+                None
+            },
+        })
+    } else {
+        if count != 1 || first_prim || (first_has_at && first_has_final) || first_type_tokens <= 1 {
+            return None;
+        }
+        Some(EcjUnnamedLambda {
+            prim: false,
+            span_start: first_span_start?,
+            final_range: if first_has_at {
+                None
+            } else {
+                first_final_range
+            },
+        })
+    }
+}
+
 pub(crate) fn analyze_parens(p: &Parser<'_>, no_lambda: bool) -> ParensResult {
+    if !no_lambda && ecj_unnamed_lambda_scan(p).is_some() {
+        return ParensResult::ExplicitLambda;
+    }
     let mut depth: i32 = 0;
     let mut is_type = false;
     let mut default_result = ParensResult::Parens;

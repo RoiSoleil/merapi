@@ -1,8 +1,9 @@
 use super::exprs::{Ctx, arg_list, can_start_expr, element_value, expr, variable_initializer};
 use super::stmts::{block, block_named, block_statement, is_definite_statement_start};
 use super::types::{
-    at_dims, declarator_dims, parse_type, parse_type_or_void, parse_type_unchecked, scan_type,
-    skip_annotation, skip_annotations, type_annotations, type_list, type_parameters,
+    at_dims, declarator_dims, ecj_unnamed_lambda_scan, parse_type, parse_type_or_void,
+    parse_type_unchecked, scan_type, skip_annotation, skip_annotations, type_annotations,
+    type_list, type_parameters,
 };
 use super::{
     MODIFIER_KEYWORDS, can_start_class_member, ident_or_error, is_lax_ident, qualified_name,
@@ -1429,6 +1430,11 @@ pub(crate) fn formal_parameters(
         PARAMETER_LIST
     };
     let start_range = p.current_range();
+    let unnamed_lambda = if ctx == ParamCtx::Lambda {
+        ecj_unnamed_lambda_scan(p)
+    } else {
+        None
+    };
     let m = p.start();
     if !p.expect(L_PAREN) {
         if ctx == ParamCtx::Record
@@ -1522,6 +1528,7 @@ pub(crate) fn formal_parameters(
                         comma_range,
                         suppress_next: suppress,
                         anonymous_body,
+                        unnamed_lambda: unnamed_lambda.is_some(),
                     },
                 );
                 if outcome.abandon {
@@ -1575,7 +1582,33 @@ pub(crate) fn formal_parameters(
         paren_inserted = true;
         recovery = ParamRecovery::Throws;
     }
-    if !paren_inserted && !p.eat(R_PAREN) {
+    let rparen_range = if p.at(R_PAREN) {
+        Some(p.current_range())
+    } else {
+        None
+    };
+    let ate_rparen = !paren_inserted && p.eat(R_PAREN);
+    if let Some(unnamed) = unnamed_lambda
+        && ate_rparen
+        && let Some(range) = rparen_range
+    {
+        if unnamed.prim {
+            if let Some(final_range) = unnamed.final_range {
+                push_delete_token(p, final_range, "final");
+            }
+            p.push_error_force_args(
+                merapi_span::TextRange::new(unnamed.span_start, range.end()),
+                messages::EXPECTED_INSTEAD_TOKENS,
+                vec!["TypeElidedUnnamedFormalParameter".to_string()],
+            );
+        } else {
+            if let Some(final_range) = unnamed.final_range {
+                push_delete_token(p, final_range, "final");
+            }
+            push_expected_after(p, range, ")", "TypeElidedUnnamedFormalParameter");
+        }
+    }
+    if !paren_inserted && !ate_rparen {
         if p.ecj
             && matches!(ctx, ParamCtx::Method | ParamCtx::Constructor)
             && (p.at(L_BRACE) || p.at(SEMICOLON))
@@ -1643,6 +1676,7 @@ struct ParamSite {
     comma_range: Option<merapi_span::TextRange>,
     suppress_next: bool,
     anonymous_body: bool,
+    unnamed_lambda: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -2612,6 +2646,7 @@ fn formal_parameter(
             ty_range,
             messages::INSERT_VAR_DECL_ID_TO_COMPLETE_SINGLE_VAR_DECLARATOR,
         );
+    } else if ctx == ParamCtx::Lambda && site.unnamed_lambda && !ident_like {
     } else {
         ident_or_error(p);
     }

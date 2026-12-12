@@ -445,6 +445,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         if all_var {
             return None;
         }
+        if self.syms().ecj
+            && params
+                .iter()
+                .any(|p| p.ty().is_some() && p.name().is_none())
+        {
+            return None;
+        }
         let mut out = Vec::new();
         for p in &params {
             let mut ty = match p.ty() {
@@ -941,7 +948,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         self.check_synthetic_class(&info.target, pos);
         let nparams = l.parameters().len();
-        if nparams != info.desc.params.len() {
+        let unnamed_typed = self.syms().ecj
+            && l.parameters()
+                .iter()
+                .any(|p| p.ty().is_some() && p.name().is_none());
+        if nparams != info.desc.params.len() && !unnamed_typed {
             let frag = self.wrong_arity(&info.target);
             self.functional_error(at_target, &frag, "Lambda expression's signature does not match the signature of the functional interface method");
             return self.recover_lambda(l);
@@ -1841,7 +1852,14 @@ impl<'a, 'c> DeferredArg for LambdaArg<'a, 'c> {
             .types
             .find_descriptor_type(formal)
             .map_err(|e| MethodCheckDetail::functional(pos, self.env.not_functional(formal, &e)))?;
-        if desc.params.len() != self.node.parameters().len() {
+        if desc.params.len() != self.node.parameters().len()
+            && !(self.env.syms().ecj
+                && self
+                    .node
+                    .parameters()
+                    .iter()
+                    .any(|p| p.ty().is_some() && p.name().is_none()))
+        {
             if self.env.cx.sources.options.javac >= 27 && !self.env.cx.sources.options.ecj.active {
                 return Err(MethodCheckDetail::functional(
                     pos,
@@ -1896,7 +1914,14 @@ impl<'a, 'c> DeferredArg for LambdaArg<'a, 'c> {
         }
         let desc = info.desc;
         let n = self.node.parameters().len();
-        if n != desc.params.len() {
+        if n != desc.params.len()
+            && !(self.env.syms().ecj
+                && self
+                    .node
+                    .parameters()
+                    .iter()
+                    .any(|p| p.ty().is_some() && p.name().is_none()))
+        {
             return Err(MethodCheckDetail::functional(
                 pos,
                 self.env.wrong_arity(&info.target),

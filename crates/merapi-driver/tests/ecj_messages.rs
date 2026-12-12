@@ -6685,6 +6685,55 @@ fn ecj_missing_parameter_name_reports_like_ecj_parser() {
 }
 
 #[test]
+fn ecj_unnamed_lambda_parameter_with_block_body_reports_like_ecj_parser() {
+    let tokens = "Syntax error on tokens, TypeElidedUnnamedFormalParameter expected instead";
+    let insert_paren = "Syntax error, insert \")\" to complete Expression";
+    let after_paren =
+        "Syntax error on token \")\", TypeElidedUnnamedFormalParameter expected after this token";
+    let delete_final_param = "Syntax error on token \"final\", delete this token";
+    let cases: [(&str, Vec<&str>); 8] = [
+        (
+            "public class T { void m() { java.util.function.Consumer<Integer> c = (int) -> {}; } }\n",
+            vec![tokens, insert_paren],
+        ),
+        (
+            "public class T { void m() { java.util.function.Consumer<int[]> c = (int[]) -> {}; } }\n",
+            vec![tokens, insert_paren],
+        ),
+        (
+            "public class T { void m() { java.util.function.IntConsumer c = (@Deprecated int) -> {}; } }\n",
+            vec![tokens, insert_paren],
+        ),
+        (
+            "public class T { interface F { void apply(int... a); } void m() { F f = (int...) -> {}; } }\n",
+            vec![tokens, insert_paren],
+        ),
+        (
+            "public class T { void m() { java.util.function.IntConsumer c = (final int) -> {}; } }\n",
+            vec![delete_final_param, tokens, insert_paren],
+        ),
+        (
+            "public class T { interface F { void apply(int i, long j); } void m() { F f = (int, long) -> {}; } }\n",
+            vec![tokens, insert_paren],
+        ),
+        (
+            "public class T { void m() { java.util.function.Consumer<java.util.List<String>> c = (java.util.List<String>) -> {}; } }\n",
+            vec![after_paren],
+        ),
+        (
+            "public class T { void m() { java.util.function.Consumer<String> c = (java.lang.String) -> {}; } }\n",
+            vec![after_paren],
+        ),
+    ];
+    for (source, expected) in cases {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+    }
+}
+
+#[test]
 fn ecj_type_without_declarator_reports_method_header_or_local_insertions() {
     let header = "Syntax error, insert \"Identifier (\" to complete MethodHeaderName";
     let method = "Syntax error, insert \")\" to complete MethodDeclaration";
