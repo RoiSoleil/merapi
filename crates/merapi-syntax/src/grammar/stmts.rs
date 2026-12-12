@@ -1,7 +1,6 @@
 use super::decls::{
     DeclCtx, DeclType, DeclaratorCtx, broken_generic_decl_shape, is_declaration, is_record_start,
-    modifiers,
-    parse_decl_type, type_decl, variable_declarator, variable_declarator_head,
+    modifiers, parse_decl_type, type_decl, variable_declarator, variable_declarator_head,
     variable_declarator_tail, variable_declarators,
 };
 use super::exprs::{self, Ctx, variable_initializer};
@@ -812,7 +811,10 @@ fn try_statement(p: &mut Parser<'_>) -> SyntaxKind {
             }
         }
         p.expect(R_PAREN);
-        r.complete(p, RESOURCE_SPEC);
+        let mut spec = r.complete(p, RESOURCE_SPEC);
+        if p.eof_inserted {
+            spec.change_kind(p, ERROR);
+        }
         p.resource_try_range = saved_try;
     }
     p.push_eof_frame(suffix_frame(
@@ -859,7 +861,28 @@ fn resource(p: &mut Parser<'_>) {
         variable_declarator(p, decl_type, false, DeclaratorCtx::Resource);
         p.recovered_eq = false;
     } else {
+        let start_pos = p.position();
+        let simple = p.ecj && is_lax_ident(p.current());
+        let simple_assign = simple && p.nth_at(1, EQ) && !matches!(p.nth(2), EOF | SEMICOLON);
+        let simple_var =
+            simple && (p.nth(1) == EOF || (p.nth_at(1, SEMICOLON) && p.nth_at(2, EOF)));
         exprs::expr(p, Ctx::default());
+        let consumed = (simple_assign && p.position() >= start_pos + 3)
+            || (simple_var && p.position() == start_pos + 1);
+        if consumed && !p.eof_done() && (p.at(EOF) || (p.at(SEMICOLON) && p.nth(1) == EOF)) {
+            let semi = p.at(SEMICOLON);
+            let last = if semi {
+                p.current_range()
+            } else {
+                p.prev_range()
+            };
+            let anchor = if semi {
+                p.prev_range()
+            } else {
+                p.second_prev_range()
+            };
+            p.ecj_eof_resource_present(anchor, last);
+        }
     }
     m.complete(p, RESOURCE);
 }

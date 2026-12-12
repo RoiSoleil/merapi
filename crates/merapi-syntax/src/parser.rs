@@ -520,6 +520,14 @@ impl<'t> Parser<'t> {
         }
     }
 
+    pub(crate) fn second_prev_range(&self) -> TextRange {
+        if self.pos < 2 {
+            self.prev_range()
+        } else {
+            self.token_range(self.pos - 2)
+        }
+    }
+
     pub(crate) fn prev_text(&self) -> String {
         if self.pos == 0 {
             return String::new();
@@ -667,6 +675,92 @@ impl<'t> Parser<'t> {
         }
         self.note_error(anchor);
         true
+    }
+
+    pub(crate) fn resource_assign_extra(&self) -> Option<(TextRange, MessageKey, Vec<String>)> {
+        let try_range = self.resource_try_range?;
+        let mut start = None;
+        let mut i = 0;
+        while i < self.pos {
+            if self.input.kind(i) == TRY_KW && self.token_range(i).start() == try_range.start() {
+                start = Some(i + 2);
+                break;
+            }
+            i += 1;
+        }
+        let mut seg = start?;
+        let mut depth: i32 = 0;
+        let mut j = seg;
+        loop {
+            if j >= self.pos {
+                return Self::assign_segment(self, seg, j);
+            }
+            match self.input.kind(j) {
+                L_PAREN | L_BRACK | L_BRACE => depth += 1,
+                R_PAREN | R_BRACK | R_BRACE => {
+                    if depth == 0 {
+                        return Self::assign_segment(self, seg, j);
+                    }
+                    depth -= 1;
+                }
+                SEMICOLON if depth == 0 => {
+                    if let Some(item) = Self::assign_segment(self, seg, j) {
+                        return Some(item);
+                    }
+                    seg = j + 1;
+                }
+                _ => {}
+            }
+            j += 1;
+        }
+    }
+
+    fn assign_segment(
+        &self,
+        seg: usize,
+        end: usize,
+    ) -> Option<(TextRange, MessageKey, Vec<String>)> {
+        if seg + 1 >= end
+            || !matches!(
+                self.input.kind(seg),
+                IDENT | UNDERSCORE | ASSERT_KW | ENUM_KW
+            )
+            || self.input.kind(seg + 1) != EQ
+        {
+            return None;
+        }
+        let raw = self.input.raw_index(seg);
+        let text = if raw >= self.lexed.len() {
+            String::new()
+        } else {
+            self.lexed.text(raw).to_string()
+        };
+        Some((
+            self.token_range(seg),
+            messages::EXPECTED_AFTER_THIS_TOKEN,
+            vec![text, "VariableDeclaratorId".to_string()],
+        ))
+    }
+
+    pub(crate) fn ecj_eof_resource_present(&mut self, anchor: TextRange, last: TextRange) -> bool {
+        if !self.ecj || self.eof_done() {
+            return false;
+        }
+        let try_range = self.resource_try_range.unwrap_or(anchor);
+        let mut initial = vec![(
+            TextRange::new(try_range.start(), anchor.end()),
+            messages::DELETE_TOKENS,
+            Vec::new(),
+        )];
+        if let Some(item) = self.resource_assign_extra() {
+            initial.push(item);
+        }
+        initial.push((
+            last,
+            messages::INSERT_TO_COMPLETE,
+            vec![")".to_string(), "ResourceSpecification".to_string()],
+        ));
+        self.ecj_eof_insertions(anchor, initial, EofMode::Missing, false)
     }
 
     pub(crate) fn snapshot(&self) -> ParserSnapshot {

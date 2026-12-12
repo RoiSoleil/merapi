@@ -4001,7 +4001,7 @@ pub(crate) fn variable_declarator_tail(
                 )],
                 DeclCtx::Resource => {
                     let try_range = p.resource_try_range.unwrap_or(name_range);
-                    vec![
+                    let mut items = vec![
                         (
                             merapi_span::TextRange::new(try_range.start(), name_range.end()),
                             messages::DELETE_TOKENS,
@@ -4017,7 +4017,11 @@ pub(crate) fn variable_declarator_tail(
                             messages::INSERT_TO_COMPLETE,
                             vec![")".to_string(), "ResourceSpecification".to_string()],
                         ),
-                    ]
+                    ];
+                    if let Some(item) = p.resource_assign_extra() {
+                        items.push(item);
+                    }
+                    items
                 }
             };
             p.ecj_eof_insertions(
@@ -4189,6 +4193,24 @@ pub(crate) fn variable_declarator_tail(
             }
         } else {
             variable_initializer(p);
+            if decl_type.ctx == DeclCtx::Resource
+                && p.ecj
+                && !p.eof_done()
+                && (p.at(EOF) || (p.at(SEMICOLON) && p.nth(1) == EOF))
+            {
+                let semi = p.at(SEMICOLON);
+                let last = if semi {
+                    p.current_range()
+                } else {
+                    p.prev_range()
+                };
+                let anchor = if semi {
+                    p.prev_range()
+                } else {
+                    p.second_prev_range()
+                };
+                p.ecj_eof_resource_present(anchor, last);
+            }
         }
     } else if head.unnamed && decl_type.local && !p.at(COLON) {
         p.error_expected_here(&[EQ]);

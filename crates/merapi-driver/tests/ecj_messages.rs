@@ -2840,6 +2840,67 @@ fn ecj_eof_after_declarator_and_assignment_equals_inserts_closers() {
 }
 
 #[test]
+fn ecj_eof_after_present_resource_initializer_inserts_closers() {
+    let class_body = "Syntax error, insert \"}\" to complete ClassBody";
+    let delete = "Syntax error on tokens, delete these tokens";
+    let method_body = "Syntax error, insert \"}\" to complete MethodBody";
+    let rs = "Syntax error, insert \")\" to complete ResourceSpecification";
+    let expect_id = "Syntax error on token \"x\", VariableDeclaratorId expected after this token";
+    let present = vec![class_body, delete, method_body, rs];
+    let assign = vec![class_body, delete, expect_id, method_body, rs];
+    let cases: [(&str, Vec<&str>); 6] = [
+        (
+            "public class T { void m() { try (int x = 1",
+            present.clone(),
+        ),
+        (
+            "public class T { void m() { try (int x = 1 + 2",
+            present.clone(),
+        ),
+        (
+            "public class T { void m() { try (int x = 1;",
+            present.clone(),
+        ),
+        (
+            "public class T { void m() { try (int x = 1; int y = 2",
+            present.clone(),
+        ),
+        (
+            "public class T { void m() { int x; try (x = 1",
+            assign.clone(),
+        ),
+        ("public class T { void m() { int x; try (x = 1;", assign),
+    ];
+    for (source, expected) in cases {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+    }
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(
+        work.path().join("T.java"),
+        "public class T { void m() { try (int x = 1",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args(["--release", "21", "-d", "none", "T.java"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("unexpected end of file"), "{text}");
+    assert!(!text.contains("insert"), "{text}");
+    assert!(!text.contains("AutoCloseable"), "{text}");
+}
+
+#[test]
 fn ecj_package_clash_from_requires_reads_like_ecj() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
