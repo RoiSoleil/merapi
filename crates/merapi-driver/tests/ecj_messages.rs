@@ -1501,6 +1501,702 @@ Syntax error, insert "}" to complete ClassBody
 }
 
 #[test]
+fn instance_recovery_throws_method_reports_scopes_at_parameter_close() {
+    ecj_exact(
+        "public class T { void a() { static {} { int y = 2; } public int b() throws Exception {} }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws Exception {} }
+	                          ^
+Syntax error, insert "}" to complete MethodBody
+----------
+2. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws Exception {} }
+	                                    ^
+Syntax error on token "}", delete this token
+----------
+3. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws Exception {} }
+	                                                                ^
+Syntax error on token "b", AnnotationName expected after this token
+----------
+4. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws Exception {} }
+	                                                                  ^
+Syntax error, insert "[ ]" to complete Dimension
+----------
+5. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws Exception {} }
+	                                                                  ^
+Syntax error, insert ";" to complete LocalVariableDeclarationStatement
+----------
+6. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws Exception {} }
+	                                                                  ^
+Syntax error, insert "}" to complete Block
+----------
+6 problems (6 errors)
+"#,
+    );
+    ecj_exact(
+        "public class T { void a() { static {} { int y = 2; } public int[] b() throws Exception {} }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int[] b() throws Exception {} }
+	                          ^
+Syntax error, insert "}" to complete MethodBody
+----------
+2. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int[] b() throws Exception {} }
+	                                    ^
+Syntax error on token "}", delete this token
+----------
+3. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int[] b() throws Exception {} }
+	                                                                  ^
+Syntax error on token "b", AnnotationName expected after this token
+----------
+4. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int[] b() throws Exception {} }
+	                                                                    ^
+Syntax error, insert "[ ]" to complete Dimension
+----------
+5. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int[] b() throws Exception {} }
+	                                                                    ^
+Syntax error, insert ";" to complete LocalVariableDeclarationStatement
+----------
+6. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int[] b() throws Exception {} }
+	                                                                    ^
+Syntax error, insert "}" to complete Block
+----------
+6 problems (6 errors)
+"#,
+    );
+}
+
+#[test]
+fn instance_recovery_abstract_generic_reports_enum_scopes_at_signature() {
+    ecj_exact(
+        "public class T { void a() { static {} { int y = 2; } public abstract <X> void b(); }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public abstract <X> void b(); }
+	                          ^
+Syntax error, insert "}" to complete MethodBody
+----------
+2. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public abstract <X> void b(); }
+	                                    ^
+Syntax error on token "}", delete this token
+----------
+3. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public abstract <X> void b(); }
+	                                                     ^^^^^^
+Syntax error, insert "enum Identifier" to complete EnumHeaderName
+----------
+4. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public abstract <X> void b(); }
+	                                                     ^^^^^^
+Syntax error, insert "EnumBody" to complete EnumDeclaration
+----------
+5. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public abstract <X> void b(); }
+	                                                     ^^^^^^
+Syntax error, insert "}" to complete Block
+----------
+5 problems (5 errors)
+"#,
+    );
+}
+
+#[test]
+fn instance_recovery_unclosed_public_ctor_reports_block_at_last_member() {
+    ecj_exact(
+        "public class T { void a() { static {} { int y = 2; } public T() {}\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public T() {}
+	                          ^
+Syntax error, insert "}" to complete MethodBody
+----------
+2. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public T() {}
+	                                    ^
+Syntax error on token "}", delete this token
+----------
+3. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public T() {}
+	                                                     ^^^^^^
+Syntax error on token "public", record expected after this token
+----------
+4. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public T() {}
+	                                                                 ^
+Syntax error, insert "}" to complete Block
+----------
+5. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public T() {}
+	                                                                 ^
+Syntax error, insert "}" to complete ClassBody
+----------
+5 problems (5 errors)
+"#,
+    );
+}
+
+#[test]
+fn second_static_initializer_at_eof_reads_like_ecj() {
+    ecj_exact(
+        "public class T { void a() {\n static {}\n static {}\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { void a() {
+	                          ^
+Syntax error, insert "}" to complete MethodBody
+----------
+2. ERROR in T.java (at line 2)
+	static {}
+	        ^
+Syntax error on token "}", delete this token
+----------
+3. ERROR in T.java (at line 3)
+	static {}
+	^^^^^^
+Syntax error on token(s), misplaced construct(s)
+----------
+4. ERROR in T.java (at line 3)
+	static {}
+	        ^
+Syntax error, insert "}" to complete Block
+----------
+5. ERROR in T.java (at line 3)
+	static {}
+	        ^
+Syntax error, insert "}" to complete ClassBody
+----------
+5 problems (5 errors)
+"#,
+    );
+}
+
+#[test]
+fn instance_recovery_throws_tail_shapes_read_like_ecj() {
+    ecj_exact(
+        "public class T { void a() { static {} { int y = 2; } public int b() throws java.lang.Exception {} }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws java.lang.Exception {} }
+	                          ^
+Syntax error, insert "}" to complete MethodBody
+----------
+2. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws java.lang.Exception {} }
+	                                    ^
+Syntax error on token "}", delete this token
+----------
+3. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws java.lang.Exception {} }
+	                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Syntax error on token(s), misplaced construct(s)
+----------
+4. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws java.lang.Exception {} }
+	                                                                ^
+Syntax error on token "b", AnnotationName expected after this token
+----------
+5. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws java.lang.Exception {} }
+	                                                                    ^^^^^^
+Syntax error on token "throws", @ expected
+----------
+6. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws java.lang.Exception {} }
+	                                                                                                  ^
+Syntax error, insert "}" to complete ClassBody
+----------
+6 problems (6 errors)
+"#,
+    );
+    ecj_exact(
+        "public class T { void a() { static {} { int y = 2; } public int b() throws Exception[] {} }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws Exception[] {} }
+	                          ^
+Syntax error, insert "}" to complete MethodBody
+----------
+2. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws Exception[] {} }
+	                                    ^
+Syntax error on token "}", delete this token
+----------
+3. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws Exception[] {} }
+	                                                   ^
+Syntax error, insert "}" to complete Block
+----------
+4. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws Exception[] {} }
+	                                                   ^
+Syntax error, insert "}" to complete ClassBody
+----------
+5. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws Exception[] {} }
+	                                                                    ^^^^^^
+Syntax error on token "throws", @ expected
+----------
+6. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws Exception[] {} }
+	                                                                                          ^
+Syntax error on token "}", delete this token
+----------
+6 problems (6 errors)
+"#,
+    );
+    ecj_exact(
+        "public class T { void a() { static {} { int y = 2; } public int b() throws @Deprecated Exception, Error {} }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws @Deprecated Exception, Error {} }
+	                          ^
+Syntax error, insert "}" to complete MethodBody
+----------
+2. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws @Deprecated Exception, Error {} }
+	                                    ^
+Syntax error on token "}", delete this token
+----------
+3. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws @Deprecated Exception, Error {} }
+	                                                                ^
+Syntax error on token "b", AnnotationName expected after this token
+----------
+4. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws @Deprecated Exception, Error {} }
+	                                                                  ^
+Syntax error, insert "[ ]" to complete Dimension
+----------
+5. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws @Deprecated Exception, Error {} }
+	                                                                  ^
+Syntax error, insert ";" to complete LocalVariableDeclarationStatement
+----------
+6. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws @Deprecated Exception, Error {} }
+	                                                                           ^^^^^^^^^^^
+Syntax error on tokens, Type expected instead
+----------
+7. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws @Deprecated Exception, Error {} }
+	                                                                           ^^^^^^^^^^^
+The annotation @Deprecated is disallowed for this location
+----------
+8. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws @Deprecated Exception, Error {} }
+	                                                                                                        ^
+Syntax error on token "{", ; expected
+----------
+8 problems (8 errors)
+"#,
+    );
+    ecj_exact(
+        "public class T { void a() { static {} { int y = 2; } public int b() throws Exception, Error {} }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws Exception, Error {} }
+	                          ^
+Syntax error, insert "}" to complete MethodBody
+----------
+2. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws Exception, Error {} }
+	                                    ^
+Syntax error on token "}", delete this token
+----------
+3. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws Exception, Error {} }
+	                                                                ^
+Syntax error on token "b", AnnotationName expected after this token
+----------
+4. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws Exception, Error {} }
+	                                                                ^^^^^^^^^^
+Syntax error on tokens, delete these tokens
+----------
+5. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws Exception, Error {} }
+	                                                                                            ^
+Syntax error on token "{", ; expected
+----------
+5 problems (5 errors)
+"#,
+    );
+    ecj_exact(
+        "public class T { void a() { static {} { int y = 2; } public int b() throws java.util.List<String> {} }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws java.util.List<String> {} }
+	                          ^
+Syntax error, insert "}" to complete MethodBody
+----------
+2. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws java.util.List<String> {} }
+	                                    ^
+Syntax error on token "}", delete this token
+----------
+3. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws java.util.List<String> {} }
+	                                                                ^
+Syntax error on token "b", AnnotationName expected after this token
+----------
+4. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws java.util.List<String> {} }
+	                                                                  ^^^^^^^^
+Syntax error on tokens, ClassInstanceCreationExpressionName expected instead
+----------
+5. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws java.util.List<String> {} }
+	                                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Syntax error on token(s), misplaced construct(s)
+----------
+6. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws java.util.List<String> {} }
+	                                                                           ^^^^^^^^^^^^^^
+Cannot use the parameterized type List<String> either in catch block or throws clause
+----------
+7. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws java.util.List<String> {} }
+	                                                                                                   ^
+Syntax error, insert ")" to complete TypeAnnotations
+----------
+8. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws java.util.List<String> {} }
+	                                                                                                   ^
+Syntax error, insert "[ ]" to complete Dimensions
+----------
+9. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws java.util.List<String> {} }
+	                                                                                                   ^
+Syntax error, insert ";" to complete LocalVariableDeclarationStatement
+----------
+10. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public int b() throws java.util.List<String> {} }
+	                                                                                                     ^
+Syntax error, insert "}" to complete ClassBody
+----------
+10 problems (10 errors)
+"#,
+    );
+}
+
+#[test]
+fn instance_recovery_declared_annotation_throws_reads_like_ecj() {
+    ecj_exact(
+        "@interface Annot {}\npublic class T { void a() { static {} { int y = 2; } public int b() throws @Annot Exception, Error {} }\n",
+        r#"----------
+1. ERROR in T.java (at line 2)
+	public class T { void a() { static {} { int y = 2; } public int b() throws @Annot Exception, Error {} }
+	                          ^
+Syntax error, insert "}" to complete MethodBody
+----------
+2. ERROR in T.java (at line 2)
+	public class T { void a() { static {} { int y = 2; } public int b() throws @Annot Exception, Error {} }
+	                                    ^
+Syntax error on token "}", delete this token
+----------
+3. ERROR in T.java (at line 2)
+	public class T { void a() { static {} { int y = 2; } public int b() throws @Annot Exception, Error {} }
+	                                                                ^
+Syntax error on token "b", AnnotationName expected after this token
+----------
+4. ERROR in T.java (at line 2)
+	public class T { void a() { static {} { int y = 2; } public int b() throws @Annot Exception, Error {} }
+	                                                                  ^
+Syntax error, insert "[ ]" to complete Dimension
+----------
+5. ERROR in T.java (at line 2)
+	public class T { void a() { static {} { int y = 2; } public int b() throws @Annot Exception, Error {} }
+	                                                                  ^
+Syntax error, insert ";" to complete LocalVariableDeclarationStatement
+----------
+6. ERROR in T.java (at line 2)
+	public class T { void a() { static {} { int y = 2; } public int b() throws @Annot Exception, Error {} }
+	                                                                           ^^^^^^
+Syntax error on tokens, Type expected instead
+----------
+7. ERROR in T.java (at line 2)
+	public class T { void a() { static {} { int y = 2; } public int b() throws @Annot Exception, Error {} }
+	                                                                           ^^^^^^
+Annotation types that do not specify explicit target element types cannot be applied here
+----------
+8. ERROR in T.java (at line 2)
+	public class T { void a() { static {} { int y = 2; } public int b() throws @Annot Exception, Error {} }
+	                                                                                                   ^
+Syntax error on token "{", ; expected
+----------
+8 problems (8 errors)
+"#,
+    );
+}
+
+#[test]
+fn instance_recovery_unclosed_ctor_before_enum_reads_like_ecj() {
+    ecj_exact(
+        "public class T { void a() { static {} { int y = 2; } public T() {} enum U { A; public final <X> void z() {} }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public T() {} enum U { A; public final <X> void z() {} }
+	                          ^
+Syntax error, insert "}" to complete MethodBody
+----------
+2. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public T() {} enum U { A; public final <X> void z() {} }
+	                                    ^
+Syntax error on token "}", delete this token
+----------
+3. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public T() {} enum U { A; public final <X> void z() {} }
+	                                                     ^^^^^^
+Syntax error on token "public", record expected after this token
+----------
+4. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public T() {} enum U { A; public final <X> void z() {} }
+	                                                                                                            ^
+Syntax error, insert "}" to complete Block
+----------
+5. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public T() {} enum U { A; public final <X> void z() {} }
+	                                                                                                            ^
+Syntax error, insert "}" to complete ClassBody
+----------
+5 problems (5 errors)
+"#,
+    );
+}
+
+#[test]
+fn second_static_initializer_at_eof_keeps_body_diagnostics() {
+    ecj_exact(
+        "public class T { void a() {\n static {}\n static {f();}\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { void a() {
+	                          ^
+Syntax error, insert "}" to complete MethodBody
+----------
+2. ERROR in T.java (at line 2)
+	static {}
+	        ^
+Syntax error on token "}", delete this token
+----------
+3. ERROR in T.java (at line 3)
+	static {f();}
+	^^^^^^
+Syntax error on token(s), misplaced construct(s)
+----------
+4. ERROR in T.java (at line 3)
+	static {f();}
+	        ^
+The method f() is undefined for the type T
+----------
+5. ERROR in T.java (at line 3)
+	static {f();}
+	            ^
+Syntax error, insert "}" to complete Block
+----------
+6. ERROR in T.java (at line 3)
+	static {f();}
+	            ^
+Syntax error, insert "}" to complete ClassBody
+----------
+6 problems (6 errors)
+"#,
+    );
+    ecj_exact(
+        "public class T { void a() {\n static {}\n static { int q = \"s\"; }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { void a() {
+	                          ^
+Syntax error, insert "}" to complete MethodBody
+----------
+2. ERROR in T.java (at line 2)
+	static {}
+	        ^
+Syntax error on token "}", delete this token
+----------
+3. ERROR in T.java (at line 3)
+	static { int q = "s"; }
+	^^^^^^
+Syntax error on token(s), misplaced construct(s)
+----------
+4. ERROR in T.java (at line 3)
+	static { int q = "s"; }
+	                 ^^^
+Type mismatch: cannot convert from String to int
+----------
+5. ERROR in T.java (at line 3)
+	static { int q = "s"; }
+	                      ^
+Syntax error, insert "}" to complete Block
+----------
+6. ERROR in T.java (at line 3)
+	static { int q = "s"; }
+	                      ^
+Syntax error, insert "}" to complete ClassBody
+----------
+6 problems (6 errors)
+"#,
+    );
+}
+
+fn javac_exact(source: &str, expected: &str) {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("T.java"), source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args(["--release", "21", "-d", "none", "T.java"])
+        .output()
+        .unwrap();
+    let text = normalize_paths(
+        decode(&output.stdout) + &decode(&output.stderr),
+        work.path(),
+    );
+    assert_eq!(text, expected);
+}
+
+#[test]
+fn throws_inner_of_generic_outer_reads_like_ecj() {
+    ecj_exact(
+        "class A<T> {\n    class Inner extends Exception {}\n}\nclass T {\n    void m() throws A.Inner {}\n}\n",
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class A<T> {
+	        ^
+The type parameter T is hiding the type T
+----------
+2. WARNING in T.java (at line 2)
+	class Inner extends Exception {}
+	      ^^^^^
+The serializable class Inner does not declare a static final serialVersionUID field of type long
+----------
+3. ERROR in T.java (at line 2)
+	class Inner extends Exception {}
+	                    ^^^^^^^^^^^^
+The generic class  may not subclass java.lang.Throwable
+----------
+3 problems (1 error, 2 warnings)
+"#,
+    );
+    ecj_exact(
+        "class A<T> {\n    class Inner extends IllegalStateException {}\n}\nclass T {\n    void m() throws A.Inner {}\n}\n",
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class A<T> {
+	        ^
+The type parameter T is hiding the type T
+----------
+2. WARNING in T.java (at line 2)
+	class Inner extends IllegalStateException {}
+	      ^^^^^
+The serializable class Inner does not declare a static final serialVersionUID field of type long
+----------
+3. ERROR in T.java (at line 2)
+	class Inner extends IllegalStateException {}
+	                    ^^^^^^^^^^^^^^^^^^^^^^^^
+The generic class  may not subclass java.lang.Throwable
+----------
+3 problems (1 error, 2 warnings)
+"#,
+    );
+    ecj_exact(
+        "class A<T> {\n    class Inner {}\n}\nclass T {\n    void m() throws A.Inner {}\n}\n",
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class A<T> {
+	        ^
+The type parameter T is hiding the type T
+----------
+2. ERROR in T.java (at line 5)
+	void m() throws A.Inner {}
+	                ^^^^^^^
+No exception of type A.Inner can be thrown; an exception type must be a subclass of Throwable
+----------
+2 problems (1 error, 1 warning)
+"#,
+    );
+    ecj_exact(
+        "class A<T> {\n    class Inner {}\n}\nclass T {\n    void m() throws A<String>.Inner {}\n}\n",
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class A<T> {
+	        ^
+The type parameter T is hiding the type T
+----------
+2. ERROR in T.java (at line 5)
+	void m() throws A<String>.Inner {}
+	                ^^^^^^^^^^^^^^^
+No exception of type A<String>.Inner can be thrown; an exception type must be a subclass of Throwable
+----------
+2 problems (1 error, 1 warning)
+"#,
+    );
+}
+
+#[test]
+fn throws_parameterized_own_arguments_reads_like_ecj() {
+    ecj_exact(
+        "class MyE<E> {}\nclass T {\n    void m() throws MyE<String> {}\n}\n",
+        r#"----------
+1. ERROR in T.java (at line 3)
+	void m() throws MyE<String> {}
+	                ^^^
+Cannot use the parameterized type MyE<String> either in catch block or throws clause
+----------
+1 problem (1 error)
+"#,
+    );
+}
+
+#[test]
+fn throws_inner_of_generic_outer_reads_like_javac() {
+    javac_exact(
+        "class A<T> {\n    class Inner extends Exception {}\n}\nclass T {\n    void m() throws A.Inner {}\n}\n",
+        r#"T.java:2: error: a generic class may not extend `java.lang.Throwable`
+    class Inner extends Exception {}
+                        ^
+1 error
+"#,
+    );
+    javac_exact(
+        "class A<T> {\n    class Inner {}\n}\nclass T {\n    void m() throws A.Inner {}\n}\n",
+        r#"T.java:5: error: mismatched types: `A.Inner` cannot be converted to `Throwable`
+    void m() throws A.Inner {}
+                    ^
+1 error
+"#,
+    );
+    javac_exact(
+        "class MyE<E> {}\nclass T {\n    void m() throws MyE<String> {}\n}\n",
+        r#"T.java:3: error: expected '{' or ';', found `<`
+    void m() throws MyE<String> {}
+                       ^
+T.java:3: error: expected a type, found `{`
+    void m() throws MyE<String> {}
+                                ^
+2 errors
+"#,
+    );
+}
+
+#[test]
 fn nested_recovered_static_initializer_keeps_single_delete() {
     ecj_exact(
         "public class T { class U { void a() { static {} void b() {} }\n",

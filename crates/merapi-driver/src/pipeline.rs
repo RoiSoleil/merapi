@@ -2004,6 +2004,11 @@ pub fn compile(
                             d.severity == merapi_diag::Severity::Error
                                 && d.key.ecj.starts_with("Syntax error")
                                 && d.key != merapi_syntax::messages::INSERT_CLOSING_SCOPE
+                                && !(d.key == merapi_syntax::messages::INSERT_TO_COMPLETE
+                                    && matches!(
+                                        d.args.get(1).map(String::as_str),
+                                        Some("Block" | "ClassBody")
+                                    ))
                         })
                         .filter_map(|d| d.primary.as_ref().map(|l| (*file, l.span.range)))
                 }),

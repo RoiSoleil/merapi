@@ -343,6 +343,9 @@ pub(crate) fn qualident_list(p: &mut Parser<'_>, allow_annotations: bool) {
         let mut last_restricted =
             super::decls::restricted_type_name(p, 0).filter(|(name, _)| *name != "var");
         ident_or_error(p);
+        if allow_annotations && p.ecj && p.at(LT) {
+            type_arguments(p, false);
+        }
         let mut cm = m.complete(p, CLASS_TYPE);
         while p.at(DOT) {
             let m = cm.precede(p);
@@ -353,6 +356,9 @@ pub(crate) fn qualident_list(p: &mut Parser<'_>, allow_annotations: bool) {
             last_restricted =
                 super::decls::restricted_type_name(p, 0).filter(|(name, _)| *name != "var");
             ident_or_error(p);
+            if allow_annotations && p.ecj && p.at(LT) {
+                type_arguments(p, false);
+            }
             cm = m.complete(p, CLASS_TYPE);
         }
         if p.ecj

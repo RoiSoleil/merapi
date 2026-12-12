@@ -2048,6 +2048,22 @@ pub const ANNOTATION_TYPE_NOT_APPLICABLE_TO_TYPE: MessageKey = MessageKey {
     raw: "compiler.err.annotation.type.not.applicable.to.type: {0}",
 };
 
+pub const EXPLICIT_ANNOTATION_TARGET_REQUIRED: MessageKey = MessageKey {
+    code: "M3074",
+    merapi: "annotation @{0} not applicable in this type context",
+    javac: "annotation @{0} not applicable in this type context",
+    ecj: "Annotation types that do not specify explicit target element types cannot be applied here",
+    raw: "compiler.err.annotation.type.not.applicable.to.type: {0}",
+};
+
+pub const PARAMETERIZED_THROWS_TYPE: MessageKey = MessageKey {
+    code: "M3075",
+    merapi: "cannot use the parameterized type {0} either in catch block or throws clause",
+    javac: "cannot use the parameterized type {0} either in catch block or throws clause",
+    ecj: "Cannot use the parameterized type {0} either in catch block or throws clause",
+    raw: "",
+};
+
 pub const DUPLICATE_ANNOTATION_MISSING_CONTAINER: MessageKey = MessageKey {
     code: "M2617",
     merapi: "`{0}` is not a repeatable annotation interface",

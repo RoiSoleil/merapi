@@ -4891,12 +4891,19 @@ impl Sources {
                 Type::TypeVar(_) => ty.erasure(cx),
                 _ => ty.clone(),
             };
-            if !types.is_subtype(&erased, &throwable) {
-                pending.push((
-                    ty.clone(),
-                    erased,
-                    node_span(file, crate::attr::start(t.syntax()), t.syntax()),
-                ));
+            let parameterized = matches!(&ty, Type::Class(c) if !c.args.is_empty());
+            if parameterized || !types.is_subtype(&erased, &throwable) {
+                let mut span = node_span(file, crate::attr::start(t.syntax()), t.syntax());
+                if parameterized
+                    && let Some(args) = t
+                        .syntax()
+                        .descendants()
+                        .find(|n| n.kind() == merapi_syntax::SyntaxKind::TYPE_ARGUMENTS)
+                {
+                    span.range =
+                        merapi_span::TextRange::new(span.range.start(), args.text_range().start());
+                }
+                pending.push((ty.clone(), erased, span));
             }
             out.push(ty);
         }
@@ -4983,13 +4990,18 @@ impl Sources {
     ) -> Vec<Diagnostic> {
         let types = Types::new(model, &self.syms);
         let throwable = self.syms.throwable_type();
+        let parameterized = |ty: &Type| matches!(ty, Type::Class(c) if !c.args.is_empty());
         header
             .throws_pending
             .iter()
             .filter(|(_, _, at)| range.is_none_or(|r| r.contains_range(at.range)))
-            .filter(|(_, erased, _)| !types.is_subtype(erased, &throwable))
+            .filter(|(ty, erased, _)| parameterized(ty) || !types.is_subtype(erased, &throwable))
             .map(|(ty, _, at)| {
-                if self.options.ecj.active {
+                if parameterized(ty) {
+                    Diagnostic::error(messages::PARAMETERIZED_THROWS_TYPE)
+                        .arg(types.display(ty))
+                        .at(*at)
+                } else if self.options.ecj.active {
                     Diagnostic::error(messages::CANNOT_THROW_TYPE)
                         .arg(types.display(ty))
                         .at(*at)

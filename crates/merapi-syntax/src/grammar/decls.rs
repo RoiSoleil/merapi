@@ -708,6 +708,9 @@ fn class_body_loop(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
     let saved_pending_instance = std::mem::replace(&mut p.ecj_pending_instance, false);
     let saved_method_after_static = p.ecj_method_after_static.take();
     let saved_member_anchor = p.ecj_last_member_anchor.take();
+    let saved_block_deferred = std::mem::replace(&mut p.ecj_instance_block_deferred, false);
+    let saved_throws_done = std::mem::replace(&mut p.ecj_throws_done, false);
+    let saved_second_static_eof = p.ecj_second_static_eof.take();
     let frame_pushed = ctx.kind != BodyKind::TopLevel;
     if frame_pushed {
         let name = match ctx.kind {
@@ -759,7 +762,15 @@ fn class_body_loop(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
     }
     let mut special = false;
     if p.at(R_BRACE) {
-        if let Some(_close) = p.ecj_instance_recovery.take()
+        if p.ecj_instance_block_deferred {
+            if let Some(close) = p.ecj_instance_recovery.take() {
+                p.push_error_force_args(
+                    close,
+                    messages::INSERT_TO_COMPLETE,
+                    vec!["}".to_string(), "Block".to_string()],
+                );
+            }
+        } else if let Some(_close) = p.ecj_instance_recovery.take()
             && !p.ecj_instance_no_classbody
         {
             let range = p.current_range();
@@ -769,11 +780,29 @@ fn class_body_loop(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
                 vec!["}".to_string(), "ClassBody".to_string()],
             );
         }
+        p.ecj_instance_block_deferred = false;
+        p.ecj_throws_done = false;
         p.ecj_instance_no_classbody = false;
         p.ecj_static_recovery = None;
+        p.ecj_second_static_eof = None;
         p.ecj_method_after_static = None;
     } else if p.at(EOF) && !p.eof_done() {
-        if let Some(close) = p.ecj_instance_recovery.take() {
+        if p.ecj_throws_done {
+            p.ecj_throws_done = false;
+            special = true;
+        } else if let Some(close) = p.ecj_second_static_eof.take() {
+            p.push_error_force_args(
+                close,
+                messages::INSERT_TO_COMPLETE,
+                vec!["}".to_string(), "Block".to_string()],
+            );
+            p.push_error_force_args(
+                close,
+                messages::INSERT_TO_COMPLETE,
+                vec!["}".to_string(), "ClassBody".to_string()],
+            );
+            special = true;
+        } else if let Some(close) = p.ecj_instance_recovery.take() {
             let anchor = p.ecj_last_member_anchor.unwrap_or(close);
             p.push_error_force_args(
                 anchor,
@@ -806,6 +835,8 @@ fn class_body_loop(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
         if special {
             p.eof_reported = true;
         }
+        p.ecj_instance_block_deferred = false;
+        p.ecj_throws_done = false;
     }
     p.ecj_method_after_static = None;
     let mut deferred = false;
@@ -838,6 +869,9 @@ fn class_body_loop(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
     p.ecj_pending_instance = saved_pending_instance;
     p.ecj_method_after_static = saved_method_after_static;
     p.ecj_last_member_anchor = saved_member_anchor;
+    p.ecj_instance_block_deferred = saved_block_deferred;
+    p.ecj_throws_done = saved_throws_done;
+    p.ecj_second_static_eof = saved_second_static_eof;
     m.complete(p, CLASS_BODY);
 }
 
@@ -890,6 +924,15 @@ fn enum_body_loop(p: &mut Parser<'_>, name: Option<&str>) {
         body: true,
         decl_anchor: p.local_type_depth > 0,
     });
+    let saved_static_recovery = p.ecj_static_recovery.take();
+    let saved_instance_recovery = p.ecj_instance_recovery.take();
+    let saved_instance_no_classbody = std::mem::replace(&mut p.ecj_instance_no_classbody, false);
+    let saved_pending_instance = std::mem::replace(&mut p.ecj_pending_instance, false);
+    let saved_method_after_static = p.ecj_method_after_static.take();
+    let saved_member_anchor = p.ecj_last_member_anchor.take();
+    let saved_block_deferred = std::mem::replace(&mut p.ecj_instance_block_deferred, false);
+    let saved_throws_done = std::mem::replace(&mut p.ecj_throws_done, false);
+    let saved_second_static_eof = p.ecj_second_static_eof.take();
     let errors_before = p.errors.len();
     let ctx = BodyCtx {
         kind: BodyKind::Enum,
@@ -983,6 +1026,15 @@ fn enum_body_loop(p: &mut Parser<'_>, name: Option<&str>) {
     if !deferred {
         p.pop_eof_frame();
     }
+    p.ecj_static_recovery = saved_static_recovery;
+    p.ecj_instance_recovery = saved_instance_recovery;
+    p.ecj_instance_no_classbody = saved_instance_no_classbody;
+    p.ecj_pending_instance = saved_pending_instance;
+    p.ecj_method_after_static = saved_method_after_static;
+    p.ecj_last_member_anchor = saved_member_anchor;
+    p.ecj_instance_block_deferred = saved_block_deferred;
+    p.ecj_throws_done = saved_throws_done;
+    p.ecj_second_static_eof = saved_second_static_eof;
     m.complete(p, ENUM_BODY);
 }
 
@@ -1036,11 +1088,16 @@ fn member(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
                 push_delete_token(p, recovery.close, "}");
                 p.ecj_method_after_static = Some(None);
             } else if p.at(STATIC_KW) && p.nth_at(1, L_BRACE) {
-                p.push_error_force_args(
-                    recovery.open,
-                    messages::INSERT_TO_COMPLETE,
-                    vec!["}".to_string(), "Block".to_string()],
-                );
+                if let Some(close) = ecj_second_static_eof_close(p) {
+                    p.push_error_force(p.current_range(), messages::MISPLACED_CONSTRUCTS);
+                    p.ecj_second_static_eof = Some(close);
+                } else {
+                    p.push_error_force_args(
+                        recovery.open,
+                        messages::INSERT_TO_COMPLETE,
+                        vec!["}".to_string(), "Block".to_string()],
+                    );
+                }
                 if recovery.body_error {
                     p.drop_missing_initializer_errors(recovery.errors_start);
                 }
@@ -1052,6 +1109,7 @@ fn member(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
             }
         }
     }
+    let mut throws_drop: Option<(usize, merapi_span::TextSize)> = None;
     if let Some(close) = p.ecj_instance_recovery
         && unbalanced
     {
@@ -1065,15 +1123,36 @@ fn member(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
             p.ecj_instance_recovery = None;
             p.ecj_instance_no_classbody = false;
         } else if method_member {
-            if ecj_instance_method_block(p) {
-                p.push_error_force_args(
-                    anchor,
-                    messages::INSERT_TO_COMPLETE,
-                    vec!["}".to_string(), "Block".to_string()],
-                );
-                p.ecj_instance_recovery = None;
-                p.ecj_instance_no_classbody = false;
-                p.ecj_method_after_static = Some(None);
+            if let Some(repair) = ecj_throws_repair(p) {
+                push_ecj_throws_repair(p, &repair, close);
+                match repair.shape {
+                    EcjThrowsShape::QualifiedSingle
+                    | EcjThrowsShape::QualifiedMulti
+                    | EcjThrowsShape::GenericType => {}
+                    EcjThrowsShape::ArrayPlain
+                    | EcjThrowsShape::ArrayAnnot
+                    | EcjThrowsShape::ArrayQualified => {
+                        p.ecj_instance_recovery = None;
+                        p.ecj_instance_no_classbody = false;
+                        p.ecj_throws_done = true;
+                    }
+                    _ => {
+                        p.ecj_instance_recovery = None;
+                        p.ecj_instance_no_classbody = false;
+                        p.ecj_method_after_static = Some(None);
+                    }
+                }
+                throws_drop = Some((p.errors.len(), repair.sig_end));
+            } else if ecj_instance_method_block(p) {
+                if ecj_is_modified_ctor(p) && ecj_ctor_block_deferred(p) {
+                    p.ecj_instance_block_deferred = true;
+                    push_ecj_record_expected(p);
+                } else {
+                    push_ecj_instance_block(p, anchor);
+                    p.ecj_instance_recovery = None;
+                    p.ecj_instance_no_classbody = false;
+                    p.ecj_method_after_static = Some(None);
+                }
             } else {
                 p.ecj_instance_no_classbody = ecj_instance_plain_call(p);
             }
@@ -1160,6 +1239,16 @@ fn member(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
     }
     let is_static = mods.is_some_and(|mods| mods.flags & modifier_flag(STATIC_KW) != 0);
     member_rest(p, m, ctx, is_static, member_prev);
+    if let Some((start, sig_end)) = throws_drop
+        && p.errors.len() > start
+    {
+        let tail: Vec<_> = p
+            .errors
+            .drain(start..)
+            .filter(|(_, e)| e.range.start() > sig_end)
+            .collect();
+        p.errors.extend(tail);
+    }
 }
 
 pub(crate) fn is_top_level_member(p: &Parser<'_>) -> bool {
@@ -1341,42 +1430,47 @@ pub(crate) fn starts_ecj_member_not_statement(p: &Parser<'_>) -> bool {
 }
 
 pub(crate) fn starts_ecj_method_member(p: &Parser<'_>) -> bool {
+    starts_ecj_method_member_at(p, 0)
+}
+
+fn starts_ecj_method_member_at(p: &Parser<'_>, base: usize) -> bool {
     if !p.ecj {
         return false;
     }
     let mut n = 0;
     loop {
-        if p.nth_at(n, AT) && !p.nth_at(n + 1, INTERFACE_KW) {
-            let next = super::types::skip_annotations(p, n);
-            if next == n {
+        if p.nth_at(base + n, AT) && !p.nth_at(base + n + 1, INTERFACE_KW) {
+            let next = super::types::skip_annotations(p, base + n);
+            if next == base + n {
                 break;
             }
-            n = next;
+            n = next - base;
             continue;
         }
-        let kind = p.nth(n);
+        let kind = p.nth(base + n);
         if !super::MODIFIER_KEYWORDS.contains(kind) {
             break;
         }
         n += 1;
     }
-    let kind = p.nth(n);
+    let kind = p.nth(base + n);
     if kind == LT {
-        return !ecj_explicit_ctor_invocation(p, n);
+        return !ecj_explicit_ctor_invocation(p, base + n);
     }
     if kind == VOID_KW {
         return true;
     }
     if matches!(kind, CLASS_KW | INTERFACE_KW | ENUM_KW)
-        || p.nth_at_ckw(n, RECORD_KW)
-        || (kind == AT && p.nth_at(n + 1, INTERFACE_KW))
+        || p.nth_at_ckw(base + n, RECORD_KW)
+        || (kind == AT && p.nth_at(base + n + 1, INTERFACE_KW))
     {
         return false;
     }
-    if is_lax_ident(kind) && p.nth_at(n + 1, L_PAREN) && starts_ecj_constructor(p, n) {
+    if is_lax_ident(kind) && p.nth_at(base + n + 1, L_PAREN) && starts_ecj_constructor(p, base + n)
+    {
         return true;
     }
-    match scan_type(p, n) {
+    match scan_type(p, base + n) {
         Some(end) => is_lax_ident(p.nth(end)) && p.nth_at(end + 1, L_PAREN),
         None => false,
     }
@@ -1406,30 +1500,711 @@ fn ecj_member_prefix(p: &Parser<'_>) -> (usize, bool, bool) {
     (n, modifier, annotation)
 }
 
-fn ecj_method_has_throws(p: &Parser<'_>, mut n: usize) -> bool {
-    let mut depth = 0i32;
+fn ecj_throws_anchor(p: &Parser<'_>, lparen: usize) -> Option<(merapi_span::TextRange, bool)> {
+    if !p.nth_at(lparen + 1, R_PAREN) {
+        return None;
+    }
+    let mut t = lparen + 2;
+    let mut dims = false;
+    while p.nth_at(t, L_BRACK) {
+        dims = true;
+        t += 1;
+        if !p.nth_at(t, R_BRACK) {
+            return None;
+        }
+        t += 1;
+    }
+    if p.nth(t) != THROWS_KW || p.nth_at(t + 1, AT) {
+        return None;
+    }
+    let after = scan_type(p, t + 1)?;
+    if !matches!(p.nth(after), L_BRACE | SEMICOLON) {
+        return None;
+    }
+    Some((p.nth_range(t - 1), dims))
+}
+
+fn ecj_generic_block_anchor(p: &Parser<'_>) -> Option<merapi_span::TextRange> {
+    let (n, _, _) = ecj_member_prefix(p);
+    if n >= 2 && super::MODIFIER_KEYWORDS.contains(p.nth(n - 1)) {
+        Some(p.nth_range(n - 2))
+    } else {
+        None
+    }
+}
+
+fn ecj_is_modified_ctor(p: &Parser<'_>) -> bool {
+    let (n, modifier, _) = ecj_member_prefix(p);
+    modifier && is_lax_ident(p.nth(n)) && p.nth_at(n + 1, L_PAREN) && starts_ecj_constructor(p, n)
+}
+
+fn ecj_skip_braces(p: &Parser<'_>, open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut n = open;
     loop {
         match p.nth(n) {
-            L_PAREN => depth += 1,
-            R_PAREN => {
+            EOF => return None,
+            L_BRACE => depth += 1,
+            R_BRACE => {
                 depth -= 1;
                 if depth == 0 {
-                    n += 1;
-                    break;
+                    return Some(n + 1);
                 }
             }
-            EOF => return false,
             _ => {}
         }
         n += 1;
     }
-    while p.nth_at(n, L_BRACK) {
-        n += 1;
-        if p.nth_at(n, R_BRACK) {
-            n += 1;
+}
+
+fn ecj_ctor_block_deferred(p: &Parser<'_>) -> bool {
+    let (n, _, _) = ecj_member_prefix(p);
+    let Some(mut t) = skip_parens(p, n + 1) else {
+        return false;
+    };
+    while p.nth_at(t, L_BRACK) {
+        t += 1;
+        if !p.nth_at(t, R_BRACK) {
+            return false;
+        }
+        t += 1;
+    }
+    if p.nth(t) == THROWS_KW {
+        return false;
+    }
+    let mut m = if p.nth_at(t, L_BRACE) {
+        match ecj_skip_braces(p, t) {
+            Some(next) => next,
+            None => return false,
+        }
+    } else if p.nth_at(t, SEMICOLON) {
+        t + 1
+    } else {
+        return false;
+    };
+    loop {
+        match p.nth(m) {
+            EOF => return true,
+            R_BRACE => return false,
+            L_BRACE => match ecj_skip_braces(p, m) {
+                Some(next) => m = next,
+                None => return true,
+            },
+            _ => {
+                if starts_ecj_method_member_at(p, m) {
+                    return false;
+                }
+                if p.nth_at(m, STATIC_KW) && p.nth_at(m + 1, L_BRACE) {
+                    return false;
+                }
+                m += 1;
+            }
         }
     }
-    p.nth(n) == THROWS_KW
+}
+
+fn push_ecj_record_expected(p: &mut Parser<'_>) {
+    let (n, _, _) = ecj_member_prefix(p);
+    for k in 0..n {
+        if super::MODIFIER_KEYWORDS.contains(p.nth(k)) {
+            let text = p.nth_text(k).to_string();
+            p.push_error_force_args(
+                p.nth_range(k),
+                messages::EXPECTED_AFTER_THIS_TOKEN,
+                vec![text, "record".to_string()],
+            );
+            return;
+        }
+    }
+}
+
+fn push_ecj_instance_block(p: &mut Parser<'_>, anchor: merapi_span::TextRange) {
+    let (n, modifier, annotation) = ecj_member_prefix(p);
+    let prefixed = modifier || annotation;
+    if prefixed && p.nth(n) == LT {
+        if let Some(generic_anchor) = ecj_generic_block_anchor(p) {
+            p.push_error_force_args(
+                generic_anchor,
+                messages::INSERT_TO_COMPLETE,
+                vec!["enum Identifier".to_string(), "EnumHeaderName".to_string()],
+            );
+            p.push_error_force_args(
+                generic_anchor,
+                messages::INSERT_TO_COMPLETE,
+                vec!["EnumBody".to_string(), "EnumDeclaration".to_string()],
+            );
+            p.push_error_force_args(
+                generic_anchor,
+                messages::INSERT_TO_COMPLETE,
+                vec!["}".to_string(), "Block".to_string()],
+            );
+            return;
+        }
+    }
+    if prefixed && p.nth(n) != LT {
+        let kind = p.nth(n);
+        let is_ctor =
+            is_lax_ident(kind) && p.nth_at(n + 1, L_PAREN) && starts_ecj_constructor(p, n);
+        if !is_ctor {
+            let end = if kind == VOID_KW {
+                Some(n + 1)
+            } else {
+                scan_type(p, n)
+            };
+            if let Some(end) = end
+                && is_lax_ident(p.nth(end))
+                && p.nth_at(end + 1, L_PAREN)
+                && let Some((throws_anchor, dims)) = ecj_throws_anchor(p, end + 1)
+            {
+                let name_text = p.nth_text(end).to_string();
+                p.push_error_force_args(
+                    p.nth_range(end),
+                    messages::EXPECTED_AFTER_THIS_TOKEN,
+                    vec![name_text, "AnnotationName".to_string()],
+                );
+                if !dims {
+                    p.push_error_force_args(
+                        throws_anchor,
+                        messages::INSERT_TO_COMPLETE,
+                        vec!["[ ]".to_string(), "Dimension".to_string()],
+                    );
+                }
+                p.push_error_force_args(
+                    throws_anchor,
+                    messages::INSERT_TO_COMPLETE,
+                    vec![
+                        ";".to_string(),
+                        "LocalVariableDeclarationStatement".to_string(),
+                    ],
+                );
+                p.push_error_force_args(
+                    throws_anchor,
+                    messages::INSERT_TO_COMPLETE,
+                    vec!["}".to_string(), "Block".to_string()],
+                );
+                return;
+            }
+        }
+    }
+    p.push_error_force_args(
+        anchor,
+        messages::INSERT_TO_COMPLETE,
+        vec!["}".to_string(), "Block".to_string()],
+    );
+}
+
+fn ecj_second_static_eof_close(p: &Parser<'_>) -> Option<merapi_span::TextRange> {
+    let next = ecj_skip_braces(p, 1)?;
+    if p.nth(next) == EOF {
+        Some(p.nth_range(next - 1))
+    } else {
+        None
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EcjThrowsShape {
+    Simple,
+    AnnotSingle,
+    AnnotMulti,
+    AnnotSecond,
+    QualifiedSingle,
+    QualifiedMulti,
+    MultiSimple,
+    ArrayPlain,
+    ArrayAnnot,
+    ArrayQualified,
+    GenericType,
+}
+
+struct EcjThrowsAnnot {
+    start: usize,
+    name_last: usize,
+    end: usize,
+    segs: usize,
+    parens: bool,
+    rparen: usize,
+}
+
+struct EcjThrowsType {
+    annots: Vec<EcjThrowsAnnot>,
+    segs: usize,
+    has_args: bool,
+    has_dims: bool,
+    name_end: usize,
+    type_end: usize,
+}
+
+struct EcjThrowsRepair {
+    shape: EcjThrowsShape,
+    dims_after: usize,
+    name_idx: usize,
+    lparen: usize,
+    rparen: usize,
+    throws_idx: usize,
+    types: Vec<EcjThrowsType>,
+    commas: Vec<usize>,
+    body_open: usize,
+    body_close: usize,
+    sig_end: merapi_span::TextSize,
+}
+
+fn ecj_parse_throws_annot(p: &Parser<'_>, mut n: usize) -> Option<(EcjThrowsAnnot, usize)> {
+    let start = n;
+    n += 1;
+    let mut segs = 0usize;
+    let mut name_last;
+    loop {
+        if !is_lax_ident(p.nth(n)) {
+            return None;
+        }
+        name_last = n;
+        segs += 1;
+        n += 1;
+        if !p.nth_at(n, DOT) {
+            break;
+        }
+        n += 1;
+    }
+    let (parens, rparen, end) = if p.nth_at(n, L_PAREN) {
+        let next = skip_parens(p, n)?;
+        (true, next - 1, next)
+    } else {
+        (false, name_last, n)
+    };
+    Some((
+        EcjThrowsAnnot {
+            start,
+            name_last,
+            end,
+            segs,
+            parens,
+            rparen,
+        },
+        end,
+    ))
+}
+
+fn ecj_parse_throws_type(p: &Parser<'_>, mut n: usize) -> Option<(EcjThrowsType, usize)> {
+    let mut annots = Vec::new();
+    while p.nth_at(n, AT) {
+        let (annot, next) = ecj_parse_throws_annot(p, n)?;
+        annots.push(annot);
+        n = next;
+    }
+    let name_start = n;
+    let type_end = scan_type(p, n)?;
+    let mut segs = 1usize;
+    let mut has_args = false;
+    let mut has_dims = false;
+    let mut name_end = type_end;
+    let mut angle = 0i32;
+    let mut brack = 0i32;
+    let mut k = name_start;
+    while k < type_end {
+        match p.nth(k) {
+            AT if angle == 0 && brack == 0 => return None,
+            LT => {
+                if angle == 0 && brack == 0 {
+                    if !has_args && !has_dims {
+                        name_end = k;
+                    }
+                    has_args = true;
+                }
+                angle += 1;
+            }
+            GT => angle -= 1,
+            SHR => angle -= 2,
+            USHR => angle -= 3,
+            L_BRACK => {
+                if angle == 0 && brack == 0 {
+                    if !has_dims {
+                        name_end = k.min(name_end);
+                    }
+                    has_dims = true;
+                }
+                brack += 1;
+            }
+            R_BRACK => brack -= 1,
+            DOT if angle == 0 && brack == 0 => segs += 1,
+            _ => {}
+        }
+        k += 1;
+    }
+    if !is_lax_ident(p.nth(name_start)) {
+        return None;
+    }
+    Some((
+        EcjThrowsType {
+            annots,
+            segs,
+            has_args,
+            has_dims,
+            name_end,
+            type_end,
+        },
+        type_end,
+    ))
+}
+
+fn ecj_throws_repair(p: &Parser<'_>) -> Option<EcjThrowsRepair> {
+    let (n, modifier, annotation) = ecj_member_prefix(p);
+    let prefixed = modifier || annotation;
+    let kind = p.nth(n);
+    if is_lax_ident(kind) && p.nth_at(n + 1, L_PAREN) && starts_ecj_constructor(p, n) {
+        return None;
+    }
+    let mut generic_method = false;
+    let mut type_start = n;
+    if kind == LT {
+        if !prefixed {
+            return None;
+        }
+        let mut angle = 0i32;
+        let mut k = n;
+        loop {
+            match p.nth(k) {
+                EOF => return None,
+                LT => angle += 1,
+                GT => angle -= 1,
+                SHR => angle -= 2,
+                USHR => angle -= 3,
+                _ => {}
+            }
+            k += 1;
+            if angle == 0 {
+                break;
+            }
+            if angle < 0 {
+                return None;
+            }
+        }
+        generic_method = true;
+        type_start = k;
+    }
+    let end = if p.nth(type_start) == VOID_KW {
+        type_start + 1
+    } else {
+        scan_type(p, type_start)?
+    };
+    if !is_lax_ident(p.nth(end)) || !p.nth_at(end + 1, L_PAREN) {
+        return None;
+    }
+    let lparen = end + 1;
+    if !p.nth_at(lparen + 1, R_PAREN) {
+        return None;
+    }
+    let rparen = lparen + 1;
+    let mut t = rparen + 1;
+    let mut dims_after = 0usize;
+    while p.nth_at(t, L_BRACK) {
+        dims_after += 1;
+        t += 1;
+        if !p.nth_at(t, R_BRACK) {
+            return None;
+        }
+        t += 1;
+    }
+    if p.nth(t) != THROWS_KW {
+        return None;
+    }
+    let throws_idx = t;
+    let mut types = Vec::new();
+    let mut commas = Vec::new();
+    let mut cur = t + 1;
+    loop {
+        let (ty, next) = ecj_parse_throws_type(p, cur)?;
+        types.push(ty);
+        cur = next;
+        if p.nth_at(cur, COMMA) {
+            commas.push(cur);
+            cur += 1;
+            continue;
+        }
+        break;
+    }
+    if !p.nth_at(cur, L_BRACE) {
+        return None;
+    }
+    let body_open = cur;
+    let body_close = ecj_skip_braces(p, body_open)? - 1;
+    let simple = |ty: &EcjThrowsType| ty.segs == 1 && !ty.has_args && !ty.has_dims;
+    let shape = if dims_after > 0 {
+        if prefixed && types.len() == 1 && types[0].annots.is_empty() && simple(&types[0]) {
+            EcjThrowsShape::Simple
+        } else {
+            return None;
+        }
+    } else if types.len() == 1 {
+        let ty = &types[0];
+        if ty.has_args && ty.has_dims {
+            return None;
+        }
+        if !ty.annots.is_empty() {
+            if !prefixed || ty.segs != 1 || ty.has_args {
+                return None;
+            }
+            if ty.has_dims {
+                EcjThrowsShape::ArrayAnnot
+            } else {
+                EcjThrowsShape::AnnotSingle
+            }
+        } else if ty.has_args {
+            if !prefixed {
+                return None;
+            }
+            EcjThrowsShape::GenericType
+        } else if ty.has_dims {
+            if ty.segs == 1 {
+                EcjThrowsShape::ArrayPlain
+            } else if prefixed {
+                EcjThrowsShape::ArrayQualified
+            } else {
+                return None;
+            }
+        } else if !prefixed {
+            return None;
+        } else if ty.segs == 1 {
+            EcjThrowsShape::Simple
+        } else {
+            EcjThrowsShape::QualifiedSingle
+        }
+    } else if !prefixed {
+        return None;
+    } else if !types[0].annots.is_empty() {
+        if types[0].segs != 1
+            || types[0].has_args
+            || types[0].has_dims
+            || !types[1..]
+                .iter()
+                .all(|ty| ty.annots.is_empty() && simple(ty))
+        {
+            return None;
+        }
+        EcjThrowsShape::AnnotMulti
+    } else if types.iter().all(|ty| ty.annots.is_empty() && simple(ty)) {
+        EcjThrowsShape::MultiSimple
+    } else if types
+        .iter()
+        .all(|ty| ty.annots.is_empty() && ty.segs > 1 && !ty.has_args && !ty.has_dims)
+    {
+        EcjThrowsShape::QualifiedMulti
+    } else if types.len() == 2
+        && types[0].annots.is_empty()
+        && simple(&types[0])
+        && simple(&types[1])
+        && !types[1].annots.is_empty()
+    {
+        EcjThrowsShape::AnnotSecond
+    } else {
+        return None;
+    };
+    if generic_method && shape != EcjThrowsShape::ArrayPlain {
+        return None;
+    }
+    Some(EcjThrowsRepair {
+        shape,
+        dims_after,
+        name_idx: end,
+        lparen,
+        rparen,
+        throws_idx,
+        types,
+        commas,
+        body_open,
+        body_close,
+        sig_end: p.nth_range(body_open).start(),
+    })
+}
+
+fn ecj_throws_del_anchor(p: &Parser<'_>, repair: &EcjThrowsRepair) -> Option<usize> {
+    let after = repair.body_close + 1;
+    match p.nth(after) {
+        EOF => None,
+        R_BRACE => Some(after),
+        _ => Some(repair.body_close),
+    }
+}
+
+fn push_ecj_throws_repair(
+    p: &mut Parser<'_>,
+    repair: &EcjThrowsRepair,
+    close: merapi_span::TextRange,
+) {
+    let range_of = |p: &Parser<'_>, start: usize, end_exclusive: usize| {
+        merapi_span::TextRange::new(
+            p.nth_range(start).start(),
+            p.nth_range(end_exclusive - 1).end(),
+        )
+    };
+    let annotation_name = |p: &mut Parser<'_>| {
+        let text = p.nth_text(repair.name_idx).to_string();
+        p.push_error_force_args(
+            p.nth_range(repair.name_idx),
+            messages::EXPECTED_AFTER_THIS_TOKEN,
+            vec![text, "AnnotationName".to_string()],
+        );
+    };
+    let insert = |p: &mut Parser<'_>, range: merapi_span::TextRange, token: &str, scope: &str| {
+        p.push_error_force_args(
+            range,
+            messages::INSERT_TO_COMPLETE,
+            vec![token.to_string(), scope.to_string()],
+        );
+    };
+    let enum_scopes = |p: &mut Parser<'_>, anchor: merapi_span::TextRange| {
+        insert(p, anchor, "enum Identifier", "EnumHeaderName");
+        insert(p, anchor, "EnumBody", "EnumDeclaration");
+        insert(p, anchor, "}", "Block");
+    };
+    let annot_anchor = |annot: &EcjThrowsAnnot| {
+        if annot.parens {
+            annot.rparen
+        } else {
+            annot.name_last
+        }
+    };
+    let first_complex =
+        |ty: &EcjThrowsType| ty.annots.first().is_some_and(|a| a.parens || a.segs > 1);
+    let dimension_scopes = |p: &mut Parser<'_>, complex: bool, ty: &EcjThrowsType| {
+        if complex {
+            p.push_error_force_args(
+                p.nth_range(repair.lparen),
+                messages::INSERT_RPAREN_TO_COMPLETE,
+                vec!["NormalAnnotation".to_string(), ")".to_string()],
+            );
+            insert(p, p.nth_range(repair.lparen), "[ ]", "Dimension");
+            insert(
+                p,
+                p.nth_range(repair.lparen),
+                ";",
+                "LocalVariableDeclarationStatement",
+            );
+        } else {
+            let _ = ty;
+            insert(p, p.nth_range(repair.rparen), "[ ]", "Dimension");
+            insert(
+                p,
+                p.nth_range(repair.rparen),
+                ";",
+                "LocalVariableDeclarationStatement",
+            );
+        }
+    };
+    match repair.shape {
+        EcjThrowsShape::Simple => {
+            annotation_name(p);
+            let anchor = p.nth_range(repair.throws_idx - 1);
+            if repair.dims_after == 0 {
+                insert(p, anchor, "[ ]", "Dimension");
+            }
+            insert(p, anchor, ";", "LocalVariableDeclarationStatement");
+            insert(p, anchor, "}", "Block");
+        }
+        EcjThrowsShape::AnnotSingle => {
+            annotation_name(p);
+            let ty = &repair.types[0];
+            dimension_scopes(p, first_complex(ty), ty);
+            let last = ty.annots.last().unwrap();
+            enum_scopes(p, p.nth_range(annot_anchor(last)));
+        }
+        EcjThrowsShape::AnnotSecond => {
+            annotation_name(p);
+            let ty = &repair.types[1];
+            dimension_scopes(p, first_complex(ty), ty);
+            let last = ty.annots.last().unwrap();
+            enum_scopes(p, p.nth_range(annot_anchor(last)));
+        }
+        EcjThrowsShape::AnnotMulti => {
+            annotation_name(p);
+            let ty = &repair.types[0];
+            dimension_scopes(p, first_complex(ty), ty);
+            let first = &ty.annots[0];
+            p.push_error_force_args(
+                range_of(p, first.start, first.end),
+                messages::EXPECTED_INSTEAD_TOKENS,
+                vec!["Type".to_string()],
+            );
+            push_expected_on(p, p.nth_range(repair.body_open), "{", ";");
+        }
+        EcjThrowsShape::MultiSimple => {
+            annotation_name(p);
+            p.push_error_force_args(
+                range_of(p, repair.name_idx, repair.throws_idx + 1),
+                messages::DELETE_TOKENS,
+                vec![],
+            );
+            push_expected_on(p, p.nth_range(repair.body_open), "{", ";");
+        }
+        EcjThrowsShape::QualifiedSingle => {
+            let ty = &repair.types[0];
+            p.push_error_force(range_of(p, 0, ty.type_end), messages::MISPLACED_CONSTRUCTS);
+            annotation_name(p);
+            push_expected_on(p, p.nth_range(repair.throws_idx), "throws", "@");
+        }
+        EcjThrowsShape::QualifiedMulti => {
+            let last = repair.types.last().unwrap();
+            p.push_error_force(
+                range_of(p, 0, last.type_end),
+                messages::MISPLACED_CONSTRUCTS,
+            );
+            annotation_name(p);
+            push_expected_on(p, p.nth_range(repair.throws_idx), "throws", "@");
+            push_expected_on(p, p.nth_range(repair.commas[0]), ",", ".");
+        }
+        EcjThrowsShape::ArrayPlain => {
+            insert(p, close, "}", "Block");
+            insert(p, close, "}", "ClassBody");
+            push_expected_on(p, p.nth_range(repair.throws_idx), "throws", "@");
+            if let Some(del) = ecj_throws_del_anchor(p, repair) {
+                push_delete_token(p, p.nth_range(del), "}");
+            }
+        }
+        EcjThrowsShape::ArrayAnnot => {
+            insert(p, close, "}", "Block");
+            insert(p, close, "}", "ClassBody");
+            push_expected_on(p, p.nth_range(repair.throws_idx), "throws", "{");
+            let dims_last = p.nth_range(repair.types[0].type_end - 1);
+            insert(
+                p,
+                dims_last,
+                "VariableDeclarators",
+                "LocalVariableDeclaration",
+            );
+            insert(p, dims_last, ";", "BlockStatements");
+        }
+        EcjThrowsShape::ArrayQualified => {
+            insert(p, close, "}", "Block");
+            insert(p, close, "}", "ClassBody");
+            p.push_error_force(
+                range_of(p, repair.throws_idx, repair.types[0].name_end),
+                messages::MISPLACED_CONSTRUCTS,
+            );
+            if let Some(del) = ecj_throws_del_anchor(p, repair) {
+                push_delete_token(p, p.nth_range(del), "}");
+            }
+        }
+        EcjThrowsShape::GenericType => {
+            annotation_name(p);
+            p.push_error_force_args(
+                range_of(p, repair.rparen, repair.throws_idx + 1),
+                messages::EXPECTED_INSTEAD_TOKENS,
+                vec!["ClassInstanceCreationExpressionName".to_string()],
+            );
+            p.push_error_force(
+                range_of(p, repair.rparen, repair.types[0].type_end),
+                messages::MISPLACED_CONSTRUCTS,
+            );
+            let body_close = p.nth_range(repair.body_close);
+            p.push_error_force_args(
+                body_close,
+                messages::INSERT_RPAREN_TO_COMPLETE,
+                vec!["TypeAnnotations".to_string(), ")".to_string()],
+            );
+            insert(p, body_close, "[ ]", "Dimensions");
+            insert(p, body_close, ";", "LocalVariableDeclarationStatement");
+        }
+    }
 }
 
 fn ecj_instance_method_block(p: &Parser<'_>) -> bool {
@@ -1456,7 +2231,7 @@ fn ecj_instance_method_block(p: &Parser<'_>) -> bool {
     if !prefixed {
         return end == n + 1;
     }
-    ecj_method_has_throws(p, end + 1)
+    ecj_throws_anchor(p, end + 1).is_some()
 }
 
 fn ecj_instance_plain_call(p: &Parser<'_>) -> bool {

@@ -1493,7 +1493,8 @@ impl Attr<'_, '_> {
 
     fn type_use(&mut self, a: &ast::Annotation, type_param: bool) -> Option<Compound> {
         let c = self.compound(a, None)?;
-        let ok = match targets(self.cx, c.ty) {
+        let found = targets(self.cx, c.ty);
+        let ok = match &found {
             Some(t) => t.iter().any(|n| {
                 n.as_str() == "TYPE_USE" || (type_param && n.as_str() == "TYPE_PARAMETER")
             }),
@@ -1509,13 +1510,21 @@ impl Attr<'_, '_> {
                         .javac_erroneous_ref(self.cx.index, p.text_range().start())
             });
             if !suppressed {
-                let at = self.span_at(start(a.syntax()), a.syntax());
+                let at = if self.cx.sources.options.ecj.active {
+                    match a.name() {
+                        Some(name) => self.span_at(start(a.syntax()), name.syntax()),
+                        None => self.span_at(start(a.syntax()), a.syntax()),
+                    }
+                } else {
+                    self.span_at(start(a.syntax()), a.syntax())
+                };
                 let shown = self.display(&Type::class(c.ty));
-                self.validation_error(
-                    messages::ANNOTATION_TYPE_NOT_APPLICABLE_TO_TYPE,
-                    at,
-                    &[shown],
-                );
+                let key = if found.is_none() {
+                    messages::EXPLICIT_ANNOTATION_TARGET_REQUIRED
+                } else {
+                    messages::ANNOTATION_TYPE_NOT_APPLICABLE_TO_TYPE
+                };
+                self.validation_error(key, at, &[shown]);
             }
             return None;
         }
