@@ -1,5 +1,5 @@
 use super::exprs::{Ctx, arg_list, can_start_expr, element_value, expr, variable_initializer};
-use super::stmts::{block_named, block_statement, is_definite_statement_start};
+use super::stmts::{block, block_named, block_statement, is_definite_statement_start};
 use super::types::{
     at_dims, declarator_dims, parse_type, parse_type_or_void, parse_type_unchecked, scan_type,
     skip_annotation, skip_annotations, type_annotations, type_list, type_parameters,
