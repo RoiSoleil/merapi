@@ -970,16 +970,26 @@ fn switch_group(p: &mut Parser<'_>, is_expr: bool) {
     if p.at(DEFAULT_KW) {
         p.bump(DEFAULT_KW);
     } else {
+        let case_range = p.current_range();
         p.bump(CASE_KW);
-        let mut allow_default = false;
-        loop {
-            let (is_pattern, is_null) = case_label(p, allow_default);
-            last_is_pattern = is_pattern;
-            if !p.at(COMMA) {
-                break;
+        if p.ecj && p.at(COLON) {
+            p.push_error_force_args(
+                case_range,
+                messages::EXPECTED_AFTER_THIS_TOKEN,
+                vec!["case".to_string(), "CaseLabelElement".to_string()],
+            );
+            p.note_error(p.current_range());
+        } else {
+            let mut allow_default = false;
+            loop {
+                let (is_pattern, is_null) = case_label(p, allow_default);
+                last_is_pattern = is_pattern;
+                if !p.at(COMMA) {
+                    break;
+                }
+                p.bump(COMMA);
+                allow_default = is_null;
             }
-            p.bump(COMMA);
-            allow_default = is_null;
         }
     }
     if p.at_ckw(WHEN_KW) {

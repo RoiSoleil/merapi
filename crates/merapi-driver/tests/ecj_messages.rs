@@ -3082,6 +3082,42 @@ fn ecj_empty_paren_condition_reports_the_open_paren_and_skips_the_statement() {
 }
 
 #[test]
+fn ecj_empty_case_label_reports_the_case_token_and_skips_the_switch() {
+    let expected = "Syntax error on token \"case\", CaseLabelElement expected after this token";
+    let cases: [(&str, Vec<&str>); 5] = [
+        (
+            "public class T { void m() { switch (x) { case : break; } } }\n",
+            vec![expected],
+        ),
+        (
+            "public class T { void m() { int x = 1; switch (x) { case : break; } } }\n",
+            vec![expected],
+        ),
+        (
+            "public class T { void m() { int x = 1; switch (x) { case : undef(); break; } } }\n",
+            vec![expected],
+        ),
+        (
+            "public class T { void m() { switch (x) { case : break; } int y = ; } }\n",
+            vec![
+                expected,
+                "Syntax error on token \"=\", VariableInitializer expected after this token",
+            ],
+        ),
+        (
+            "public class T { void m() { switch (unknownVar) { case 1: break; } } }\n",
+            vec!["unknownVar cannot be resolved to a variable"],
+        ),
+    ];
+    for (source, expected) in cases {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+    }
+}
+
+#[test]
 fn ecj_package_clash_from_requires_reads_like_ecj() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");

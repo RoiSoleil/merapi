@@ -98,8 +98,36 @@ pub(crate) fn pattern_has_bindings(p: &Pattern) -> bool {
     }
 }
 
+fn switch_label_broken(block: &Option<ast::SwitchBlock>) -> bool {
+    block.iter().flat_map(|b| b.cases()).any(|case| {
+        let label = match case {
+            ast::SwitchCase::SwitchGroup(g) => g.label(),
+            ast::SwitchCase::SwitchRule(r) => r.label(),
+        };
+        label.is_some_and(|label| {
+            let mut seen = false;
+            for case_label in label.labels() {
+                seen = true;
+                if let ast::CaseLabel::CaseConstant(cc) = case_label
+                    && cc.expr().is_none()
+                {
+                    return true;
+                }
+            }
+            !seen
+                && !label
+                    .syntax()
+                    .children_with_tokens()
+                    .any(|e| e.kind() == DEFAULT_KW)
+        })
+    })
+}
+
 impl<'a, 'c> Attr<'a, 'c> {
     pub(crate) fn switch_stmt(&mut self, sw: &ast::SwitchStmt, node: &SyntaxNode) -> StmtKind {
+        if self.cx.sources.options.ecj.active && switch_label_broken(&sw.block()) {
+            return StmtKind::Empty;
+        }
         let s = self.switch_common(sw.selector(), sw.block(), node, false);
         StmtKind::Switch(Box::new(s))
     }
@@ -147,7 +175,9 @@ impl<'a, 'c> Attr<'a, 'c> {
     ) -> (Expr, Option<YieldArgs<'c>>) {
         let node = sw.syntax();
         let pos = start(node);
-        if self.cx.sources.options.ecj.active && sw.selector().is_none() {
+        if self.cx.sources.options.ecj.active
+            && (sw.selector().is_none() || switch_label_broken(&sw.block()))
+        {
             return (Expr::error(pos), None);
         }
         let target = target.filter(|t| !matches!(t, Type::Error));
