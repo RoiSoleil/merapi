@@ -1610,6 +1610,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                 };
                 self.error(key, at, &[desc, owner]);
             } else {
+                if crate::enter::mentions_unresolved_class(self.model(), &site_ty)
+                    || matches!(&site, Site::Value(v) if crate::enter::mentions_unresolved_class(self.model(), &v.ty))
+                    || cargs
+                        .exprs
+                        .iter()
+                        .any(|a| crate::enter::mentions_unresolved_class(self.model(), &a.ty))
+                {
+                    return Expr::error(pos);
+                }
                 let location = match &site {
                     Site::Value(v) => self.value_location(v, node),
                     _ => self.types().location(site_class),
@@ -2869,7 +2878,18 @@ impl<'a, 'c> Attr<'a, 'c> {
             })
         });
         let syms = self.syms();
-        let ok = match (&v.ty, &target) {
+        let owned_s;
+        let owned_t;
+        let (cast_s, cast_t) = if crate::enter::mentions_unresolved_class(self.model(), &v.ty)
+            || crate::enter::mentions_unresolved_class(self.model(), &target)
+        {
+            owned_s = crate::enter::unresolved_to_error(self.model(), &v.ty);
+            owned_t = crate::enter::unresolved_to_error(self.model(), &target);
+            (&owned_s, &owned_t)
+        } else {
+            (&v.ty, &target)
+        };
+        let ok = match (cast_s, cast_t) {
             (Type::Primitive(a), Type::Primitive(b)) => {
                 (*a == PrimitiveType::Boolean) == (*b == PrimitiveType::Boolean)
             }

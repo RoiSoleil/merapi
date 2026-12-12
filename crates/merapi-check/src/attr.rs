@@ -1480,6 +1480,17 @@ impl<'a, 'c> Attr<'a, 'c> {
     pub fn conversion_error(&self, e: &Expr, target: &Type) -> Option<MessageKey> {
         let types = self.types();
         let syms = self.syms();
+        if crate::enter::mentions_unresolved_class(self.model(), &e.ty)
+            || crate::enter::mentions_unresolved_class(self.model(), target)
+        {
+            let s = crate::enter::unresolved_to_error(self.model(), &e.ty);
+            let t = crate::enter::unresolved_to_error(self.model(), target);
+            return if types.is_subtype_unchecked(&s, &t) == crate::generics::Conversion::No {
+                Some(messages::INCOMPATIBLE_TYPES)
+            } else {
+                None
+            };
+        }
         match (&e.ty, target) {
             (Type::Error, _) | (_, Type::Error) => None,
             (Type::Primitive(a), Type::Primitive(b)) => {

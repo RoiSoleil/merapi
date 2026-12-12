@@ -1183,6 +1183,9 @@ impl Attr<'_, '_> {
                             }
                             return Resolved::Value(fe);
                         }
+                        if crate::enter::mentions_unresolved_class(model, &e.ty) {
+                            return Resolved::Error;
+                        }
                         if this_or_super(site_node) {
                             self.error(messages::CANT_RESOLVE_VAR_NO_LOCATION, at, &[name]);
                             return Resolved::Error;
@@ -1895,7 +1898,18 @@ impl Attr<'_, '_> {
 
     pub fn compatible(&self, arg: &Expr, param: &Type, loose: bool) -> bool {
         let syms = self.syms();
-        match (&arg.ty, param) {
+        let owned_s;
+        let owned_t;
+        let (arg_ty, param_ty) = if crate::enter::mentions_unresolved_class(self.model(), &arg.ty)
+            || crate::enter::mentions_unresolved_class(self.model(), param)
+        {
+            owned_s = crate::enter::unresolved_to_error(self.model(), &arg.ty);
+            owned_t = crate::enter::unresolved_to_error(self.model(), param);
+            (&owned_s, &owned_t)
+        } else {
+            (&arg.ty, param)
+        };
+        match (arg_ty, param_ty) {
             (Type::Error, _) | (_, Type::Error) => true,
             (Type::Primitive(a), Type::Primitive(b)) => prim_widens(*a, *b),
             (Type::Primitive(a), t) => loose && self.types().is_subtype(&syms.boxed(*a), t),

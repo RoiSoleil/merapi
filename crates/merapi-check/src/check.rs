@@ -2230,6 +2230,12 @@ impl ClassCx<'_> {
     }
 
     fn result_check_warned(&self, m: &Meth<'_>, other: &Meth<'_>) -> (bool, bool, Type, Type) {
+        let (mres, ores) = (self.ret_in(m), self.ret_in(other));
+        if crate::enter::mentions_unresolved_class(self.model, &m.info.ret)
+            || crate::enter::mentions_unresolved_class(self.model, &other.info.ret)
+        {
+            return (true, false, mres, ores);
+        }
         let Some(mt) = self.types.mt else {
             return (
                 self.return_substitutable(m, other),

@@ -5941,10 +5941,7 @@ impl TypeScope<'_> {
     }
 
     fn is_unresolved_class(&self, class: ClassId) -> bool {
-        matches!(self.model.source(class), ClassSource::Missing)
-            && !self
-                .model
-                .source_requested(self.model.class_name(class).as_str())
+        is_unresolved_class(self.model, class)
     }
 
     fn unresolved_class_id(&self, name: &str) -> Option<ClassId> {
@@ -6831,11 +6828,43 @@ pub fn bad_scope_class_file(
     Some(d)
 }
 
+pub fn is_unresolved_class(model: &Model, class: ClassId) -> bool {
+    matches!(model.source(class), ClassSource::Missing)
+        && !model.source_requested(model.class_name(class).as_str())
+}
+
+pub fn unresolved_to_error(model: &Model, t: &Type) -> Type {
+    match t {
+        Type::Class(c) if is_unresolved_class(model, c.class) => Type::Error,
+        Type::Class(c) => Type::parameterized(
+            c.class,
+            c.args
+                .iter()
+                .map(|a| unresolved_to_error(model, a))
+                .collect(),
+            c.outer.as_ref().map(|o| unresolved_to_error(model, o)),
+        ),
+        Type::Array(e) => Type::array(unresolved_to_error(model, e)),
+        Type::Wildcard(w) => Type::Wildcard(std::sync::Arc::new(match &**w {
+            Wildcard::Unbounded => Wildcard::Unbounded,
+            Wildcard::Extends(b) => Wildcard::Extends(unresolved_to_error(model, b)),
+            Wildcard::Super(b) => Wildcard::Super(unresolved_to_error(model, b)),
+        })),
+        Type::Intersection(i) => Type::intersection(
+            i.components
+                .iter()
+                .map(|c| unresolved_to_error(model, c))
+                .collect(),
+            i.all_interfaces,
+        ),
+        other => other.clone(),
+    }
+}
+
 pub fn mentions_unresolved_class(model: &Model, t: &Type) -> bool {
     match t {
         Type::Class(c) => {
-            (matches!(model.source(c.class), ClassSource::Missing)
-                && !model.source_requested(model.class_name(c.class).as_str()))
+            is_unresolved_class(model, c.class)
                 || c.args.iter().any(|a| mentions_unresolved_class(model, a))
                 || c.outer
                     .as_ref()
