@@ -833,12 +833,12 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
                     options.modules.limit_modules = vec![value];
                 }
                 "--add-exports" => {
-                    check_value(&arg, &value, add_exports_form(&value))?;
+                    check_value(&arg, &value, add_exports_form(&value) || mode == Mode::Ecj)?;
                     options.modules.add_exports.push(value);
                 }
                 "--add-opens" => options.modules.add_opens.push(value),
                 "--add-reads" => {
-                    check_value(&arg, &value, add_reads_form(&value))?;
+                    check_value(&arg, &value, add_reads_form(&value) || mode == Mode::Ecj)?;
                     options.modules.add_reads.push(value);
                 }
                 "--patch-module" => {

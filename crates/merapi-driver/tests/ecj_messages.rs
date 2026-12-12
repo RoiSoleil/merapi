@@ -3639,3 +3639,32 @@ fn ecj_incorrectly_formatted_addon_options_are_plain_errors() {
     );
     assert_eq!(stdout, "");
 }
+
+#[test]
+fn ecj_addon_forms_accepted_by_extraction_compile() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("Plain.java"), "public class Plain {}\n").unwrap();
+    for (option, value) in [
+        ("--add-exports", "a/b"),
+        ("--add-exports", "a/b="),
+        ("--add-exports", "a/=c"),
+        ("--add-reads", "a=b=c"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .env("CLASSPATH", ".")
+            .args(["--mode=ecj", option, value, "-d", "none", "Plain.java"])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+        assert_eq!(stderr, "");
+        assert_eq!(stdout, "");
+    }
+}
