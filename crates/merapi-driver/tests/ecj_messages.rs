@@ -520,6 +520,318 @@ class Use {
 }
 
 #[test]
+fn missing_type_in_method_reference_names_original_parameters() {
+    let source = "import java.util.List;
+interface F { Object m(int i, String s); }
+class Host { static <T extends MissingB> List<T> foo(int i, String s) { return null; } }
+class X { F f = Host::foo; }
+";
+    let Some(lines) = ecj_problems(&[("X.java", source)], &["--release", "21"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "MissingB cannot be resolved to a type",
+            "The method foo(int, String) from the type Host refers to the missing type MissingB",
+        ]
+    );
+}
+
+#[test]
+fn inference_variable_method_reference_names_original_parameter() {
+    let source = "interface I<T> { void doit(T t); }
+class X {
+	void foo(Zork z) { }
+	<U> void acceptI(I<U> i) { }
+	<U> void acceptII(I<U> i, U u) { }
+	void test() {
+		acceptI(this::foo);
+		acceptII(this::foo, \"s\");
+	}
+}
+";
+    let Some(lines) = ecj_problems(&[("X.java", source)], &["--release", "21"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "Zork cannot be resolved to a type",
+            "Inference for this invocation of method acceptI(I<U>) from the type X refers to the missing type Zork",
+            "The type X does not define foo(U) that is applicable here",
+            "Inference for this invocation of method acceptII(I<U>, U) from the type X refers to the missing type Zork",
+            "The type X does not define foo(U) that is applicable here",
+        ]
+    );
+}
+
+#[test]
+fn parenthesized_method_reference_span_reads_like_ecj() {
+    ecj_exact(
+        "interface I<Q> { void doit(Q q); }
+class T {
+	void foo(Zork z) { }
+	<U> void acceptI(I<U> i) { }
+	void test() {
+		acceptI(((this::foo)));
+	}
+}
+",
+        r#"----------
+1. ERROR in T.java (at line 3)
+	void foo(Zork z) { }
+	         ^^^^
+Zork cannot be resolved to a type
+----------
+2. ERROR in T.java (at line 6)
+	acceptI(((this::foo)));
+	^^^^^^^
+Inference for this invocation of method acceptI(I<U>) from the type T refers to the missing type Zork
+----------
+3. ERROR in T.java (at line 6)
+	acceptI(((this::foo)));
+	        ^^^^^^^^^^^^^
+The type T does not define foo(U) that is applicable here
+----------
+3 problems (3 errors)
+"#,
+    );
+}
+
+#[test]
+fn qualified_member_missing_bound_does_not_tag_method_reference() {
+    let source = "import java.util.List;
+interface F { Object m(String s); }
+class Outer { }
+class H { static <T extends Outer.Missing> List<T> foo(String s) { return null; } }
+class X { F f = H::foo; }
+";
+    let Some(lines) = ecj_problems(&[("X.java", source)], &["--release", "21"]) else {
+        return;
+    };
+    assert_eq!(lines, ["Outer.Missing cannot be resolved to a type"]);
+    let source = "interface F { void m(String s); }
+class H { static <T extends Outer.Missing> void foo(T t) { } }
+class Outer { }
+class X { F f = H::foo; }
+";
+    let Some(lines) = ecj_problems(&[("X.java", source)], &["--release", "21"]) else {
+        return;
+    };
+    assert_eq!(lines, ["Outer.Missing cannot be resolved to a type"]);
+    let source = "import java.util.List;
+interface F { Object m(String s); }
+class Outer { static class Present { } }
+class H { static <T extends Outer.Present.Missing> List<T> foo(String s) { return null; } }
+class X { F f = H::foo; }
+";
+    let Some(lines) = ecj_problems(&[("X.java", source)], &["--release", "21"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        ["Outer.Present.Missing cannot be resolved to a type"]
+    );
+}
+
+#[test]
+fn directly_missing_bound_still_tags_method_reference() {
+    let source = "import java.util.List;
+interface F { Object m(String s); }
+class H { static <T extends MissingB> List<T> foo(String s) { return null; } }
+class X { F f = H::foo; }
+";
+    let Some(lines) = ecj_problems(&[("X.java", source)], &["--release", "21"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "MissingB cannot be resolved to a type",
+            "The method foo(String) from the type H refers to the missing type MissingB",
+        ]
+    );
+    let source = "import java.util.List;
+interface F { Object m(String s); }
+class H { static <T extends java.util.Missing> List<T> foo(String s) { return null; } }
+class X { F f = H::foo; }
+";
+    let Some(lines) = ecj_problems(&[("X.java", source)], &["--release", "21"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "java.util.Missing cannot be resolved to a type",
+            "The method foo(String) from the type H refers to the missing type Missing",
+        ]
+    );
+    let source = "import java.util.List;
+interface F { Object m(String s); }
+class H { static <T extends List<java.util.Missing>> List<T> foo(String s) { return null; } }
+class X { F f = H::foo; }
+";
+    let Some(lines) = ecj_problems(&[("X.java", source)], &["--release", "21"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "java.util.Missing cannot be resolved to a type",
+            "The method foo(String) from the type H refers to the missing type Missing",
+        ]
+    );
+    let source = "import java.util.List;
+interface F { void m(String s); }
+class H { static <T extends MissingB> List<T> foo(String s) { return null; } }
+class X { F f = H::foo; }
+";
+    let Some(lines) = ecj_problems(&[("X.java", source)], &["--release", "21"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "MissingB cannot be resolved to a type",
+            "The method foo(String) from the type H refers to the missing type MissingB",
+        ]
+    );
+}
+
+#[test]
+fn missing_type_in_method_reference_renders_varargs_and_member_types() {
+    let source = "import java.util.List;
+interface F { Object m(String[] s); }
+class H { static <T extends MissingB> List<T> foo(String... s) { return null; } }
+class X { F f = H::foo; }
+";
+    let Some(lines) = ecj_problems(&[("X.java", source)], &["--release", "21"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "MissingB cannot be resolved to a type",
+            "The method foo(String...) from the type H refers to the missing type MissingB",
+        ]
+    );
+    let source = "import java.util.List;
+import java.util.Map;
+interface F { Object m(Map.Entry<String, List<Object>> e); }
+class H { static <T extends MissingB> List<T> foo(Map.Entry<String, List<Object>> e) { return null; } }
+class X { F f = H::foo; }
+";
+    let Some(lines) = ecj_problems(&[("X.java", source)], &["--release", "21"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "MissingB cannot be resolved to a type",
+            "The method foo(Map.Entry<String,List<Object>>) from the type H refers to the missing type MissingB",
+        ]
+    );
+}
+
+#[test]
+fn dangling_method_reference_renders_captured_descriptor_parameters() {
+    let source = "import java.util.List;
+interface F { Object m(List<? extends Object> l); }
+class H { static <T extends MissingB> List<T> foo(List<? extends T> l) { return null; } }
+class X { F f = H::foo; }
+";
+    let Some(lines) = ecj_problems(&[("X.java", source)], &["--release", "21"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "MissingB cannot be resolved to a type",
+            "The type H does not define foo(List<capture#1-of ?>) that is applicable here",
+        ]
+    );
+}
+
+#[test]
+fn method_type_variable_bounds_resolve_in_method_scope() {
+    let cases: [(&str, Vec<&str>); 7] = [
+        (
+            "interface F { String m(String s); }\nclass H { static <T extends Comparable<? super T>> T foo(T t) { return t; } }\nclass X { F f = H::foo; }\n",
+            vec![],
+        ),
+        (
+            "interface F { String m(String s); }\nclass H { static <T extends Comparable<T>> T foo(T t) { return t; } }\nclass X { F f = H::foo; }\n",
+            vec![],
+        ),
+        (
+            "interface F { String m(String s); }\nclass H { static <S, T extends S> T foo(T t) { return t; } }\nclass X { F f = H::foo; }\n",
+            vec![],
+        ),
+        (
+            "interface F { Outer.Present m(Outer.Present p); }\nclass Outer { static class Present { } }\nclass H { static <S extends Outer, T extends S.Present> T foo(T t) { return t; } }\nclass X { F f = H::foo; }\n",
+            vec![],
+        ),
+        (
+            "import java.util.List;\ninterface F { Object m(String s); }\nclass Outer { static class Present { } }\nclass H { static <S extends Outer, T extends S.Present> List<T> foo(String s) { return null; } }\nclass X { F f = H::foo; }\n",
+            vec![],
+        ),
+        (
+            "interface F { String m(String s); }\nclass Outer { static class Present { } }\nclass H { static <S extends Outer, T extends S.Missing> T foo(T t) { return t; } }\nclass X { F f = H::foo; }\n",
+            vec!["S.Missing cannot be resolved to a type"],
+        ),
+        (
+            "interface F { String m(String s); }\nclass H { static <S, T extends S.Missing> T foo(T t) { return t; } }\nclass X { F f = H::foo; }\n",
+            vec!["Illegal qualified access from the type parameter S"],
+        ),
+    ];
+    for (source, expected) in cases {
+        let Some(lines) = ecj_problems(&[("X.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+    }
+}
+
+#[test]
+fn parenthesized_method_reference_counts_prior_captures() {
+    let source = "import java.util.List;
+interface F { Object m(Host<?> h); }
+class Host<U extends MissingB> { U foo() { return null; } }
+class X { void go(Object a, F f) { } void m() { List<?> l = null; go(l.get(0), ((Host::foo))); } }
+";
+    let Some(lines) = ecj_problems(&[("X.java", source)], &["--release", "21"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "MissingB cannot be resolved to a type",
+            "The method foo() from the type Host<capture#2-of ?> refers to the missing type MissingB",
+        ]
+    );
+}
+
+#[test]
+fn dangling_descriptor_parameters_reuse_equal_captures() {
+    let source = "import java.util.List;
+interface F { Object m(List<? extends Object> a, List<?> b); }
+class H { static <T extends MissingB> List<T> foo(List<? extends T> l, List<? extends T> m) { return null; } }
+class X { F f = H::foo; }
+";
+    let Some(lines) = ecj_problems(&[("X.java", source)], &["--release", "21"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "MissingB cannot be resolved to a type",
+            "The type H does not define foo(List<capture#1-of ?>, List<capture#1-of ?>) that is applicable here",
+        ]
+    );
+}
+
+#[test]
 fn final_assignments_after_errors_read_like_ecj() {
     let src = "class H {
   final int x = 1;

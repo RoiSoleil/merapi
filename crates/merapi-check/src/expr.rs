@@ -2923,45 +2923,85 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     pub(crate) fn ecj_captured_type(&self, t: &Type) -> String {
         let mut captures = 0u32;
-        self.ecj_captured_type_into(t, &mut captures)
+        let mut seen: Vec<(String, u32)> = Vec::new();
+        self.ecj_captured_type_into(t, &mut captures, &mut seen)
     }
 
-    fn ecj_captured_type_into(&self, t: &Type, captures: &mut u32) -> String {
+    pub(crate) fn ecj_captured_types(&self, ts: &[Type]) -> String {
+        let mut captures = 0u32;
+        let mut seen: Vec<(String, u32)> = Vec::new();
+        ts.iter()
+            .map(|t| self.ecj_captured_type_into(t, &mut captures, &mut seen))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn ecj_captured_type_into(
+        &self,
+        t: &Type,
+        captures: &mut u32,
+        seen: &mut Vec<(String, u32)>,
+    ) -> String {
         match t {
             Type::Primitive(p) => p.keyword().to_string(),
             Type::Void => "void".to_string(),
             Type::Null => "null".to_string(),
-            Type::Array(e) => format!("{}[]", self.ecj_captured_type_into(e, captures)),
+            Type::Array(e) => format!("{}[]", self.ecj_captured_type_into(e, captures, seen)),
             Type::TypeVar(v) => self.ecj_short_type(&Type::TypeVar(*v)),
             Type::Captured(c) => {
-                *captures += 1;
+                let wildcard_key = match &c.wildcard {
+                    Wildcard::Unbounded => "?".to_string(),
+                    Wildcard::Extends(b) if self.ecj_is_object(b) => "?".to_string(),
+                    Wildcard::Extends(b) => format!("? extends {b:?}"),
+                    Wildcard::Super(b) => format!("? super {b:?}"),
+                };
+                let key = match c.formal {
+                    Some(v) => format!("{}:{}:{wildcard_key}", v.class.index(), v.index),
+                    None => format!("cap{}:{wildcard_key}", c.id()),
+                };
+                let ordinal = match seen.iter().find(|(k, _)| *k == key) {
+                    Some((_, n)) => *n,
+                    None => {
+                        *captures += 1;
+                        seen.push((key, *captures));
+                        *captures
+                    }
+                };
                 let wildcard = match &c.wildcard {
                     Wildcard::Unbounded => "?".to_string(),
+                    Wildcard::Extends(b) if self.ecj_is_object(b) => "?".to_string(),
                     Wildcard::Extends(b) => {
-                        format!("? extends {}", self.ecj_captured_type_into(b, captures))
+                        format!(
+                            "? extends {}",
+                            self.ecj_captured_type_into(b, captures, seen)
+                        )
                     }
                     Wildcard::Super(b) => {
-                        format!("? super {}", self.ecj_captured_type_into(b, captures))
+                        format!("? super {}", self.ecj_captured_type_into(b, captures, seen))
                     }
                 };
                 format!(
                     "capture#{CAPTURE_ORD}{}{CAPTURE_ORD}-of {wildcard}",
-                    *captures
+                    ordinal
                 )
             }
             Type::Wildcard(w) => match &**w {
                 Wildcard::Unbounded => "?".to_string(),
+                Wildcard::Extends(b) if self.ecj_is_object(b) => "?".to_string(),
                 Wildcard::Extends(b) => {
-                    format!("? extends {}", self.ecj_captured_type_into(b, captures))
+                    format!(
+                        "? extends {}",
+                        self.ecj_captured_type_into(b, captures, seen)
+                    )
                 }
                 Wildcard::Super(b) => {
-                    format!("? super {}", self.ecj_captured_type_into(b, captures))
+                    format!("? super {}", self.ecj_captured_type_into(b, captures, seen))
                 }
             },
             Type::Intersection(i) => i
                 .components
                 .iter()
-                .map(|c| self.ecj_captured_type_into(c, captures))
+                .map(|c| self.ecj_captured_type_into(c, captures, seen))
                 .collect::<Vec<_>>()
                 .join("&"),
             Type::Class(c) => {
@@ -2975,7 +3015,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                     .to_string();
                 let mut base = match &c.outer {
                     Some(outer) => {
-                        format!("{}.{}", self.ecj_captured_type_into(outer, captures), leaf)
+                        format!(
+                            "{}.{}",
+                            self.ecj_captured_type_into(outer, captures, seen),
+                            leaf
+                        )
                     }
                     None => {
                         let plain = self.ecj_short_type(&Type::class(c.class));
@@ -2986,7 +3030,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     let args: Vec<String> = c
                         .args
                         .iter()
-                        .map(|a| self.ecj_captured_type_into(a, captures))
+                        .map(|a| self.ecj_captured_type_into(a, captures, seen))
                         .collect();
                     base.push('<');
                     base.push_str(&args.join(","));
@@ -3009,6 +3053,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             Type::Captured(_) => short.short_type(t),
             Type::Wildcard(w) => match &**w {
                 Wildcard::Unbounded => "?".to_string(),
+                Wildcard::Extends(b) if self.ecj_is_object(b) => "?".to_string(),
                 Wildcard::Extends(b) => format!("? extends {}", self.ecj_short_type(b)),
                 Wildcard::Super(b) => format!("? super {}", self.ecj_short_type(b)),
             },
@@ -4586,7 +4631,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
-    fn ecj_bound_compat(&self, a: &Type, bound: &Type) -> bool {
+    pub(crate) fn ecj_bound_compat(&self, a: &Type, bound: &Type) -> bool {
         if (a == bound && !self.missing_leaf(a)) || self.ecj_is_object(bound) {
             return true;
         }
@@ -4606,6 +4651,89 @@ impl<'a, 'c> Attr<'a, 'c> {
             },
             _ => self.ecj_missing_compat(a, bound),
         }
+    }
+
+    pub(crate) fn ecj_mref_type_missing(&self, t: &Type) -> bool {
+        self.ecj_mref_direct_missing(t) || self.may_be_bad_class(t)
+    }
+
+    fn ecj_mref_direct_missing(&self, t: &Type) -> bool {
+        match t {
+            Type::Error => true,
+            Type::Class(c) => {
+                if crate::enter::is_unresolved_class(self.model(), c.class) {
+                    match &c.outer {
+                        None => true,
+                        Some(outer) => self.ecj_mref_direct_missing(outer),
+                    }
+                } else {
+                    c.outer
+                        .as_ref()
+                        .is_some_and(|o| self.ecj_mref_direct_missing(o))
+                        || c.args.iter().any(|a| self.ecj_mref_direct_missing(a))
+                }
+            }
+            Type::Array(e) => self.ecj_mref_direct_missing(e),
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Extends(b) | Wildcard::Super(b) => self.ecj_mref_direct_missing(b),
+                Wildcard::Unbounded => false,
+            },
+            Type::Captured(c) => {
+                self.ecj_mref_direct_missing(&c.lower)
+                    || match &c.wildcard {
+                        Wildcard::Extends(b) | Wildcard::Super(b) => {
+                            self.ecj_mref_direct_missing(b)
+                        }
+                        Wildcard::Unbounded => false,
+                    }
+            }
+            Type::Intersection(i) => i.components.iter().any(|c| self.ecj_mref_direct_missing(c)),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn ecj_mref_bounds(&self, mid: MethodId, v: TypeVarId) -> (bool, Vec<(Type, bool)>) {
+        let Some(info) = self.model().type_var_info(v) else {
+            return (false, Vec::new());
+        };
+        let decl = self.ecj_decl_asts_of(mid);
+        if let Some(bounds) = decl.bounds.get(info.name.as_str())
+            && !bounds.is_empty()
+            && let Some(idx) = decl.scope_index
+        {
+            let mvars: Vec<TypeVarId> = self
+                .model()
+                .method(mid)
+                .map(|i| i.type_params.to_vec())
+                .unwrap_or_default();
+            let mut scope = self.cx.sources.type_scope(self.model(), idx);
+            for v in &mvars {
+                if let Some(vinfo) = self.model().type_var_info(*v) {
+                    scope.vars.push((vinfo.name, *v, false));
+                }
+            }
+            let mut out: Vec<(Type, bool)> = Vec::new();
+            for (i, b) in bounds.iter().enumerate() {
+                let ty = scope.ecj_preserved_type(b);
+                let (names, problem) = scope.ecj_missing_type_names(b);
+                let missing = (!problem && !names.is_empty()) || self.may_be_bad_class(&ty);
+                if i > 0
+                    && !missing
+                    && let Type::Class(c) = &ty
+                    && !self.types().is_interface(c.class)
+                {
+                    continue;
+                }
+                out.push((ty, missing));
+            }
+            return (true, out);
+        }
+        (
+            false,
+            info.bounds()
+                .map(|b| (b.clone(), self.ecj_mref_type_missing(b)))
+                .collect(),
+        )
     }
 
     fn ecj_decl_bound_display(

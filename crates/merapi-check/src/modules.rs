@@ -160,6 +160,7 @@ pub enum PackageSiteKind {
     NameRef,
 }
 
+#[derive(Clone)]
 pub struct PackageSite {
     pub kind: PackageSiteKind,
     pub full: String,

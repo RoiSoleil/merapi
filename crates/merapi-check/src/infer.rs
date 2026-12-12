@@ -817,6 +817,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             poly,
             forced,
         } = ctx;
+        let expected_missing = expected.as_ref().is_some_and(|t| {
+            crate::enter::is_erroneous_type(self.model(), t)
+                || crate::enter::mentions_unresolved_class(self.model(), t)
+                || self.may_be_bad_class(t)
+        });
         let key = u32::from(call_at.range.start());
         let forced = match forced {
             None if !poly => self
@@ -852,7 +857,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                     to.clone(),
                 );
             }
-            self.reattribute_poly(&cand, phase, cargs, &i.poly_args, i.nested());
+            self.reattribute_poly(
+                &cand,
+                phase,
+                cargs,
+                &i.poly_args,
+                i.nested(),
+                expected_missing,
+            );
             if !poly && let Some(log) = self.resolved.as_mut() {
                 let mut i = *i;
                 i.logged_target = Some(expected);
@@ -919,7 +931,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                         cand.infer = false;
                         cand.bad_type_args = None;
                         let phase = phase_number(res.phase);
-                        self.reattribute_poly(&cand, phase, cargs, &i.poly_args, i.nested());
+                        self.reattribute_poly(
+                            &cand,
+                            phase,
+                            cargs,
+                            &i.poly_args,
+                            i.nested(),
+                            expected_missing,
+                        );
                         if !poly && let Some(log) = self.resolved.as_mut() {
                             let mut i = *i;
                             i.logged_target = Some(expected.clone());
@@ -1089,6 +1108,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn reattribute_poly(
         &mut self,
         cand: &Cand,
@@ -1096,6 +1116,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         cargs: &mut CallArgs,
         polys: &[Option<merapi_types::PolyInstantiation>],
         nested: &[(u32, merapi_types::Instantiated)],
+        expected_missing: bool,
     ) {
         let mut installed = Vec::new();
         for (k, i) in nested {
@@ -1104,7 +1125,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 installed.push(*k);
             }
         }
-        self.reattribute_args(cand, phase, cargs, polys);
+        self.reattribute_args(cand, phase, cargs, polys, expected_missing);
         for k in installed {
             self.nested_insts.remove(&k);
         }
@@ -1116,6 +1137,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         phase: u8,
         cargs: &mut CallArgs,
         polys: &[Option<merapi_types::PolyInstantiation>],
+        expected_missing: bool,
     ) {
         let n = cand.params.len();
         for i in 0..cargs.poly.len() {
@@ -1144,6 +1166,19 @@ impl<'a, 'c> Attr<'a, 'c> {
                 cargs.types[i] = ArgType::Standalone(formal);
                 continue;
             }
+            let prev_decl = self.ecj_decl_expected.take();
+            if self.cx.sources.options.ecj.active && !expected_missing {
+                self.ecj_decl_expected = cand.unerased_params.as_ref().and_then(|p| {
+                    if cand.varargs && i + 1 >= p.len() {
+                        match p.last() {
+                            Some(Type::Array(e)) => Some((**e).clone()),
+                            other => other.cloned(),
+                        }
+                    } else {
+                        p.get(i).cloned()
+                    }
+                });
+            }
             let e = if matches!(strip(&node), ast::Expr::ConditionalExpr(_)) {
                 self.expr_targeted(&node, &formal)
             } else {
@@ -1152,6 +1187,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.expected = None;
                 e
             };
+            self.ecj_decl_expected = prev_decl;
             cargs.types[i] = ArgType::Standalone(e.ty.clone());
             cargs.exprs[i] = e;
         }

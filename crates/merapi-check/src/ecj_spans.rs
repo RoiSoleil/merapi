@@ -340,6 +340,19 @@ pub fn documented_fallthrough(sources: &Sources, file: merapi_span::FileId, pos:
 
 fn capture_anchor(root: &SyntaxNode, pos: TextSize) -> Option<TextSize> {
     let token = root.token_at_offset(pos).right_biased()?;
+    let mut paren = token
+        .parent_ancestors()
+        .find(|n| n.kind() == PAREN_EXPR && n.text_range().start() == pos);
+    while let Some(p) = paren {
+        let Some(expr) = ast::ParenExpr::cast(p).and_then(|p| p.expr()) else {
+            break;
+        };
+        match expr {
+            ast::Expr::ParenExpr(inner) => paren = Some(inner.syntax().clone()),
+            ast::Expr::MethodRef(m) => return Some(m.syntax().text_range().start()),
+            _ => break,
+        }
+    }
     token
         .parent_ancestors()
         .take_while(|n| n.text_range().start() <= pos)

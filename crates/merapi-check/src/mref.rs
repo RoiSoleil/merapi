@@ -274,7 +274,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 Some(Qual::Type(Type::parameterized(c, Vec::new(), outer)))
             }
             ast::Expr::NameExpr(_) | ast::Expr::FieldAccess(_) => {
-                match self.qualifier(&q, true, false) {
+                let prev = self.ecj_mref_lhs;
+                self.ecj_mref_lhs = true;
+                let qualified = self.qualifier(&q, true, false);
+                self.ecj_mref_lhs = prev;
+                match qualified {
                     Resolved::Type(c) if matches!(q, ast::Expr::NameExpr(_)) => {
                         let outer = self.ident_outer(c, q.syntax());
                         Some(Qual::Type(Type::parameterized(c, Vec::new(), outer)))
@@ -1754,12 +1758,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
                 let kind = match &**w {
                     Wildcard::Unbounded => 0u8,
+                    Wildcard::Extends(b) if b.class_id() == Some(self.model().object_class()) => 0,
                     Wildcard::Extends(_) => 1,
                     Wildcard::Super(_) => 2,
                 };
                 let bound = match &**w {
-                    Wildcard::Extends(b) | Wildcard::Super(b) => format!("{b:?}"),
-                    Wildcard::Unbounded => String::new(),
+                    Wildcard::Extends(b) | Wildcard::Super(b)
+                        if !(matches!(&**w, Wildcard::Extends(_))
+                            && b.class_id() == Some(self.model().object_class())) =>
+                    {
+                        format!("{b:?}")
+                    }
+                    _ => String::new(),
                 };
                 let mut hasher = std::hash::DefaultHasher::new();
                 std::hash::Hash::hash(&c.class, &mut hasher);
@@ -1892,7 +1902,17 @@ impl<'a, 'c> Attr<'a, 'c> {
     pub fn method_ref_expr(&mut self, m: &ast::MethodRef, pt: Option<Type>) -> Expr {
         let node = m.syntax();
         let pos = start(node);
-        let at = self.span_at(pos, node);
+        let at = if self.cx.sources.options.ecj.active {
+            let mut outer = node.clone();
+            while let Some(parent) = outer.parent()
+                && ast::ParenExpr::cast(parent.clone()).is_some()
+            {
+                outer = parent;
+            }
+            self.span_at(start(&outer), &outer)
+        } else {
+            self.span_at(pos, node)
+        };
         if !self.speculative {
             self.cx.mref_unchecked.borrow_mut().remove(&u32::from(pos));
         }
@@ -1987,7 +2007,17 @@ impl<'a, 'c> Attr<'a, 'c> {
         let lookup = match self.mref_lookup(&q, m, &desc.params, targs.as_deref()) {
             Ok(l) => l,
             Err(e) => {
-                self.mref_error(m, e);
+                if self.cx.sources.options.ecj.active
+                    && !self.speculative
+                    && !m.is_constructor_ref()
+                    && !e.fragment.starts_with("unexpected ")
+                {
+                    let name = Self::mref_name(m).unwrap_or_default();
+                    let text = self.ecj_dangling_text(&q, &name, &desc);
+                    self.functional_error(at, "invalid method reference", &text);
+                } else {
+                    self.mref_error(m, e);
+                }
                 return Expr::error(pos);
             }
         };
@@ -2134,13 +2164,20 @@ impl<'a, 'c> Attr<'a, 'c> {
                         MethodType::new(lookup.args.clone(), p.return_type(mt), Vec::new())
                     }
                     None => {
-                        self.mref_return_error(at, &lookup, targeted_error.as_ref());
+                        if let Some(text) =
+                            self.ecj_mref_dangling(&q, m, &lookup, &desc, targs.as_deref())
+                        {
+                            self.functional_error(at, "invalid method reference", &text);
+                        } else {
+                            self.mref_return_error(at, &lookup, targeted_error.as_ref());
+                        }
                         return Expr::error(pos);
                     }
                 }
             }
         };
         let mut ecj_ast_thrown: Vec<String> = Vec::new();
+        let mut ecj_missing_reported = false;
         if self.cx.sources.options.ecj.active
             && !self.speculative
             && let Some(mid) = lookup.method
@@ -2179,7 +2216,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             } else {
                 &desc.params
             };
-            if let Some((shown_params, missing, ast_thrown)) = self.ecj_mref_missing_info(
+            let ecj_missing = self.ecj_mref_missing_info(
                 mid,
                 &shown_params,
                 &shown_ret,
@@ -2189,7 +2226,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 explicit_targs,
                 desc_params,
                 Some(&desc.ret),
-            ) {
+            );
+            if let Some((shown_params, missing, ast_thrown)) = ecj_missing.clone() {
+                ecj_missing_reported = true;
                 ecj_ast_thrown = ast_thrown;
                 let owner = self.mref_missing_owner(&q, &lookup, &desc, mid);
                 let name = if lookup.kind == Kind::Ctor {
@@ -2203,6 +2242,25 @@ impl<'a, 'c> Attr<'a, 'c> {
                     &[owner, name, shown_params, missing],
                 );
             }
+        }
+        if !ecj_missing_reported
+            && let Some(text) = self.ecj_mref_dangling(&q, m, &lookup, &desc, targs.as_deref())
+        {
+            self.functional_error(at, "invalid method reference", &text);
+            return Expr::error(pos);
+        }
+        if !ecj_missing_reported
+            && let Some((params, name, missing)) =
+                self.ecj_mref_container_missing(&lookup, &desc, targs.as_deref())
+            && let Some(mid) = lookup.method
+        {
+            let owner = self.types().class_symbol(mid.class);
+            self.error(
+                messages::MISSING_TYPE_IN_METHOD,
+                at,
+                &[owner, name, params, missing],
+            );
+            return Expr::error(pos);
         }
         let mut res_ty = self.mref_result_type(&lookup, &inst);
         if unchecked {
@@ -2421,6 +2479,288 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.types().take_capture_where()
         );
         self.error(messages::FUNCTIONAL_PROB, at, &[msg, frag]);
+    }
+
+    fn ecj_is_object_ty(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Class(c) if c.class == self.syms().object && c.args.is_empty() && c.outer.is_none())
+    }
+
+    fn ecj_decl_descriptor_params(&self, desc: &MethodType) -> Option<Vec<Type>> {
+        if !self.cx.sources.options.ecj.active {
+            return None;
+        }
+        let hint = self.ecj_decl_expected.as_ref()?;
+        let original = self.target_info(hint, None, false).ok()?;
+        (original.desc.params.len() == desc.params.len()).then(|| original.desc.params.to_vec())
+    }
+
+    fn ecj_dangling_text(&self, q: &Qual, name: &str, desc: &MethodType) -> String {
+        let ty = q.ty();
+        let short = crate::unused::Short(self.model());
+        let site = self
+            .types()
+            .erasure(ty)
+            .class_id()
+            .map_or_else(|| short.short_type(ty), |c| self.ecj_site_name(ty, c));
+        let params = self
+            .ecj_decl_descriptor_params(desc)
+            .unwrap_or_else(|| desc.params.to_vec());
+        let captured: Vec<Type> = params
+            .iter()
+            .map(|t| {
+                self.types()
+                    .mt
+                    .map_or_else(|| t.clone(), |mt| mt.capture(t))
+            })
+            .collect();
+        let params = self.ecj_captured_types(&captured);
+        format!("The type {site} does not define {name}({params}) that is applicable here")
+    }
+
+    fn ecj_type_vars(&self, t: &Type, out: &mut HashSet<TypeVarId>) {
+        match t {
+            Type::Array(e) => self.ecj_type_vars(e, out),
+            Type::Class(c) => {
+                if let Some(o) = &c.outer {
+                    self.ecj_type_vars(o, out);
+                }
+                for a in &c.args {
+                    self.ecj_type_vars(a, out);
+                }
+            }
+            Type::TypeVar(v) => {
+                out.insert(*v);
+            }
+            Type::Wildcard(w) => {
+                if let Wildcard::Extends(b) | Wildcard::Super(b) = &**w {
+                    self.ecj_type_vars(b, out);
+                }
+            }
+            Type::Captured(c) => {
+                self.ecj_type_vars(&c.lower, out);
+                if let Wildcard::Extends(b) | Wildcard::Super(b) = &c.wildcard {
+                    self.ecj_type_vars(b, out);
+                }
+            }
+            Type::Intersection(i) => {
+                for c in &i.components {
+                    self.ecj_type_vars(c, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn ecj_param_missing(&self, mid: MethodId, p: &Type) -> bool {
+        if self.ecj_mref_type_missing(p) {
+            return true;
+        }
+        let mut vars = HashSet::new();
+        self.ecj_type_vars(p, &mut vars);
+        vars.into_iter().any(|v| {
+            let (_, bounds) = self.ecj_mref_bounds(mid, v);
+            bounds.first().is_some_and(|(_, missing)| *missing)
+        })
+    }
+
+    fn ecj_container_target_ok(&self, target: &Type) -> bool {
+        if matches!(target, Type::Void) || self.ecj_is_object_ty(target) {
+            return true;
+        }
+        match target {
+            Type::Array(e) => {
+                matches!(&**e, Type::Class(c) if c.class == self.syms().object && c.args.is_empty() && c.outer.is_none())
+            }
+            Type::Class(c) => c.args.is_empty() && !self.types().type_params(c.class).is_empty(),
+            _ => false,
+        }
+    }
+
+    fn ecj_mref_dangling(
+        &self,
+        q: &Qual,
+        m: &ast::MethodRef,
+        lookup: &Lookup,
+        desc: &MethodType,
+        targs: Option<&[Type]>,
+    ) -> Option<String> {
+        if !self.cx.sources.options.ecj.active || self.speculative || m.is_constructor_ref() {
+            return None;
+        }
+        let mid = lookup.method?;
+        let minfo = self.model().method(mid)?;
+        let name = Self::mref_name(m)?;
+        let text = || self.ecj_dangling_text(q, &name, desc);
+        if lookup.kind != Kind::Ctor
+            && minfo.params.iter().any(|p| self.ecj_param_missing(mid, p))
+            && desc.params.iter().any(|a| !self.ecj_mref_type_missing(a))
+        {
+            return Some(text());
+        }
+        if minfo.type_params.is_empty() {
+            return None;
+        }
+        if targs.is_none() && desc.params.iter().any(|t| self.ecj_mref_type_missing(t)) {
+            return Some(text());
+        }
+        if let Some(ta) = targs {
+            if ta.len() != minfo.type_params.len() {
+                return Some(text());
+            }
+            for v in minfo.type_params.iter() {
+                let (_, bounds) = self.ecj_mref_bounds(mid, *v);
+                for (j, (b, missing)) in bounds.iter().enumerate() {
+                    if !*missing {
+                        continue;
+                    }
+                    let bsub = self.types().subst(b, &minfo.type_params, ta);
+                    if matches!(bsub, Type::Array(_)) {
+                        continue;
+                    }
+                    if j == 0 {
+                        return Some(text());
+                    }
+                }
+            }
+            return None;
+        }
+        for v in minfo.type_params.iter() {
+            let (from_ast, bounds) = self.ecj_mref_bounds(mid, *v);
+            let Some((_, first_missing)) = bounds.first() else {
+                continue;
+            };
+            if !*first_missing {
+                continue;
+            }
+            let extras = &bounds[1..];
+            if from_ast {
+                if extras.iter().any(|(_, missing)| !*missing) {
+                    return Some(text());
+                }
+            } else if !extras.is_empty() {
+                return Some(text());
+            }
+            if !crate::generics::mentions(&minfo.ret, &[*v]) {
+                continue;
+            }
+            if matches!(&minfo.ret, Type::TypeVar(x) if *x == *v) {
+                if matches!(desc.ret, Type::Void) || self.ecj_is_object_ty(&desc.ret) {
+                    continue;
+                }
+                return Some(text());
+            }
+            if self.ecj_container_target_ok(&desc.ret) {
+                continue;
+            }
+            return Some(text());
+        }
+        None
+    }
+
+    fn ecj_mref_container_missing(
+        &self,
+        lookup: &Lookup,
+        desc: &MethodType,
+        targs: Option<&[Type]>,
+    ) -> Option<(String, String, String)> {
+        if !self.cx.sources.options.ecj.active || self.speculative || targs.is_some() {
+            return None;
+        }
+        let mid = lookup.method?;
+        let minfo = self.model().method(mid)?;
+        if minfo.type_params.is_empty() {
+            return None;
+        }
+        for v in minfo.type_params.iter() {
+            let (from_ast, bounds) = self.ecj_mref_bounds(mid, *v);
+            let Some((first, true)) = bounds.first() else {
+                continue;
+            };
+            let extras = &bounds[1..];
+            if from_ast {
+                if extras.iter().any(|(_, missing)| !*missing) {
+                    continue;
+                }
+            } else if !extras.is_empty() {
+                continue;
+            }
+            if !crate::generics::mentions(&minfo.ret, &[*v]) {
+                continue;
+            }
+            if matches!(&minfo.ret, Type::TypeVar(x) if *x == *v) {
+                if !(matches!(desc.ret, Type::Void) || self.ecj_is_object_ty(&desc.ret)) {
+                    continue;
+                }
+            } else if !self.ecj_container_target_ok(&desc.ret) {
+                continue;
+            }
+            let varargs = minfo.flags.contains(Flags::VARARGS);
+            let count = minfo.params.len();
+            let params = minfo
+                .params
+                .iter()
+                .enumerate()
+                .map(|(i, t)| match t {
+                    Type::Array(e) if varargs && i + 1 == count => {
+                        format!("{}...", self.ecj_short_type(e))
+                    }
+                    _ => self.ecj_short_type(t),
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let missing = self
+                .ecj_mref_missing_leaf_name(first)
+                .unwrap_or_else(|| self.ecj_short_type(first));
+            return Some((params, minfo.name.to_string(), missing));
+        }
+        None
+    }
+
+    fn ecj_mref_missing_leaf_name(&self, t: &Type) -> Option<String> {
+        match t {
+            Type::Class(c) => {
+                if crate::enter::is_unresolved_class(self.model(), c.class) {
+                    match &c.outer {
+                        None => Some(self.ecj_short_type(&Type::class(c.class))),
+                        Some(outer) => self.ecj_mref_missing_leaf_name(outer).or_else(|| {
+                            c.args
+                                .iter()
+                                .find_map(|a| self.ecj_mref_missing_leaf_name(a))
+                        }),
+                    }
+                } else if self.may_be_bad_class_head(c.class) {
+                    Some(self.ecj_short_type(&Type::class(c.class)))
+                } else {
+                    c.outer
+                        .as_ref()
+                        .and_then(|o| self.ecj_mref_missing_leaf_name(o))
+                        .or_else(|| {
+                            c.args
+                                .iter()
+                                .find_map(|a| self.ecj_mref_missing_leaf_name(a))
+                        })
+                }
+            }
+            Type::Array(e) => self.ecj_mref_missing_leaf_name(e),
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Extends(b) | Wildcard::Super(b) => self.ecj_mref_missing_leaf_name(b),
+                Wildcard::Unbounded => None,
+            },
+            Type::Captured(c) => {
+                self.ecj_mref_missing_leaf_name(&c.lower)
+                    .or_else(|| match &c.wildcard {
+                        Wildcard::Extends(b) | Wildcard::Super(b) => {
+                            self.ecj_mref_missing_leaf_name(b)
+                        }
+                        Wildcard::Unbounded => None,
+                    })
+            }
+            Type::Intersection(i) => i
+                .components
+                .iter()
+                .find_map(|c| self.ecj_mref_missing_leaf_name(c)),
+            _ => None,
+        }
     }
 
     fn target_free_return(&self, lookup: &Lookup) -> bool {

@@ -1067,6 +1067,10 @@ impl Attr<'_, '_> {
             let e = self.field_expr(site, f, None, pos, at, at, kind, at, false);
             return Resolved::Value(e);
         }
+        if self.ecj_mref_lhs && self.cx.sources.options.ecj.active {
+            self.error(messages::UNDEFINED_NAME, at, &[name]);
+            return Resolved::Error;
+        }
         let location = self.location();
         self.error(messages::CANT_RESOLVE_VAR, at, &[name, location]);
         Resolved::Error
@@ -1184,11 +1188,17 @@ impl Attr<'_, '_> {
                     &package,
                     self.span_at(crate::attr::pref(site_node), site_node),
                     !self.constant_only,
-                    ecj_site,
+                    ecj_site.clone(),
                 ) {
                     if !self.constant_only {
                         self.diags.push(d);
                     }
+                } else if self.ecj_mref_lhs
+                    && self.cx.sources.options.ecj.active
+                    && let Some(site) = &ecj_site
+                    && self.ecj_mref_qualified_error(module, site)
+                {
+                    return Resolved::Error;
                 } else if !model.package_exists(pid) && !has_sources {
                     self.error(messages::PACKAGE_DOES_NOT_EXIST, at, &[p]);
                 } else {
@@ -1275,6 +1285,11 @@ impl Attr<'_, '_> {
                 }
                 if this_or_super(site_node) {
                     self.error(messages::CANT_RESOLVE_VAR_NO_LOCATION, at, &[name]);
+                    return Resolved::Error;
+                }
+                if self.ecj_mref_lhs && self.cx.sources.options.ecj.active {
+                    let name_at = Span::new(self.cx.file, tok.text_range());
+                    self.error(messages::CANT_RESOLVE_VAR_NO_LOCATION, name_at, &[name]);
                     return Resolved::Error;
                 }
                 let location = self.types().location(c);
@@ -1440,6 +1455,53 @@ impl Attr<'_, '_> {
                 }
             }
         }
+    }
+
+    fn ecj_mref_qualified_error(
+        &mut self,
+        module: merapi_model::ModuleId,
+        site: &crate::modules::PackageSite,
+    ) -> bool {
+        let segments: Vec<&str> = site.full.split('.').collect();
+        if segments.len() < 2 || site.ranges.len() != segments.len() {
+            return false;
+        }
+        let file_index = self.cx.scope.file_index;
+        let model = self.model();
+        let last = segments.len() - 1;
+        for i in 0..segments.len() {
+            if i == last {
+                let start = site.west.unwrap_or_else(|| site.ranges[0].start());
+                let end = site.east.unwrap_or_else(|| site.ranges[last].end());
+                let at = Span::new(site.file, merapi_span::TextRange::new(start, end));
+                let compound = segments.join(".");
+                self.error(messages::CANT_RESOLVE_TYPE, at, &[compound, String::new()]);
+                return true;
+            }
+            let package = segments[..=i].join("/");
+            if model.package_prefix_exists(module, &package) {
+                continue;
+            }
+            let internal = segments[..=i].join("/");
+            let is_type = self.cx.sources.find(model, file_index, &internal).is_some()
+                || model.find_in_any_module(&internal).is_some();
+            if is_type {
+                let at = Span::new(site.file, site.ranges[i + 1]);
+                self.error(
+                    messages::CANT_RESOLVE_VAR_NO_LOCATION,
+                    at,
+                    &[segments[i + 1].to_string()],
+                );
+                return true;
+            }
+            let start = site.west.unwrap_or_else(|| site.ranges[0].start());
+            let end = site.ranges[i].end();
+            let at = Span::new(site.file, merapi_span::TextRange::new(start, end));
+            let compound = segments[..=i].join(".");
+            self.error(messages::UNDEFINED_NAME, at, &[compound]);
+            return true;
+        }
+        false
     }
 
     pub fn value_location(&self, e: &Expr, site_node: &SyntaxNode) -> String {
