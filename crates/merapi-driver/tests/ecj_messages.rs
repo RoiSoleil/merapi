@@ -3860,3 +3860,41 @@ fn ecj_multiple_encodings_warn_on_stdout_in_sorted_order() {
         "Found encoding ISO-8859-1. A different encoding was specified: UTF-8\nFound encoding US-ASCII. Different encodings were specified: ISO-8859-1, UTF-8\nMultiple encoding specified: ISO-8859-1, US-ASCII, UTF-8. The default encoding has been set to US-ASCII\n"
     );
 }
+
+#[test]
+fn ecj_missing_file_has_no_usage_trailer() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    for args in [
+        &["--mode=ecj", "-d", "none", "Missing.java"][..],
+        &[
+            "--mode=ecj",
+            "-d",
+            "none",
+            "Missing.java",
+            "AlsoMissing.java",
+        ][..],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .env("CLASSPATH", ".")
+            .args(args)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert_eq!(output.status.code(), Some(255), "{stdout}{stderr}");
+        assert_eq!(stdout, "");
+        assert_eq!(
+            stderr,
+            args[3..]
+                .iter()
+                .map(|file| format!("File {file} is missing\n"))
+                .collect::<String>()
+        );
+    }
+}

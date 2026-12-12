@@ -685,7 +685,9 @@ fn compile(
         status = ExitCode::CommandLine;
     }
     if status == ExitCode::CommandLine {
-        let _ = write!(out.stderr, "{}", usage_text(options.mode));
+        if options.mode != Mode::Ecj {
+            let _ = write!(out.stderr, "{}", usage_text(options.mode));
+        }
         return status;
     }
     if status == ExitCode::Error {
