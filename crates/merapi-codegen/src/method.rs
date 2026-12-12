@@ -197,6 +197,7 @@ pub struct MethodGen<'a, 'u> {
     ctor_pos: TextSize,
     segment_group: u32,
     has_bindings: bool,
+    pattern_handler: bool,
     stored: Vec<bool>,
     suppress_seal: usize,
 }
@@ -384,6 +385,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             ctor_pos: TextSize::from(0),
             segment_group: 0,
             has_bindings: false,
+            pattern_handler: false,
             stored: Vec::new(),
             suppress_seal: 0,
             strict_fields: Vec::new(),
@@ -425,7 +427,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     code: 0x40,
                     kind: VarKind::Param,
                     ranges: Vec::new(),
-                    open_range: None,
+                    open_range: Some((start, 0)),
                     name: Symbol::intern("this"),
                     descriptor: format!("L{};", unit.name),
                     signature: model
@@ -654,7 +656,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     },
                     kind: var.kind,
                     ranges: Vec::new(),
-                    open_range: None,
+                    open_range: match var.kind {
+                        VarKind::Binding | VarKind::PreservedBinding => None,
+                        _ if defined => Some((start, self.insns)),
+                        _ => None,
+                    },
                 });
             }
             if pushed_tracked {
@@ -729,13 +735,15 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn sync_binding_ranges(&mut self, at: Label) {
-        if !self.has_bindings {
+        if !self.has_bindings && !self.pattern_handler {
             return;
         }
         let mut actions: Vec<(usize, usize, bool)> = Vec::new();
         for (si, scope) in self.scopes.iter().enumerate() {
             for (vi, v) in scope.iter().enumerate() {
-                if !matches!(v.kind, VarKind::Binding | VarKind::PreservedBinding) {
+                if !matches!(v.kind, VarKind::Binding | VarKind::PreservedBinding)
+                    && !self.pattern_handler
+                {
                     continue;
                 }
                 let defined = self.state.is_defined(v.slot as usize);
@@ -763,7 +771,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn close_var(&mut self, v: OpenVar, end: Label) {
-        let tracked = matches!(v.kind, VarKind::Binding | VarKind::PreservedBinding);
+        let tracked =
+            matches!(v.kind, VarKind::Binding | VarKind::PreservedBinding) || !v.ranges.is_empty();
         let mut segments = v.ranges;
         if let Some((start, stamp)) = v.open_range {
             if self.insns > stamp {
@@ -2009,7 +2018,6 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 }
                 for scope in self.scopes.iter_mut().flatten() {
                     if scope.slot == slot
-                        && matches!(scope.kind, VarKind::Binding | VarKind::PreservedBinding)
                         && scope.open_range.is_none()
                         && self.bound.contains(&scope.start)
                     {
