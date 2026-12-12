@@ -2990,6 +2990,54 @@ fn ecj_broken_invocation_arguments_report_insert_and_no_cascade() {
 }
 
 #[test]
+fn ecj_broken_resource_initializer_reports_no_autocloseable_cascade() {
+    let missing = "Syntax error on token \"=\", VariableInitializer expected after this token";
+    let cases: [(&str, Vec<&str>); 8] = [
+        (
+            "public class T { void m() { try (int x = ;) { } } }\n",
+            vec![missing],
+        ),
+        (
+            "public class T { void m() { try (String x = ;) { } } }\n",
+            vec![missing],
+        ),
+        (
+            "public class T { void m() { try (Missing x = ;) { } } }\n",
+            vec![missing],
+        ),
+        (
+            "public class T { void m() { try (int x = ;) { undef(); } } }\n",
+            vec![missing],
+        ),
+        (
+            "public class T { void m() { try (int x = ;) { } catch (Exception e) { undef(); } } }\n",
+            vec![missing],
+        ),
+        (
+            "public class T { void m() { try (int x = ; int y = ;) { } } }\n",
+            vec![missing, missing],
+        ),
+        (
+            "public class T { void m() { try (int x = 1) { } } }\n",
+            vec!["The resource type int does not implement java.lang.AutoCloseable"],
+        ),
+        (
+            "public class T { void m() { try (Missing x = null) { undef(); } } }\n",
+            vec![
+                "Missing cannot be resolved to a type",
+                "The method undef() is undefined for the type T",
+            ],
+        ),
+    ];
+    for (source, expected) in cases {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}");
+    }
+}
+
+#[test]
 fn ecj_package_clash_from_requires_reads_like_ecj() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");

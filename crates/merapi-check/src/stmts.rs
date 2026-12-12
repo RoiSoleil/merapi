@@ -64,6 +64,18 @@ impl Attr<'_, '_> {
     }
 
     pub(crate) fn try_stmt(&mut self, t: &ast::TryStmt, node: &SyntaxNode) -> StmtKind {
+        if self.cx.sources.options.ecj.active
+            && t.resources().is_some_and(|spec| {
+                spec.resources().any(|r| {
+                    r.declarator().is_some_and(|d| {
+                        d.initializer().is_none()
+                            && d.syntax().children_with_tokens().any(|e| e.kind() == EQ)
+                    })
+                })
+            })
+        {
+            return StmtKind::Empty;
+        }
         let id = self.cx.next_id();
         self.scopes.push(Vec::new());
         let mut resources = Vec::new();
