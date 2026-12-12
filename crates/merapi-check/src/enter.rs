@@ -22,6 +22,7 @@ thread_local! {
     static SUPERS: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
     static IMPORTS: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
     static STATIC_TYPE_ERROR: std::cell::Cell<Option<ClassId>> = const { std::cell::Cell::new(None) };
+    static PRESERVE_UNRESOLVED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 #[derive(Clone)]
@@ -5854,7 +5855,7 @@ impl TypeScope<'_> {
             ast::Type::VoidType(_) => Type::Void,
             ast::Type::ArrayType(a) => match a.element() {
                 Some(e) => {
-                    let inner = self.resolve_type(&e, diagnostics);
+                    let inner = self.with_preserve(|| self.resolve_type(&e, diagnostics));
                     if matches!(inner, Type::Error) {
                         Type::Error
                     } else {
@@ -5899,7 +5900,7 @@ impl TypeScope<'_> {
         let Some(bound) = w.bound() else {
             return Type::Wildcard(std::sync::Arc::new(Wildcard::Unbounded));
         };
-        let ty = self.resolve_type(&bound, diagnostics);
+        let ty = self.with_preserve(|| self.resolve_type(&bound, diagnostics));
         if matches!(ty, Type::Error) {
             return Type::Error;
         }
@@ -5926,6 +5927,45 @@ impl TypeScope<'_> {
             .arg(shown)
             .arg(required)
             .at(node_span(self.file_id(), crate::attr::start(node), node))
+    }
+
+    fn preserve_active(&self) -> bool {
+        !self.sources.options.ecj.active && PRESERVE_UNRESOLVED.with(|d| d.get() > 0)
+    }
+
+    fn with_preserve<R>(&self, f: impl FnOnce() -> R) -> R {
+        PRESERVE_UNRESOLVED.with(|d| d.set(d.get() + 1));
+        let r = f();
+        PRESERVE_UNRESOLVED.with(|d| d.set(d.get().saturating_sub(1)));
+        r
+    }
+
+    fn is_unresolved_class(&self, class: ClassId) -> bool {
+        matches!(self.model.source(class), ClassSource::Missing)
+            && !self
+                .model
+                .source_requested(self.model.class_name(class).as_str())
+    }
+
+    fn unresolved_class_id(&self, name: &str) -> Option<ClassId> {
+        if !self.preserve_active() {
+            return None;
+        }
+        let file = &self.sources.files[self.file_index];
+        let internal = if file.package.as_str().is_empty() {
+            name.to_string()
+        } else {
+            format!("{}/{}", file.package, name)
+        };
+        if self.model.source_requested(&internal) {
+            return None;
+        }
+        let class = self.model.enter_class(file.module, &internal);
+        self.is_unresolved_class(class).then_some(class)
+    }
+
+    fn type_mentions_unresolved(&self, t: &Type) -> bool {
+        mentions_unresolved_class(self.model, t)
     }
 
     pub fn type_args(
@@ -6048,7 +6088,10 @@ impl TypeScope<'_> {
                     Lookup::Erroneous => return (Type::Error, false),
                     _ => match self.type_or_package(ct, diagnostics, false) {
                         TypeOrPackage::Type(c) => c,
-                        _ => return (Type::Error, false),
+                        _ => match self.unresolved_class_id(&name) {
+                            Some(c) => c,
+                            None => return (Type::Error, false),
+                        },
                     },
                 }
             }
@@ -6063,7 +6106,7 @@ impl TypeScope<'_> {
                             )
                         })) =>
             {
-                let (qt, _) = self.resolve_generic_class(&q, diagnostics);
+                let (qt, _) = self.with_preserve(|| self.resolve_generic_class(&q, diagnostics));
                 let Some(tok) = name_tok.clone() else {
                     return (Type::Error, false);
                 };
@@ -6127,7 +6170,10 @@ impl TypeScope<'_> {
                     _ => qt,
                 };
                 let Some(owner) = qt.class_id() else {
-                    return (Type::Error, false);
+                    return match self.unresolved_class_id(&name) {
+                        Some(c) => (Type::class(c), false),
+                        None => (Type::Error, false),
+                    };
                 };
                 match self.member_type_at(owner, &name, ct.syntax()) {
                     Some(c) if via_type_var && !self.sources.has_outer_instance(self.model, c) => c,
@@ -6170,11 +6216,25 @@ impl TypeScope<'_> {
                                     },
                                 ),
                             );
+                            if self.preserve_active() && self.type_mentions_unresolved(&qt) {
+                                return (Type::class(c), false);
+                            }
                             return (Type::Error, false);
                         }
                         c
                     }
                     None => {
+                        if self.preserve_active() && self.type_mentions_unresolved(&qt) {
+                            if let Some(args) = ct.type_arguments()
+                                && !args.is_diamond()
+                            {
+                                let _ = self.with_preserve(|| self.type_args(&args, diagnostics));
+                            }
+                            return match self.unresolved_class_id(&name) {
+                                Some(c) => (Type::class(c), false),
+                                None => (Type::Error, false),
+                            };
+                        }
                         if self.sources.options.ecj.active {
                             if !self.ecj_cycle_ref(ct) {
                                 diagnostics.push(
@@ -6255,10 +6315,26 @@ impl TypeScope<'_> {
                             .or_else(|| self.raw_enclosing(c));
                         c
                     }
-                    _ => return (Type::Error, false),
+                    _ => {
+                        let leaf = ct
+                            .name()
+                            .or_else(|| {
+                                ct.syntax()
+                                    .children()
+                                    .find_map(ast::NameExpr::cast)
+                                    .and_then(|n| n.name())
+                            })
+                            .map(|t| ast::token_name(&t).to_string())
+                            .and_then(|n| self.unresolved_class_id(&n));
+                        match leaf {
+                            Some(c) => c,
+                            None => return (Type::Error, false),
+                        }
+                    }
                 }
             }
         };
+        let missing = self.preserve_active() && self.is_unresolved_class(class);
         let bad = if let Some(d) = self.bad_class_access(ct, class) {
             diagnostics.push(d);
             true
@@ -6273,7 +6349,7 @@ impl TypeScope<'_> {
             }
         });
         let Some(args) = ct.type_arguments() else {
-            if bad {
+            if bad || missing {
                 return (Type::class(class), false);
             }
             return match outer {
@@ -6286,10 +6362,10 @@ impl TypeScope<'_> {
         if args.is_diamond() {
             return (Type::class(class), true);
         }
-        let Some(actuals) = self.type_args(&args, diagnostics) else {
+        let Some(actuals) = self.with_preserve(|| self.type_args(&args, diagnostics)) else {
             return (Type::Error, false);
         };
-        if bad {
+        if bad || missing {
             return (Type::class(class), false);
         }
         let formals = self.param_count(class);
@@ -6755,8 +6831,33 @@ pub fn bad_scope_class_file(
     Some(d)
 }
 
+pub fn mentions_unresolved_class(model: &Model, t: &Type) -> bool {
+    match t {
+        Type::Class(c) => {
+            (matches!(model.source(c.class), ClassSource::Missing)
+                && !model.source_requested(model.class_name(c.class).as_str()))
+                || c.args.iter().any(|a| mentions_unresolved_class(model, a))
+                || c.outer
+                    .as_ref()
+                    .is_some_and(|o| mentions_unresolved_class(model, o))
+        }
+        Type::Array(e) => mentions_unresolved_class(model, e),
+        Type::Wildcard(w) => match &**w {
+            Wildcard::Extends(b) | Wildcard::Super(b) => mentions_unresolved_class(model, b),
+            Wildcard::Unbounded => false,
+        },
+        Type::Intersection(i) => i
+            .components
+            .iter()
+            .any(|c| mentions_unresolved_class(model, c)),
+        _ => false,
+    }
+}
+
 pub fn is_erroneous_class(model: &Model, class: ClassId) -> bool {
     is_bad_class_file(model, class)
+        || (matches!(model.source(class), ClassSource::Missing)
+            && !model.source_requested(model.class_name(class).as_str()))
         || (matches!(
             model.source(class),
             merapi_model::ClassSource::Platform | merapi_model::ClassSource::Bytes(_)

@@ -1547,6 +1547,8 @@ impl<'a, 'c> Attr<'a, 'c> {
     pub fn is_unchecked_conversion(&self, s: &Type, t: &Type) -> bool {
         s.is_reference()
             && t.is_reference()
+            && !crate::enter::mentions_unresolved_class(self.model(), s)
+            && !crate::enter::mentions_unresolved_class(self.model(), t)
             && self.types().is_subtype_unchecked(s, t) == crate::generics::Conversion::Unchecked
     }
 

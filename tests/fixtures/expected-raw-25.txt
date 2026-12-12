@@ -1045,3 +1045,7 @@ errors/bad-class-file-param-null-cond-wild-mref-null-yield
 errors/bad-class-file-param-null-cond-wild-mref-yield-null
 errors/bad-class-file-param-null-cond-wild-mref-nested-yield
 errors/bad-class-file-param-null-cond-wild-mref-switch-yield
+errors/param-null-ctor-this-unresolved-nested-list
+errors/param-null-method-unresolved-nested-list
+errors/param-null-ctor-this-unresolved-array
+errors/param-null-method-unresolved-nested-map

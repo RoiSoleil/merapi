@@ -1040,7 +1040,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             return true;
         }
-        if conv == Conversion::Unchecked {
+        if conv == Conversion::Unchecked
+            && !crate::enter::mentions_unresolved_class(self.model(), patt_ty)
+        {
             let args = [self.display(&shown(self)), self.display(patt_ty)];
             self.error(messages::INSTANCEOF_REIFIABLE_NOT_SAFE, at, &args);
             return false;
