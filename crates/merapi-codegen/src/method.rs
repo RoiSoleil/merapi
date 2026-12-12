@@ -1028,6 +1028,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             let mut emitter = crate::annotations::Emitter {
                 model: self.model,
                 descriptors: Vec::new(),
+                last_default: (0, 0),
             };
             for attr in emitter.code_annotations(self.pool, &entries) {
                 self.code.attributes.insert(at, attr);

@@ -12,6 +12,7 @@ pub type LocalAnno = (Compound, Vec<(u8, u8)>, u8, Label, Label, u16, u32);
 pub(crate) struct Emitter<'m> {
     pub model: &'m Model,
     pub descriptors: Vec<String>,
+    pub last_default: (usize, usize),
 }
 
 impl Emitter<'_> {
@@ -216,9 +217,11 @@ impl Emitter<'_> {
 
     pub fn member(&mut self, pool: &mut ConstantPoolBuilder, m: &MemberAnnotations) -> Vec<Attr> {
         let mut out = Vec::new();
+        let default_start = self.descriptors.len();
         if let Some(d) = &m.default {
             out.push(Attr::AnnotationDefault(self.value(pool, d)));
         }
+        self.last_default = (default_start, self.descriptors.len());
         out.extend(self.declaration(pool, &m.decl));
         out.extend(self.types(pool, &m.types));
         if !m.params.is_empty() {
