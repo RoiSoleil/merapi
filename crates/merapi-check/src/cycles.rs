@@ -206,6 +206,13 @@ impl Checker<'_> {
             if let Some(c) = self.sources.find(self.model, file_index, &internal) {
                 return self.of(Some(c));
             }
+            let owner = self.import_owner(ctx, file_index, &import.texts);
+            if matches!(owner, Res::Class(_) | Res::Binary(_))
+                && let found @ (Res::Class(_) | Res::Binary(_)) =
+                    self.member(&owner, name, ctx, &mut Vec::new())
+            {
+                return found;
+            }
         }
         if let Some(c) = self
             .sources
