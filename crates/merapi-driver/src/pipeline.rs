@@ -1957,9 +1957,40 @@ pub fn compile(
                         .copied()
                         .map(|(f, p)| (f, p, false)),
                 );
+            let fatal_optional = options.ecj.as_ref().is_some_and(|c| {
+                c.enabled("org.eclipse.jdt.core.compiler.problem.fatalOptionalError")
+            });
+            let tagged = entered
+                .diagnostics
+                .iter()
+                .chain(&header_diags)
+                .chain(attributed.iter().flat_map(|(_, a)| {
+                    a.diagnostics
+                        .iter()
+                        .chain(&a.annotate_diagnostics)
+                        .chain(&a.validate_diagnostics)
+                }))
+                .filter(|d| {
+                    d.severity == merapi_diag::Severity::Error
+                        && !ecj_flow_error(d)
+                        && !merapi_check::unused::is_lambda_missing_return(&sources_db, d)
+                        && (fatal_optional || ecj_mandatory(d))
+                })
+                .filter_map(|d| {
+                    d.primary
+                        .as_ref()
+                        .map(|l| (l.span.file, l.span.range.start()))
+                })
+                .chain(restricted_errors.iter().copied());
             (
                 merapi_check::unused::UseIndex::new(&sources_db),
-                merapi_check::unused::Tainted::new(&sources_db, &model, errors, &broken_files),
+                merapi_check::unused::Tainted::new(
+                    &sources_db,
+                    &model,
+                    errors,
+                    tagged,
+                    &broken_files,
+                ),
             )
         });
         let flows: Vec<Option<(Vec<Diagnostic>, Vec<Diagnostic>)>> = attributed
@@ -2134,6 +2165,7 @@ pub fn compile(
                                 !tainted.covers_at(&sources_db, l.span.file, l.span.range.start())
                             }))
                             && !tainted.flow_suppressed(d)
+                            && !tainted.suppress_lambda_missing(&sources_db, d)
                     })
                     .cloned()
                     .collect();
@@ -2573,6 +2605,10 @@ fn needs_package_info(
 fn ecj_flow_error(d: &Diagnostic) -> bool {
     d.key == merapi_check::messages::CANT_ASSIGN_FINAL_FIELD
         || d.key == merapi_check::messages::CANT_ASSIGN_FINAL
+}
+
+fn ecj_mandatory(d: &Diagnostic) -> bool {
+    crate::ecj::problem_for_template(d.key.ecj).is_none_or(|p| p.option.is_none())
 }
 
 fn compact_diags(options: &Options) -> bool {

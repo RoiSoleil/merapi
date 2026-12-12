@@ -91,6 +91,7 @@ impl UseIndex {
 
 pub struct Tainted {
     ranges: FxHashSet<(FileId, TextRange)>,
+    tagged: FxHashSet<(FileId, TextRange)>,
     files: FxHashSet<FileId>,
     flow: FxHashSet<(FileId, TextRange)>,
     dead_compounds: FxHashSet<(FileId, TextSize)>,
@@ -148,14 +149,60 @@ fn lambda_tags(lambda: &SyntaxNode, context: &SyntaxNode) -> SyntaxNode {
     }
 }
 
+fn error_tagged_range(root: &SyntaxNode, pos: TextSize) -> Option<TextRange> {
+    if pos > root.text_range().end() {
+        return None;
+    }
+    let token = root.token_at_offset(pos).right_biased()?;
+    let context = token.parent_ancestors().find(context_node)?;
+    let lambda = token
+        .parent_ancestors()
+        .take_while(|n| *n != context)
+        .find(|n| n.kind() == merapi_syntax::SyntaxKind::LAMBDA_EXPR);
+    let tagged = match lambda {
+        Some(lambda) => lambda_tags(&lambda, &context),
+        None => context,
+    };
+    Some(tagged.text_range())
+}
+
+fn lambda_at(sources: &Sources, file: FileId, pos: TextSize) -> Option<SyntaxNode> {
+    let f = sources.files.iter().find(|f| f.file == file)?;
+    let root = SyntaxNode::new_root(f.green.clone());
+    if pos >= root.text_range().end() {
+        return None;
+    }
+    let token = root.token_at_offset(pos).right_biased()?;
+    token.parent_ancestors().find(|n| {
+        n.kind() == merapi_syntax::SyntaxKind::LAMBDA_EXPR && n.text_range().start() == pos
+    })
+}
+
+pub fn is_lambda_missing_return(sources: &Sources, d: &Diagnostic) -> bool {
+    if d.key != messages::FUNCTIONAL_PROB
+        || !d
+            .args
+            .first()
+            .is_some_and(|a| a.contains("missing return value"))
+    {
+        return false;
+    }
+    let Some(l) = d.primary.as_ref() else {
+        return false;
+    };
+    lambda_at(sources, l.span.file, l.span.range.start()).is_some()
+}
+
 impl Tainted {
     pub fn new(
         sources: &Sources,
         model: &Model,
         errors: impl IntoIterator<Item = (FileId, TextSize, bool)>,
+        tagged_errors: impl IntoIterator<Item = (FileId, TextSize)>,
         broken: &[FileId],
     ) -> Tainted {
         let mut ranges = FxHashSet::default();
+        let mut tagged = FxHashSet::default();
         let mut exempt = FxHashSet::default();
         let mut nonexempt = FxHashSet::default();
         let mut files = FxHashSet::default();
@@ -167,6 +214,7 @@ impl Tainted {
         for file in broken {
             if let Some(root) = roots.get(file) {
                 ranges.insert((*file, root.text_range()));
+                tagged.insert((*file, root.text_range()));
                 nonexempt.insert((*file, root.text_range()));
             }
         }
@@ -175,27 +223,22 @@ impl Tainted {
             let Some(root) = roots.get(&file) else {
                 continue;
             };
-            if pos > root.text_range().end() {
-                continue;
-            }
-            let Some(token) = root.token_at_offset(pos).right_biased() else {
+            let Some(range) = error_tagged_range(root, pos) else {
                 continue;
             };
-            if let Some(context) = token.parent_ancestors().find(context_node) {
-                let lambda = token
-                    .parent_ancestors()
-                    .take_while(|n| *n != context)
-                    .find(|n| n.kind() == merapi_syntax::SyntaxKind::LAMBDA_EXPR);
-                let tagged = match lambda {
-                    Some(lambda) => lambda_tags(&lambda, &context),
-                    None => context,
-                };
-                ranges.insert((file, tagged.text_range()));
-                if is_exempt {
-                    exempt.insert((file, tagged.text_range()));
-                } else {
-                    nonexempt.insert((file, tagged.text_range()));
-                }
+            ranges.insert((file, range));
+            if is_exempt {
+                exempt.insert((file, range));
+            } else {
+                nonexempt.insert((file, range));
+            }
+        }
+        for (file, pos) in tagged_errors {
+            let Some(root) = roots.get(&file) else {
+                continue;
+            };
+            if let Some(range) = error_tagged_range(root, pos) {
+                tagged.insert((file, range));
             }
         }
         files.extend(broken.iter().copied());
@@ -214,6 +257,7 @@ impl Tainted {
         }
         Tainted {
             ranges,
+            tagged,
             files,
             flow: FxHashSet::default(),
             dead_compounds: FxHashSet::default(),
@@ -353,6 +397,27 @@ impl Tainted {
             && node
                 .ancestors()
                 .any(|n| self.ranges.contains(&(file, n.text_range())))
+    }
+
+    pub fn suppress_lambda_missing(&self, sources: &Sources, d: &Diagnostic) -> bool {
+        if self.tagged.is_empty()
+            || d.key != messages::FUNCTIONAL_PROB
+            || !d
+                .args
+                .first()
+                .is_some_and(|a| a.contains("missing return value"))
+        {
+            return false;
+        }
+        let Some(l) = d.primary.as_ref() else {
+            return false;
+        };
+        let Some(lambda) = lambda_at(sources, l.span.file, l.span.range.start()) else {
+            return false;
+        };
+        lambda
+            .ancestors()
+            .any(|n| self.tagged.contains(&(l.span.file, n.text_range())))
     }
 }
 
