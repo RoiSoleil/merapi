@@ -1726,7 +1726,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                     return Expr::error(pos);
                 }
                 Selection::None => {
-                    if !args.iter().any(Expr::is_error) {
+                    if !args.iter().any(Expr::is_error)
+                        && !crate::enter::is_erroneous_type(self.model(), &site_ty)
+                        && !matches!(&site, Site::Value(v) if crate::enter::is_erroneous_type(self.model(), &v.ty))
+                        && !targs.as_deref().is_some_and(|ts| {
+                            ts.iter()
+                                .any(|t| crate::enter::is_erroneous_type(self.model(), t))
+                        })
+                    {
                         self.report_inapplicable(&cands, &args, &name, site_class, at, false);
                     }
                     return Expr::error(pos);
@@ -2375,7 +2382,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                     None
                 }
                 Selection::None => {
-                    if !cargs.has_error() {
+                    if !cargs.has_error()
+                        && !crate::enter::is_erroneous_type(self.model(), site_ty)
+                        && !targs.is_some_and(|ts| {
+                            ts.iter()
+                                .any(|t| crate::enter::is_erroneous_type(self.model(), t))
+                        })
+                    {
                         self.report_inapplicable(&cands, &cargs.exprs, &name, site, at, true);
                     }
                     None

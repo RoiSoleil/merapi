@@ -6886,6 +6886,22 @@ pub fn mentions_unresolved_class(model: &Model, t: &Type) -> bool {
     }
 }
 
+pub fn is_erroneous_type(model: &Model, t: &Type) -> bool {
+    match t {
+        Type::Error => true,
+        Type::Class(c) => {
+            is_unresolved_class(model, c.class)
+                || c.args.iter().any(|a| is_erroneous_type(model, a))
+                || c.outer
+                    .as_ref()
+                    .is_some_and(|o| is_erroneous_type(model, o))
+        }
+        Type::Array(e) => is_erroneous_type(model, e),
+        Type::Intersection(i) => i.components.iter().any(|c| is_erroneous_type(model, c)),
+        _ => false,
+    }
+}
+
 pub fn is_erroneous_class(model: &Model, class: ClassId) -> bool {
     is_bad_class_file(model, class)
         || (matches!(model.source(class), ClassSource::Missing)

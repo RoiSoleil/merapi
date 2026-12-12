@@ -2266,6 +2266,13 @@ impl Attr<'_, '_> {
         at: Span,
         ctor: bool,
     ) {
+        if args
+            .iter()
+            .any(|a| crate::enter::is_erroneous_type(self.model(), &a.ty))
+            || crate::enter::is_erroneous_type(self.model(), &Type::class(site))
+        {
+            return;
+        }
         let kind = if ctor { "constructor" } else { "method" };
         let shown = if ctor {
             self.types().simple_name(site)
