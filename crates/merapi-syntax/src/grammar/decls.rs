@@ -365,7 +365,7 @@ fn class_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
         type_list(p);
         c.complete(p, IMPLEMENTS_CLAUSE);
     }
-    permits_clause(p, sealed, "class", name);
+    permits_clause(p, sealed, "class", name, name.is_some());
     class_body(
         p,
         &BodyCtx {
@@ -376,9 +376,9 @@ fn class_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
     m.complete(p, CLASS_DECL)
 }
 
-fn permits_clause(p: &mut Parser<'_>, sealed: bool, what: &str, name: Option<&str>) {
+fn permits_clause(p: &mut Parser<'_>, sealed: bool, what: &str, name: Option<&str>, named: bool) {
     if p.at_ckw(PERMITS_KW) {
-        if !sealed {
+        if !sealed && !(p.ecj && named) {
             let range = p.current_range();
             p.push_error_force_args(
                 range,
@@ -409,7 +409,7 @@ fn interface_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
         type_list(p);
         c.complete(p, EXTENDS_CLAUSE);
     }
-    permits_clause(p, sealed, "interface", name);
+    permits_clause(p, sealed, "interface", name, name.is_some());
     class_body(
         p,
         &BodyCtx {
@@ -434,7 +434,7 @@ fn annotation_type_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
         type_list(p);
         c.complete(p, EXTENDS_CLAUSE);
     }
-    permits_clause(p, sealed, "interface", name);
+    permits_clause(p, sealed, "interface", name, false);
     class_body(
         p,
         &BodyCtx {

@@ -260,6 +260,24 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                 .at(at_name),
         );
     }
+    if ecj
+        && !sources.is_sealed(index)
+        && matches!(class.kind, NestKind::Top | NestKind::Member)
+        && sources.permits_clause(index).is_some()
+        && sources.decl(index).and_then(|d| decl_name(&d)).is_some()
+    {
+        let what = if cx.info.is_interface() {
+            "interface"
+        } else {
+            "class"
+        };
+        out.push(
+            Diagnostic::error(merapi_syntax::messages::INVALID_PERMITS_CLAUSE)
+                .arg(format!("{what} must be sealed"))
+                .arg(cx.types.simple_name(cx.class))
+                .at(at_name),
+        );
+    }
     let _ = ast::Member::cast;
     out
 }

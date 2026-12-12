@@ -200,6 +200,26 @@ fn package_collision_names_the_full_package_like_ecj() {
 }
 
 #[test]
+fn permits_without_sealed_reads_like_ecj() {
+    let Some(lines) = ecj_problems(
+        &[(
+            "X.java",
+            "public class X permits Y {\n  interface I permits Z {}\n}\nfinal class Y extends X {}\nfinal class Z implements X.I {}\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "A type declaration X that has a permits clause should have a sealed modifier",
+            "A type declaration I that has a permits clause should have a sealed modifier",
+        ]
+    );
+}
+
+#[test]
 fn early_field_assignments_read_like_ecj_before_flexible_constructors() {
     let Some(lines) = ecj_problems(&[("C.java", EARLY_ASSIGN)], &["--release", "21"]) else {
         return;

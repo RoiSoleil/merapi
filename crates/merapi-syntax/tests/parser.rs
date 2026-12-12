@@ -349,6 +349,33 @@ fn restricted_identifiers() {
         errors("class C permits D {}"),
         vec![(8, messages::INVALID_PERMITS_CLAUSE.code)]
     );
+    let parse = parse_with(
+        "class LongName permits D {}",
+        ParseOptions {
+            ecj: true,
+            ..ParseOptions::default()
+        },
+    );
+    assert!(parse.errors().is_empty(), "{:?}", parse.errors());
+    let parse = parse_with(
+        "interface LongName permits D {}",
+        ParseOptions {
+            ecj: true,
+            ..ParseOptions::default()
+        },
+    );
+    assert!(parse.errors().is_empty(), "{:?}", parse.errors());
+    let parse = parse_with(
+        "@interface LongName permits D {}",
+        ParseOptions {
+            ecj: true,
+            ..ParseOptions::default()
+        },
+    );
+    assert_eq!(parse.errors().len(), 1);
+    assert_eq!(parse.errors()[0].key, messages::INVALID_PERMITS_CLAUSE);
+    assert_eq!(usize::from(parse.errors()[0].range.start()), 20);
+    assert_eq!(usize::from(parse.errors()[0].range.end()), 27);
     assert!(errors("sealed class C permits D {} final class D extends C {}").is_empty());
     assert!(errors(&in_method("var x = 1; for (var _ : xs) {} int var = 2;")).is_empty());
 }
