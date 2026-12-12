@@ -837,6 +837,11 @@ fn creator(p: &mut Parser<'_>) -> CompletedMarker {
         type_arguments(p, false);
     }
     let t = p.start();
+    let restricted = if p.ecj {
+        super::types::restricted_here(p)
+    } else {
+        None
+    };
     type_annotations(p);
     let kind = p.current();
     if kind.is_primitive_type() {
@@ -849,11 +854,6 @@ fn creator(p: &mut Parser<'_>) -> CompletedMarker {
         t.abandon(p);
         return m.complete(p, NEW_EXPR);
     }
-    let restricted = if p.ecj {
-        super::types::restricted_here(p)
-    } else {
-        None
-    };
     class_type_rest(p, t, true);
     super::types::report_restricted(p, restricted);
     if p.at(L_BRACK) || (p.at(AT) && at_dims_or_dim_expr(p)) {

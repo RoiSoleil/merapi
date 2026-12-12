@@ -116,6 +116,50 @@ fn single_name_imports_cannot_be_resolved_like_ecj() {
     );
 }
 
+#[test]
+fn qualified_restricted_type_names_like_ecj() {
+    let restricted = "'permits' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 17";
+    let Some(lines) = ecj_problems(
+        &[
+            (
+                "A.java",
+                "class A { static class permits { public permits() {} } }\n",
+            ),
+            (
+                "X.java",
+                "class X { A.permits f; Object m(Object x) { return (A.permits) x; } Object n() { return new A.permits(); } }\n",
+            ),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(lines, [restricted, restricted, restricted, restricted]);
+    let Some(lines) = ecj_problems(
+        &[("X.java", "class X { A.permits f; }\n")],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(lines, [restricted]);
+    let Some(lines) = ecj_problems(
+        &[
+            (
+                "Outer.java",
+                "class Outer { class permits<T> { public permits() {} } }\n",
+            ),
+            (
+                "X.java",
+                "class X { Outer o; Object m() { return o.new permits<>(); } Object n() { return o.new permits<String>(); } }\n",
+            ),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(lines, [restricted]);
+}
+
 const EARLY_ASSIGN: &str = "class B { int inheritedX; B(int i) {} }
 class C extends B {
     int y = 3;

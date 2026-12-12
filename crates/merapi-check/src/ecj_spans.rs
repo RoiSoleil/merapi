@@ -138,23 +138,89 @@ fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> O
     None
 }
 
-pub fn restricted_type_name(d: &mut Diagnostic, source: u32) {
-    if d.key != messages::CANT_RESOLVE_TYPE && d.key != messages::CANT_RESOLVE_TYPE_NO_LOCATION {
+fn restricted_whole_type(
+    root: &SyntaxNode,
+    range: TextRange,
+) -> Option<Option<(TextRange, String, u32)>> {
+    let token = root.token_at_offset(range.start()).right_biased()?;
+    let node = token
+        .parent_ancestors()
+        .find(|n| n.kind() == CLASS_TYPE && n.text_range().contains_range(range))?;
+    if node.descendants().any(|n| n.kind() == TYPE_ARGUMENTS) {
+        return Some(None);
+    }
+    let last = node
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .filter(|t| matches!(t.kind(), IDENT | UNDERSCORE))
+        .last()?;
+    let name = last.text().to_string();
+    let Some(feature) = restricted_feature(&name) else {
+        return Some(None);
+    };
+    let mut whole = node.text_range();
+    for ancestor in node.ancestors().skip(1) {
+        if ancestor.kind() == ARRAY_TYPE && ancestor.text_range().start() == whole.start() {
+            whole = ancestor.text_range();
+        } else {
+            break;
+        }
+    }
+    Some(Some((whole, name, feature)))
+}
+
+pub fn restricted_type_name(d: &mut Diagnostic, source: u32, tree: Option<&crate::Green>) {
+    if d.key != messages::CANT_RESOLVE_TYPE
+        && d.key != messages::CANT_RESOLVE_TYPE_NO_LOCATION
+        && d.key != messages::PACKAGE_DOES_NOT_EXIST
+    {
         return;
     }
-    let Some(feature) = d.args.first().and_then(|n| restricted_feature(n)) else {
+    if let Some(tree) = tree
+        && let Some(label) = &d.primary
+    {
+        let root = SyntaxNode::new_root(tree.clone());
+        match restricted_whole_type(&root, label.span.range) {
+            Some(Some((range, name, feature))) => {
+                d.key = merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED;
+                if source < feature {
+                    d.severity = merapi_diag::Severity::Warning;
+                    d.args = vec![name, source.to_string()];
+                } else {
+                    d.args = vec![name, feature.to_string()];
+                }
+                if let Some(label) = d.primary.as_mut() {
+                    label.span.range = range;
+                }
+                return;
+            }
+            Some(None) => return,
+            None => {
+                if d.key == messages::PACKAGE_DOES_NOT_EXIST {
+                    return;
+                }
+            }
+        }
+    }
+    let Some(first) = d.args.first().cloned() else {
+        return;
+    };
+    let candidate = if d.key == messages::PACKAGE_DOES_NOT_EXIST {
+        first.rsplit('.').next().unwrap_or(&first).to_string()
+    } else {
+        first
+    };
+    let Some(feature) = restricted_feature(&candidate) else {
         return;
     };
     if source < feature {
         d.key = merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED;
         d.severity = merapi_diag::Severity::Warning;
-        d.args.truncate(1);
-        d.args.push(source.to_string());
+        d.args = vec![candidate, source.to_string()];
         return;
     }
     d.key = merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED;
-    d.args.truncate(1);
-    d.args.push(feature.to_string());
+    d.args = vec![candidate, feature.to_string()];
 }
 
 pub fn restricted_feature(name: &str) -> Option<u32> {

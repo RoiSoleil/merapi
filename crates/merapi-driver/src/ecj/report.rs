@@ -183,7 +183,7 @@ impl EcjReport {
 
     pub fn collect(&mut self, d: &Diagnostic, tree: Option<&merapi_check::Green>) {
         let mut d = d.clone();
-        merapi_check::ecj_spans::restricted_type_name(&mut d, self.config.compliance_level());
+        merapi_check::ecj_spans::restricted_type_name(&mut d, self.config.compliance_level(), tree);
         if d.key == merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED
             && let Some(label) = &d.primary
         {

@@ -324,15 +324,25 @@ fn decl_type_restriction(
     p: &Parser<'_>,
     local: bool,
 ) -> Option<(&'static str, &'static str, merapi_span::TextRange)> {
-    if matches!(p.nth(1), DOT | LT) {
-        return None;
-    }
-    let range = if !local && p.restricted_array_bracket && p.nth_at(1, L_BRACK) {
-        p.nth_range(1)
+    let existing = if matches!(p.nth(1), DOT | LT) {
+        None
     } else {
-        p.current_range()
+        let range = if !local && p.restricted_array_bracket && p.nth_at(1, L_BRACK) {
+            p.nth_range(1)
+        } else {
+            p.current_range()
+        };
+        restricted_type_name(p, 0).map(|(name, release)| (name, release, range))
     };
-    restricted_type_name(p, 0).map(|(name, release)| (name, release, range))
+    if existing.is_some() || !p.ecj {
+        return existing;
+    }
+    let scan = super::types::restricted_scan(p)?;
+    Some((
+        scan.name,
+        scan.release,
+        merapi_span::TextRange::new(scan.first.start(), scan.last.end()),
+    ))
 }
 
 fn finish_decl_type(

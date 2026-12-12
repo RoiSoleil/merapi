@@ -1167,4 +1167,71 @@ fn ecj_restricted_supertype_creation_and_permits_entry() {
         keys("class X { void m() { Object o = new permits(); } }"),
         [here]
     );
+    assert_eq!(keys("class X { A.permits f; }"), [here]);
+    assert_eq!(keys("class X { a.permits f; }"), [here]);
+    assert_eq!(
+        keys("class X { Object m(Object x) { return (A.permits) x; } }"),
+        [here]
+    );
+    assert_eq!(
+        keys("class X { Object m() { return new A.permits(); } }"),
+        [here]
+    );
+    assert_eq!(keys("class X { A.permits[] f; }"), [here]);
+    assert_eq!(keys("class X { @Deprecated A.permits f; }"), [here]);
+    assert_eq!(keys("class X { A.@Deprecated permits f; }"), [here]);
+    assert_eq!(keys("class X { A.permits @Deprecated [] f; }"), [here]);
+    assert_eq!(
+        keys("class X { Object m(Object x) { return (@Deprecated permits) x; } }"),
+        [here]
+    );
+    assert_eq!(
+        keys("class X { Object m() { return new @Deprecated permits(); } }"),
+        [here]
+    );
+    assert!(keys("class X { A.permits<String> f; }").is_empty());
+    assert!(keys("class X { A<String>.permits f; }").is_empty());
+    assert!(keys("class X { A.permits.Foo f; }").is_empty());
+    assert!(keys("class X { permits<String>.Foo f; }").is_empty());
+    assert!(keys("class X { Object m(Object o) { return o.new permits<>(); } }").is_empty());
+    let javac_keys = |text: &str| -> Vec<&'static str> {
+        parse_with(
+            text,
+            ParseOptions {
+                source_level: 21,
+                restricted_array_bracket: true,
+                ..ParseOptions::default()
+            },
+        )
+        .errors()
+        .iter()
+        .map(|e| e.key.code)
+        .collect()
+    };
+    assert!(javac_keys("class X { A.permits f; }").is_empty());
+    assert!(javac_keys("class X { permits f; }").contains(&here));
+    let ranges = |text: &str| -> Vec<(usize, usize)> {
+        parse_with(
+            text,
+            ParseOptions {
+                source_level: 0,
+                ecj: true,
+                restricted_array_bracket: false,
+                ..ParseOptions::default()
+            },
+        )
+        .errors()
+        .iter()
+        .map(|e| (usize::from(e.range.start()), usize::from(e.range.end())))
+        .collect()
+    };
+    let cast = "class X { Object m(Object x) { return (@Deprecated A.permits) x; } }";
+    let start = cast.find("@Deprecated A.permits").unwrap();
+    assert_eq!(
+        ranges(cast),
+        [(start, start + "@Deprecated A.permits".len())]
+    );
+    let field = "class X { A.permits[] f; }";
+    let start = field.find("A.permits[]").unwrap();
+    assert_eq!(ranges(field), [(start, start + "A.permits[]".len())]);
 }

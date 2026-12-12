@@ -36,21 +36,74 @@ pub(crate) fn parse_type(p: &mut Parser<'_>) -> Option<CompletedMarker> {
 
 type Restricted = (&'static str, &'static str, merapi_span::TextRange);
 
+pub(crate) struct RestrictedScan {
+    pub(crate) name: &'static str,
+    pub(crate) release: &'static str,
+    pub(crate) first: merapi_span::TextRange,
+    pub(crate) last: merapi_span::TextRange,
+    pub(crate) last_index: usize,
+    pub(crate) qualified: bool,
+}
+
+pub(crate) fn restricted_scan(p: &Parser<'_>) -> Option<RestrictedScan> {
+    let mut n = skip_annotations(p, 0);
+    let mut first = None;
+    let mut last;
+    let mut last_index;
+    let mut last_restricted;
+    let mut qualified = false;
+    loop {
+        if !matches!(p.nth(n), IDENT | UNDERSCORE) {
+            return None;
+        }
+        let range = p.nth_range(n);
+        if first.is_none() {
+            first = Some(range);
+        }
+        last = range;
+        last_index = n;
+        last_restricted =
+            super::decls::restricted_type_name(p, n).filter(|(name, _)| *name != "var");
+        let after = n + 1;
+        if p.nth_at(after, LT) {
+            return None;
+        }
+        if !p.nth_at(after, DOT) {
+            break;
+        }
+        qualified = true;
+        n = skip_annotations(p, after + 1);
+    }
+    let (name, release) = last_restricted?;
+    if qualified && name == "yield" {
+        return None;
+    }
+    Some(RestrictedScan {
+        name,
+        release,
+        first: first?,
+        last,
+        last_index,
+        qualified,
+    })
+}
+
 pub(crate) fn restricted_here(p: &Parser<'_>) -> Option<Restricted> {
     if annotated_dims(p) {
         return None;
     }
-    match super::decls::restricted_type_name(p, 0) {
-        Some((name, release)) if name != "var" && !matches!(p.nth(1), DOT | LT) => {
-            let range = if p.restricted_array_bracket && p.nth_at(1, L_BRACK) {
-                p.nth_range(1)
-            } else {
-                p.current_range()
-            };
-            Some((name, release, range))
-        }
-        _ => None,
+    let scan = restricted_scan(p)?;
+    if scan.qualified && !p.ecj {
+        return None;
     }
+    let range = if p.ecj {
+        merapi_span::TextRange::new(p.current_range().start(), scan.last.end())
+    } else if p.restricted_array_bracket && p.nth_at(scan.last_index + 1, L_BRACK) {
+        p.nth_range(scan.last_index + 1)
+    } else {
+        scan.last
+    };
+    Some((scan.name, scan.release, range))
 }
 
 pub(crate) fn report_restricted(p: &mut Parser<'_>, restricted: Option<Restricted>) {
@@ -211,6 +264,7 @@ fn type_arguments_impl(p: &mut Parser<'_>, allow_void: bool, diamond: bool) -> C
 
 fn type_argument(p: &mut Parser<'_>, allow_void: bool) {
     let m = p.start();
+    let restricted = restricted_here(p);
     type_annotations(p);
     if p.at(QUESTION) {
         p.bump(QUESTION);
@@ -226,9 +280,16 @@ fn type_argument(p: &mut Parser<'_>, allow_void: bool) {
         m.complete(p, VOID_TYPE);
         return;
     }
-    let restricted = restricted_here(p);
     if let Some(ty) = unannotated_type_in(p, m) {
-        dims_opt(p, ty);
+        let ty = dims_opt(p, ty);
+        let restricted = match (restricted, &ty) {
+            (Some((name, release, range)), ty) if p.ecj && ty.kind() == ARRAY_TYPE => Some((
+                name,
+                release,
+                merapi_span::TextRange::new(range.start(), p.node_range(ty).end()),
+            )),
+            other => other.0,
+        };
         report_restricted(p, restricted);
     }
 }
