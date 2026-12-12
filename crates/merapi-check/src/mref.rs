@@ -630,10 +630,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
                 let (ae, fe) = (mt.erasure(&ty), mt.erasure(formal));
                 let mut warn = Warner::new();
-                mt.is_subtype_unchecked(&ae, &fe, &mut warn).then(|| WildPrime {
-                    spans: Vec::new(),
-                    call: WildCall::Cant,
-                })
+                mt.is_subtype_unchecked(&ae, &fe, &mut warn)
+                    .then(|| WildPrime {
+                        spans: Vec::new(),
+                        call: WildCall::Cant,
+                    })
             }
             ArgType::Standalone(_) => None,
         }
@@ -691,8 +692,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             if self.bad_wildcard_of(formal) != Some(class) {
                                 return Some(BadPrime::at(class, ci));
                             }
-                            if let Some(wp) =
-                                types.get(i).and_then(|t| self.wild_prime(t, formal))
+                            if let Some(wp) = types.get(i).and_then(|t| self.wild_prime(t, formal))
                             {
                                 return Some(BadPrime {
                                     class,

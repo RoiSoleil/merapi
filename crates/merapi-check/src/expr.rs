@@ -538,7 +538,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     d.fallback = vec![kept];
                 }
             }
-            for &span_pos in &prime.spans {
+            for (idx, &span_pos) in prime.spans.iter().enumerate() {
                 let span = Span::new(
                     self.cx.file,
                     merapi_span::TextRange::empty(merapi_span::TextSize::from(span_pos)),
@@ -548,17 +548,22 @@ impl<'a, 'c> Attr<'a, 'c> {
                 {
                     match prime.call {
                         merapi_types::WildCall::Suppress => {
-                            let saved = std::mem::take(&mut self.diags);
-                            self.report_inapplicable(
-                                accessible,
-                                exprs,
-                                name,
-                                site,
-                                inapplicable_at,
-                                name == "<init>",
-                            );
-                            let inapplicable = std::mem::replace(&mut self.diags, saved);
-                            branch_diag.fallback = inapplicable.into_iter().take(1).collect();
+                            if idx == 0 {
+                                let saved = std::mem::take(&mut self.diags);
+                                self.report_inapplicable(
+                                    accessible,
+                                    exprs,
+                                    name,
+                                    site,
+                                    inapplicable_at,
+                                    name == "<init>",
+                                );
+                                let inapplicable = std::mem::replace(&mut self.diags, saved);
+                                branch_diag.fallback = inapplicable.into_iter().take(1).collect();
+                            }
+                            if idx + 1 < prime.spans.len() {
+                                branch_diag.repeat = true;
+                            }
                         }
                         _ => {
                             branch_diag.repeat = true;
