@@ -532,6 +532,141 @@ fn is_decl_start(kind: SyntaxKind) -> bool {
     matches!(kind, CLASS_KW | INTERFACE_KW | ENUM_KW)
 }
 
+pub(crate) fn can_start_class_member(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SEMICOLON
+            | L_BRACE
+            | R_BRACE
+            | AT
+            | LT
+            | CLASS_KW
+            | INTERFACE_KW
+            | ENUM_KW
+            | PUBLIC_KW
+            | PROTECTED_KW
+            | PRIVATE_KW
+            | STATIC_KW
+            | FINAL_KW
+            | ABSTRACT_KW
+            | STRICTFP_KW
+            | SYNCHRONIZED_KW
+            | TRANSIENT_KW
+            | VOLATILE_KW
+            | DEFAULT_KW
+            | VOID_KW
+            | BOOLEAN_KW
+            | BYTE_KW
+            | CHAR_KW
+            | SHORT_KW
+            | INT_KW
+            | LONG_KW
+            | FLOAT_KW
+            | DOUBLE_KW
+            | IDENT
+            | UNDERSCORE
+            | ASSERT_KW
+            | THIS_KW
+    )
+}
+
+pub(crate) fn can_start_block_statement(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SEMICOLON
+            | L_BRACE
+            | R_BRACE
+            | CASE_KW
+            | DEFAULT_KW
+            | AT
+            | CLASS_KW
+            | INTERFACE_KW
+            | ENUM_KW
+            | ABSTRACT_KW
+            | STRICTFP_KW
+            | FINAL_KW
+            | IF_KW
+            | WHILE_KW
+            | DO_KW
+            | SWITCH_KW
+            | RETURN_KW
+            | TRY_KW
+            | FOR_KW
+            | ASSERT_KW
+            | BREAK_KW
+            | CONTINUE_KW
+            | THROW_KW
+            | SYNCHRONIZED_KW
+            | VOID_KW
+            | BOOLEAN_KW
+            | BYTE_KW
+            | CHAR_KW
+            | SHORT_KW
+            | INT_KW
+            | LONG_KW
+            | FLOAT_KW
+            | DOUBLE_KW
+            | IDENT
+            | UNDERSCORE
+            | THIS_KW
+            | PLUS2
+            | MINUS2
+    )
+}
+
+pub(crate) fn can_start_compilation_unit_item(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        EOF | AT
+            | IMPORT_KW
+            | CLASS_KW
+            | INTERFACE_KW
+            | ENUM_KW
+            | PUBLIC_KW
+            | PROTECTED_KW
+            | PRIVATE_KW
+            | STATIC_KW
+            | FINAL_KW
+            | ABSTRACT_KW
+            | STRICTFP_KW
+            | SYNCHRONIZED_KW
+            | TRANSIENT_KW
+            | VOLATILE_KW
+            | VOID_KW
+            | BOOLEAN_KW
+            | BYTE_KW
+            | CHAR_KW
+            | SHORT_KW
+            | INT_KW
+            | LONG_KW
+            | FLOAT_KW
+            | DOUBLE_KW
+            | IDENT
+            | UNDERSCORE
+            | ASSERT_KW
+            | THIS_KW
+    )
+}
+
+fn expect_compilation_unit_semicolon(p: &mut Parser<'_>) {
+    if p.at(SEMICOLON) {
+        p.bump(SEMICOLON);
+        return;
+    }
+    if p.ecj && can_start_compilation_unit_item(p.current()) {
+        let range = p.prev_range();
+        let text = p.prev_text();
+        p.push_error_force_args(
+            range,
+            messages::EXPECTED_AFTER_THIS_TOKEN,
+            vec![text, ";".to_string()],
+        );
+        p.note_error(p.current_range());
+        return;
+    }
+    p.expect(SEMICOLON);
+}
+
 #[derive(Clone, Copy)]
 struct NameScan {
     segments: usize,
@@ -771,7 +906,7 @@ pub(crate) fn skip(
 fn package_decl(p: &mut Parser<'_>, m: Marker) {
     p.bump(PACKAGE_KW);
     qualified_name(p);
-    p.expect(SEMICOLON);
+    expect_compilation_unit_semicolon(p);
     m.complete(p, PACKAGE_DECL);
 }
 
@@ -807,7 +942,7 @@ fn import_decl(p: &mut Parser<'_>) {
         name.complete(p, NAME);
         break;
     }
-    p.expect(SEMICOLON);
+    expect_compilation_unit_semicolon(p);
     m.complete(p, IMPORT_DECL);
 }
 

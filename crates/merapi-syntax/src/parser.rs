@@ -136,6 +136,7 @@ pub(crate) struct Parser<'t> {
     pub(crate) restricted_array_bracket: bool,
     pub(crate) lambda_array_params: Vec<(&'static str, &'static str, TextRange)>,
     pub(crate) last_declarator_name: Option<TextRange>,
+    pub(crate) semi_list_started: bool,
     pub(crate) last_modifier_flags: u32,
     pub(crate) type_annotation_starts: Vec<TextRange>,
     pub(crate) collect_type_annotations: u32,
@@ -247,6 +248,7 @@ impl<'t> Parser<'t> {
             restricted_array_bracket: false,
             lambda_array_params: Vec::new(),
             last_declarator_name: None,
+            semi_list_started: false,
             last_modifier_flags: 0,
             type_annotation_starts: Vec::new(),
             collect_type_annotations: 0,
@@ -427,6 +429,26 @@ impl<'t> Parser<'t> {
 
     pub(crate) fn nth_range(&self, n: usize) -> TextRange {
         self.token_range(self.pos + n)
+    }
+
+    pub(crate) fn prev_range(&self) -> TextRange {
+        if self.pos == 0 {
+            TextRange::empty(TextSize::from(0))
+        } else {
+            self.token_range(self.pos - 1)
+        }
+    }
+
+    pub(crate) fn prev_text(&self) -> String {
+        if self.pos == 0 {
+            return String::new();
+        }
+        let raw = self.input.raw_index(self.pos - 1);
+        if raw >= self.lexed.len() {
+            String::new()
+        } else {
+            self.lexed.text(raw).to_string()
+        }
     }
 
     pub(crate) fn prev_end(&self) -> TextSize {

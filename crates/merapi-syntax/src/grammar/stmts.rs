@@ -4,7 +4,7 @@ use super::decls::{
 };
 use super::exprs::{self, Ctx};
 use super::types::{parse_type, scan_type};
-use super::{ident_or_error, is_lax_ident};
+use super::{can_start_block_statement, ident_or_error, is_lax_ident};
 use crate::SyntaxKind::{self, *};
 use crate::messages;
 use crate::parser::{Marker, Parser};
@@ -43,13 +43,24 @@ pub(crate) fn block(p: &mut Parser<'_>) {
 }
 
 pub(crate) fn block_statements(p: &mut Parser<'_>) {
+    let saved = p.semi_list_started;
+    p.semi_list_started = false;
+    block_statements_loop(p);
+    p.semi_list_started = saved;
+}
+
+fn block_statements_loop(p: &mut Parser<'_>) {
     let mut last_err_pos: Option<usize> = None;
     loop {
         if matches!(p.current(), R_BRACE | CASE_KW | DEFAULT_KW | EOF) {
             return;
         }
         let start = p.position();
+        let start_kind = p.current();
         block_statement(p);
+        if can_start_block_statement(start_kind) {
+            p.semi_list_started = true;
+        }
         if last_err_pos == Some(p.position()) {
             return;
         }
@@ -234,7 +245,24 @@ fn local_class_follows(p: &Parser<'_>, mut n: usize) -> bool {
 
 fn local_variable_rest(p: &mut Parser<'_>, m: Marker, decl_type: DeclType) -> SyntaxKind {
     variable_declarators(p, decl_type);
-    p.expect(SEMICOLON);
+    if p.at(SEMICOLON) {
+        p.bump(SEMICOLON);
+    } else if p.ecj && can_start_block_statement(p.current()) {
+        let range = p.prev_range();
+        let name = if p.semi_list_started {
+            "LocalVariableDeclarationStatement"
+        } else {
+            "BlockStatements"
+        };
+        p.push_error_force_args(
+            range,
+            messages::INSERT_TO_COMPLETE,
+            vec![";".to_string(), name.to_string()],
+        );
+        p.note_error(p.current_range());
+    } else {
+        p.expect(SEMICOLON);
+    }
     m.complete(p, LOCAL_VAR_DECL).kind()
 }
 

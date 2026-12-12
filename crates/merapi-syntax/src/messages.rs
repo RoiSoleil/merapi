@@ -728,6 +728,14 @@ pub const INSERT_RBRACE_TO_COMPLETE_ARRAY_INITIALIZER: MessageKey = MessageKey {
     raw: "",
 };
 
+pub const INSERT_TO_COMPLETE: MessageKey = MessageKey {
+    code: "M1170",
+    merapi: "expected {0} to complete {1}",
+    javac: "insert \"{0}\" to complete {1}",
+    ecj: "Syntax error, insert \"{0}\" to complete {1}",
+    raw: "",
+};
+
 pub const RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED: MessageKey = MessageKey {
     code: "M1159",
     merapi: "annotations are not allowed on record patterns",
@@ -829,4 +837,5 @@ pub const ALL: &[MessageKey] = &[
     DELETE_THIS_TOKEN,
     INVALID_VARIABLE_INITIALIZER,
     INSERT_RBRACE_TO_COMPLETE_ARRAY_INITIALIZER,
+    INSERT_TO_COMPLETE,
 ];

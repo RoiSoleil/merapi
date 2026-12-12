@@ -4,7 +4,10 @@ use super::types::{
     at_dims, declarator_dims, parse_type, parse_type_or_void, parse_type_unchecked, scan_type,
     skip_annotation, skip_annotations, type_annotations, type_list, type_parameters,
 };
-use super::{MODIFIER_KEYWORDS, ident_or_error, is_lax_ident, qualified_name, recover_after_error};
+use super::{
+    MODIFIER_KEYWORDS, can_start_class_member, ident_or_error, is_lax_ident, qualified_name,
+    recover_after_error,
+};
 use crate::SyntaxKind::{self, *};
 use crate::literals::identifier_text;
 use crate::messages;
@@ -532,6 +535,13 @@ pub(crate) fn class_body(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
 }
 
 fn class_body_inner(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
+    let saved = p.semi_list_started;
+    p.semi_list_started = false;
+    class_body_loop(p, ctx);
+    p.semi_list_started = saved;
+}
+
+fn class_body_loop(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
     let m = p.start();
     if !p.expect(L_BRACE) {
         recover_after_error(p, false, true, false, false);
@@ -542,7 +552,11 @@ fn class_body_inner(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
     }
     while !p.at(R_BRACE) && !p.at(EOF) {
         let start = p.position();
+        let start_kind = p.current();
         member(p, ctx);
+        if can_start_class_member(start_kind) {
+            p.semi_list_started = true;
+        }
         recover_after_error(p, false, true, true, false);
         if p.position() == start {
             p.bump_error();
@@ -580,6 +594,13 @@ fn estimate_enumerator_or_member(p: &Parser<'_>, enum_name: Option<&str>) -> Est
 }
 
 fn enum_body(p: &mut Parser<'_>, name: Option<&str>) {
+    let saved = p.semi_list_started;
+    p.semi_list_started = false;
+    enum_body_loop(p, name);
+    p.semi_list_started = saved;
+}
+
+fn enum_body_loop(p: &mut Parser<'_>, name: Option<&str>) {
     let m = p.start();
     if !p.expect(L_BRACE) {
         m.complete(p, ENUM_BODY);
@@ -642,7 +663,11 @@ fn enum_body(p: &mut Parser<'_>, name: Option<&str>) {
                 has_structural_errors = true;
             }
             was_error = false;
+            let start_kind = p.current();
             member(p, &ctx);
+            if can_start_class_member(start_kind) {
+                p.semi_list_started = true;
+            }
             recover_after_error(p, false, true, true, false);
         }
         if p.position() == start {
@@ -840,7 +865,32 @@ pub(crate) fn member_rest(p: &mut Parser<'_>, m: Marker, ctx: &BodyCtx<'_>, is_s
             p.push_error_force(range, messages::RECORD_CANNOT_DECLARE_INSTANCE_FIELDS);
         }
         variable_declarators(p, decl_type);
-        p.expect(SEMICOLON);
+        if p.at(SEMICOLON) {
+            p.bump(SEMICOLON);
+        } else if p.ecj && can_start_class_member(p.current()) {
+            let range = p.prev_range();
+            if ctx.kind == BodyKind::TopLevel {
+                p.push_error_force_args(
+                    range,
+                    messages::INSERT_SEMI_TO_COMPLETE_CLASS_MEMBER_DECLARATION,
+                    vec![],
+                );
+            } else {
+                let name = if ctx.is_interface() || p.semi_list_started {
+                    "FieldDeclaration"
+                } else {
+                    "ClassBodyDeclarations"
+                };
+                p.push_error_force_args(
+                    range,
+                    messages::INSERT_TO_COMPLETE,
+                    vec![";".to_string(), name.to_string()],
+                );
+            }
+            p.note_error(p.current_range());
+        } else {
+            p.expect(SEMICOLON);
+        }
         m.complete(p, FIELD_DECL);
         return;
     }
