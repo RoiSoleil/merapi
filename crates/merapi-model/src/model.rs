@@ -2487,6 +2487,10 @@ impl Model {
         out
     }
 
+    pub fn completion_order(&self, roots: &[ModuleId]) -> Vec<ModuleId> {
+        self.transitive_closure_order(roots)
+    }
+
     pub fn completed_modules(&self, roots: &[ModuleId], whole_graph: bool) -> Vec<ModuleId> {
         self.collect_completed(roots, whole_graph, false)
     }

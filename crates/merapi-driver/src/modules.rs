@@ -1087,13 +1087,7 @@ pub fn structure_and_completed_diagnostics(
     let mut taken = vec![false; parts.len()];
     let walk_roots: Vec<merapi_model::ModuleId> =
         if whole_graph && !roots.contains(&merapi_model::ModuleId::UNNAMED) {
-            let mut reversed: Vec<merapi_model::ModuleId> = roots.iter().rev().copied().collect();
-            reversed.extend(completion_deps(
-                options,
-                model,
-                merapi_model::ModuleId::UNNAMED,
-            ));
-            reversed
+            model.completion_order(&roots)
         } else if whole_graph || roots.contains(&merapi_model::ModuleId::UNNAMED) {
             completion_deps(options, model, merapi_model::ModuleId::UNNAMED)
         } else {
