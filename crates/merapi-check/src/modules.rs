@@ -760,9 +760,22 @@ pub fn structure_diagnostics(
     root: &ast::CompilationUnit,
     ecj: bool,
 ) -> Vec<Diagnostic> {
+    let (mut out, clashes) = structure_diagnostics_parts(model, module, file, root, ecj);
+    out.extend(clashes);
+    out
+}
+
+pub fn structure_diagnostics_parts(
+    model: &Model,
+    module: ModuleId,
+    file: FileId,
+    root: &ast::CompilationUnit,
+    ecj: bool,
+) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
     let mut out = Vec::new();
+    let mut clashes = Vec::new();
     let Some(md) = root.module() else {
-        return out;
+        return (out, clashes);
     };
     let mut requires: Vec<Symbol> = Vec::new();
     let mut exports: Vec<Symbol> = Vec::new();
@@ -819,8 +832,8 @@ pub fn structure_diagnostics(
         }
     }
     if ecj {
-        let clashes = model.visible_package_clash_sets(module);
-        if !clashes.is_empty() {
+        let sets = model.visible_package_clash_sets(module);
+        if !sets.is_empty() {
             for directive in md.directives() {
                 let ast::ModuleDirective::RequiresDirective(r) = directive else {
                     continue;
@@ -834,9 +847,9 @@ pub fn structure_diagnostics(
                     candidates.extend(model.transitive_required_modules(target));
                 }
                 for candidate in candidates {
-                    for (package, mods) in &clashes {
+                    for (package, mods) in &sets {
                         if mods.contains(&candidate) {
-                            out.push(
+                            clashes.push(
                                 Diagnostic::error(
                                     crate::ecj_messages::CONFLICTING_PACKAGE_FROM_MODULES,
                                 )
@@ -863,7 +876,7 @@ pub fn structure_diagnostics(
     } else {
         let start = md.syntax().text_range().start();
         for (package, first, second) in model.visible_package_clashes(module) {
-            out.push(
+            clashes.push(
                 Diagnostic::error(messages::PACKAGE_CLASH_FROM_REQUIRES)
                     .arg(model.module_name(module).to_string())
                     .arg(package.as_str().replace('/', "."))
@@ -873,7 +886,7 @@ pub fn structure_diagnostics(
             );
         }
     }
-    out
+    (out, clashes)
 }
 
 fn class_type_segments(ct: &ast::ClassType, out: &mut Vec<merapi_syntax::SyntaxToken>) {

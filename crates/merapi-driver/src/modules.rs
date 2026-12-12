@@ -929,6 +929,67 @@ fn clash_diagnostics(
     out
 }
 
+pub fn completed_clash_via_unnamed(
+    options: &Options,
+    model: &merapi_model::Model,
+    units: &[ParsedFile],
+    whole_graph: bool,
+) -> bool {
+    if !model.is_modular() || options.mode == merapi_diag::Mode::Ecj {
+        return false;
+    }
+    let mut roots: Vec<merapi_model::ModuleId> = Vec::new();
+    for unit in units {
+        if unit.module != merapi_model::ModuleId::UNNAMED && !roots.contains(&unit.module) {
+            roots.push(unit.module);
+        }
+    }
+    if model.unnamed_is_root() {
+        roots.push(merapi_model::ModuleId::UNNAMED);
+    }
+    model
+        .completed_modules(&roots, whole_graph)
+        .iter()
+        .any(|&module| {
+            module != merapi_model::ModuleId::UNNAMED
+                && model.module_kind(module) != merapi_model::ModuleKind::Automatic
+                && options
+                    .modules
+                    .add_reads
+                    .iter()
+                    .filter_map(|value| merapi_model::parse_add_reads(value))
+                    .any(|added| {
+                        added.module.as_str() == model.module_name(module).as_str()
+                            && added
+                                .targets
+                                .iter()
+                                .any(|target| target.as_str() == merapi_model::ALL_UNNAMED)
+                    })
+        })
+}
+
+pub fn structure_diagnostics_split(
+    model: &merapi_model::Model,
+    units: &[ParsedFile],
+) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
+    let mut directives = Vec::new();
+    let mut clashes = Vec::new();
+    for unit in units {
+        if is_module_info(unit) && unit.module != merapi_model::ModuleId::UNNAMED {
+            let (parts, part_clashes) = merapi_check::modules::structure_diagnostics_parts(
+                model,
+                unit.module,
+                unit.file,
+                &root(unit),
+                false,
+            );
+            directives.extend(parts);
+            clashes.extend(part_clashes);
+        }
+    }
+    (directives, clashes)
+}
+
 pub fn structure_diagnostics(
     model: &merapi_model::Model,
     units: &[ParsedFile],

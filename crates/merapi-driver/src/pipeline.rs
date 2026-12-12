@@ -1470,17 +1470,32 @@ pub fn compile(
         let (clash_roots, clash_spanned) = crate::modules::clash_roots(&model, &units);
         let mut structure = setup.diagnostics.clone();
         structure.extend(crate::modules::graph_diagnostics(options, &model, &units));
-        structure.extend(crate::modules::structure_diagnostics(
-            &model,
-            &units,
-            options.mode == merapi_diag::Mode::Ecj,
-        ));
-        structure.extend(crate::modules::completed_module_clash_diagnostics(
+        let completed_clashes = crate::modules::completed_module_clash_diagnostics(
             options,
             &model,
             &units,
             lint_javac >= 26,
-        ));
+        );
+        if !completed_clashes.is_empty()
+            && crate::modules::completed_clash_via_unnamed(
+                options,
+                &model,
+                &units,
+                lint_javac >= 26,
+            )
+        {
+            let (directives, clashes) = crate::modules::structure_diagnostics_split(&model, &units);
+            structure.extend(directives);
+            structure.extend(completed_clashes);
+            structure.extend(clashes);
+        } else {
+            structure.extend(crate::modules::structure_diagnostics(
+                &model,
+                &units,
+                options.mode == merapi_diag::Mode::Ecj,
+            ));
+            structure.extend(completed_clashes);
+        }
         if let Some(config) = &options.ecj
             && source_level >= 9
         {
