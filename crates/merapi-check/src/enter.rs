@@ -23,6 +23,55 @@ thread_local! {
     static IMPORTS: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
     static STATIC_TYPE_ERROR: std::cell::Cell<Option<ClassId>> = const { std::cell::Cell::new(None) };
     static PRESERVE_UNRESOLVED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static ANON_MODE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    static RESOLVE_POS: std::cell::Cell<Option<(usize, u32)>> = const { std::cell::Cell::new(None) };
+    static RESOLVE_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+pub(crate) const ANON_BYPASS: u8 = 1;
+pub(crate) const ANON_FORCE: u8 = 2;
+
+pub(crate) fn set_anon_mode(mode: u8) -> u8 {
+    ANON_MODE.with(|m| m.replace(mode))
+}
+
+struct ResolvePosGuard {
+    prev: Option<(usize, u32)>,
+    set: bool,
+}
+
+impl ResolvePosGuard {
+    fn new(file_index: usize, pos: u32) -> Self {
+        let depth = RESOLVE_DEPTH.with(|d| {
+            let v = d.get();
+            d.set(v + 1);
+            v
+        });
+        if depth == 0 {
+            let prev = RESOLVE_POS.with(|p| p.replace(Some((file_index, pos))));
+            Self { prev, set: true }
+        } else {
+            Self {
+                prev: None,
+                set: false,
+            }
+        }
+    }
+}
+
+impl Drop for ResolvePosGuard {
+    fn drop(&mut self) {
+        RESOLVE_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+        if self.set {
+            RESOLVE_POS.with(|p| p.set(self.prev));
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) enum AnonClaim {
+    Claimed(Vec<merapi_model::SupertypeProblem>),
+    Poisoned,
 }
 
 #[derive(Clone)]
@@ -223,6 +272,8 @@ pub struct Sources {
     pub module_infos:
         parking_lot::Mutex<FxHashMap<ModuleId, Option<std::sync::Arc<merapi_model::ModuleInfo>>>>,
     pub(crate) bridges: crate::bridges::BridgeCache,
+    pub(crate) anon_claims: parking_lot::Mutex<FxHashMap<usize, AnonClaim>>,
+    pub anon_first_sites: parking_lot::Mutex<FxHashMap<ClassId, (usize, u32)>>,
     pub anon_next: FxHashMap<usize, u32>,
     pub syms: Symtab,
     pub options: CheckOptions,
@@ -1302,6 +1353,8 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         assertion_holders: parking_lot::Mutex::new(FxHashMap::default()),
         module_infos: parking_lot::Mutex::new(FxHashMap::default()),
         bridges: crate::bridges::BridgeCache::default(),
+        anon_claims: parking_lot::Mutex::new(FxHashMap::default()),
+        anon_first_sites: parking_lot::Mutex::new(FxHashMap::default()),
         anon_next,
         syms: {
             let mut syms = Symtab::new(model, options.raw_diags, options.javac);
@@ -4782,7 +4835,81 @@ impl Sources {
                 out.extend(self.throws_diagnostics(model, header));
             }
         }
+        self.claim_anon_supertypes(model);
         out
+    }
+
+    pub(crate) fn anon_claim(&self, index: usize) -> Option<AnonClaim> {
+        self.anon_claims.lock().get(&index).cloned()
+    }
+
+    fn claim_anon_supertypes(&self, model: &Model) {
+        if self.options.ecj.active {
+            return;
+        }
+        for index in 0..self.classes().len() {
+            let class = &self.classes()[index];
+            if class.kind != NestKind::Anonymous || !class.supported {
+                continue;
+            }
+            let Some(enclosing) = class.outer else {
+                continue;
+            };
+            let Some(node) = self.class_node(index) else {
+                continue;
+            };
+            let Some(parent) = node.parent() else {
+                continue;
+            };
+            if parent.kind() != NEW_EXPR {
+                continue;
+            }
+            let Some(new_expr) = ast::NewExpr::cast(parent) else {
+                continue;
+            };
+            if new_expr.outer().is_some() {
+                continue;
+            }
+            let Some(ct) = new_expr.ty() else {
+                continue;
+            };
+            let _read = merapi_model::ReadUnit::enter_phase(model, 2, enclosing);
+            let scope = self.type_scope(model, enclosing);
+            let mut diags = Vec::new();
+            let (created, _) = scope.resolve_generic_class(&ct, &mut diags);
+            let Some(sup) = created.class_id() else {
+                continue;
+            };
+            let problems = model.supertype_problems(sup, enclosing);
+            if !problems.is_empty() {
+                let pos = u32::from(ct.syntax().text_range().start());
+                let file = self.classes()[enclosing].file;
+                for problem in &problems {
+                    if let merapi_model::SupertypeProblem::Cycle(c) = problem {
+                        let mut group = vec![*c];
+                        if let Ok(info) = model.complete(*c) {
+                            group.extend(info.interfaces.iter().filter_map(Type::class_id));
+                            group.extend(info.superclass_id());
+                        }
+                        let mut sites = self.anon_first_sites.lock();
+                        for g in group {
+                            sites.entry(g).or_insert((file, pos));
+                        }
+                    }
+                }
+                self.anon_claims
+                    .lock()
+                    .insert(index, AnonClaim::Claimed(problems));
+            } else if model.is_erroneous(sup) {
+                let single = ct.qualifier().is_none()
+                    && ct
+                        .name()
+                        .is_some_and(|t| scope.single_imported(&ast::token_name(&t)));
+                if !single {
+                    self.anon_claims.lock().insert(index, AnonClaim::Poisoned);
+                }
+            }
+        }
     }
 
     fn read_imported_classes(&self, model: &Model, file: usize) {
@@ -5921,6 +6048,11 @@ impl TypeScope<'_> {
     }
 
     fn erroneous_applies(&self, class: ClassId) -> bool {
+        match ANON_MODE.with(|m| m.get()) {
+            ANON_BYPASS => return false,
+            ANON_FORCE => return self.model.is_erroneous(class),
+            _ => {}
+        }
         if !self.model.is_erroneous(class) {
             return false;
         }
@@ -5930,7 +6062,19 @@ impl TypeScope<'_> {
         let Some(current) = self.class.and_then(|c| self.sources.class_index(c)) else {
             return true;
         };
-        current >= trigger
+        if current < trigger {
+            return false;
+        }
+        if current == trigger
+            && let Some(&(file, pos)) = self.sources.anon_first_sites.lock().get(&class)
+            && file == self.file_index
+            && let Some((rfile, rpos)) = RESOLVE_POS.with(|p| p.get())
+            && rfile == file
+            && rpos < pos
+        {
+            return false;
+        }
+        true
     }
 
     fn single_imported(&self, name: &str) -> bool {
@@ -6104,6 +6248,8 @@ impl TypeScope<'_> {
         ct: &ast::ClassType,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> (Type, bool) {
+        let _pos_guard =
+            ResolvePosGuard::new(self.file_index, u32::from(ct.syntax().text_range().start()));
         let resolved = self.resolve_generic_class_inner(ct, diagnostics);
         let restricted = match ct
             .name()

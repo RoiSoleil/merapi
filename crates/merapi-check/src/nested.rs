@@ -6,7 +6,9 @@ use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
 
 use crate::attr::{Attr, ClassCx, LocalInfo, OuterLevel, OuterLocal, start};
-use crate::enter::{AnonInfo, NestKind, Sources};
+use crate::enter::{
+    ANON_BYPASS, ANON_FORCE, AnonClaim, AnonInfo, NestKind, Sources, set_anon_mode,
+};
 use crate::ir::*;
 use crate::messages;
 use crate::resolve::Resolved;
@@ -1018,11 +1020,19 @@ impl<'a> Attr<'a, '_> {
             return Expr::error(pos);
         };
         let at = self.span_at(pos, node);
+        let claim = self.cx.sources.anon_claim(index);
+        let mode = match &claim {
+            Some(AnonClaim::Claimed(_)) => ANON_BYPASS,
+            Some(AnonClaim::Poisoned) => ANON_FORCE,
+            None => 0,
+        };
         let mut diags = Vec::new();
+        let prev_mode = set_anon_mode(mode);
         let (created, diamond) = match &qualifier {
             Some(q) => self.qualified_member_type(q, &ct, &mut diags),
             None => self.scope.resolve_generic_class(&ct, &mut diags),
         };
+        set_anon_mode(prev_mode);
         self.diags.extend(diags);
         let inner_annos: Vec<_> = self
             .collect_type_annos(node, &ast::Type::ClassType(ct.clone()), &created)
@@ -1337,7 +1347,10 @@ impl<'a> Attr<'a, '_> {
                 }
                 None => self.span_of(ct.syntax()),
             };
-            let problems = model.supertype_problems(sup, self.cx.index);
+            let problems = match &claim {
+                Some(AnonClaim::Claimed(stored)) => stored.clone(),
+                _ => model.supertype_problems(sup, self.cx.index),
+            };
             let has_cycle = problems
                 .iter()
                 .any(|p| matches!(p, merapi_model::SupertypeProblem::Cycle(_)));
