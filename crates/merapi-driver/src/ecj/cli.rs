@@ -149,9 +149,10 @@ impl Config {
     }
 
     pub fn has_module_source_path(&self) -> bool {
+        let separator = if cfg!(windows) { ';' } else { ':' };
         self.module_source_path
             .as_deref()
-            .is_some_and(|path| !path_entries(path).is_empty())
+            .is_some_and(|path| path.split(separator).any(|entry| !entry.is_empty()))
     }
 
     pub fn source(&self) -> &str {

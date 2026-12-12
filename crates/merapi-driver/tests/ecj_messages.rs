@@ -1812,6 +1812,61 @@ fn ecj_module_source_path_with_only_empty_entries_is_no_module_source_path() {
 }
 
 #[test]
+fn ecj_module_source_path_with_bracket_entries_aborts_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    for msp in ["[foo]", "[]", ":[]:"] {
+        for dest in [None, Some("out")] {
+            for file in ["Plain.java", "mods/mod1/demo/Main.java"] {
+                let work = tempfile::tempdir().unwrap();
+                let root = work.path();
+                let write = |relative: &str, text: &str| {
+                    let path = root.join(relative);
+                    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    std::fs::write(path, text).unwrap();
+                };
+                write("Plain.java", "public class Plain {\n}\n");
+                write(
+                    "mods/mod1/module-info.java",
+                    "module mod1 {\n    exports demo;\n}\n",
+                );
+                write(
+                    "mods/mod1/demo/Main.java",
+                    "package demo;\n\npublic class Main {\n}\n",
+                );
+                let mut command = Command::new(env!("CARGO_BIN_EXE_merapi"));
+                command
+                    .current_dir(root)
+                    .env("JAVA_HOME", &jdk.home)
+                    .env_remove("CLASSPATH")
+                    .args(["--mode=ecj", "--release", "25", "--module-source-path", msp]);
+                if let Some(dest) = dest {
+                    command.args(["-d", dest]);
+                }
+                let output = command.arg(file).output().unwrap();
+                let text = String::from_utf8_lossy(&output.stderr).into_owned()
+                    + &String::from_utf8_lossy(&output.stdout);
+                assert_eq!(
+                    output.status.code(),
+                    Some(255),
+                    "{msp:?} {dest:?} {file}: {text}"
+                );
+                assert_eq!(
+                    text,
+                    format!("'{file}' does not belong to a module on the module source path\n"),
+                    "{msp:?} {dest:?} {file}"
+                );
+                assert!(!root.join("Plain.class").exists(), "{text}");
+                assert!(!root.join("mods/mod1/demo/Main.class").exists(), "{text}");
+                assert!(!root.join("out").exists(), "{text}");
+            }
+        }
+    }
+}
+
+#[test]
 fn ecj_module_source_path_deep_modules_compile() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
