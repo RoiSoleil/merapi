@@ -168,6 +168,206 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn arg_detail(e: &MethodCheckError) -> Option<&merapi_types::MethodCheckDetail> {
+        match e {
+            MethodCheckError::ArgMismatch { detail, .. }
+            | MethodCheckError::VarargsMismatch { detail, .. } => Some(detail),
+            _ => None,
+        }
+    }
+
+    fn diamond_detail_class(&self, detail: &merapi_types::MethodCheckDetail) -> Option<ClassId> {
+        use merapi_types::{InferenceError as E, MethodCheckDetail as D};
+        let var_class = |t: &Type| -> Option<ClassId> {
+            let Type::TypeVar(v) = t else {
+                return None;
+            };
+            match self.model().type_var_info(*v)?.owner {
+                merapi_model::TypeVarOwner::Class(c) => Some(c),
+                _ => None,
+            }
+        };
+        match detail {
+            D::Inference(E::NoConformingInstance { vars, from, .. }) => {
+                let class = from.class_id()?;
+                (!vars.is_empty() && vars.iter().all(|v| var_class(v) == Some(class)))
+                    .then_some(class)
+            }
+            D::Inference(
+                E::IncompatibleBounds { var, .. }
+                | E::IncompatibleEqBounds { var, .. }
+                | E::IncompatibleUpperBounds { var, .. },
+            ) => var_class(var),
+            D::InconvertibleTypes { found, .. } => found.class_id(),
+            _ => None,
+        }
+    }
+
+    fn diamond_arg(
+        &self,
+        cargs: &CallArgs,
+        detail: &merapi_types::MethodCheckDetail,
+    ) -> Option<(ClassId, usize, Vec<usize>)> {
+        if self.syms().ecj {
+            return None;
+        }
+        let class = self.diamond_detail_class(detail)?;
+        let mut hits = Vec::new();
+        for (i, t) in cargs.types.iter().enumerate() {
+            let ArgType::Call(p) = t else {
+                continue;
+            };
+            let Some(m) = p.method else {
+                continue;
+            };
+            if m.class != class {
+                continue;
+            }
+            if self
+                .model()
+                .method(m)
+                .is_some_and(|info| info.is_constructor())
+            {
+                hits.push(i);
+            }
+        }
+        let first = *hits.first()?;
+        Some((class, first, hits))
+    }
+
+    fn diamond_wrapped_detail(
+        &self,
+        detail: &merapi_types::MethodCheckDetail,
+        class: ClassId,
+        indent: usize,
+    ) -> String {
+        let inner = crate::lambda::indent(&self.detail_message_at(detail, 4), indent - 2);
+        format!(
+            "cannot infer type arguments for {}<>\n{}reason: {}",
+            self.types().class_symbol(class),
+            " ".repeat(indent),
+            inner
+        )
+    }
+
+    fn check_error_message_diamond(&self, cargs: &CallArgs, e: &MethodCheckError) -> String {
+        let Some(detail) = Self::arg_detail(e) else {
+            return self.check_error_message(e);
+        };
+        let Some((class, _, _)) = self.diamond_arg(cargs, detail) else {
+            return self.check_error_message(e);
+        };
+        let wrapped = self.diamond_wrapped_detail(detail, class, 6);
+        let vars = |v: &[Type]| self.types().display_list(v);
+        match e {
+            MethodCheckError::ArgMismatch {
+                infer_vars: None, ..
+            } => format!("argument mismatch; {wrapped}"),
+            MethodCheckError::ArgMismatch {
+                infer_vars: Some(v),
+                ..
+            } => format!(
+                "cannot infer type-variable(s) {}\n    (argument mismatch; {wrapped})",
+                vars(v)
+            ),
+            MethodCheckError::VarargsMismatch {
+                infer_vars: None, ..
+            } => format!("varargs mismatch; {wrapped}"),
+            MethodCheckError::VarargsMismatch {
+                infer_vars: Some(v),
+                ..
+            } => format!(
+                "cannot infer type-variable(s) {}\n    (varargs mismatch; {wrapped})",
+                vars(v)
+            ),
+            _ => self.check_error_message(e),
+        }
+    }
+
+    fn compressed_diamond(
+        &mut self,
+        cargs: &CallArgs,
+        detail: &merapi_types::MethodCheckDetail,
+        formals: &[Type],
+        varargs: bool,
+    ) -> bool {
+        if !self.cx.sources.options.compact_diags || self.syms().ecj {
+            return false;
+        }
+        let Some((class, _, hits)) = self.diamond_arg(cargs, detail) else {
+            return false;
+        };
+        let target = match detail {
+            merapi_types::MethodCheckDetail::Inference(
+                merapi_types::InferenceError::NoConformingInstance { to, .. },
+            ) => Some(to.clone()),
+            merapi_types::MethodCheckDetail::InconvertibleTypes { req, .. } => Some(req.clone()),
+            _ => None,
+        };
+        let formal_at = |i: usize| -> Option<Type> {
+            let last = formals.last()?;
+            if i + 1 < formals.len() || !varargs {
+                formals.get(i).cloned()
+            } else {
+                match last {
+                    Type::Array(c) => Some((**c).clone()),
+                    t => Some(t.clone()),
+                }
+            }
+        };
+        let chosen = match &target {
+            Some(target) => {
+                let matched: Vec<usize> = hits
+                    .iter()
+                    .copied()
+                    .filter(|&i| formal_at(i).as_ref() == Some(target))
+                    .collect();
+                if matched.len() == 1 {
+                    Some(matched[0])
+                } else if hits.len() == 1 {
+                    Some(hits[0])
+                } else {
+                    None
+                }
+            }
+            None => {
+                if hits.len() == 1 {
+                    Some(hits[0])
+                } else {
+                    None
+                }
+            }
+        };
+        let Some(idx) = chosen else {
+            return false;
+        };
+        let Some(node) = cargs.poly.get(idx).and_then(|p| p.as_ref()) else {
+            return false;
+        };
+        let ast::Expr::NewExpr(n) = strip(node) else {
+            return false;
+        };
+        let Some(ct) = n.ty() else {
+            return false;
+        };
+        let tvars: Vec<Type> = self
+            .types()
+            .type_params(class)
+            .iter()
+            .map(|v| Type::TypeVar(*v))
+            .collect();
+        let text = self.numbered(&tvars, || {
+            format!(
+                "{}{}",
+                self.diamond_wrapped_detail(detail, class, 4),
+                self.where_clause(&tvars)
+            )
+        });
+        let at = self.diamond_span(&ct);
+        self.error(messages::COMPRESSED_PROB, at, &[text.clone(), text]);
+        true
+    }
+
     pub fn inference_message(&self, e: &merapi_types::InferenceError) -> String {
         use merapi_types::{BoundKind as K, InferenceError as E};
         let list = |ts: &[Type]| self.types().display_list(ts);
@@ -702,7 +902,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             None => self.method_tvars(Some(m)),
                         };
                         let msg = self.numbered(&tvars, || {
-                            let reason = self.check_error_message(&e);
+                            let reason = self.check_error_message_diamond(cargs, &e);
                             let reason = match diamond {
                                 Some(c) => format!(
                                     "cannot infer type arguments for {}<>\n    reason: {reason}",
@@ -856,6 +1056,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             let shown = format!("{}<>", self.types().class_symbol(site));
             match failing {
                 [(c, e)] => {
+                    if let Some(detail) = Self::arg_detail(e)
+                        && self.compressed_diamond(cargs, detail, &c.params, c.varargs)
+                    {
+                        return;
+                    }
                     let tvars: Vec<Type> = self
                         .types()
                         .type_params(c.owner)
@@ -865,7 +1070,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     let reason = self.numbered(&tvars, || {
                         format!(
                             "{}{}",
-                            self.check_error_message(e),
+                            self.check_error_message_diamond(cargs, e),
                             self.where_clause(&tvars)
                         )
                     });
@@ -895,6 +1100,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         if let [(c, e)] = failing {
             let (_, declared) = self.method_desc(c);
             let params = if ctor { c.params.clone() } else { declared };
+            if let Some(detail) = Self::arg_detail(e)
+                && self.compressed_diamond(cargs, detail, &params, c.varargs)
+            {
+                return;
+            }
             let owner_ty = self.types().this_type(c.owner);
             let mut where_tys = params.clone();
             where_tys.push(owner_ty.clone());
@@ -906,7 +1116,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 };
                 let reason = format!(
                     "{}{}",
-                    self.check_error_message(e),
+                    self.check_error_message_diamond(cargs, e),
                     self.where_clause(&where_tys)
                 );
                 (required, reason, self.display(&owner_ty))
@@ -953,7 +1163,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         for (c, e) in failing {
             let owner = self.types().class_symbol(c.owner);
             let (desc, _) = self.method_desc(c);
-            let reason = self.check_error_message(e);
+            let reason = self.check_error_message_diamond(cargs, e);
             details.push(self.inapplicable_detail(kind, &owner, &desc, &reason));
         }
         let details = self.inapplicable_details(details);
