@@ -176,6 +176,8 @@ pub(crate) struct Parser<'t> {
     pub(crate) arg_insert: &'static str,
     pub(crate) in_array_initializer: bool,
     pub(crate) in_method_body: bool,
+    pub(crate) ecj_static_initializer_delete: bool,
+    ecj_brace_balance: Option<i64>,
     error_end: Option<usize>,
     last_completed: Option<(u32, usize)>,
 }
@@ -217,6 +219,7 @@ pub(crate) struct ParserSnapshot {
     type_allowed_head: bool,
     recovered_eq: bool,
     in_method_body: bool,
+    ecj_static_initializer_delete: bool,
     error_end: Option<usize>,
     last_completed: Option<(u32, usize)>,
 }
@@ -347,6 +350,8 @@ impl<'t> Parser<'t> {
             arg_insert: ")",
             in_array_initializer: false,
             in_method_body: false,
+            ecj_static_initializer_delete: false,
+            ecj_brace_balance: None,
             error_end: None,
             last_completed: None,
         }
@@ -615,6 +620,22 @@ impl<'t> Parser<'t> {
         idx < errors.len() && errors[idx].range.start() < range.end()
     }
 
+    pub(crate) fn ecj_braces_balanced(&mut self) -> bool {
+        if let Some(balance) = self.ecj_brace_balance {
+            return balance == 0;
+        }
+        let mut balance = 0i64;
+        for i in 0..self.input.len() {
+            match self.input.kind(i) {
+                L_BRACE => balance += 1,
+                R_BRACE => balance -= 1,
+                _ => {}
+            }
+        }
+        self.ecj_brace_balance = Some(balance);
+        balance == 0
+    }
+
     pub(crate) fn push_error_force(&mut self, range: TextRange, key: MessageKey) {
         self.push_error_force_args(range, key, Vec::new());
     }
@@ -829,6 +850,7 @@ impl<'t> Parser<'t> {
             type_allowed_head: self.type_allowed_head,
             recovered_eq: self.recovered_eq,
             in_method_body: self.in_method_body,
+            ecj_static_initializer_delete: self.ecj_static_initializer_delete,
             error_end: self.error_end,
             last_completed: self.last_completed,
         }
@@ -872,6 +894,7 @@ impl<'t> Parser<'t> {
         self.type_allowed_head = s.type_allowed_head;
         self.recovered_eq = s.recovered_eq;
         self.in_method_body = s.in_method_body;
+        self.ecj_static_initializer_delete = s.ecj_static_initializer_delete;
         self.error_end = s.error_end;
         self.last_completed = s.last_completed;
     }

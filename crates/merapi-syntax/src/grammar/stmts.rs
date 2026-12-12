@@ -145,6 +145,7 @@ fn block_statements_loop(p: &mut Parser<'_>, is_method_body: bool) -> bool {
         {
             let range = p.prev_range();
             p.insert_to_complete(range, "}", "MethodBody");
+            p.ecj_static_initializer_delete = p.at(STATIC_KW) && p.nth_at(1, L_BRACE);
             return true;
         }
         if matches!(p.current(), CASE_KW | DEFAULT_KW) {

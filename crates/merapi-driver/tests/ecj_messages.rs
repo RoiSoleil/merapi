@@ -1002,6 +1002,22 @@ Syntax error, insert "}" to complete MethodBody
 1 problem (1 error)
 "#,
     );
+    ecj_exact(
+        "public class T { void a() {\n static {}\n}\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public class T { void a() {
+	                          ^
+Syntax error, insert "}" to complete MethodBody
+----------
+2. ERROR in T.java (at line 2)
+	static {}
+	        ^
+Syntax error on token "}", delete this token
+----------
+2 problems (2 errors)
+"#,
+    );
 }
 
 #[test]

@@ -943,6 +943,7 @@ fn enum_constant(p: &mut Parser<'_>) {
 }
 
 fn member(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
+    let recovered_static_initializer = std::mem::take(&mut p.ecj_static_initializer_delete);
     if p.at(SEMICOLON) {
         let m = p.start();
         p.bump(SEMICOLON);
@@ -972,7 +973,19 @@ fn member(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
         } else if ctx.kind == BodyKind::Record && !is_static {
             p.push_error_force(range, messages::INSTANCE_INITIALIZER_NOT_ALLOWED_IN_RECORDS);
         }
+        let errors_before = p.errors.len();
         block_named(p, "Block", "Block");
+        if recovered_static_initializer
+            && ctx.kind == BodyKind::Class
+            && ctx.name.is_some()
+            && p.local_type_depth == 0
+            && p.errors.len() == errors_before
+            && p.prev_kind() == R_BRACE
+            && !p.ecj_braces_balanced()
+        {
+            let close = p.prev_range();
+            push_delete_token(p, close, "}");
+        }
         m.complete(p, INITIALIZER);
         return;
     }
