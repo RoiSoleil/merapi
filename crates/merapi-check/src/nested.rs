@@ -1132,7 +1132,12 @@ impl<'a> Attr<'a, '_> {
                 }
             }
             None if claim.is_none() => match self.cx.sources.anon_created(index) {
-                Some(created) if crate::enter::created_type_reusable(self.model(), &created.ty) => {
+                Some(created)
+                    if !crate::find::active()
+                        && crate::enter::created_type_reusable(self.model(), &created.ty)
+                        && created.diamond
+                            == ct.type_arguments().is_some_and(|args| args.is_diamond()) =>
+                {
                     (created.ty, created.diamond)
                 }
                 _ => self.scope.resolve_generic_class(&ct, &mut diags),
