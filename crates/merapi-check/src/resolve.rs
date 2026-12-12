@@ -998,12 +998,46 @@ impl Attr<'_, '_> {
                     .files
                     .iter()
                     .any(|f| f.package.as_str() == package && f.module == module);
+                let ecj_site = self.cx.sources.options.ecj.active.then(|| {
+                    let mut outer = node.clone();
+                    loop {
+                        let Some(parent) = outer.parent() else {
+                            break;
+                        };
+                        if parent.kind() != merapi_syntax::SyntaxKind::FIELD_ACCESS {
+                            break;
+                        }
+                        if parent
+                            .parent()
+                            .is_some_and(|g| g.kind() == merapi_syntax::SyntaxKind::METHOD_CALL)
+                        {
+                            break;
+                        }
+                        outer = parent;
+                    }
+                    let toks: Vec<_> = outer
+                        .descendants_with_tokens()
+                        .filter_map(|e| e.into_token())
+                        .filter(|t| t.kind() == merapi_syntax::SyntaxKind::IDENT)
+                        .collect();
+                    crate::modules::PackageSite {
+                        kind: crate::modules::PackageSiteKind::NameRef,
+                        full: toks
+                            .iter()
+                            .map(|t| ast::token_name(t).to_string())
+                            .collect::<Vec<_>>()
+                            .join("."),
+                        ranges: toks.iter().map(|t| t.text_range()).collect(),
+                        file: self.cx.file,
+                    }
+                });
                 if let Some(d) = crate::modules::invisible_package(
                     model,
                     module,
                     &package,
                     self.span_at(crate::attr::pref(site_node), site_node),
                     !self.constant_only,
+                    ecj_site,
                 ) {
                     if !self.constant_only {
                         self.diags.push(d);

@@ -1101,7 +1101,11 @@ fn ecj_mode_accepts_module_path_at_the_default_level() {
         + &String::from_utf8_lossy(&hidden.stdout);
     assert!(!hidden.status.success(), "{text}");
     assert!(
-        text.contains("The package hidden is not accessible"),
+        text.contains("hidden cannot be resolved to a type"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("The package hidden is not accessible"),
         "{text}"
     );
     assert!(!root.join("out/Main.class").is_file(), "{text}");
@@ -1174,6 +1178,338 @@ fn ecj_mode_accepts_module_path_at_the_default_level() {
     assert!(!text.contains("incompatible"), "{text}");
     let class = std::fs::read(root.join("out-lowered/Plain.class")).unwrap();
     assert_eq!(u16::from_be_bytes([class[6], class[7]]), 55);
+}
+
+#[test]
+fn ecj_non_exported_package_forms_read_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let write = |relative: &str, text: &str| {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "libsrc/module-info.java",
+        "module a { exports p to d; exports r.t to d; }\n",
+    );
+    write(
+        "libsrc/p/A.java",
+        "package p;\npublic class A { public static class Inner {} public static int x; }\n",
+    );
+    write(
+        "libsrc/q/Q.java",
+        "package q;\npublic class Q { public static int x; }\n",
+    );
+    write(
+        "libsrc/r/s/S.java",
+        "package r.s;\npublic class S { public static int x; }\n",
+    );
+    write(
+        "libsrc/r/t/T.java",
+        "package r.t;\npublic class T { public static int x; }\n",
+    );
+    let compiled = Command::new(jdk.javac())
+        .current_dir(root)
+        .args([
+            "-d",
+            "mods/a",
+            "libsrc/module-info.java",
+            "libsrc/p/A.java",
+            "libsrc/q/Q.java",
+            "libsrc/r/s/S.java",
+            "libsrc/r/t/T.java",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let run = |files: &[&str], args: &[&str]| -> (std::process::ExitStatus, String) {
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(root)
+            .env("JAVA_HOME", &jdk.home)
+            .env("CLASSPATH", ".")
+            .args(args)
+            .args(["-d", "none"])
+            .args(files)
+            .output()
+            .unwrap();
+        let mut text = String::from_utf8_lossy(&output.stdout).into_owned()
+            + &String::from_utf8_lossy(&output.stderr);
+        let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        for prefix in [canonical, root.to_path_buf()] {
+            text = text.replace(&format!("{}/", prefix.display()), "");
+            text = text.replace(&format!("{}\\", prefix.display()), "");
+        }
+        (output.status, text.replace("\r\n", "\n"))
+    };
+    let ecj = |files: &[&str], extra: &[&str]| {
+        let mut args = vec!["--mode=ecj", "--release", "21", "--module-path", "mods"];
+        args.extend(extra.iter().copied());
+        run(files, &args)
+    };
+    let expected = |lines: &[&str]| -> String {
+        let mut text = lines.join("\n");
+        text.push('\n');
+        text
+    };
+    let unnamed = |source: &str| {
+        write("Main.java", source);
+        ecj(&["Main.java"], &[])
+    };
+    let (status, text) = unnamed("public class Main { q.Q q; }\n");
+    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in Main.java (at line 1)",
+            "\tpublic class Main { q.Q q; }",
+            "\t                    ^",
+            "q cannot be resolved to a type",
+            "----------",
+            "1 problem (1 error)",
+        ])
+    );
+    let (status, text) = unnamed("import q.Q;\npublic class Main { Q q; }\n");
+    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in Main.java (at line 1)",
+            "\timport q.Q;",
+            "\t       ^",
+            "The import q cannot be resolved",
+            "----------",
+            "2. ERROR in Main.java (at line 2)",
+            "\tpublic class Main { Q q; }",
+            "\t                    ^",
+            "Q cannot be resolved to a type",
+            "----------",
+            "2 problems (2 errors)",
+        ])
+    );
+    let (status, text) = unnamed("import q.*;\npublic class Main { Q q; }\n");
+    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in Main.java (at line 1)",
+            "\timport q.*;",
+            "\t       ^",
+            "The import q cannot be resolved",
+            "----------",
+            "2. ERROR in Main.java (at line 2)",
+            "\tpublic class Main { Q q; }",
+            "\t                    ^",
+            "Q cannot be resolved to a type",
+            "----------",
+            "2 problems (2 errors)",
+        ])
+    );
+    let (status, text) = unnamed("public class Main { p.A a; }\n");
+    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in Main.java (at line 1)",
+            "\tpublic class Main { p.A a; }",
+            "\t                    ^^^",
+            "The type p.A is not accessible",
+            "----------",
+            "1 problem (1 error)",
+        ])
+    );
+    let (status, text) = unnamed("import p.A;\npublic class Main { A a; }\n");
+    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in Main.java (at line 1)",
+            "\timport p.A;",
+            "\t       ^^^",
+            "The type p.A is not accessible",
+            "----------",
+            "2. ERROR in Main.java (at line 2)",
+            "\tpublic class Main { A a; }",
+            "\t                    ^",
+            "A cannot be resolved to a type",
+            "----------",
+            "2 problems (2 errors)",
+        ])
+    );
+    let (status, text) = unnamed("import p.*;\npublic class Main { A a; }\n");
+    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in Main.java (at line 1)",
+            "\timport p.*;",
+            "\t       ^",
+            "The package p is not accessible",
+            "----------",
+            "2. ERROR in Main.java (at line 2)",
+            "\tpublic class Main { A a; }",
+            "\t                    ^",
+            "A cannot be resolved to a type",
+            "----------",
+            "2 problems (2 errors)",
+        ])
+    );
+    let (status, text) = unnamed("public class Main { Object o = new p.A(); }\n");
+    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in Main.java (at line 1)",
+            "\tpublic class Main { Object o = new p.A(); }",
+            "\t                                   ^^^",
+            "The type p.A is not accessible",
+            "----------",
+            "1 problem (1 error)",
+        ])
+    );
+    let (status, text) = unnamed("public class Main { int x = p.A.x; }\n");
+    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in Main.java (at line 1)",
+            "\tpublic class Main { int x = p.A.x; }",
+            "\t                            ^^^^^",
+            "The type p.A.x is not accessible",
+            "----------",
+            "1 problem (1 error)",
+        ])
+    );
+    let (status, text) = unnamed("public class Main { int x = q.Q.x; }\n");
+    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in Main.java (at line 1)",
+            "\tpublic class Main { int x = q.Q.x; }",
+            "\t                            ^^^^^",
+            "The type q.Q.x is not accessible",
+            "----------",
+            "1 problem (1 error)",
+        ])
+    );
+    let (status, text) = unnamed("public class Main { r.s.S s; }\n");
+    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in Main.java (at line 1)",
+            "\tpublic class Main { r.s.S s; }",
+            "\t                    ^^^",
+            "r.s cannot be resolved to a type",
+            "----------",
+            "1 problem (1 error)",
+        ])
+    );
+    let (status, text) = unnamed("public class Main { r.t.T t; }\n");
+    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in Main.java (at line 1)",
+            "\tpublic class Main { r.t.T t; }",
+            "\t                    ^^^^^",
+            "The type r.t.T is not accessible",
+            "----------",
+            "1 problem (1 error)",
+        ])
+    );
+    let (status, text) = unnamed("public class Main { p.A.Inner a; }\n");
+    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in Main.java (at line 1)",
+            "\tpublic class Main { p.A.Inner a; }",
+            "\t                    ^^^",
+            "The type p.A is not accessible",
+            "----------",
+            "1 problem (1 error)",
+        ])
+    );
+    write("d/Main.java", "package d;\npublic class Main { q.Q q; }\n");
+    write("d/module-info.java", "module d { requires a; }\n");
+    let (status, text) = ecj(&["d/module-info.java", "d/Main.java"], &[]);
+    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in d/Main.java (at line 2)",
+            "\tpublic class Main { q.Q q; }",
+            "\t                    ^^^",
+            "The type q.Q is not accessible",
+            "----------",
+            "1 problem (1 error)",
+        ])
+    );
+    write("d/Main.java", "package d;\npublic class Main { p.A a; }\n");
+    let (status, text) = ecj(&["d/module-info.java", "d/Main.java"], &[]);
+    assert!(status.success(), "{text}");
+    assert_eq!(text, "");
+    write("e/Main.java", "package e;\npublic class Main { p.A a; }\n");
+    write("e/module-info.java", "module e { }\n");
+    let (status, text) = ecj(&["e/module-info.java", "e/Main.java"], &[]);
+    assert_eq!(status.code(), Some(255), "{text}");
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in e/Main.java (at line 2)",
+            "\tpublic class Main { p.A a; }",
+            "\t                    ^^^",
+            "The type p.A is not accessible",
+            "----------",
+            "1 problem (1 error)",
+        ])
+    );
+    write("Main.java", "public class Main { p.A a; }\n");
+    let (status, text) = ecj(&["Main.java"], &["--add-exports", "a/p=ALL-UNNAMED"]);
+    assert!(status.success(), "{text}");
+    assert_eq!(text, "");
+    write("Main.java", "public class Main { q.Q q; }\n");
+    let (status, text) = ecj(&["Main.java"], &["--add-exports", "a/q=ALL-UNNAMED"]);
+    assert!(status.success(), "{text}");
+    assert_eq!(text, "");
+    let (status, text) = run(
+        &["Main.java"],
+        &["--release", "21", "--module-path", "mods"],
+    );
+    assert!(!status.success(), "{text}");
+    assert_eq!(
+        text,
+        expected(&[
+            "Main.java:1: error: package `q` is not visible: it is declared in module `a`, which is not in the module graph",
+            "public class Main { q.Q q; }",
+            "                    ^",
+            "1 error",
+        ])
+    );
 }
 
 #[test]

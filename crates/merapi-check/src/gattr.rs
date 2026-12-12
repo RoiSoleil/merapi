@@ -783,12 +783,23 @@ impl Attr<'_, '_> {
                                 dots[i - 1].text_range().start(),
                             ),
                         );
+                        let ecj_site = self.syms().ecj.then(|| crate::modules::PackageSite {
+                            kind: crate::modules::PackageSiteKind::Type,
+                            full: segments
+                                .iter()
+                                .map(|t| t.text().to_string())
+                                .collect::<Vec<_>>()
+                                .join("."),
+                            ranges: segments.iter().map(|t| t.text_range()).collect(),
+                            file: self.cx.file,
+                        });
                         if let Some(d) = crate::modules::invisible_package(
                             self.model(),
                             module,
                             &package,
                             package_at,
                             true,
+                            ecj_site,
                         ) {
                             self.diags.push(d);
                         } else if !self.model().package_exists(pid) && !has_sources {

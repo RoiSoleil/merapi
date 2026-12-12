@@ -1900,6 +1900,16 @@ impl Sources {
                     .any(|f| f.package.as_str() == package && f.module == file.module);
                 if !model.package_exists(pid) && !has_sources {
                     let at = span(fid, dot_pos(texts.len() - 1), import_end);
+                    let ecj_site = self
+                        .options
+                        .ecj
+                        .active
+                        .then(|| crate::modules::PackageSite {
+                            kind: crate::modules::PackageSiteKind::OnDemand,
+                            full: texts.join("."),
+                            ranges: segments.iter().map(|t| t.text_range()).collect(),
+                            file: fid,
+                        });
                     scope.diagnostics.push(
                         crate::modules::invisible_package(
                             model,
@@ -1907,6 +1917,7 @@ impl Sources {
                             &package,
                             package_at(texts.len()),
                             true,
+                            ecj_site,
                         )
                         .unwrap_or_else(|| {
                             Diagnostic::error(messages::PACKAGE_DOES_NOT_EXIST)
@@ -2001,6 +2012,20 @@ impl Sources {
                     .iter()
                     .any(|f| f.package.as_str() == package && f.module == file.module);
                 let at = span(fid, dot_pos(class_segments - 2), import_end);
+                let ecj_site = self
+                    .options
+                    .ecj
+                    .active
+                    .then(|| crate::modules::PackageSite {
+                        kind: crate::modules::PackageSiteKind::SingleImport,
+                        full: texts[..class_segments].join("."),
+                        ranges: segments[..class_segments]
+                            .iter()
+                            .map(|t| t.text_range())
+                            .collect(),
+                        file: fid,
+                    });
+                let mut invisible_hit = false;
                 if class_segments >= 2
                     && let Some(d) = crate::modules::invisible_package(
                         model,
@@ -2008,10 +2033,13 @@ impl Sources {
                         &package,
                         package_at(class_segments - 1),
                         true,
+                        ecj_site,
                     )
                 {
                     scope.diagnostics.push(d);
+                    invisible_hit = true;
                     if !import.is_static()
+                        && !self.options.ecj.active
                         && let Some(hidden) =
                             model.find_in_any_module(&texts[..class_segments].join("/"))
                     {
@@ -2035,7 +2063,7 @@ impl Sources {
                             .at(at),
                     );
                 }
-                if !import.is_static() {
+                if !import.is_static() && !(invisible_hit && self.options.ecj.active) {
                     scope
                         .erroneous
                         .push(Symbol::intern(&texts[class_segments - 1]));
@@ -6836,12 +6864,28 @@ impl TypeScope<'_> {
                                 q.syntax().text_range().end(),
                             ),
                         };
+                        let ecj_site = self.sources.options.ecj.active.then(|| {
+                            let ranges = ct
+                                .syntax()
+                                .descendants_with_tokens()
+                                .filter_map(|e| e.into_token())
+                                .filter(|t| t.kind() == merapi_syntax::SyntaxKind::IDENT)
+                                .map(|t| t.text_range())
+                                .collect();
+                            crate::modules::PackageSite {
+                                kind: crate::modules::PackageSiteKind::Type,
+                                full: Self::qualified_type_name(ct),
+                                ranges,
+                                file,
+                            }
+                        });
                         if let Some(d) = crate::modules::invisible_package(
                             self.model,
                             file_data.module,
                             &package,
                             package_at,
                             true,
+                            ecj_site,
                         ) {
                             diagnostics.push(d);
                         } else if !self.model.package_exists(pid) && !has_sources {
@@ -6849,6 +6893,17 @@ impl TypeScope<'_> {
                                 Diagnostic::error(messages::PACKAGE_DOES_NOT_EXIST)
                                     .arg(p)
                                     .at(at),
+                            );
+                        } else if self.sources.options.ecj.active {
+                            diagnostics.push(
+                                Diagnostic::error(messages::CANT_RESOLVE_TYPE)
+                                    .arg(Self::qualified_type_name(ct))
+                                    .arg(format!("package {p}"))
+                                    .at(span(
+                                        file,
+                                        ct.syntax().text_range().start(),
+                                        name_tok.text_range().end(),
+                                    )),
                             );
                         } else {
                             diagnostics.push(

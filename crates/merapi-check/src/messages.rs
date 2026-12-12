@@ -2576,6 +2576,14 @@ pub const PACKAGE_NOT_VISIBLE_NOT_EXPORTED_TO_UNNAMED: MessageKey = MessageKey {
     raw: "compiler.err.package.not.visible: {0}, (compiler.misc.not.def.access.not.exported.to.module.from.unnamed: {0}, {1})",
 };
 
+pub const TYPE_NOT_ACCESSIBLE: MessageKey = MessageKey {
+    code: "M3049",
+    merapi: "type `{0}` is not accessible here",
+    javac: "{0} is not accessible here",
+    ecj: "The type {0} is not accessible",
+    raw: "",
+};
+
 pub const REQUIRED_MODULE_NOT_FOUND: MessageKey = MessageKey {
     code: "M3007",
     merapi: "module `{0}` not found",

@@ -152,15 +152,205 @@ pub fn module_info_from_syntax(root: &ast::CompilationUnit) -> Option<ModuleInfo
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PackageSiteKind {
+    Type,
+    SingleImport,
+    OnDemand,
+    NameRef,
+}
+
+pub struct PackageSite {
+    pub kind: PackageSiteKind,
+    pub full: String,
+    pub ranges: Vec<TextRange>,
+    pub file: FileId,
+}
+
+fn ecj_owner_declared(model: &Model, owner: ModuleId, subpackage: &str) -> bool {
+    if owner == ModuleId::UNNAMED || model.module_kind(owner) == merapi_model::ModuleKind::Automatic
+    {
+        return true;
+    }
+    let Some(info) = model.module_info(owner).ok().flatten() else {
+        return false;
+    };
+    let prefix = format!("{subpackage}/");
+    let declared =
+        |package: &Symbol| package.as_str() == subpackage || package.as_str().starts_with(&prefix);
+    info.exports.iter().any(|e| declared(&e.package))
+        || info.opens.iter().any(|e| declared(&e.package))
+}
+
+fn ecj_walk_fail(
+    model: &Model,
+    owner: ModuleId,
+    segments: &[String],
+    count: usize,
+) -> Option<usize> {
+    (0..count).find(|&j| !ecj_owner_declared(model, owner, &segments[..=j].join("/")))
+}
+
+fn ecj_candidate(
+    model: &Model,
+    from: ModuleId,
+    segments: &[String],
+    need_type: bool,
+) -> Option<(usize, PackageAccess)> {
+    for k in (1..segments.len()).rev() {
+        if let Some(access) = model.package_access(from, &segments[..k].join("/"))
+            && (!need_type
+                || model
+                    .find_in_any_module(&segments[..=k].join("/"))
+                    .is_some())
+        {
+            return Some((k, access));
+        }
+    }
+    None
+}
+
+fn ecj_invisible_package(model: &Model, from: ModuleId, site: &PackageSite) -> Option<Diagnostic> {
+    let segments: Vec<String> = site.full.split('.').map(str::to_string).collect();
+    let min_len = if site.kind == PackageSiteKind::OnDemand {
+        1
+    } else {
+        2
+    };
+    if segments.len() < min_len || site.ranges.len() != segments.len() {
+        return None;
+    }
+    let span_to = |j: usize| {
+        Span::new(
+            site.file,
+            TextRange::new(site.ranges[0].start(), site.ranges[j].end()),
+        )
+    };
+    let joined = |n: usize| segments[..n].join(".");
+    let owner_of = |access: PackageAccess| match access {
+        PackageAccess::DoesNotRead(owner)
+        | PackageAccess::NotExported(owner)
+        | PackageAccess::NotExportedTo(owner) => owner,
+    };
+    let type_not_found = |name: &str, j: usize| {
+        Diagnostic::error(messages::CANT_RESOLVE_TYPE)
+            .arg(name)
+            .arg(String::new())
+            .at(span_to(j))
+    };
+    let import_not_found = |name: &str, j: usize| {
+        Diagnostic::error(messages::IMPORT_CANT_RESOLVE)
+            .arg(name)
+            .arg(String::new())
+            .arg(name)
+            .at(span_to(j))
+    };
+    let var_not_found = |name: &str, j: usize| {
+        Diagnostic::error(messages::CANT_RESOLVE_VAR)
+            .arg(name)
+            .arg(String::new())
+            .at(span_to(j))
+    };
+    let type_not_accessible = |name: &str, j: usize| {
+        Diagnostic::error(messages::TYPE_NOT_ACCESSIBLE)
+            .arg(name)
+            .at(span_to(j))
+    };
+    let package_not_accessible = |name: &str, j: usize, owner: ModuleId| {
+        Diagnostic::error(messages::PACKAGE_NOT_VISIBLE_NOT_EXPORTED)
+            .arg(name)
+            .arg(model.module_name(owner).to_string())
+            .at(span_to(j))
+    };
+    let unnamed = from == ModuleId::UNNAMED;
+    match site.kind {
+        PackageSiteKind::OnDemand => {
+            let access = model.package_access(from, &segments.join("/"))?;
+            let owner = owner_of(access);
+            if unnamed && matches!(access, PackageAccess::DoesNotRead(_)) {
+                return Some(import_not_found(&segments[0], 0));
+            }
+            if unnamed && let Some(j) = ecj_walk_fail(model, owner, &segments, segments.len()) {
+                return Some(import_not_found(&joined(j + 1), j));
+            }
+            Some(package_not_accessible(
+                &joined(segments.len()),
+                segments.len() - 1,
+                owner,
+            ))
+        }
+        PackageSiteKind::Type | PackageSiteKind::SingleImport => {
+            let single = site.kind == PackageSiteKind::SingleImport;
+            let not_found = |name: &str, j: usize| {
+                if single {
+                    import_not_found(name, j)
+                } else {
+                    type_not_found(name, j)
+                }
+            };
+            let (k, access) = ecj_candidate(model, from, &segments, false)?;
+            let owner = owner_of(access);
+            let type_exists = model
+                .find_in_any_module(&segments[..=k].join("/"))
+                .is_some();
+            if unnamed {
+                if matches!(access, PackageAccess::DoesNotRead(_)) {
+                    return Some(not_found(&segments[0], 0));
+                }
+                if let Some(j) = ecj_walk_fail(model, owner, &segments, k) {
+                    return Some(not_found(&joined(j + 1), j));
+                }
+                if type_exists {
+                    Some(type_not_accessible(&joined(k + 1), k))
+                } else {
+                    Some(not_found(&joined(k + 1), k))
+                }
+            } else if type_exists {
+                Some(type_not_accessible(&joined(k + 1), k))
+            } else if single {
+                match ecj_walk_fail(model, owner, &segments, k) {
+                    Some(j) if j >= 1 => Some(import_not_found(&joined(j + 1), j)),
+                    _ => Some(package_not_accessible(&joined(k), k - 1, owner)),
+                }
+            } else {
+                Some(type_not_found(&segments[0], 0))
+            }
+        }
+        PackageSiteKind::NameRef => {
+            let (k, access) = ecj_candidate(model, from, &segments, true)?;
+            let owner = owner_of(access);
+            if unnamed && matches!(access, PackageAccess::DoesNotRead(_)) {
+                return Some(var_not_found(&segments[0], 0));
+            }
+            if let Some(j) = ecj_walk_fail(model, owner, &segments, k)
+                && j >= 1
+            {
+                return Some(var_not_found(&joined(j + 1), j));
+            }
+            Some(
+                Diagnostic::error(messages::TYPE_NOT_ACCESSIBLE)
+                    .arg(site.full.clone())
+                    .at(span_to(segments.len() - 1)),
+            )
+        }
+    }
+}
+
 pub fn invisible_package(
     model: &Model,
     from: ModuleId,
     package: &str,
     at: Span,
     record: bool,
+    ecj_site: Option<PackageSite>,
 ) -> Option<Diagnostic> {
     if !model.is_modular() {
         return None;
+    }
+    if let Some(site) = &ecj_site
+        && let Some(diagnostic) = ecj_invisible_package(model, from, site)
+    {
+        return Some(diagnostic);
     }
     let access = model.package_access(from, package)?;
     let owner = match access {
@@ -240,7 +430,19 @@ fn resolve_name(
         .files
         .iter()
         .any(|f| f.module == module && f.package.as_str() == prefix);
-    if let Some(d) = invisible_package(model, module, &prefix, at, true) {
+    let ecj_site = cx.sources.options.ecj.active.then(|| {
+        let ranges = name
+            .segments()
+            .map(|token| token.text_range())
+            .collect::<Vec<_>>();
+        PackageSite {
+            kind: PackageSiteKind::Type,
+            full: segments.join("."),
+            ranges,
+            file: cx.file,
+        }
+    });
+    if let Some(d) = invisible_package(model, module, &prefix, at, true, ecj_site) {
         diagnostics.push(d);
     } else if has_sources || model.package_exists(model.lookup_package(module, &prefix)) {
         diagnostics.push(
