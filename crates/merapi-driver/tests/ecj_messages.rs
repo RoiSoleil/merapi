@@ -1224,6 +1224,92 @@ fn ecj_module_info_below_source_9_is_a_syntax_error_and_other_units_compile() {
     );
     assert!(root.join("out/Plain.class").is_file(), "{text}");
     assert!(!root.join("out/module-info.class").exists(), "{text}");
+    let (output, text) = run("module m { requires lib; }\n", &["--mode=ecj"]);
+    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert!(
+        text.contains("Syntax error on token \"module\", class expected"),
+        "{text}"
+    );
+    assert!(text.contains("1 problem (1 error)"), "{text}");
+    assert!(root.join("out/Plain.class").is_file(), "{text}");
+    let (output, text) = run(
+        "open module m { requires lib; }\n",
+        &["--mode=ecj", "-source", "8"],
+    );
+    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert!(
+        text.contains("Syntax error on token \"m\", = expected"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Syntax error on token(s), misplaced construct(s)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Syntax error on token \"}\", delete this token"),
+        "{text}"
+    );
+    assert!(text.contains("3 problems (3 errors)"), "{text}");
+    assert!(root.join("out/Plain.class").is_file(), "{text}");
+    assert!(!root.join("out/module-info.class").exists(), "{text}");
+    let (output, text) = run(
+        "open module m { requires a; exports p; }\n",
+        &["--mode=ecj"],
+    );
+    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert!(
+        text.contains("Syntax error on token \"a\", } expected"),
+        "{text}"
+    );
+    assert!(text.contains("3 problems (3 errors)"), "{text}");
+    let (output, text) = run("module\n", &["--mode=ecj", "-source", "8"]);
+    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert!(
+        text.contains("Syntax error, insert \"Identifier (\" to complete MethodHeaderName"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Syntax error, insert \")\" to complete MethodDeclaration"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Syntax error, insert \";\" to complete CompilationUnit"),
+        "{text}"
+    );
+    assert!(text.contains("3 problems (3 errors)"), "{text}");
+    assert!(root.join("out/Plain.class").is_file(), "{text}");
+    let (output, text) = run("module {}\n", &["--mode=ecj"]);
+    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert!(text.contains("2 problems (2 errors)"), "{text}");
+    let (output, text) = run("module m\n", &["--mode=ecj"]);
+    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert!(
+        text.contains("Syntax error, insert \";\" to complete CompilationUnit"),
+        "{text}"
+    );
+    assert!(text.contains("1 problem (1 error)"), "{text}");
+    let (output, text) = run("open module m\n", &["--mode=ecj"]);
+    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert!(
+        text.contains("Syntax error on token \"m\", ; expected"),
+        "{text}"
+    );
+    assert!(text.contains("1 problem (1 error)"), "{text}");
+    let (output, text) = run(
+        "module a.b { requires lib; }\n",
+        &["--mode=ecj", "-source", "8"],
+    );
+    assert_eq!(output.status.code(), Some(255), "{text}");
+    assert!(
+        text.contains("Syntax error on token(s), misplaced construct(s)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Syntax error, insert \"Identifier (\" to complete MethodHeaderName"),
+        "{text}"
+    );
+    assert!(text.contains("3 problems (3 errors)"), "{text}");
+    assert!(root.join("out/Plain.class").is_file(), "{text}");
     let (output, text) = run(
         "module m {}\n",
         &["--mode=javac", "-source", "8", "-target", "8"],

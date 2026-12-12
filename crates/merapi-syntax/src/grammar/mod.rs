@@ -6,6 +6,7 @@ mod types;
 use crate::SyntaxKind::{self, *};
 use crate::messages;
 use crate::parser::{CompletedMarker, Marker, Parser, TokenSet};
+use merapi_span::TextRange;
 
 pub(crate) use decls::modifiers;
 
@@ -50,6 +51,16 @@ pub(crate) fn compilation_unit(p: &mut Parser<'_>) {
             first = false;
             continue;
         }
+        if first && p.reject_module_decl && p.at_ckw(MODULE_KW) && lone_keyword_trigger(p) {
+            rejected_lone_keyword(p, decl, MODULE_KW);
+            first = false;
+            continue;
+        }
+        if first && p.reject_module_decl && p.at_ckw(OPEN_KW) && lone_keyword_trigger(p) {
+            rejected_lone_keyword(p, decl, OPEN_KW);
+            first = false;
+            continue;
+        }
         if first && (p.at_ckw(OPEN_KW) || p.at_ckw(MODULE_KW)) {
             if p.at_ckw(OPEN_KW) && p.nth_at_ckw(1, MODULE_KW) {
                 module_decl(p, decl);
@@ -82,6 +93,12 @@ fn skip_qualified_name(p: &mut Parser<'_>) {
     }
 }
 
+fn bump_name_tokens(p: &mut Parser<'_>, count: usize) {
+    for _ in 0..count {
+        p.bump_any();
+    }
+}
+
 fn skip_balanced_body(p: &mut Parser<'_>) {
     if !p.at(L_BRACE) {
         return;
@@ -100,7 +117,7 @@ fn skip_balanced_body(p: &mut Parser<'_>) {
     }
 }
 
-fn rejected_module_decl(p: &mut Parser<'_>, m: Marker) {
+fn rejected_module_decl_fallback(p: &mut Parser<'_>, m: Marker) {
     p.error_expected_here(&[CLASS_KW]);
     p.bump_remap(MODULE_KW);
     skip_qualified_name(p);
@@ -112,7 +129,90 @@ fn rejected_module_decl(p: &mut Parser<'_>, m: Marker) {
     m.complete(p, ERROR);
 }
 
-fn rejected_open_module_decl(p: &mut Parser<'_>, m: Marker) {
+fn rejected_module_decl(p: &mut Parser<'_>, m: Marker) {
+    let module_range = p.current_range();
+    let Some(scan) = scan_name(p, 1) else {
+        rejected_module_decl_fallback(p, m);
+        return;
+    };
+    let following = p.nth(scan.end);
+    if following == L_BRACE {
+        let body = scan_simple_body(p, scan.end);
+        if scan.segments >= 2 && matches!(body, BodyKind::Empty | BodyKind::Simple { .. }) {
+            if scan.segments == 2 {
+                p.push_error_force_args(module_range, messages::MISPLACED_CONSTRUCTS, vec![]);
+            } else {
+                push_expected(p, scan.first_dot.unwrap(), SEMICOLON);
+            }
+            push_insertions(p, scan.last);
+        } else {
+            p.error_expected_here(&[CLASS_KW]);
+        }
+        p.bump_remap(MODULE_KW);
+        bump_name_tokens(p, scan.end - 1);
+        skip_balanced_body(p);
+        m.complete(p, ERROR);
+        return;
+    }
+    if following == EOF {
+        let last_range = p.nth_range(scan.last);
+        if scan.segments == 1 {
+            p.push_error_force_args(
+                last_range,
+                messages::INSERT_SEMI_TO_COMPLETE_COMPILATION_UNIT,
+                vec![],
+            );
+        } else if scan.segments == 2 {
+            p.push_error_force_args(module_range, messages::MISPLACED_CONSTRUCTS, vec![]);
+            push_insertions(p, scan.last);
+            p.push_error_force_args(
+                last_range,
+                messages::INSERT_SEMI_TO_COMPLETE_COMPILATION_UNIT,
+                vec![],
+            );
+        } else {
+            push_expected(p, scan.first_dot.unwrap(), SEMICOLON);
+            push_insertions(p, scan.last);
+            p.push_error_force_args(
+                last_range,
+                messages::INSERT_SEMI_TO_COMPLETE_IMPLICITLY_DECLARED_CLASS_BODY,
+                vec![],
+            );
+        }
+        p.bump_remap(MODULE_KW);
+        bump_name_tokens(p, scan.end - 1);
+        m.complete(p, ERROR);
+        return;
+    }
+    if following == SEMICOLON {
+        if scan.segments == 2 {
+            push_expected(p, scan.first_dot.unwrap(), COMMA);
+        } else if scan.segments >= 3 {
+            push_expected(p, scan.first_dot.unwrap(), EQ);
+        } else {
+            p.error_expected_here(&[CLASS_KW]);
+        }
+        p.bump_remap(MODULE_KW);
+        bump_name_tokens(p, scan.end - 1);
+        p.bump_any();
+        m.complete(p, ERROR);
+        return;
+    }
+    if scan.segments == 1 && (is_decl_start(following) || following == AT) {
+        p.push_error_force_args(
+            p.nth_range(scan.last),
+            messages::INSERT_SEMI_TO_COMPLETE_CLASS_MEMBER_DECLARATION,
+            vec![],
+        );
+        p.bump_remap(MODULE_KW);
+        bump_name_tokens(p, scan.end - 1);
+        m.complete(p, ERROR);
+        return;
+    }
+    rejected_module_decl_fallback(p, m);
+}
+
+fn rejected_open_module_decl_fallback(p: &mut Parser<'_>, m: Marker) {
     p.bump_remap(OPEN_KW);
     p.bump_remap(MODULE_KW);
     let mut ahead = 0usize;
@@ -143,6 +243,431 @@ fn rejected_open_module_decl(p: &mut Parser<'_>, m: Marker) {
         }
     }
     m.complete(p, ERROR);
+}
+
+enum OpenAction {
+    Fallback,
+    SemiDelete,
+    QualifiedSemi,
+    NamedBrace { body: BodyKind },
+    NamedEof,
+    NamedDeclSemi,
+    QualifiedDecl,
+}
+
+fn rejected_open_module_decl(p: &mut Parser<'_>, m: Marker) {
+    let open_range = p.current_range();
+    let module_range = p.nth_range(1);
+    let after_module = p.nth(2);
+    if after_module == L_BRACE {
+        if matches!(
+            scan_simple_body(p, 2),
+            BodyKind::Empty | BodyKind::SemiOnly | BodyKind::Simple { .. }
+        ) {
+            push_expected_range(p, open_range, p.nth_text(0), CLASS_KW);
+            p.bump_remap(OPEN_KW);
+            p.bump_remap(MODULE_KW);
+            skip_balanced_body(p);
+            m.complete(p, ERROR);
+            return;
+        }
+        rejected_open_module_decl_fallback(p, m);
+        return;
+    }
+    if after_module == EOF {
+        p.push_error_force_args(
+            module_range,
+            messages::INSERT_SEMI_TO_COMPLETE_COMPILATION_UNIT,
+            vec![],
+        );
+        p.bump_remap(OPEN_KW);
+        p.bump_remap(MODULE_KW);
+        m.complete(p, ERROR);
+        return;
+    }
+    if is_decl_start(after_module) {
+        p.push_error_force_args(
+            module_range,
+            messages::INSERT_SEMI_TO_COMPLETE_CLASS_MEMBER_DECLARATION,
+            vec![],
+        );
+        p.bump_remap(OPEN_KW);
+        p.bump_remap(MODULE_KW);
+        m.complete(p, ERROR);
+        return;
+    }
+    if after_module == SEMICOLON {
+        rejected_open_module_decl_fallback(p, m);
+        return;
+    }
+    if after_module != IDENT {
+        rejected_open_module_decl_fallback(p, m);
+        return;
+    }
+    let Some(scan) = scan_name(p, 2) else {
+        rejected_open_module_decl_fallback(p, m);
+        return;
+    };
+    let following = p.nth(scan.end);
+    let action = if following == L_BRACE {
+        let body = scan_simple_body(p, scan.end);
+        if scan.segments == 1 {
+            match &body {
+                BodyKind::Empty => {
+                    let close = scan.end + 1;
+                    match p.nth(close + 1) {
+                        EOF | SEMICOLON | AT => OpenAction::NamedBrace { body },
+                        kind if is_decl_start(kind) => OpenAction::NamedBrace { body },
+                        _ => OpenAction::Fallback,
+                    }
+                }
+                BodyKind::Simple { .. } => OpenAction::NamedBrace { body },
+                _ => OpenAction::Fallback,
+            }
+        } else if matches!(body, BodyKind::Empty | BodyKind::Simple { .. }) {
+            OpenAction::NamedBrace { body }
+        } else {
+            OpenAction::Fallback
+        }
+    } else if following == EOF {
+        OpenAction::NamedEof
+    } else if following == SEMICOLON {
+        if scan.segments == 1 {
+            OpenAction::SemiDelete
+        } else {
+            OpenAction::QualifiedSemi
+        }
+    } else if is_decl_start(following) {
+        if scan.segments == 1 {
+            OpenAction::NamedDeclSemi
+        } else {
+            OpenAction::QualifiedDecl
+        }
+    } else if following == AT && scan.segments == 1 {
+        OpenAction::NamedDeclSemi
+    } else {
+        OpenAction::Fallback
+    };
+    match action {
+        OpenAction::Fallback => rejected_open_module_decl_fallback(p, m),
+        OpenAction::SemiDelete => {
+            p.bump_remap(OPEN_KW);
+            p.bump_remap(MODULE_KW);
+            p.error_here(messages::CLASS_METHOD_OR_FIELD_EXPECTED);
+            skip_qualified_name(p);
+            p.bump_any();
+            m.complete(p, ERROR);
+        }
+        _ => {
+            let consume_body = matches!(action, OpenAction::NamedBrace { .. });
+            let consume_semi = matches!(action, OpenAction::QualifiedSemi);
+            emit_open_action(p, action, scan, module_range);
+            p.bump_remap(OPEN_KW);
+            p.bump_remap(MODULE_KW);
+            bump_name_tokens(p, scan.end - 2);
+            if consume_body {
+                skip_balanced_body(p);
+                if p.at(SEMICOLON) {
+                    p.bump_any();
+                }
+            }
+            if consume_semi {
+                p.bump_any();
+            }
+            m.complete(p, ERROR);
+        }
+    }
+}
+
+fn emit_open_action(
+    p: &mut Parser<'_>,
+    action: OpenAction,
+    scan: NameScan,
+    module_range: TextRange,
+) {
+    let last_range = p.nth_range(scan.last);
+    match action {
+        OpenAction::NamedBrace { body } => {
+            if scan.segments == 1 {
+                push_expected(p, 2, EQ);
+                match body {
+                    BodyKind::Empty => {
+                        let close = scan.end + 1;
+                        let close_range = p.nth_range(close);
+                        match p.nth(close + 1) {
+                            SEMICOLON => {}
+                            kind if is_decl_start(kind) || kind == AT => {
+                                p.push_error_force_args(
+                                    close_range,
+                                    messages::INSERT_SEMI_TO_COMPLETE_CLASS_MEMBER_DECLARATION,
+                                    vec![],
+                                );
+                            }
+                            _ => {
+                                p.push_error_force_args(
+                                    close_range,
+                                    messages::INSERT_SEMI_TO_COMPLETE_COMPILATION_UNIT,
+                                    vec![],
+                                );
+                            }
+                        }
+                    }
+                    BodyKind::Simple {
+                        groups,
+                        first_kw,
+                        first_name,
+                        close,
+                    } => {
+                        if groups == 1 {
+                            let span = TextRange::new(
+                                p.nth_range(scan.end).start(),
+                                p.nth_range(first_kw).end(),
+                            );
+                            p.push_error_force_args(span, messages::MISPLACED_CONSTRUCTS, vec![]);
+                        } else {
+                            push_expected(p, first_name, R_BRACE);
+                        }
+                        push_delete(p, close);
+                    }
+                    _ => {}
+                }
+            } else {
+                p.push_error_force_args(
+                    module_range,
+                    messages::INSERT_SEMI_TO_COMPLETE_CLASS_MEMBER_DECLARATION,
+                    vec![],
+                );
+                push_insertions(p, scan.last);
+            }
+        }
+        OpenAction::NamedEof => {
+            if scan.segments == 1 {
+                push_expected(p, 2, SEMICOLON);
+            } else {
+                p.push_error_force_args(
+                    module_range,
+                    messages::INSERT_SEMI_TO_COMPLETE_CLASS_MEMBER_DECLARATION,
+                    vec![],
+                );
+                push_insertions(p, scan.last);
+                p.push_error_force_args(
+                    last_range,
+                    messages::INSERT_SEMI_TO_COMPLETE_IMPLICITLY_DECLARED_CLASS_BODY,
+                    vec![],
+                );
+            }
+        }
+        OpenAction::QualifiedDecl => {
+            p.push_error_force_args(
+                module_range,
+                messages::INSERT_SEMI_TO_COMPLETE_CLASS_MEMBER_DECLARATION,
+                vec![],
+            );
+            push_insertions(p, scan.last);
+            p.push_error_force_args(
+                last_range,
+                messages::INSERT_SEMI_TO_COMPLETE_CLASS_MEMBER_DECLARATION,
+                vec![],
+            );
+        }
+        OpenAction::NamedDeclSemi => {
+            push_expected(p, 2, SEMICOLON);
+        }
+        OpenAction::QualifiedSemi => {
+            let text = p.nth_text(1).to_string();
+            p.push_error_force_args(
+                module_range,
+                messages::EXPECTED_AFTER_THIS_TOKEN,
+                vec![text, "=".to_string()],
+            );
+        }
+        _ => {}
+    }
+}
+
+fn rejected_lone_keyword(p: &mut Parser<'_>, m: Marker, kw: SyntaxKind) {
+    let range = p.current_range();
+    let following = p.nth(1);
+    p.push_error_force_args(
+        range,
+        messages::INSERT_IDENT_TO_COMPLETE_METHOD_HEADER_NAME,
+        vec![],
+    );
+    p.push_error_force_args(
+        range,
+        messages::INSERT_PAREN_TO_COMPLETE_METHOD_DECLARATION,
+        vec![],
+    );
+    match following {
+        EOF => p.push_error_force_args(
+            range,
+            messages::INSERT_SEMI_TO_COMPLETE_COMPILATION_UNIT,
+            vec![],
+        ),
+        CLASS_KW | INTERFACE_KW | ENUM_KW => p.push_error_force_args(
+            range,
+            messages::INSERT_SEMI_TO_COMPLETE_CLASS_MEMBER_DECLARATION,
+            vec![],
+        ),
+        _ => {}
+    }
+    p.bump_remap(kw);
+    if p.at(SEMICOLON) {
+        p.bump_any();
+    } else if p.at(L_BRACE) {
+        skip_balanced_body(p);
+    }
+    m.complete(p, ERROR);
+}
+
+fn lone_keyword_trigger(p: &Parser<'_>) -> bool {
+    match p.nth(1) {
+        EOF | SEMICOLON | CLASS_KW | INTERFACE_KW | ENUM_KW => true,
+        L_BRACE => !matches!(scan_simple_body(p, 1), BodyKind::Other),
+        _ => false,
+    }
+}
+
+fn is_decl_start(kind: SyntaxKind) -> bool {
+    matches!(kind, CLASS_KW | INTERFACE_KW | ENUM_KW)
+}
+
+#[derive(Clone, Copy)]
+struct NameScan {
+    segments: usize,
+    last: usize,
+    end: usize,
+    first_dot: Option<usize>,
+}
+
+fn scan_name(p: &Parser<'_>, start: usize) -> Option<NameScan> {
+    let mut off = start;
+    let mut segments = 0usize;
+    let mut last: usize;
+    let mut first_dot = None;
+    loop {
+        if p.nth(off) != IDENT {
+            return None;
+        }
+        segments += 1;
+        last = off;
+        off += 1;
+        if p.nth(off) == DOT {
+            if p.nth(off + 1) != IDENT {
+                return None;
+            }
+            if first_dot.is_none() {
+                first_dot = Some(off);
+            }
+            off += 1;
+            continue;
+        }
+        break;
+    }
+    Some(NameScan {
+        segments,
+        last,
+        end: off,
+        first_dot,
+    })
+}
+
+enum BodyKind {
+    Empty,
+    SemiOnly,
+    Simple {
+        groups: usize,
+        first_kw: usize,
+        first_name: usize,
+        close: usize,
+    },
+    Other,
+}
+
+fn scan_simple_body(p: &Parser<'_>, brace: usize) -> BodyKind {
+    if p.nth(brace) != L_BRACE {
+        return BodyKind::Other;
+    }
+    if p.nth(brace + 1) == R_BRACE {
+        return BodyKind::Empty;
+    }
+    if p.nth(brace + 1) == SEMICOLON && p.nth(brace + 2) == R_BRACE {
+        return BodyKind::SemiOnly;
+    }
+    let mut off = brace + 1;
+    let mut groups = 0usize;
+    let mut first_kw = off;
+    let mut first_name = off;
+    loop {
+        if !matches!(
+            p.nth_ckw(off),
+            REQUIRES_KW | EXPORTS_KW | USES_KW | PROVIDES_KW
+        ) {
+            return BodyKind::Other;
+        }
+        if groups == 0 {
+            first_kw = off;
+            first_name = off + 1;
+        }
+        if p.nth(off + 1) != IDENT || p.nth(off + 2) != SEMICOLON {
+            return BodyKind::Other;
+        }
+        groups += 1;
+        off += 3;
+        if p.nth(off) == R_BRACE {
+            return BodyKind::Simple {
+                groups,
+                first_kw,
+                first_name,
+                close: off,
+            };
+        }
+        if p.nth(off) == EOF {
+            return BodyKind::Other;
+        }
+    }
+}
+
+fn push_insertions(p: &mut Parser<'_>, off: usize) {
+    let range = p.nth_range(off);
+    p.push_error_force_args(
+        range,
+        messages::INSERT_IDENT_TO_COMPLETE_METHOD_HEADER_NAME,
+        vec![],
+    );
+    p.push_error_force_args(
+        range,
+        messages::INSERT_PAREN_TO_COMPLETE_METHOD_DECLARATION,
+        vec![],
+    );
+}
+
+fn push_delete(p: &mut Parser<'_>, off: usize) {
+    let text = p.nth_text(off).to_string();
+    p.push_error_force_args(
+        p.nth_range(off),
+        messages::DELETE_THIS_TOKEN,
+        vec![format!("`{text}`"), text],
+    );
+}
+
+fn push_expected(p: &mut Parser<'_>, off: usize, kind: SyntaxKind) {
+    let range = p.nth_range(off);
+    let text = p.nth_text(off).to_string();
+    push_expected_range(p, range, &text, kind);
+}
+
+fn push_expected_range(p: &mut Parser<'_>, range: TextRange, found_text: &str, kind: SyntaxKind) {
+    p.push_error_force_args(
+        range,
+        messages::EXPECTED,
+        vec![
+            kind.javac_name().to_string(),
+            format!("`{found_text}`"),
+            found_text.to_string(),
+            kind.text().unwrap_or("token").to_string(),
+        ],
+    );
 }
 
 fn top_level_decl(p: &mut Parser<'_>, m: Marker, seen_package: bool) {

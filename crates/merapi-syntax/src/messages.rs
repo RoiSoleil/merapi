@@ -656,6 +656,62 @@ pub const INSERT_SEMI_TO_COMPLETE_COMPILATION_UNIT: MessageKey = MessageKey {
     raw: "",
 };
 
+pub const INSERT_IDENT_TO_COMPLETE_METHOD_HEADER_NAME: MessageKey = MessageKey {
+    code: "M1161",
+    merapi: "expected an identifier to complete the method header",
+    javac: "insert \"Identifier (\" to complete MethodHeaderName",
+    ecj: "Syntax error, insert \"Identifier (\" to complete MethodHeaderName",
+    raw: "",
+};
+
+pub const INSERT_PAREN_TO_COMPLETE_METHOD_DECLARATION: MessageKey = MessageKey {
+    code: "M1162",
+    merapi: "expected ')' to complete the method declaration",
+    javac: "insert \")\" to complete MethodDeclaration",
+    ecj: "Syntax error, insert \")\" to complete MethodDeclaration",
+    raw: "",
+};
+
+pub const INSERT_SEMI_TO_COMPLETE_CLASS_MEMBER_DECLARATION: MessageKey = MessageKey {
+    code: "M1163",
+    merapi: "expected ';' to complete the class member declaration",
+    javac: "insert \";\" to complete ClassMemberDeclaration",
+    ecj: "Syntax error, insert \";\" to complete ClassMemberDeclaration",
+    raw: "",
+};
+
+pub const INSERT_SEMI_TO_COMPLETE_IMPLICITLY_DECLARED_CLASS_BODY: MessageKey = MessageKey {
+    code: "M1164",
+    merapi: "expected ';' to complete the implicitly declared class body",
+    javac: "insert \";\" to complete ImplicitlyDeclaredClassBodyDeclarations",
+    ecj: "Syntax error, insert \";\" to complete ImplicitlyDeclaredClassBodyDeclarations",
+    raw: "",
+};
+
+pub const MISPLACED_CONSTRUCTS: MessageKey = MessageKey {
+    code: "M1165",
+    merapi: "misplaced construct(s)",
+    javac: "misplaced construct(s)",
+    ecj: "Syntax error on token(s), misplaced construct(s)",
+    raw: "",
+};
+
+pub const EXPECTED_AFTER_THIS_TOKEN: MessageKey = MessageKey {
+    code: "M1166",
+    merapi: "expected {1} after `{0}`",
+    javac: "{1} expected after this token",
+    ecj: "Syntax error on token \"{0}\", {1} expected after this token",
+    raw: "",
+};
+
+pub const DELETE_THIS_TOKEN: MessageKey = MessageKey {
+    code: "M1167",
+    merapi: "delete {0}",
+    javac: "delete this token",
+    ecj: "Syntax error on token \"{1}\", delete this token",
+    raw: "",
+};
+
 pub const RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED: MessageKey = MessageKey {
     code: "M1159",
     merapi: "annotations are not allowed on record patterns",
@@ -748,4 +804,11 @@ pub const ALL: &[MessageKey] = &[
     PATTERN_MOD_NOT_ALLOWED_HERE,
     RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED,
     INSERT_SEMI_TO_COMPLETE_COMPILATION_UNIT,
+    INSERT_IDENT_TO_COMPLETE_METHOD_HEADER_NAME,
+    INSERT_PAREN_TO_COMPLETE_METHOD_DECLARATION,
+    INSERT_SEMI_TO_COMPLETE_CLASS_MEMBER_DECLARATION,
+    INSERT_SEMI_TO_COMPLETE_IMPLICITLY_DECLARED_CLASS_BODY,
+    MISPLACED_CONSTRUCTS,
+    EXPECTED_AFTER_THIS_TOKEN,
+    DELETE_THIS_TOKEN,
 ];
