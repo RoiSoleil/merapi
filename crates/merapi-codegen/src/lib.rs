@@ -413,6 +413,10 @@ pub fn generate(
         let mut method_annos = method_annotations(unit, m)
             .map(|a| annos.member(&mut cb.pool, a))
             .unwrap_or_default();
+        let mut method_default = Vec::new();
+        if matches!(method_annos.first(), Some(Attr::AnnotationDefault(_))) {
+            method_default.push(method_annos.remove(0));
+        }
         if m.flags.contains(Flags::SYNTHETIC) && m.name.as_str().starts_with("lambda$") {
             let compounds: Vec<merapi_check::annotate::TypeCompound> = if m.param_annos.is_empty() {
                 m.params
@@ -462,6 +466,7 @@ pub fn generate(
         if let Some(code) = codes[mi].take() {
             mb.set_code(code);
         }
+        mb.attributes.extend(method_default);
         if m.flags.contains(Flags::DEPRECATED) {
             mb.attributes.push(Attr::Deprecated);
         }
