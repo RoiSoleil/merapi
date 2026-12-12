@@ -110,7 +110,7 @@ enum FinKind<'u> {
     Empty,
     Block(&'u Block),
     Sync(u16),
-    TwrClose(&'u Resource, u16),
+    TwrClose(&'u Resource, u16, TextSize),
 }
 
 struct FinData<'u> {
@@ -200,6 +200,7 @@ pub struct MethodGen<'a, 'u> {
     pattern_handler: bool,
     stored: Vec<bool>,
     suppress_seal: usize,
+    unwind_twr_nullable: bool,
 }
 
 type CatchRange = ((Label, usize), (Label, usize));
@@ -388,6 +389,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             pattern_handler: false,
             stored: Vec::new(),
             suppress_seal: 0,
+            unwind_twr_nullable: false,
             strict_fields: Vec::new(),
         };
         if ctor && opts.value_classes {
@@ -1454,7 +1456,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             StmtKind::Break(t) => {
                 let saved = self.pending_line;
                 self.unwind(Some(*t));
-                self.pending_line = saved;
+                self.pending_line = if self.unwind_twr_nullable {
+                    None
+                } else {
+                    saved
+                };
                 if let Some(l) = self.branch(Opcode::Goto) {
                     self.add_exit(*t, l, false);
                 }
@@ -1463,7 +1469,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             StmtKind::Continue(t) => {
                 let saved = self.pending_line;
                 self.unwind(Some(*t));
-                self.pending_line = saved;
+                self.pending_line = if self.unwind_twr_nullable {
+                    None
+                } else {
+                    saved
+                };
                 if let Some(start) = self.restarts.get(t).copied() {
                     if self.alive {
                         self.restart_used.insert(*t);

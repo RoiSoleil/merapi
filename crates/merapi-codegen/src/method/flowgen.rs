@@ -86,8 +86,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     pub(super) fn unwind(&mut self, target: Option<TargetId>) {
+        self.unwind_twr_nullable = false;
         for id in self.fins_to(target) {
             self.gen_finalizer(id);
+            self.unwind_twr_nullable =
+                matches!(self.fins[id].kind, FinKind::TwrClose(r, _, _) if !r.non_null);
         }
     }
 
@@ -125,9 +128,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.fins[id].gaps.push(p);
                 self.with_outer_env(id, |g| g.gen_block(b));
             }
-            FinKind::TwrClose(r, slot) => {
+            FinKind::TwrClose(r, slot, pos) => {
                 let p = self.pos_here();
                 self.fins[id].gaps.push(p);
+                self.stat_begin(pos);
                 self.with_outer_env(id, |g| g.gen_close_checked(r, slot));
             }
             FinKind::Sync(slot) => {
@@ -406,7 +410,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     fn gen_twr_block(&mut self, res: &'u [Resource], body: &'u Block, try_pos: TextSize) {
         let limit = self.open_scope();
         let r = &res[0];
-        self.stat_begin(r.pos);
+        self.stat_begin(if r.declared { r.pos } else { try_pos });
         self.gen_expr(&r.init);
         let slot = self.declare(r.var, false);
         let ty = self.local_ty(r.var);
@@ -419,7 +423,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.gen_try(
             inner,
             &[Handler::TwrRethrow(r, slot, try_pos)],
-            FinKind::TwrClose(r, slot),
+            FinKind::TwrClose(r, slot, body.end),
             true,
             TryPositions {
                 body_end: body.end,
