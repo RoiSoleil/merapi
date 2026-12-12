@@ -216,24 +216,54 @@ pub(crate) fn annotation(p: &mut Parser<'_>) -> CompletedMarker {
     qualified_name(p);
     if p.at(L_PAREN) {
         let a = p.start();
+        let lparen_range = p.current_range();
         p.bump(L_PAREN);
-        if !p.at(R_PAREN) {
-            loop {
-                if is_lax_ident(p.current()) && p.nth_at(1, EQ) {
-                    let pair = p.start();
-                    p.bump_any();
-                    p.bump(EQ);
-                    element_value(p);
-                    pair.complete(p, ANNOTATION_PAIR);
-                } else {
-                    element_value(p);
-                }
-                if !p.eat(COMMA) {
-                    break;
-                }
+        let mut paren_inserted = false;
+        if p.ecj && !p.at(R_PAREN) {
+            let method_type = (p.current().is_primitive_type() || p.at(VOID_KW))
+                && p.nth_at(1, IDENT)
+                && p.nth_at(2, L_PAREN);
+            if method_type {
+                let range = p.current_range();
+                p.push_error_force(range, messages::DOT_CLASS_EXPECTED);
+                p.push_error_force(range, messages::INSERT_PAREN_TO_COMPLETE_MODIFIERS);
+                paren_inserted = true;
+            } else if p.current().is_primitive_type() && p.nth_at(1, IDENT) && !p.nth_at(2, L_PAREN)
+                || p.at(PUBLIC_KW) && matches!(p.nth(1), CLASS_KW | INTERFACE_KW | ENUM_KW)
+                || matches!(p.current(), CLASS_KW | INTERFACE_KW | ENUM_KW)
+                || matches!(p.current(), FINAL_KW | ABSTRACT_KW)
+            {
+                p.push_error_force(lparen_range, messages::INSERT_PAREN_TO_COMPLETE_MODIFIERS);
+                paren_inserted = true;
             }
         }
-        p.expect(R_PAREN);
+        if !paren_inserted {
+            if !p.at(R_PAREN) {
+                loop {
+                    if is_lax_ident(p.current()) && p.nth_at(1, EQ) {
+                        let pair = p.start();
+                        p.bump_any();
+                        p.bump(EQ);
+                        element_value(p);
+                        pair.complete(p, ANNOTATION_PAIR);
+                    } else {
+                        element_value(p);
+                    }
+                    if !p.eat(COMMA) {
+                        break;
+                    }
+                }
+            }
+            if p.ecj
+                && (p.current().is_primitive_type() || p.at(VOID_KW))
+                && p.nth_at(1, IDENT)
+                && p.nth_at(2, L_PAREN)
+            {
+                p.push_error_force(p.prev_range(), messages::INSERT_PAREN_TO_COMPLETE_MODIFIERS);
+            } else {
+                p.expect(R_PAREN);
+            }
+        }
         a.complete(p, ANNOTATION_ARGS);
     }
     m.complete(p, ANNOTATION)

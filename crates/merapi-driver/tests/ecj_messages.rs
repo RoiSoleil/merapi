@@ -2155,6 +2155,41 @@ fn ecj_broken_generic_type_in_field_or_local_reports_insertions() {
     assert!(text.contains(&caret), "{text}");
     assert!(text.contains("3 problems (3 errors)"), "{text}");
 }
+
+#[test]
+fn ecj_broken_annotation_paren_reports_insertions() {
+    let dot_class = "Syntax error, insert \". class\" to complete Expression";
+    let paren = "Syntax error, insert \")\" to complete Modifiers";
+    let cases: [(&str, Vec<&str>); 2] = [
+        (
+            "public class T { @Override( void a() {} void b() {} }\n",
+            vec![dot_class, paren],
+        ),
+        (
+            "public class T { @Override( int a() { return 1; } void b() {} }\n",
+            vec![dot_class, paren],
+        ),
+    ];
+    for (source, expected) in cases {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        for message in expected {
+            assert!(lines.iter().any(|l| l == message), "{source}: {lines:?}");
+        }
+        assert_eq!(lines.len(), 3, "{source}: {lines:?}");
+    }
+    let Some(lines) = ecj_problems(
+        &[(
+            "T.java",
+            "public class T { @Override( int f; void m() {} }\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert!(lines.iter().any(|l| l == paren), "field case: {lines:?}");
+}
 #[test]
 fn ecj_missing_initializer_keeps_restricted_suppression_except_var_array() {
     let missing = "Syntax error on token \"=\", VariableInitializer expected after this token";
