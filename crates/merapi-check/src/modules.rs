@@ -759,8 +759,10 @@ pub fn structure_diagnostics(
     file: FileId,
     root: &ast::CompilationUnit,
     ecj: bool,
+    whole_graph: bool,
 ) -> Vec<Diagnostic> {
-    let (mut out, clashes) = structure_diagnostics_parts(model, module, file, root, ecj);
+    let (mut out, clashes) =
+        structure_diagnostics_parts(model, module, file, root, ecj, whole_graph);
     out.extend(clashes);
     out
 }
@@ -771,6 +773,7 @@ pub fn structure_diagnostics_parts(
     file: FileId,
     root: &ast::CompilationUnit,
     ecj: bool,
+    whole_graph: bool,
 ) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
     let mut out = Vec::new();
     let mut clashes = Vec::new();
@@ -875,7 +878,7 @@ pub fn structure_diagnostics_parts(
         }
     } else {
         let start = md.syntax().text_range().start();
-        for (package, first, second) in model.visible_package_clashes(module) {
+        for (package, first, second) in model.visible_package_clashes(module, whole_graph) {
             clashes.push(
                 Diagnostic::error(messages::PACKAGE_CLASH_FROM_REQUIRES)
                     .arg(model.module_name(module).to_string())

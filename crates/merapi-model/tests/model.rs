@@ -1217,8 +1217,11 @@ fn package_clash_resolution_uses_second_readable_module() {
     let b = model.module("b").unwrap();
     let c = model.module("c").unwrap();
     let clash = vec![(Symbol::intern("p"), a, b)];
-    assert_eq!(model.visible_package_clashes(c), clash);
-    assert_eq!(model.visible_package_clashes(ModuleId::UNNAMED), clash);
+    assert_eq!(model.visible_package_clashes(c, false), clash);
+    assert_eq!(
+        model.visible_package_clashes(ModuleId::UNNAMED, false),
+        clash
+    );
     let a_class = model.enter_class(c, "p/A");
     assert_eq!(model.class_module(a_class), a);
     assert!(model.exists(a_class));

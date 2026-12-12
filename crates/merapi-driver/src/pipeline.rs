@@ -1471,7 +1471,9 @@ pub fn compile(
         let mut structure = setup.diagnostics.clone();
         structure.extend(crate::modules::graph_diagnostics(options, &model, &units));
         if options.mode == merapi_diag::Mode::Ecj {
-            structure.extend(crate::modules::structure_diagnostics(&model, &units, true));
+            structure.extend(crate::modules::structure_diagnostics(
+                &model, &units, true, false,
+            ));
         } else {
             structure.extend(crate::modules::structure_and_completed_diagnostics(
                 options,

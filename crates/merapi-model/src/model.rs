@@ -1829,17 +1829,30 @@ impl Model {
     }
 
     fn readable_in_order(&self, module: ModuleId) -> Vec<ModuleId> {
+        self.readable_in_order_tracked(module).0
+    }
+
+    fn readable_in_order_tracked(
+        &self,
+        module: ModuleId,
+    ) -> (Vec<ModuleId>, FxHashMap<ModuleId, ModuleId>) {
+        let mut carriers: FxHashMap<ModuleId, ModuleId> = FxHashMap::default();
         if !self.modular {
-            return Vec::new();
+            return (Vec::new(), carriers);
         }
         fn add(
             out: &mut Vec<ModuleId>,
             seen: &mut FxHashSet<ModuleId>,
+            carriers: &mut FxHashMap<ModuleId, ModuleId>,
             module: ModuleId,
             next: ModuleId,
+            carrier: Option<ModuleId>,
         ) {
             if next != module && next != ModuleId::UNNAMED && seen.insert(next) {
                 out.push(next);
+                if let Some(carrier) = carrier {
+                    carriers.insert(next, carrier);
+                }
             }
         }
         let mut out: Vec<ModuleId> = Vec::new();
@@ -1848,7 +1861,7 @@ impl Model {
             ModuleKind::Unnamed | ModuleKind::Automatic => {
                 for m in self.modules() {
                     if self.readable_module(module, m) {
-                        add(&mut out, &mut seen, module, m);
+                        add(&mut out, &mut seen, &mut carriers, module, m, None);
                     }
                 }
             }
@@ -1873,19 +1886,23 @@ impl Model {
                     if !self.in_graph(d) {
                         continue;
                     }
-                    add(&mut out, &mut seen, module, d);
+                    add(&mut out, &mut seen, &mut carriers, module, d, None);
                     for t in self.transitive_requires(d) {
                         if self.in_graph(t) {
-                            add(&mut out, &mut seen, module, t);
+                            add(&mut out, &mut seen, &mut carriers, module, t, Some(d));
                         }
                     }
                 }
             }
         }
-        out
+        (out, carriers)
     }
 
-    pub fn visible_package_clashes(&self, module: ModuleId) -> Vec<(Symbol, ModuleId, ModuleId)> {
+    pub fn visible_package_clashes(
+        &self,
+        module: ModuleId,
+        whole_graph: bool,
+    ) -> Vec<(Symbol, ModuleId, ModuleId)> {
         fn visit(
             seen: &mut FxHashMap<Symbol, ModuleId>,
             out: &mut Vec<(Symbol, ModuleId, ModuleId)>,
@@ -1906,7 +1923,7 @@ impl Model {
         if !self.modular {
             return Vec::new();
         }
-        let readable = self.readable_in_order(module);
+        let (readable, transitive_of) = self.readable_in_order_tracked(module);
         let to_name = if module == ModuleId::UNNAMED {
             None
         } else {
@@ -1942,6 +1959,15 @@ impl Model {
             });
             if matches {
                 visit(&mut seen, &mut out, from, Symbol::intern(&e.package));
+            }
+        }
+        if whole_graph {
+            for (_, first, second) in &mut out {
+                if transitive_of.contains_key(first)
+                    && transitive_of.get(first) == transitive_of.get(second)
+                {
+                    std::mem::swap(first, second);
+                }
             }
         }
         out

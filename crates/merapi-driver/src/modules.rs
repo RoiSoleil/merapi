@@ -746,7 +746,7 @@ pub fn graph_diagnostics(
     }
     if options.mode != merapi_diag::Mode::Ecj && model.unnamed_is_root() {
         for (package, first, second) in
-            model.visible_package_clashes(merapi_model::ModuleId::UNNAMED)
+            model.visible_package_clashes(merapi_model::ModuleId::UNNAMED, false)
         {
             out.push(
                 Diagnostic::error(merapi_check::messages::PACKAGE_CLASH_FROM_REQUIRES_IN_UNNAMED)
@@ -916,7 +916,7 @@ fn clash_diagnostics(
         {
             continue;
         }
-        for (package, first, second) in model.visible_package_clashes(module) {
+        for (package, first, second) in model.visible_package_clashes(module, whole_graph) {
             out.push(
                 Diagnostic::error(merapi_check::messages::PACKAGE_CLASH_FROM_REQUIRES)
                     .arg(model.module_name(module).to_string())
@@ -932,9 +932,10 @@ fn clash_diagnostics(
 fn completed_clash_diagnostics_for(
     model: &merapi_model::Model,
     module: merapi_model::ModuleId,
+    whole_graph: bool,
     out: &mut Vec<Diagnostic>,
 ) {
-    for (package, first, second) in model.visible_package_clashes(module) {
+    for (package, first, second) in model.visible_package_clashes(module, whole_graph) {
         out.push(
             Diagnostic::error(merapi_check::messages::PACKAGE_CLASH_FROM_REQUIRES)
                 .arg(model.module_name(module).to_string())
@@ -1011,6 +1012,7 @@ struct CompletionWalk<'a> {
     taken: &'a mut Vec<bool>,
     seen: std::collections::HashSet<merapi_model::ModuleId>,
     completed: &'a std::collections::HashSet<merapi_model::ModuleId>,
+    whole_graph: bool,
     out: Vec<Diagnostic>,
 }
 
@@ -1038,7 +1040,7 @@ impl CompletionWalk<'_> {
             && self.completed.contains(&module)
             && self.model.module_kind(module) != merapi_model::ModuleKind::Automatic
         {
-            completed_clash_diagnostics_for(self.model, module, &mut self.out);
+            completed_clash_diagnostics_for(self.model, module, self.whole_graph, &mut self.out);
         }
     }
 }
@@ -1061,6 +1063,7 @@ pub fn structure_and_completed_diagnostics(
                 unit.file,
                 &root(unit),
                 false,
+                whole_graph,
             );
             parts.push((unit.module, directives, clashes));
         }
@@ -1102,6 +1105,7 @@ pub fn structure_and_completed_diagnostics(
             taken: &mut taken,
             seen: std::collections::HashSet::new(),
             completed: &completed,
+            whole_graph,
             out: Vec::new(),
         };
         for root in &walk_roots {
@@ -1122,7 +1126,7 @@ pub fn structure_and_completed_diagnostics(
             && !spanned.contains(&module)
             && model.module_kind(module) != merapi_model::ModuleKind::Automatic
         {
-            completed_clash_diagnostics_for(model, module, &mut out);
+            completed_clash_diagnostics_for(model, module, whole_graph, &mut out);
         }
     }
     out
@@ -1132,6 +1136,7 @@ pub fn structure_diagnostics(
     model: &merapi_model::Model,
     units: &[ParsedFile],
     ecj: bool,
+    whole_graph: bool,
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for unit in units {
@@ -1142,6 +1147,7 @@ pub fn structure_diagnostics(
                 unit.file,
                 &root(unit),
                 ecj,
+                whole_graph,
             ));
         }
     }
