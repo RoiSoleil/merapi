@@ -950,6 +950,7 @@ impl<'a> Attr<'a, '_> {
                         None,
                         pos,
                         at,
+                        at,
                         true,
                     )));
                 }
@@ -970,7 +971,7 @@ impl<'a> Attr<'a, '_> {
                     level.this_type.clone(),
                     pos,
                 );
-                let mut e = self.field_expr(level.class, f, Some(receiver), pos, at, false);
+                let mut e = self.field_expr(level.class, f, Some(receiver), pos, at, at, false);
                 if e.constant.is_none()
                     && matches!(e.kind, ExprKind::Field { .. })
                     && let Some(ty) = self.model().field(f).map(|i| i.ty.clone())

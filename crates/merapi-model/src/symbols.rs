@@ -25,6 +25,7 @@ pub struct FieldInfo {
     pub generic_signature: bool,
     pub constant: Option<ConstValue>,
     pub annotation_types: Box<[Symbol]>,
+    pub missing_type_names: Box<[Symbol]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

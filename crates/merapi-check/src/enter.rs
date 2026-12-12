@@ -23,6 +23,7 @@ thread_local! {
     static IMPORTS: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
     static STATIC_TYPE_ERROR: std::cell::Cell<Option<ClassId>> = const { std::cell::Cell::new(None) };
     static PRESERVE_UNRESOLVED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static FORCE_PRESERVE_UNRESOLVED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static ANON_MODE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
     static RESOLVE_POS: std::cell::Cell<Option<(usize, u32)>> = const { std::cell::Cell::new(None) };
     static RESOLVE_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
@@ -3340,6 +3341,7 @@ impl Sources {
             class_flags |= Flags::FINAL.0 | Flags::RECORD.0;
             flags = Flags(class_flags);
             let mut components = Vec::new();
+            let mut component_missing = Vec::new();
             if let Some(ast::TypeDecl::RecordDecl(d)) = &decl
                 && let Some(h) = d.header()
             {
@@ -3351,6 +3353,10 @@ impl Sources {
                         Some(t) => scope.resolve_type(&t, &mut diagnostics),
                         None => Type::Error,
                     };
+                    component_missing.push(match c.ty() {
+                        Some(t) => scope.ecj_missing_type_names(&t),
+                        None => Box::new([]),
+                    });
                     if c.is_varargs() {
                         ty = Type::array(ty);
                     }
@@ -3375,6 +3381,10 @@ impl Sources {
                     ty: ty.clone(),
                     constant: None,
                     annotation_types: Box::new([]),
+                    missing_type_names: component_missing
+                        .get(i)
+                        .cloned()
+                        .unwrap_or_else(|| Box::new([])),
                 });
                 field_sources.push(FieldSource {
                     member: usize::MAX - 1,
@@ -3479,6 +3489,7 @@ impl Sources {
                     ty: this_ty.clone(),
                     constant: None,
                     annotation_types: Box::new([]),
+                    missing_type_names: Box::new([]),
                 });
                 field_sources.push(FieldSource {
                     member: usize::MAX,
@@ -3609,6 +3620,10 @@ impl Sources {
                             Some(t) => fscope.resolve_type(&t, &mut diagnostics),
                             None => Type::Error,
                         };
+                        let missing_type_names = match f.ty() {
+                            Some(t) => fscope.ecj_missing_type_names(&t),
+                            None => Box::new([]),
+                        };
                         for (declarator_index, d) in f.declarators().enumerate() {
                             let Some(name_tok) = d.name() else {
                                 continue;
@@ -3662,6 +3677,7 @@ impl Sources {
                                 ty,
                                 constant: None,
                                 annotation_types: Box::new([]),
+                                missing_type_names: missing_type_names.clone(),
                             });
                             field_sources.push(FieldSource {
                                 member: member_index,
@@ -6462,7 +6478,8 @@ impl TypeScope<'_> {
     }
 
     fn preserve_active(&self) -> bool {
-        !self.sources.options.ecj.active && PRESERVE_UNRESOLVED.with(|d| d.get() > 0)
+        FORCE_PRESERVE_UNRESOLVED.with(|d| d.get() > 0)
+            || (!self.sources.options.ecj.active && PRESERVE_UNRESOLVED.with(|d| d.get() > 0))
     }
 
     fn with_preserve<R>(&self, f: impl FnOnce() -> R) -> R {
@@ -6470,6 +6487,23 @@ impl TypeScope<'_> {
         let r = f();
         PRESERVE_UNRESOLVED.with(|d| d.set(d.get().saturating_sub(1)));
         r
+    }
+
+    fn with_force_preserve<R>(&self, f: impl FnOnce() -> R) -> R {
+        FORCE_PRESERVE_UNRESOLVED.with(|d| d.set(d.get() + 1));
+        let r = f();
+        FORCE_PRESERVE_UNRESOLVED.with(|d| d.set(d.get().saturating_sub(1)));
+        r
+    }
+
+    pub fn ecj_missing_type_names(&self, ty: &ast::Type) -> Box<[Symbol]> {
+        if !self.sources.options.ecj.active {
+            return Box::new([]);
+        }
+        let preserved = self.with_force_preserve(|| self.resolve_type(ty, &mut Vec::new()));
+        let mut out = Vec::new();
+        collect_missing_type_names(self.model, &preserved, &mut out);
+        out.into_boxed_slice()
     }
 
     fn is_unresolved_class(&self, class: ClassId) -> bool {
@@ -7428,6 +7462,37 @@ pub fn bad_scope_class_file(
 pub fn is_unresolved_class(model: &Model, class: ClassId) -> bool {
     matches!(model.source(class), ClassSource::Missing)
         && !model.source_requested(model.class_name(class).as_str())
+}
+
+fn collect_missing_type_names(model: &Model, t: &Type, out: &mut Vec<Symbol>) {
+    match t {
+        Type::Class(c) => {
+            if is_unresolved_class(model, c.class) {
+                let internal = model.class_name(c.class);
+                let simple = internal.as_str().rsplit('/').next().unwrap_or("");
+                let simple = simple.rsplit('$').next().unwrap_or(simple);
+                out.push(Symbol::intern(simple));
+            } else {
+                if let Some(o) = &c.outer {
+                    collect_missing_type_names(model, o, out);
+                }
+                for a in &c.args {
+                    collect_missing_type_names(model, a, out);
+                }
+            }
+        }
+        Type::Array(e) => collect_missing_type_names(model, e, out),
+        Type::Wildcard(w) => match &**w {
+            Wildcard::Extends(b) | Wildcard::Super(b) => collect_missing_type_names(model, b, out),
+            Wildcard::Unbounded => {}
+        },
+        Type::Intersection(i) => {
+            for c in &i.components {
+                collect_missing_type_names(model, c, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 pub fn unresolved_to_error(model: &Model, t: &Type) -> Type {

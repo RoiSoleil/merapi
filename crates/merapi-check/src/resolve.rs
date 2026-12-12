@@ -484,6 +484,23 @@ impl Attr<'_, '_> {
         info.constant.as_ref().and_then(|c| const_of_value(c, ty))
     }
 
+    fn check_ecj_missing_field_type(&mut self, missing_type_names: &[Symbol], whole_at: Span) {
+        if self.cx.sources.options.ecj.active
+            && !self.speculative
+            && !self.constant_only
+            && !crate::find::active()
+        {
+            for missing in missing_type_names {
+                self.error(
+                    messages::CANT_RESOLVE_TYPE,
+                    whole_at,
+                    &[missing.to_string()],
+                );
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn field_expr(
         &mut self,
         site: ClassId,
@@ -491,6 +508,7 @@ impl Attr<'_, '_> {
         receiver: Option<Expr>,
         pos: TextSize,
         at: Span,
+        whole_at: Span,
         explicit_type: bool,
     ) -> Expr {
         let model = self.model();
@@ -502,6 +520,7 @@ impl Attr<'_, '_> {
         let flags = info.flags;
         let descriptor = info.descriptor;
         let declared = info.ty.clone();
+        let missing_type_names = info.missing_type_names.clone();
         if let Some(r) = &receiver
             && !flags.contains(Flags::PRIVATE)
             && !self.site_type_accessible(&r.ty)
@@ -584,6 +603,7 @@ impl Attr<'_, '_> {
             Some(r) => matches!(r.kind, ExprKind::This) && r.ty == this_type,
         };
         if is_static {
+            self.check_ecj_missing_field_type(&missing_type_names, whole_at);
             let mut e = Expr::new(
                 ExprKind::StaticField {
                     field: member,
@@ -609,6 +629,7 @@ impl Attr<'_, '_> {
                 self.error(messages::NON_STATIC_VAR, at, &[name.to_string()]);
                 return Expr::error(pos);
             }
+            let mut blocked = false;
             let receiver = match receiver {
                 Some(r) => r,
                 None => {
@@ -633,10 +654,14 @@ impl Attr<'_, '_> {
                             at,
                             &[name.to_string()],
                         );
+                        blocked = true;
                     }
                     Expr::new(ExprKind::This, self.cx.this_type.clone(), pos)
                 }
             };
+            if !blocked {
+                self.check_ecj_missing_field_type(&missing_type_names, whole_at);
+            }
             let mut e = Expr::new(
                 ExprKind::Field {
                     receiver: Box::new(receiver),
@@ -783,7 +808,7 @@ impl Attr<'_, '_> {
                 .field(f)
                 .is_some_and(|i| self.accessible(f.class, i.flags, self.cx.class));
             if !inherited_private && visible {
-                let e = self.field_expr(self.cx.class, f, None, pos, at, false);
+                let e = self.field_expr(self.cx.class, f, None, pos, at, at, false);
                 self.check_field_init(f, e.constant.is_some(), true, tok, pos, at);
                 return Resolved::Value(e);
             }
@@ -812,7 +837,7 @@ impl Attr<'_, '_> {
         let mut ambiguous: Option<FieldId> = None;
         for (c, on_demand) in statics {
             if on_demand && let Some((sc, sf)) = single {
-                let e = self.field_expr(sc, sf, None, pos, at, true);
+                let e = self.field_expr(sc, sf, None, pos, at, at, true);
                 return Resolved::Value(e);
             }
             if let FieldLookup::Found(f) = self.lookup_field(c, &name, c)
@@ -871,20 +896,20 @@ impl Attr<'_, '_> {
             }
         }
         if let Some((c, f)) = single {
-            let e = self.field_expr(c, f, None, pos, at, true);
+            let e = self.field_expr(c, f, None, pos, at, at, true);
             return Resolved::Value(e);
         }
         if let Some((c, f)) = star {
             self.cx
                 .sources
                 .record_static_import(self.cx.scope.file_index, c, Symbol::intern("*"));
-            let e = self.field_expr(c, f, None, pos, at, true);
+            let e = self.field_expr(c, f, None, pos, at, at, true);
             return Resolved::Value(e);
         }
         if !(allow_type || allow_pkg)
             && let Some((site, f)) = inaccessible
         {
-            let e = self.field_expr(site, f, None, pos, at, false);
+            let e = self.field_expr(site, f, None, pos, at, at, false);
             return Resolved::Value(e);
         }
         if allow_type {
@@ -934,7 +959,7 @@ impl Attr<'_, '_> {
             return Resolved::Package(name);
         }
         if let Some((site, f)) = inaccessible {
-            let e = self.field_expr(site, f, None, pos, at, false);
+            let e = self.field_expr(site, f, None, pos, at, at, false);
             return Resolved::Value(e);
         }
         let location = self.location();
@@ -1096,7 +1121,12 @@ impl Attr<'_, '_> {
                         let site = self.types().this_type(c);
                         self.ecj_static_field(f.class, &site, true, &name, name_at);
                     }
-                    let e = self.field_expr(c, f, None, pos, at, true);
+                    let whole_at = crate::enter::span(
+                        self.cx.file,
+                        site_node.text_range().start(),
+                        tok.text_range().end(),
+                    );
+                    let e = self.field_expr(c, f, None, pos, at, whole_at, true);
                     self.check_field_init(f, e.constant.is_some(), false, tok, pos, at);
                     return Resolved::Value(e);
                 }
@@ -1158,7 +1188,14 @@ impl Attr<'_, '_> {
                             self.error(messages::PRIVATE_ACCESS, at, &[name, owner]);
                             return Resolved::Error;
                         }
-                        return Resolved::Value(self.field_expr(c, f, None, pos, at, true));
+                        let whole_at = crate::enter::span(
+                            self.cx.file,
+                            site_node.text_range().start(),
+                            tok.text_range().end(),
+                        );
+                        return Resolved::Value(
+                            self.field_expr(c, f, None, pos, at, whole_at, true),
+                        );
                     }
                 }
                 if allow_type
@@ -1223,7 +1260,13 @@ impl Attr<'_, '_> {
                             if is_static && site_ok && !ecj {
                                 self.lint_static_select("variable", f.class, at);
                             }
-                            let mut fe = self.field_expr(class, f, Some(e), pos, at, false);
+                            let whole_at = crate::enter::span(
+                                self.cx.file,
+                                site_node.text_range().start(),
+                                tok.text_range().end(),
+                            );
+                            let mut fe =
+                                self.field_expr(class, f, Some(e), pos, at, whole_at, false);
                             if is_static && !site_ok && !ecj {
                                 self.lint_static_select("variable", f.class, at);
                             }

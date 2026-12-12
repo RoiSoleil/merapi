@@ -908,6 +908,7 @@ fn read_class_inner(
             generic_signature: fsig.is_some(),
             constant: constant_value,
             annotation_types: field_annotation_types.into_boxed_slice(),
+            missing_type_names: Box::new([]),
         });
     }
 
