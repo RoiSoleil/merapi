@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use merapi_model::{ClassId, Flags, MethodId, Model, Type};
 use merapi_span::{Symbol, TextSize};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::generics::TypeOps;
 use crate::ir::*;
@@ -27,11 +27,15 @@ struct M {
 
 type Shared<V> = parking_lot::RwLock<FxHashMap<ClassId, Arc<V>>>;
 
+type Graph = (Option<ClassId>, Vec<ClassId>);
+
 #[derive(Default)]
 pub(crate) struct BridgeCache {
     declared: Shared<Vec<M>>,
     members: Shared<Vec<M>>,
     computed: Shared<Vec<(M, M)>>,
+    graph: Shared<Graph>,
+    saw_cycle: std::sync::atomic::AtomicBool,
     order: std::sync::OnceLock<FxHashMap<ClassId, u32>>,
 }
 
@@ -60,8 +64,10 @@ struct Bridges<'a> {
     sources: &'a crate::enter::Sources,
     declared: RefCell<FxHashMap<ClassId, Arc<Vec<M>>>>,
     members: RefCell<FxHashMap<ClassId, Arc<Vec<M>>>>,
-    truncated: Cell<bool>,
-    active: RefCell<Vec<ClassId>>,
+    graph: RefCell<FxHashMap<ClassId, Arc<Graph>>>,
+    computed_tainted: RefCell<FxHashMap<ClassId, bool>>,
+    tainted: Cell<u64>,
+    active: RefCell<FxHashSet<ClassId>>,
     subclass: RefCell<FxHashMap<(ClassId, ClassId), bool>>,
     order: &'a FxHashMap<ClassId, u32>,
 }
@@ -71,7 +77,7 @@ const ACCESS: u32 = Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0;
 struct Sites<'a> {
     bridges: &'a Bridges<'a>,
     origin: ClassId,
-    chain: Vec<ClassId>,
+    chain: FxHashSet<ClassId>,
     cur: Option<ClassId>,
     cur_node: ClassId,
     cur_started: bool,
@@ -79,6 +85,7 @@ struct Sites<'a> {
     origin_ifaces: Option<Vec<ClassId>>,
     origin_idx: usize,
     dfs_path: Vec<ClassId>,
+    dfs_set: FxHashSet<ClassId>,
     dfs_frames: Vec<(Vec<ClassId>, usize)>,
     dfs_pending: Option<ClassId>,
     dfs_active: bool,
@@ -88,6 +95,8 @@ impl Sites<'_> {
     fn start_dfs(&mut self, top: ClassId) {
         self.dfs_path.clear();
         self.dfs_path.push(self.origin);
+        self.dfs_set.clear();
+        self.dfs_set.insert(self.origin);
         self.dfs_frames.clear();
         self.dfs_pending = Some(top);
         self.dfs_active = true;
@@ -96,10 +105,11 @@ impl Sites<'_> {
     fn next_dfs(&mut self) -> Option<ClassId> {
         loop {
             if let Some(c) = self.dfs_pending.take() {
-                if self.dfs_path.contains(&c) {
+                if self.dfs_set.contains(&c) {
                     continue;
                 }
                 self.dfs_path.push(c);
+                self.dfs_set.insert(c);
                 let ifaces = self.bridges.interfaces(c);
                 self.dfs_frames.push((ifaces, 0));
                 return Some(c);
@@ -111,7 +121,9 @@ impl Sites<'_> {
                 self.dfs_pending = Some(c);
             } else {
                 self.dfs_frames.pop();
-                self.dfs_path.pop();
+                if let Some(popped) = self.dfs_path.pop() {
+                    self.dfs_set.remove(&popped);
+                }
             }
         }
     }
@@ -142,7 +154,7 @@ impl Iterator for Sites<'_> {
                     self.in_chain = false;
                     continue;
                 }
-                self.chain.push(s);
+                self.chain.insert(s);
                 self.cur_node = s;
                 self.cur_started = true;
                 self.start_dfs(s);
@@ -163,7 +175,7 @@ impl Iterator for Sites<'_> {
 
 impl Bridges<'_> {
     fn shared(&self) -> Option<&BridgeCache> {
-        (self.types.mt.is_some() && !self.truncated.get()).then_some(&self.sources.bridges)
+        self.types.mt.is_some().then_some(&self.sources.bridges)
     }
 
     fn declared(&self, c: ClassId) -> Arc<Vec<M>> {
@@ -174,7 +186,9 @@ impl Bridges<'_> {
             Some(v) => v,
             None => {
                 let v = Arc::new(self.declared_uncached(c));
-                if let Some(s) = self.shared() {
+                if self.model.complete(c).is_ok()
+                    && let Some(s) = self.shared()
+                {
                     shared_put(&s.declared, c, &v);
                 }
                 v
@@ -185,13 +199,19 @@ impl Bridges<'_> {
     }
 
     fn computed(&self, c: ClassId) -> Arc<Vec<(M, M)>> {
-        if let Some(v) = self.shared().and_then(|s| shared_get(&s.computed, c)) {
+        if let Some(s) = self.shared()
+            && let Some(v) = shared_get(&s.computed, c)
+        {
+            self.computed_tainted.borrow_mut().insert(c, false);
             return v;
         }
-        self.active.borrow_mut().push(c);
+        let before = self.tainted.get();
+        self.active.borrow_mut().insert(c);
         let v = Arc::new(self.compute(c));
-        self.active.borrow_mut().pop();
-        if let Some(s) = self.shared() {
+        self.active.borrow_mut().remove(&c);
+        let tainted = self.tainted.get() != before;
+        self.computed_tainted.borrow_mut().insert(c, tainted);
+        if !tainted && let Some(s) = self.shared() {
             shared_put(&s.computed, c, &v);
         }
         v
@@ -232,16 +252,22 @@ impl Bridges<'_> {
             return self.declared(c);
         }
         if self.active.borrow().contains(&c) {
-            self.truncated.set(true);
+            self.sources
+                .bridges
+                .saw_cycle
+                .store(true, std::sync::atomic::Ordering::Relaxed);
             return self.declared(c);
         }
         let v = match self.shared().and_then(|s| shared_get(&s.members, c)) {
             Some(v) => v,
             None => {
+                let before = self.tainted.get();
                 let mut out = (*self.declared(c)).clone();
                 out.extend(self.computed(c).iter().map(|(b, _)| b.clone()));
                 let v = Arc::new(out);
-                if let Some(s) = self.shared() {
+                if self.tainted.get() == before
+                    && let Some(s) = self.shared()
+                {
                     shared_put(&s.members, c, &v);
                 }
                 v
@@ -251,15 +277,32 @@ impl Bridges<'_> {
         v
     }
 
+    fn graph(&self, c: ClassId) -> Arc<Graph> {
+        if let Some(v) = self.graph.borrow().get(&c) {
+            return Arc::clone(v);
+        }
+        if let Some(v) = shared_get(&self.sources.bridges.graph, c) {
+            self.graph.borrow_mut().insert(c, Arc::clone(&v));
+            return v;
+        }
+        let Ok(info) = self.model.complete(c) else {
+            return Arc::new((None, Vec::new()));
+        };
+        let v = Arc::new((
+            info.superclass_id(),
+            info.interfaces.iter().filter_map(Type::class_id).collect(),
+        ));
+        shared_put(&self.sources.bridges.graph, c, &v);
+        self.graph.borrow_mut().insert(c, Arc::clone(&v));
+        v
+    }
+
     fn superclass(&self, c: ClassId) -> Option<ClassId> {
-        self.model.complete(c).ok().and_then(|i| i.superclass_id())
+        self.graph(c).0
     }
 
     fn interfaces(&self, c: ClassId) -> Vec<ClassId> {
-        self.model
-            .complete(c)
-            .map(|i| i.interfaces.iter().filter_map(Type::class_id).collect())
-            .unwrap_or_default()
+        self.graph(c).1.clone()
     }
 
     fn is_interface(&self, c: ClassId) -> bool {
@@ -457,7 +500,39 @@ impl Bridges<'_> {
     fn binary_implementation(&self, meth: &M, origin: ClassId, own: &[(M, M)]) -> Option<M> {
         let mut c = Some(origin);
         while let Some(id) = c {
-            let members = self.members_with_own(id, origin, own);
+            let members = if id == origin {
+                MembersWithOwn {
+                    base: self.declared(id),
+                    own,
+                }
+            } else if self.translated_later(id, origin) {
+                MembersWithOwn {
+                    base: self.declared(id),
+                    own: &[],
+                }
+            } else {
+                if self.sources.class_index(id).is_some()
+                    && (self.active.borrow().contains(&id)
+                        || self
+                            .computed_tainted
+                            .borrow()
+                            .get(&id)
+                            .copied()
+                            .unwrap_or(false)
+                        || (self
+                            .sources
+                            .bridges
+                            .saw_cycle
+                            .load(std::sync::atomic::Ordering::Relaxed)
+                            && self.is_subclass(id, origin)))
+                {
+                    self.tainted.set(self.tainted.get() + 1);
+                }
+                MembersWithOwn {
+                    base: self.members(id),
+                    own: &[],
+                }
+            };
             for cand in members.iter().filter(|m| m.name == meth.name) {
                 if cand.owner == meth.owner && cand.descriptor == meth.descriptor {
                     return Some(cand.clone());
@@ -482,7 +557,7 @@ impl Bridges<'_> {
         Sites {
             bridges: self,
             origin,
-            chain: vec![origin],
+            chain: FxHashSet::from_iter([origin]),
             cur: self.superclass(origin),
             cur_node: origin,
             cur_started: false,
@@ -490,6 +565,7 @@ impl Bridges<'_> {
             origin_ifaces: None,
             origin_idx: 0,
             dfs_path: Vec::new(),
+            dfs_set: FxHashSet::default(),
             dfs_frames: Vec::new(),
             dfs_pending: None,
             dfs_active: false,
@@ -600,8 +676,10 @@ pub fn bridges(
         sources,
         declared: RefCell::new(FxHashMap::default()),
         members: RefCell::new(FxHashMap::default()),
-        truncated: Cell::new(false),
-        active: RefCell::new(Vec::new()),
+        graph: RefCell::new(FxHashMap::default()),
+        computed_tainted: RefCell::new(FxHashMap::default()),
+        tainted: Cell::new(0),
+        active: RefCell::new(FxHashSet::default()),
         subclass: RefCell::new(FxHashMap::default()),
         order: sources
             .bridges
