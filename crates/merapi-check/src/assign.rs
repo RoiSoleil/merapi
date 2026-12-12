@@ -282,6 +282,7 @@ impl<'u> Assign<'u> {
             let var = &self.vars[adr];
             let name = var.name;
             let field = var.field.is_some();
+            let kind_local = var.kind == VarKind::Local;
             let fin_clear = match var.of {
                 VarRef::Local(id) if var.is_final && !self.uninits.is_member(adr) => {
                     Some((var.table, id))
@@ -313,7 +314,7 @@ impl<'u> Assign<'u> {
                 if let Some((table, id)) = fin_clear {
                     self.record_clear(table, id, pos);
                 }
-                if !(self.ecj && self.in_guard > 0 && !field && var.kind == VarKind::Local) {
+                if !(self.ecj && self.in_guard > 0 && !field && kind_local) {
                     let key = match (self.flow_kind, field) {
                         (FlowKind::Normal, false) => messages::VAR_MIGHT_ALREADY_BE_ASSIGNED,
                         (FlowKind::Normal, true) => messages::FIELD_MIGHT_ALREADY_BE_ASSIGNED,
