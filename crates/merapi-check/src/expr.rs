@@ -1780,6 +1780,30 @@ impl<'a, 'c> Attr<'a, 'c> {
         );
     }
 
+    pub(crate) fn qualifier_needs_null_check(&self, outer: &ast::Expr, q: &Expr) -> bool {
+        let mut inner = outer.clone();
+        let mut parenthesized = false;
+        while let ast::Expr::ParenExpr(p) = &inner {
+            parenthesized = true;
+            match p.expr() {
+                Some(e) => inner = e,
+                None => break,
+            }
+        }
+        match &inner {
+            ast::Expr::NewExpr(_) => parenthesized,
+            ast::Expr::ThisExpr(t) => {
+                if t.qualifier().is_some() {
+                    matches!(q.kind, ExprKind::OuterThis { .. })
+                } else {
+                    parenthesized
+                }
+            }
+            ast::Expr::SuperExpr(_) => matches!(q.kind, ExprKind::OuterThis { .. }),
+            _ => true,
+        }
+    }
+
     pub fn ctor_invocation(&mut self, mc: &ast::MethodCall) -> (Expr, bool) {
         let node = mc.syntax();
         let pos = pref(node);
@@ -1835,8 +1859,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         let qualifier = match mc.receiver() {
             Some(r) if !is_this => {
                 let v = self.value(&r);
-                let ty = v.ty.clone();
-                Some(Expr::new(ExprKind::NullCheck(Box::new(v)), ty, pos))
+                if self.qualifier_needs_null_check(&r, &v) {
+                    let ty = v.ty.clone();
+                    Some(Expr::new(ExprKind::NullCheck(Box::new(v)), ty, pos))
+                } else {
+                    Some(v)
+                }
             }
             _ => None,
         };
@@ -2258,8 +2286,16 @@ impl<'a, 'c> Attr<'a, 'c> {
         if sources.has_outer_instance(self.model(), class) {
             let outer = match qualifier {
                 Some(q) => {
-                    let ty = q.ty.clone();
-                    Some(Expr::new(ExprKind::NullCheck(Box::new(q)), ty, pos))
+                    let checked = match n.outer() {
+                        Some(o) => self.qualifier_needs_null_check(&o, &q),
+                        None => true,
+                    };
+                    if checked {
+                        let ty = q.ty.clone();
+                        Some(Expr::new(ExprKind::NullCheck(Box::new(q)), ty, pos))
+                    } else {
+                        Some(q)
+                    }
                 }
                 None => self.outer_instance_of(class, false, Some(at), pos),
             };

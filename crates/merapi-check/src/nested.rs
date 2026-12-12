@@ -1394,7 +1394,15 @@ impl<'a> Attr<'a, '_> {
         if let Some(q) = qualifier {
             let qty = q.ty.clone();
             param_types.push(qty.clone());
-            args.push(Expr::new(ExprKind::NullCheck(Box::new(q)), qty, pos));
+            let checked = match n.outer() {
+                Some(o) => self.qualifier_needs_null_check(&o, &q),
+                None => true,
+            };
+            args.push(if checked {
+                Expr::new(ExprKind::NullCheck(Box::new(q)), qty, pos)
+            } else {
+                q
+            });
         }
         param_types.extend(ctor.params.iter().skip(args.len()).cloned());
         args.extend(user_args);
