@@ -2052,21 +2052,270 @@ impl Model {
             }
             hash ^ (hash >> 16)
         }
-        fn grow(bins: Vec<Vec<String>>, capacity: usize) -> Vec<Vec<String>> {
-            let mut grown: Vec<Vec<String>> = (0..capacity * 2).map(|_| Vec::new()).collect();
-            for (index, bin) in bins.into_iter().enumerate() {
-                for name in bin {
-                    let target = if spread(&name) as usize & capacity == 0 {
-                        index
+        struct Entry {
+            name: String,
+            hash: i32,
+            spread: u32,
+            parent: Option<usize>,
+            left: Option<usize>,
+            right: Option<usize>,
+            red: bool,
+        }
+        struct Bin {
+            list: Vec<usize>,
+            root: Option<usize>,
+        }
+        fn entry_cmp(entries: &[Entry], a: usize, b: usize) -> i32 {
+            if entries[a].hash != entries[b].hash {
+                return if entries[a].hash < entries[b].hash {
+                    -1
+                } else {
+                    1
+                };
+            }
+            match entries[a]
+                .name
+                .encode_utf16()
+                .cmp(entries[b].name.encode_utf16())
+            {
+                std::cmp::Ordering::Less => -1,
+                std::cmp::Ordering::Equal => 0,
+                std::cmp::Ordering::Greater => 1,
+            }
+        }
+        fn rotate_left(entries: &mut [Entry], mut root: Option<usize>, p: usize) -> Option<usize> {
+            let Some(r) = entries[p].right else {
+                return root;
+            };
+            let rl = entries[r].left;
+            entries[p].right = rl;
+            if let Some(rl) = rl {
+                entries[rl].parent = Some(p);
+            }
+            let pp = entries[p].parent;
+            entries[r].parent = pp;
+            match pp {
+                None => {
+                    entries[r].red = false;
+                    root = Some(r);
+                }
+                Some(parent) if entries[parent].left == Some(p) => {
+                    entries[parent].left = Some(r);
+                }
+                Some(parent) => {
+                    entries[parent].right = Some(r);
+                }
+            }
+            entries[r].left = Some(p);
+            entries[p].parent = Some(r);
+            root
+        }
+        fn rotate_right(entries: &mut [Entry], mut root: Option<usize>, p: usize) -> Option<usize> {
+            let Some(l) = entries[p].left else {
+                return root;
+            };
+            let lr = entries[l].right;
+            entries[p].left = lr;
+            if let Some(lr) = lr {
+                entries[lr].parent = Some(p);
+            }
+            let pp = entries[p].parent;
+            entries[l].parent = pp;
+            match pp {
+                None => {
+                    entries[l].red = false;
+                    root = Some(l);
+                }
+                Some(parent) if entries[parent].right == Some(p) => {
+                    entries[parent].right = Some(l);
+                }
+                Some(parent) => {
+                    entries[parent].left = Some(l);
+                }
+            }
+            entries[l].right = Some(p);
+            entries[p].parent = Some(l);
+            root
+        }
+        fn balance_insertion(
+            entries: &mut [Entry],
+            mut root: Option<usize>,
+            mut x: usize,
+        ) -> Option<usize> {
+            entries[x].red = true;
+            loop {
+                let Some(xp) = entries[x].parent else {
+                    entries[x].red = false;
+                    return Some(x);
+                };
+                let Some(xpp) = entries[xp].parent else {
+                    return root;
+                };
+                if !entries[xp].red {
+                    return root;
+                }
+                if entries[xpp].left == Some(xp) {
+                    if let Some(xppr) = entries[xpp].right.filter(|&u| entries[u].red) {
+                        entries[xppr].red = false;
+                        entries[xp].red = false;
+                        entries[xpp].red = true;
+                        x = xpp;
                     } else {
-                        index + capacity
+                        let mut xp_cur = Some(xp);
+                        let mut xpp_cur = Some(xpp);
+                        if entries[xp].right == Some(x) {
+                            root = rotate_left(entries, root, xp);
+                            x = xp;
+                            xp_cur = entries[x].parent;
+                            xpp_cur = xp_cur.and_then(|u| entries[u].parent);
+                        }
+                        if let Some(xpc) = xp_cur {
+                            entries[xpc].red = false;
+                            if let Some(xppc) = xpp_cur {
+                                entries[xppc].red = true;
+                                root = rotate_right(entries, root, xppc);
+                            }
+                        }
+                    }
+                } else if let Some(xppl) = entries[xpp].left.filter(|&u| entries[u].red) {
+                    entries[xppl].red = false;
+                    entries[xp].red = false;
+                    entries[xpp].red = true;
+                    x = xpp;
+                } else {
+                    let mut xp_cur = Some(xp);
+                    let mut xpp_cur = Some(xpp);
+                    if entries[xp].left == Some(x) {
+                        root = rotate_right(entries, root, xp);
+                        x = xp;
+                        xp_cur = entries[x].parent;
+                        xpp_cur = xp_cur.and_then(|u| entries[u].parent);
+                    }
+                    if let Some(xpc) = xp_cur {
+                        entries[xpc].red = false;
+                        if let Some(xppc) = xpp_cur {
+                            entries[xppc].red = true;
+                            root = rotate_left(entries, root, xppc);
+                        }
+                    }
+                }
+            }
+        }
+        fn move_to_front(list: &mut Vec<usize>, root: usize) {
+            if let Some(position) = list.iter().position(|&id| id == root)
+                && position != 0
+            {
+                list.remove(position);
+                list.insert(0, root);
+            }
+        }
+        fn treeify_list(entries: &mut [Entry], bin: &mut Bin) {
+            let mut root = None;
+            for id in bin.list.clone() {
+                entries[id].left = None;
+                entries[id].right = None;
+                match root {
+                    None => {
+                        entries[id].parent = None;
+                        entries[id].red = false;
+                        root = Some(id);
+                    }
+                    Some(mut p) => loop {
+                        let dir = entry_cmp(entries, id, p);
+                        let next = if dir <= 0 {
+                            entries[p].left
+                        } else {
+                            entries[p].right
+                        };
+                        let Some(next) = next else {
+                            entries[id].parent = Some(p);
+                            if dir <= 0 {
+                                entries[p].left = Some(id);
+                            } else {
+                                entries[p].right = Some(id);
+                            }
+                            root = balance_insertion(entries, root, id);
+                            break;
+                        };
+                        p = next;
+                    },
+                }
+            }
+            bin.root = root;
+            if let Some(root) = root {
+                move_to_front(&mut bin.list, root);
+            }
+        }
+        fn resize(bins: Vec<Bin>, capacity: usize, entries: &mut [Entry]) -> Vec<Bin> {
+            let mut grown: Vec<Bin> = (0..capacity * 2)
+                .map(|_| Bin {
+                    list: Vec::new(),
+                    root: None,
+                })
+                .collect();
+            for (index, bin) in bins.into_iter().enumerate() {
+                if bin.list.is_empty() {
+                    continue;
+                }
+                if bin.root.is_none() {
+                    for id in bin.list {
+                        let target = if entries[id].spread as usize & capacity == 0 {
+                            index
+                        } else {
+                            index + capacity
+                        };
+                        grown[target].list.push(id);
+                    }
+                    continue;
+                }
+                let lo: Vec<usize> = bin
+                    .list
+                    .iter()
+                    .copied()
+                    .filter(|&id| entries[id].spread as usize & capacity == 0)
+                    .collect();
+                let hi: Vec<usize> = bin
+                    .list
+                    .iter()
+                    .copied()
+                    .filter(|&id| entries[id].spread as usize & capacity != 0)
+                    .collect();
+                let root = bin.root;
+                let has_lo = !lo.is_empty();
+                let has_hi = !hi.is_empty();
+                if has_lo {
+                    let mut new_bin = Bin {
+                        list: lo,
+                        root: None,
                     };
-                    grown[target].push(name);
+                    if new_bin.list.len() > 6 {
+                        if has_hi {
+                            treeify_list(entries, &mut new_bin);
+                        } else {
+                            new_bin.root = root;
+                        }
+                    }
+                    grown[index] = new_bin;
+                }
+                if has_hi {
+                    let mut new_bin = Bin {
+                        list: hi,
+                        root: None,
+                    };
+                    if new_bin.list.len() > 6 {
+                        if has_lo {
+                            treeify_list(entries, &mut new_bin);
+                        } else {
+                            new_bin.root = root;
+                        }
+                    }
+                    grown[index + capacity] = new_bin;
                 }
             }
             grown
         }
-        let mut bins: Vec<Vec<String>> = Vec::new();
+        let mut entries: Vec<Entry> = Vec::new();
+        let mut bins: Vec<Bin> = Vec::new();
         let mut capacity = 0usize;
         let mut threshold = 0usize;
         let mut size = 0usize;
@@ -2074,24 +2323,80 @@ impl Model {
             if bins.is_empty() {
                 capacity = 16;
                 threshold = 12;
-                bins = (0..capacity).map(|_| Vec::new()).collect();
+                bins = (0..capacity)
+                    .map(|_| Bin {
+                        list: Vec::new(),
+                        root: None,
+                    })
+                    .collect();
             }
-            let index = spread(&name) as usize & (capacity - 1);
-            let bin_len = bins[index].len();
-            bins[index].push(name);
-            if bin_len >= 8 && capacity < 64 {
-                bins = grow(bins, capacity);
-                capacity *= 2;
-                threshold = capacity * 3 / 4;
+            let value = spread(&name);
+            let id = entries.len();
+            entries.push(Entry {
+                name,
+                hash: value as i32,
+                spread: value,
+                parent: None,
+                left: None,
+                right: None,
+                red: false,
+            });
+            let index = value as usize & (capacity - 1);
+            if bins[index].root.is_some() {
+                let mut p = bins[index].root.unwrap();
+                loop {
+                    let dir = entry_cmp(&entries, id, p);
+                    let next = if dir <= 0 {
+                        entries[p].left
+                    } else {
+                        entries[p].right
+                    };
+                    let Some(next) = next else {
+                        entries[id].parent = Some(p);
+                        if dir <= 0 {
+                            entries[p].left = Some(id);
+                        } else {
+                            entries[p].right = Some(id);
+                        }
+                        let position = bins[index].list.iter().position(|&v| v == p).unwrap();
+                        bins[index].list.insert(position + 1, id);
+                        let root = balance_insertion(&mut entries, bins[index].root, id);
+                        bins[index].root = root;
+                        if let Some(root) = root {
+                            move_to_front(&mut bins[index].list, root);
+                        }
+                        break;
+                    };
+                    p = next;
+                }
+            } else {
+                bins[index].list.push(id);
+                if bins[index].list.len() >= 9 {
+                    if capacity < 64 {
+                        bins = resize(bins, capacity, &mut entries);
+                        capacity *= 2;
+                        threshold = capacity * 3 / 4;
+                    } else {
+                        treeify_list(&mut entries, &mut bins[index]);
+                    }
+                }
             }
             size += 1;
             if size > threshold {
-                bins = grow(bins, capacity);
+                bins = resize(bins, capacity, &mut entries);
                 capacity *= 2;
                 threshold = capacity * 3 / 4;
             }
         }
-        distinct = bins.into_iter().flatten().collect();
+        distinct = bins
+            .into_iter()
+            .flat_map(|bin| {
+                bin.list
+                    .into_iter()
+                    .map(|id| entries[id].name.clone())
+                    .collect::<Vec<String>>()
+            })
+            .collect();
         let mut enabled: Vec<ModuleId> = Vec::new();
         for &root in roots {
             if !enabled.contains(&root) {
