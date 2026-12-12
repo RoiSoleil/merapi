@@ -1683,7 +1683,7 @@ impl Types<'_> {
                         grand_varargs,
                         !phase.boxing(),
                         finish_ic,
-                        &current_diag,
+                        &child_diag,
                         warn,
                     )?;
                 }
@@ -1704,7 +1704,7 @@ impl Types<'_> {
                         grand_varargs,
                         !phase.boxing(),
                         finish_ic,
-                        &current_diag,
+                        &child_diag,
                         warn,
                     )?;
                 }
@@ -1725,7 +1725,8 @@ impl Types<'_> {
         warn: &mut Warner,
     ) -> Result<(), MethodCheckError> {
         let finished = self.apply_ic_to_instantiated(inst, finish_ic);
-        let current_diag = Self::merge_diag_vars(diag_vars, &self.instantiated_diag_vars(inst));
+        let child_diag = self.instantiated_diag_vars(inst);
+        let current_diag = Self::merge_diag_vars(diag_vars, &child_diag);
         let found = finished.method_type.ret.clone();
         self.check_poly_found(
             &found,
@@ -1751,7 +1752,7 @@ impl Types<'_> {
                 grand_varargs,
                 !inst.phase.boxing(),
                 finish_ic,
-                &current_diag,
+                &child_diag,
                 warn,
             )?;
         }

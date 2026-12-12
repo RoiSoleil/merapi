@@ -699,6 +699,8 @@ errors/member-class-modifiers
 errors/merged-abstract-thrown
 errors/method-reference-qualifier-checks
 errors/method-type-var-bound-cycle
+errors/min-context-op
+errors/min-context-op-wrapped
 errors/missing-return
 errors/missing-symbol
 errors/modifiers
