@@ -2328,7 +2328,6 @@ fn ecj_broken_array_initializer_suppresses_the_enclosing_body() {
 }
 
 #[test]
->>>>>>> c645ff0c (Suppress ECJ body diagnostics after a broken array initializer like Parser)
 fn ecj_missing_initializer_keeps_restricted_suppression_except_var_array() {
     let missing = "Syntax error on token \"=\", VariableInitializer expected after this token";
     let no_init = "Cannot use 'var' on variable without initializer";
