@@ -3821,3 +3821,42 @@ fn ecj_unknown_root_modules_are_plain_errors() {
     assert_eq!(stderr, "");
     assert_eq!(stdout, "");
 }
+
+#[test]
+fn ecj_multiple_encodings_warn_on_stdout_in_sorted_order() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("Plain.java"), "public class Plain {}\n").unwrap();
+    let run = |encodings: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_merapi"));
+        command
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .env("CLASSPATH", ".")
+            .arg("--mode=ecj");
+        for encoding in encodings {
+            command.args(["-encoding", encoding]);
+        }
+        let output = command.args(["-d", "none", "Plain.java"]).output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        (output.status.code(), stdout, stderr)
+    };
+    let (code, stdout, stderr) = run(&["UTF-8", "ISO-8859-1"]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert_eq!(stderr, "");
+    assert_eq!(
+        stdout,
+        "Found encoding ISO-8859-1. A different encoding was specified: UTF-8\nMultiple encoding specified: ISO-8859-1, UTF-8. The default encoding has been set to ISO-8859-1\n"
+    );
+    let (code, stdout, stderr) = run(&["UTF-8", "ISO-8859-1", "US-ASCII"]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert_eq!(stderr, "");
+    assert_eq!(
+        stdout,
+        "Found encoding ISO-8859-1. A different encoding was specified: UTF-8\nFound encoding US-ASCII. Different encodings were specified: ISO-8859-1, UTF-8\nMultiple encoding specified: ISO-8859-1, US-ASCII, UTF-8. The default encoding has been set to US-ASCII\n"
+    );
+}

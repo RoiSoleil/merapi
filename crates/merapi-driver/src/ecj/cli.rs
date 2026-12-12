@@ -278,6 +278,12 @@ fn release_system_modules(config: &Config) -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn sorted_encodings(encodings: &[String]) -> String {
+    let mut sorted = encodings.to_vec();
+    sorted.sort();
+    sorted.join(", ")
+}
+
 fn tokenize(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
@@ -627,7 +633,7 @@ fn configure_with(
             "-encoding" => {
                 let v = next(&mut index, "")?;
                 if !specified_encodings.is_empty() && !specified_encodings.contains(&v) {
-                    let all = specified_encodings.join(", ");
+                    let all = sorted_encodings(&specified_encodings);
                     let key = if specified_encodings.len() > 1 {
                         "configure.differentencodings"
                     } else {
@@ -1050,7 +1056,7 @@ fn configure_with(
         }
     }
     if specified_encodings.len() > 1 {
-        let all = specified_encodings.join(", ");
+        let all = sorted_encodings(&specified_encodings);
         let current = config.get(ENCODING).to_string();
         config
             .warnings

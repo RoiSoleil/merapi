@@ -370,7 +370,10 @@ pub fn prepare(args: Vec<String>, out: &mut crate::Output<'_>) -> Prepared {
             if config.show_version {
                 let _ = write!(out.stdout, "{}", version_text());
             }
-            for message in config.warnings.iter().chain(&config.pending_errors) {
+            for message in &config.warnings {
+                let _ = writeln!(out.stdout, "{message}");
+            }
+            for message in &config.pending_errors {
                 let _ = writeln!(out.stderr, "{message}");
             }
             Prepared::Compile(javac_args(&config, &merapi_flags), Box::new(config))
