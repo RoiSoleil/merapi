@@ -1,26 +1,91 @@
 use merapi_diag::Diagnostic;
-use merapi_model::{Flags, Type};
+use merapi_model::{ClassId, Flags, Type};
+use merapi_span::Span;
 use merapi_syntax::ast::{self, AstNode};
 
 use crate::attr::ClassCx;
-use crate::enter::{NestKind, node_span};
+use crate::enter::{NestKind, decl_name, node_span, token_span};
 use crate::messages;
+
+fn name_span(cx: &ClassCx<'_>, fallback: Span) -> Span {
+    cx.sources
+        .decl(cx.index)
+        .and_then(|d| decl_name(&d))
+        .map(|t| token_span(cx.file, &t))
+        .unwrap_or(fallback)
+}
+
+fn sup_short(cx: &ClassCx<'_>, ty: &Type, sup: ClassId, sub_simple: &str) -> String {
+    let short = crate::unused::Short(cx.model).short_type(ty);
+    if short == sub_simple {
+        crate::lints::qualified_name(cx.model, sup)
+    } else {
+        short
+    }
+}
+
+fn sup_ref_span(cx: &ClassCx<'_>, sup: ClassId, fallback: Span) -> Span {
+    let Some(decl) = cx.sources.decl(cx.index) else {
+        return fallback;
+    };
+    let mut refs: Vec<ast::Type> = Vec::new();
+    match &decl {
+        ast::TypeDecl::ClassDecl(d) => {
+            if let Some(clause) = d.extends_clause() {
+                refs.extend(clause.types());
+            }
+            if let Some(clause) = d.implements_clause() {
+                refs.extend(clause.types());
+            }
+        }
+        ast::TypeDecl::InterfaceDecl(d) => {
+            if let Some(clause) = d.extends_clause() {
+                refs.extend(clause.types());
+            }
+        }
+        ast::TypeDecl::EnumDecl(d) => {
+            if let Some(clause) = d.implements_clause() {
+                refs.extend(clause.types());
+            }
+        }
+        ast::TypeDecl::RecordDecl(d) => {
+            if let Some(clause) = d.implements_clause() {
+                refs.extend(clause.types());
+            }
+        }
+        ast::TypeDecl::AnnotationTypeDecl(_) => {}
+    }
+    let scope = cx.sources.type_scope(cx.model, cx.index);
+    for t in &refs {
+        if scope.resolve_type(t, &mut Vec::new()).class_id() == Some(sup) {
+            return node_span(cx.file, crate::attr::start(t.syntax()), t.syntax());
+        }
+    }
+    fallback
+}
 
 pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let sources = cx.sources;
     let index = cx.index;
     let model = cx.model;
+    let ecj = sources.options.ecj.active;
     let class = &sources.classes()[index];
     let Some(node) = sources.class_node(index) else {
         return out;
     };
     let pos = sources.class_pos(index);
     let at = node_span(cx.file, pos, &node);
+    let at_name = if ecj { name_span(cx, at) } else { at };
+    let sub_simple = cx.types.simple_name(cx.class);
     if sources.is_sealed(index) {
         let permitted = sources.permitted(model, index);
         if permitted.is_empty() && sources.permits_clause(index).is_none() {
-            out.push(Diagnostic::error(messages::SEALED_CLASS_MUST_HAVE_SUBCLASSES).at(at));
+            out.push(
+                Diagnostic::error(messages::SEALED_CLASS_MUST_HAVE_SUBCLASSES)
+                    .arg(cx.types.simple_name(cx.class))
+                    .at(at_name),
+            );
         }
         if let Some(clause) = sources.permits_clause(index) {
             let scope = sources.type_scope(model, index);
@@ -52,9 +117,16 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                             cx.types.class_display(sub)
                         )
                     };
+                    let key = if cx.info.is_interface() {
+                        messages::INVALID_PERMITS_CLAUSE_INTERFACE
+                    } else {
+                        messages::INVALID_PERMITS_CLAUSE
+                    };
                     out.push(
-                        Diagnostic::error(messages::INVALID_PERMITS_CLAUSE)
+                        Diagnostic::error(key)
                             .arg(detail)
+                            .arg(cx.types.simple_name(sub))
+                            .arg(crate::lints::qualified_name(model, cx.class))
                             .at(node_span(
                                 cx.file,
                                 crate::attr::start(t.syntax()),
@@ -88,27 +160,56 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
             Some(i) => sources.permitted(model, i),
             None => info.permitted_subclasses.to_vec(),
         };
+        let sup_short = sup_short(cx, s, sup, &sub_simple);
         if !permitted.contains(&cx.class) {
+            let key = if info.is_interface() {
+                messages::CANT_INHERIT_FROM_SEALED_INTERFACE
+            } else {
+                messages::CANT_INHERIT_FROM_SEALED
+            };
+            let keyword = if cx.info.is_interface() {
+                "extends"
+            } else {
+                "implements"
+            };
             out.push(
-                Diagnostic::error(messages::CANT_INHERIT_FROM_SEALED)
+                Diagnostic::error(key)
                     .arg(cx.types.class_display(sup))
-                    .at(at),
+                    .arg(sub_simple.clone())
+                    .arg(sup_short.clone())
+                    .arg(keyword)
+                    .at(if ecj { sup_ref_span(cx, sup, at) } else { at }),
             );
-            continue;
         }
         let ok = cx.info.flags.intersects(Flags::FINAL | Flags::SEALED)
             || sources.is_non_sealed(index)
             || matches!(class.kind, NestKind::Anonymous)
             || cx.info.flags.contains(Flags::RECORD);
         if !ok {
-            out.push(Diagnostic::error(messages::NON_SEALED_SEALED_OR_FINAL_EXPECTED).at(at));
+            let key = if cx.info.is_interface() {
+                messages::NON_SEALED_SEALED_OR_FINAL_EXPECTED_INTERFACE
+            } else {
+                messages::NON_SEALED_SEALED_OR_FINAL_EXPECTED
+            };
+            out.push(
+                Diagnostic::error(key)
+                    .arg(sup_short)
+                    .arg(sub_simple.clone())
+                    .at(at_name),
+            );
         }
     }
     if sources.is_non_sealed(index) && !sealed_super {
+        let key = if cx.info.is_interface() {
+            messages::NON_SEALED_WITH_NO_SEALED_SUPERTYPE_INTERFACE
+        } else {
+            messages::NON_SEALED_WITH_NO_SEALED_SUPERTYPE
+        };
         out.push(
-            Diagnostic::error(messages::NON_SEALED_WITH_NO_SEALED_SUPERTYPE)
+            Diagnostic::error(key)
                 .arg(cx.types.class_display(cx.class))
-                .at(at),
+                .arg(sub_simple)
+                .at(at_name),
         );
     }
     let _ = ast::Member::cast;

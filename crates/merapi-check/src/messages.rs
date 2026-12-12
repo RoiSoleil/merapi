@@ -1612,7 +1612,7 @@ pub const SEALED_CLASS_MUST_HAVE_SUBCLASSES: MessageKey = MessageKey {
     code: "M2278",
     merapi: "sealed class must have subclasses",
     javac: "sealed class must have subclasses",
-    ecj: "Sealed class or interface lacks the permits clause and no class or interface from the same compilation unit declares {0} as its direct superclass or superinterface",
+    ecj: "Sealed type {0} lacks a permits clause and no type from the same compilation unit declares {0} as its direct supertype",
     raw: "compiler.err.sealed.class.must.have.subclasses",
 };
 
@@ -1620,7 +1620,15 @@ pub const CANT_INHERIT_FROM_SEALED: MessageKey = MessageKey {
     code: "M2279",
     merapi: "class is not allowed to extend sealed class `{0}` (as it is not listed in its `permits` clause)",
     javac: "class is not allowed to extend sealed class: {0} (as it is not listed in its 'permits' clause)",
-    ecj: "The class {1} cannot extend the class {0} as it is not a permitted subtype of {0}",
+    ecj: "The class {1} cannot extend the class {2} as it is not a permitted subtype of {2}",
+    raw: "compiler.err.cant.inherit.from.sealed: {0}",
+};
+
+pub const CANT_INHERIT_FROM_SEALED_INTERFACE: MessageKey = MessageKey {
+    code: "M2279",
+    merapi: "class is not allowed to extend sealed class `{0}` (as it is not listed in its `permits` clause)",
+    javac: "class is not allowed to extend sealed class: {0} (as it is not listed in its 'permits' clause)",
+    ecj: "The type {1} that {3} the sealed interface {2} should be a permitted subtype of {2}",
     raw: "compiler.err.cant.inherit.from.sealed: {0}",
 };
 
@@ -1628,7 +1636,15 @@ pub const NON_SEALED_SEALED_OR_FINAL_EXPECTED: MessageKey = MessageKey {
     code: "M2280",
     merapi: "sealed, non-sealed or final modifiers expected",
     javac: "sealed, non-sealed or final modifiers expected",
-    ecj: "The class {0} with a sealed direct superclass or a sealed direct superinterface {1} should be declared either final, sealed, or non-sealed",
+    ecj: "The class {1} with a sealed direct supertype {0} should be declared either final, sealed, or non-sealed",
+    raw: "compiler.err.non.sealed.sealed.or.final.expected",
+};
+
+pub const NON_SEALED_SEALED_OR_FINAL_EXPECTED_INTERFACE: MessageKey = MessageKey {
+    code: "M2280",
+    merapi: "sealed, non-sealed or final modifiers expected",
+    javac: "sealed, non-sealed or final modifiers expected",
+    ecj: "The interface {1} with a sealed direct superinterface {0} should be declared either sealed or non-sealed",
     raw: "compiler.err.non.sealed.sealed.or.final.expected",
 };
 
@@ -1636,7 +1652,15 @@ pub const NON_SEALED_WITH_NO_SEALED_SUPERTYPE: MessageKey = MessageKey {
     code: "M2281",
     merapi: "non-sealed modifier not allowed here: class `{0}` does not have any sealed supertypes",
     javac: "non-sealed modifier not allowed here\n  (class {0} does not have any sealed supertypes)",
-    ecj: "A class {0} declared as non-sealed should have either a sealed direct superclass or a sealed direct superinterface",
+    ecj: "The non-sealed class {1} must have a sealed direct supertype",
+    raw: "compiler.err.non.sealed.with.no.sealed.supertype: {0}",
+};
+
+pub const NON_SEALED_WITH_NO_SEALED_SUPERTYPE_INTERFACE: MessageKey = MessageKey {
+    code: "M2281",
+    merapi: "non-sealed modifier not allowed here: class `{0}` does not have any sealed supertypes",
+    javac: "non-sealed modifier not allowed here\n  (class {0} does not have any sealed supertypes)",
+    ecj: "The non-sealed interface {1} must have a sealed direct superinterface",
     raw: "compiler.err.non.sealed.with.no.sealed.supertype: {0}",
 };
 
@@ -1644,7 +1668,15 @@ pub const INVALID_PERMITS_CLAUSE: MessageKey = MessageKey {
     code: "M2282",
     merapi: "invalid permits clause: {0}",
     javac: "invalid permits clause\n  ({0})",
-    ecj: "Permitted type {0} does not declare {1} as a direct supertype",
+    ecj: "Permitted type {1} does not declare {2} as a direct supertype",
+    raw: "compiler.err.invalid.permits.clause: {0:frag}",
+};
+
+pub const INVALID_PERMITS_CLAUSE_INTERFACE: MessageKey = MessageKey {
+    code: "M2282",
+    merapi: "invalid permits clause: {0}",
+    javac: "invalid permits clause\n  ({0})",
+    ecj: "Permitted type {1} does not declare {2} as direct super interface ",
     raw: "compiler.err.invalid.permits.clause: {0:frag}",
 };
 
