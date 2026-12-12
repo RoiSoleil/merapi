@@ -109,6 +109,95 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.bad_class_anywhere(t, &mut HashSet::new(), &mut HashSet::new())
     }
 
+    pub(crate) fn bad_or_missing_class(&self, class: ClassId) -> bool {
+        crate::enter::is_bad_class_file(self.model(), class)
+            || (matches!(
+                self.model().source(class),
+                merapi_model::ClassSource::ClassPath(_) | merapi_model::ClassSource::Missing
+            ) && self.model().complete(class).is_err())
+    }
+
+    pub(crate) fn bad_direct_unreadable(&self, t: &Type) -> bool {
+        let mut t = t;
+        while let Type::Array(e) = t {
+            t = e;
+        }
+        match t {
+            Type::Class(c) => self.bad_or_missing_class(c.class),
+            Type::TypeVar(_) | Type::Captured(_) | Type::Intersection(_) => self
+                .types()
+                .erasure(t)
+                .class_id()
+                .is_some_and(|c| self.bad_or_missing_class(c)),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn bad_unreadable_anywhere_of(&self, t: &Type) -> bool {
+        self.bad_unreadable_walk(t, &mut HashSet::new(), &mut HashSet::new())
+            .is_some()
+    }
+
+    pub(crate) fn bad_unreadable_class(&self, t: &Type) -> Option<ClassId> {
+        self.bad_unreadable_walk(t, &mut HashSet::new(), &mut HashSet::new())
+    }
+
+    fn bad_unreadable_walk(
+        &self,
+        t: &Type,
+        seen_vars: &mut HashSet<TypeVarId>,
+        seen_caps: &mut HashSet<u64>,
+    ) -> Option<ClassId> {
+        match t {
+            Type::Array(e) => self.bad_unreadable_walk(e, seen_vars, seen_caps),
+            Type::Class(c) => {
+                if self.bad_or_missing_class(c.class) {
+                    return Some(c.class);
+                }
+                c.args
+                    .iter()
+                    .find_map(|a| self.bad_unreadable_walk(a, seen_vars, seen_caps))
+                    .or_else(|| {
+                        c.outer
+                            .as_ref()
+                            .and_then(|o| self.bad_unreadable_walk(o, seen_vars, seen_caps))
+                    })
+            }
+            Type::TypeVar(v) => {
+                if !seen_vars.insert(*v) {
+                    return None;
+                }
+                self.types()
+                    .type_var_bounds(*v)
+                    .iter()
+                    .find_map(|b| self.bad_unreadable_walk(b, seen_vars, seen_caps))
+            }
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Extends(b) | Wildcard::Super(b) => {
+                    self.bad_unreadable_walk(b, seen_vars, seen_caps)
+                }
+                Wildcard::Unbounded => None,
+            },
+            Type::Captured(cap) => {
+                if !seen_caps.insert(cap.id()) {
+                    return None;
+                }
+                self.bad_unreadable_walk(cap.upper(), seen_vars, seen_caps)
+                    .or_else(|| self.bad_unreadable_walk(&cap.lower, seen_vars, seen_caps))
+                    .or_else(|| {
+                        cap.formal.and_then(|v| {
+                            self.bad_unreadable_walk(&Type::TypeVar(v), seen_vars, seen_caps)
+                        })
+                    })
+            }
+            Type::Intersection(i) => i
+                .components
+                .iter()
+                .find_map(|c| self.bad_unreadable_walk(c, seen_vars, seen_caps)),
+            _ => None,
+        }
+    }
+
     pub(crate) fn bad_nested_of(&self, t: &Type) -> Option<ClassId> {
         match self.bad_class_of(t) {
             Some(_) => None,
@@ -133,6 +222,31 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .bad_wildcard_of(cap.upper())
                 .or_else(|| self.bad_wildcard_of(&cap.lower)),
             _ => None,
+        }
+    }
+
+    pub(crate) fn bad_wildcard_unreadable_of(&self, t: &Type) -> bool {
+        match t {
+            Type::Array(e) => self.bad_wildcard_unreadable_of(e),
+            Type::Class(c) => {
+                c.args.iter().any(|a| self.bad_wildcard_unreadable_of(a))
+                    || c.outer
+                        .as_ref()
+                        .is_some_and(|o| self.bad_wildcard_unreadable_of(o))
+            }
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Extends(b) | Wildcard::Super(b) => self.bad_unreadable_anywhere_of(b),
+                Wildcard::Unbounded => false,
+            },
+            Type::Intersection(i) => i
+                .components
+                .iter()
+                .any(|c| self.bad_wildcard_unreadable_of(c)),
+            Type::Captured(cap) => {
+                self.bad_wildcard_unreadable_of(cap.upper())
+                    || self.bad_wildcard_unreadable_of(&cap.lower)
+            }
+            _ => false,
         }
     }
 
@@ -243,19 +357,45 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
-    fn prime_conditional_bad_branch(
+    fn prime_conditional_bad_branches(
         &self,
         cands: &[crate::resolve::Cand],
         poly: &[Option<ast::Expr>],
         types: &[merapi_types::ArgType<'_>],
         class: ClassId,
-    ) -> Option<(merapi_types::BadBranch, bool, SyntaxNode)> {
+        prime_cand: Option<usize>,
+    ) -> Vec<(merapi_types::BadBranch, bool, SyntaxNode)> {
         #[derive(PartialEq)]
         enum Shape {
             Nested,
             Scalar,
             Wildcard,
         }
+        let formal_at = |cand: &crate::resolve::Cand, i: usize| -> Option<Type> {
+            let params = cand.unerased_params.as_deref().unwrap_or(&cand.params);
+            params
+                .get(i)
+                .cloned()
+                .or_else(|| cand.varargs.then(|| params.last().cloned()).flatten())
+        };
+        let bad_any = |formal: &Type| -> bool {
+            self.bad_class_of(formal).is_some()
+                || self.bad_nested_of(formal).is_some()
+                || self.bad_wildcard_of(formal).is_some()
+                || self.bad_direct_unreadable(formal)
+                || self.bad_unreadable_anywhere_of(formal)
+        };
+        let shape_of = |formal: &Type| -> Shape {
+            if self.bad_wildcard_of(formal).is_some() || self.bad_wildcard_unreadable_of(formal) {
+                Shape::Wildcard
+            } else if self.bad_unreadable_anywhere_of(formal) && !self.bad_direct_unreadable(formal)
+            {
+                Shape::Nested
+            } else {
+                Shape::Scalar
+            }
+        };
+        let mut out = Vec::new();
         for (i, t) in types.iter().enumerate() {
             let merapi_types::ArgType::Deferred(d) = t else {
                 continue;
@@ -263,31 +403,31 @@ impl<'a, 'c> Attr<'a, 'c> {
             let Some(bb) = d.bad_branch() else {
                 continue;
             };
-            let mut shape = None;
-            let mut formal_found: Option<Type> = None;
-            for cand in cands {
-                let params = cand.unerased_params.as_deref().unwrap_or(&cand.params);
-                let Some(formal) = params
-                    .get(i)
-                    .or_else(|| cand.varargs.then(|| params.last()).flatten())
-                else {
-                    continue;
-                };
-                if self.bad_wildcard_of(formal) == Some(class) {
-                    shape = Some(Shape::Wildcard);
-                } else if self.bad_class_direct(formal) == Some(class) {
-                    shape = Some(Shape::Scalar);
-                } else if self.bad_nested_of(formal) == Some(class) {
-                    shape = Some(Shape::Nested);
-                } else {
-                    continue;
-                }
-                formal_found = Some(formal.clone());
-                break;
-            }
-            let (Some(shape), Some(formal)) = (shape, formal_found) else {
+            let found = prime_cand
+                .and_then(|ci| cands.get(ci).and_then(|c| formal_at(c, i)).map(|f| (ci, f)))
+                .or_else(|| {
+                    cands.iter().enumerate().rev().find_map(|(ci, c)| {
+                        let f = formal_at(c, i)?;
+                        (self.bad_class_direct(&f) == Some(class)
+                            || self.bad_nested_of(&f) == Some(class)
+                            || self.bad_wildcard_of(&f) == Some(class)
+                            || self.bad_class_of(&f) == Some(class))
+                        .then_some((ci, f))
+                    })
+                })
+                .or_else(|| {
+                    cands.iter().enumerate().rev().find_map(|(ci, c)| {
+                        let f = formal_at(c, i)?;
+                        bad_any(&f).then_some((ci, f))
+                    })
+                });
+            let Some((ci, formal)) = found else {
                 continue;
             };
+            let other_bad = cands
+                .iter()
+                .enumerate()
+                .any(|(j, c)| j != ci && formal_at(c, i).is_some_and(|f| bad_any(&f)));
             let Some(arg_ast) = poly.get(i).and_then(Option::as_ref) else {
                 continue;
             };
@@ -305,28 +445,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 continue;
             };
             let node = branch_expr.syntax().clone();
-            let keep = if bb.question {
-                shape == Shape::Nested
-            } else if shape != Shape::Wildcard || bb.branch == 0 || bb.first_boolnum {
-                true
-            } else {
-                let Some(first_ty) = bb
-                    .first_ty
-                    .as_ref()
-                    .filter(|t| !matches!(t, Type::Null | Type::Error))
-                else {
-                    continue;
-                };
-                let Some(mt) = self.types().mt else {
-                    continue;
-                };
-                let mut warn = merapi_types::Warner::new();
-                let (ae, fe) = (mt.erasure(first_ty), mt.erasure(&formal));
-                mt.is_subtype_unchecked(&ae, &fe, &mut warn)
-            };
-            return Some((bb, keep, node));
+            let keep = !bb.question || shape_of(&formal) == Shape::Nested || other_bad;
+            out.push((bb, keep, node));
         }
-        None
+        out
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -344,7 +466,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.cx.sources.options.ecj.active {
             return None;
         }
-        let Some(class) = self.invoke_bad_candidate(cands, exprs, poly, types) else {
+        let Some((class, prime_cand)) = self.invoke_bad_candidate(cands, exprs, poly, types) else {
             return None;
         };
         if let Some(mut d) = crate::enter::bad_class_file(self.model(), class, at) {
@@ -394,27 +516,25 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let kept = d.clone();
                 d.fallback = vec![kept];
             }
-            let mut suppress_prime = false;
-            if let Some((bb, keep, node)) =
-                self.prime_conditional_bad_branch(cands, poly, types, class)
-            {
+            let branches =
+                self.prime_conditional_bad_branches(cands, poly, types, class, prime_cand);
+            let suppress_prime = !branches.is_empty() && branches.iter().all(|(_, keep, _)| !keep);
+            let mut emitted_any = false;
+            for (bb, keep, node) in &branches {
                 if let Some(bd) = crate::enter::bad_class_file(
                     self.model(),
                     bb.class,
-                    self.span_at(TextSize::from(bb.pos), &node),
+                    self.span_at(TextSize::from(bb.pos), node),
                 ) {
                     self.diags.push(bd);
+                    emitted_any = true;
                 }
-                if keep {
-                    if bb.class == class && d.fallback.is_empty() {
-                        let kept = d.clone();
-                        d.fallback = vec![kept];
-                    }
-                } else {
-                    suppress_prime = true;
+                if *keep && bb.class == class && d.fallback.is_empty() {
+                    let kept = d.clone();
+                    d.fallback = vec![kept];
                 }
             }
-            if !suppress_prime {
+            if !suppress_prime || !emitted_any {
                 self.diags.push(d);
             }
         }

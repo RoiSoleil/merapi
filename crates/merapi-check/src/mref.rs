@@ -621,7 +621,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         types: &[ArgType<'_>],
         call_like: &[bool],
         conditional: &[bool],
-    ) -> Option<ClassId> {
+    ) -> Option<(ClassId, usize)> {
         let mt = self.types().mt;
         let mut owners: Vec<ClassId> = Vec::new();
         for c in cands {
@@ -630,9 +630,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         }
         for owner in owners {
-            for c in cands.iter().rev().filter(|c| c.owner == owner) {
+            for (ci, c) in cands
+                .iter()
+                .enumerate()
+                .rev()
+                .filter(|&(_, c)| c.owner == owner)
+            {
                 if let Some(class) = c.bad_bound {
-                    return Some(class);
+                    return Some((class, ci));
                 }
                 let Some(mt) = mt else {
                     continue;
@@ -650,19 +655,19 @@ impl<'a, 'c> Attr<'a, 'c> {
                         if deferred.get(i).copied().unwrap_or(false)
                             && let Some(class) = self.bad_class_direct(formal)
                         {
-                            return Some(class);
+                            return Some((class, ci));
                         }
                         if deferred.get(i).copied().unwrap_or(false)
                             && let Some(class) = self.bad_nested_of(formal)
                         {
                             if self.bad_wildcard_of(formal) != Some(class) {
-                                return Some(class);
+                                return Some((class, ci));
                             }
                             if types
                                 .get(i)
                                 .is_some_and(|t| self.prime_deferred_wildcard(t, formal))
                             {
-                                return Some(class);
+                                return Some((class, ci));
                             }
                         }
                         if let Some(p) = poly_args.get(i).and_then(Option::as_ref) {
@@ -705,7 +710,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         && let Some(class) = self.bad_nested_of(formal)
                     {
                         if self.bad_wildcard_of(formal) != Some(class) {
-                            return Some(class);
+                            return Some((class, ci));
                         }
                         if !matches!(a, Type::Null | Type::Error) {
                             let mut warn = Warner::new();
@@ -714,7 +719,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 &mt.erasure(formal),
                                 &mut warn,
                             ) {
-                                return Some(class);
+                                return Some((class, ci));
                             }
                         }
                     }
@@ -725,7 +730,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         let erasure_ok =
                             mt.is_subtype_unchecked(&mt.erasure(a), &mt.erasure(formal), &mut warn);
                         if erasure_ok || self.bad_wildcard_of(formal) != Some(class) {
-                            return Some(class);
+                            return Some((class, ci));
                         }
                     }
                     let mut warn = Warner::new();
@@ -739,7 +744,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         continue;
                     }
                     if let Some(class) = self.bad_class_direct(formal) {
-                        return Some(class);
+                        return Some((class, ci));
                     }
                     break;
                 }
@@ -754,7 +759,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         exprs: &[crate::ir::Expr],
         poly: &[Option<ast::Expr>],
         types: &[ArgType<'_>],
-    ) -> Option<ClassId> {
+    ) -> Option<(ClassId, Option<usize>)> {
         let args: Vec<Option<Type>> = exprs
             .iter()
             .enumerate()
@@ -797,7 +802,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 (poly.get(i).is_some_and(Option::is_some) && !e.is_error()).then(|| e.ty.clone())
             })
             .collect();
-        if let Some(class) = self.bad_bound_or_scalar_prime(
+        if let Some((class, ci)) = self.bad_bound_or_scalar_prime(
             cands,
             &args,
             &deferred,
@@ -806,7 +811,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             &call_like,
             &conditional,
         ) {
-            return Some(class);
+            return Some((class, Some(ci)));
         }
         if !cands.iter().any(|c| {
             !c.inaccessible
@@ -823,20 +828,20 @@ impl<'a, 'c> Attr<'a, 'c> {
             let mut bad_nulls: Vec<BadNullArg> = Vec::new();
             let mut bad_inapplicable: Vec<BadNullArg> = Vec::new();
             let mut clean_formals: Vec<Vec<Type>> = Vec::new();
-            for c in cands {
+            for (ci, c) in cands.iter().enumerate() {
                 if c.inaccessible || c.bad_type_args.is_some() {
                     continue;
                 }
                 let params = c.unerased_params.as_deref().unwrap_or(&c.params);
                 match self.check_bad_args(params, c.varargs, &args, phase, &call_like) {
-                    Err(class) => return Some(class),
+                    Err(class) => return Some((class, Some(ci))),
                     Ok((ok, cand_bad_null)) => {
                         applicable |= ok;
                         if ok
                             && let Some(class) =
                                 self.bad_poly_arg(params, c.varargs, phase, &args, poly, exprs)
                         {
-                            return Some(class);
+                            return Some((class, Some(ci)));
                         }
                         if ok {
                             match cand_bad_null {
@@ -890,7 +895,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     })
                 });
             if let Some((class, _, _, _, _)) = bad {
-                return Some(*class);
+                return Some((*class, None));
             }
             if applicable {
                 break;

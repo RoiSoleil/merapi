@@ -1005,3 +1005,4 @@ errors/bad-class-file-param-null-cond-nested-lk-list
 errors/bad-class-file-param-null-cond-nested-k-scal
 errors/bad-class-file-param-null-cond-nested-s-k-scal
 errors/bad-class-file-param-null-cond-nested-ls-k-list
+errors/bad-class-file-param-null-cond-gsecond-lk-list

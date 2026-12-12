@@ -1083,15 +1083,17 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return None;
             }
             match &t {
-                Type::Class(cc) if self.bad_class_direct(&t) == Some(cc.class) => Some(cc.class),
+                Type::Class(cc) if self.bad_or_missing_class(cc.class) => Some(cc.class),
                 _ => None,
             }
         };
         let nested = |i: usize| -> Option<ClassId> {
             let t = own(i)?;
-            (self.bad_class_of(&t).is_none())
-                .then(|| self.bad_class_anywhere_of(&t))
-                .flatten()
+            if self.bad_direct_unreadable(&t) {
+                return None;
+            }
+            self.bad_class_anywhere_of(&t)
+                .or_else(|| self.bad_unreadable_class(&t))
         };
         let first_ty = own(0);
         let first_boolnum = first_ty.as_ref().is_some_and(|t| {
