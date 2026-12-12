@@ -5864,6 +5864,25 @@ impl TypeScope<'_> {
         segments.join(".")
     }
 
+    fn qualified_type_ranges(ct: &ast::ClassType) -> Vec<TextRange> {
+        let mut ranges = Vec::new();
+        let mut current = Some(ct.clone());
+        while let Some(part) = current {
+            let tok = part.name().or_else(|| {
+                part.syntax()
+                    .children()
+                    .find_map(ast::NameExpr::cast)
+                    .and_then(|n| n.name())
+            });
+            if let Some(tok) = tok {
+                ranges.push(tok.text_range());
+            }
+            current = part.qualifier();
+        }
+        ranges.reverse();
+        ranges
+    }
+
     fn cant_resolve_unqualified(&self, name: String, at: Span) -> Diagnostic {
         if self.header {
             let outer = self
@@ -6865,13 +6884,7 @@ impl TypeScope<'_> {
                             ),
                         };
                         let ecj_site = self.sources.options.ecj.active.then(|| {
-                            let ranges = ct
-                                .syntax()
-                                .descendants_with_tokens()
-                                .filter_map(|e| e.into_token())
-                                .filter(|t| t.kind() == merapi_syntax::SyntaxKind::IDENT)
-                                .map(|t| t.text_range())
-                                .collect();
+                            let ranges = Self::qualified_type_ranges(ct);
                             crate::modules::PackageSite {
                                 kind: crate::modules::PackageSiteKind::Type,
                                 full: Self::qualified_type_name(ct),
