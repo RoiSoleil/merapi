@@ -435,6 +435,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
                 continue;
             }
             if d.key == cm::CANT_ACCESS_BAD_CLASS_FILE
+                && !d.repeat
                 && let Some(class) = d.args.get(1)
                 && !self.bad_classes.insert(class.clone())
             {

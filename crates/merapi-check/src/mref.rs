@@ -7,7 +7,7 @@ use merapi_syntax::ast::{self, AstNode};
 use merapi_types::{
     ArgCheck, ArgType, CandidateOutcome, DeferredArg, DeferredMode, Instantiation,
     MethodCheckDetail, MethodCheckError, MethodType, Phase, Resolution, Selection, Stuck, Target,
-    Warner,
+    Warner, WildCall, WildPrime,
 };
 
 use crate::generics::Conversion;
@@ -141,6 +141,33 @@ fn call_arg(e: &crate::ir::Expr) -> bool {
         crate::ir::ExprKind::Seq { then, .. } => call_arg(then),
         crate::ir::ExprKind::Invoke { .. } => true,
         _ => false,
+    }
+}
+
+pub(crate) struct BadPrime {
+    pub class: ClassId,
+    pub spans: Vec<u32>,
+    pub call: WildCall,
+    pub cand: Option<usize>,
+}
+
+impl BadPrime {
+    fn plain(class: ClassId) -> BadPrime {
+        BadPrime {
+            class,
+            spans: Vec::new(),
+            call: WildCall::Cant,
+            cand: None,
+        }
+    }
+
+    fn at(class: ClassId, cand: usize) -> BadPrime {
+        BadPrime {
+            class,
+            spans: Vec::new(),
+            call: WildCall::Cant,
+            cand: Some(cand),
+        }
     }
 }
 
@@ -590,24 +617,25 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
-    fn prime_deferred_wildcard(&self, arg: &ArgType<'_>, formal: &Type) -> bool {
-        let Some(mt) = self.types().mt else {
-            return false;
-        };
+    fn wild_prime(&self, arg: &ArgType<'_>, formal: &Type) -> Option<WildPrime> {
+        let mt = self.types().mt?;
         let mut warn = Warner::new();
         let cx = ArgCheck::recovery(mt, &mut warn);
         match arg {
-            ArgType::Deferred(d) => d.first_branch_compatible(&cx, formal) == Some(true),
+            ArgType::Deferred(d) => d.wildcard_prime(&cx, formal),
             ArgType::Call(p) => {
                 let ty = p.return_type(mt);
                 if matches!(ty, Type::Null | Type::Error) {
-                    return false;
+                    return None;
                 }
                 let (ae, fe) = (mt.erasure(&ty), mt.erasure(formal));
                 let mut warn = Warner::new();
-                mt.is_subtype_unchecked(&ae, &fe, &mut warn)
+                mt.is_subtype_unchecked(&ae, &fe, &mut warn).then(|| WildPrime {
+                    spans: Vec::new(),
+                    call: WildCall::Cant,
+                })
             }
-            ArgType::Standalone(_) => false,
+            ArgType::Standalone(_) => None,
         }
     }
 
@@ -621,7 +649,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         types: &[ArgType<'_>],
         call_like: &[bool],
         conditional: &[bool],
-    ) -> Option<(ClassId, usize)> {
+    ) -> Option<BadPrime> {
         let mt = self.types().mt;
         let mut owners: Vec<ClassId> = Vec::new();
         for c in cands {
@@ -637,7 +665,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .filter(|&(_, c)| c.owner == owner)
             {
                 if let Some(class) = c.bad_bound {
-                    return Some((class, ci));
+                    return Some(BadPrime::at(class, ci));
                 }
                 let Some(mt) = mt else {
                     continue;
@@ -655,19 +683,23 @@ impl<'a, 'c> Attr<'a, 'c> {
                         if deferred.get(i).copied().unwrap_or(false)
                             && let Some(class) = self.bad_class_direct(formal)
                         {
-                            return Some((class, ci));
+                            return Some(BadPrime::at(class, ci));
                         }
                         if deferred.get(i).copied().unwrap_or(false)
                             && let Some(class) = self.bad_nested_of(formal)
                         {
                             if self.bad_wildcard_of(formal) != Some(class) {
-                                return Some((class, ci));
+                                return Some(BadPrime::at(class, ci));
                             }
-                            if types
-                                .get(i)
-                                .is_some_and(|t| self.prime_deferred_wildcard(t, formal))
+                            if let Some(wp) =
+                                types.get(i).and_then(|t| self.wild_prime(t, formal))
                             {
-                                return Some((class, ci));
+                                return Some(BadPrime {
+                                    class,
+                                    spans: wp.spans,
+                                    call: wp.call,
+                                    cand: Some(ci),
+                                });
                             }
                         }
                         if let Some(p) = poly_args.get(i).and_then(Option::as_ref) {
@@ -710,7 +742,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         && let Some(class) = self.bad_nested_of(formal)
                     {
                         if self.bad_wildcard_of(formal) != Some(class) {
-                            return Some((class, ci));
+                            return Some(BadPrime::at(class, ci));
                         }
                         if !matches!(a, Type::Null | Type::Error) {
                             let mut warn = Warner::new();
@@ -719,7 +751,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 &mt.erasure(formal),
                                 &mut warn,
                             ) {
-                                return Some((class, ci));
+                                return Some(BadPrime::at(class, ci));
                             }
                         }
                     }
@@ -730,7 +762,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         let erasure_ok =
                             mt.is_subtype_unchecked(&mt.erasure(a), &mt.erasure(formal), &mut warn);
                         if erasure_ok || self.bad_wildcard_of(formal) != Some(class) {
-                            return Some((class, ci));
+                            return Some(BadPrime::at(class, ci));
                         }
                     }
                     let mut warn = Warner::new();
@@ -744,7 +776,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         continue;
                     }
                     if let Some(class) = self.bad_class_direct(formal) {
-                        return Some((class, ci));
+                        return Some(BadPrime::at(class, ci));
                     }
                     break;
                 }
@@ -759,7 +791,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         exprs: &[crate::ir::Expr],
         poly: &[Option<ast::Expr>],
         types: &[ArgType<'_>],
-    ) -> Option<(ClassId, Option<usize>)> {
+    ) -> Option<BadPrime> {
         let args: Vec<Option<Type>> = exprs
             .iter()
             .enumerate()
@@ -802,7 +834,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 (poly.get(i).is_some_and(Option::is_some) && !e.is_error()).then(|| e.ty.clone())
             })
             .collect();
-        if let Some((class, ci)) = self.bad_bound_or_scalar_prime(
+        if let Some(prime) = self.bad_bound_or_scalar_prime(
             cands,
             &args,
             &deferred,
@@ -811,7 +843,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             &call_like,
             &conditional,
         ) {
-            return Some((class, Some(ci)));
+            return Some(prime);
         }
         if !cands.iter().any(|c| {
             !c.inaccessible
@@ -834,14 +866,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
                 let params = c.unerased_params.as_deref().unwrap_or(&c.params);
                 match self.check_bad_args(params, c.varargs, &args, phase, &call_like) {
-                    Err(class) => return Some((class, Some(ci))),
+                    Err(class) => return Some(BadPrime::at(class, ci)),
                     Ok((ok, cand_bad_null)) => {
                         applicable |= ok;
                         if ok
                             && let Some(class) =
                                 self.bad_poly_arg(params, c.varargs, phase, &args, poly, exprs)
                         {
-                            return Some((class, Some(ci)));
+                            return Some(BadPrime::at(class, ci));
                         }
                         if ok {
                             match cand_bad_null {
@@ -895,7 +927,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     })
                 });
             if let Some((class, _, _, _, _)) = bad {
-                return Some((*class, None));
+                return Some(BadPrime::plain(*class));
             }
             if applicable {
                 break;
@@ -3184,6 +3216,22 @@ impl MethodRefArg<'_, '_> {
 }
 
 impl DeferredArg for MethodRefArg<'_, '_> {
+    fn first_branch_compatible(&self, _cx: &ArgCheck<'_, '_>, _formal: &Type) -> Option<bool> {
+        Some(self.is_exact())
+    }
+
+    fn wildcard_prime(&self, cx: &ArgCheck<'_, '_>, formal: &Type) -> Option<WildPrime> {
+        let _ = (cx, formal);
+        self.is_exact().then(|| WildPrime {
+            spans: vec![self.pos()],
+            call: WildCall::Suppress,
+        })
+    }
+
+    fn is_method_ref(&self) -> bool {
+        true
+    }
+
     fn stuck(&self, cx: &ArgCheck<'_, '_>, formal: &Type) -> Stuck {
         let mut vars = Vec::new();
         let mut deps = Vec::new();

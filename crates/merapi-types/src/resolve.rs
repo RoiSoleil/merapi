@@ -80,6 +80,19 @@ pub struct BadBranch {
     pub first_boolnum: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WildCall {
+    Cant,
+    Apply,
+    Suppress,
+}
+
+#[derive(Clone, Debug)]
+pub struct WildPrime {
+    pub spans: Vec<u32>,
+    pub call: WildCall,
+}
+
 pub trait DeferredArg {
     fn stuck(&self, cx: &ArgCheck<'_, '_>, formal: &Type) -> Stuck;
 
@@ -118,6 +131,14 @@ pub trait DeferredArg {
 
     fn bad_branch(&self) -> Option<BadBranch> {
         None
+    }
+
+    fn wildcard_prime(&self, _cx: &ArgCheck<'_, '_>, _formal: &Type) -> Option<WildPrime> {
+        None
+    }
+
+    fn is_method_ref(&self) -> bool {
+        false
     }
 
     fn display(&self) -> String;

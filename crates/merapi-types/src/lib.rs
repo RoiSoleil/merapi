@@ -22,7 +22,8 @@ pub use methods::MethodType;
 pub use resolve::{
     ArgCheck, ArgType, BadBranch, Candidate, CandidateOutcome, DeferredArg, DeferredMode,
     Instantiated, Instantiation, MethodCheckDetail, MethodCheckError, PartialCall, PendingNodes,
-    Phase, PolyInstantiation, Resolution, Selection, SpecificCx, Stuck, Target,
+    Phase, PolyInstantiation, Resolution, Selection, SpecificCx, Stuck, Target, WildCall,
+    WildPrime,
 };
 pub use syms::Syms;
 pub use types::Types;

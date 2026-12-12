@@ -466,9 +466,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.cx.sources.options.ecj.active {
             return None;
         }
-        let Some((class, prime_cand)) = self.invoke_bad_candidate(cands, exprs, poly, types) else {
+        let Some(prime) = self.invoke_bad_candidate(cands, exprs, poly, types) else {
             return None;
         };
+        let class = prime.class;
         if let Some(mut d) = crate::enter::bad_class_file(self.model(), class, at) {
             let has_inaccessible = cands.iter().any(|c| c.inaccessible);
             let filtered: Vec<crate::resolve::Cand> = if has_inaccessible {
@@ -478,7 +479,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
             let accessible: &[crate::resolve::Cand] =
                 if has_inaccessible { &filtered } else { cands };
-            if poly.iter().all(Option::is_none) && !exprs.iter().any(Expr::is_error) {
+            if prime.call == merapi_types::WildCall::Cant
+                && poly.iter().all(Option::is_none)
+                && !exprs.iter().any(Expr::is_error)
+            {
                 match self.select(accessible, exprs) {
                     Selection::None => {
                         let saved = std::mem::take(&mut self.diags);
@@ -517,7 +521,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 d.fallback = vec![kept];
             }
             let branches =
-                self.prime_conditional_bad_branches(cands, poly, types, class, prime_cand);
+                self.prime_conditional_bad_branches(cands, poly, types, class, prime.cand);
             let suppress_prime = !branches.is_empty() && branches.iter().all(|(_, keep, _)| !keep);
             let mut emitted_any = false;
             for (bb, keep, node) in &branches {
@@ -534,8 +538,32 @@ impl<'a, 'c> Attr<'a, 'c> {
                     d.fallback = vec![kept];
                 }
             }
-            if !suppress_prime || !emitted_any {
-                self.diags.push(d);
+            for &span_pos in &prime.spans {
+                let span = Span::new(
+                    self.cx.file,
+                    merapi_span::TextRange::empty(merapi_span::TextSize::from(span_pos)),
+                );
+                if let Some(mut branch_diag) =
+                    crate::enter::bad_class_file(self.model(), class, span)
+                {
+                    branch_diag.repeat = true;
+                    self.diags.push(branch_diag);
+                }
+            }
+            match prime.call {
+                merapi_types::WildCall::Cant => {
+                    if !prime.spans.is_empty() {
+                        d.repeat = true;
+                    }
+                    if !suppress_prime || !emitted_any {
+                        self.diags.push(d);
+                    }
+                }
+                merapi_types::WildCall::Apply => {}
+                merapi_types::WildCall::Suppress => {}
+            }
+            if prime.call == merapi_types::WildCall::Apply {
+                return None;
             }
         }
         Some(class)

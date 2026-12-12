@@ -1006,3 +1006,11 @@ errors/bad-class-file-param-null-cond-nested-k-scal
 errors/bad-class-file-param-null-cond-nested-s-k-scal
 errors/bad-class-file-param-null-cond-nested-ls-k-list
 errors/bad-class-file-param-null-cond-gsecond-lk-list
+errors/bad-class-file-param-null-cond-wild-mref-yield-list
+errors/bad-class-file-param-null-cond-wild-mref-rls-list
+errors/bad-class-file-param-null-cond-wild-mref-list-yield
+errors/bad-class-file-param-null-cond-wild-mref-yield-alone
+errors/bad-class-file-param-null-cond-wild-mref-null-yield
+errors/bad-class-file-param-null-cond-wild-mref-yield-null
+errors/bad-class-file-param-null-cond-wild-mref-nested-yield
+errors/bad-class-file-param-null-cond-wild-mref-switch-yield

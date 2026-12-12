@@ -30,6 +30,7 @@ pub struct Diagnostic {
     pub where_clause: String,
     pub fallback: Vec<Diagnostic>,
     pub lower: bool,
+    pub repeat: bool,
 }
 
 impl Diagnostic {
@@ -47,6 +48,7 @@ impl Diagnostic {
             where_clause: String::new(),
             fallback: Vec::new(),
             lower: false,
+            repeat: false,
         }
     }
 

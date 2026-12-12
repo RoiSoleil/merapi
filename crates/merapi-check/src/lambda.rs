@@ -7,7 +7,7 @@ use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::ast::{self, AstNode};
 use merapi_types::{
     ArgCheck, ArgType, BadBranch, DeferredArg, DeferredMode, FunctionalError, FunctionalInstError,
-    MethodCheckDetail, MethodType, PendingNodes, Stuck,
+    MethodCheckDetail, MethodType, PendingNodes, Stuck, WildCall, WildPrime,
 };
 
 use crate::attr::{Attr, LocalInfo, start};
@@ -1232,6 +1232,77 @@ fn first_branch_verdict(arg: &ArgType<'_>, cx: &ArgCheck<'_, '_>, formal: &Type)
     Some(types.is_subtype_unchecked(&ae, &fe, &mut warn))
 }
 
+enum WildWalk {
+    Continue,
+    Stop(WildCall),
+    NoPrime,
+    Cancel,
+}
+
+fn wild_walk_branch(
+    arg: &ArgType<'_>,
+    cx: &ArgCheck<'_, '_>,
+    formal: &Type,
+    spans: &mut Vec<u32>,
+    first: &mut Option<bool>,
+) -> WildWalk {
+    let ty = match arg {
+        ArgType::Standalone(t) => {
+            if matches!(t, Type::Null | Type::Error) {
+                return WildWalk::Continue;
+            }
+            t.clone()
+        }
+        ArgType::Call(p) => {
+            let ty = p.return_type(cx.types);
+            if matches!(ty, Type::Null | Type::Error) {
+                return WildWalk::Continue;
+            }
+            ty
+        }
+        ArgType::Deferred(d) => {
+            if d.is_method_ref() {
+                return match d.wildcard_prime(cx, formal) {
+                    Some(wp) => {
+                        spans.extend(wp.spans);
+                        *first = Some(true);
+                        WildWalk::Continue
+                    }
+                    None if first.is_none() => WildWalk::NoPrime,
+                    None => WildWalk::Cancel,
+                };
+            }
+            if let Some(wp) = d.wildcard_prime(cx, formal) {
+                let call = wp.call;
+                spans.extend(wp.spans);
+                *first = Some(true);
+                return if call == WildCall::Suppress {
+                    WildWalk::Continue
+                } else {
+                    WildWalk::Stop(call)
+                };
+            }
+            return if first.is_none() {
+                WildWalk::NoPrime
+            } else {
+                WildWalk::Stop(WildCall::Apply)
+            };
+        }
+    };
+    let types = cx.types;
+    let (ae, fe) = (types.erasure(&ty), types.erasure(formal));
+    let mut warn = merapi_types::Warner::new();
+    let compat = types.is_subtype_unchecked(&ae, &fe, &mut warn);
+    if first.is_none() {
+        *first = Some(compat);
+    }
+    WildWalk::Stop(if compat {
+        WildCall::Cant
+    } else {
+        WildCall::Apply
+    })
+}
+
 impl DeferredArg for ConditionalArg<'_> {
     fn bad_branch(&self) -> Option<BadBranch> {
         self.bad_branch.clone()
@@ -1244,6 +1315,24 @@ impl DeferredArg for ConditionalArg<'_> {
             }
         }
         None
+    }
+
+    fn wildcard_prime(&self, cx: &ArgCheck<'_, '_>, formal: &Type) -> Option<WildPrime> {
+        let mut spans: Vec<u32> = Vec::new();
+        let mut first: Option<bool> = None;
+        for b in &self.branches {
+            match wild_walk_branch(b, cx, formal, &mut spans, &mut first) {
+                WildWalk::Continue => {}
+                WildWalk::Stop(call) => {
+                    return (first == Some(true)).then_some(WildPrime { spans, call });
+                }
+                WildWalk::NoPrime | WildWalk::Cancel => return None,
+            }
+        }
+        (first == Some(true)).then_some(WildPrime {
+            spans,
+            call: WildCall::Suppress,
+        })
     }
 
     fn stuck(&self, cx: &ArgCheck<'_, '_>, formal: &Type) -> Stuck {
