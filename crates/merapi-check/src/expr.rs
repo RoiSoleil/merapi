@@ -87,6 +87,8 @@ pub(crate) enum QualifiedSuper {
     Interface(ClassId, Type),
 }
 
+pub(crate) const CAPTURE_ORD: char = '\u{2}';
+
 struct EcjDeclAsts {
     ret: Option<ast::Type>,
     params: Vec<Option<ast::Type>>,
@@ -1925,6 +1927,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                                     false,
                                     false,
                                     true,
+                                    false,
                                 )
                                 .map(|info| (cands[bi].owner, info))
                             })
@@ -1979,6 +1982,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 false,
                 targs.is_some(),
                 node.parent().is_some_and(|p| p.kind() == EXPR_STMT),
+                false,
                 false,
             )
         } else {
@@ -2686,8 +2690,55 @@ impl<'a, 'c> Attr<'a, 'c> {
             .unwrap_or_default();
         cand.params.iter().any(|p| {
             let mut seen = HashSet::new();
-            self.ecj_decl_presence(p, false, &mvars, explicit_targs, &mut seen)
+            self.ecj_decl_presence(p, false, &mvars, explicit_targs, &mut seen, false)
         })
+    }
+
+    fn ecj_class_var_bound_names(&self, v: TypeVarId) -> Option<Vec<String>> {
+        let info = <merapi_model::Model as merapi_model::TypeContext>::type_var(self.model(), v)?;
+        let merapi_model::TypeVarOwner::Class(class) = info.owner else {
+            return None;
+        };
+        let idx = self.cx.sources.class_index(class)?;
+        let params = self.cx.sources.decl_type_params(idx)?;
+        let first = params
+            .params()
+            .nth(v.index as usize)?
+            .bounds()
+            .into_iter()
+            .next()?;
+        let mut decl = EcjDeclAsts::empty();
+        decl.scope_index = Some(idx);
+        let names = self.ecj_decl_ast_names(&decl, &first, &[]);
+        (!names.is_empty()).then_some(names)
+    }
+
+    fn ecj_class_var_direct_bound_names(&self, v: TypeVarId) -> Option<Vec<String>> {
+        let info = <merapi_model::Model as merapi_model::TypeContext>::type_var(self.model(), v)?;
+        let merapi_model::TypeVarOwner::Class(class) = info.owner else {
+            return None;
+        };
+        let idx = self.cx.sources.class_index(class)?;
+        let params = self.cx.sources.decl_type_params(idx)?;
+        let first = params
+            .params()
+            .nth(v.index as usize)?
+            .bounds()
+            .into_iter()
+            .next()?;
+        if !matches!(
+            self.cx
+                .sources
+                .type_scope(self.model(), idx)
+                .ecj_preserved_type(&first),
+            Type::Class(c) if crate::enter::is_unresolved_class(self.model(), c.class)
+        ) {
+            return None;
+        }
+        let mut decl = EcjDeclAsts::empty();
+        decl.scope_index = Some(idx);
+        let names = self.ecj_decl_ast_names(&decl, &first, &[]);
+        (!names.is_empty()).then_some(names)
     }
 
     fn ecj_decl_presence(
@@ -2697,30 +2748,36 @@ impl<'a, 'c> Attr<'a, 'c> {
         mvars: &[TypeVarId],
         explicit: bool,
         seen: &mut HashSet<TypeVarId>,
+        class_bounds: bool,
     ) -> bool {
         match ty {
             Type::Error => true,
             Type::Class(c) => {
                 crate::enter::is_unresolved_class(self.model(), c.class)
-                    || c.outer
-                        .as_ref()
-                        .is_some_and(|o| self.ecj_decl_presence(o, thrown, mvars, explicit, seen))
-                    || c.args
-                        .iter()
-                        .any(|a| self.ecj_decl_presence(a, thrown, mvars, explicit, seen))
+                    || c.outer.as_ref().is_some_and(|o| {
+                        self.ecj_decl_presence(o, thrown, mvars, explicit, seen, class_bounds)
+                    })
+                    || c.args.iter().any(|a| {
+                        self.ecj_decl_presence(a, thrown, mvars, explicit, seen, class_bounds)
+                    })
             }
-            Type::Array(e) => self.ecj_decl_presence(e, thrown, mvars, explicit, seen),
+            Type::Array(e) => {
+                self.ecj_decl_presence(e, thrown, mvars, explicit, seen, class_bounds)
+            }
             Type::Wildcard(w) => match &**w {
                 Wildcard::Extends(b) | Wildcard::Super(b) => {
-                    self.ecj_decl_presence(b, thrown, mvars, explicit, seen)
+                    self.ecj_decl_presence(b, thrown, mvars, explicit, seen, class_bounds)
                 }
                 Wildcard::Unbounded => false,
             },
             Type::Intersection(i) => i
                 .components
                 .iter()
-                .any(|c| self.ecj_decl_presence(c, thrown, mvars, explicit, seen)),
+                .any(|c| self.ecj_decl_presence(c, thrown, mvars, explicit, seen, class_bounds)),
             Type::TypeVar(v) => {
+                if class_bounds && !mvars.contains(v) {
+                    return self.ecj_class_var_bound_names(*v).is_some();
+                }
                 !thrown
                     && !explicit
                     && mvars.contains(v)
@@ -2730,25 +2787,53 @@ impl<'a, 'c> Attr<'a, 'c> {
                         *v,
                     )
                     .is_some_and(|info| {
-                        info.bounds()
-                            .any(|b| self.ecj_decl_presence(b, false, mvars, explicit, seen))
+                        info.bounds().any(|b| {
+                            self.ecj_decl_presence(b, false, mvars, explicit, seen, class_bounds)
+                        })
                     })
             }
             Type::Captured(c) => {
-                self.ecj_decl_presence(&c.lower, thrown, mvars, explicit, seen)
-                    || match &c.wildcard {
-                        Wildcard::Extends(b) | Wildcard::Super(b) => {
-                            self.ecj_decl_presence(b, thrown, mvars, explicit, seen)
+                if class_bounds && !c.is_fresh() {
+                    let class_names = c.formal.and_then(|v| self.ecj_class_var_bound_names(v));
+                    match &c.wildcard {
+                        Wildcard::Extends(b) => {
+                            class_names.is_some()
+                                && self.ecj_decl_presence(
+                                    b,
+                                    thrown,
+                                    mvars,
+                                    explicit,
+                                    seen,
+                                    class_bounds,
+                                )
                         }
-                        Wildcard::Unbounded => false,
+                        Wildcard::Unbounded => class_names.is_some(),
+                        Wildcard::Super(_) => c
+                            .formal
+                            .and_then(|v| self.ecj_class_var_direct_bound_names(v))
+                            .is_some(),
                     }
+                } else {
+                    self.ecj_decl_presence(&c.lower, thrown, mvars, explicit, seen, class_bounds)
+                        || match &c.wildcard {
+                            Wildcard::Extends(b) | Wildcard::Super(b) => self.ecj_decl_presence(
+                                b,
+                                thrown,
+                                mvars,
+                                explicit,
+                                seen,
+                                class_bounds,
+                            ),
+                            Wildcard::Unbounded => false,
+                        }
+                }
             }
             _ => false,
         }
     }
 
     pub(crate) fn ecj_missing_type(&self, ty: &Type) -> bool {
-        self.ecj_decl_presence(ty, false, &[], true, &mut HashSet::new())
+        self.ecj_decl_presence(ty, false, &[], true, &mut HashSet::new(), false)
     }
 
     fn ecj_declared_missing(&self, cand: &crate::resolve::Cand) -> bool {
@@ -2769,6 +2854,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     &info.type_params,
                     false,
                     &mut HashSet::new(),
+                    false,
                 )
             })
             || decl.bounds.values().flatten().any(|b| {
@@ -2822,6 +2908,83 @@ impl<'a, 'c> Attr<'a, 'c> {
             .as_super(site, owner)
             .unwrap_or_else(|| Type::class(owner));
         self.ecj_short_type(&ty)
+    }
+
+    pub(crate) fn ecj_captured_type(&self, t: &Type) -> String {
+        let mut captures = 0u32;
+        self.ecj_captured_type_into(t, &mut captures)
+    }
+
+    fn ecj_captured_type_into(&self, t: &Type, captures: &mut u32) -> String {
+        match t {
+            Type::Primitive(p) => p.keyword().to_string(),
+            Type::Void => "void".to_string(),
+            Type::Null => "null".to_string(),
+            Type::Array(e) => format!("{}[]", self.ecj_captured_type_into(e, captures)),
+            Type::TypeVar(v) => self.ecj_short_type(&Type::TypeVar(*v)),
+            Type::Captured(c) => {
+                *captures += 1;
+                let wildcard = match &c.wildcard {
+                    Wildcard::Unbounded => "?".to_string(),
+                    Wildcard::Extends(b) => {
+                        format!("? extends {}", self.ecj_captured_type_into(b, captures))
+                    }
+                    Wildcard::Super(b) => {
+                        format!("? super {}", self.ecj_captured_type_into(b, captures))
+                    }
+                };
+                format!(
+                    "capture#{CAPTURE_ORD}{}{CAPTURE_ORD}-of {wildcard}",
+                    *captures
+                )
+            }
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Unbounded => "?".to_string(),
+                Wildcard::Extends(b) => {
+                    format!("? extends {}", self.ecj_captured_type_into(b, captures))
+                }
+                Wildcard::Super(b) => {
+                    format!("? super {}", self.ecj_captured_type_into(b, captures))
+                }
+            },
+            Type::Intersection(i) => i
+                .components
+                .iter()
+                .map(|c| self.ecj_captured_type_into(c, captures))
+                .collect::<Vec<_>>()
+                .join("&"),
+            Type::Class(c) => {
+                let leaf = self
+                    .model()
+                    .class_name(c.class)
+                    .as_str()
+                    .rsplit(['/', '$'])
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
+                let mut base = match &c.outer {
+                    Some(outer) => {
+                        format!("{}.{}", self.ecj_captured_type_into(outer, captures), leaf)
+                    }
+                    None => {
+                        let plain = self.ecj_short_type(&Type::class(c.class));
+                        if plain.is_empty() { leaf } else { plain }
+                    }
+                };
+                if !c.args.is_empty() {
+                    let args: Vec<String> = c
+                        .args
+                        .iter()
+                        .map(|a| self.ecj_captured_type_into(a, captures))
+                        .collect();
+                    base.push('<');
+                    base.push_str(&args.join(","));
+                    base.push('>');
+                }
+                base
+            }
+            Type::Error | Type::Infer(_) => String::new(),
+        }
     }
 
     pub(crate) fn ecj_short_type(&self, t: &Type) -> String {
@@ -2950,6 +3113,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         mvars: &[TypeVarId],
         explicit: bool,
         seen: &mut HashSet<TypeVarId>,
+        class_bounds: bool,
     ) -> Option<Vec<String>> {
         match ty {
             Type::Error => {
@@ -3018,6 +3182,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         mvars,
                         explicit,
                         seen,
+                        class_bounds,
                     )?);
                 }
                 for (i, a) in c.args.iter().enumerate() {
@@ -3029,6 +3194,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         mvars,
                         explicit,
                         seen,
+                        class_bounds,
                     )?);
                 }
                 Some(out)
@@ -3038,7 +3204,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                     Some(ast::Type::ArrayType(at)) => at.element().or_else(|| ast_ty.cloned()),
                     other => other.cloned(),
                 };
-                self.ecj_decl_walk(e, child.as_ref(), thrown, decl, mvars, explicit, seen)
+                self.ecj_decl_walk(
+                    e,
+                    child.as_ref(),
+                    thrown,
+                    decl,
+                    mvars,
+                    explicit,
+                    seen,
+                    class_bounds,
+                )
             }
             Type::Wildcard(w) => match &**w {
                 Wildcard::Extends(b) | Wildcard::Super(b) => {
@@ -3046,7 +3221,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                         Some(ast::Type::WildcardType(wt)) => wt.bound().or_else(|| ast_ty.cloned()),
                         other => other.cloned(),
                     };
-                    self.ecj_decl_walk(b, child.as_ref(), thrown, decl, mvars, explicit, seen)
+                    self.ecj_decl_walk(
+                        b,
+                        child.as_ref(),
+                        thrown,
+                        decl,
+                        mvars,
+                        explicit,
+                        seen,
+                        class_bounds,
+                    )
                 }
                 Wildcard::Unbounded => Some(Vec::new()),
             },
@@ -3065,11 +3249,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                         mvars,
                         explicit,
                         seen,
+                        class_bounds,
                     )?);
                 }
                 Some(out)
             }
             Type::TypeVar(v) => {
+                if class_bounds && !mvars.contains(v) {
+                    return self.ecj_class_var_bound_names(*v);
+                }
                 if thrown || explicit || !mvars.contains(v) || !seen.insert(*v) {
                     return Some(Vec::new());
                 }
@@ -3090,23 +3278,69 @@ impl<'a, 'c> Attr<'a, 'c> {
                     <merapi_model::Model as merapi_model::TypeContext>::type_var(self.model(), *v)
                 {
                     for b in info.bounds() {
-                        out.extend(
-                            self.ecj_decl_walk(b, None, false, decl, mvars, explicit, seen)?,
-                        );
+                        out.extend(self.ecj_decl_walk(
+                            b,
+                            None,
+                            false,
+                            decl,
+                            mvars,
+                            explicit,
+                            seen,
+                            class_bounds,
+                        )?);
                     }
                 }
                 Some(out)
             }
             Type::Captured(c) => {
+                if class_bounds && !c.is_fresh() {
+                    let class_names = c.formal.and_then(|v| self.ecj_class_var_bound_names(v));
+                    return match &c.wildcard {
+                        Wildcard::Extends(b) => {
+                            let bound_present = self.ecj_decl_presence(
+                                b,
+                                thrown,
+                                mvars,
+                                explicit,
+                                seen,
+                                class_bounds,
+                            );
+                            if bound_present {
+                                class_names
+                            } else {
+                                Some(Vec::new())
+                            }
+                        }
+                        Wildcard::Unbounded => class_names.or_else(|| Some(Vec::new())),
+                        Wildcard::Super(_) => c
+                            .formal
+                            .and_then(|v| self.ecj_class_var_direct_bound_names(v))
+                            .or_else(|| Some(Vec::new())),
+                    };
+                }
                 let mut out = Vec::new();
-                out.extend(
-                    self.ecj_decl_walk(&c.lower, None, thrown, decl, mvars, explicit, seen)?,
-                );
+                out.extend(self.ecj_decl_walk(
+                    &c.lower,
+                    None,
+                    thrown,
+                    decl,
+                    mvars,
+                    explicit,
+                    seen,
+                    class_bounds,
+                )?);
                 match &c.wildcard {
                     Wildcard::Extends(b) | Wildcard::Super(b) => {
-                        out.extend(
-                            self.ecj_decl_walk(b, None, thrown, decl, mvars, explicit, seen)?,
-                        );
+                        out.extend(self.ecj_decl_walk(
+                            b,
+                            None,
+                            thrown,
+                            decl,
+                            mvars,
+                            explicit,
+                            seen,
+                            class_bounds,
+                        )?);
                     }
                     Wildcard::Unbounded => {}
                 }
@@ -3211,6 +3445,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         explicit_targs: bool,
         expr_stmt: bool,
         closest: bool,
+        class_bounds: bool,
     ) -> Option<(String, String, bool)> {
         let orig = cand.method.and_then(|m| self.model().method(m));
         let mvars: Vec<TypeVarId> = orig.map(|i| i.type_params.to_vec()).unwrap_or_default();
@@ -3222,14 +3457,20 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         }
         let mut seen = HashSet::new();
-        let ret_direct =
-            self.ecj_decl_presence(&cand.ret, false, &mvars, explicit_targs, &mut seen);
+        let ret_direct = self.ecj_decl_presence(
+            &cand.ret,
+            false,
+            &mvars,
+            explicit_targs,
+            &mut seen,
+            class_bounds,
+        );
         let param_direct: Vec<bool> = cand
             .params
             .iter()
             .map(|p| {
                 let mut seen = HashSet::new();
-                self.ecj_decl_presence(p, false, &mvars, explicit_targs, &mut seen)
+                self.ecj_decl_presence(p, false, &mvars, explicit_targs, &mut seen, class_bounds)
             })
             .collect();
         let thrown_direct: Vec<bool> = cand
@@ -3237,7 +3478,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             .iter()
             .map(|t| {
                 let mut seen = HashSet::new();
-                self.ecj_decl_presence(t, true, &mvars, explicit_targs, &mut seen)
+                self.ecj_decl_presence(t, true, &mvars, explicit_targs, &mut seen, class_bounds)
             })
             .collect();
         let direct_any =
@@ -3294,6 +3535,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             &mvars,
                             explicit_targs,
                             &mut seen,
+                            class_bounds,
                         ) {
                             names.append(&mut sub);
                         }
@@ -3313,7 +3555,16 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let walk_of = |this: &Self, ty: &Type, ast_ty: Option<&ast::Type>, thrown: bool| {
             let mut seen = HashSet::new();
-            this.ecj_decl_walk(ty, ast_ty, thrown, &decl, &mvars, explicit_targs, &mut seen)
+            this.ecj_decl_walk(
+                ty,
+                ast_ty,
+                thrown,
+                &decl,
+                &mvars,
+                explicit_targs,
+                &mut seen,
+                class_bounds,
+            )
         };
         let ret_walk = walk_of(self, &view_ret, decl.ret.as_ref(), false);
         let param_walks: Vec<Option<Vec<String>>> = view_params
@@ -3338,7 +3589,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             let ast_names: Vec<String> = ast_thrown_names.get(i).cloned().unwrap_or_default();
             let mut seen = HashSet::new();
             let model_presence = i < view_thrown.len()
-                && self.ecj_decl_presence(&view_thrown[i], true, &mvars, explicit_targs, &mut seen);
+                && self.ecj_decl_presence(
+                    &view_thrown[i],
+                    true,
+                    &mvars,
+                    explicit_targs,
+                    &mut seen,
+                    class_bounds,
+                );
             thrown_presence.push(model_presence || !ast_names.is_empty());
             let names = match &model_names {
                 Some(v) if !v.is_empty() => model_names.clone(),
@@ -3452,7 +3710,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let info = self.model().method(method)?;
         let mvars: Vec<TypeVarId> = info.type_params.to_vec();
         let mut seen = HashSet::new();
-        let ret_pres = self.ecj_decl_presence(ret, false, &mvars, false, &mut seen);
+        let ret_pres = self.ecj_decl_presence(ret, false, &mvars, false, &mut seen, false);
         if ret_pres
             && let Some((_, missing, _)) =
                 self.ecj_mref_missing_info(method, &[], ret, &[], false, false, false, &[], None)
@@ -3464,7 +3722,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 continue;
             };
             let mut seen = HashSet::new();
-            let pres = self.ecj_decl_presence(t, false, &mvars, true, &mut seen);
+            let pres = self.ecj_decl_presence(t, false, &mvars, true, &mut seen, false);
             if !pres {
                 continue;
             }
@@ -3696,19 +3954,19 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let mvars: Vec<TypeVarId> = info.type_params.to_vec();
         let mut seen = HashSet::new();
-        let ret_pres = self.ecj_decl_presence(ret, false, &mvars, explicit_targs, &mut seen);
+        let ret_pres = self.ecj_decl_presence(ret, false, &mvars, explicit_targs, &mut seen, true);
         let param_pres: Vec<bool> = params
             .iter()
             .map(|p| {
                 let mut seen = HashSet::new();
-                self.ecj_decl_presence(p, false, &mvars, explicit_targs, &mut seen)
+                self.ecj_decl_presence(p, false, &mvars, explicit_targs, &mut seen, true)
             })
             .collect();
         let thrown_model: Vec<bool> = thrown
             .iter()
             .map(|t| {
                 let mut seen = HashSet::new();
-                self.ecj_decl_presence(t, true, &mvars, explicit_targs, &mut seen)
+                self.ecj_decl_presence(t, true, &mvars, explicit_targs, &mut seen, true)
             })
             .collect();
         let source_declared = self.cx.sources.class_index(method.class).is_some();
@@ -3733,14 +3991,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if !explicit_targs && !mvars.is_empty() {
             let mut seen = HashSet::new();
-            let orig_ret = self.ecj_decl_presence(&info.ret, false, &mvars, false, &mut seen);
+            let orig_ret = self.ecj_decl_presence(&info.ret, false, &mvars, false, &mut seen, true);
             let orig_param = info.params.iter().any(|p| {
                 let mut seen = HashSet::new();
-                self.ecj_decl_presence(p, false, &mvars, false, &mut seen)
+                self.ecj_decl_presence(p, false, &mvars, false, &mut seen, true)
             });
             let orig_thrown = info.throws.iter().any(|t| {
                 let mut seen = HashSet::new();
-                self.ecj_decl_presence(t, true, &mvars, false, &mut seen)
+                self.ecj_decl_presence(t, true, &mvars, false, &mut seen, true)
             });
             if !orig_ret && !orig_param && !orig_thrown && ast_thrown.is_empty() && !bound_only {
                 return None;
@@ -3759,6 +4017,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             explicit_targs,
             false,
             false,
+            true,
         )?;
         Some((shown, missing, ast_thrown))
     }
@@ -3795,7 +4054,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     .or_else(|| tv.interface_bounds.first());
                 first.is_some_and(|b| {
                     let mut seen = HashSet::new();
-                    self.ecj_decl_presence(b, false, mvars, false, &mut seen)
+                    self.ecj_decl_presence(b, false, mvars, false, &mut seen, false)
                 })
             };
             if !first_present {
@@ -4754,6 +5013,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                                     false,
                                     false,
                                     true,
+                                    false,
                                 )
                                 .map(|info| (cands[bi].owner, info))
                             })
@@ -4805,6 +5065,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         true,
                         explicit_ctor,
                         targs.is_some(),
+                        false,
                         false,
                         false,
                     )

@@ -1733,6 +1733,46 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn ecj_capture_wildcards(&self, t: &Type) -> u32 {
+        let Type::Class(c) = t else {
+            return 0;
+        };
+        c.args
+            .iter()
+            .filter(|a| {
+                matches!(a, Type::Wildcard(w)
+                    if !matches!(&**w, Wildcard::Super(b)
+                        if b.class_id() == Some(self.model().object_class())))
+            })
+            .count() as u32
+    }
+
+    fn mref_missing_owner(
+        &self,
+        q: &Qual,
+        lookup: &Lookup,
+        desc: &MethodType,
+        method: MethodId,
+    ) -> String {
+        let recv = if lookup.kind == Kind::Unbound {
+            desc.params.first().cloned()
+        } else {
+            Some(q.ty().clone())
+        };
+        if let Some(recv) = recv
+            && let Some(mt) = self.types().mt
+        {
+            let receiver = self.types().as_super(&recv, method.class).unwrap_or(recv);
+            let captured = mt.capture(&receiver);
+            if let Type::Class(c) = &captured
+                && !c.args.is_empty()
+            {
+                return self.ecj_captured_type(&captured);
+            }
+        }
+        self.types().class_symbol(method.class)
+    }
+
     pub(crate) fn mref_result_type(&self, l: &Lookup, inst: &MethodType) -> Type {
         match l.kind {
             Kind::ArrayCtor | Kind::ArrayClone => l.site.clone(),
@@ -1898,6 +1938,17 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         self.check_synthetic_class(&info.target, pos);
         let desc = info.desc.clone();
+        if self.cx.sources.options.ecj.active && !self.speculative {
+            let mut captures = self.ecj_capture_wildcards(q.ty());
+            for p in desc.params.iter() {
+                captures += self.ecj_capture_wildcards(p);
+            }
+            self.cx.sources.record_ecj_mref_captures(
+                self.cx.scope.file_index,
+                u32::from(pos),
+                captures,
+            );
+        }
         if let Some(class) = self.mref_bad_candidate(&q, m, &desc.params, targs.as_deref()) {
             if let Some(d) = crate::enter::bad_class_file(self.model(), class, at) {
                 self.diags.push(d);
@@ -2111,7 +2162,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 Some(&desc.ret),
             ) {
                 ecj_ast_thrown = ast_thrown;
-                let owner = self.types().class_symbol(mid.class);
+                let owner = self.mref_missing_owner(&q, &lookup, &desc, mid);
                 let name = if lookup.kind == Kind::Ctor {
                     "<init>".to_string()
                 } else {

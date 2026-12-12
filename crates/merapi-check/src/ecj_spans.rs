@@ -238,6 +238,28 @@ pub fn restricted_feature(name: &str) -> Option<u32> {
     }
 }
 
+fn capture_ordinals(arg: &str, base: u32) -> String {
+    let mark = crate::expr::CAPTURE_ORD;
+    let mut out = String::with_capacity(arg.len());
+    let mut rest = arg;
+    while let Some(at) = rest.find(mark) {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + mark.len_utf8()..];
+        let Some(end) = after.find(mark) else {
+            out.push_str(&rest[at..]);
+            return out;
+        };
+        if let Ok(ordinal) = after[..end].parse::<u32>() {
+            out.push_str(&(base + ordinal - 1).to_string());
+        } else {
+            out.push_str(&rest[at..at + mark.len_utf8() + end + mark.len_utf8()]);
+        }
+        rest = &after[end + mark.len_utf8()..];
+    }
+    out.push_str(rest);
+    out
+}
+
 pub fn adjust(sources: &Sources, diagnostics: &[Diagnostic]) -> Vec<Diagnostic> {
     diagnostics
         .iter()
@@ -246,9 +268,18 @@ pub fn adjust(sources: &Sources, diagnostics: &[Diagnostic]) -> Vec<Diagnostic> 
             let Some(label) = d.primary.as_mut() else {
                 return d;
             };
-            let Some(file) = sources.files.iter().find(|f| f.file == label.span.file) else {
+            let Some(file_index) = sources.files.iter().position(|f| f.file == label.span.file)
+            else {
                 return d;
             };
+            let file = &sources.files[file_index];
+            if d.args.iter().any(|a| a.contains(crate::expr::CAPTURE_ORD)) {
+                let base =
+                    sources.ecj_capture_base(file_index, u32::from(label.span.range.start()));
+                for arg in &mut d.args {
+                    *arg = capture_ordinals(arg, base);
+                }
+            }
             let root = SyntaxNode::new_root(file.green.clone());
             let pos = label.span.range.start();
             if pos >= root.text_range().end() {

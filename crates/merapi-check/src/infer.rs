@@ -774,7 +774,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 continue;
             }
             if self
-                .ecj_decl_missing_info(cand, arg_tys.len(), ctor, false, false, false, false)
+                .ecj_decl_missing_info(cand, arg_tys.len(), ctor, false, false, false, false, false)
                 .is_none()
             {
                 continue;
@@ -1224,6 +1224,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         false,
                         false,
                         true,
+                        false,
                     )
                 {
                     let owner = self.types().class_symbol(closest_cands[bi].owner);

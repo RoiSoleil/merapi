@@ -426,6 +426,9 @@ pub struct Sources {
     pub switch_maps: parking_lot::Mutex<FxHashMap<usize, crate::switchmap::SwitchMaps>>,
     pub uses: parking_lot::Mutex<FxHashSet<crate::unused::Use>>,
     pub ecj_diags: parking_lot::Mutex<FxHashMap<(FileId, TextSize, &'static str), Diagnostic>>,
+    pub ecj_mref_sites: parking_lot::Mutex<FxHashMap<usize, std::sync::Arc<Vec<u32>>>>,
+    pub ecj_mref_counts: parking_lot::Mutex<FxHashMap<(usize, u32), u32>>,
+    ecj_capture_bases: parking_lot::Mutex<FxHashMap<usize, std::sync::Arc<FxHashMap<u32, u32>>>>,
     pub ecj_indirect: parking_lot::Mutex<EcjIndirect>,
     pub assertion_holders: parking_lot::Mutex<FxHashMap<usize, crate::assertions::AssertionHolder>>,
     pub module_infos:
@@ -1510,6 +1513,9 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         switch_maps: parking_lot::Mutex::new(FxHashMap::default()),
         uses: parking_lot::Mutex::new(FxHashSet::default()),
         ecj_diags: parking_lot::Mutex::new(FxHashMap::default()),
+        ecj_mref_sites: parking_lot::Mutex::new(FxHashMap::default()),
+        ecj_mref_counts: parking_lot::Mutex::new(FxHashMap::default()),
+        ecj_capture_bases: parking_lot::Mutex::new(FxHashMap::default()),
         ecj_indirect: parking_lot::Mutex::new(EcjIndirect::default()),
         assertion_holders: parking_lot::Mutex::new(FxHashMap::default()),
         module_infos: parking_lot::Mutex::new(FxHashMap::default()),
@@ -1655,6 +1661,48 @@ impl Sources {
             (unit, u32::from(node.text_range().start()))
         });
         merapi_model::ReadUnit::enter_at(model, (((unit + 1) as u64) << 32) | u64::from(pos), file)
+    }
+
+    fn ecj_mref_sites(&self, file: usize) -> std::sync::Arc<Vec<u32>> {
+        let mut cache = self.ecj_mref_sites.lock();
+        cache
+            .entry(file)
+            .or_insert_with(|| {
+                let mut sites: Vec<u32> = self
+                    .root(file)
+                    .syntax()
+                    .descendants()
+                    .filter_map(ast::MethodRef::cast)
+                    .map(|m| u32::from(m.syntax().text_range().start()))
+                    .collect();
+                sites.sort_unstable();
+                std::sync::Arc::new(sites)
+            })
+            .clone()
+    }
+
+    pub(crate) fn record_ecj_mref_captures(&self, file: usize, start: u32, count: u32) {
+        self.ecj_mref_counts.lock().insert((file, start), count);
+    }
+
+    pub(crate) fn ecj_capture_base(&self, file: usize, start: u32) -> u32 {
+        let mut bases = self.ecj_capture_bases.lock();
+        bases
+            .entry(file)
+            .or_insert_with(|| {
+                let sites = self.ecj_mref_sites(file);
+                let counts = self.ecj_mref_counts.lock();
+                let mut map: FxHashMap<u32, u32> = FxHashMap::default();
+                let mut next = 1u32;
+                for site in sites.iter() {
+                    map.insert(*site, next);
+                    next = next.saturating_add(counts.get(&(file, *site)).copied().unwrap_or(0));
+                }
+                std::sync::Arc::new(map)
+            })
+            .get(&start)
+            .copied()
+            .unwrap_or(1)
     }
 
     pub fn root(&self, file: usize) -> ast::CompilationUnit {

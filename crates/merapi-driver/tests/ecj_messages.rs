@@ -7626,6 +7626,200 @@ fn ecj_missing_supertype_before_body_reports_expected_after_keyword() {
 }
 
 #[test]
+fn class_type_variable_bound_method_reference_reads_like_ecj() {
+    ecj_exact(
+        "interface F { Object m(Host<?> h); }\nclass Host<U extends MissingB> { U foo() { return null; } }\nclass X { F f = Host::foo; }\n",
+        r#"----------
+1. ERROR in T.java (at line 2)
+	class Host<U extends MissingB> { U foo() { return null; } }
+	                     ^^^^^^^^
+MissingB cannot be resolved to a type
+----------
+2. ERROR in T.java (at line 3)
+	class X { F f = Host::foo; }
+	                ^^^^^^^^^
+The method foo() from the type Host<capture#1-of ?> refers to the missing type MissingB
+----------
+2 problems (2 errors)
+"#,
+    );
+    ecj_exact(
+        "interface F { Object m(Host<?> h); }\nclass Host<U extends Comparable<MissingB>> { U foo() { return null; } }\nclass X { F f = Host::foo; }\n",
+        r#"----------
+1. ERROR in T.java (at line 2)
+	class Host<U extends Comparable<MissingB>> { U foo() { return null; } }
+	                                ^^^^^^^^
+MissingB cannot be resolved to a type
+----------
+2. ERROR in T.java (at line 3)
+	class X { F f = Host::foo; }
+	                ^^^^^^^^^
+The method foo() from the type Host<capture#1-of ?> refers to the missing type MissingB
+----------
+2 problems (2 errors)
+"#,
+    );
+    let Some(lines) = ecj_problems(
+        &[(
+            "T.java",
+            "interface F { Object m(Host<? super Number> h); }\nclass Host<U extends MissingB> { U foo() { return null; } }\nclass X { F f = Host::foo; }\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert!(
+        lines.iter().any(|l| l
+            == "The method foo() from the type Host<capture#1-of ? super Number> refers to the missing type MissingB"),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn class_type_variable_bound_super_wildcard_does_not_report_a_missing_method_type() {
+    let Some(lines) = ecj_problems(
+        &[(
+            "T.java",
+            "interface F { Object m(Host<? super Number> h); }\nclass Host<U extends Comparable<MissingB>> { U foo() { return null; } }\nclass X { F f = Host::foo; }\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        ["MissingB cannot be resolved to a type"],
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn class_type_variable_bound_method_references_number_captures_in_source_order() {
+    ecj_exact(
+        "interface F { Object m(Host<?> h); }\nclass Host<U extends MissingB> { U foo() { return null; } }\nclass X { F f = Host::foo; F g = Host::foo; }\n",
+        r#"----------
+1. ERROR in T.java (at line 2)
+	class Host<U extends MissingB> { U foo() { return null; } }
+	                     ^^^^^^^^
+MissingB cannot be resolved to a type
+----------
+2. ERROR in T.java (at line 3)
+	class X { F f = Host::foo; F g = Host::foo; }
+	                ^^^^^^^^^
+The method foo() from the type Host<capture#1-of ?> refers to the missing type MissingB
+----------
+3. ERROR in T.java (at line 3)
+	class X { F f = Host::foo; F g = Host::foo; }
+	                                 ^^^^^^^^^
+The method foo() from the type Host<capture#2-of ?> refers to the missing type MissingB
+----------
+3 problems (3 errors)
+"#,
+    );
+}
+
+#[test]
+fn class_type_variable_bound_capture_numbers_ignore_captureless_references() {
+    let Some(lines) = ecj_problems(
+        &[(
+            "T.java",
+            "interface F { Object m(Host<?> h); }\ninterface C { Integer m(String s); }\nclass Host<U extends MissingB> { U foo() { return null; } }\nclass X { C c = String::valueOf; F f = Host::foo; }\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert!(
+        lines.iter().any(|l| l
+            == "The method foo() from the type Host<capture#1-of ?> refers to the missing type MissingB"),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn class_type_variable_bound_capture_numbers_consume_multiple_captures() {
+    ecj_exact(
+        "interface F { Object m(Host2<?, ?> h); }\ninterface G { Object m(Host<?> h); }\nclass Host2<U extends MissingB, V> { U foo() { return null; } }\nclass Host<U extends MissingB> { U foo() { return null; } }\nclass X { F f = Host2::foo; }\nclass Y { G g = Host::foo; }\n",
+        r#"----------
+1. ERROR in T.java (at line 3)
+	class Host2<U extends MissingB, V> { U foo() { return null; } }
+	                      ^^^^^^^^
+MissingB cannot be resolved to a type
+----------
+2. ERROR in T.java (at line 4)
+	class Host<U extends MissingB> { U foo() { return null; } }
+	                     ^^^^^^^^
+MissingB cannot be resolved to a type
+----------
+3. ERROR in T.java (at line 5)
+	class X { F f = Host2::foo; }
+	                ^^^^^^^^^^
+The method foo() from the type Host2<capture#1-of ?,capture#2-of ?> refers to the missing type MissingB
+----------
+4. ERROR in T.java (at line 6)
+	class Y { G g = Host::foo; }
+	                ^^^^^^^^^
+The method foo() from the type Host<capture#3-of ?> refers to the missing type MissingB
+----------
+4 problems (4 errors)
+"#,
+    );
+}
+
+#[test]
+fn class_type_variable_bound_capture_numbers_restart_per_compilation_unit() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(
+        work.path().join("A.java"),
+        "interface F { Object m(Host<?> h); }\nclass Host<U extends MissingB> { U foo() { return null; } }\nclass A { F f = Host::foo; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        work.path().join("B.java"),
+        "interface G { Object m(Host2<?> h); }\nclass Host2<U extends MissingB> { U foo() { return null; } }\nclass B { G g = Host2::foo; }\n",
+    )
+    .unwrap();
+    let run = |jobs: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .env("CLASSPATH", ".")
+            .args([
+                "--mode=ecj",
+                "--release",
+                "21",
+                jobs,
+                "-d",
+                "none",
+                "A.java",
+                "B.java",
+            ])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).into_owned()
+            + &String::from_utf8_lossy(&output.stderr)
+    };
+    let one = run("--jobs=1");
+    let eight = run("--jobs=8");
+    assert_eq!(one, eight, "{one}\n{eight}");
+    let mrefs: Vec<&str> = one
+        .lines()
+        .filter(|l| l.contains("refers to the missing type"))
+        .collect();
+    assert_eq!(mrefs.len(), 2, "{one}");
+    assert!(
+        mrefs
+            .iter()
+            .all(|l| l.contains("capture#1-of ?") && !l.contains("capture#2-of")),
+        "{mrefs:?}"
+    );
+}
+
+#[test]
 fn binary_class_bound_missing_type_is_indirectly_referenced_like_ecj() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
