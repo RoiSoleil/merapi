@@ -579,9 +579,173 @@ fn needs_patch(
         && model.find(&format!("java/lang/{internal}")).is_none()
 }
 
+fn bound_head_segments(text: &str) -> Option<(Vec<String>, bool)> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut cleaned = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '@' {
+            i += 1;
+            while i < chars.len()
+                && (chars[i].is_alphanumeric() || chars[i] == '.' || chars[i] == '_')
+            {
+                i += 1;
+            }
+            let mut probe = i;
+            while probe < chars.len() && chars[probe].is_whitespace() {
+                probe += 1;
+            }
+            if probe < chars.len() && chars[probe] == '(' {
+                let mut depth = 0;
+                i = probe;
+                while i < chars.len() {
+                    if chars[i] == '(' {
+                        depth += 1;
+                    } else if chars[i] == ')' {
+                        depth -= 1;
+                        if depth == 0 {
+                            i += 1;
+                            break;
+                        }
+                    }
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        cleaned.push(chars[i]);
+        i += 1;
+    }
+    let mut depth: usize = 0;
+    let mut end = cleaned.len();
+    for (index, ch) in cleaned.char_indices() {
+        match ch {
+            '<' => depth += 1,
+            '>' => depth = depth.saturating_sub(1),
+            '&' | '|' if depth == 0 => {
+                end = index;
+                break;
+            }
+            _ => {}
+        }
+    }
+    let mut head = cleaned[..end].trim().to_string();
+    loop {
+        let trimmed = head.trim_end();
+        if !trimmed.ends_with(']') {
+            break;
+        }
+        let mut depth = 0;
+        let mut open = None;
+        for (index, ch) in trimmed.char_indices().rev() {
+            match ch {
+                ']' => depth += 1,
+                '[' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        open = Some(index);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(open) = open else {
+            break;
+        };
+        head = trimmed[..open].trim_end().to_string();
+    }
+    let chars: Vec<char> = head.chars().collect();
+    let mut segments = Vec::new();
+    let mut current = String::new();
+    let mut parameterized = false;
+    let mut angle: usize = 0;
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            '<' => {
+                parameterized = true;
+                angle += 1;
+            }
+            '>' => angle = angle.saturating_sub(1),
+            '.' if angle == 0 => {
+                if current.is_empty() {
+                    return None;
+                }
+                segments.push(std::mem::take(&mut current));
+            }
+            '[' if angle == 0 => break,
+            c if angle == 0 && (c.is_alphanumeric() || c == '_' || c == '$') => current.push(c),
+            _ => {}
+        }
+        i += 1;
+    }
+    if current.is_empty() {
+        return None;
+    }
+    segments.push(current);
+    Some((segments, parameterized))
+}
+
+fn name_combinations(parts: &[String]) -> Vec<String> {
+    if parts.is_empty() {
+        return Vec::new();
+    }
+    if parts.len() > 7 {
+        return vec![parts.join("/")];
+    }
+    let mut out = vec![parts[0].clone()];
+    for part in &parts[1..] {
+        let mut next = Vec::with_capacity(out.len() * 2);
+        for prefix in &out {
+            next.push(format!("{prefix}/{part}"));
+            next.push(format!("{prefix}${part}"));
+        }
+        out = next;
+    }
+    out
+}
+
+fn unresolved_parameterized_qualified(
+    model: &Model,
+    imports: &FxHashMap<String, String>,
+    package: &str,
+    text: &str,
+) -> bool {
+    let Some((segments, parameterized)) = bound_head_segments(text) else {
+        return false;
+    };
+    if !parameterized || segments.len() < 2 {
+        return false;
+    }
+    let mut groups: Vec<Vec<String>> = vec![segments.clone()];
+    if !package.is_empty() {
+        let mut group = vec![package.to_string()];
+        group.extend(segments.iter().cloned());
+        groups.push(group);
+    }
+    let mut lang = vec!["java/lang".to_string()];
+    lang.extend(segments.iter().cloned());
+    groups.push(lang);
+    if let Some(imported) = imports.get(&segments[0]) {
+        let mut group = vec![imported.clone()];
+        group.extend(segments[1..].iter().cloned());
+        groups.push(group);
+    }
+    for group in &groups {
+        for candidate in name_combinations(group) {
+            if model.find(&candidate).is_some() {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 fn slot_erasure(
     model: &Model,
     imports: &FxHashMap<String, String>,
+    package: &str,
     ty: &Type,
     text: &str,
     extra_dims: usize,
@@ -594,6 +758,12 @@ fn slot_erasure(
         let bound_erasure = syntax_erasure(imports, bound_text, 0)?;
         let base = base_type_text(text, imports)?;
         let (dims, _) = base.split_once('|')?;
+        if unresolved_parameterized_qualified(model, imports, package, bound_text) {
+            return Some(format!(
+                "{}Ljava/lang/Object;",
+                "[".repeat(dims.len() + extra_dims)
+            ));
+        }
         let inner = bound_erasure.trim_start_matches('[');
         return Some(format!("{}{}", "[".repeat(dims.len() + extra_dims), inner));
     }
@@ -793,7 +963,7 @@ fn patch_method_descriptor(
                     continue;
                 };
                 if needs_patch(model, imports, package, ty, &bounds)
-                    && let Some(seg) = slot_erasure(model, imports, ty, text, 0, &bounds)
+                    && let Some(seg) = slot_erasure(model, imports, package, ty, text, 0, &bounds)
                 {
                     params[i] = seg;
                 }
@@ -804,7 +974,7 @@ fn patch_method_descriptor(
         && needs_patch(model, imports, package, &m.ret, &bounds)
     {
         let ret_ty = m.ret.clone();
-        if let Some(seg) = slot_erasure(model, imports, &ret_ty, ret_text, 0, &bounds) {
+        if let Some(seg) = slot_erasure(model, imports, package, &ret_ty, ret_text, 0, &bounds) {
             ret = seg;
         }
     }
@@ -1126,7 +1296,7 @@ pub fn stub_units(
                 }
                 if needs_patch(model, &imports, &package, &f.ty, &class_bounds)
                     && let Some(seg) =
-                        slot_erasure(model, &imports, &f.ty, text, *dims, &class_bounds)
+                        slot_erasure(model, &imports, &package, &f.ty, text, *dims, &class_bounds)
                 {
                     f.descriptor = Symbol::intern(&seg);
                 }

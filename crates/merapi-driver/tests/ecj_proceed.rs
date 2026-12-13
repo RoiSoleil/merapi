@@ -404,6 +404,34 @@ fn f_bounded_type_variables_do_not_overflow_in_problem_stubs() {
 }
 
 #[test]
+fn qualified_missing_bound_erasure_is_object_in_problem_stubs() {
+    let source = "class R18<T extends other.pkg.Missing<T>> { void m(T t) {} }\n";
+    let Some(run) = compile_case(&[("R18.java", source)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    assert_eq!(run.classes.keys().collect::<Vec<_>>(), ["R18.class"]);
+    let (_, methods) = members(&run.classes["R18.class"]);
+    assert_eq!(method(&methods, "m").1, "(Ljava/lang/Object;)V");
+    let sibling = "interface R12<A extends R12.B<A>, B extends R12.C<B>, C extends Comparable<C>> { void m(A a); void n(B b); void p(C c); }\n";
+    let Some(run) = compile_case(&[("R12.java", sibling)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    let (_, methods) = members(&run.classes["R12.class"]);
+    assert_eq!(method(&methods, "m").1, "(Ljava/lang/Object;)V");
+    assert_eq!(method(&methods, "n").1, "(Ljava/lang/Object;)V");
+    assert_eq!(method(&methods, "p").1, "(Ljava/lang/Comparable;)V");
+    let simple = "class K3<E extends Unknown<E>> { void m(E e) {} }\n";
+    let Some(run) = compile_case(&[("K3.java", simple)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    let (_, methods) = members(&run.classes["K3.class"]);
+    assert_eq!(method(&methods, "m").1, "(LUnknown;)V");
+}
+
+#[test]
 fn valid_class_is_unchanged_by_the_flag() {
     let source = "class T { int x; String s; void m(int a){} int f(){return 1;} }\n";
     let Some(with_flag) = compile_case(&[("T.java", source)], true) else {
