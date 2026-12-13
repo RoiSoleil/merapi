@@ -28,33 +28,57 @@ candidates() {
     done
 }
 
+compile_steps() {
+    awk '
+        {
+            sub(/\r$/, "")
+            end = sub(/[[:space:]]*\*\/[[:space:]]*$/, "")
+            sub(/^[[:space:]]*(\/\*+|\*|\/\/)?[[:space:]]*/, "")
+        }
+        /^@test([[:space:]]|$)/ { if (++tests > 1) exit 1; active = 1 }
+        !active { next }
+        end { active = 0 }
+        /^@/ { continued = 0 }
+        /^@clean/ { exit 1 }
+        /^@run/ { if (++runs > 1) exit 1 }
+        /^@compile/ {
+            if (runs || $1 != "@compile" || NF < 2) exit 1
+            for (i = 2; i <= NF; i++)
+                if ($i !~ /^([[:alnum:]_$-]+\/)*[[:alnum:]_$][[:alnum:]_$-]*\.java$/) exit 1
+            $1 = ""
+            print substr($0, 2)
+            continued = 1
+            next
+        }
+        continued && NF { exit 1 }
+    ' "$1"
+}
+
+compile() {
+    local dest=$1 step
+    local -a sources
+    shift
+    if [ -z "$steps" ]; then
+        "$@" -nowarn -d "$dest" "$f"
+        return
+    fi
+    while IFS= read -r step; do
+        read -r -a sources <<< "$step"
+        "$@" -nowarn -d "$dest" -cp "$dest" "${sources[@]/#/"${f%/*}/"}" || return
+    done <<< "$steps"
+}
+
 worker() {
     f=$1
     id=$(printf '%s' "$f" | md5sum | cut -c1-12)
     d="$OUT/work/$id"
     rm -rf "$d"
     mkdir -p "$d/j" "$d/m"
-    if ! "$JDK/bin/javac" -nowarn -d "$d/j" "$f" > "$d/javac.txt" 2>&1; then
-        echo "negative $f"
-        return
-    fi
-    JAVA_HOME="$JDK" systemd-run --user --scope -q -p MemoryMax=${MERAPI_MEMORY_MAX:-2G} -p MemorySwapMax=0 timeout 60 "$MERAPI" -nowarn -d "$d/m" "$f" > "$d/merapi.txt" 2>&1
-    code=$?
-    if [ $code -eq 137 ] || [ $code -eq 9 ]; then
-        echo "memory $f"
-        return
-    fi
-    if [ $code -ne 0 ]; then
-        if grep -q 'panicked' "$d/merapi.txt" || [ $code -gt 2 ]; then
-            echo "crash $f"
-        elif grep -q 'is not implemented yet' "$d/merapi.txt"; then
-            echo "later $f"
-        else
-            echo "reject $f"
-        fi
-        return
-    fi
     run=$(grep -m1 -o '@run main.*' "$f")
+    steps=$(compile_steps "$f") || steps=""
+    if [ "$steps" = "${f##*/}" ]; then
+        steps=""
+    fi
     if [ -n "$run" ]; then
         read -r -a words <<< "${run#@run }"
         opts=()
@@ -77,15 +101,45 @@ worker() {
             fi
             i=$((i + 1))
         done
-        if [ -z "$main" ] || [ ! -f "$d/j/$(echo "$main" | tr . /).class" ]; then
+        if [ -n "$steps" ] && [ "${main##*.}.java" = "${f##*/}" ] &&
+            [[ " ${steps//$'\n'/ } " != *" ${f##*/} "* ]]; then
+            steps+=$'\n'"${f##*/}"
+        fi
+    fi
+    if ! compile "$d/j" "$JDK/bin/javac" > "$d/javac.txt" 2>&1; then
+        echo "negative $f"
+        return
+    fi
+    JAVA_HOME="$JDK" compile "$d/m" systemd-run --user --scope -q -p MemoryMax=${MERAPI_MEMORY_MAX:-2G} -p MemorySwapMax=0 timeout 60 "$MERAPI" > "$d/merapi.txt" 2>&1
+    code=$?
+    if [ $code -eq 137 ] || [ $code -eq 9 ]; then
+        echo "memory $f"
+        return
+    fi
+    if [ $code -ne 0 ]; then
+        if grep -q 'panicked' "$d/merapi.txt" || [ $code -gt 2 ]; then
+            echo "crash $f"
+        elif grep -q 'is not implemented yet' "$d/merapi.txt"; then
+            echo "later $f"
+        else
+            echo "reject $f"
+        fi
+        return
+    fi
+    if [ -n "$run" ]; then
+        if [ -z "$main" ] || [ ! -f "$d/j/${main//.//}.class" ]; then
             echo "unparsed $f"
+            return
+        fi
+        if [ ! -f "$d/m/${main//.//}.class" ]; then
+            echo "runfail $f"
             return
         fi
         (cd "$d" && timeout 60 "$JDK/bin/java" -Xverify:all "${opts[@]}" -cp "$d/j" "$main" "${args[@]}") > "$d/run.j" 2>&1
         jc=$?
         (cd "$d" && timeout 60 "$JDK/bin/java" -Xverify:all "${opts[@]}" -cp "$d/m" "$main" "${args[@]}") > "$d/run.m" 2>&1
         mc=$?
-        if [ $jc -ne $mc ]; then
+        if [ $jc -ne $mc ] || [[ -n "$steps" && $jc -ne 0 && ${words[0]} != */fail* ]]; then
             echo "runfail $f"
             return
         fi
@@ -93,7 +147,7 @@ worker() {
     echo "pass $f"
 }
 
-export -f worker
+export -f worker compile_steps compile
 export MERAPI JDK OUT
 
 candidates | xargs -P "$JOBS" -I{} bash -c 'worker "$1"' _ {} > "$OUT/results.txt"
