@@ -351,8 +351,17 @@ impl Scan<'_> {
                 method,
                 receiver,
                 kind,
+                args,
                 ..
             } => {
+                let start = self.found.len();
+                for arg in args {
+                    self.expr(arg);
+                }
+                let after_args = self.found.len();
+                if let Some(receiver) = receiver {
+                    self.expr(receiver);
+                }
                 if let Some(k) = self.needs(
                     method,
                     true,
@@ -364,6 +373,12 @@ impl Scan<'_> {
                 if method.name.as_str() == "<init>" {
                     self.ctor(method, e.pos);
                 }
+                if start < after_args && after_args < self.found.len() {
+                    for (order, ..) in &mut self.found[start..] {
+                        *order = e.pos;
+                    }
+                }
+                return;
             }
             ExprKind::New { ctor, .. } => self.ctor(ctor, e.pos),
             ExprKind::Assign { target, value } => {
