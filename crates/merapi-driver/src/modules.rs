@@ -424,7 +424,7 @@ pub fn setup(
     let declared: Vec<usize> = units
         .iter()
         .enumerate()
-        .filter(|(_, u)| is_module_info(u) && root(u).module().is_some())
+        .filter(|(i, u)| *i < explicit && is_module_info(u) && root(u).module().is_some())
         .map(|(i, _)| i)
         .collect();
     if let Some(&first) = declared.first() {
@@ -489,12 +489,101 @@ pub fn setup(
         if let [_] = out.patch_roots.as_slice() {
             out.patch_output = options.output_dir.clone();
         }
+        if out.patch_roots.len() > 1 && options.mode != merapi_diag::Mode::Ecj {
+            diagnostics.push(
+                Diagnostic::error(merapi_check::messages::TOO_MANY_PATCHED_MODULES)
+                    .arg(out.patch_roots.join(",")),
+            );
+        }
         if let [root] = out.patch_roots.as_slice()
             && !out.unnamed_root
         {
             for (i, module) in file_modules.iter_mut().enumerate() {
                 if module.is_none() && generated_units[i] {
                     *module = Some(root.clone());
+                }
+            }
+        }
+        if allowed && options.mode != merapi_diag::Mode::Ecj && out.patch_roots.len() == 1 {
+            let prefer_source = options.flags.iter().any(|f| f == "-Xprefer:source");
+            let emit_implicit = options.implicit != Some(crate::options::Implicit::None);
+            for name in out.patch_roots.clone() {
+                let dirs = out
+                    .patch
+                    .iter()
+                    .find(|(n, _)| *n == name)
+                    .map(|(_, d)| d.clone())
+                    .unwrap_or_default();
+                let Some(source) = dirs
+                    .iter()
+                    .find_map(|d| merapi_model::exact_file(d, "module-info.java"))
+                else {
+                    continue;
+                };
+                let patch_class = dirs
+                    .iter()
+                    .find_map(|d| merapi_model::exact_file(d, "module-info.class"));
+                let output_class = (out.patch_roots.as_slice() == [name.as_str()])
+                    .then(|| {
+                        options
+                            .output_dir
+                            .as_deref()
+                            .and_then(|d| merapi_model::exact_file(d, "module-info.class"))
+                    })
+                    .flatten();
+                let chosen_class = match (patch_class, output_class) {
+                    (Some(p), Some(o)) => Some(if modified(&p) > modified(&o) { p } else { o }),
+                    (Some(p), None) => Some(p),
+                    (None, o) => o,
+                };
+                if !prefer_source
+                    && chosen_class
+                        .as_ref()
+                        .is_some_and(|c| modified(&source) <= modified(c))
+                {
+                    continue;
+                }
+                match parse(&source) {
+                    Ok((unit, parse_diagnostics)) => {
+                        if parse_diagnostics
+                            .iter()
+                            .any(|d| d.severity == merapi_diag::Severity::Error)
+                        {
+                            unparsable = Some(Box::new((unit, parse_diagnostics)));
+                            break;
+                        }
+                        match merapi_check::modules::module_info_from_syntax(&root(&unit)) {
+                            Some(info) if info.name.as_str() == name => {
+                                if emit_implicit {
+                                    out.patch_module_infos.push((name.clone(), source));
+                                }
+                            }
+                            Some(info) => {
+                                diagnostics.push(
+                                    Diagnostic::error(merapi_check::messages::MODULE_NAME_MISMATCH)
+                                        .arg(info.name.as_str())
+                                        .arg(name.clone())
+                                        .at(first_token_span(&unit)),
+                                );
+                                diagnostics.push(
+                                    Diagnostic::error(
+                                        merapi_check::messages::CANT_ACCESS_COMPLETION_FAILURE,
+                                    )
+                                    .arg("module-info")
+                                    .arg("")
+                                    .arg("cannot resolve modules")
+                                    .arg(format!("{name}.module-info"))
+                                    .arg("(compiler.misc.cant.resolve.modules)"),
+                                );
+                            }
+                            None => diagnostics.push(
+                                Diagnostic::error(messages::BAD_SOURCE_NO_MODULE)
+                                    .arg("module-info")
+                                    .arg(merapi_diag::display_path(&source)),
+                            ),
+                        }
+                    }
+                    Err(d) => diagnostics.push(*d),
                 }
             }
         }
@@ -792,6 +881,25 @@ pub fn graph_diagnostics(
     for missing in &graph.missing {
         if !required.contains(missing) {
             out.push(Diagnostic::error(messages::MODULE_OPTION_NOT_FOUND).arg(missing.as_str()));
+        }
+    }
+    if options.mode != merapi_diag::Mode::Ecj {
+        let mut patched_missing: Vec<String> = Vec::new();
+        for value in &options.modules.patch_module {
+            let Some((name, dirs)) = value.split_once('=') else {
+                continue;
+            };
+            if patched_missing.iter().any(|n| n.as_str() == name) || model.module(name).is_some() {
+                continue;
+            }
+            let dirs: Vec<PathBuf> = std::env::split_paths(dirs).collect();
+            if units.iter().any(|u| {
+                dirs.iter()
+                    .any(|d| absolute(&u.path).starts_with(absolute(d)))
+            }) {
+                out.push(Diagnostic::error(messages::MODULE_OPTION_NOT_FOUND).arg(name));
+                patched_missing.push(name.to_string());
+            }
         }
     }
     let not_found = |option: &str, name: &str| {

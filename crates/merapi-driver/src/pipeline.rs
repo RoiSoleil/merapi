@@ -1572,6 +1572,16 @@ pub fn compile(
                 model.request_source(merapi_span::Symbol::intern("module-info"), path);
             }
         }
+        for (name, path) in &setup.options.patch_module_infos {
+            if let Some(id) = model.module(name)
+                && model.in_graph(id)
+                && !units.iter().any(|u| {
+                    u.module == id && u.path.file_name().is_some_and(|n| n == "module-info.java")
+                })
+            {
+                model.request_source(merapi_span::Symbol::intern("module-info"), path.clone());
+            }
+        }
         let file_modules: std::collections::HashMap<FileId, merapi_model::ModuleId> =
             units.iter().map(|u| (u.file, u.module)).collect();
         reporter.times.mark("model");
@@ -1643,6 +1653,10 @@ pub fn compile(
                     .iter()
                     .any(|f| f == "-XDexhaustivityMaxBaseChecks=0"),
                 string_concat_inline: options.string_concat_inline,
+                module_version: options
+                    .module_version
+                    .as_deref()
+                    .map(merapi_span::Symbol::intern),
                 warn_on_access: options
                     .flags
                     .iter()

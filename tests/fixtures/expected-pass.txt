@@ -1186,6 +1186,9 @@ modules/package-clash-binary-requires
 modules/package-clash-from-requires
 modules/package-clash-recovered-mention
 modules/patch-module
+modules/patch-module-missing
+modules/patch-module-name-mismatch
+modules/patch-module-too-many
 modules/patch-sources-uses
 modules/resource-package
 modules/single

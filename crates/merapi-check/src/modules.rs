@@ -1,7 +1,7 @@
 use merapi_diag::Diagnostic;
 use merapi_model::{
-    ClassId, ExportsInfo, Flags, Model, ModuleId, ModuleInfo, PackageAccess, ProvidesInfo,
-    RequiresInfo,
+    ClassId, ExportsInfo, Flags, Model, ModuleId, ModuleInfo, ModuleKind, PackageAccess,
+    ProvidesInfo, RequiresInfo,
 };
 use merapi_span::{FileId, Span, Symbol, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::DOT;
@@ -566,11 +566,17 @@ pub fn directives(
     let class = &cx.sources.classes()[cx.index];
     let module = cx.sources.files[class.file].module;
     let name = Symbol::intern(&name_text(&md.name()?));
-    let version = model
-        .module_info(module)
-        .ok()
-        .flatten()
-        .and_then(|i| i.version);
+    let version = cx.sources.options.module_version.or_else(|| {
+        (model.module_kind(module) == ModuleKind::Source)
+            .then(|| {
+                model
+                    .module_info(module)
+                    .ok()
+                    .flatten()
+                    .and_then(|i| i.version)
+            })
+            .flatten()
+    });
     let module_version = |m: ModuleId| model.module_info(m).ok().flatten().and_then(|i| i.version);
     let mut out = ModuleDirectives {
         name,

@@ -1,0 +1,1 @@
+--patch-module java.base=src/patch-a --patch-module java.xml=src/patch-b

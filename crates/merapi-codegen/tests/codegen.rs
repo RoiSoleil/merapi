@@ -39,6 +39,7 @@ fn compile(source: &str, major_version: u16) -> Option<Vec<Vec<u8>>> {
             find: 0,
             warn_on_access: false,
             string_concat_inline: false,
+            module_version: None,
         },
     );
     assert!(entered.diagnostics.is_empty());

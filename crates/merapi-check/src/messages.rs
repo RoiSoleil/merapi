@@ -3144,6 +3144,14 @@ pub const TOO_MANY_MODULES: MessageKey = MessageKey {
     raw: "compiler.err.too.many.modules",
 };
 
+pub const TOO_MANY_PATCHED_MODULES: MessageKey = MessageKey {
+    code: "M3050",
+    merapi: "too many patched modules ({0}), use --module-source-path",
+    javac: "too many patched modules ({0}), use --module-source-path",
+    ecj: "too many patched modules ({0}), use --module-source-path",
+    raw: "compiler.err.too.many.patched.modules: {0}",
+};
+
 pub const MODULE_NOT_FOUND_ON_MODULE_SOURCE_PATH: MessageKey = MessageKey {
     code: "M3029",
     merapi: "module not found on the module source path",

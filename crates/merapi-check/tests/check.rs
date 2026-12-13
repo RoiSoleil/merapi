@@ -46,6 +46,7 @@ fn check(source: &str) -> Option<(Vec<ClassUnit>, Vec<Diagnostic>)> {
             find: 0,
             warn_on_access: false,
             string_concat_inline: false,
+            module_version: None,
         },
     );
     let mut diagnostics = entered.diagnostics.clone();
@@ -100,6 +101,7 @@ fn check_inferred(source: &str) -> Option<Vec<Diagnostic>> {
             find: 0,
             warn_on_access: false,
             string_concat_inline: false,
+            module_version: None,
         },
     );
     let mut diagnostics = entered.diagnostics.clone();
@@ -375,6 +377,7 @@ fn cyclic_supertype_annotation_applicability_skips_erroneous_targets() {
                 find: 0,
                 warn_on_access: false,
                 string_concat_inline: false,
+                module_version: None,
             },
         );
         let mut diagnostics = entered.diagnostics.clone();
@@ -458,6 +461,7 @@ fn cyclic_type_variables_on_annotation_and_enum() {
                 find: 0,
                 warn_on_access: false,
                 string_concat_inline: false,
+                module_version: None,
             },
         );
         let mut diagnostics = syntax_diags;
