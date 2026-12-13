@@ -48,6 +48,7 @@ basic/ctor-explicit-type-args
 basic/ctor-explicit-type-args-anon
 basic/ctor-ref-type-qualifier
 basic/cyclic-check-inherited-member
+basic/dead-branch-outer-this
 basic/debug-vars
 basic/deep-expressions
 basic/default-beats-abstract-superclass-method

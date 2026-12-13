@@ -208,6 +208,7 @@ struct Rewriter<'a> {
     captured: Vec<Vec<CapturedVar>>,
     ctor_extra: Vec<Vec<Type>>,
     prune_dead: bool,
+    guard_dead_classes: bool,
 }
 
 fn erase(model: &Model, t: &Type) -> Type {
@@ -244,6 +245,16 @@ impl Rewriter<'_> {
                 .complete(*class)
                 .is_ok_and(|i| matches!(i.nesting, merapi_model::Nesting::Anonymous { .. })),
             ExprKind::Lambda(l) => l.body.stmts.iter().any(|s| self.class_def_in_stmt(s)),
+            ExprKind::Let { stmts, expr } => {
+                stmts.iter().any(|s| self.class_def_in_stmt(s)) || self.class_def_in_expr(expr)
+            }
+            ExprKind::Switch(sw) => {
+                self.class_def_in_expr(&sw.selector)
+                    || sw.cases.iter().any(|c| {
+                        c.guard.as_ref().is_some_and(|g| self.class_def_in_expr(g))
+                            || c.stmts.iter().any(|s| self.class_def_in_stmt(s))
+                    })
+            }
             _ => {
                 let found = std::cell::Cell::new(false);
                 e.for_each_child(&mut |c| {
@@ -907,10 +918,16 @@ impl Rewriter<'_> {
             } => {
                 let branched = cond.constant.as_ref().and_then(Const::as_bool);
                 self.expr(ctx, cond);
-                if !self.prune_dead || branched != Some(false) || self.class_def_in_expr(then) {
+                if !self.prune_dead
+                    || branched != Some(false)
+                    || (self.guard_dead_classes && self.class_def_in_expr(then))
+                {
                     self.expr(ctx, then);
                 }
-                if !self.prune_dead || branched != Some(true) || self.class_def_in_expr(otherwise) {
+                if !self.prune_dead
+                    || branched != Some(true)
+                    || (self.guard_dead_classes && self.class_def_in_expr(otherwise))
+                {
                     self.expr(ctx, otherwise);
                 }
             }
@@ -973,11 +990,16 @@ impl Rewriter<'_> {
             } => {
                 let branched = cond.constant.as_ref().and_then(Const::as_bool);
                 self.expr(ctx, cond);
-                if !self.prune_dead || branched != Some(false) || self.class_def_in_stmt(then) {
+                if !self.prune_dead
+                    || branched != Some(false)
+                    || (self.guard_dead_classes && self.class_def_in_stmt(then))
+                {
                     self.stmt(ctx, then);
                 }
                 if let Some(o) = otherwise
-                    && (!self.prune_dead || branched != Some(true) || self.class_def_in_stmt(o))
+                    && (!self.prune_dead
+                        || branched != Some(true)
+                        || (self.guard_dead_classes && self.class_def_in_stmt(o)))
                 {
                     self.stmt(ctx, o);
                 }
@@ -1337,7 +1359,8 @@ pub fn lower_nest(
         used: vec![false; units.len()],
         captured,
         ctor_extra: vec![Vec::new(); units.len()],
-        prune_dead: !ecj && javac >= crate::lambda_to_method::LOWER_BEFORE_LAMBDAS_SINCE,
+        prune_dead: !ecj,
+        guard_dead_classes: javac >= crate::lambda_to_method::LOWER_BEFORE_LAMBDAS_SINCE,
     };
     let mut ctor_params: Vec<CtorParams> = vec![Vec::new(); units.len()];
     for c in 0..units.len() {
