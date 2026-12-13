@@ -1439,7 +1439,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                 }
                 _ => false,
             });
-            if !has_main && options.javac != 21 {
+            if !has_main && (options.javac != 21 || options.ecj.active) {
                 let pos = root
                     .members()
                     .next()

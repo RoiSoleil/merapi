@@ -3120,6 +3120,7 @@ pub fn attribute_with<'a>(
     }
     if class_node.kind() == merapi_syntax::SyntaxKind::COMPILATION_UNIT
         && crate::features::Feature::ImplicitClasses.preview_in(cx.sources.options.javac)
+        && !cx.sources.options.ecj.active
         && !info.methods.iter().any(|m| {
             m.name.as_str() == "main"
                 && !m.flags.contains(Flags::PRIVATE)
