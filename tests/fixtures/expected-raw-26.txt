@@ -127,6 +127,7 @@ basic/inherited-member-type-owner
 basic/inner-class-outer-while-entering
 basic/interfaces
 basic/intersection-bound-member-return
+basic/intersection-bound-override-return
 basic/intersection-bound-static-interface-methods
 basic/intersection-bound-thrown
 basic/intersection-thrown-substituted
@@ -704,6 +705,7 @@ errors/interface-field-type-variable
 errors/interface-rules
 errors/interface-super-field-access
 errors/intersection-bound-captured-returns
+errors/intersection-bound-incompatible-return
 errors/intersection-bound-member-access
 errors/intersection-bound-thrown
 errors/intersection-bound-weaker-access
