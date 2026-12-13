@@ -405,6 +405,14 @@ impl Scan {
         self.lang.javac >= 28 && Feature::UnnamedVariables.allowed_in(self.source)
     }
 
+    fn rejects_local_enum(&self) -> bool {
+        self.source < 16
+            && !matches!(
+                self.ancestor(1),
+                Some(CLASS_BODY | ENUM_BODY | COMPILATION_UNIT) | None
+            )
+    }
+
     fn unrestricted(&self, name: &str) -> Option<(MessageKey, &'static str, &'static str)> {
         if self.lang.ecj {
             return None;
@@ -542,15 +550,7 @@ impl Scan {
                     && self.ancestor(2) == Some(LAMBDA_EXPR))
                     || has_token(&|k| k == ELLIPSIS)
             }
-            ENUM_DECL
-                if self.source < 16
-                    && !matches!(
-                        self.ancestor(1),
-                        Some(CLASS_BODY | ENUM_BODY | COMPILATION_UNIT) | None
-                    ) =>
-            {
-                true
-            }
+            ENUM_DECL if self.rejects_local_enum() => true,
             CLASS_TYPE if self.lang.ecj => {
                 self.source < 10
                     && g.children().count() == 1
@@ -722,7 +722,7 @@ impl Scan {
                 );
             }
         }
-        if n.kind() == ENUM_DECL {
+        if n.kind() == ENUM_DECL && self.rejects_local_enum() {
             if let Some(t) = child_token(n, ENUM_KW) {
                 self.out
                     .push(Diagnostic::error(messages::LOCAL_ENUM).at(Span::new(
