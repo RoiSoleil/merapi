@@ -496,6 +496,13 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         }
     }
 
+    pub(crate) fn ecj_buffered_errors(&self) -> Vec<(Diagnostic, bool)> {
+        match &self.ecj {
+            Some(ecj) => ecj.buffered_errors(),
+            None => Vec::new(),
+        }
+    }
+
     pub fn emit_mandatory(&mut self, d: &Diagnostic) {
         if let Some(ecj) = &mut self.ecj {
             ecj.collect(d, None);

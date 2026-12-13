@@ -1,0 +1,382 @@
+use std::collections::BTreeMap;
+use std::process::Command;
+
+use merapi_classfile::{ClassFile, Constant, Instruction};
+use merapi_testkit::jdk;
+
+struct Run {
+    success: bool,
+    classes: BTreeMap<String, Vec<u8>>,
+    text: String,
+}
+
+fn compile_case(files: &[(&str, &str)], proceed: bool) -> Option<Run> {
+    compile_case_args(files, if proceed { &["-proceedOnError"] } else { &[] })
+}
+
+fn compile_case_args(files: &[(&str, &str)], extra: &[&str]) -> Option<Run> {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return None;
+    };
+    let work = tempfile::tempdir().unwrap();
+    for (name, source) in files {
+        std::fs::write(work.path().join(name), source).unwrap();
+    }
+    let mut command = Command::new(env!("CARGO_BIN_EXE_merapi"));
+    command
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args(["--mode=ecj", "--release", "21"]);
+    command.args(extra);
+    command.arg("-d").arg("out");
+    for (name, _) in files {
+        command.arg(name);
+    }
+    let output = command.output().unwrap();
+    let mut classes = BTreeMap::new();
+    let out_dir = work.path().join("out");
+    if out_dir.is_dir() {
+        collect(&out_dir, &out_dir, &mut classes);
+    }
+    let mut text = String::from_utf8_lossy(&output.stderr).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stdout));
+    Some(Run {
+        success: output.status.success(),
+        classes,
+        text,
+    })
+}
+
+fn collect(dir: &std::path::Path, root: &std::path::Path, out: &mut BTreeMap<String, Vec<u8>>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        if path.is_dir() {
+            collect(&path, root, out);
+        } else if path.extension().is_some_and(|e| e == "class") {
+            let rel = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            out.insert(rel, std::fs::read(&path).unwrap());
+        }
+    }
+}
+
+type MethodInfo = (String, String, u16, Option<String>);
+
+fn members(bytes: &[u8]) -> (Vec<(String, String)>, Vec<MethodInfo>) {
+    let cf = ClassFile::parse(bytes).unwrap();
+    let cp = &cf.constant_pool;
+    let fields = cf
+        .fields
+        .iter()
+        .map(|f| {
+            (
+                f.name(cp).unwrap().to_string(),
+                f.descriptor(cp).unwrap().to_string(),
+            )
+        })
+        .collect();
+    let methods = cf
+        .methods
+        .iter()
+        .map(|m| {
+            let problem = m
+                .code(cp)
+                .unwrap()
+                .and_then(|code| problem_string(cp, &code));
+            (
+                m.name(cp).unwrap().to_string(),
+                m.descriptor(cp).unwrap().to_string(),
+                m.access_flags,
+                problem,
+            )
+        })
+        .collect();
+    (fields, methods)
+}
+
+fn problem_string(
+    cp: &merapi_classfile::ConstantPool,
+    code: &merapi_classfile::Code,
+) -> Option<String> {
+    for insn in code.instructions() {
+        let Ok((_, Instruction::Constant { index, .. })) = insn else {
+            continue;
+        };
+        let Ok(Constant::String { string }) = cp.get(index) else {
+            continue;
+        };
+        if let Ok(text) = cp.str(string)
+            && text.starts_with("Unresolved compilation")
+        {
+            return Some(text.into_owned());
+        }
+    }
+    None
+}
+
+fn method<'a>(methods: &'a [MethodInfo], name: &str) -> &'a MethodInfo {
+    methods.iter().find(|m| m.0 == name).unwrap()
+}
+
+const EMPTY_PROBLEM: &str = "Unresolved compilation problem: \n";
+
+#[test]
+fn multicatch_unreachable_alternative_writes_problem_methods() {
+    let source = "import java.io.IOException;\nimport java.text.ParseException;\nclass MC1 {\n  void m() {\n    try { throw new IOException(); } catch (IOException | ParseException e) { System.out.println(e); }\n  }\n}\n";
+    let Some(run) = compile_case(&[("MC1.java", source)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    assert_eq!(run.classes.keys().collect::<Vec<_>>(), ["MC1.class"]);
+    let (_, methods) = members(&run.classes["MC1.class"]);
+    let expected = "Unresolved compilation problem: \n\tUnreachable catch block for ParseException. This exception is never thrown from the try statement body\n";
+    assert_eq!(method(&methods, "<init>").3, None);
+    assert_eq!(method(&methods, "m").3.as_deref(), Some(expected));
+    let Some(run) = compile_case(&[("MC1.java", source)], false) else {
+        return;
+    };
+    assert!(!run.success);
+    assert!(run.classes.is_empty(), "{}", run.text);
+}
+
+#[test]
+fn semantic_body_error_marks_only_that_method() {
+    let source = "class T { int x; void ok(){} int m(){ return \"s\"; } }\n";
+    let Some(run) = compile_case(&[("T.java", source)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    let (fields, methods) = members(&run.classes["T.class"]);
+    assert_eq!(fields, [("x".to_string(), "I".to_string())]);
+    assert_eq!(method(&methods, "<init>").3, None);
+    assert_eq!(method(&methods, "ok").3, None);
+    assert_eq!(
+        method(&methods, "m").3.as_deref(),
+        Some(
+            "Unresolved compilation problem: \n\tType mismatch: cannot convert from String to int\n"
+        )
+    );
+    let Some(run) = compile_case(&[("T.java", source)], false) else {
+        return;
+    };
+    assert!(run.classes.is_empty());
+}
+
+#[test]
+fn unresolved_field_type_taints_the_whole_type() {
+    let source = "class T { Unknown x; int y; void m(int a){} String f(){return null;} }\n";
+    let Some(run) = compile_case(&[("T.java", source)], true) else {
+        return;
+    };
+    let (fields, methods) = members(&run.classes["T.class"]);
+    assert_eq!(
+        fields,
+        [
+            ("x".to_string(), "LUnknown;".to_string()),
+            ("y".to_string(), "I".to_string()),
+        ]
+    );
+    assert_eq!(
+        method(&methods, "<init>").3.as_deref(),
+        Some("Unresolved compilation problem: \n\tUnknown cannot be resolved to a type\n")
+    );
+    assert_eq!(method(&methods, "m").1, "(I)V");
+    assert_eq!(method(&methods, "m").3.as_deref(), Some(EMPTY_PROBLEM));
+    assert_eq!(method(&methods, "f").1, "()Ljava/lang/String;");
+    assert_eq!(method(&methods, "f").3.as_deref(), Some(EMPTY_PROBLEM));
+}
+
+#[test]
+fn unresolved_signature_types_keep_their_names() {
+    let source = "class T { int y; Unknown m(Unknown2 u){return null;} void ok(){} }\n";
+    let Some(run) = compile_case(&[("T.java", source)], true) else {
+        return;
+    };
+    let (_, methods) = members(&run.classes["T.class"]);
+    assert_eq!(method(&methods, "<init>").3, None);
+    assert_eq!(method(&methods, "ok").3, None);
+    let m = method(&methods, "m");
+    assert_eq!(m.1, "(LUnknown2;)LUnknown;");
+    assert_eq!(
+        m.3.as_deref(),
+        Some(
+            "Unresolved compilation problems: \n\tUnknown cannot be resolved to a type\n\tUnknown2 cannot be resolved to a type\n"
+        )
+    );
+}
+
+#[test]
+fn syntax_error_in_method_body_marks_only_that_method() {
+    let source = "class T { int x; void bad(){ int y = ; } int z; void ok(){} }\n";
+    let Some(run) = compile_case(&[("T.java", source)], true) else {
+        return;
+    };
+    let (fields, methods) = members(&run.classes["T.class"]);
+    assert_eq!(
+        fields,
+        [
+            ("x".to_string(), "I".to_string()),
+            ("z".to_string(), "I".to_string()),
+        ]
+    );
+    assert_eq!(method(&methods, "<init>").3, None);
+    assert_eq!(method(&methods, "ok").3, None);
+    assert_eq!(
+        method(&methods, "bad").3.as_deref(),
+        Some(
+            "Unresolved compilation problem: \n\tSyntax error on token \"=\", VariableInitializer expected after this token\n"
+        )
+    );
+}
+
+#[test]
+fn syntax_error_at_class_level_taints_the_type() {
+    let source = "class T { int x; void m(){} \n";
+    let Some(run) = compile_case(&[("T.java", source)], true) else {
+        return;
+    };
+    let (_, methods) = members(&run.classes["T.class"]);
+    assert_eq!(
+        method(&methods, "<init>").3.as_deref(),
+        Some(
+            "Unresolved compilation problem: \n\tSyntax error, insert \"}\" to complete ClassBody\n"
+        )
+    );
+    assert_eq!(
+        method(&methods, "m").3.as_deref(),
+        Some(
+            "Unresolved compilation problem: \n\tSyntax error, insert \"}\" to complete ClassBody\n"
+        )
+    );
+}
+
+#[test]
+fn clean_units_are_written_next_to_problem_units() {
+    let good = "class Good { int g; void gm(){} }\n";
+    let bad = "class Bad { int b; void bm(){ int y = \"s\"; } }\n";
+    let Some(run) = compile_case(&[("Good.java", good), ("Bad.java", bad)], true) else {
+        return;
+    };
+    assert_eq!(
+        run.classes.keys().collect::<Vec<_>>(),
+        ["Bad.class", "Good.class"]
+    );
+    let (_, good_methods) = members(&run.classes["Good.class"]);
+    assert!(good_methods.iter().all(|m| m.3.is_none()));
+    let (_, bad_methods) = members(&run.classes["Bad.class"]);
+    assert_eq!(method(&bad_methods, "<init>").3, None);
+    assert_eq!(
+        method(&bad_methods, "bm").3.as_deref(),
+        Some(
+            "Unresolved compilation problem: \n\tType mismatch: cannot convert from String to int\n"
+        )
+    );
+    let Some(run) = compile_case(&[("Good.java", good), ("Bad.java", bad)], false) else {
+        return;
+    };
+    assert_eq!(run.classes.keys().collect::<Vec<_>>(), ["Good.class"]);
+}
+
+#[test]
+fn interface_type_problems_go_to_a_problem_clinit() {
+    let source = "interface T { int x() ; Unknown m(); default void d(){ int y=\"s\"; } }\n";
+    let Some(run) = compile_case(&[("T.java", source)], true) else {
+        return;
+    };
+    let (_, methods) = members(&run.classes["T.class"]);
+    assert_eq!(methods[0].0, "<clinit>");
+    assert_eq!(
+        methods[0].3.as_deref(),
+        Some(
+            "Unresolved compilation problems: \n\tUnknown cannot be resolved to a type\n\tType mismatch: cannot convert from String to int\n"
+        )
+    );
+    let m = method(&methods, "m");
+    assert_eq!(m.1, "()LUnknown;");
+    assert!(m.3.is_none());
+    assert_eq!(method(&methods, "d").3.as_deref(), Some(EMPTY_PROBLEM));
+}
+
+#[test]
+fn constructor_problem_carries_every_unit_problem() {
+    let source = "class T { T(){ Unknown u; } void m(){ int y = \"s\"; } void ok(){} }\n";
+    let Some(run) = compile_case(&[("T.java", source)], true) else {
+        return;
+    };
+    let (_, methods) = members(&run.classes["T.class"]);
+    assert_eq!(
+        method(&methods, "<init>").3.as_deref(),
+        Some(
+            "Unresolved compilation problems: \n\tUnknown cannot be resolved to a type\n\tType mismatch: cannot convert from String to int\n"
+        )
+    );
+    assert_eq!(
+        method(&methods, "m").3.as_deref(),
+        Some(
+            "Unresolved compilation problem: \n\tType mismatch: cannot convert from String to int\n"
+        )
+    );
+    assert_eq!(method(&methods, "ok").3, None);
+}
+
+#[test]
+fn promoted_optional_error_tags_only_when_fatal() {
+    let source = "class T { void ok(){ int x = 1; } void m(){ int y = \"s\"; } }\n";
+    let Some(run) = compile_case_args(
+        &[("T.java", source)],
+        &["-err:unusedLocal", "-proceedOnError"],
+    ) else {
+        return;
+    };
+    assert!(!run.success);
+    assert_eq!(run.classes.keys().collect::<Vec<_>>(), ["T.class"]);
+    let (_, methods) = members(&run.classes["T.class"]);
+    assert_eq!(method(&methods, "<init>").3, None);
+    assert_eq!(method(&methods, "ok").3, None);
+    assert_eq!(
+        method(&methods, "m").3.as_deref(),
+        Some(
+            "Unresolved compilation problem: \n\tType mismatch: cannot convert from String to int\n"
+        )
+    );
+    let Some(run) = compile_case_args(
+        &[("T.java", source)],
+        &["-err:unusedLocal", "-proceedOnError:Fatal"],
+    ) else {
+        return;
+    };
+    assert!(!run.success);
+    let (_, methods) = members(&run.classes["T.class"]);
+    assert_eq!(method(&methods, "<init>").3, None);
+    assert_eq!(
+        method(&methods, "ok").3.as_deref(),
+        Some("Unresolved compilation problem: \n\tThe value of the local variable x is not used\n")
+    );
+    assert_eq!(
+        method(&methods, "m").3.as_deref(),
+        Some(
+            "Unresolved compilation problem: \n\tType mismatch: cannot convert from String to int\n"
+        )
+    );
+}
+
+#[test]
+fn valid_class_is_unchanged_by_the_flag() {
+    let source = "class T { int x; String s; void m(int a){} int f(){return 1;} }\n";
+    let Some(with_flag) = compile_case(&[("T.java", source)], true) else {
+        return;
+    };
+    let Some(without_flag) = compile_case(&[("T.java", source)], false) else {
+        return;
+    };
+    assert!(with_flag.success && without_flag.success);
+    assert_eq!(with_flag.classes, without_flag.classes);
+    let (_, methods) = members(&with_flag.classes["T.class"]);
+    assert!(methods.iter().all(|m| m.3.is_none()));
+}

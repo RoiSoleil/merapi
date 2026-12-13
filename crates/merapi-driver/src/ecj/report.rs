@@ -15,6 +15,7 @@ type Suppressions = HashMap<FileId, Vec<(TextRange, SuppressionTokens)>>;
 pub struct EcjReport {
     config: Arc<Config>,
     buffered: Vec<Diagnostic>,
+    buffered_mandatory: Vec<bool>,
     errors: usize,
     suppressions: Suppressions,
     used_suppressions: std::collections::HashSet<(FileId, TextRange)>,
@@ -71,6 +72,7 @@ impl EcjReport {
         EcjReport {
             config,
             buffered: Vec::new(),
+            buffered_mandatory: Vec::new(),
             errors: 0,
             suppressions: HashMap::new(),
             used_suppressions: std::collections::HashSet::new(),
@@ -123,6 +125,18 @@ impl EcjReport {
             }
         }
         out
+    }
+
+    pub fn buffered_errors(&self) -> Vec<(Diagnostic, bool)> {
+        if self.buffered_mandatory.len() != self.buffered.len() {
+            return Vec::new();
+        }
+        self.buffered
+            .iter()
+            .zip(&self.buffered_mandatory)
+            .filter(|(d, _)| d.severity == Severity::Error)
+            .map(|(d, m)| (d.clone(), *m))
+            .collect()
     }
 
     fn suppressed(&mut self, d: &Diagnostic, tree: Option<&merapi_check::Green>) -> bool {
@@ -224,12 +238,14 @@ impl EcjReport {
         if self.suppressible(d, severity) && self.suppressed(d, tree) {
             return;
         }
+        let mandatory = d.severity == Severity::Error;
         let mut d = d.clone();
         d.severity = severity;
         if severity == Severity::Error {
             self.errors += 1;
         }
         self.buffered.push(d);
+        self.buffered_mandatory.push(mandatory);
     }
 
     pub fn error_count(&self) -> usize {
@@ -303,6 +319,7 @@ impl EcjReport {
                         d.severity = sev;
                         d.args = vec![token.clone()];
                         self.buffered.push(d);
+                        self.buffered_mandatory.push(false);
                         continue;
                     }
                     if !super::tables::PROBLEMS
@@ -317,6 +334,7 @@ impl EcjReport {
                     d.severity = severity;
                     d.args = vec![token.clone()];
                     self.buffered.push(d);
+                    self.buffered_mandatory.push(false);
                 }
             }
         }
@@ -325,6 +343,7 @@ impl EcjReport {
     pub fn drain(&mut self) -> Vec<Diagnostic> {
         self.report_unused_suppressions();
         let mut all = std::mem::take(&mut self.buffered);
+        let _ = std::mem::take(&mut self.buffered_mandatory);
         let modules_first = self.config.compliance_level() >= 9;
         let rank = |d: &Diagnostic| match d.primary.as_ref() {
             Some(label) => (

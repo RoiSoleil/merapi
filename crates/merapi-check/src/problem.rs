@@ -1,0 +1,1245 @@
+use merapi_diag::{Diagnostic, MessageKey, Mode};
+use merapi_model::{Flags, Model, ModuleId, Type, Wildcard};
+use merapi_span::{FileId, Symbol, TextRange, TextSize};
+use merapi_syntax::SyntaxKind::*;
+use merapi_syntax::{SyntaxKind, SyntaxNode};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use merapi_syntax::ast::{self, AstNode};
+
+use crate::enter::{NestKind, Sources};
+use crate::ir::{
+    Block, ClassUnit, Const, Expr, ExprKind, MemberRef, MethodKind, MethodUnit, Stmt, StmtKind,
+};
+use crate::messages;
+use crate::types::Symtab;
+
+pub struct Problem {
+    pub file: FileId,
+    pub range: TextRange,
+    pub message: String,
+    pub mandatory: bool,
+    pub syntax: bool,
+    pub key: MessageKey,
+    pub seq: usize,
+}
+
+pub fn problem_from(diagnostic: &Diagnostic, mandatory: bool, seq: usize) -> Option<Problem> {
+    let label = diagnostic.primary.as_ref()?;
+    let template = diagnostic.key.template(Mode::Ecj);
+    let message = if template.is_empty() {
+        merapi_diag::format_message(diagnostic.key.template(Mode::Javac), &diagnostic.args)
+    } else {
+        merapi_diag::format_message(template, &diagnostic.args)
+    };
+    Some(Problem {
+        file: label.span.file,
+        range: label.span.range,
+        message,
+        mandatory,
+        syntax: diagnostic.key.ecj.starts_with("Syntax error"),
+        key: diagnostic.key,
+        seq,
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Ctx {
+    File,
+    Type(TextRange),
+    Method(TextRange),
+    Ctor {
+        class: TextRange,
+        implicit_only: bool,
+    },
+    None,
+}
+
+fn class_kind(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        CLASS_DECL | INTERFACE_DECL | ENUM_DECL | RECORD_DECL | ANNOTATION_TYPE_DECL
+    )
+}
+
+fn innermost_class_at(root: &SyntaxNode, pos: TextSize) -> Option<TextRange> {
+    let at = u32::from(pos);
+    root.descendants()
+        .filter(|n| class_kind(n.kind()))
+        .filter(|n| {
+            u32::from(n.text_range().start()) <= at && at <= u32::from(n.text_range().end())
+        })
+        .min_by_key(|n| u32::from(n.text_range().end()) - u32::from(n.text_range().start()))
+        .map(|n| n.text_range())
+}
+
+fn context(root: &SyntaxNode, problem: &Problem) -> Ctx {
+    let pos = problem.range.start();
+    if problem.key == messages::UNREPORTED_EXCEPTION_DEFAULT_CTOR
+        || problem.key == messages::VAR_NOT_INITIALIZED_IN_DEFAULT_CTOR
+    {
+        return match innermost_class_at(root, pos) {
+            Some(class) => Ctx::Ctor {
+                class,
+                implicit_only: true,
+            },
+            None => Ctx::File,
+        };
+    }
+    if problem.key == messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED {
+        return match innermost_class_at(root, pos) {
+            Some(class) => Ctx::Ctor {
+                class,
+                implicit_only: false,
+            },
+            None => Ctx::File,
+        };
+    }
+    if problem.key == messages::ALREADY_DEFINED_METHOD || problem.key == messages::DUPLICATE_CLASS {
+        return Ctx::None;
+    }
+    if problem.syntax && problem.message.contains("to complete ClassBody") {
+        let at = u32::from(pos);
+        return match root
+            .descendants()
+            .filter(|n| class_kind(n.kind()))
+            .filter(|n| u32::from(n.text_range().start()) <= at)
+            .max_by_key(|n| u32::from(n.text_range().start()))
+            .map(|n| n.text_range())
+        {
+            Some(class) => Ctx::Type(class),
+            None => Ctx::File,
+        };
+    }
+    if problem.syntax && problem.message.contains("to complete MethodBody") {
+        let at = u32::from(pos);
+        let method = root
+            .descendants()
+            .filter(|n| {
+                matches!(
+                    n.kind(),
+                    METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL
+                )
+            })
+            .filter(|n| u32::from(n.text_range().start()) <= at)
+            .max_by_key(|n| u32::from(n.text_range().start()))
+            .map(|n| n.text_range());
+        return match method {
+            Some(m) => Ctx::Method(m),
+            None => Ctx::File,
+        };
+    }
+    if u32::from(pos) >= u32::from(root.text_range().end()) {
+        return match innermost_class_at(root, pos) {
+            Some(class) => Ctx::Type(class),
+            None => Ctx::File,
+        };
+    }
+    let Some(token) = root
+        .token_at_offset(pos)
+        .right_biased()
+        .or_else(|| root.token_at_offset(pos).left_biased())
+    else {
+        return Ctx::File;
+    };
+    if token.kind() == EOF {
+        return match innermost_class_at(root, pos) {
+            Some(class) => Ctx::Type(class),
+            None => Ctx::File,
+        };
+    }
+    let mut method: Option<TextRange> = None;
+    let mut class: Option<TextRange> = None;
+    let mut lambda = false;
+    let mut in_body = false;
+    let at = u32::from(pos);
+    for anc in token.parent_ancestors() {
+        match anc.kind() {
+            LAMBDA_EXPR => {
+                if method.is_none() && class.is_none() {
+                    lambda = true;
+                }
+            }
+            BLOCK => {
+                if class.is_none()
+                    && method.is_none()
+                    && let Some(parent) = anc.parent()
+                    && matches!(
+                        parent.kind(),
+                        METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL
+                    )
+                    && u32::from(anc.text_range().start()) < at
+                    && at < u32::from(anc.text_range().end())
+                {
+                    in_body = true;
+                }
+            }
+            METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL => {
+                if method.is_none() && class.is_none() {
+                    method = Some(anc.text_range());
+                }
+            }
+            kind if class_kind(kind) && class.is_none() => {
+                class = Some(anc.text_range());
+            }
+            _ => {}
+        }
+    }
+    if problem.syntax {
+        if in_body && let Some(m) = method {
+            return Ctx::Method(m);
+        }
+        return match class {
+            Some(c) => Ctx::Type(c),
+            None => Ctx::File,
+        };
+    }
+    if lambda {
+        return match class {
+            Some(c) => Ctx::Type(c),
+            None => Ctx::File,
+        };
+    }
+    if let Some(m) = method {
+        return Ctx::Method(m);
+    }
+    match class {
+        Some(c) => Ctx::Type(c),
+        None => Ctx::File,
+    }
+}
+
+fn method_name_pos(node: &SyntaxNode) -> Option<TextSize> {
+    let token = match node.kind() {
+        METHOD_DECL => ast::MethodDecl::cast(node.clone()).and_then(|d| d.name()),
+        CONSTRUCTOR_DECL => ast::ConstructorDecl::cast(node.clone()).and_then(|d| d.name()),
+        COMPACT_CONSTRUCTOR_DECL => {
+            ast::CompactConstructorDecl::cast(node.clone()).and_then(|d| d.name())
+        }
+        _ => None,
+    }?;
+    Some(token.text_range().start())
+}
+
+struct MethodSyntax {
+    pos: TextSize,
+    range: TextRange,
+    ret: Option<String>,
+    params: Vec<String>,
+    throws: Vec<String>,
+    bounds: FxHashMap<String, String>,
+}
+
+fn type_bounds(params: ast::TypeParameters) -> FxHashMap<String, String> {
+    let mut out = FxHashMap::default();
+    for param in params.params() {
+        if let Some(name) = param.name() {
+            let bound = param
+                .bounds()
+                .first()
+                .map(|t| t.syntax().text().to_string());
+            if let Some(bound) = bound {
+                out.insert(name.text().to_string(), bound);
+            }
+        }
+    }
+    out
+}
+
+fn method_syntax(node: &SyntaxNode) -> MethodSyntax {
+    let (ret, params, throws, bounds) = match node.kind() {
+        METHOD_DECL => {
+            let m = ast::MethodDecl::cast(node.clone());
+            (
+                m.as_ref()
+                    .and_then(|m| m.return_type())
+                    .map(|t| t.syntax().text().to_string()),
+                m.as_ref()
+                    .and_then(|m| m.parameters())
+                    .map(|list| {
+                        list.params()
+                            .map(|p| {
+                                p.ty()
+                                    .map(|t| t.syntax().text().to_string())
+                                    .unwrap_or_default()
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                m.as_ref()
+                    .and_then(|m| m.throws_clause())
+                    .map(|c| c.types().map(|t| t.syntax().text().to_string()).collect())
+                    .unwrap_or_default(),
+                m.as_ref()
+                    .and_then(|m| m.type_parameters())
+                    .map(type_bounds),
+            )
+        }
+        CONSTRUCTOR_DECL => {
+            let m = ast::ConstructorDecl::cast(node.clone());
+            (
+                None,
+                m.as_ref()
+                    .and_then(|m| m.parameters())
+                    .map(|list| {
+                        list.params()
+                            .map(|p| {
+                                p.ty()
+                                    .map(|t| t.syntax().text().to_string())
+                                    .unwrap_or_default()
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                m.as_ref()
+                    .and_then(|m| m.throws_clause())
+                    .map(|c| c.types().map(|t| t.syntax().text().to_string()).collect())
+                    .unwrap_or_default(),
+                m.as_ref()
+                    .and_then(|m| m.type_parameters())
+                    .map(type_bounds),
+            )
+        }
+        COMPACT_CONSTRUCTOR_DECL => {
+            let m = ast::CompactConstructorDecl::cast(node.clone());
+            (
+                None,
+                Vec::new(),
+                Vec::new(),
+                m.as_ref()
+                    .and_then(|m| m.type_parameters())
+                    .map(type_bounds),
+            )
+        }
+        _ => (None, Vec::new(), Vec::new(), None),
+    };
+    MethodSyntax {
+        pos: method_name_pos(node).unwrap_or_else(|| node.text_range().start()),
+        range: node.text_range(),
+        ret,
+        params,
+        throws,
+        bounds: bounds.unwrap_or_default(),
+    }
+}
+
+fn method_nodes(decl: &SyntaxNode) -> Vec<MethodSyntax> {
+    let mut out = Vec::new();
+    for node in decl.descendants() {
+        if !matches!(
+            node.kind(),
+            METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL
+        ) {
+            continue;
+        }
+        let mut nested = false;
+        for anc in node.ancestors().skip(1) {
+            if anc == *decl {
+                break;
+            }
+            if class_kind(anc.kind()) {
+                nested = true;
+                break;
+            }
+        }
+        if nested || method_name_pos(&node).is_none() {
+            continue;
+        }
+        out.push(method_syntax(&node));
+    }
+    out
+}
+
+fn import_map(root: &SyntaxNode) -> FxHashMap<String, String> {
+    let mut out = FxHashMap::default();
+    for node in root.descendants().filter(|n| n.kind() == IMPORT_DECL) {
+        let text = node.text().to_string();
+        let text = text.trim().trim_end_matches(';').trim();
+        let text = text.strip_prefix("import").unwrap_or(text).trim();
+        let text = text.strip_prefix("static ").unwrap_or(text).trim();
+        if text.ends_with(".*") {
+            continue;
+        }
+        if let Some(simple) = text.rsplit('.').next() {
+            out.insert(simple.to_string(), text.replace('.', "/"));
+        }
+    }
+    out
+}
+
+fn base_type_text(text: &str, imports: &FxHashMap<String, String>) -> Option<String> {
+    let mut cleaned = String::new();
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            '@' => {
+                i += 1;
+                while i < chars.len()
+                    && (chars[i].is_alphanumeric() || chars[i] == '.' || chars[i] == '_')
+                {
+                    i += 1;
+                }
+                if i < chars.len() && chars[i] == '(' {
+                    let mut depth = 0;
+                    while i < chars.len() {
+                        if chars[i] == '(' {
+                            depth += 1;
+                        } else if chars[i] == ')' {
+                            depth -= 1;
+                            if depth == 0 {
+                                i += 1;
+                                break;
+                            }
+                        }
+                        i += 1;
+                    }
+                }
+            }
+            '<' => {
+                let mut depth = 0;
+                while i < chars.len() {
+                    if chars[i] == '<' {
+                        depth += 1;
+                    } else if chars[i] == '>' {
+                        depth -= 1;
+                        if depth == 0 {
+                            i += 1;
+                            break;
+                        }
+                    }
+                    i += 1;
+                }
+            }
+            c => {
+                cleaned.push(c);
+                i += 1;
+            }
+        }
+    }
+    let cleaned = cleaned.trim();
+    let head = cleaned.split(['&', '|']).next().unwrap_or(cleaned).trim();
+    let head = head.strip_suffix("...").map_or(head, str::trim_end);
+    let mut dims = if cleaned.trim_end().ends_with("...") {
+        1
+    } else {
+        0
+    };
+    let mut base = head.trim_end().to_string();
+    loop {
+        let trimmed = base.trim_end();
+        if let Some(stripped) = trimmed.strip_suffix(']')
+            && let Some(open) = stripped.rfind('[')
+            && stripped[open + 1..].trim().is_empty()
+        {
+            dims += 1;
+            base = stripped[..open].trim_end().to_string();
+            continue;
+        }
+        break;
+    }
+    let base = base.trim().replace(' ', "");
+    if base.is_empty() {
+        return None;
+    }
+    let expanded = if !base.contains('.') {
+        imports.get(&base).cloned().unwrap_or_else(|| base.clone())
+    } else {
+        base.replace('.', "/")
+    };
+    Some(format!("{}|{expanded}", "[".repeat(dims)))
+}
+
+fn syntax_erasure(
+    imports: &FxHashMap<String, String>,
+    text: &str,
+    extra_dims: usize,
+) -> Option<String> {
+    let raw = base_type_text(text, imports)?;
+    let (dims, internal) = raw.split_once('|')?;
+    let dims = dims.len() + extra_dims;
+    let primitive = match internal {
+        "boolean" => Some("Z"),
+        "byte" => Some("B"),
+        "char" => Some("C"),
+        "short" => Some("S"),
+        "int" => Some("I"),
+        "long" => Some("J"),
+        "float" => Some("F"),
+        "double" => Some("D"),
+        "void" => Some("V"),
+        _ => None,
+    };
+    if let Some(letter) = primitive {
+        return Some(format!("{}{letter}", "[".repeat(dims)));
+    }
+    Some(format!("{}L{internal};", "[".repeat(dims)))
+}
+
+fn is_error_ty(model: &Model, ty: &Type) -> bool {
+    match ty {
+        Type::Error => true,
+        Type::Array(inner) => is_error_ty(model, inner),
+        Type::Class(c) => c.args.iter().any(|a| is_error_ty(model, a)),
+        Type::TypeVar(id) => model
+            .type_var_info(*id)
+            .and_then(|info| info.bounds().next())
+            .is_some_and(|bound| is_error_ty(model, bound)),
+        Type::Wildcard(w) => match &**w {
+            Wildcard::Extends(bound) | Wildcard::Super(bound) => is_error_ty(model, bound),
+            Wildcard::Unbounded => false,
+        },
+        Type::Captured(c) => is_error_ty(model, c.upper()),
+        Type::Intersection(c) => c.components.iter().any(|a| is_error_ty(model, a)),
+        _ => false,
+    }
+}
+
+fn peel_arrays(ty: &Type) -> &Type {
+    let mut current = ty;
+    while let Type::Array(inner) = current {
+        current = inner;
+    }
+    current
+}
+
+fn bound_chain<'a>(name: &str, bounds: &'a FxHashMap<String, String>) -> Option<&'a str> {
+    let mut seen: FxHashSet<String> = FxHashSet::default();
+    let mut current = name.to_string();
+    loop {
+        if !seen.insert(current.clone()) {
+            return None;
+        }
+        let bound = bounds.get(&current)?;
+        let head = bound.trim();
+        let head = head.split(['&', '|', '<', '[', ' ']).next().unwrap_or(head);
+        if bounds.contains_key(head) && head != current {
+            current = head.to_string();
+            continue;
+        }
+        return Some(bound.as_str());
+    }
+}
+
+fn needs_patch(
+    model: &Model,
+    imports: &FxHashMap<String, String>,
+    package: &str,
+    ty: &Type,
+    bounds: &FxHashMap<String, String>,
+) -> bool {
+    if is_error_ty(model, ty) {
+        return true;
+    }
+    let Type::TypeVar(id) = peel_arrays(ty) else {
+        return false;
+    };
+    let Some(info) = model.type_var_info(*id) else {
+        return false;
+    };
+    let Some(bound_text) = bound_chain(info.name.as_str(), bounds) else {
+        return false;
+    };
+    let Some(raw) = base_type_text(bound_text, imports) else {
+        return false;
+    };
+    let Some((_, internal)) = raw.split_once('|') else {
+        return false;
+    };
+    if matches!(
+        internal,
+        "boolean" | "byte" | "char" | "short" | "int" | "long" | "float" | "double" | "void"
+    ) {
+        return false;
+    }
+    model.find(internal).is_none()
+        && (package.is_empty() || model.find(&format!("{package}/{internal}")).is_none())
+        && model.find(&format!("java/lang/{internal}")).is_none()
+}
+
+fn slot_erasure(
+    model: &Model,
+    imports: &FxHashMap<String, String>,
+    ty: &Type,
+    text: &str,
+    extra_dims: usize,
+    bounds: &FxHashMap<String, String>,
+) -> Option<String> {
+    if let Type::TypeVar(id) = peel_arrays(ty)
+        && let Some(info) = model.type_var_info(*id)
+        && let Some(bound_text) = bound_chain(info.name.as_str(), bounds)
+    {
+        let bound_erasure = syntax_erasure(imports, bound_text, 0)?;
+        let base = base_type_text(text, imports)?;
+        let (dims, _) = base.split_once('|')?;
+        let inner = bound_erasure.trim_start_matches('[');
+        return Some(format!("{}{}", "[".repeat(dims.len() + extra_dims), inner));
+    }
+    syntax_erasure(imports, text, extra_dims)
+}
+
+fn split_descriptor(descriptor: &str) -> Option<(Vec<String>, String)> {
+    let inner = descriptor.strip_prefix('(')?;
+    let close = inner.find(')')?;
+    let params_text = &inner[..close];
+    let ret = inner[close + 1..].to_string();
+    let mut params = Vec::new();
+    let chars: Vec<char> = params_text.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let start = i;
+        while i < chars.len() && chars[i] == '[' {
+            i += 1;
+        }
+        if i >= chars.len() {
+            return None;
+        }
+        match chars[i] {
+            'L' => {
+                while i < chars.len() && chars[i] != ';' {
+                    i += 1;
+                }
+                if i >= chars.len() {
+                    return None;
+                }
+                i += 1;
+            }
+            'T' => {
+                while i < chars.len() && chars[i] != ';' {
+                    i += 1;
+                }
+                if i >= chars.len() {
+                    return None;
+                }
+                i += 1;
+            }
+            c if "BCDFIJSZV".contains(c) => i += 1,
+            _ => return None,
+        }
+        params.push(chars[start..i].iter().collect());
+    }
+    Some((params, ret))
+}
+
+fn join_descriptor(params: &[String], ret: &str) -> String {
+    format!("({}){ret}", params.concat())
+}
+
+fn field_syntax(decl: &SyntaxNode) -> FxHashMap<TextSize, (String, usize)> {
+    let mut out = FxHashMap::default();
+    for node in decl.descendants() {
+        let direct = node
+            .ancestors()
+            .skip(1)
+            .take_while(|anc| anc != decl)
+            .all(|anc| !class_kind(anc.kind()));
+        if !direct {
+            continue;
+        }
+        match node.kind() {
+            FIELD_DECL => {
+                let Some(field) = ast::FieldDecl::cast(node.clone()) else {
+                    continue;
+                };
+                let Some(ty) = field.ty() else {
+                    continue;
+                };
+                let text = ty.syntax().text().to_string();
+                for declarator in field.declarators() {
+                    if let Some(name) = declarator.name() {
+                        out.insert(name.text_range().start(), (text.clone(), declarator.dims()));
+                    }
+                }
+            }
+            RECORD_COMPONENT => {
+                let Some(component) = ast::RecordComponent::cast(node.clone()) else {
+                    continue;
+                };
+                if let (Some(ty), Some(name)) = (component.ty(), component.name()) {
+                    out.insert(
+                        name.text_range().start(),
+                        (ty.syntax().text().to_string(), 0),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn qualified_member_missing(
+    model: &Model,
+    imports: &FxHashMap<String, String>,
+    package: &str,
+    text: &str,
+) -> bool {
+    let Some(raw) = base_type_text(text, imports) else {
+        return false;
+    };
+    let Some((_, internal)) = raw.split_once('|') else {
+        return false;
+    };
+    if !internal.contains('/') {
+        return false;
+    }
+    let mut candidates = vec![internal.to_string()];
+    if !package.is_empty() {
+        candidates.push(format!("{package}/{internal}"));
+    }
+    if candidates.iter().any(|c| model.find(c).is_some()) {
+        return false;
+    }
+    for candidate in &candidates {
+        let parts: Vec<&str> = candidate.split('/').collect();
+        for cut in 1..parts.len() {
+            if model.find(&parts[..cut].join("/")).is_some() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn rebuild_throws(
+    model: &Model,
+    syms: &Symtab,
+    imports: &FxHashMap<String, String>,
+    package: &str,
+    texts: &[String],
+) -> Vec<Type> {
+    let mut out = Vec::new();
+    for text in texts {
+        let Some(raw) = base_type_text(text, imports) else {
+            continue;
+        };
+        let Some((dims, internal)) = raw.split_once('|') else {
+            continue;
+        };
+        if !dims.is_empty() {
+            continue;
+        }
+        let mut found = model.find(internal);
+        if found.is_none() && !package.is_empty() {
+            found = model.find(&format!("{package}/{internal}"));
+        }
+        if found.is_none() {
+            found = model.find(&format!("java/lang/{internal}"));
+        }
+        match found {
+            Some(class) => {
+                if model.is_subclass(class, syms.throwable).unwrap_or(false)
+                    && !out.contains(&Type::class(class))
+                {
+                    out.push(Type::class(class));
+                }
+            }
+            None => {
+                let phantom = model.enter_class(ModuleId::UNNAMED, internal);
+                let ty = Type::class(phantom);
+                if !out.contains(&ty) {
+                    out.push(ty);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn patch_method_descriptor(
+    model: &Model,
+    imports: &FxHashMap<String, String>,
+    package: &str,
+    m: &mut MethodUnit,
+    ms: &MethodSyntax,
+    class_bounds: &FxHashMap<String, String>,
+) {
+    let Some((mut params, mut ret)) = split_descriptor(m.descriptor.as_str()) else {
+        return;
+    };
+    let mut bounds = class_bounds.clone();
+    bounds.extend(ms.bounds.iter().map(|(k, v)| (k.clone(), v.clone())));
+    if ms.params.len() == params.len() {
+        let slot_tys: Vec<Option<Type>> = m
+            .params
+            .iter()
+            .map(|p| m.locals.get(p.index()).map(|l| l.ty.clone()))
+            .collect();
+        if slot_tys.len() == params.len() {
+            for (i, text) in ms.params.iter().enumerate() {
+                let Some(ty) = &slot_tys[i] else {
+                    continue;
+                };
+                if needs_patch(model, imports, package, ty, &bounds)
+                    && let Some(seg) = slot_erasure(model, imports, ty, text, 0, &bounds)
+                {
+                    params[i] = seg;
+                }
+            }
+        }
+    }
+    if let Some(ret_text) = &ms.ret
+        && needs_patch(model, imports, package, &m.ret, &bounds)
+    {
+        let ret_ty = m.ret.clone();
+        if let Some(seg) = slot_erasure(model, imports, &ret_ty, ret_text, 0, &bounds) {
+            ret = seg;
+        }
+    }
+    m.descriptor = Symbol::intern(&join_descriptor(&params, &ret));
+}
+
+fn problem_string(messages: &[String]) -> String {
+    let mut out = if messages.len() > 1 {
+        String::from("Unresolved compilation problems: \n")
+    } else {
+        String::from("Unresolved compilation problem: \n")
+    };
+    for message in messages {
+        out.push('\t');
+        out.push_str(message);
+        out.push('\n');
+    }
+    out
+}
+
+fn problem_body(syms: &Symtab, message: String, pos: TextSize) -> Block {
+    let error = syms.error;
+    let ctor = MemberRef {
+        owner: error,
+        name: merapi_span::Symbol::intern("<init>"),
+        descriptor: merapi_span::Symbol::intern("(Ljava/lang/String;)V"),
+        owner_is_interface: false,
+    };
+    let arg = Expr::constant(Const::string(&message), syms.string_type(), pos);
+    let new = Expr::new(
+        ExprKind::New {
+            class: error,
+            ctor,
+            args: vec![arg],
+            thrown: Box::new([]),
+            param_types: Box::new([syms.string_type()]),
+            refs: Vec::new(),
+        },
+        merapi_model::Type::class(error),
+        pos,
+    );
+    Block {
+        stmts: vec![Stmt {
+            kind: StmtKind::Throw(new),
+            pos,
+        }],
+        end: pos,
+    }
+}
+
+fn clear_problem_flags(flags: &mut Flags) {
+    *flags = Flags(flags.0 & !Flags::ABSTRACT.0 & !Flags::NATIVE.0 & !Flags::STRICT.0);
+}
+
+fn is_ctor(m: &MethodUnit) -> bool {
+    matches!(m.kind, MethodKind::Constructor { .. })
+}
+
+fn is_implicit_ctor(m: &MethodUnit) -> bool {
+    matches!(m.kind, MethodKind::Constructor { implicit: true, .. })
+}
+
+struct FileInfo {
+    messages: Vec<String>,
+    ranges: Vec<TextRange>,
+    type_ranges: FxHashSet<TextRange>,
+    method_ranges: FxHashSet<TextRange>,
+    file_tagged: bool,
+    ctor_implicit: FxHashSet<TextRange>,
+    ctor_single: FxHashSet<TextRange>,
+}
+
+impl FileInfo {
+    fn in_range(&self, range: TextRange) -> Vec<String> {
+        let start = u32::from(range.start());
+        let end = u32::from(range.end());
+        self.ranges
+            .iter()
+            .zip(&self.messages)
+            .filter(|(r, _)| u32::from(r.start()) >= start && u32::from(r.end()) <= end)
+            .map(|(_, m)| m.clone())
+            .collect()
+    }
+
+    fn first_pos(&self, range: Option<TextRange>, fallback: TextSize) -> TextSize {
+        let found = match range {
+            Some(range) => self
+                .ranges
+                .iter()
+                .find(|r| {
+                    u32::from(r.start()) >= u32::from(range.start())
+                        && u32::from(r.end()) <= u32::from(range.end())
+                })
+                .map(|r| r.start()),
+            None => self.ranges.first().map(|r| r.start()),
+        };
+        found.unwrap_or(fallback)
+    }
+}
+
+pub fn stub_units(
+    sources: &Sources,
+    model: &Model,
+    units: &mut Vec<ClassUnit>,
+    problems: &[Problem],
+    fatal_optional: bool,
+) {
+    let mut by_file: FxHashMap<FileId, Vec<&Problem>> = FxHashMap::default();
+    for problem in problems {
+        by_file.entry(problem.file).or_default().push(problem);
+    }
+    let mut infos: FxHashMap<FileId, FileInfo> = FxHashMap::default();
+    for (file, mut list) in by_file {
+        list.sort_by_key(|p| (u32::from(p.range.start()), p.seq));
+        let Some(data) = sources.files.iter().find(|f| f.file == file) else {
+            continue;
+        };
+        let root = SyntaxNode::new_root(data.green.clone());
+        let mut info = FileInfo {
+            messages: list.iter().map(|p| p.message.clone()).collect(),
+            ranges: list.iter().map(|p| p.range).collect(),
+            type_ranges: FxHashSet::default(),
+            method_ranges: FxHashSet::default(),
+            file_tagged: false,
+            ctor_implicit: FxHashSet::default(),
+            ctor_single: FxHashSet::default(),
+        };
+        for problem in &list {
+            if !problem.mandatory && !fatal_optional {
+                continue;
+            }
+            match context(&root, problem) {
+                Ctx::File => info.file_tagged = true,
+                Ctx::Type(range) => {
+                    info.type_ranges.insert(range);
+                }
+                Ctx::Method(range) => {
+                    info.method_ranges.insert(range);
+                }
+                Ctx::Ctor {
+                    class,
+                    implicit_only,
+                } => {
+                    if implicit_only {
+                        info.ctor_implicit.insert(class);
+                    } else {
+                        info.ctor_single.insert(class);
+                    }
+                }
+                Ctx::None => {}
+            }
+        }
+        infos.insert(file, info);
+    }
+    if infos.is_empty() {
+        return;
+    }
+    let syms = &sources.syms;
+    let mut tainted_memo: FxHashMap<usize, bool> = FxHashMap::default();
+    let mut visiting: FxHashSet<usize> = FxHashSet::default();
+    fn type_tainted(
+        sources: &Sources,
+        infos: &FxHashMap<FileId, FileInfo>,
+        memo: &mut FxHashMap<usize, bool>,
+        visiting: &mut FxHashSet<usize>,
+        index: usize,
+    ) -> bool {
+        if let Some(v) = memo.get(&index) {
+            return *v;
+        }
+        if !visiting.insert(index) {
+            return false;
+        }
+        let class = &sources.classes()[index];
+        let file = sources.files[class.file].file;
+        let own = infos.get(&file).is_some_and(|info| {
+            info.file_tagged
+                || sources
+                    .class_node(index)
+                    .is_some_and(|n| info.type_ranges.contains(&n.text_range()))
+        });
+        let promoted = matches!(class.kind, NestKind::Member)
+            && class
+                .outer
+                .is_some_and(|outer| type_tainted(sources, infos, memo, visiting, outer));
+        let value = own || promoted;
+        memo.insert(index, value);
+        visiting.remove(&index);
+        value
+    }
+    let mut dropped: FxHashSet<usize> = FxHashSet::default();
+    let mut decisions: FxHashMap<usize, bool> = FxHashMap::default();
+    for (ui, unit) in units.iter().enumerate() {
+        if unit.module.is_some() {
+            if infos.contains_key(&unit.file) {
+                dropped.insert(ui);
+            }
+            continue;
+        }
+        let Some(index) = sources.class_index(unit.class) else {
+            continue;
+        };
+        let class = &sources.classes()[index];
+        let Some(decl) = sources.class_node(index) else {
+            continue;
+        };
+        let info = infos.get(&unit.file);
+        let Some(info) = info else {
+            continue;
+        };
+        if unit.name.as_str().ends_with("/package-info") {
+            continue;
+        }
+        let tainted = type_tainted(sources, &infos, &mut tainted_memo, &mut visiting, index);
+        if matches!(class.kind, NestKind::Local | NestKind::Anonymous) {
+            let enclosing_method = decl
+                .ancestors()
+                .skip(1)
+                .find(|n| {
+                    matches!(
+                        n.kind(),
+                        METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL
+                    )
+                })
+                .map(|n| n.text_range());
+            let method_bad = enclosing_method.is_some_and(|r| info.method_ranges.contains(&r));
+            let type_bad = class.outer.is_some_and(|outer| {
+                type_tainted(sources, &infos, &mut tainted_memo, &mut visiting, outer)
+            }) || info.file_tagged;
+            if method_bad || type_bad {
+                dropped.insert(ui);
+                continue;
+            }
+        }
+        let mut effective = tainted;
+        if !effective && class.is_interface {
+            let nodes = method_nodes(&decl);
+            let by_pos: FxHashMap<TextSize, TextRange> =
+                nodes.iter().map(|n| (n.pos, n.range)).collect();
+            effective = unit.methods.iter().any(|m| {
+                m.flags.contains(Flags::ABSTRACT)
+                    && by_pos
+                        .get(&m.pos)
+                        .is_some_and(|r| info.method_ranges.contains(r))
+            });
+        }
+        decisions.insert(ui, effective);
+    }
+    let mut by_class: FxHashMap<merapi_model::ClassId, usize> = FxHashMap::default();
+    for (ui, unit) in units.iter().enumerate() {
+        by_class.entry(unit.class).or_insert(ui);
+    }
+    let mut seen_names: FxHashSet<merapi_span::Symbol> = FxHashSet::default();
+    let mut out: Vec<ClassUnit> = Vec::with_capacity(units.len());
+    for (ui, mut unit) in std::mem::take(units).into_iter().enumerate() {
+        if dropped.contains(&ui) {
+            continue;
+        }
+        let duplicate_name = !seen_names.insert(unit.name);
+        if duplicate_name && infos.contains_key(&unit.file) {
+            continue;
+        }
+        if unit.module.is_some() {
+            out.push(unit);
+            continue;
+        }
+        let Some(info) = infos.get(&unit.file) else {
+            out.push(unit);
+            continue;
+        };
+        let info_view = info;
+        if unit.name.as_str().ends_with("/package-info") {
+            unit.annotations.class.clear();
+            unit.annotations.class_types.clear();
+            unit.annotations.members.clear();
+            out.push(unit);
+            continue;
+        }
+        let Some(index) = sources.class_index(unit.class) else {
+            let host = unit.nest.host.unwrap_or(unit.class);
+            let host_tainted = by_class
+                .get(&host)
+                .and_then(|host_ui| decisions.get(host_ui))
+                .copied()
+                .unwrap_or(false);
+            if host_tainted {
+                continue;
+            }
+            out.push(unit);
+            continue;
+        };
+        let Some(decl) = sources.class_node(index) else {
+            out.push(unit);
+            continue;
+        };
+        let is_iface = sources.classes()[index].is_interface;
+        let is_enum = unit.flags.contains(Flags::ENUM);
+        let type_tainted_unit = decisions.get(&ui).copied().unwrap_or(false);
+        let nodes = method_nodes(&decl);
+        let node_by_pos: FxHashMap<TextSize, usize> =
+            nodes.iter().enumerate().map(|(i, n)| (n.pos, i)).collect();
+        let matched_range = |pos: TextSize| node_by_pos.get(&pos).map(|&i| nodes[i].range);
+        let file_data = &sources.files[sources.classes()[index].file];
+        let root = SyntaxNode::new_root(file_data.green.clone());
+        let imports = import_map(&root);
+        let package = file_data.package.as_str().to_string();
+        let class_bounds = decl
+            .children()
+            .find(|n| n.kind() == TYPE_PARAMETERS)
+            .and_then(ast::TypeParameters::cast)
+            .map(type_bounds)
+            .unwrap_or_default();
+        let fields_by_pos = field_syntax(&decl);
+        let mut kept_fields: Vec<crate::ir::FieldUnit> = Vec::new();
+        for mut f in std::mem::take(&mut unit.fields) {
+            if let Some((text, dims)) = fields_by_pos.get(&f.pos) {
+                if qualified_member_missing(model, &imports, &package, text) {
+                    continue;
+                }
+                if needs_patch(model, &imports, &package, &f.ty, &class_bounds)
+                    && let Some(seg) =
+                        slot_erasure(model, &imports, &f.ty, text, *dims, &class_bounds)
+                {
+                    f.descriptor = Symbol::intern(&seg);
+                }
+            }
+            kept_fields.push(f);
+        }
+        unit.fields = kept_fields;
+        for m in unit.methods.iter_mut() {
+            let Some(&ni) = node_by_pos.get(&m.pos) else {
+                continue;
+            };
+            let ms = &nodes[ni];
+            patch_method_descriptor(model, &imports, &package, m, ms, &class_bounds);
+        }
+        if type_tainted_unit {
+            unit.initializers.clear();
+            unit.uses_assert = false;
+            unit.assertions = None;
+            if is_enum {
+                unit.fields.retain(|f| {
+                    !(f.name.as_str() == "$VALUES" && f.flags.contains(Flags::SYNTHETIC))
+                });
+            }
+            let mut kept: Vec<MethodUnit> = Vec::new();
+            if is_iface {
+                kept.push(MethodUnit {
+                    name: merapi_span::Symbol::intern("<clinit>"),
+                    descriptor: merapi_span::Symbol::intern("()V"),
+                    flags: Flags(Flags::STATIC.0),
+                    kind: MethodKind::Method,
+                    ret: merapi_model::Type::Void,
+                    params: Vec::new(),
+                    locals: Vec::new(),
+                    body: Some(problem_body(
+                        syms,
+                        problem_string(&info_view.messages),
+                        info_view.first_pos(None, unit.decl_pos),
+                    )),
+                    pos: unit.decl_pos,
+                    header_end: unit.decl_pos,
+                    throws: Vec::new(),
+                    signature: None,
+                    frame: 0,
+                    param_flags: Vec::new(),
+                    param_names: Vec::new(),
+                    param_annos: Vec::new(),
+                });
+            }
+            let mut seen_pos: FxHashSet<TextSize> = FxHashSet::default();
+            for mut m in std::mem::take(&mut unit.methods) {
+                let matched = matched_range(m.pos);
+                if matched.is_none() && !is_implicit_ctor(&m) {
+                    continue;
+                }
+                if let Some(&ni) = node_by_pos.get(&m.pos) {
+                    let texts = nodes[ni].throws.clone();
+                    if !texts.is_empty() || matched.is_some() {
+                        m.throws = rebuild_throws(model, syms, &imports, &package, &texts);
+                    }
+                }
+                if matched.is_some() && !seen_pos.insert(m.pos) {
+                    continue;
+                }
+                if is_ctor(&m) {
+                    if let MethodKind::Constructor { calls_this, .. } = &mut m.kind {
+                        *calls_this = true;
+                    }
+                    clear_problem_flags(&mut m.flags);
+                    let pos = info_view.first_pos(None, m.pos);
+                    m.body = Some(problem_body(syms, problem_string(&info_view.messages), pos));
+                    kept.push(m);
+                } else if m.flags.contains(Flags::ABSTRACT) {
+                    m.body = None;
+                    kept.push(m);
+                } else {
+                    let msgs = if is_iface {
+                        Vec::new()
+                    } else {
+                        match matched {
+                            Some(range) => info_view.in_range(range),
+                            None => Vec::new(),
+                        }
+                    };
+                    clear_problem_flags(&mut m.flags);
+                    let pos = info_view.first_pos(matched, m.pos);
+                    m.body = Some(problem_body(syms, problem_string(&msgs), pos));
+                    kept.push(m);
+                }
+            }
+            unit.methods = kept;
+        } else {
+            let decl_range = decl.text_range();
+            let ctor_count = unit.methods.iter().filter(|m| is_ctor(m)).count();
+            let tag_implicit = info.ctor_implicit.contains(&decl_range);
+            let tag_single = info.ctor_single.contains(&decl_range) && ctor_count == 1;
+            for m in unit.methods.iter_mut() {
+                let matched = matched_range(m.pos);
+                let mut tainted = matched.is_some_and(|r| info.method_ranges.contains(&r));
+                if is_ctor(m) && is_implicit_ctor(m) && tag_implicit {
+                    tainted = true;
+                }
+                if is_ctor(m) && tag_single {
+                    tainted = true;
+                }
+                if !tainted {
+                    continue;
+                }
+                if let MethodKind::Constructor { calls_this, .. } = &mut m.kind {
+                    *calls_this = true;
+                }
+                clear_problem_flags(&mut m.flags);
+                if let Some(&ni) = node_by_pos.get(&m.pos) {
+                    let texts = nodes[ni].throws.clone();
+                    m.throws = rebuild_throws(model, syms, &imports, &package, &texts);
+                }
+                if is_ctor(m) {
+                    let pos = info_view.first_pos(None, m.pos);
+                    m.body = Some(problem_body(syms, problem_string(&info_view.messages), pos));
+                } else {
+                    let msgs = match matched {
+                        Some(range) => info_view.in_range(range),
+                        None => Vec::new(),
+                    };
+                    let pos = info_view.first_pos(matched, m.pos);
+                    m.body = Some(problem_body(syms, problem_string(&msgs), pos));
+                }
+            }
+        }
+        dedupe_methods(&mut unit.methods);
+        out.push(unit);
+    }
+    *units = out;
+}
+
+fn dedupe_methods(methods: &mut Vec<MethodUnit>) {
+    let mut seen: FxHashSet<(merapi_span::Symbol, merapi_span::Symbol)> = FxHashSet::default();
+    methods.retain(|m| seen.insert((m.name, m.descriptor)));
+}

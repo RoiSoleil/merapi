@@ -2318,7 +2318,9 @@ pub fn compile(
             }
             reporter.emit(&ecj);
             let push_todo = if options.ecj.is_some() {
-                !ecj_error_files.contains(&sources_db.files[sources_db.classes()[i].file].file)
+                options.ecj.as_ref().is_some_and(|c| c.proceed_on_error)
+                    || !ecj_error_files
+                        .contains(&sources_db.files[sources_db.classes()[i].file].file)
             } else {
                 reporter.error_count() == 0
             };
@@ -2387,6 +2389,27 @@ pub fn compile(
         }
         reporter.drain_late();
         reporter.emit(&recovered_clashes);
+        if options.ecj.as_ref().is_some_and(|c| c.proceed_on_error) {
+            let problems: Vec<_> = reporter
+                .ecj_buffered_errors()
+                .into_iter()
+                .enumerate()
+                .filter_map(|(seq, (d, mandatory))| {
+                    merapi_check::problem::problem_from(&d, mandatory, seq)
+                })
+                .collect();
+            let fatal_optional = options.ecj.as_ref().is_some_and(|c| {
+                c.get("org.eclipse.jdt.core.compiler.problem.fatalOptionalError")
+                    == crate::ecj::ENABLED
+            });
+            merapi_check::problem::stub_units(
+                &sources_db,
+                &model,
+                &mut todo,
+                &problems,
+                fatal_optional,
+            );
+        }
         if (reporter.error_count() > 0 && options.ecj.is_none()) || reporter.late_failed() {
             reporter.times.mark("report");
             reporter.emit(&drain_newer(&model, options));

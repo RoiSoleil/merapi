@@ -47,6 +47,7 @@ mod mref;
 mod nested;
 mod overloads;
 mod patterns;
+pub mod problem;
 mod records;
 mod resolve;
 mod sealed;
