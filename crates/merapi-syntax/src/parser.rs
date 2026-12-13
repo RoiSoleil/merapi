@@ -1,3 +1,5 @@
+use std::num::NonZeroU32;
+
 use merapi_diag::MessageKey;
 use merapi_span::{TextRange, TextSize};
 
@@ -107,7 +109,7 @@ impl Input {
 pub(crate) enum Event {
     Start {
         kind: SyntaxKind,
-        forward_parent: Option<u32>,
+        forward_parent: Option<NonZeroU32>,
     },
     Finish,
     Token {
@@ -320,7 +322,7 @@ impl CompletedMarker {
         new_pos.start = self.start;
         let idx = self.pos as usize;
         if let Event::Start { forward_parent, .. } = &mut p.events[idx] {
-            *forward_parent = Some(new_pos.pos - self.pos);
+            *forward_parent = NonZeroU32::new(new_pos.pos - self.pos);
         }
         new_pos
     }
@@ -1192,7 +1194,11 @@ pub(crate) fn build_tree(lexed: &Lexed<'_>, mut events: Vec<Event>) -> (rowan::G
     };
     let mut forward_parents: Vec<SyntaxKind> = Vec::new();
     for i in 0..events.len() {
-        match std::mem::replace(&mut events[i], Event::Tombstone) {
+        match events[i] {
+            Event::Start {
+                kind,
+                forward_parent: None,
+            } => builder.start_node(kind),
             Event::Start {
                 kind,
                 forward_parent,
@@ -1201,7 +1207,7 @@ pub(crate) fn build_tree(lexed: &Lexed<'_>, mut events: Vec<Event>) -> (rowan::G
                 let mut idx = i;
                 let mut fp = forward_parent;
                 while let Some(fwd) = fp {
-                    idx += fwd as usize;
+                    idx += fwd.get() as usize;
                     fp = match std::mem::replace(&mut events[idx], Event::Tombstone) {
                         Event::Start {
                             kind,
@@ -1302,7 +1308,7 @@ impl<'s> GreenSink<'s> {
                     std::collections::hash_map::Entry::Vacant(entry) => entry
                         .insert(rowan::GreenNode::new(
                             kind.into(),
-                            self.children[first..].iter().cloned(),
+                            self.children.drain(first..),
                         ))
                         .clone(),
                 };
