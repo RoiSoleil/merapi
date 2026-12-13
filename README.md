@@ -22,6 +22,8 @@ Merapi is typically 3 to 30 times faster than a cold `javac` on a full module.
 
 A JDK must be installed: Merapi reads the platform classes (and `ct.sym` for `--release`) from it, and starts it when annotation processors or plug-ins are needed. Merapi uses the JDK given by `JAVA_HOME`, or the one found on `PATH`. Annotation processing needs a JDK 21 or later.
 
+Building from source requires Rust 1.100.1 or later. The workspace uses the stable Rust channel. Run `rustup update stable` to update an existing toolchain.
+
 ## Install
 
 Download the archive for your platform from the [releases page](https://github.com/RoiSoleil/merapi/releases) and unpack it: either a preview (`v0.1.0-preview.N`) or [`latest`](https://github.com/RoiSoleil/merapi/releases/tag/latest), rebuilt from the newest commit of `main` on every push. It contains:
