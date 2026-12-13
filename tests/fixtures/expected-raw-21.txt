@@ -39,6 +39,7 @@ basic/conditional-poly-classification
 basic/constant-true-assert-dropped
 basic/constants
 basic/control-flow
+basic/covariant-intersection-iterator
 basic/ctor-explicit-type-args
 basic/ctor-explicit-type-args-anon
 basic/ctor-ref-type-qualifier
@@ -120,7 +121,9 @@ basic/intersection-bound-member-return
 basic/intersection-bound-static-interface-methods
 basic/intersection-bound-thrown
 basic/intersection-thrown-substituted
+basic/intersection-typevar-covariant-bound
 basic/jump-threading
+basic/lambda-abstract-clone-target
 basic/lambda-basic
 basic/lambda-body-replay-phases
 basic/lambda-bridges-bridged-interface
@@ -154,6 +157,8 @@ basic/lambda-wildcard-arg-reattributed
 basic/linetable-implicit-ctor
 basic/local-anon-in-local-super-call
 basic/logic
+basic/lvti-nested-super-wildcard
+basic/lvti-nested-super-wildcard-object
 basic/m2-regressions
 basic/member-type-package-chain
 basic/member-type-via-type-variable

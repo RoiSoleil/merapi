@@ -1987,7 +1987,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return Expr::error(pos);
             }
         };
-        self.check_synthetic_class(&info.target, pos);
+        self.check_synthetic_class(&info.target, pos, true);
         let desc = info.desc.clone();
         if self.cx.sources.options.ecj.active && !self.speculative {
             let mut keys = self.ecj_capture_keys(q.ty());

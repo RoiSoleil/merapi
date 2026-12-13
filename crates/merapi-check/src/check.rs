@@ -311,6 +311,7 @@ impl ClassCx<'_> {
         pos: TextSize,
         m: &Meth<'_>,
         other: &Meth<'_>,
+        site: Option<&Type>,
     ) {
         let mf = m.info.flags;
         let of = other.info.flags;
@@ -357,7 +358,7 @@ impl ClassCx<'_> {
             );
             return;
         }
-        let (ok, unchecked, mres, ores) = self.result_check_warned(m, other);
+        let (ok, unchecked, mres, ores) = self.result_check_warned(m, other, site);
         if ok && unchecked {
             let verb = if !self.is_interface_class(other.owner) || self.is_interface_class(m.owner)
             {
@@ -452,7 +453,9 @@ impl ClassCx<'_> {
             return;
         }
         if let Some(mt) = self.types.mt {
-            let origin = mt.declared_type(self.class);
+            let origin = site
+                .cloned()
+                .unwrap_or_else(|| mt.declared_type(self.class));
             let mtype = mt.method_type(
                 &origin,
                 MethodId {
@@ -1320,7 +1323,7 @@ impl ClassCx<'_> {
                 } else {
                     self.class_pos()
                 };
-                self.check_override_pair(&mut out, pos, &imp, &abs);
+                self.check_override_pair(&mut out, pos, &imp, &abs, None);
             }
         }
         out
@@ -1330,6 +1333,7 @@ impl ClassCx<'_> {
         &self,
         bounds: &[Type],
         pos: TextSize,
+        desc: Option<MethodId>,
     ) -> Vec<Diagnostic> {
         let mut out = Vec::new();
         let Some(mt) = self.types.mt else {
@@ -1380,27 +1384,49 @@ impl ClassCx<'_> {
                 };
                 let abs_params = seen(&abs);
                 let abs_erased = mt.erasure_all(&abs_params);
-                let imp = chain.iter().find_map(|&c| {
-                    let info = self.model.complete(c).ok()?;
-                    info.methods.iter().enumerate().find_map(|(index, m)| {
-                        let cand = Meth {
-                            owner: c,
-                            index,
-                            info: m,
-                        };
-                        (m.name == absm.name
-                            && !m.is_constructor()
-                            && !m.is_static_init()
-                            && !m.flags.intersects(Flags(
-                                Flags::SYNTHETIC.0 | Flags::BRIDGE.0 | Flags::ABSTRACT.0,
-                            ))
-                            && !m.flags.contains(Flags::PRIVATE)
-                            && (c == sup || self.is_member_of(&cand, sup))
-                            && {
-                                let params = seen(&cand);
-                                params == abs_params || params == abs_erased
-                            })
-                        .then_some(cand)
+                let desc_imp = desc.and_then(|d| {
+                    let info = self.model.method(d)?;
+                    (info.name == absm.name
+                        && !info.is_constructor()
+                        && !info.is_static_init()
+                        && self.types.is_subclass(d.class, lc)
+                        && {
+                            let params: Vec<Type> = info
+                                .params
+                                .iter()
+                                .map(|p| mt.member_type_of(&site, d.class, p, false))
+                                .collect();
+                            params == abs_params || params == abs_erased
+                        })
+                    .then_some(Meth {
+                        owner: d.class,
+                        index: d.index as usize,
+                        info,
+                    })
+                });
+                let imp = desc_imp.or_else(|| {
+                    chain.iter().find_map(|&c| {
+                        let info = self.model.complete(c).ok()?;
+                        info.methods.iter().enumerate().find_map(|(index, m)| {
+                            let cand = Meth {
+                                owner: c,
+                                index,
+                                info: m,
+                            };
+                            (m.name == absm.name
+                                && !m.is_constructor()
+                                && !m.is_static_init()
+                                && !m.flags.intersects(Flags(
+                                    Flags::SYNTHETIC.0 | Flags::BRIDGE.0 | Flags::ABSTRACT.0,
+                                ))
+                                && !m.flags.contains(Flags::PRIVATE)
+                                && (c == sup || self.is_member_of(&cand, sup))
+                                && {
+                                    let params = seen(&cand);
+                                    params == abs_params || params == abs_erased
+                                })
+                            .then_some(cand)
+                        })
                     })
                 });
                 let Some(imp) = imp else {
@@ -1409,7 +1435,7 @@ impl ClassCx<'_> {
                 if imp.owner == abs.owner && std::ptr::eq(imp.info, abs.info) {
                     continue;
                 }
-                self.check_override_pair(&mut out, pos, &imp, &abs);
+                self.check_override_pair(&mut out, pos, &imp, &abs, Some(&site));
             }
         }
         out
@@ -1445,7 +1471,11 @@ impl ClassCx<'_> {
                 .chain(info.interface_bounds.iter())
                 .cloned()
                 .collect();
-            out.extend(self.check_synthetic_implementations(&bounds, crate::attr::start(&param)));
+            out.extend(self.check_synthetic_implementations(
+                &bounds,
+                crate::attr::start(&param),
+                None,
+            ));
         }
         out
     }
@@ -2391,7 +2421,7 @@ impl ClassCx<'_> {
                     None => self.overrides(&m, &other, self.class),
                 };
                 if overrides && !other.info.flags.contains(Flags::ABSTRACT) {
-                    self.check_override_pair(&mut out, pos, &m, &other);
+                    self.check_override_pair(&mut out, pos, &m, &other, None);
                 }
             }
         }
@@ -2510,11 +2540,16 @@ impl ClassCx<'_> {
     }
 
     fn result_check(&self, m: &Meth<'_>, other: &Meth<'_>) -> (bool, Type, Type) {
-        let (ok, _, mres, ores) = self.result_check_warned(m, other);
+        let (ok, _, mres, ores) = self.result_check_warned(m, other, None);
         (ok, mres, ores)
     }
 
-    fn result_check_warned(&self, m: &Meth<'_>, other: &Meth<'_>) -> (bool, bool, Type, Type) {
+    fn result_check_warned(
+        &self,
+        m: &Meth<'_>,
+        other: &Meth<'_>,
+        site: Option<&Type>,
+    ) -> (bool, bool, Type, Type) {
         let (mres, ores) = (self.ret_in(m), self.ret_in(other));
         if crate::enter::mentions_unresolved_class(self.model, &m.info.ret)
             || crate::enter::mentions_unresolved_class(self.model, &other.info.ret)
@@ -2529,7 +2564,9 @@ impl ClassCx<'_> {
                 self.ret_in(other),
             );
         };
-        let site = mt.declared_type(self.class);
+        let site = site
+            .cloned()
+            .unwrap_or_else(|| mt.declared_type(self.class));
         let mty = mt.method_type(&site, m.id());
         let oty = mt.method_type(&site, other.id());
         let otres = mt.subst(&oty.ret, &oty.tvar_types(), &mty.tvar_types());

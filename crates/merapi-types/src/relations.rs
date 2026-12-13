@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use merapi_model::{ClassId, PrimitiveType, Type, TypeVarId, Wildcard};
 
-use crate::infer::{BoundKind, InferenceContext};
+use crate::infer::{BoundKind, InferenceContext, VarKind};
 use crate::types::Types;
 use crate::warn::Warner;
 
@@ -37,8 +37,22 @@ impl Types<'_> {
         }
     }
 
-    fn add_bound_to(&self, ic: &InferenceContext, t: &Type, kind: BoundKind, bound: &Type) {
+    fn add_bound_to(
+        &self,
+        ic: &InferenceContext,
+        ics: Ics,
+        t: &Type,
+        kind: BoundKind,
+        bound: &Type,
+    ) {
         if let Type::Infer(v) = t {
+            if ic.kind_of(*v) == Some(VarKind::Captured)
+                && let Type::Infer(b) = bound
+                && let Some(owner) = self.undet(bound, ics)
+                && owner.kind_of(*b).is_some_and(|k| k != VarKind::Captured)
+            {
+                owner.add_bound(self, *b, kind.complement(), Type::Infer(*v));
+            }
             ic.add_bound(self, *v, kind, bound.clone());
         }
     }
@@ -143,7 +157,7 @@ impl Types<'_> {
                     } else if matches!(s, Type::Null) {
                         false
                     } else {
-                        self.add_bound_to(ic, t, BoundKind::Upper, s);
+                        self.add_bound_to(ic, ics, t, BoundKind::Upper, s);
                         true
                     }
                 }
@@ -388,7 +402,7 @@ impl Types<'_> {
                     return true;
                 }
                 if let Some(ic) = self.undet(t, ics) {
-                    self.add_bound_to(ic, t, BoundKind::Lower, s);
+                    self.add_bound_to(ic, ics, t, BoundKind::Lower, s);
                 }
                 true
             }
@@ -478,7 +492,7 @@ impl Types<'_> {
                     if matches!(s, Type::Error) {
                         return true;
                     }
-                    self.add_bound_to(ic, t, BoundKind::Eq, s);
+                    self.add_bound_to(ic, ics, t, BoundKind::Eq, s);
                     true
                 }
                 None => {
@@ -640,11 +654,11 @@ impl Types<'_> {
                     Wildcard::Unbounded => {}
                     Wildcard::Extends(_) => {
                         let b = self.wild_upper_bound(s);
-                        self.add_bound_to(ic, t, BoundKind::Upper, &b);
+                        self.add_bound_to(ic, ics, t, BoundKind::Upper, &b);
                     }
                     Wildcard::Super(_) => {
                         let b = self.wild_lower_bound(s);
-                        self.add_bound_to(ic, t, BoundKind::Lower, &b);
+                        self.add_bound_to(ic, ics, t, BoundKind::Lower, &b);
                     }
                 }
                 return true;

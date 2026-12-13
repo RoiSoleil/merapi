@@ -3360,12 +3360,83 @@ impl Attr<'_, '_> {
     }
 
     fn downward(&self, t: &Type) -> Option<Type> {
+        self.downward_depth(t, &mut Vec::new())
+    }
+
+    fn downward_depth(&self, t: &Type, seen: &mut Vec<u64>) -> Option<Type> {
         if !mentions_captured(t) {
             return Some(t.clone());
         }
         match t {
-            Type::Captured(c) if !matches!(c.lower, Type::Null) => self.downward(&c.lower),
-            Type::Array(c) => self.downward(c).map(Type::array),
+            Type::Captured(c) => {
+                if seen.contains(&c.id()) || seen.len() > 64 {
+                    return None;
+                }
+                if matches!(c.lower, Type::Null) {
+                    return None;
+                }
+                seen.push(c.id());
+                let lower = self.downward_depth(&c.lower, seen);
+                seen.pop();
+                lower
+            }
+            Type::Array(c) => self.downward_depth(c, seen).map(Type::array),
+            Type::Intersection(i) => {
+                let mut comps = Vec::new();
+                for c in i.components.iter() {
+                    comps.push(self.downward_depth(c, seen)?);
+                }
+                Some(Type::Intersection(Arc::new(
+                    merapi_model::IntersectionType {
+                        components: comps.into_boxed_slice(),
+                        all_interfaces: i.all_interfaces,
+                    },
+                )))
+            }
+            Type::Class(c) => {
+                let mut args = Vec::new();
+                for a in c.args.iter() {
+                    args.push(self.downward_arg(a, seen)?);
+                }
+                let outer = match &c.outer {
+                    Some(o) => Some(self.downward_depth(o, seen)?),
+                    None => None,
+                };
+                Some(Type::parameterized(c.class, args, outer))
+            }
+            Type::Wildcard(w) => match &**w {
+                merapi_model::Wildcard::Unbounded => Some(t.clone()),
+                merapi_model::Wildcard::Extends(b) => self
+                    .downward_depth(b, seen)
+                    .map(|b| Type::Wildcard(Arc::new(merapi_model::Wildcard::Extends(b)))),
+                merapi_model::Wildcard::Super(b) => {
+                    let bound = self.upward_depth(b, seen);
+                    Some(Type::Wildcard(Arc::new(merapi_model::Wildcard::Super(
+                        bound,
+                    ))))
+                }
+            },
+            _ => Some(t.clone()),
+        }
+    }
+
+    fn downward_arg(&self, a: &Type, seen: &mut Vec<u64>) -> Option<Type> {
+        if !mentions_captured(a) {
+            return Some(a.clone());
+        }
+        match a {
+            Type::Wildcard(w) => match &**w {
+                merapi_model::Wildcard::Unbounded => Some(a.clone()),
+                merapi_model::Wildcard::Extends(b) => self
+                    .downward_depth(b, seen)
+                    .map(|b| Type::Wildcard(Arc::new(merapi_model::Wildcard::Extends(b)))),
+                merapi_model::Wildcard::Super(b) => {
+                    let bound = self.upward_depth(b, seen);
+                    Some(Type::Wildcard(Arc::new(merapi_model::Wildcard::Super(
+                        bound,
+                    ))))
+                }
+            },
             _ => None,
         }
     }

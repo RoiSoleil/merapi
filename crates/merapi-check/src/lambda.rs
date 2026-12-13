@@ -741,7 +741,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
-    pub(crate) fn check_synthetic_class(&mut self, ty: &Type, pos: TextSize) {
+    pub(crate) fn check_synthetic_class(&mut self, ty: &Type, pos: TextSize, functional: bool) {
         if self.syms().ecj {
             return;
         }
@@ -750,7 +750,16 @@ impl<'a, 'c> Attr<'a, 'c> {
             Type::Class(_) => vec![ty.clone()],
             _ => return,
         };
-        let found = self.cx.check_synthetic_implementations(&bounds, pos);
+        let desc = if functional {
+            self.functional_class(ty).and_then(|c| {
+                self.types()
+                    .mt
+                    .and_then(|mt| mt.find_descriptor_symbol(c).ok())
+            })
+        } else {
+            None
+        };
+        let found = self.cx.check_synthetic_implementations(&bounds, pos, desc);
         self.diags.extend(found);
     }
 
@@ -1299,7 +1308,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.error(messages::INCOMPATIBLE_TYPES, at, &[found, req]);
             return self.recover_lambda(l);
         }
-        self.check_synthetic_class(&info.target, pos);
+        self.check_synthetic_class(&info.target, pos, true);
         let nparams = l.parameters().len();
         let unnamed_typed = self.syms().ecj
             && l.parameters()

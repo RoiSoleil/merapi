@@ -5954,7 +5954,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                         None => Type::intersection(comps.clone(), false),
                     };
                     if !self.speculative {
-                        self.check_synthetic_class(&Type::intersection(comps.clone(), false), pos);
+                        self.check_synthetic_class(
+                            &Type::intersection(comps.clone(), false),
+                            pos,
+                            false,
+                        );
                     }
                     (t, comps)
                 }
