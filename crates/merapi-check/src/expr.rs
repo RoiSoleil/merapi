@@ -552,7 +552,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             {
                 match self.select(accessible, exprs) {
                     Selection::None => {
-                        if self.source_erroneous_applicable(accessible, exprs) {
+                        if let Some((a, b, _)) = self.source_erroneous_ambiguous(accessible, exprs)
+                        {
+                            let (a, b) = (accessible[a].clone(), accessible[b].clone());
+                            let saved = std::mem::take(&mut self.diags);
+                            self.report_ambiguous(&a, &b, name, inapplicable_at);
+                            let ambiguous = std::mem::replace(&mut self.diags, saved);
+                            d.fallback = ambiguous.into_iter().take(1).collect();
+                        } else if self.source_erroneous_applicable(accessible, exprs) {
                             selected_found = true;
                         } else {
                             let saved = std::mem::take(&mut self.diags);
@@ -575,8 +582,22 @@ impl<'a, 'c> Attr<'a, 'c> {
                         let ambiguous = std::mem::replace(&mut self.diags, saved);
                         d.fallback = ambiguous.into_iter().take(1).collect();
                     }
-                    Selection::Found(..) => {
-                        selected_found = true;
+                    Selection::Found(_, phase) => {
+                        let ambiguous = self.source_erroneous_ambiguous(accessible, exprs).filter(
+                            |(_, _, err_phase)| {
+                                *err_phase <= phase
+                                    && !self.clean_beats_erroneous(accessible, exprs, *err_phase)
+                            },
+                        );
+                        if let Some((a, b, _)) = ambiguous {
+                            let (a, b) = (accessible[a].clone(), accessible[b].clone());
+                            let saved = std::mem::take(&mut self.diags);
+                            self.report_ambiguous(&a, &b, name, inapplicable_at);
+                            let replacements = std::mem::replace(&mut self.diags, saved);
+                            d.fallback = replacements.into_iter().take(1).collect();
+                        } else {
+                            selected_found = true;
+                        }
                     }
                 }
             }

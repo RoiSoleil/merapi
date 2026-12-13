@@ -2418,14 +2418,15 @@ impl Attr<'_, '_> {
         any
     }
 
+    fn erroneous_at(&self, t: &Type) -> bool {
+        matches!(t, Type::Error)
+            || matches!(t, Type::Class(c) if c.args.is_empty() && crate::enter::is_erroneous_class(self.model(), c.class))
+    }
+
     pub(crate) fn source_erroneous_applicable(&self, cands: &[Cand], args: &[Expr]) -> bool {
         if self.cx.sources.options.ecj.active {
             return false;
         }
-        let erroneous = |p: &Type| {
-            matches!(p, Type::Error)
-                || matches!(p, Type::Class(c) if c.args.is_empty() && crate::enter::is_erroneous_class(self.model(), c.class))
-        };
         cands.iter().any(|c| {
             if c.inaccessible || c.bad_type_args.is_some() || !self.erroneous_formal(c, true) {
                 return false;
@@ -2442,7 +2443,145 @@ impl Attr<'_, '_> {
                     } else {
                         c.params[i].clone()
                     };
-                    erroneous(&formal) || self.compatible(a, &formal, true)
+                    self.erroneous_at(&formal) || self.compatible(a, &formal, true)
+                })
+        })
+    }
+
+    fn err_applicable_in_phase(&self, c: &Cand, args: &[Expr], phase: u8) -> bool {
+        if c.inaccessible || c.bad_type_args.is_some() || !self.erroneous_formal(c, true) {
+            return false;
+        }
+        match phase {
+            1 | 2 => {
+                c.params.len() == args.len()
+                    && args
+                        .iter()
+                        .zip(&c.params)
+                        .all(|(a, p)| self.erroneous_at(p) || self.compatible(a, p, phase == 2))
+            }
+            _ => {
+                c.varargs
+                    && !c.params.is_empty()
+                    && args.len() + 1 >= c.params.len()
+                    && args.iter().enumerate().all(|(i, a)| {
+                        let formal = c.vararg_param(i);
+                        self.erroneous_at(&formal) || self.compatible(a, &formal, true)
+                    })
+            }
+        }
+    }
+
+    fn erroneous_more_specific(&self, a: &Cand, b: &Cand, phase: u8, k: usize) -> bool {
+        let types = self.types();
+        let lower = |mut t: Type| {
+            while let Type::Captured(c) = &t {
+                t = c.lower.clone();
+            }
+            t
+        };
+        let subtype_or_erroneous = |x: &Type, y: &Type| {
+            self.erroneous_at(x) || self.erroneous_at(y) || types.is_subtype(&lower(x.clone()), y)
+        };
+        if phase < 3 {
+            a.params.len() == b.params.len()
+                && a.params
+                    .iter()
+                    .zip(&b.params)
+                    .all(|(x, y)| subtype_or_erroneous(x, y))
+        } else {
+            let ok = (0..k).all(|i| subtype_or_erroneous(&a.vararg_param(i), &b.vararg_param(i)));
+            if b.params.len() == k + 1 {
+                ok && subtype_or_erroneous(&a.vararg_param(k), &b.vararg_param(k))
+            } else {
+                ok
+            }
+        }
+    }
+
+    pub(crate) fn source_erroneous_ambiguous(
+        &self,
+        cands: &[Cand],
+        args: &[Expr],
+    ) -> Option<(usize, usize, u8)> {
+        if self.cx.sources.options.ecj.active {
+            return None;
+        }
+        let phase = (1..=3).find(|&p| {
+            cands
+                .iter()
+                .any(|c| self.err_applicable_in_phase(c, args, p))
+        })?;
+        let applicable: Vec<usize> = (0..cands.len())
+            .filter(|&i| self.err_applicable_in_phase(&cands[i], args, phase))
+            .collect();
+        if applicable.len() < 2 {
+            return None;
+        }
+        let k = args.len();
+        let pair = |m1: usize, m2: usize| -> Pick {
+            let a_more = self.erroneous_more_specific(&cands[m1], &cands[m2], phase, k);
+            let b_more = self.erroneous_more_specific(&cands[m2], &cands[m1], phase, k);
+            if a_more && !b_more {
+                Pick::Found(m1)
+            } else if b_more && !a_more {
+                Pick::Found(m2)
+            } else {
+                Pick::Ambiguous(vec![m2, m1])
+            }
+        };
+        let mut best: Option<Pick> = None;
+        for m in scope_order(cands, &applicable) {
+            best = Some(match best {
+                None => Pick::Found(m),
+                Some(Pick::Found(b)) => pair(m, b),
+                Some(Pick::Ambiguous(mut list)) => {
+                    let mut m_more = true;
+                    let mut all_more = true;
+                    for &s in &list {
+                        let r = pair(m, s);
+                        m_more &= r == Pick::Found(m);
+                        all_more &= r == Pick::Found(s);
+                    }
+                    if m_more {
+                        Pick::Found(m)
+                    } else {
+                        if !all_more && !list.contains(&m) {
+                            list.insert(0, m);
+                        }
+                        Pick::Ambiguous(list)
+                    }
+                }
+            });
+        }
+        match best {
+            Some(Pick::Ambiguous(list)) if list.len() >= 2 => {
+                let n = list.len();
+                Some((list[n - 1], list[n - 2], phase))
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn clean_beats_erroneous(&self, cands: &[Cand], args: &[Expr], phase: u8) -> bool {
+        if self.cx.sources.options.ecj.active {
+            return false;
+        }
+        let err_indices: Vec<usize> = (0..cands.len())
+            .filter(|&i| self.err_applicable_in_phase(&cands[i], args, phase))
+            .collect();
+        if err_indices.is_empty() {
+            return false;
+        }
+        let k = args.len();
+        cands.iter().any(|c| {
+            if c.inaccessible || c.bad_type_args.is_some() || self.erroneous_formal(c, true) {
+                return false;
+            }
+            (1..=phase).any(|p| self.applicable(c, args, p))
+                && err_indices.iter().all(|&ei| {
+                    self.erroneous_more_specific(c, &cands[ei], phase, k)
+                        && !self.erroneous_more_specific(&cands[ei], c, phase, k)
                 })
         })
     }
