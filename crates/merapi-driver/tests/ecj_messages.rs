@@ -11814,6 +11814,127 @@ fn raw_field_two_captures_numbered_like_ecj() {
 }
 
 #[test]
+fn unchecked_generic_method_two_capture_args_numbered_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "import java.util.List;\npublic class T { static class S { <A,B> void f(List<A> x, Object y, Object z){} } void m(List l, List<? super String> w1, List<?> w2){ S s = new S(); s.f(l, w1, w2); } }\n",
+        )],
+        &["--release", "21", "-warn:-raw", "-err:+unchecked"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[
+            (
+                'E',
+                150,
+                14,
+                "Type safety: Unchecked invocation f(List, List<capture#1-of ? super String>, List<capture#2-of ?>) of the generic method f(List<A>, Object, Object) of type T.S"
+            ),
+            (
+                'E',
+                154,
+                1,
+                "Type safety: The expression of type List needs unchecked conversion to conform to List<Object>"
+            ),
+        ])
+    );
+}
+
+#[test]
+fn unchecked_generic_constructor_two_capture_args_numbered_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "import java.util.List;\npublic class T { static class D { <A,B> D(List<A> x, Object y, Object z){} } void m(List l, List<? super String> w1, List<?> w2){ D d = new D(l, w1, w2); } }\n",
+        )],
+        &["--release", "21", "-warn:-raw", "-err:+unchecked"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[
+            ('W', 132, 1, "The value of the local variable d is not used"),
+            (
+                'E',
+                136,
+                16,
+                "Type safety: Unchecked invocation D(List, List<capture#1-of ? super String>, List<capture#2-of ?>) of the generic constructor D(List<A>, Object, Object) of type T.D"
+            ),
+            (
+                'E',
+                142,
+                1,
+                "Type safety: The expression of type List needs unchecked conversion to conform to List<Object>"
+            ),
+        ])
+    );
+}
+
+#[test]
+fn unchecked_generic_method_repeated_capture_arg_numbered_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "import java.util.List;\npublic class T { static class S { <A,B> void f(List<A> x, Object y, Object z){} } void m(List l, List<?> w){ S s = new S(); s.f(l, w, w); } }\n",
+        )],
+        &["--release", "21", "-warn:-raw", "-err:+unchecked"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[
+            (
+                'E',
+                124,
+                12,
+                "Type safety: Unchecked invocation f(List, List<capture#1-of ?>, List<capture#2-of ?>) of the generic method f(List<A>, Object, Object) of type T.S"
+            ),
+            (
+                'E',
+                128,
+                1,
+                "Type safety: The expression of type List needs unchecked conversion to conform to List<Object>"
+            ),
+        ])
+    );
+}
+
+#[test]
+fn unchecked_generic_method_multi_capture_args_numbered_like_ecj() {
+    let Some(actual) = ecj_problem_marks(
+        &[(
+            "T.java",
+            "import java.util.List;\nimport java.util.Map;\npublic class T { static class S { <U> void f(List<U> x, Map<?,?> y, Map<?,?> z){} } void m(List l, Map<?,?> w1, Map<?,?> w2){ S s = new S(); s.f(l, w1, w2); } }\n",
+        )],
+        &["--release", "21", "-warn:-raw", "-err:+unchecked"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        actual,
+        marks(&[
+            (
+                'E',
+                141,
+                14,
+                "Type safety: Unchecked invocation f(List, Map<capture#1-of ?,capture#2-of ?>, Map<capture#3-of ?,capture#4-of ?>) of the generic method f(List<U>, Map<?,?>, Map<?,?>) of type T.S"
+            ),
+            (
+                'E',
+                145,
+                1,
+                "Type safety: The expression of type List needs unchecked conversion to conform to List<Object>"
+            ),
+        ])
+    );
+}
+
+#[test]
 fn raw_field_intersection_keeps_object_like_ecj() {
     let Some(actual) = ecj_problem_marks(
         &[(

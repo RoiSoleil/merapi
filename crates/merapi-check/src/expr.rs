@@ -3014,6 +3014,35 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub(crate) fn ecj_render_type(&self, t: &Type) -> String {
+        let mut captures = 0u32;
+        let mut seen: Vec<(String, u32)> = Vec::new();
+        self.ecj_render_type_into(t, &mut captures, &mut seen)
+    }
+
+    pub(crate) fn ecj_render_types(&self, ts: &[Type]) -> Vec<String> {
+        let mut captures = 0u32;
+        let mut seen: Vec<(String, u32)> = Vec::new();
+        ts.iter()
+            .map(|t| self.ecj_render_type_into(t, &mut captures, &mut seen))
+            .collect()
+    }
+
+    pub(crate) fn ecj_render_args(&self, ts: &[Type]) -> Vec<String> {
+        let mut captures = 0u32;
+        ts.iter()
+            .map(|t| {
+                let mut seen: Vec<(String, u32)> = Vec::new();
+                self.ecj_render_type_into(t, &mut captures, &mut seen)
+            })
+            .collect()
+    }
+
+    fn ecj_render_type_into(
+        &self,
+        t: &Type,
+        captures: &mut u32,
+        seen: &mut Vec<(String, u32)>,
+    ) -> String {
         fn has_unresolved(t: &Type) -> bool {
             match t {
                 Type::Error | Type::Infer(_) => true,
@@ -3037,7 +3066,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if has_unresolved(t) {
             self.types().display(t)
         } else {
-            self.ecj_captured_type(t)
+            self.ecj_captured_type_into(t, captures, seen)
         }
     }
 

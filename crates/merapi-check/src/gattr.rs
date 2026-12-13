@@ -296,18 +296,22 @@ impl Attr<'_, '_> {
                     );
                 if parameterized_alloc {
                     let n = cand.params.len();
-                    let params = cand
+                    let varargs_last =
+                        cand.varargs && matches!(cand.params.last(), Some(Type::Array(_)));
+                    let pts: Vec<Type> = cand
                         .params
                         .iter()
                         .enumerate()
                         .map(|(i, p)| match p {
-                            Type::Array(e) if cand.varargs && i + 1 == n => {
-                                format!("{}...", self.ecj_render_type(e))
-                            }
-                            t => self.ecj_render_type(t),
+                            Type::Array(e) if cand.varargs && i + 1 == n => (**e).clone(),
+                            t => t.clone(),
                         })
-                        .collect::<Vec<_>>()
-                        .join(", ");
+                        .collect();
+                    let mut rendered = self.ecj_render_types(&pts);
+                    if varargs_last && let Some(last) = rendered.last_mut() {
+                        last.push_str("...");
+                    }
+                    let params = rendered.join(", ");
                     let args = [short.raw_short(m.class), params, short.short_class(m.class)];
                     self.warn(
                         "unchecked",
@@ -330,11 +334,11 @@ impl Attr<'_, '_> {
                     } else {
                         cand.name.to_string()
                     };
-                    let shown_args = args
+                    let captured: Vec<Type> = args
                         .iter()
-                        .map(|a| self.ecj_render_type(&self.ecj_direct_capture(&a.ty)))
-                        .collect::<Vec<_>>()
-                        .join(", ");
+                        .map(|a| self.ecj_direct_capture(&a.ty))
+                        .collect();
+                    let shown_args = self.ecj_render_args(&captured).join(", ");
                     let args = [name, self.ecj_orig_params(cand), owner, shown_args];
                     self.warn("unchecked", key, ecj_at, &args);
                 }
