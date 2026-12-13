@@ -606,22 +606,17 @@ fn compile(
         let _ = write!(out.stderr, "{}", emitter.emit(&diagnostic, sources));
         return ExitCode::CommandLine;
     }
-    let mut module_sources = Vec::new();
-    if let Some(list) = &options.modules.module {
+    let paths = if let Some(list) = &options.modules.module {
         match modules::module_sources(options, list) {
-            Ok(found) => module_sources = found,
+            Ok(found) => found,
             Err(diagnostic) => {
                 let _ = write!(out.stderr, "{}", emitter.emit(&diagnostic, sources));
                 return ExitCode::CommandLine;
             }
         }
-    }
-    let paths: Vec<std::path::PathBuf> = options
-        .sources
-        .iter()
-        .cloned()
-        .chain(module_sources)
-        .collect();
+    } else {
+        options.sources.clone()
+    };
     if paths.is_empty() && options.modules.module.is_some() {
         return ExitCode::Ok;
     }

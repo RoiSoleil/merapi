@@ -1828,6 +1828,16 @@ pub fn compile(
             continue;
         }
         reporter.emit(&implicit_diagnostics[emitted_implicit..]);
+        let mut recovered_clashes = crate::modules::recovered_module_clash_diagnostics(
+            options,
+            &model,
+            &clash_roots,
+            &clash_spanned,
+            lint_javac >= 26,
+        );
+        if let Some(buffer) = &mut reporter.buffer {
+            crate::modules::insert_recovered_clashes(&model, buffer, &mut recovered_clashes);
+        }
         reporter.flush();
         reporter.error_count();
         for (name, file) in &requested_classes {
@@ -2354,13 +2364,7 @@ pub fn compile(
             reporter.emit(&late);
         }
         reporter.drain_late();
-        reporter.emit(&crate::modules::recovered_module_clash_diagnostics(
-            options,
-            &model,
-            &clash_roots,
-            &clash_spanned,
-            lint_javac >= 26,
-        ));
+        reporter.emit(&recovered_clashes);
         if (reporter.error_count() > 0 && options.ecj.is_none()) || reporter.late_failed() {
             reporter.times.mark("report");
             reporter.emit(&drain_newer(&model, options));

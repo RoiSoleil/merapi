@@ -192,6 +192,91 @@ fn fixture(root: &Path, name: &str, files: &[(&str, &str)], options: &[&str]) ->
     }
 }
 
+fn module_command(root: &Path) -> Command {
+    write(root, "src/a/module-info.java", "module a {}\n");
+    write(
+        root,
+        "src/a/a/api/Api.java",
+        "package a.api; public class Api {}\n",
+    );
+    let mut command = Command::new(env!("CARGO_BIN_EXE_merapi"));
+    command
+        .current_dir(root)
+        .env_remove("JDK_JAVAC_OPTIONS")
+        .args(["-d", "out", "--module-source-path", "src", "--module", "a"]);
+    command
+}
+
+#[test]
+fn module_expansion_does_not_hide_missing_explicit_sources() {
+    let work = tempfile::tempdir().unwrap();
+    let output = module_command(work.path())
+        .args(["--mode=javac", "src/a/missing/../module-info.java"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("file not found:") && stderr.contains("module-info.java"),
+        "{stderr}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn module_expansion_checks_the_name_of_a_discovered_symlink() {
+    let work = tempfile::tempdir().unwrap();
+    let mut command = module_command(work.path());
+    std::os::unix::fs::symlink("Api.java", work.path().join("src/a/a/api/Other.java")).unwrap();
+    let output = command
+        .args(["--mode=javac", "-XDrawDiagnostics"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("Other.java:1:23: compiler.err.class.public.should.be.in.file"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn ecj_module_expansion_keeps_explicit_sources() {
+    let work = tempfile::tempdir().unwrap();
+    let output = module_command(work.path())
+        .env("JDK_JAVAC_OPTIONS", "--mode=ecj")
+        .arg("src/a/a/api/Api.java")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(255), "{stderr}");
+    assert!(stderr.contains("already defined"), "{stderr}");
+}
+
+#[test]
+fn module_expansion_keeps_distinct_sources_with_the_same_class() {
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let info = write(root, "src/d/module-info.java", "module d {}\n");
+    let a = write(root, "src/d/app/A.java", "package app; class D {}\n");
+    let b = write(root, "src/d/app/B.java", "package app; class D {}\n");
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(root)
+        .args(["--mode=javac", "-XDrawDiagnostics", "-d", "out"])
+        .args(["--module-source-path", "src", "--module", "d"])
+        .args([info, a, b])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let errors = oracle::raw_diagnostic_lines(&stderr);
+    assert_eq!(errors.len(), 1, "{stderr}");
+    assert!(
+        errors[0].ends_with("compiler.err.duplicate.class: app.D"),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn module_path_matches_javac() {
     let Some(jdk) = jdk::latest() else {

@@ -872,6 +872,41 @@ pub(crate) fn clash_roots(
     (roots, spanned)
 }
 
+pub(crate) fn insert_recovered_clashes(
+    model: &merapi_model::Model,
+    diagnostics: &mut Vec<Diagnostic>,
+    clashes: &mut Vec<Diagnostic>,
+) {
+    use merapi_check::messages as cm;
+
+    if clashes.is_empty() {
+        return;
+    }
+    let mut ordered = Vec::with_capacity(diagnostics.len() + clashes.len());
+    for diagnostic in diagnostics.drain(..) {
+        if !clashes.is_empty()
+            && matches!(
+                diagnostic.key,
+                cm::PACKAGE_NOT_VISIBLE_DOES_NOT_READ
+                    | cm::PACKAGE_NOT_VISIBLE_NOT_IN_GRAPH
+                    | cm::PACKAGE_NOT_VISIBLE_NOT_EXPORTED
+                    | cm::PACKAGE_NOT_VISIBLE_NOT_EXPORTED_TO
+                    | cm::PACKAGE_NOT_VISIBLE_NOT_EXPORTED_TO_UNNAMED
+            )
+            && let Some(owner) = diagnostic.args.get(1).and_then(|name| model.module(name))
+        {
+            for module in model.completed_modules(&[owner], false) {
+                let name = model.module_name(module);
+                ordered.extend(clashes.extract_if(.., |d| {
+                    d.args.first().is_some_and(|arg| arg == name.as_str())
+                }));
+            }
+        }
+        ordered.push(diagnostic);
+    }
+    *diagnostics = ordered;
+}
+
 pub fn recovered_module_clash_diagnostics(
     options: &Options,
     model: &merapi_model::Model,
@@ -1173,7 +1208,13 @@ pub fn module_sources(options: &Options, modules: &str) -> Result<Vec<PathBuf>, 
         )));
     }
     let dirs = module_dirs(&options.modules.module_source_path);
-    let mut out = Vec::new();
+    let ecj = options.mode == merapi_diag::Mode::Ecj;
+    let mut out = if ecj {
+        options.sources.clone()
+    } else {
+        Vec::new()
+    };
+    let mut seen = std::collections::HashSet::new();
     for name in modules.split(',').filter(|m| !m.is_empty()) {
         let found: Vec<&PathBuf> = dirs
             .iter()
@@ -1186,7 +1227,29 @@ pub fn module_sources(options: &Options, modules: &str) -> Result<Vec<PathBuf>, 
             ));
         }
         for dir in found {
-            collect_java(dir, &mut out);
+            if ecj {
+                collect_java(dir, &mut out);
+                continue;
+            }
+            let root = absolute(dir);
+            let mut discovered = Vec::new();
+            collect_java(dir, &mut discovered);
+            out.extend(discovered.into_iter().filter(|path| {
+                path.strip_prefix(dir)
+                    .ok()
+                    .is_none_or(|relative| seen.insert(root.join(relative)))
+            }));
+        }
+    }
+    if !ecj {
+        for path in &options.sources {
+            if !path.is_file()
+                || std::fs::canonicalize(path)
+                    .ok()
+                    .is_none_or(|key| seen.insert(key))
+            {
+                out.push(path.clone());
+            }
         }
     }
     Ok(out)
