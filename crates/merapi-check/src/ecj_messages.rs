@@ -327,6 +327,16 @@ pub const UNSAFE_RAW_FIELD_ASSIGNMENT: MessageKey = ecj(
     "Type safety: The field {1} from the raw type {2} is assigned a value of type {0}. References to generic type {3} should be parameterized",
 );
 
+pub const CANNOT_OVERRIDE_STATIC_WITH_INSTANCE: MessageKey = ecj(
+    "W4582",
+    "This instance method cannot override the static method from {0}",
+);
+
+pub const CANNOT_HIDE_INSTANCE_WITH_STATIC: MessageKey = ecj(
+    "W4583",
+    "This static method cannot hide the instance method from {0}",
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -340,5 +350,7 @@ mod tests {
         assert_eq!(UNSAFE_RAW_GENERIC_CONSTRUCTOR.code, "W4579");
         assert_eq!(UNSAFE_RAW_GENERIC_METHOD.code, "W4580");
         assert_eq!(UNSAFE_RAW_FIELD_ASSIGNMENT.code, "W4581");
+        assert_eq!(CANNOT_OVERRIDE_STATIC_WITH_INSTANCE.code, "W4582");
+        assert_eq!(CANNOT_HIDE_INSTANCE_WITH_STATIC.code, "W4583");
     }
 }

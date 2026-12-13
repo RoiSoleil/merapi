@@ -12840,3 +12840,99 @@ fn name_clash_messages_read_like_ecj() {
         ])
     );
 }
+
+#[test]
+fn static_instance_messages_read_like_ecj() {
+    let expected = |lines: &[&str]| -> String {
+        let mut text = lines.join("\n");
+        text.push('\n');
+        text
+    };
+    let Some(text) = ecj_full_text(
+        "P.java",
+        "public class P {\n\tstatic void sm(int c) {}\n\tvoid im(int c) {}\n}\nclass C extends P {\n\tvoid sm(int c) {}\n\tstatic void im(int c) {}\n}\n",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in P.java (at line 6)",
+            "\tvoid sm(int c) {}",
+            "\t     ^^^^^^^^^",
+            "This instance method cannot override the static method from P",
+            "----------",
+            "2. ERROR in P.java (at line 7)",
+            "\tstatic void im(int c) {}",
+            "\t            ^^^^^^^^^",
+            "This static method cannot hide the instance method from P",
+            "----------",
+            "2 problems (2 errors)",
+        ])
+    );
+    let Some(text) = ecj_full_text(
+        "A.java",
+        "class Y<T> {}\nclass A {\n\tstatic void d(Y<Integer> y) {}\n\tvoid b(Y<Integer> y) {}\n}\nclass C extends A {\n\tvoid d(Y<String> y) {}\n\tvoid b(Y<String> y) {}\n}\n",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in A.java (at line 7)",
+            "\tvoid d(Y<String> y) {}",
+            "\t     ^^^^^^^^^^^^^^",
+            "Name clash: The method d(Y<String>) of type C has the same erasure as d(Y<Integer>) of type A but does not hide it",
+            "----------",
+            "2. ERROR in A.java (at line 8)",
+            "\tvoid b(Y<String> y) {}",
+            "\t     ^^^^^^^^^^^^^^",
+            "Name clash: The method b(Y<String>) of type C has the same erasure as b(Y<Integer>) of type A but does not override it",
+            "----------",
+            "2 problems (2 errors)",
+        ])
+    );
+    let Some(text) = ecj_full_text(
+        "I.java",
+        "interface I<T> { void i(T t); }\nclass Q implements I<String> { public static void i(String t) {} }\n",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in I.java (at line 2)",
+            "\tclass Q implements I<String> { public static void i(String t) {} }",
+            "\t                                                  ^^^^^^^^^^^",
+            "This static method cannot hide the instance method from I<String>",
+            "----------",
+            "1 problem (1 error)",
+        ])
+    );
+    let Some(text) = ecj_full_text(
+        "I.java",
+        "class Y<T> {}\ninterface I { void i(Y<Integer> y); }\nclass Q implements I { public static void i(Y<String> y) {} }\n",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in I.java (at line 3)",
+            "\tclass Q implements I { public static void i(Y<String> y) {} }",
+            "\t      ^",
+            "The type Q must implement the inherited abstract method I.i(Y<Integer>)",
+            "----------",
+            "2. ERROR in I.java (at line 3)",
+            "\tclass Q implements I { public static void i(Y<String> y) {} }",
+            "\t                                          ^^^^^^^^^^^^^^",
+            "Name clash: The method i(Y<String>) of type Q has the same erasure as i(Y<Integer>) of type I but does not hide it",
+            "----------",
+            "2 problems (2 errors)",
+        ])
+    );
+}

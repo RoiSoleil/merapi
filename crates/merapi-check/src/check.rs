@@ -320,6 +320,26 @@ impl ClassCx<'_> {
         {
             return;
         }
+        if self.sources.options.ecj.active
+            && mf.contains(Flags::STATIC) != of.contains(Flags::STATIC)
+        {
+            let key = if mf.contains(Flags::STATIC) {
+                crate::ecj_messages::CANNOT_HIDE_INSTANCE_WITH_STATIC
+            } else {
+                crate::ecj_messages::CANNOT_OVERRIDE_STATIC_WITH_INSTANCE
+            };
+            let at = if m.owner == self.class {
+                self.ecj_header_span_for(m.index, pos)
+            } else {
+                Span::new(self.file, TextRange::empty(pos))
+            };
+            out.push(
+                Diagnostic::error(key)
+                    .arg(self.ecj_inherited_owner_name(other, site))
+                    .at(at),
+            );
+            return;
+        }
         if mf.contains(Flags::STATIC) && !of.contains(Flags::STATIC) {
             let frag = self.cannot_override(m, other, false);
             self.override_error(out, pos, messages::OVERRIDE_STATIC, frag, vec![]);
@@ -671,6 +691,17 @@ impl ClassCx<'_> {
         Span::new(self.file, TextRange::new(start, end))
     }
 
+    fn ecj_header_span_for(&self, index: usize, fallback: TextSize) -> Span {
+        let member = match self.header.methods.get(index) {
+            Some(MethodSource::Declared { member }) => *member,
+            _ => return Span::new(self.file, TextRange::empty(fallback)),
+        };
+        match self.members().get(member) {
+            Some(m) => self.ecj_header_span(m),
+            None => Span::new(self.file, TextRange::empty(fallback)),
+        }
+    }
+
     fn ecj_abstract_shown(&self) -> String {
         match self.model.complete(self.class) {
             Ok(info) if matches!(info.nesting, merapi_model::Nesting::Anonymous { .. }) => {
@@ -961,6 +992,34 @@ impl ClassCx<'_> {
             }
             _ => self.types.display(&self.types.this_type(class)),
         }
+    }
+
+    fn ecj_inherited_owner_name(&self, other: &Meth<'_>, site: Option<&Type>) -> String {
+        if let Some(mt) = self.types.mt {
+            let origin = site
+                .cloned()
+                .unwrap_or_else(|| mt.declared_type(self.class));
+            if let Some(t) = mt.as_super(&origin, other.owner) {
+                let shown = self.types.display(&t);
+                if let Ok(info) = self.model.complete(other.owner)
+                    && matches!(info.nesting, merapi_model::Nesting::Member { .. })
+                    && info
+                        .flags
+                        .intersects(Flags(Flags::STATIC.0 | Flags::INTERFACE.0))
+                {
+                    let merapi_model::Nesting::Member { outer } = info.nesting else {
+                        return shown;
+                    };
+                    let prefix = self.ecj_raw_name(outer);
+                    if shown == prefix || shown.starts_with(&format!("{prefix}.")) {
+                        return shown;
+                    }
+                    return format!("{prefix}.{shown}");
+                }
+                return shown;
+            }
+        }
+        self.ecj_owner_name(other.owner)
     }
 
     fn ecj_raw_name(&self, class: ClassId) -> String {
@@ -2220,7 +2279,11 @@ impl ClassCx<'_> {
         let sym = m.id();
         let needed: Vec<bool> = if is_static {
             (0..n)
-                .map(|a| keys[a] == key && !self.is_interface_class(cands[a].0.class))
+                .map(|a| {
+                    keys[a] == key
+                        && (!self.is_interface_class(cands[a].0.class)
+                            || self.sources.options.ecj.active)
+                })
                 .collect()
         } else {
             let paired: Vec<bool> = (0..n)
@@ -2325,6 +2388,48 @@ impl ClassCx<'_> {
             for (b, &(m2, info2)) in cands.iter().enumerate() {
                 if b == a || keys[b] != keys[a] || subsig[b] {
                     continue;
+                }
+                if ecj && m1 == sym && m2.class != self.class && info2.flags.contains(Flags::STATIC)
+                {
+                    let other = Meth {
+                        owner: m2.class,
+                        index: m2.index as usize,
+                        info: info2,
+                    };
+                    let shown: Vec<Type> = [m.info, info2]
+                        .into_iter()
+                        .flat_map(|i| {
+                            i.type_params
+                                .iter()
+                                .map(|v| Type::TypeVar(*v))
+                                .chain(i.params.iter().cloned())
+                        })
+                        .collect();
+                    let (sym_desc, other_desc, owner1, owner2, where_clause) =
+                        self.types.with_distinct_type_vars(&shown, || {
+                            (
+                                self.method_desc(m),
+                                self.method_desc(&other),
+                                self.ecj_owner_name(m.owner),
+                                if raw_owner(m2.class) {
+                                    self.owner_name(m2.class)
+                                } else {
+                                    self.ecj_owner_name(m2.class)
+                                },
+                                crate::attr::Attr::new(self, false).where_clause(&shown),
+                            )
+                        });
+                    out.push(
+                        Diagnostic::error(messages::NAME_CLASH_SAME_ERASURE_NO_HIDE)
+                            .arg(sym_desc)
+                            .arg(owner1)
+                            .arg(other_desc)
+                            .arg(owner2)
+                            .arg(where_clause)
+                            .at(self.ecj_header_span(member)),
+                    );
+                    self.clashed.borrow_mut().push(m.index);
+                    return;
                 }
                 let name = m.info.name.as_str();
                 let d = if m1 == sym {
