@@ -40,10 +40,14 @@ compile_steps() {
         end { active = 0 }
         /^@/ { continued = 0 }
         /^@clean/ { exit 1 }
+        $1 == "@run" && $2 == "compile" { sub(/^@run[[:space:]]+compile/, "@compile") }
         /^@run/ { if (++runs > 1) exit 1 }
         /^@compile/ {
             if (runs || $1 != "@compile" || NF < 2) exit 1
-            for (i = 2; i <= NF; i++)
+            i = 2
+            while (i <= NF && $i ~ /^(-parameters|-g|-g:none)$/) i++
+            if (i > NF) exit 1
+            for (; i <= NF; i++)
                 if ($i !~ /^([[:alnum:]_$-]+\/)*[[:alnum:]_$][[:alnum:]_$-]*\.java$/) exit 1
             $1 = ""
             print substr($0, 2)
@@ -56,7 +60,7 @@ compile_steps() {
 
 compile() {
     local dest=$1 step
-    local -a sources
+    local -a sources flags
     shift
     if [ -z "$steps" ]; then
         "$@" -nowarn -d "$dest" "$f"
@@ -64,7 +68,12 @@ compile() {
     fi
     while IFS= read -r step; do
         read -r -a sources <<< "$step"
-        "$@" -nowarn -d "$dest" -cp "$dest" "${sources[@]/#/"${f%/*}/"}" || return
+        flags=()
+        while [[ ${sources[0]} == -* ]]; do
+            flags+=("${sources[0]}")
+            sources=("${sources[@]:1}")
+        done
+        "$@" -nowarn -d "$dest" -cp "$dest" -sourcepath "${f%/*}" "${flags[@]}" "${sources[@]/#/"${f%/*}/"}" || return
     done <<< "$steps"
 }
 
@@ -135,11 +144,20 @@ worker() {
             echo "runfail $f"
             return
         fi
-        (cd "$d" && timeout 60 "$JDK/bin/java" -Xverify:all "${opts[@]}" -cp "$d/j" "$main" "${args[@]}") > "$d/run.j" 2>&1
+        (cd "$d" && timeout 60 "$JDK/bin/java" -Xverify:all "-Dtest.classes=$d/j" "-Dtest.src=${f%/*}" "${opts[@]}" -cp "$d/j" "$main" "${args[@]}") > "$d/run.j" 2>&1
         jc=$?
-        (cd "$d" && timeout 60 "$JDK/bin/java" -Xverify:all "${opts[@]}" -cp "$d/m" "$main" "${args[@]}") > "$d/run.m" 2>&1
+        if [[ ${words[0]} == */fail* ]]; then
+            if [ "$jc" -ne 1 ]; then
+                echo "unparsed $f"
+                return
+            fi
+        elif [ "$jc" -ne 0 ]; then
+            echo "unparsed $f"
+            return
+        fi
+        (cd "$d" && timeout 60 "$JDK/bin/java" -Xverify:all "-Dtest.classes=$d/m" "-Dtest.src=${f%/*}" "${opts[@]}" -cp "$d/m" "$main" "${args[@]}") > "$d/run.m" 2>&1
         mc=$?
-        if [ $jc -ne $mc ] || [[ -n "$steps" && $jc -ne 0 && ${words[0]} != */fail* ]]; then
+        if [ $jc -ne $mc ]; then
             echo "runfail $f"
             return
         fi
