@@ -700,6 +700,7 @@ errors/intersection-bound-thrown
 errors/intersection-bound-weaker-access
 errors/jumps
 errors/lambda-constant-return-ambiguity
+errors/lambda-diamond-captured-arg
 errors/lambda-flow
 errors/lambda-functional-anno
 errors/lambda-pending-call-thrown
