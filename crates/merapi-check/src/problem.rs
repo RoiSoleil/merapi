@@ -789,17 +789,12 @@ fn visible_from_package(model: &Model, candidate: &str, package: &str) -> bool {
     true
 }
 
-fn resolved_qualified_internal(
-    model: &Model,
+fn bound_candidate_groups(
+    segments: &[String],
     imports: &FxHashMap<String, String>,
     package: &str,
-    text: &str,
-) -> Option<String> {
-    let (segments, parameterized, arg_counts) = bound_head_segments(text)?;
-    if !parameterized || segments.len() < 2 {
-        return None;
-    }
-    let mut groups: Vec<Vec<String>> = vec![segments.clone()];
+) -> Vec<Vec<String>> {
+    let mut groups: Vec<Vec<String>> = vec![segments.to_vec()];
     if !package.is_empty() {
         let mut group = vec![package.to_string()];
         group.extend(segments.iter().cloned());
@@ -813,6 +808,60 @@ fn resolved_qualified_internal(
         group.extend(segments[1..].iter().cloned());
         groups.push(group);
     }
+    groups
+}
+
+fn qualified_invisible_prefix(
+    model: &Model,
+    imports: &FxHashMap<String, String>,
+    package: &str,
+    segments: &[String],
+) -> Option<String> {
+    for group in bound_candidate_groups(segments, imports, package) {
+        for cut in 1..=group.len() {
+            for candidate in name_combinations(&group[..cut]) {
+                if model.find(&candidate).is_some()
+                    && !visible_from_package(model, &candidate, package)
+                {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn qualified_visible_prefix(
+    model: &Model,
+    imports: &FxHashMap<String, String>,
+    package: &str,
+    segments: &[String],
+) -> bool {
+    for group in bound_candidate_groups(segments, imports, package) {
+        for cut in 1..group.len() {
+            for candidate in name_combinations(&group[..cut]) {
+                if model.find(&candidate).is_some()
+                    && visible_from_package(model, &candidate, package)
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn resolved_qualified_internal(
+    model: &Model,
+    imports: &FxHashMap<String, String>,
+    package: &str,
+    text: &str,
+) -> Option<String> {
+    let (segments, _, arg_counts) = bound_head_segments(text)?;
+    if segments.len() < 2 {
+        return None;
+    }
+    let groups = bound_candidate_groups(&segments, imports, package);
     for group in &groups {
         for candidate in name_combinations(group) {
             let Some(class) = model.find(&candidate) else {
@@ -853,7 +902,6 @@ fn slot_erasure(
         let (dims, _) = base.split_once('|')?;
         let prefix = "[".repeat(dims.len() + extra_dims);
         if let Some((segments, parameterized, _)) = bound_head_segments(bound_text)
-            && parameterized
             && !matches!(
                 segments[0].as_str(),
                 "boolean"
@@ -870,15 +918,34 @@ fn slot_erasure(
             if let Some(internal) = model_bound_internal(model, *id) {
                 return Some(format!("{prefix}L{internal};"));
             }
+            if parameterized {
+                if segments.len() >= 2 {
+                    if let Some(internal) =
+                        resolved_qualified_internal(model, imports, package, bound_text)
+                    {
+                        return Some(format!("{prefix}L{internal};"));
+                    }
+                    return Some(format!("{prefix}Ljava/lang/Object;"));
+                }
+                return Some(format!("{prefix}L{};", segments[0]));
+            }
             if segments.len() >= 2 {
                 if let Some(internal) =
                     resolved_qualified_internal(model, imports, package, bound_text)
                 {
                     return Some(format!("{prefix}L{internal};"));
                 }
-                return Some(format!("{prefix}Ljava/lang/Object;"));
+                if let Some(internal) =
+                    qualified_invisible_prefix(model, imports, package, &segments)
+                {
+                    return Some(format!("{prefix}L{internal};"));
+                }
+                if qualified_visible_prefix(model, imports, package, &segments) {
+                    return Some(format!("{prefix}Ljava/lang/Object;"));
+                }
+            } else {
+                return Some(format!("{prefix}L{};", segments[0]));
             }
-            return Some(format!("{prefix}L{};", segments[0]));
         }
         let bound_erasure = syntax_erasure(imports, bound_text, 0)?;
         let inner = bound_erasure.trim_start_matches('[');

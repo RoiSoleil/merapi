@@ -475,6 +475,70 @@ fn resolved_qualified_member_and_broken_import_bound_erasures_in_problem_stubs()
 }
 
 #[test]
+fn raw_bound_erasures_in_problem_stubs() {
+    let sub = "package q; class Sub { static class Inner<X> {} }\n";
+    let qm = "package q; class QM<T extends Sub.Inner> { T fld; T[] arr; void m(T t) {} T ret() { return null; } void bad() { int x = \"s\"; } }\n";
+    let Some(run) = compile_case(&[("Sub.java", sub), ("QM.java", qm)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    assert!(run.classes.contains_key("q/QM.class"));
+    let (fields, methods) = members(&run.classes["q/QM.class"]);
+    assert_eq!(method(&methods, "m").1, "(Lq/Sub$Inner;)V");
+    assert_eq!(method(&methods, "ret").1, "()Lq/Sub$Inner;");
+    assert_eq!(
+        fields
+            .iter()
+            .find(|(name, _)| name == "fld")
+            .map(|(_, descriptor)| descriptor.as_str()),
+        Some("Lq/Sub$Inner;")
+    );
+    assert_eq!(
+        fields
+            .iter()
+            .find(|(name, _)| name == "arr")
+            .map(|(_, descriptor)| descriptor.as_str()),
+        Some("[Lq/Sub$Inner;")
+    );
+    let missing_member = "package q; class QM<T extends Sub.Missing> { void m(T t) {} void bad() { int x = \"s\"; } }\n";
+    let Some(run) = compile_case(&[("Sub.java", sub), ("QM.java", missing_member)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    let (_, methods) = members(&run.classes["q/QM.class"]);
+    assert_eq!(method(&methods, "m").1, "(Ljava/lang/Object;)V");
+    let imp = "import a.b.Missing; class Imp<T extends Missing> { void m(T t) {} }\n";
+    let Some(run) = compile_case(&[("Imp.java", imp)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    let (_, methods) = members(&run.classes["Imp.class"]);
+    assert_eq!(method(&methods, "m").1, "(LMissing;)V");
+    let imp_pkg =
+        "package p; import a.b.Missing; class Imp<T extends Missing> { void m(T t) {} }\n";
+    let Some(run) = compile_case(&[("Imp.java", imp_pkg)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    let (_, methods) = members(&run.classes["p/Imp.class"]);
+    assert_eq!(method(&methods, "m").1, "(LMissing;)V");
+    let qualified = "class Raw<T extends other.pkg.Missing> { void m(T t) {} }\n";
+    let Some(run) = compile_case(&[("Raw.java", qualified)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    let (_, methods) = members(&run.classes["Raw.class"]);
+    assert_eq!(method(&methods, "m").1, "(Lother/pkg/Missing;)V");
+    let simple = "class K3<E extends Unknown> { void m(E e) {} }\n";
+    let Some(run) = compile_case(&[("K3.java", simple)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    let (_, methods) = members(&run.classes["K3.class"]);
+    assert_eq!(method(&methods, "m").1, "(LUnknown;)V");
+}
+
+#[test]
 fn valid_class_is_unchanged_by_the_flag() {
     let source = "class T { int x; String s; void m(int a){} int f(){return 1;} }\n";
     let Some(with_flag) = compile_case(&[("T.java", source)], true) else {
