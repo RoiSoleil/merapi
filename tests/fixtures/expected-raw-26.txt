@@ -389,6 +389,9 @@ errors/bad-class-file-nested-relookup
 errors/bad-class-file-new
 errors/bad-class-file-param-arg
 errors/bad-class-file-param-ctor
+errors/bad-class-file-param-ctor-this-source-sole
+errors/bad-class-file-param-ctor-this-source-varargs
+errors/bad-class-file-param-method-source-sole
 errors/bad-class-file-param-null-alone
 errors/bad-class-file-param-null-alone-implicit
 errors/bad-class-file-param-null-array-vs-array

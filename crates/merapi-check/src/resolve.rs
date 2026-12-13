@@ -2334,6 +2334,10 @@ impl Attr<'_, '_> {
     }
 
     fn erroneous_scalar_formal(&self, c: &Cand) -> bool {
+        self.erroneous_formal(c, false)
+    }
+
+    fn erroneous_formal(&self, c: &Cand, allow_varargs: bool) -> bool {
         if self.cx.sources.options.ecj.active {
             return false;
         }
@@ -2341,7 +2345,11 @@ impl Attr<'_, '_> {
             matches!(p, Type::Error)
                 || matches!(p, Type::Class(c) if c.args.is_empty() && crate::enter::is_erroneous_class(self.model(), c.class))
         };
-        if !c.params.iter().any(erroneous_param) {
+        let any_erroneous = |p: &Type| {
+            erroneous_param(p)
+                || (allow_varargs && matches!(p, Type::Array(e) if erroneous_param(e)))
+        };
+        if !c.params.iter().any(any_erroneous) {
             return false;
         }
         let Some(method) = c.method else {
@@ -2372,10 +2380,16 @@ impl Attr<'_, '_> {
         };
         let mut any = false;
         for (i, p) in list.params().enumerate() {
-            if !c.params.get(i).is_some_and(erroneous_param) {
+            let param_erroneous = c.params.get(i).is_some_and(|param| {
+                erroneous_param(param)
+                    || (allow_varargs
+                        && p.is_varargs()
+                        && matches!(param, Type::Array(e) if erroneous_param(e)))
+            });
+            if !param_erroneous {
                 continue;
             }
-            if p.is_varargs() {
+            if p.is_varargs() && !allow_varargs {
                 return false;
             }
             let bad_class = matches!(
@@ -2383,7 +2397,8 @@ impl Attr<'_, '_> {
                 Some(Type::Class(c))
                     if c.args.is_empty()
                         && crate::enter::is_erroneous_class(self.model(), c.class)
-            );
+            ) || (allow_varargs
+                && matches!(c.params.get(i), Some(Type::Array(e)) if erroneous_param(e)));
             let simple = if bad_class {
                 matches!(p.ty(), Some(ast::Type::ClassType(_)))
             } else {
@@ -2401,6 +2416,35 @@ impl Attr<'_, '_> {
             any = true;
         }
         any
+    }
+
+    pub(crate) fn source_erroneous_applicable(&self, cands: &[Cand], args: &[Expr]) -> bool {
+        if self.cx.sources.options.ecj.active {
+            return false;
+        }
+        let erroneous = |p: &Type| {
+            matches!(p, Type::Error)
+                || matches!(p, Type::Class(c) if c.args.is_empty() && crate::enter::is_erroneous_class(self.model(), c.class))
+        };
+        cands.iter().any(|c| {
+            if c.inaccessible || c.bad_type_args.is_some() || !self.erroneous_formal(c, true) {
+                return false;
+            }
+            let arity = if c.varargs {
+                !c.params.is_empty() && args.len() + 1 >= c.params.len()
+            } else {
+                c.params.len() == args.len()
+            };
+            arity
+                && args.iter().enumerate().all(|(i, a)| {
+                    let formal = if c.varargs {
+                        c.vararg_param(i)
+                    } else {
+                        c.params[i].clone()
+                    };
+                    erroneous(&formal) || self.compatible(a, &formal, true)
+                })
+        })
     }
 
     fn pick_pair(&self, cands: &[Cand], m1: usize, m2: usize, phase: u8, k: usize) -> Pick {
