@@ -2130,6 +2130,7 @@ impl Sources {
             Vec::new()
         };
         let mut imported: Vec<(bool, ClassId, Symbol, Span)> = Vec::new();
+        let mut empty_packages = Vec::new();
         for import in root.imports() {
             let Some(name) = import.name() else {
                 continue;
@@ -2218,6 +2219,10 @@ impl Sources {
                     .iter()
                     .any(|f| f.package.as_str() == package && f.module == file.module);
                 if !model.package_exists(pid) && !has_sources {
+                    if !self.options.ecj.active && self.options.source <= 8 {
+                        empty_packages.push((package, package_at(texts.len())));
+                        continue;
+                    }
                     let at = span(fid, dot_pos(texts.len() - 1), import_end);
                     let ecj_site = self
                         .options
@@ -2243,7 +2248,11 @@ impl Sources {
                         .unwrap_or_else(|| {
                             Diagnostic::error(messages::PACKAGE_DOES_NOT_EXIST)
                                 .arg(texts.join("."))
-                                .at(at)
+                                .at(if self.options.ecj.active {
+                                    at
+                                } else {
+                                    package_at(texts.len())
+                                })
                         }),
                     );
                     continue;
@@ -2635,6 +2644,25 @@ impl Sources {
                             .at(at),
                     );
                 }
+            }
+        }
+        for (package, at) in empty_packages {
+            let prefix = format!("{package}/");
+            let child = |name: Symbol| name.as_str().starts_with(&prefix);
+            let observable = self.files.iter().any(|f| child(f.package))
+                || scope.on_demand.iter().copied().any(child)
+                || scope
+                    .single
+                    .values()
+                    .chain(&scope.static_on_demand)
+                    .chain(scope.static_single.iter().map(|(class, _)| class))
+                    .any(|&class| child(model.package_name(model.class_package(class))));
+            if !observable {
+                scope.diagnostics.push(
+                    Diagnostic::error(messages::PACKAGE_DOES_NOT_EXIST)
+                        .arg(package.replace('/', "."))
+                        .at(at),
+                );
             }
         }
         scope

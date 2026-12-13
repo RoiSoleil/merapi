@@ -1,0 +1,3 @@
+import javax.*;
+
+class Main {}

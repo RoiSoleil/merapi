@@ -223,6 +223,7 @@ basic/nested-review
 basic/no-debug
 basic/null-pointer
 basic/objects
+basic/observable-parent-release8
 basic/ondemand-import-inaccessible
 basic/outer-super-method-ref
 basic/overloads
@@ -780,6 +781,7 @@ errors/override-inner-class-owner
 errors/override-local-names
 errors/override-package-access
 errors/override-rules
+errors/package-missing
 errors/package-private-not-inherited-across-packages
 errors/param-null-ctor-this-unresolved-array
 errors/param-null-ctor-this-unresolved-nested-list
@@ -906,6 +908,8 @@ errors/unchecked-thrown-override
 errors/underscore-identifiers
 errors/underscore-identifiers-release17
 errors/underscore-identifiers-release8
+errors/unobserved-parent-release8
+errors/unobserved-parent-release9
 errors/unreachable
 errors/value-classes-disabled
 errors/var-below-source-10
