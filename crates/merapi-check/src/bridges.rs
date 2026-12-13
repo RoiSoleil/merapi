@@ -481,17 +481,6 @@ impl Bridges<'_> {
     }
 
     fn translated_later(&self, class: ClassId, origin: ClassId) -> bool {
-        use crate::enter::NestKind;
-        let sources = self.sources;
-        if let (Some(c), Some(o)) = (sources.class_index(class), sources.class_index(origin))
-            && matches!(
-                sources.classes()[o].kind,
-                NestKind::Local | NestKind::Anonymous
-            )
-            && sources.outermost(c) != sources.outermost(o)
-        {
-            return false;
-        }
         match (self.order.get(&class), self.order.get(&origin)) {
             (Some(c), Some(o)) => c > o,
             _ => false,
@@ -821,12 +810,26 @@ fn translation_order(model: &Model, sources: &crate::enter::Sources) -> FxHashMa
     }
     let superclass = classes
         .iter()
-        .map(|c| {
-            if !c.supported || !matches!(c.kind, NestKind::Top | NestKind::Member) {
+        .enumerate()
+        .map(|(index, c)| {
+            if !c.supported {
                 return None;
             }
-            let s = model.complete(c.id).ok()?.superclass_id()?;
-            sources.class_index(s)
+            match c.kind {
+                NestKind::Anonymous => sources
+                    .anon_super(index)
+                    .and_then(|s| sources.class_index(s)),
+                NestKind::Local => sources
+                    .supers(model, index)
+                    .superclass
+                    .clone()
+                    .and_then(|t| t.class_id())
+                    .and_then(|s| sources.class_index(s)),
+                NestKind::Top | NestKind::Member => {
+                    let s = model.complete(c.id).ok()?.superclass_id()?;
+                    sources.class_index(s)
+                }
+            }
         })
         .collect();
     let mut t = Translation {

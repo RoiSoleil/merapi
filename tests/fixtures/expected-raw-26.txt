@@ -24,7 +24,10 @@ basic/break-out-of-switch-expression
 basic/bridge-inherited-annotations
 basic/bridges
 basic/bridges-anonymous-super-in-later-file
+basic/bridges-anonymous-superclass-nested-later
 basic/bridges-follow-translation-order
+basic/bridges-in-progress-superclass-anon
+basic/bridges-in-progress-superclass-local
 basic/bridges-of-nested-subclass-of-enclosing
 basic/cast-array-creation
 basic/cast-lambda-wildcard-target

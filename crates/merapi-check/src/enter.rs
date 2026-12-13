@@ -435,6 +435,7 @@ pub struct Sources {
     pub(crate) ecj_cache: crate::ecj_verify::EcjCache,
     pub(crate) anon_claims: parking_lot::Mutex<FxHashMap<usize, AnonClaim>>,
     pub(crate) anon_created: parking_lot::Mutex<FxHashMap<usize, AnonCreated>>,
+    pub(crate) anon_supers: parking_lot::Mutex<FxHashMap<usize, ClassId>>,
     pub anon_first_sites: parking_lot::Mutex<FxHashMap<ClassId, (usize, u32)>>,
     pub anon_next: FxHashMap<usize, u32>,
     pub syms: Symtab,
@@ -1584,6 +1585,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         ecj_cache: crate::ecj_verify::EcjCache::default(),
         anon_claims: parking_lot::Mutex::new(FxHashMap::default()),
         anon_created: parking_lot::Mutex::new(FxHashMap::default()),
+        anon_supers: parking_lot::Mutex::new(FxHashMap::default()),
         anon_first_sites: parking_lot::Mutex::new(FxHashMap::default()),
         anon_next,
         syms: {
@@ -5245,10 +5247,12 @@ impl Sources {
         self.anon_claims.lock().get(&index).cloned()
     }
 
+    pub(crate) fn anon_super(&self, index: usize) -> Option<ClassId> {
+        self.anon_supers.lock().get(&index).copied()
+    }
+
     fn claim_anon_supertypes(&self, model: &Model) {
-        if self.options.ecj.active {
-            return;
-        }
+        let ecj = self.options.ecj.active;
         for index in 0..self.classes().len() {
             let class = &self.classes()[index];
             if class.kind != NestKind::Anonymous || !class.supported {
@@ -5263,6 +5267,13 @@ impl Sources {
             let Some(parent) = node.parent() else {
                 continue;
             };
+            if parent.kind() == ENUM_CONSTANT {
+                let sup = self.classes()[enclosing].id;
+                if !self.source_flags(model, sup).0 {
+                    self.anon_supers.lock().insert(index, sup);
+                }
+                continue;
+            }
             if parent.kind() != NEW_EXPR {
                 continue;
             }
@@ -5351,6 +5362,12 @@ impl Sources {
                 }
                 sup
             };
+            if !self.source_flags(model, sup).0 {
+                self.anon_supers.lock().insert(index, sup);
+            }
+            if ecj {
+                continue;
+            }
             let problems = model.supertype_problems(sup, enclosing);
             if !problems.is_empty() {
                 let pos = u32::from(ct.syntax().text_range().start());
