@@ -96,6 +96,13 @@ fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> O
         })?;
         return Some(trimmed_range(&label));
     }
+    if key == messages::FLOWS_THROUGH_TO_PATTERN {
+        let token = root.token_at_offset(range.start()).right_biased()?;
+        let label = token
+            .parent_ancestors()
+            .find(|n| n.kind() == SWITCH_LABEL && n.text_range().start() <= range.start())?;
+        return Some(trimmed_range(&label));
+    }
     if key == crate::lint_messages::FINALLY_CANNOT_COMPLETE {
         let token = root.token_at_offset(range.start()).right_biased()?;
         let clause = token

@@ -194,6 +194,15 @@ fn enums() {
     assert!(constants[0].body().is_some());
     assert!(constants[0].args().is_some());
     assert_eq!(body.members().count(), 3);
+    let parse = parse_ok("enum E { A; int x; ; }\n");
+    let TypeDecl::EnumDecl(e) = parse.tree().type_decls().next().unwrap() else {
+        panic!()
+    };
+    let body = e.body().unwrap();
+    assert_eq!(body.constants().count(), 1);
+    let members: Vec<_> = body.members().collect();
+    assert_eq!(members.len(), 2);
+    assert!(matches!(members[1], Member::EmptyDecl(_)));
 }
 
 #[test]

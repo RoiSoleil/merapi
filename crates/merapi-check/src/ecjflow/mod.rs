@@ -112,6 +112,26 @@ pub fn analyse(
     (out, dead)
 }
 
+pub fn compilation_unit_empty_statements(sources: &Sources) -> Vec<Diagnostic> {
+    use merapi_syntax::SyntaxKind::*;
+    let mut out = Vec::new();
+    for (index, file) in sources.files.iter().enumerate() {
+        let root = sources.root(index);
+        if root.is_implicitly_declared_class() {
+            continue;
+        }
+        for child in root.syntax().children() {
+            if child.kind() == EMPTY_DECL {
+                out.push(
+                    Diagnostic::warning(messages::SUPERFLUOUS_SEMICOLON)
+                        .at(Span::new(file.file, child.text_range())),
+                );
+            }
+        }
+    }
+    out
+}
+
 fn empty_statements(root: &merapi_syntax::SyntaxNode, file: FileId, out: &mut Vec<Diagnostic>) {
     use merapi_syntax::SyntaxKind::*;
     fn scan(

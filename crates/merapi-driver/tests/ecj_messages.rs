@@ -1309,6 +1309,10 @@ fn ecj_exact(source: &str, expected: &str) {
 }
 
 fn ecj_exact_args(source: &str, args: &[&str], expected: &str) {
+    ecj_exact_release(source, "21", args, expected);
+}
+
+fn ecj_exact_release(source: &str, release: &str, args: &[&str], expected: &str) {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
         return;
@@ -1319,7 +1323,7 @@ fn ecj_exact_args(source: &str, args: &[&str], expected: &str) {
         .current_dir(work.path())
         .env("JAVA_HOME", &jdk.home)
         .env("CLASSPATH", ".")
-        .args(["--mode=ecj", "--release", "21"])
+        .args(["--mode=ecj", "--release", release])
         .args(args)
         .args(["-d", "none", "T.java"])
         .output()
@@ -9706,6 +9710,229 @@ Unnecessary semicolon
 ----------
 2 problems (2 warnings)
 "#,
+    );
+}
+
+#[test]
+fn enum_semicolons_read_like_ecj() {
+    ecj_exact_args(
+        "enum E { A; int x; ; }\n",
+        &["-warn:semicolon"],
+        r#"----------
+1. WARNING in T.java (at line 1)
+	enum E { A; int x; ; }
+	                   ^
+Unnecessary semicolon
+----------
+1 problem (1 warning)
+"#,
+    );
+    ecj_exact_args(
+        "enum E { A; ; ; }\n",
+        &["-warn:semicolon"],
+        r#"----------
+1. WARNING in T.java (at line 1)
+	enum E { A; ; ; }
+	            ^
+Unnecessary semicolon
+----------
+2. WARNING in T.java (at line 1)
+	enum E { A; ; ; }
+	              ^
+Unnecessary semicolon
+----------
+2 problems (2 warnings)
+"#,
+    );
+    ecj_exact_args(
+        "enum E { A; void m() {} ; }\n",
+        &["-warn:semicolon"],
+        r#"----------
+1. WARNING in T.java (at line 1)
+	enum E { A; void m() {} ; }
+	                        ^
+Unnecessary semicolon
+----------
+1 problem (1 warning)
+"#,
+    );
+    ecj_exact_args("enum E { A; int x; }\n", &["-warn:semicolon"], "");
+    ecj_exact_args("enum E { ; int x; }\n", &["-warn:semicolon"], "");
+}
+
+#[test]
+fn top_level_semicolons_read_like_ecj() {
+    ecj_exact_args(
+        "; class C {}\n",
+        &["-warn:semicolon"],
+        r#"----------
+1. WARNING in T.java (at line 1)
+	; class C {}
+	^
+Unnecessary semicolon
+----------
+1 problem (1 warning)
+"#,
+    );
+    ecj_exact_args(
+        ";; class C {}\n",
+        &["-warn:semicolon"],
+        r#"----------
+1. WARNING in T.java (at line 1)
+	;; class C {}
+	^
+Unnecessary semicolon
+----------
+2. WARNING in T.java (at line 1)
+	;; class C {}
+	 ^
+Unnecessary semicolon
+----------
+2 problems (2 warnings)
+"#,
+    );
+    ecj_exact_args(
+        "class C {} ;\n",
+        &["-warn:semicolon"],
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class C {} ;
+	           ^
+Unnecessary semicolon
+----------
+1 problem (1 warning)
+"#,
+    );
+    ecj_exact_args(
+        "package p;; class C {}\n",
+        &["-warn:semicolon"],
+        r#"----------
+1. WARNING in T.java (at line 1)
+	package p;; class C {}
+	          ^
+Unnecessary semicolon
+----------
+1 problem (1 warning)
+"#,
+    );
+    ecj_exact_args("package p; class C {}\n", &["-warn:semicolon"], "");
+    ecj_exact_args(
+        "import java.util.List; ; class C {}\n",
+        &["-warn:semicolon"],
+        r#"----------
+1. WARNING in T.java (at line 1)
+	import java.util.List; ; class C {}
+	                       ^
+Unnecessary semicolon
+----------
+1 problem (1 warning)
+"#,
+    );
+    ecj_exact_args(
+        ";\n",
+        &["-warn:semicolon"],
+        r#"----------
+1. WARNING in T.java (at line 1)
+	;
+	^
+Unnecessary semicolon
+----------
+1 problem (1 warning)
+"#,
+    );
+}
+
+#[test]
+fn implicit_class_semicolons_reported_once_like_ecj() {
+    ecj_exact_release(
+        "void m() {} ;\n",
+        "21",
+        &["-warn:semicolon"],
+        r#"----------
+1. ERROR in T.java (at line 1)
+	void m() {} ;
+	^
+The Java feature 'Compact Source Files and Instance Main Methods' is only available with source level 25 and above
+----------
+2. ERROR in T.java (at line 1)
+	void m() {} ;
+	^
+Implicitly declared class must have a candidate main method
+----------
+3. WARNING in T.java (at line 1)
+	void m() {} ;
+	            ^
+Unnecessary semicolon
+----------
+3 problems (2 errors, 1 warning)
+"#,
+    );
+    for release in ["25", "27"] {
+        if release == "27" && !jdk::latest().is_some_and(|j| j.feature >= 27) {
+            continue;
+        }
+        ecj_exact_release(
+            "void main() {} ;\n",
+            release,
+            &["-warn:semicolon"],
+            r#"----------
+1. WARNING in T.java (at line 1)
+	void main() {} ;
+	               ^
+Unnecessary semicolon
+----------
+1 problem (1 warning)
+"#,
+        );
+        ecj_exact_release(
+            ";\nvoid main() {}\n",
+            release,
+            &["-warn:semicolon"],
+            r#"----------
+1. WARNING in T.java (at line 1)
+	;
+	^
+Unnecessary semicolon
+----------
+1 problem (1 warning)
+"#,
+        );
+    }
+    ecj_exact_release(
+        "void main() { ; }\n",
+        "25",
+        &["-warn:semicolon"],
+        r#"----------
+1. WARNING in T.java (at line 1)
+	void main() { ; }
+	              ^
+Unnecessary semicolon
+----------
+1 problem (1 warning)
+"#,
+    );
+}
+
+#[test]
+fn fallthrough_to_pattern_spans_label_like_ecj() {
+    ecj_exact(
+        "class T { void m(Object o) { switch (o) { case Integer i: System.out.println(i); case String s: System.out.println(s); break; default: break; } } }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	class T { void m(Object o) { switch (o) { case Integer i: System.out.println(i); case String s: System.out.println(s); break; default: break; } } }
+	                                                                                 ^^^^^^^^^^^^^
+Illegal fall-through to a pattern
+----------
+1 problem (1 error)
+"#,
+    );
+    ecj_exact(
+        "class T { void m(Object o) { switch (o) { case Integer i: System.out.println(i); break; case String s: System.out.println(s); break; default: break; } } }\n",
+        "",
+    );
+    ecj_exact(
+        "class T { int m(Object o) { return switch (o) { case Integer i: yield i; case String s: yield s.length(); default: yield 0; }; } }\n",
+        "",
     );
 }
 

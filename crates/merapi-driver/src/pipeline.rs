@@ -2066,6 +2066,11 @@ pub fn compile(
             }
             _ => vec![(Vec::new(), Vec::new()); attributed.len()],
         };
+        if ecj_flow.is_some_and(|o| o.empty_statement) {
+            reporter.emit(&merapi_check::ecjflow::compilation_unit_empty_statements(
+                &sources_db,
+            ));
+        }
         if let Some((_, tainted)) = &mut use_index {
             tainted.add_dead_compounds(dead_code.iter().flat_map(|(_, d)| d.iter().copied()));
             tainted.add_flow_errors(

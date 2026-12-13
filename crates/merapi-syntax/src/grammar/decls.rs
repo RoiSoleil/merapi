@@ -912,7 +912,7 @@ fn enum_body_loop(p: &mut Parser<'_>, name: Option<&str>) {
     }
     while !p.at(R_BRACE) && !p.at(EOF) {
         let start = p.position();
-        if p.at(SEMICOLON) {
+        if p.at(SEMICOLON) && !(was_semi && !has_structural_errors) {
             p.bump(SEMICOLON);
             p.update_top_eof_brace(p.prev_range());
             was_semi = true;
