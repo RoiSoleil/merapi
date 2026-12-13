@@ -11031,6 +11031,262 @@ Unnecessary semicolon
 }
 
 #[test]
+fn semicolon_eof_order_reads_like_ecj() {
+    ecj_exact_args(
+        "class C { ;",
+        &["-warn:semicolon"],
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class C { ;
+	          ^
+Unnecessary semicolon
+----------
+2. ERROR in T.java (at line 1)
+	class C { ;
+	          ^
+Syntax error, insert "}" to complete ClassBody
+----------
+2 problems (1 error, 1 warning)
+"#,
+    );
+    ecj_exact_args(
+        "enum E { A; ;",
+        &["-warn:semicolon"],
+        r#"----------
+1. WARNING in T.java (at line 1)
+	enum E { A; ;
+	            ^
+Unnecessary semicolon
+----------
+2. ERROR in T.java (at line 1)
+	enum E { A; ;
+	            ^
+Syntax error, insert "}" to complete EnumBody
+----------
+2 problems (1 error, 1 warning)
+"#,
+    );
+    ecj_exact_args(
+        "class C { void m() { ; ;",
+        &["-warn:semicolon"],
+        r#"----------
+1. ERROR in T.java (at line 1)
+	class C { void m() { ; ;
+	        ^
+Syntax error, insert "}" to complete ClassBody
+----------
+2. WARNING in T.java (at line 1)
+	class C { void m() { ; ;
+	                     ^
+Unnecessary semicolon
+----------
+3. ERROR in T.java (at line 1)
+	class C { void m() { ; ;
+	                       ^
+Syntax error, insert "}" to complete MethodBody
+----------
+4. WARNING in T.java (at line 1)
+	class C { void m() { ; ;
+	                       ^
+Unnecessary semicolon
+----------
+4 problems (2 errors, 2 warnings)
+"#,
+    );
+    ecj_exact_args(
+        "class C { ; }\n",
+        &["-warn:semicolon"],
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class C { ; }
+	          ^
+Unnecessary semicolon
+----------
+1 problem (1 warning)
+"#,
+    );
+    ecj_exact_args(
+        "class C { class D { ;",
+        &["-warn:semicolon"],
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class C { class D { ;
+	                    ^
+Unnecessary semicolon
+----------
+2. ERROR in T.java (at line 1)
+	class C { class D { ;
+	                    ^
+Syntax error, insert "}" to complete ClassBody
+----------
+3. ERROR in T.java (at line 1)
+	class C { class D { ;
+	                    ^
+Syntax error, insert "}" to complete ClassBody
+----------
+3 problems (2 errors, 1 warning)
+"#,
+    );
+    ecj_exact_args(
+        "class C { class D { ; ;",
+        &["-warn:semicolon"],
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class C { class D { ; ;
+	                    ^
+Unnecessary semicolon
+----------
+2. WARNING in T.java (at line 1)
+	class C { class D { ; ;
+	                      ^
+Unnecessary semicolon
+----------
+3. ERROR in T.java (at line 1)
+	class C { class D { ; ;
+	                      ^
+Syntax error, insert "}" to complete ClassBody
+----------
+4. ERROR in T.java (at line 1)
+	class C { class D { ; ;
+	                      ^
+Syntax error, insert "}" to complete ClassBody
+----------
+4 problems (2 errors, 2 warnings)
+"#,
+    );
+    ecj_exact_args(
+        "class C { void m() { class D { ;",
+        &["-warn:semicolon"],
+        r#"----------
+1. ERROR in T.java (at line 1)
+	class C { void m() { class D { ;
+	        ^
+Syntax error, insert "}" to complete ClassBody
+----------
+2. ERROR in T.java (at line 1)
+	class C { void m() { class D { ;
+	                               ^
+Syntax error, insert "}" to complete ClassBody
+----------
+3. ERROR in T.java (at line 1)
+	class C { void m() { class D { ;
+	                               ^
+Syntax error, insert "}" to complete MethodBody
+----------
+4. WARNING in T.java (at line 1)
+	class C { void m() { class D { ;
+	                               ^
+Unnecessary semicolon
+----------
+4 problems (3 errors, 1 warning)
+"#,
+    );
+    ecj_exact_args(
+        "class C { void m() { class D { ; ;",
+        &["-warn:semicolon"],
+        r#"----------
+1. ERROR in T.java (at line 1)
+	class C { void m() { class D { ; ;
+	        ^
+Syntax error, insert "}" to complete ClassBody
+----------
+2. WARNING in T.java (at line 1)
+	class C { void m() { class D { ; ;
+	                               ^
+Unnecessary semicolon
+----------
+3. ERROR in T.java (at line 1)
+	class C { void m() { class D { ; ;
+	                                 ^
+Syntax error, insert "}" to complete ClassBody
+----------
+4. ERROR in T.java (at line 1)
+	class C { void m() { class D { ; ;
+	                                 ^
+Syntax error, insert "}" to complete MethodBody
+----------
+5. WARNING in T.java (at line 1)
+	class C { void m() { class D { ; ;
+	                                 ^
+Unnecessary semicolon
+----------
+5 problems (3 errors, 2 warnings)
+"#,
+    );
+}
+
+#[test]
+fn implicit_recovery_suppresses_empty_statements_like_ecj() {
+    ecj_exact_release(
+        "void main() { ; ;",
+        "25",
+        &["-warn:semicolon"],
+        r#"----------
+1. ERROR in T.java (at line 1)
+	void main() { ; ;
+	                ^
+Syntax error, insert "}" to complete MethodBody
+----------
+1 problem (1 error)
+"#,
+    );
+    ecj_exact_release(
+        "void a() { ; } void main() { ;",
+        "25",
+        &["-warn:semicolon"],
+        r#"----------
+1. ERROR in T.java (at line 1)
+	void a() { ; } void main() { ;
+	                             ^
+Syntax error, insert "}" to complete MethodBody
+----------
+1 problem (1 error)
+"#,
+    );
+    ecj_exact_release(
+        "void main() { ; ; }\n",
+        "25",
+        &["-warn:semicolon"],
+        r#"----------
+1. WARNING in T.java (at line 1)
+	void main() { ; ; }
+	              ^
+Unnecessary semicolon
+----------
+2. WARNING in T.java (at line 1)
+	void main() { ; ; }
+	                ^
+Unnecessary semicolon
+----------
+2 problems (2 warnings)
+"#,
+    );
+    ecj_exact_release(
+        "void main() { ; ; Unknown x; }\n",
+        "25",
+        &["-warn:semicolon"],
+        r#"----------
+1. WARNING in T.java (at line 1)
+	void main() { ; ; Unknown x; }
+	              ^
+Unnecessary semicolon
+----------
+2. WARNING in T.java (at line 1)
+	void main() { ; ; Unknown x; }
+	                ^
+Unnecessary semicolon
+----------
+3. ERROR in T.java (at line 1)
+	void main() { ; ; Unknown x; }
+	                  ^^^^^^^
+Unknown cannot be resolved to a type
+----------
+3 problems (1 error, 2 warnings)
+"#,
+    );
+}
+
+#[test]
 fn fallthrough_to_pattern_spans_label_like_ecj() {
     ecj_exact(
         "class T { void m(Object o) { switch (o) { case Integer i: System.out.println(i); case String s: System.out.println(s); break; default: break; } } }\n",

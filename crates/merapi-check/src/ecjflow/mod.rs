@@ -91,7 +91,7 @@ pub fn analyse(
             continue;
         }
         if options.empty_statement {
-            empty_statements(&node, unit.file, &mut out);
+            empty_statements(&node, unit.file, tainted, &mut out);
         }
         let mut w = walk::Walker::new(
             unit.file,
@@ -132,12 +132,94 @@ pub fn compilation_unit_empty_statements(sources: &Sources) -> Vec<Diagnostic> {
     out
 }
 
-fn empty_statements(root: &merapi_syntax::SyntaxNode, file: FileId, out: &mut Vec<Diagnostic>) {
+fn block_unclosed(block: &merapi_syntax::SyntaxNode) -> bool {
     use merapi_syntax::SyntaxKind::*;
+    !block
+        .children_with_tokens()
+        .any(|e| e.as_token().is_some_and(|t| t.kind() == R_BRACE))
+}
+
+fn body_bearing(node: &merapi_syntax::SyntaxNode) -> bool {
+    use merapi_syntax::SyntaxKind::*;
+    matches!(
+        node.kind(),
+        METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL | INITIALIZER | LAMBDA_EXPR
+    )
+}
+
+fn recovery_suppressed(
+    stmt: &merapi_syntax::SyntaxNode,
+    file: FileId,
+    tainted: &Tainted,
+    unit_broken: bool,
+) -> bool {
+    use merapi_syntax::SyntaxKind::*;
+    if unit_broken || tainted.hard_syntax_suppressed(file, stmt.text_range().start()) {
+        return true;
+    }
+    for anc in stmt.ancestors() {
+        if anc.kind() != BLOCK {
+            continue;
+        }
+        let Some(parent) = anc.parent() else {
+            continue;
+        };
+        if !body_bearing(&parent) || !block_unclosed(&anc) {
+            continue;
+        }
+        if matches!(parent.kind(), INITIALIZER | LAMBDA_EXPR) {
+            return true;
+        }
+        if parent
+            .parent()
+            .is_some_and(|p| p.kind() == COMPILATION_UNIT)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn empty_statements(
+    root: &merapi_syntax::SyntaxNode,
+    file: FileId,
+    tainted: &Tainted,
+    out: &mut Vec<Diagnostic>,
+) {
+    use merapi_syntax::SyntaxKind::*;
+    let top = root.ancestors().last().unwrap_or_else(|| root.clone());
+    let implicit =
+        ast::CompilationUnit::cast(top.clone()).is_some_and(|u| u.is_implicitly_declared_class());
+    let implicit_unclosed = implicit
+        && top.descendants().any(|n| {
+            if n.kind() != BLOCK || !block_unclosed(&n) {
+                return false;
+            }
+            let Some(parent) = n.parent() else {
+                return false;
+            };
+            if !body_bearing(&parent) {
+                return false;
+            }
+            if parent
+                .parent()
+                .is_some_and(|p| p.kind() == COMPILATION_UNIT)
+            {
+                return true;
+            }
+            parent.kind() == LAMBDA_EXPR
+                && parent.ancestors().any(|a| {
+                    a.kind() == FIELD_DECL
+                        && a.parent().is_some_and(|p| p.kind() == COMPILATION_UNIT)
+                })
+        });
+    let unit_broken = implicit && (tainted.unit_syntax(file) || implicit_unclosed);
     fn scan(
         node: &merapi_syntax::SyntaxNode,
         root: &merapi_syntax::SyntaxNode,
         file: FileId,
+        tainted: &Tainted,
+        unit_broken: bool,
         out: &mut Vec<Diagnostic>,
     ) {
         for child in node.children() {
@@ -160,7 +242,7 @@ fn empty_statements(root: &merapi_syntax::SyntaxNode, file: FileId, out: &mut Ve
                     .parent()
                     .and_then(ast::IfStmt::cast)
                     .is_some_and(|i| i.else_branch().is_none());
-                if !then_without_else {
+                if !then_without_else && !recovery_suppressed(&child, file, tainted, unit_broken) {
                     let useful = child.parent().is_some_and(|p| {
                         matches!(
                             p.kind(),
@@ -175,8 +257,8 @@ fn empty_statements(root: &merapi_syntax::SyntaxNode, file: FileId, out: &mut Ve
                     out.push(Diagnostic::warning(key).at(Span::new(file, child.text_range())));
                 }
             }
-            scan(&child, root, file, out);
+            scan(&child, root, file, tainted, unit_broken, out);
         }
     }
-    scan(root, root, file, out);
+    scan(root, root, file, tainted, unit_broken, out);
 }

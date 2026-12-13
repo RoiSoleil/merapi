@@ -99,6 +99,8 @@ pub struct Tainted {
     exempt: FxHashSet<(FileId, TextRange)>,
     nonexempt: FxHashSet<(FileId, TextRange)>,
     syntax: Vec<(FileId, TextRange)>,
+    hard_syntax: Vec<(FileId, TextRange)>,
+    unit_syntax: FxHashSet<FileId>,
 }
 
 fn context_node(node: &SyntaxNode) -> bool {
@@ -296,6 +298,8 @@ impl Tainted {
             exempt,
             nonexempt,
             syntax: Vec::new(),
+            hard_syntax: Vec::new(),
+            unit_syntax: FxHashSet::default(),
         }
     }
 
@@ -477,6 +481,70 @@ impl Tainted {
         self.syntax
             .iter()
             .any(|(f, r)| *f == file && r.start() <= pos && pos < r.end())
+    }
+
+    pub fn add_recovery_syntax(
+        &mut self,
+        sources: &Sources,
+        errors: impl IntoIterator<Item = (FileId, TextRange, bool)>,
+    ) {
+        use merapi_syntax::SyntaxKind::*;
+        for (file, range, insert_only) in errors {
+            let Some(f) = sources.files.iter().find(|f| f.file == file) else {
+                continue;
+            };
+            let root = SyntaxNode::new_root(f.green.clone());
+            let pos = range.start();
+            let at = root.token_at_offset(pos);
+            let mut token = at.clone().right_biased().or_else(|| at.left_biased());
+            if token.as_ref().is_none_or(|t| t.kind() == EOF) && pos > root.text_range().start() {
+                let before = root.token_at_offset(pos - TextSize::from(1));
+                token = before
+                    .clone()
+                    .right_biased()
+                    .or_else(|| before.left_biased());
+            }
+            let Some(token) = token.filter(|t| t.kind() != EOF) else {
+                self.unit_syntax.insert(file);
+                continue;
+            };
+            let at = token.text_range().start();
+            let mut collected: Vec<TextRange> = Vec::new();
+            for anc in token.parent_ancestors() {
+                if anc.kind() == BLOCK
+                    && anc.parent().is_some_and(|p| {
+                        matches!(
+                            p.kind(),
+                            METHOD_DECL
+                                | CONSTRUCTOR_DECL
+                                | COMPACT_CONSTRUCTOR_DECL
+                                | INITIALIZER
+                                | LAMBDA_EXPR
+                        )
+                    })
+                    && anc.text_range().start() < at
+                    && at < anc.text_range().end()
+                {
+                    collected.push(anc.text_range());
+                }
+            }
+            if collected.is_empty() {
+                self.unit_syntax.insert(file);
+            } else if !insert_only {
+                self.hard_syntax
+                    .extend(collected.into_iter().map(|r| (file, r)));
+            }
+        }
+    }
+
+    pub fn hard_syntax_suppressed(&self, file: FileId, pos: TextSize) -> bool {
+        self.hard_syntax
+            .iter()
+            .any(|(f, r)| *f == file && r.start() <= pos && pos < r.end())
+    }
+
+    pub fn unit_syntax(&self, file: FileId) -> bool {
+        self.unit_syntax.contains(&file)
     }
 
     fn covers_flow(&self, file: FileId, node: &SyntaxNode) -> bool {

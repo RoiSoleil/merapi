@@ -2,8 +2,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use merapi_diag::{Diagnostic, Severity};
-use merapi_span::{FileId, Span, TextRange};
-use merapi_syntax::SyntaxKind::{ANNOTATION, MODIFIERS, STRING_LITERAL};
+use merapi_span::{FileId, Span, TextRange, TextSize};
+use merapi_syntax::SyntaxKind::{
+    ANNOTATION, BLOCK, EMPTY_DECL, MODIFIERS, NEW_EXPR, STRING_LITERAL,
+};
 
 use super::{Config, DISABLED, ENABLED, ERROR, IGNORE, INFO, WARNING, problem_for_template};
 
@@ -17,6 +19,7 @@ pub struct EcjReport {
     suppressions: Suppressions,
     used_suppressions: std::collections::HashSet<(FileId, TextRange)>,
     module_info_files: std::collections::HashSet<FileId>,
+    empty_decl_starts: std::collections::HashSet<(FileId, TextSize)>,
     restricted_seen:
         std::collections::HashSet<(FileId, merapi_span::TextSize, &'static str, Vec<String>)>,
 }
@@ -72,6 +75,7 @@ impl EcjReport {
             suppressions: HashMap::new(),
             used_suppressions: std::collections::HashSet::new(),
             module_info_files: std::collections::HashSet::new(),
+            empty_decl_starts: std::collections::HashSet::new(),
             restricted_seen: std::collections::HashSet::new(),
         }
     }
@@ -163,6 +167,22 @@ impl EcjReport {
         self.suppressions
             .entry(file)
             .or_insert_with(|| suppression_ranges(tree));
+        if self.buffered.iter().any(|d| {
+            d.key == merapi_check::messages::SUPERFLUOUS_SEMICOLON
+                && d.primary.as_ref().is_some_and(|l| l.span.file == file)
+        }) {
+            let root = merapi_syntax::SyntaxNode::new_root(tree.clone());
+            for node in root.descendants().filter(|n| n.kind() == EMPTY_DECL) {
+                if node
+                    .ancestors()
+                    .any(|a| matches!(a.kind(), BLOCK | NEW_EXPR))
+                {
+                    continue;
+                }
+                self.empty_decl_starts
+                    .insert((file, node.text_range().start()));
+            }
+        }
     }
 
     fn suppressible(&self, d: &Diagnostic, severity: Severity) -> bool {
@@ -312,6 +332,12 @@ impl EcjReport {
                 u8::from(modules_first && !self.module_info_files.contains(&label.span.file)),
                 Some(label.span.file),
                 u32::from(label.span.range.start()),
+                u8::from(
+                    d.key != merapi_check::messages::SUPERFLUOUS_SEMICOLON
+                        || !self
+                            .empty_decl_starts
+                            .contains(&(label.span.file, label.span.range.start())),
+                ),
                 if d.key == merapi_check::messages::TYPE_ANNOTATION_INADMISSIBLE {
                     0u8
                 } else if d.key
@@ -334,7 +360,7 @@ impl EcjReport {
                     2
                 },
             ),
-            None => (1, 1, None, 0, 2, 1, 1),
+            None => (1, 1, None, 0, 1, 2, 1, 1),
         };
         all.sort_by_key(|d| rank(d));
         let mut out: Vec<Diagnostic> = Vec::with_capacity(all.len());

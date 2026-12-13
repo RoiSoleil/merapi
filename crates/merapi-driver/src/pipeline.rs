@@ -2023,6 +2023,28 @@ pub fn compile(
                         .filter_map(|d| d.primary.as_ref().map(|l| (*file, l.span.range)))
                 }),
             );
+            tainted.add_recovery_syntax(
+                &sources_db,
+                parsed_cache.iter().flat_map(|(file, (_, diagnostics))| {
+                    diagnostics.iter().filter_map(|d| {
+                        if d.severity == merapi_diag::Severity::Error
+                            && (d.key.ecj.starts_with("Syntax error")
+                                || d.key == merapi_syntax::messages::PREMATURE_EOF)
+                        {
+                            d.primary.as_ref().map(|l| {
+                                (
+                                    *file,
+                                    l.span.range,
+                                    d.key == merapi_syntax::messages::INSERT_TO_COMPLETE
+                                        || d.key == merapi_syntax::messages::INSERT_CLOSING_SCOPE,
+                                )
+                            })
+                        } else {
+                            None
+                        }
+                    })
+                }),
+            );
             (merapi_check::unused::UseIndex::new(&sources_db), tainted)
         });
         let flows: Vec<Option<(Vec<Diagnostic>, Vec<Diagnostic>)>> = attributed
