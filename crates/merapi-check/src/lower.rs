@@ -1287,6 +1287,11 @@ pub fn lower_nest(
                 || serializable(model, units[c].class)
                 || value_class);
         let strict = if value_class { Flags::STRICT.0 } else { 0 };
+        let synthetic_outer = legacy_outer[c]
+            || (units[c].flags.contains(Flags::PRIVATE)
+                && model.complete(units[c].class).is_ok_and(|info| {
+                    matches!(info.nesting, merapi_model::Nesting::Member { .. })
+                }));
         let unit = &mut units[c];
         for v in &caps {
             unit.fields.push(FieldUnit {
@@ -1330,7 +1335,7 @@ pub fn lower_nest(
                 m.signature = Some(Symbol::intern(&sig));
             }
             if outer_param.is_some() {
-                let outer_flag = if legacy_outer[c] {
+                let outer_flag = if synthetic_outer {
                     Flags::SYNTHETIC.0
                 } else {
                     Flags::MANDATED.0

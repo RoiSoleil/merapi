@@ -18,8 +18,33 @@ public class Params implements Comparable<Params> {
     }
 
     class Inner {
-        Inner(int v) {
+        Inner(final int v) {
         }
+    }
+
+    private class Priv {
+        Priv(final int v) {
+        }
+    }
+
+    Object makeInnerAnon(final String message) {
+        return new Inner(2) {
+            String get() {
+                return message;
+            }
+        };
+    }
+
+    Object makeLocalAnon(final String message) {
+        class LocalBase {
+            LocalBase(final int v) {
+            }
+        }
+        return new LocalBase(2) {
+            String get() {
+                return message;
+            }
+        };
     }
 
     enum Color {
@@ -77,6 +102,9 @@ public class Params implements Comparable<Params> {
         };
         show(Params.class);
         show(Inner.class);
+        show(Priv.class);
+        show(new Params().makeInnerAnon("x").getClass());
+        show(new Params().makeLocalAnon("x").getClass());
         show(Color.class);
         show(Point.class);
         show(Local.class);

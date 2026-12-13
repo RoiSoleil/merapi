@@ -206,18 +206,45 @@ pub fn anon_constructor(
         .map(|c| c.throws.clone())
         .unwrap_or_else(|| minfo.throws.clone());
     let anon = cx.sources.classes()[cx.index].anon_info();
+    let enum_anon = minfo.flags.contains(Flags::PRIVATE);
+    let super_params: Vec<merapi_model::ParameterInfo> = if enum_anon {
+        Vec::new()
+    } else if let Some(ctor) = anon.as_ref().and_then(|a| a.super_ctor) {
+        cx.model
+            .complete(ctor.owner)
+            .ok()
+            .and_then(|info| {
+                info.methods
+                    .iter()
+                    .find(|m| m.name == ctor.name && m.descriptor == ctor.descriptor)
+            })
+            .map(|m| m.parameters.to_vec())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let skip = usize::from(anon.as_ref().is_some_and(|a| a.super_outer.is_some()));
     let mut attr = Attr::new(cx, false);
     attr.in_ctor = true;
     attr.ret = Some(Type::Void);
     let mut params = Vec::new();
     for (i, ty) in ctor_params.iter().enumerate() {
+        let copied = if enum_anon {
+            None
+        } else {
+            i.checked_sub(skip).and_then(|j| super_params.get(j))
+        };
+        let name = copied
+            .and_then(|p| p.name)
+            .unwrap_or_else(|| Symbol::intern(&format!("x{i}")));
+        let is_final = copied.is_some_and(|p| p.flags.contains(Flags::FINAL));
         params.push(attr.declare_local(
-            Symbol::intern(&format!("x{i}")),
+            name,
             ty.clone(),
             pos,
             None,
             LocalInfo {
-                is_final: false,
+                is_final,
                 constant: None,
                 has_init: true,
                 kind: VarKind::Param,
@@ -270,7 +297,6 @@ pub fn anon_constructor(
             pos,
         });
     }
-    let enum_anon = minfo.flags.contains(Flags::PRIVATE);
     let param_flags = if enum_anon {
         let mut f = vec![Flags::SYNTHETIC.0 as u16, Flags::SYNTHETIC.0 as u16];
         f.extend(std::iter::repeat_n(0u16, params.len().saturating_sub(2)));
