@@ -1621,25 +1621,26 @@ fn push_ecj_record_expected(p: &mut Parser<'_>) {
 fn push_ecj_instance_block(p: &mut Parser<'_>, anchor: merapi_span::TextRange) {
     let (n, modifier, annotation) = ecj_member_prefix(p);
     let prefixed = modifier || annotation;
-    if prefixed && p.nth(n) == LT {
-        if let Some(generic_anchor) = ecj_generic_block_anchor(p) {
-            p.push_error_force_args(
-                generic_anchor,
-                messages::INSERT_TO_COMPLETE,
-                vec!["enum Identifier".to_string(), "EnumHeaderName".to_string()],
-            );
-            p.push_error_force_args(
-                generic_anchor,
-                messages::INSERT_TO_COMPLETE,
-                vec!["EnumBody".to_string(), "EnumDeclaration".to_string()],
-            );
-            p.push_error_force_args(
-                generic_anchor,
-                messages::INSERT_TO_COMPLETE,
-                vec!["}".to_string(), "Block".to_string()],
-            );
-            return;
-        }
+    if prefixed
+        && p.nth(n) == LT
+        && let Some(generic_anchor) = ecj_generic_block_anchor(p)
+    {
+        p.push_error_force_args(
+            generic_anchor,
+            messages::INSERT_TO_COMPLETE,
+            vec!["enum Identifier".to_string(), "EnumHeaderName".to_string()],
+        );
+        p.push_error_force_args(
+            generic_anchor,
+            messages::INSERT_TO_COMPLETE,
+            vec!["EnumBody".to_string(), "EnumDeclaration".to_string()],
+        );
+        p.push_error_force_args(
+            generic_anchor,
+            messages::INSERT_TO_COMPLETE,
+            vec!["}".to_string(), "Block".to_string()],
+        );
+        return;
     }
     if prefixed && p.nth(n) != LT {
         let kind = p.nth(n);
