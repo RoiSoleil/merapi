@@ -3727,3 +3727,11 @@ pub const NATIVE_METHODS_CANNOT_BE_STRICTFP: MessageKey = MessageKey {
     ecj: "The native method {1} cannot also be declared strictfp",
     raw: "",
 };
+
+pub const AMBIGUOUS_TYPE: MessageKey = MessageKey {
+    code: "M3091",
+    merapi: "type `{0}` is ambiguous",
+    javac: "reference to {0} is ambiguous",
+    ecj: "The type {0} is ambiguous",
+    raw: "",
+};

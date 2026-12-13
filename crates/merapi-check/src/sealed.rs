@@ -1,10 +1,10 @@
 use merapi_diag::Diagnostic;
-use merapi_model::{ClassId, Flags, ModuleId, Type};
-use merapi_span::Span;
+use merapi_model::{ClassId, Flags, Model, ModuleId, Type};
+use merapi_span::{Span, TextRange};
 use merapi_syntax::ast::{self, AstNode};
 
 use crate::attr::ClassCx;
-use crate::enter::{NestKind, decl_modifiers, decl_name, node_span, token_span};
+use crate::enter::{Lookup, NestKind, TypeScope, decl_modifiers, decl_name, node_span, token_span};
 use crate::messages;
 
 fn modifier_token_span(cx: &ClassCx<'_>, kind: merapi_syntax::SyntaxKind) -> Option<Span> {
@@ -94,6 +94,149 @@ fn permits_dot_follows(decl: &ast::TypeDecl, clause: &ast::PermitsClause, t: &as
         }
     }
     false
+}
+
+fn permits_declarer_name(model: &Model, class: ClassId) -> String {
+    let params = match model.complete(class) {
+        Ok(info) if !info.type_params.is_empty() => {
+            let names: Vec<String> = info
+                .type_params
+                .iter()
+                .filter_map(|id| model.type_var_info(*id))
+                .map(|info| info.name.to_string())
+                .collect();
+            if names.is_empty() {
+                String::new()
+            } else {
+                format!("<{}>", names.join(", "))
+            }
+        }
+        _ => String::new(),
+    };
+    let flat = model.class_name(class).as_str().replace('/', ".");
+    if let Ok(merapi_model::Nesting::Member { outer }) = model.complete(class).map(|i| i.nesting) {
+        let outer_flat = model.class_name(outer).as_str().replace('/', ".");
+        if let Some(simple) = flat.strip_prefix(&format!("{outer_flat}$")) {
+            return format!(
+                "{}.{}{}",
+                permits_declarer_name(model, outer),
+                simple,
+                params
+            );
+        }
+    }
+    format!("{flat}{params}")
+}
+
+fn permits_segments(t: &ast::Type) -> Option<(Vec<String>, Vec<TextRange>)> {
+    let mut current = Some(crate::cycles::class_type(t)?);
+    let mut segments = Vec::new();
+    let mut ranges = Vec::new();
+    while let Some(part) = current {
+        if part.type_arguments().is_some() {
+            return None;
+        }
+        let tok = part.name()?;
+        segments.push(ast::token_name(&tok).to_string());
+        ranges.push(tok.text_range());
+        current = part.qualifier();
+    }
+    segments.reverse();
+    ranges.reverse();
+    Some((segments, ranges))
+}
+
+fn permits_typevar_diagnostic(
+    cx: &ClassCx<'_>,
+    model: &Model,
+    scope: &TypeScope<'_>,
+    index: usize,
+    t: &ast::Type,
+) -> Option<Diagnostic> {
+    let (segments, ranges) = permits_segments(t)?;
+    let first = &segments[0];
+    let whole = node_span(cx.file, crate::attr::start(t.syntax()), t.syntax());
+    let first_span = crate::enter::span(cx.file, ranges[0].start(), ranges[0].end());
+    if matches!(
+        scope.lookup_type_in_scope(first, t.syntax()),
+        Lookup::TypeVar(_, true)
+    ) {
+        return Some(
+            Diagnostic::error(messages::NON_STATIC_TYPE_VAR)
+                .arg(first.clone())
+                .at(first_span),
+        );
+    }
+    let decl_node = cx.sources.decl(index)?.syntax().clone();
+    match scope.ecj_permits_lookup(first, &decl_node, cx.class) {
+        Lookup::TypeVar(var, _) if var.class != cx.class => {
+            if segments.len() == 1 {
+                let detail = if cx.info.is_interface() {
+                    format!("interface {first} must extend sealed interface")
+                } else {
+                    format!("class {first} must extend sealed class")
+                };
+                let key = if cx.info.is_interface() {
+                    messages::INVALID_PERMITS_CLAUSE_INTERFACE
+                } else {
+                    messages::INVALID_PERMITS_CLAUSE
+                };
+                Some(
+                    Diagnostic::error(key)
+                        .arg(detail)
+                        .arg(first.clone())
+                        .arg(permits_declarer_name(model, cx.class))
+                        .at(whole),
+                )
+            } else {
+                match scope.ecj_type_var_path_permits(&segments, &ranges, t.syntax()) {
+                    crate::enter::EcjTypeVarPath::Unbounded(name) => Some(
+                        Diagnostic::error(messages::ILLEGAL_ACCESS_FROM_TYPE_VARIABLE)
+                            .arg(name)
+                            .at(whole),
+                    ),
+                    crate::enter::EcjTypeVarPath::Missing { shown, end } => Some(
+                        Diagnostic::error(messages::CANT_RESOLVE_TYPE_NO_LOCATION)
+                            .arg(shown)
+                            .at(crate::enter::span(
+                                cx.file,
+                                crate::attr::start(t.syntax()),
+                                end,
+                            )),
+                    ),
+                    crate::enter::EcjTypeVarPath::Ambiguous { shown, end } => {
+                        Some(Diagnostic::error(messages::AMBIGUOUS_TYPE).arg(shown).at(
+                            crate::enter::span(cx.file, crate::attr::start(t.syntax()), end),
+                        ))
+                    }
+                    crate::enter::EcjTypeVarPath::NotVisible { shown, end } => Some(
+                        Diagnostic::error(messages::ECJ_TYPE_NOT_VISIBLE)
+                            .arg(shown)
+                            .at(crate::enter::span(
+                                cx.file,
+                                crate::attr::start(t.syntax()),
+                                end,
+                            )),
+                    ),
+                    _ => None,
+                }
+            }
+        }
+        Lookup::Found(_) => None,
+        _ if cx
+            .sources
+            .class_vars(index)
+            .iter()
+            .any(|(n, _)| n.as_str() == first.as_str()) =>
+        {
+            Some(
+                Diagnostic::error(messages::CANT_RESOLVE_TYPE_NO_LOCATION)
+                    .arg(first.clone())
+                    .at(first_span),
+            )
+        }
+        _ => None,
+    }
 }
 
 pub(crate) fn type_ref_span(file: merapi_span::FileId, t: &ast::Type) -> Span {
@@ -462,7 +605,37 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
             let scope = sources.type_scope(model, index);
             let mut seen: Vec<ClassId> = Vec::new();
             for t in clause.types() {
-                let Some(sub) = scope.resolve_type(&t, &mut Vec::new()).class_id() else {
+                if ecj
+                    && let Some(diagnostic) =
+                        permits_typevar_diagnostic(cx, model, &scope, index, &t)
+                {
+                    out.push(diagnostic);
+                    continue;
+                }
+                let mut sub_found = scope.resolve_type(&t, &mut Vec::new()).class_id();
+                if ecj
+                    && sub_found.is_none()
+                    && let Some((segments, _)) = permits_segments(&t)
+                    && let Some(decl) = sources.decl(index)
+                    && let Lookup::Found(first_class) =
+                        scope.ecj_permits_lookup(&segments[0], decl.syntax(), cx.class)
+                {
+                    let mut cur = first_class;
+                    let mut ok = true;
+                    for segment in &segments[1..] {
+                        match scope.member_type(cur, segment) {
+                            Some(next) => cur = next,
+                            None => {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    if ok {
+                        sub_found = Some(cur);
+                    }
+                }
+                let Some(sub) = sub_found else {
                     let name = qualified_permitted_name(&t);
                     let dot_follows = sources
                         .decl(index)
@@ -540,21 +713,27 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                         Diagnostic::error(key)
                             .arg(detail)
                             .arg(cx.types.simple_name(sub))
-                            .arg(crate::lints::qualified_name(model, cx.class))
+                            .arg(permits_declarer_name(model, cx.class))
                             .at(at),
                     );
                 }
             }
         }
-    } else if ecj && let Some(clause) = sources.permits_clause(index) {
-        let scope = sources.type_scope(model, index);
-        for t in clause.types() {
-            let Some(sub) = scope.resolve_type(&t, &mut Vec::new()).class_id() else {
-                continue;
-            };
-            let at = node_span(cx.file, crate::attr::start(t.syntax()), t.syntax());
-            if let Some(diagnostic) = proximity_diagnostic(cx, sub, at) {
-                out.push(diagnostic);
+    } else if ecj {
+        if let Some(clause) = sources.permits_clause(index) {
+            let scope = sources.type_scope(model, index);
+            for t in clause.types() {
+                if let Some(diagnostic) = permits_typevar_diagnostic(cx, model, &scope, index, &t) {
+                    out.push(diagnostic);
+                    continue;
+                }
+                let Some(sub) = scope.resolve_type(&t, &mut Vec::new()).class_id() else {
+                    continue;
+                };
+                let at = node_span(cx.file, crate::attr::start(t.syntax()), t.syntax());
+                if let Some(diagnostic) = proximity_diagnostic(cx, sub, at) {
+                    out.push(diagnostic);
+                }
             }
         }
     }

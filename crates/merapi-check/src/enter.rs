@@ -4733,9 +4733,33 @@ impl Sources {
                 }
                 let at = node_span(file, crate::attr::start(b.syntax()), b.syntax());
                 if matches!(ty, Type::Array(_)) && self.options.ecj.active {
+                    fn array_bound_display(
+                        types: &Types<'_>,
+                        ty: &Type,
+                        vars: &[TypeVarInfo],
+                        ids: &[TypeVarId],
+                    ) -> String {
+                        match ty {
+                            Type::Array(elem) => {
+                                format!("{}[]", array_bound_display(types, elem, vars, ids))
+                            }
+                            Type::TypeVar(id) => ids
+                                .iter()
+                                .position(|candidate| candidate == id)
+                                .and_then(|pos| vars.get(pos))
+                                .map_or_else(|| "?".to_string(), |info| info.name.to_string()),
+                            _ => types.display(ty),
+                        }
+                    }
+                    let shown = array_bound_display(
+                        &Types::new(scope.model, &self.syms),
+                        &ty,
+                        &vars[start..],
+                        &ids,
+                    );
                     diagnostics.push(
                         Diagnostic::error(messages::BOUND_CANNOT_BE_ARRAY)
-                            .arg(Types::new(scope.model, &self.syms).display(&ty))
+                            .arg(shown)
                             .at(at),
                     );
                     continue;
@@ -5540,6 +5564,8 @@ pub(crate) enum EcjTypeVarPath {
     Not,
     Unbounded(String),
     Missing { shown: String, end: TextSize },
+    Ambiguous { shown: String, end: TextSize },
+    NotVisible { shown: String, end: TextSize },
     Resolved(Type, String),
 }
 
@@ -6576,21 +6602,70 @@ impl TypeScope<'_> {
         ranges: &[TextRange],
         node: &SyntaxNode,
     ) -> EcjTypeVarPath {
+        self.ecj_type_var_path_inner(segments, ranges, node, false)
+    }
+
+    pub(crate) fn ecj_type_var_path_permits(
+        &self,
+        segments: &[String],
+        ranges: &[TextRange],
+        node: &SyntaxNode,
+    ) -> EcjTypeVarPath {
+        self.ecj_type_var_path_inner(segments, ranges, node, true)
+    }
+
+    fn ecj_type_var_path_inner(
+        &self,
+        segments: &[String],
+        ranges: &[TextRange],
+        node: &SyntaxNode,
+        permits: bool,
+    ) -> EcjTypeVarPath {
         if !self.sources.options.ecj.active
             || segments.len() < 2
             || segments.len() != ranges.len()
-            || node.ancestors().any(|a| a.kind() == PERMITS_CLAUSE)
+            || (!permits && node.ancestors().any(|a| a.kind() == PERMITS_CLAUSE))
         {
             return EcjTypeVarPath::Not;
         }
-        let (var, static_error) = match self.lookup_type_in_scope(&segments[0], node) {
-            Lookup::TypeVar(var, static_error) => (var, static_error),
-            _ => return EcjTypeVarPath::Not,
+        let mut syntactic_unset = false;
+        let var = match self.lookup_type_in_scope(&segments[0], node) {
+            Lookup::TypeVar(var, static_error) => {
+                if static_error {
+                    return EcjTypeVarPath::Not;
+                }
+                Some(var)
+            }
+            _ => {
+                let on_method_param = node
+                    .ancestors()
+                    .find_map(ast::TypeParameter::cast)
+                    .is_some_and(|tp| {
+                        !tp.bounds()
+                            .iter()
+                            .any(|b| b.syntax().text_range().contains_range(node.text_range()))
+                            && tp.syntax().parent().and_then(|ps| ps.parent()).is_some_and(
+                                |owner| {
+                                    matches!(
+                                        owner.kind(),
+                                        METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL
+                                    )
+                                },
+                            )
+                    });
+                if !on_method_param {
+                    return EcjTypeVarPath::Not;
+                }
+                let Some((_, bounds)) = self.ecj_type_param_decl(&segments[0], node) else {
+                    return EcjTypeVarPath::Not;
+                };
+                syntactic_unset = bounds.is_empty() || matches!(bounds[0], ast::Type::ArrayType(_));
+                None
+            }
         };
-        if static_error {
-            return EcjTypeVarPath::Not;
-        }
-        if self.ecj_type_var_first_bound_unset(var, &segments[0], node) {
+        if syntactic_unset
+            || var.is_some_and(|var| self.ecj_type_var_first_bound_unset(var, &segments[0], node))
+        {
             return EcjTypeVarPath::Unbounded(segments[0].clone());
         }
         let Some(mut current) = self.ecj_type_var_bound_types(&segments[0], node, 0) else {
@@ -6598,20 +6673,44 @@ impl TypeScope<'_> {
         };
         let erasure = current.first().and_then(Type::class_id);
         let mut last = None;
+        let mut receiver: Option<ClassId> = None;
         for (i, name) in segments.iter().enumerate().skip(1) {
             let found = self.ecj_member_candidates(&current, name);
             if found.is_empty() {
+                if self.ecj_raw_member_exists(&current, name) {
+                    return EcjTypeVarPath::NotVisible {
+                        shown: segments[..=i].join("."),
+                        end: ranges[i].end(),
+                    };
+                }
                 return EcjTypeVarPath::Missing {
                     shown: segments[..=i].join("."),
                     end: ranges[i].end(),
                 };
             }
-            if found.len() > 1 {
-                return EcjTypeVarPath::Not;
+            let typevar_receiver = receiver.is_none();
+            let visible: Vec<(ClassId, Type)> = found
+                .into_iter()
+                .filter(|(member, outer)| {
+                    self.ecj_member_visible(*member, typevar_receiver, receiver, outer)
+                })
+                .collect();
+            if visible.len() > 1 {
+                return EcjTypeVarPath::Ambiguous {
+                    shown: segments[..=i].join("."),
+                    end: ranges[i].end(),
+                };
             }
-            let (next, outer) = found.into_iter().next().unwrap();
+            if visible.is_empty() {
+                return EcjTypeVarPath::NotVisible {
+                    shown: segments[..=i].join("."),
+                    end: ranges[i].end(),
+                };
+            }
+            let (next, outer) = visible.into_iter().next().unwrap();
             let direct = erasure.is_some() && self.sources.outer_class(self.model, next) == erasure;
             last = Some((next, outer.clone(), direct));
+            receiver = Some(next);
             current = vec![self.ecj_member_type(next, outer)];
         }
         let ty = current.into_iter().next().unwrap();
@@ -6622,6 +6721,75 @@ impl TypeScope<'_> {
             None => String::new(),
         };
         EcjTypeVarPath::Resolved(ty, shown)
+    }
+
+    pub(crate) fn ecj_permits_lookup(
+        &self,
+        name: &str,
+        decl: &SyntaxNode,
+        declaring: ClassId,
+    ) -> Lookup {
+        match self.lookup_type_in_scope(name, decl) {
+            Lookup::TypeVar(var, _) if var.class == declaring => self.global_type(name),
+            other => other,
+        }
+    }
+
+    pub(crate) fn ecj_declaration_type_var(&self, name: &str, node: &SyntaxNode) -> bool {
+        let sym = Symbol::intern(name);
+        let mut first_class_level = true;
+        let mut prev = node.clone();
+        for anc in node.ancestors().skip(1) {
+            match anc.kind() {
+                BLOCK | SWITCH_GROUP | SWITCH_RULE => {
+                    let before = prev.text_range();
+                    let mut offset = anc.text_range().start();
+                    for child in anc.green().children() {
+                        let Some(green) = child.as_node() else {
+                            offset += child.as_token().map_or(0.into(), |t| t.text_len());
+                            continue;
+                        };
+                        let range = TextRange::at(offset, green.text_len());
+                        offset = range.end();
+                        let kind = merapi_syntax::SyntaxKind::from_raw(green.kind().0);
+                        if class_decl_kind(kind)
+                            && let Some(stmt) = anc
+                                .children()
+                                .find(|c| c.text_range() == range && c.kind() == kind)
+                            && decl_name_of(&stmt).is_some_and(|t| ast::token_name(&t) == name)
+                        {
+                            return false;
+                        }
+                        if range.contains_range(before) {
+                            break;
+                        }
+                    }
+                }
+                METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL => {
+                    let tps = anc.children().find_map(ast::TypeParameters::cast);
+                    if type_param_named(tps, name) {
+                        return true;
+                    }
+                }
+                _ if is_class_level(&anc) => {
+                    let Some(idx) = self.sources.class_at(self.file_index, &anc) else {
+                        prev = anc;
+                        continue;
+                    };
+                    let has_var = self.sources.class_vars(idx).iter().any(|(n, _)| *n == sym);
+                    if has_var {
+                        return true;
+                    }
+                    if !first_class_level && self.sources.member_classes_named(idx, sym).is_some() {
+                        return false;
+                    }
+                    first_class_level = false;
+                }
+                _ => {}
+            }
+            prev = anc;
+        }
+        false
     }
 
     fn ecj_annotation_member_name(
@@ -6658,6 +6826,183 @@ impl TypeScope<'_> {
             }
         }
         out
+    }
+
+    fn ecj_direct_member(&self, owner: ClassId, name: &str) -> Option<ClassId> {
+        let sym = Symbol::intern(name);
+        match self.sources.class_index(owner) {
+            Some(i) => self.sources.member_classes_named(i, sym),
+            None => {
+                let info = self.model.complete(owner).ok()?;
+                info.member_classes
+                    .iter()
+                    .zip(info.member_names.iter())
+                    .find(|(_, n)| **n == Some(sym))
+                    .map(|(c, _)| *c)
+            }
+        }
+    }
+
+    fn ecj_interface_ids(&self, owner: ClassId) -> Vec<ClassId> {
+        match self.sources.class_index(owner) {
+            Some(i) => {
+                if self.sources.entering(i) {
+                    return Vec::new();
+                }
+                self.sources
+                    .supers(self.model, i)
+                    .interfaces
+                    .iter()
+                    .filter_map(Type::class_id)
+                    .collect()
+            }
+            None => match self.model.complete(owner) {
+                Ok(info) => info.interfaces.iter().filter_map(Type::class_id).collect(),
+                Err(_) => Vec::new(),
+            },
+        }
+    }
+
+    fn ecj_raw_member_exists(&self, current: &[Type], name: &str) -> bool {
+        for outer in current {
+            let Some(owner) = outer.class_id() else {
+                continue;
+            };
+            let mut visited: Vec<ClassId> = Vec::new();
+            let mut queue = vec![owner];
+            while let Some(cur) = queue.pop() {
+                if visited.contains(&cur) || visited.len() > 64 {
+                    continue;
+                }
+                visited.push(cur);
+                if self.ecj_direct_member(cur, name).is_some() {
+                    return true;
+                }
+                if let Some(sup) = self.sources.superclass_of(self.model, cur) {
+                    queue.push(sup);
+                }
+                queue.extend(self.ecj_interface_ids(cur));
+            }
+        }
+        false
+    }
+
+    fn ecj_member_modifiers(&self, member: ClassId) -> (bool, bool, bool, bool) {
+        let outer = self.sources.outer_class(self.model, member);
+        let in_interface = outer.is_some_and(|o| match self.sources.class_index(o) {
+            Some(i) => self.sources.classes()[i].is_interface,
+            None => self
+                .model
+                .complete(o)
+                .is_ok_and(|info| info.flags.contains(Flags::INTERFACE)),
+        });
+        match self.sources.class_index(member) {
+            Some(i) => {
+                let mods = self.sources.decl(i).as_ref().and_then(decl_modifiers);
+                let has = |kw| mods.as_ref().is_some_and(|m| m.has(kw));
+                let public =
+                    has(PUBLIC_KW) || (in_interface && !has(PRIVATE_KW) && !has(PROTECTED_KW));
+                (public, has(PRIVATE_KW), has(PROTECTED_KW), in_interface)
+            }
+            None => match self.model.complete(member) {
+                Ok(info) => {
+                    let f = info.flags;
+                    (
+                        f.contains(Flags::PUBLIC) || in_interface && !f.contains(Flags::PRIVATE),
+                        f.contains(Flags::PRIVATE),
+                        f.contains(Flags::PROTECTED),
+                        in_interface,
+                    )
+                }
+                Err(_) => (true, false, false, in_interface),
+            },
+        }
+    }
+
+    fn ecj_outermost(&self, class: ClassId) -> ClassId {
+        let mut current = class;
+        for _ in 0..64 {
+            match self.sources.outer_class(self.model, current) {
+                Some(o) => current = o,
+                None => break,
+            }
+        }
+        current
+    }
+
+    fn ecj_member_visible(
+        &self,
+        member: ClassId,
+        typevar_receiver: bool,
+        receiver: Option<ClassId>,
+        outer: &Type,
+    ) -> bool {
+        let (public, private, protected, in_interface) = self.ecj_member_modifiers(member);
+        if public || in_interface {
+            return true;
+        }
+        let Some(invocation) = self.class else {
+            return true;
+        };
+        let declaring = self.sources.outer_class(self.model, member);
+        if private {
+            if typevar_receiver {
+                return false;
+            }
+            let recv = receiver.unwrap_or(member);
+            if recv != member && Some(recv) != declaring {
+                return false;
+            }
+            return self.ecj_outermost(invocation) == self.ecj_outermost(member);
+        }
+        if protected {
+            if invocation == member {
+                return true;
+            }
+            if self.model.class_package(invocation) == self.model.class_package(member) {
+                return true;
+            }
+            let Some(decl) = declaring else {
+                return false;
+            };
+            if decl == invocation {
+                return true;
+            }
+            let mut cur = Some(invocation);
+            for _ in 0..64 {
+                let Some(c) = cur else {
+                    break;
+                };
+                if c == decl
+                    || self
+                        .sources
+                        .source_as_super(self.model, &Type::class(c), decl)
+                        .is_some()
+                {
+                    return true;
+                }
+                cur = self.sources.outer_class(self.model, c);
+            }
+            return false;
+        }
+        if self.model.class_package(invocation) != self.model.class_package(member) {
+            return false;
+        }
+        let target = declaring.unwrap_or(member);
+        let mut cur = receiver.or_else(|| outer.class_id());
+        for _ in 0..64 {
+            let Some(c) = cur else {
+                break;
+            };
+            if c == target {
+                return true;
+            }
+            if self.model.class_package(c) != self.model.class_package(member) {
+                return false;
+            }
+            cur = self.sources.superclass_of(self.model, c);
+        }
+        false
     }
 
     pub(crate) fn ecj_short_class_name(&self, class: ClassId) -> String {
@@ -6703,10 +7048,12 @@ impl TypeScope<'_> {
             }
         }
         match self.ecj_type_param_decl(name, node) {
-            Some((param, bounds)) if !bounds.is_empty() => param
-                .syntax()
-                .text_range()
-                .contains_range(node.text_range()),
+            Some((_param, bounds)) if !bounds.is_empty() => {
+                matches!(bounds[0], ast::Type::ArrayType(_))
+                    || bounds
+                        .iter()
+                        .any(|b| b.syntax().text_range().contains_range(node.text_range()))
+            }
             _ => true,
         }
     }
@@ -6750,17 +7097,19 @@ impl TypeScope<'_> {
         if depth > 16 {
             return None;
         }
-        let (param, bounds) = self.ecj_type_param_decl(name, node)?;
+        let (_param, bounds) = self.ecj_type_param_decl(name, node)?;
         if bounds.is_empty()
-            || param
-                .syntax()
-                .text_range()
-                .contains_range(node.text_range())
+            || bounds
+                .iter()
+                .any(|b| b.syntax().text_range().contains_range(node.text_range()))
         {
             return Some(vec![self.sources.syms.object_type()]);
         }
         let mut out: Vec<Type> = Vec::new();
         for bound in &bounds {
+            if matches!(bound, ast::Type::ArrayType(_)) {
+                continue;
+            }
             for ty in self.ecj_bound_ast_types(bound, depth + 1)? {
                 if !out.contains(&ty) {
                     out.push(ty);
@@ -7649,6 +7998,22 @@ impl TypeScope<'_> {
                     EcjTypeVarPath::Missing { shown, end } => {
                         diagnostics.push(
                             Diagnostic::error(messages::CANT_RESOLVE_TYPE)
+                                .arg(shown)
+                                .at(span(self.file_id(), crate::attr::start(ct.syntax()), end)),
+                        );
+                        return (Type::Error, false);
+                    }
+                    EcjTypeVarPath::Ambiguous { shown, end } => {
+                        diagnostics.push(
+                            Diagnostic::error(messages::AMBIGUOUS_TYPE)
+                                .arg(shown)
+                                .at(span(self.file_id(), crate::attr::start(ct.syntax()), end)),
+                        );
+                        return (Type::Error, false);
+                    }
+                    EcjTypeVarPath::NotVisible { shown, end } => {
+                        diagnostics.push(
+                            Diagnostic::error(messages::ECJ_TYPE_NOT_VISIBLE)
                                 .arg(shown)
                                 .at(span(self.file_id(), crate::attr::start(ct.syntax()), end)),
                         );

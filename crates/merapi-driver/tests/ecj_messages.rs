@@ -10212,15 +10212,23 @@ fn type_variable_bound_qualifiers_like_ecj() {
         ("class X<T> { @T.Inner void m() {} }\n", &[illegal], &[]),
         (
             "class A { static class Inner {} }\n@T.Inner class X<T extends A> {}\n",
-            &[],
+            &["Cannot make a static reference to the non-static type T"],
             &[illegal],
         ),
-        ("@T.Inner class X<T> {}\n", &[], &[illegal]),
-        ("class X<@T.Inner T> {}\n", &[], &[illegal]),
+        (
+            "@T.Inner class X<T> {}\n",
+            &["Cannot make a static reference to the non-static type T"],
+            &[illegal],
+        ),
+        (
+            "class X<@T.Inner T> {}\n",
+            &["Cannot make a static reference to the non-static type T"],
+            &[illegal],
+        ),
         (
             "sealed class X<T> permits T.Inner {}\n",
-            &["T.Inner cannot be resolved to a type"],
-            &[illegal],
+            &["T cannot be resolved to a type"],
+            &[illegal, "T.Inner cannot be resolved to a type"],
         ),
         (
             "class X { MissingA.MissingB.Inner f; }\n",
@@ -10329,6 +10337,363 @@ fn type_variable_bound_parameterization_like_ecj() {
             "{source}\nexpected exactly one `{expected}`\n{text}"
         );
     }
+}
+
+#[test]
+fn type_variable_permits_like_ecj() {
+    ecj_exact(
+        "sealed class X<U> permits U.Inner {}\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	sealed class X<U> permits U.Inner {}
+	                          ^
+U cannot be resolved to a type
+----------
+1 problem (1 error)
+"#,
+    );
+    ecj_exact(
+        "class A { static class Inner {} }\nsealed class X<U extends A> permits U.Inner {}\n",
+        r#"----------
+1. ERROR in T.java (at line 2)
+	sealed class X<U extends A> permits U.Inner {}
+	                                    ^
+U cannot be resolved to a type
+----------
+1 problem (1 error)
+"#,
+    );
+    ecj_exact(
+        "class Outer<U> { sealed class X permits U.Inner {} }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	class Outer<U> { sealed class X permits U.Inner {} }
+	                                        ^^^^^^^
+Illegal qualified access from the type parameter U
+----------
+1 problem (1 error)
+"#,
+    );
+    ecj_exact(
+        "class A { static class Inner {} }\nclass Outer<U extends A> { sealed class X permits U.Inner {} }\n",
+        r#"----------
+1. ERROR in T.java (at line 2)
+	class Outer<U extends A> { sealed class X permits U.Inner {} }
+	                                                  ^^^^^^^
+Permitted type Inner does not declare Outer<U>.X as a direct supertype
+----------
+1 problem (1 error)
+"#,
+    );
+    ecj_exact(
+        "class A {}\nclass Outer<U extends A> { sealed class X permits U.Inner {} }\n",
+        r#"----------
+1. ERROR in T.java (at line 2)
+	class Outer<U extends A> { sealed class X permits U.Inner {} }
+	                                                  ^^^^^^^
+U.Inner cannot be resolved to a type
+----------
+1 problem (1 error)
+"#,
+    );
+}
+
+#[test]
+fn type_variable_ambiguous_member_like_ecj() {
+    ecj_exact(
+        "interface I { class Inner {} }\ninterface J { class Inner {} }\nclass X<U extends I & J> { U.Inner f; }\n",
+        r#"----------
+1. ERROR in T.java (at line 3)
+	class X<U extends I & J> { U.Inner f; }
+	                           ^^^^^^^
+The type U.Inner is ambiguous
+----------
+1 problem (1 error)
+"#,
+    );
+    ecj_exact(
+        "interface I { class Inner { static class Inner2 {} } }\ninterface J { class Inner { static class Inner2 {} } }\nclass X<U extends I & J> { U.Inner.Inner2 f; }\n",
+        r#"----------
+1. ERROR in T.java (at line 3)
+	class X<U extends I & J> { U.Inner.Inner2 f; }
+	                           ^^^^^^^
+The type U.Inner is ambiguous
+----------
+1 problem (1 error)
+"#,
+    );
+    ecj_exact(
+        "interface I { @interface Inner {} }\ninterface J { @interface Inner {} }\nclass X<U extends I & J> { @U.Inner int f; }\n",
+        r#"----------
+1. ERROR in T.java (at line 3)
+	class X<U extends I & J> { @U.Inner int f; }
+	                            ^^^^^^^
+The type U.Inner is ambiguous
+----------
+1 problem (1 error)
+"#,
+    );
+    ecj_exact(
+        "class C { static class Inner {} }\ninterface I { class Inner {} }\nclass X<U extends C & I> { U.Inner f; }\n",
+        r#"----------
+1. ERROR in T.java (at line 3)
+	class X<U extends C & I> { U.Inner f; }
+	                           ^^^^^^^
+The type U.Inner is ambiguous
+----------
+1 problem (1 error)
+"#,
+    );
+}
+
+#[test]
+fn type_variable_declaration_annotations_like_ecj() {
+    ecj_exact(
+        "@U.Inner class X<U> {}\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	@U.Inner class X<U> {}
+	 ^
+Cannot make a static reference to the non-static type U
+----------
+1 problem (1 error)
+"#,
+    );
+    ecj_exact(
+        "class X<@U.Inner U> {}\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	class X<@U.Inner U> {}
+	         ^
+Cannot make a static reference to the non-static type U
+----------
+1 problem (1 error)
+"#,
+    );
+    ecj_exact(
+        "class A { @interface Inner {} }\nclass X<U extends A> { @U.Inner class Y {} }\n",
+        r#"----------
+1. ERROR in T.java (at line 2)
+	class X<U extends A> { @U.Inner class Y {} }
+	                        ^
+Cannot make a static reference to the non-static type U
+----------
+1 problem (1 error)
+"#,
+    );
+    ecj_exact(
+        "class X<U> { void m() { @U.Inner class Y {} } }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	class X<U> { void m() { @U.Inner class Y {} } }
+	                         ^
+Cannot make a static reference to the non-static type U
+----------
+1 problem (1 error)
+"#,
+    );
+    ecj_exact(
+        "class X { <@U.Inner U> void m() {} }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	class X { <@U.Inner U> void m() {} }
+	            ^^^^^^^
+Illegal qualified access from the type parameter U
+----------
+1 problem (1 error)
+"#,
+    );
+    ecj_exact(
+        "class X<U> { static class Y { @U.Inner int f; } }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	class X<U> { static class Y { @U.Inner int f; } }
+	                               ^
+Cannot make a static reference to the non-static type U
+----------
+1 problem (1 error)
+"#,
+    );
+    ecj_exact(
+        "class X<U> { record R(@U.Inner int a) {} }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	class X<U> { record R(@U.Inner int a) {} }
+	                       ^
+Cannot make a static reference to the non-static type U
+----------
+1 problem (1 error)
+"#,
+    );
+}
+
+#[test]
+fn type_variable_member_visibility_like_ecj() {
+    ecj_exact(
+        "class A { private static class Inner {} }\nclass X<U extends A> { U.Inner f; }\n",
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class A { private static class Inner {} }
+	                               ^^^^^
+The type A.Inner is never used locally
+----------
+2. ERROR in T.java (at line 2)
+	class X<U extends A> { U.Inner f; }
+	                       ^^^^^^^
+The type U.Inner is not visible
+----------
+2 problems (1 error, 1 warning)
+"#,
+    );
+    ecj_exact(
+        "class A { private static class Inner {} }\nclass B extends A {}\nclass X<U extends B> { U.Inner f; }\n",
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class A { private static class Inner {} }
+	                               ^^^^^
+The type A.Inner is never used locally
+----------
+2. ERROR in T.java (at line 3)
+	class X<U extends B> { U.Inner f; }
+	                       ^^^^^^^
+The type U.Inner is not visible
+----------
+2 problems (1 error, 1 warning)
+"#,
+    );
+    ecj_exact(
+        "class A { private @interface Inner {} }\nclass X<U extends A> { @U.Inner int f; }\n",
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class A { private @interface Inner {} }
+	                             ^^^^^
+The type A.Inner is never used locally
+----------
+2. ERROR in T.java (at line 2)
+	class X<U extends A> { @U.Inner int f; }
+	                        ^^^^^^^
+The type U.Inner is not visible
+----------
+2 problems (1 error, 1 warning)
+"#,
+    );
+}
+
+#[test]
+fn type_variable_array_bound_like_ecj() {
+    ecj_exact(
+        "class X<U extends String[]> { U.Inner f; }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	class X<U extends String[]> { U.Inner f; }
+	                  ^^^^^^^^
+The array type String[] cannot be used as a type parameter bound
+----------
+2. ERROR in T.java (at line 1)
+	class X<U extends String[]> { U.Inner f; }
+	                              ^^^^^^^
+Illegal qualified access from the type parameter U
+----------
+2 problems (2 errors)
+"#,
+    );
+    ecj_exact(
+        "class X<U extends Object & String[]> { U.Inner f; }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	class X<U extends Object & String[]> { U.Inner f; }
+	                           ^^^^^^^^
+The array type String[] cannot be used as a type parameter bound
+----------
+2. ERROR in T.java (at line 1)
+	class X<U extends Object & String[]> { U.Inner f; }
+	                                       ^^^^^^^
+U.Inner cannot be resolved to a type
+----------
+2 problems (2 errors)
+"#,
+    );
+}
+
+#[test]
+fn type_variable_member_visibility_binary_bound_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::create_dir(work.path().join("p")).unwrap();
+    std::fs::create_dir(work.path().join("bin")).unwrap();
+    std::fs::write(
+        work.path().join("p/A.java"),
+        "package p; public class A { private static class Inner {} protected static class Prot {} static class Pkg {} public static class Pub {} }\n",
+    )
+    .unwrap();
+    let compiled = Command::new(jdk.javac())
+        .current_dir(work.path())
+        .args(["-d", "bin", "p/A.java"])
+        .output()
+        .unwrap();
+    assert!(
+        compiled.status.success(),
+        "{}",
+        decode(&compiled.stderr) + &decode(&compiled.stdout)
+    );
+    std::fs::write(
+        work.path().join("X.java"),
+        "class X<T extends p.A> { T.Inner a; T.Pkg b; T.Prot c; T.Pub d; }\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .args([
+            "--mode=ecj",
+            "--release",
+            "21",
+            "-cp",
+            "bin",
+            "-d",
+            "none",
+            "X.java",
+        ])
+        .output()
+        .unwrap();
+    let text = normalize_paths(
+        decode(&output.stdout) + &decode(&output.stderr),
+        work.path(),
+    );
+    assert_eq!(text.matches("is not visible").count(), 3, "{text}");
+    assert!(text.contains("The type T.Inner is not visible"), "{text}");
+    assert!(text.contains("The type T.Pkg is not visible"), "{text}");
+    assert!(text.contains("The type T.Prot is not visible"), "{text}");
+    assert!(!text.contains("T.Pub is not visible"), "{text}");
+    let silent = [
+        "interface I { class Inner {} }\ninterface J extends I {}\ninterface K extends I {}\nclass X<T extends J & K> { T.Inner f; }\n",
+        "class A { @interface Inner {} }\nclass X { <@T.Inner T extends A> void m() {} }\n",
+        "class A { public static class Inner {} }\nclass X<T extends A> { T.Inner f; }\n",
+    ];
+    for source in silent {
+        let Some(text) = ecj_full_text("X.java", source) else {
+            return;
+        };
+        assert!(
+            !text.contains("ERROR")
+                && !text.contains("is ambiguous")
+                && !text.contains("is not visible"),
+            "{source}\n{text}"
+        );
+    }
+    let Some(text) = ecj_full_text(
+        "X.java",
+        "sealed class X<T> permits T.Inner {}\nclass T { static class Inner {} }\n",
+    ) else {
+        return;
+    };
+    assert!(
+        text.contains("Permitted type Inner does not declare X<T> as a direct supertype")
+            && !text.contains("T cannot be resolved to a type"),
+        "{text}"
+    );
 }
 
 #[test]

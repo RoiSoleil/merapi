@@ -266,14 +266,80 @@ impl Attr<'_, '_> {
             .map(|t| ast::token_name(t).to_string())
             .collect();
         let ranges: Vec<merapi_span::TextRange> = tokens.iter().map(|t| t.text_range()).collect();
-        let declaration_annotation = a.syntax().parent().is_some_and(|parent| {
-            ast::TypeParameter::cast(parent.clone()).is_some()
-                || ast::TypeDecl::cast(parent.clone()).is_some()
-                || (parent.kind() == MODIFIERS
-                    && parent
-                        .parent()
-                        .is_some_and(|owner| ast::TypeDecl::cast(owner).is_some()))
-        });
+        let parent = a.syntax().parent();
+        let on_type_param = parent
+            .as_ref()
+            .is_some_and(|p| ast::TypeParameter::cast(p.clone()).is_some());
+        let on_method_type_param = on_type_param
+            && parent
+                .as_ref()
+                .and_then(|p| p.parent())
+                .and_then(|ps| ps.parent())
+                .is_some_and(|owner| {
+                    matches!(
+                        owner.kind(),
+                        METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL
+                    )
+                });
+        let declaration_annotation = !on_method_type_param
+            && parent.as_ref().is_some_and(|parent| {
+                ast::TypeParameter::cast(parent.clone()).is_some()
+                    || ast::TypeDecl::cast(parent.clone()).is_some()
+                    || (parent.kind() == MODIFIERS
+                        && parent
+                            .parent()
+                            .is_some_and(|owner| ast::TypeDecl::cast(owner).is_some()))
+            });
+        let enum_constant = a
+            .syntax()
+            .ancestors()
+            .any(|anc| anc.kind() == ENUM_CONSTANT);
+        let ecj = self.cx.sources.options.ecj.active;
+        let static_type_var = ecj
+            && matches!(
+                self.scope.lookup_type_in_scope(&segments[0], a.syntax()),
+                crate::enter::Lookup::TypeVar(_, true)
+            );
+        if static_type_var
+            || (ecj
+                && (declaration_annotation || enum_constant)
+                && self
+                    .scope
+                    .ecj_declaration_type_var(&segments[0], a.syntax()))
+        {
+            let at = crate::enter::span(
+                self.cx.file,
+                tokens[0].text_range().start(),
+                tokens[0].text_range().end(),
+            );
+            self.error(messages::NON_STATIC_TYPE_VAR, at, &[segments[0].clone()]);
+            return None;
+        }
+        if ecj && on_method_type_param && segments.len() == 1 {
+            let is_method_param = a
+                .syntax()
+                .ancestors()
+                .find_map(|anc| {
+                    let tps = anc.children().find_map(ast::TypeParameters::cast)?;
+                    if matches!(
+                        anc.kind(),
+                        METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL
+                    ) {
+                        Some(tps)
+                    } else {
+                        None
+                    }
+                })
+                .is_some_and(|tps| {
+                    tps.params()
+                        .any(|p| p.name().is_some_and(|t| ast::token_name(&t) == segments[0]))
+                });
+            if is_method_param {
+                let at = node_span(self.cx.file, tokens[0].text_range().start(), name.syntax());
+                self.error(messages::NOT_ANNOTATION_TYPE, at, &[segments[0].clone()]);
+                return None;
+            }
+        }
         if !declaration_annotation {
             match self.scope.ecj_type_var_path(&segments, &ranges, a.syntax()) {
                 crate::enter::EcjTypeVarPath::Unbounded(var) => {
@@ -284,6 +350,16 @@ impl Attr<'_, '_> {
                 crate::enter::EcjTypeVarPath::Missing { shown, end } => {
                     let at = crate::enter::span(self.cx.file, tokens[0].text_range().start(), end);
                     self.error(messages::CANT_RESOLVE_TYPE, at, &[shown]);
+                    return None;
+                }
+                crate::enter::EcjTypeVarPath::Ambiguous { shown, end } => {
+                    let at = crate::enter::span(self.cx.file, tokens[0].text_range().start(), end);
+                    self.error(messages::AMBIGUOUS_TYPE, at, &[shown]);
+                    return None;
+                }
+                crate::enter::EcjTypeVarPath::NotVisible { shown, end } => {
+                    let at = crate::enter::span(self.cx.file, tokens[0].text_range().start(), end);
+                    self.error(messages::ECJ_TYPE_NOT_VISIBLE, at, &[shown]);
                     return None;
                 }
                 crate::enter::EcjTypeVarPath::Resolved(c, shown) => {
