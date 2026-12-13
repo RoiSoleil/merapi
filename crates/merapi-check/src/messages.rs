@@ -3607,3 +3607,123 @@ pub const ILLEGAL_ACCESS_FROM_TYPE_VARIABLE: MessageKey = MessageKey {
     ecj: "Illegal qualified access from the type parameter {0}",
     raw: "",
 };
+
+pub const ABSTRACT_METHODS_IN_CONCRETE_CLASS: MessageKey = MessageKey {
+    code: "M3076",
+    merapi: "The type {0} must be an abstract class to define abstract methods",
+    javac: "The type {0} must be an abstract class to define abstract methods",
+    ecj: "The type {0} must be an abstract class to define abstract methods",
+    raw: "",
+};
+
+pub const ABSTRACT_METHOD_IN_ABSTRACT_CLASS: MessageKey = MessageKey {
+    code: "M3077",
+    merapi: "The abstract method {1} in type {0} can only be defined by an abstract class",
+    javac: "The abstract method {1} in type {0} can only be defined by an abstract class",
+    ecj: "The abstract method {1} in type {0} can only be defined by an abstract class",
+    raw: "",
+};
+
+pub const ILLEGAL_ABSTRACT_MODIFIER_COMBINATION_FOR_METHOD: MessageKey = MessageKey {
+    code: "M3078",
+    merapi: "The abstract method {1} in type {0} can only set a visibility modifier, one of public or protected",
+    javac: "The abstract method {1} in type {0} can only set a visibility modifier, one of public or protected",
+    ecj: "The abstract method {1} in type {0} can only set a visibility modifier, one of public or protected",
+    raw: "",
+};
+
+pub const ILLEGAL_MODIFIER_FOR_METHOD: MessageKey = MessageKey {
+    code: "M3079",
+    merapi: "Illegal modifier for the method {0}; only public, protected, private, abstract, static, final, synchronized, native & strictfp are permitted",
+    javac: "Illegal modifier for the method {0}; only public, protected, private, abstract, static, final, synchronized, native & strictfp are permitted",
+    ecj: "Illegal modifier for the method {0}; only public, protected, private, abstract, static, final, synchronized, native & strictfp are permitted",
+    raw: "",
+};
+
+pub const ILLEGAL_MODIFIER_FOR_CONSTRUCTOR: MessageKey = MessageKey {
+    code: "M3080",
+    merapi: "Illegal modifier for the constructor in type {0}; only public, protected & private are permitted",
+    javac: "Illegal modifier for the constructor in type {0}; only public, protected & private are permitted",
+    ecj: "Illegal modifier for the constructor in type {0}; only public, protected & private are permitted",
+    raw: "",
+};
+
+pub const ILLEGAL_MODIFIER_FOR_ENUM_CONSTRUCTOR: MessageKey = MessageKey {
+    code: "M3081",
+    merapi: "Illegal modifier for the enum constructor; only private is permitted.",
+    javac: "Illegal modifier for the enum constructor; only private is permitted.",
+    ecj: "Illegal modifier for the enum constructor; only private is permitted.",
+    raw: "",
+};
+
+pub const ILLEGAL_VISIBILITY_MODIFIER_COMBINATION_FOR_METHOD: MessageKey = MessageKey {
+    code: "M3082",
+    merapi: "The method {1} in type {0} can only set one of public / protected / private",
+    javac: "The method {1} in type {0} can only set one of public / protected / private",
+    ecj: "The method {1} in type {0} can only set one of public / protected / private",
+    raw: "",
+};
+
+pub const ENUM_CONSTANT_CANNOT_DEFINE_ABSTRACT_METHOD: MessageKey = MessageKey {
+    code: "M3083",
+    merapi: "The enum constant {0} cannot define abstract methods",
+    javac: "The enum constant {0} cannot define abstract methods",
+    ecj: "The enum constant {0} cannot define abstract methods",
+    raw: "",
+};
+
+pub const ABSTRACT_METHOD_IN_ENUM: MessageKey = MessageKey {
+    code: "M3084",
+    merapi: "The method {1} cannot be abstract in the enum constant {0}",
+    javac: "The method {1} cannot be abstract in the enum constant {0}",
+    ecj: "The method {1} cannot be abstract in the enum constant {0}",
+    raw: "",
+};
+
+pub const ENUM_ABSTRACT_METHOD_MUST_BE_IMPLEMENTED: MessageKey = MessageKey {
+    code: "M3085",
+    merapi: "The enum {2} can only define the abstract method {0}({1}) if it also defines enum constants with corresponding implementations",
+    javac: "The enum {2} can only define the abstract method {0}({1}) if it also defines enum constants with corresponding implementations",
+    ecj: "The enum {2} can only define the abstract method {0}({1}) if it also defines enum constants with corresponding implementations",
+    raw: "",
+};
+
+pub const ILLEGAL_STRICTFP_FOR_ABSTRACT_INTERFACE_METHOD: MessageKey = MessageKey {
+    code: "M3086",
+    merapi: "strictfp is not permitted for abstract interface method {0}",
+    javac: "strictfp is not permitted for abstract interface method {0}",
+    ecj: "strictfp is not permitted for abstract interface method {0}",
+    raw: "",
+};
+
+pub const ILLEGAL_MODIFIER_COMBINATION_FOR_INTERFACE_METHOD: MessageKey = MessageKey {
+    code: "M3087",
+    merapi: "Illegal combination of modifiers for the interface method {0}; only one of abstract, default, or static permitted",
+    javac: "Illegal combination of modifiers for the interface method {0}; only one of abstract, default, or static permitted",
+    ecj: "Illegal combination of modifiers for the interface method {0}; only one of abstract, default, or static permitted",
+    raw: "",
+};
+
+pub const ILLEGAL_MODIFIER_COMBINATION_FOR_PRIVATE_INTERFACE_METHOD: MessageKey = MessageKey {
+    code: "M3088",
+    merapi: "Illegal combination of modifiers for the private interface method {0}; additionally only one of static and strictfp is permitted",
+    javac: "Illegal combination of modifiers for the private interface method {0}; additionally only one of static and strictfp is permitted",
+    ecj: "Illegal combination of modifiers for the private interface method {0}; additionally only one of static and strictfp is permitted",
+    raw: "",
+};
+
+pub const ILLEGAL_MODIFIER_FOR_INTERFACE_METHOD: MessageKey = MessageKey {
+    code: "M3089",
+    merapi: "Illegal modifier for the interface method {0}; only public, private, abstract, default, static and strictfp are permitted",
+    javac: "Illegal modifier for the interface method {0}; only public, private, abstract, default, static and strictfp are permitted",
+    ecj: "Illegal modifier for the interface method {0}; only public, private, abstract, default, static and strictfp are permitted",
+    raw: "",
+};
+
+pub const NATIVE_METHODS_CANNOT_BE_STRICTFP: MessageKey = MessageKey {
+    code: "M3090",
+    merapi: "The native method {1} cannot also be declared strictfp",
+    javac: "The native method {1} cannot also be declared strictfp",
+    ecj: "The native method {1} cannot also be declared strictfp",
+    raw: "",
+};

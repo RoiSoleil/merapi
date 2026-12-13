@@ -1630,30 +1630,40 @@ fn instance_recovery_abstract_generic_reports_enum_scopes_at_signature() {
         r#"----------
 1. ERROR in T.java (at line 1)
 	public class T { void a() { static {} { int y = 2; } public abstract <X> void b(); }
+	             ^
+The type T must be an abstract class to define abstract methods
+----------
+2. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public abstract <X> void b(); }
 	                          ^
 Syntax error, insert "}" to complete MethodBody
 ----------
-2. ERROR in T.java (at line 1)
+3. ERROR in T.java (at line 1)
 	public class T { void a() { static {} { int y = 2; } public abstract <X> void b(); }
 	                                    ^
 Syntax error on token "}", delete this token
 ----------
-3. ERROR in T.java (at line 1)
+4. ERROR in T.java (at line 1)
 	public class T { void a() { static {} { int y = 2; } public abstract <X> void b(); }
 	                                                     ^^^^^^
 Syntax error, insert "enum Identifier" to complete EnumHeaderName
 ----------
-4. ERROR in T.java (at line 1)
+5. ERROR in T.java (at line 1)
 	public class T { void a() { static {} { int y = 2; } public abstract <X> void b(); }
 	                                                     ^^^^^^
 Syntax error, insert "EnumBody" to complete EnumDeclaration
 ----------
-5. ERROR in T.java (at line 1)
+6. ERROR in T.java (at line 1)
 	public class T { void a() { static {} { int y = 2; } public abstract <X> void b(); }
 	                                                     ^^^^^^
 Syntax error, insert "}" to complete Block
 ----------
-5 problems (5 errors)
+7. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public abstract <X> void b(); }
+	                                                                              ^^^
+The abstract method b in type T can only be defined by an abstract class
+----------
+7 problems (7 errors)
 "#,
     );
 }
@@ -11703,4 +11713,320 @@ fn raw_field_super_object_renders_object_like_ecj() {
             "Type safety: The field f from the raw type T.Box is assigned a value of type List<Object>. References to generic type T.Box<X> should be parameterized"
         )])
     );
+}
+
+#[test]
+fn abstract_method_diagnostics_like_ecj() {
+    let expected = |lines: &[&str]| -> String {
+        let mut text = lines.join("\n");
+        text.push('\n');
+        text
+    };
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "class A { public abstract void b(); }\n",
+            "A.java",
+            &[
+                "----------",
+                "1. ERROR in A.java (at line 1)",
+                "\tclass A { public abstract void b(); }",
+                "\t      ^",
+                "The type A must be an abstract class to define abstract methods",
+                "----------",
+                "2. ERROR in A.java (at line 1)",
+                "\tclass A { public abstract void b(); }",
+                "\t                               ^^^",
+                "The abstract method b in type A can only be defined by an abstract class",
+                "----------",
+                "2 problems (2 errors)",
+            ],
+        ),
+        (
+            "class A { public static abstract void b(); }\n",
+            "A.java",
+            &[
+                "----------",
+                "1. ERROR in A.java (at line 1)",
+                "\tclass A { public static abstract void b(); }",
+                "\t      ^",
+                "The type A must be an abstract class to define abstract methods",
+                "----------",
+                "2. ERROR in A.java (at line 1)",
+                "\tclass A { public static abstract void b(); }",
+                "\t                                      ^^^",
+                "The abstract method b in type A can only set a visibility modifier, one of public or protected",
+                "----------",
+                "3. ERROR in A.java (at line 1)",
+                "\tclass A { public static abstract void b(); }",
+                "\t                                      ^^^",
+                "The abstract method b in type A can only be defined by an abstract class",
+                "----------",
+                "3 problems (3 errors)",
+            ],
+        ),
+        (
+            "class A { abstract void a(); abstract void b(); }\n",
+            "A.java",
+            &[
+                "----------",
+                "1. ERROR in A.java (at line 1)",
+                "\tclass A { abstract void a(); abstract void b(); }",
+                "\t      ^",
+                "The type A must be an abstract class to define abstract methods",
+                "----------",
+                "2. ERROR in A.java (at line 1)",
+                "\tclass A { abstract void a(); abstract void b(); }",
+                "\t                        ^^^",
+                "The abstract method a in type A can only be defined by an abstract class",
+                "----------",
+                "3. ERROR in A.java (at line 1)",
+                "\tclass A { abstract void a(); abstract void b(); }",
+                "\t                                           ^^^",
+                "The abstract method b in type A can only be defined by an abstract class",
+                "----------",
+                "3 problems (3 errors)",
+            ],
+        ),
+        (
+            "abstract class A { public abstract final void m(); }\n",
+            "A.java",
+            &[
+                "----------",
+                "1. ERROR in A.java (at line 1)",
+                "\tabstract class A { public abstract final void m(); }",
+                "\t                                              ^^^",
+                "The abstract method m in type A can only set a visibility modifier, one of public or protected",
+                "----------",
+                "1 problem (1 error)",
+            ],
+        ),
+        (
+            "abstract class A { public abstract transient void m(); }\n",
+            "A.java",
+            &[
+                "----------",
+                "1. ERROR in A.java (at line 1)",
+                "\tabstract class A { public abstract transient void m(); }",
+                "\t                                                  ^^^",
+                "Illegal modifier for the method m; only public, protected, private, abstract, static, final, synchronized, native & strictfp are permitted",
+                "----------",
+                "1 problem (1 error)",
+            ],
+        ),
+        (
+            "class A { public abstract void b() {} }\n",
+            "A.java",
+            &[
+                "----------",
+                "1. ERROR in A.java (at line 1)",
+                "\tclass A { public abstract void b() {} }",
+                "\t      ^",
+                "The type A must be an abstract class to define abstract methods",
+                "----------",
+                "2. ERROR in A.java (at line 1)",
+                "\tclass A { public abstract void b() {} }",
+                "\t                               ^^^",
+                "The abstract method b in type A can only be defined by an abstract class",
+                "----------",
+                "3. ERROR in A.java (at line 1)",
+                "\tclass A { public abstract void b() {} }",
+                "\t                               ^^^",
+                "Abstract methods do not specify a body",
+                "----------",
+                "3 problems (3 errors)",
+            ],
+        ),
+        (
+            "abstract class A { void m(); }\n",
+            "A.java",
+            &[
+                "----------",
+                "1. ERROR in A.java (at line 1)",
+                "\tabstract class A { void m(); }",
+                "\t                        ^^^",
+                "This method requires a body instead of a semicolon",
+                "----------",
+                "1 problem (1 error)",
+            ],
+        ),
+        (
+            "interface I { abstract void m() {} }\n",
+            "A.java",
+            &[
+                "----------",
+                "1. ERROR in A.java (at line 1)",
+                "\tinterface I { abstract void m() {} }",
+                "\t                            ^^^",
+                "Abstract methods do not specify a body",
+                "----------",
+                "1 problem (1 error)",
+            ],
+        ),
+        (
+            "class A { public abstract A() {} }\n",
+            "A.java",
+            &[
+                "----------",
+                "1. ERROR in A.java (at line 1)",
+                "\tclass A { public abstract A() {} }",
+                "\t                          ^^^",
+                "Illegal modifier for the constructor in type A; only public, protected & private are permitted",
+                "----------",
+                "1 problem (1 error)",
+            ],
+        ),
+        (
+            "abstract class A { abstract A(); }\n",
+            "A.java",
+            &[
+                "----------",
+                "1. ERROR in A.java (at line 1)",
+                "\tabstract class A { abstract A(); }",
+                "\t                            ^^^",
+                "Illegal modifier for the constructor in type A; only public, protected & private are permitted",
+                "----------",
+                "2. ERROR in A.java (at line 1)",
+                "\tabstract class A { abstract A(); }",
+                "\t                            ^^^",
+                "This method requires a body instead of a semicolon",
+                "----------",
+                "2 problems (2 errors)",
+            ],
+        ),
+        (
+            "enum E { A, B; abstract void m(); }\n",
+            "A.java",
+            &[
+                "----------",
+                "1. ERROR in A.java (at line 1)",
+                "\tenum E { A, B; abstract void m(); }",
+                "\t         ^",
+                "The enum constant A must implement the abstract method m()",
+                "----------",
+                "2. ERROR in A.java (at line 1)",
+                "\tenum E { A, B; abstract void m(); }",
+                "\t            ^",
+                "The enum constant B must implement the abstract method m()",
+                "----------",
+                "2 problems (2 errors)",
+            ],
+        ),
+        (
+            "enum E { ; abstract void m(); }\n",
+            "A.java",
+            &[
+                "----------",
+                "1. ERROR in A.java (at line 1)",
+                "\tenum E { ; abstract void m(); }",
+                "\t                         ^^^",
+                "The enum E can only define the abstract method m() if it also defines enum constants with corresponding implementations",
+                "----------",
+                "1 problem (1 error)",
+            ],
+        ),
+        (
+            "enum E { A { abstract void m(); }; abstract void m(); }\n",
+            "A.java",
+            &[
+                "----------",
+                "1. ERROR in A.java (at line 1)",
+                "\tenum E { A { abstract void m(); }; abstract void m(); }",
+                "\t         ^",
+                "The enum constant A cannot define abstract methods",
+                "----------",
+                "2. ERROR in A.java (at line 1)",
+                "\tenum E { A { abstract void m(); }; abstract void m(); }",
+                "\t                           ^^^",
+                "The method m cannot be abstract in the enum constant A",
+                "----------",
+                "2 problems (2 errors)",
+            ],
+        ),
+        (
+            "record R() { abstract void m(); }\n",
+            "A.java",
+            &[
+                "----------",
+                "1. ERROR in A.java (at line 1)",
+                "\trecord R() { abstract void m(); }",
+                "\t       ^",
+                "The type R must be an abstract class to define abstract methods",
+                "----------",
+                "2. ERROR in A.java (at line 1)",
+                "\trecord R() { abstract void m(); }",
+                "\t                           ^^^",
+                "The abstract method m in type R can only be defined by an abstract class",
+                "----------",
+                "2 problems (2 errors)",
+            ],
+        ),
+        (
+            "class B { Object o = new Object() { abstract void m(); }; }\n",
+            "A.java",
+            &[
+                "----------",
+                "1. ERROR in A.java (at line 1)",
+                "\tclass B { Object o = new Object() { abstract void m(); }; }",
+                "\t                         ^^^^^^^^",
+                "The type new Object(){} must be an abstract class to define abstract methods",
+                "----------",
+                "2. ERROR in A.java (at line 1)",
+                "\tclass B { Object o = new Object() { abstract void m(); }; }",
+                "\t                                                  ^^^",
+                "The abstract method m in type new Object(){} can only be defined by an abstract class",
+                "----------",
+                "2 problems (2 errors)",
+            ],
+        ),
+        (
+            "interface I { public abstract final void m(); }\n",
+            "A.java",
+            &[
+                "----------",
+                "1. ERROR in A.java (at line 1)",
+                "\tinterface I { public abstract final void m(); }",
+                "\t                                         ^^^",
+                "Illegal modifier for the interface method m; only public, private, abstract, default, static and strictfp are permitted",
+                "----------",
+                "1 problem (1 error)",
+            ],
+        ),
+        (
+            "interface I { static abstract void m(); }\n",
+            "A.java",
+            &[
+                "----------",
+                "1. ERROR in A.java (at line 1)",
+                "\tinterface I { static abstract void m(); }",
+                "\t                                   ^^^",
+                "Illegal combination of modifiers for the interface method m; only one of abstract, default, or static permitted",
+                "----------",
+                "1 problem (1 error)",
+            ],
+        ),
+    ];
+    for (source, file, lines) in cases {
+        let Some(text) = ecj_full_text(file, source) else {
+            return;
+        };
+        assert_eq!(text, expected(lines), "{source}");
+    }
+    let valid: &[&str] = &[
+        "abstract class A { abstract void m(); }\n",
+        "interface I { abstract void m(); void n(); }\n",
+        "enum E { A { void m() {} }, B { void m() {} }; abstract void m(); }\n",
+        "abstract class A { abstract void m(); } class B extends A { void m() {} }\n",
+        "abstract class A { abstract void m(); } abstract class B extends A {}\n",
+        "abstract class A { abstract void m(); } abstract class B extends A { abstract void m(); }\n",
+        "abstract class A { abstract void m(); } class B { Object o = new A() { void m() {} }; }\n",
+        "interface I { abstract class C { abstract void m(); } }\n",
+        "interface I { void m(); } class B implements I { public void m() {} }\n",
+        "@interface Ann { int value(); }\n",
+    ];
+    for source in valid {
+        let Some(lines) = ecj_problems(&[("A.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, Vec::<String>::new(), "{source}");
+    }
 }

@@ -638,6 +638,271 @@ impl ClassCx<'_> {
         }
     }
 
+    fn ecj_header_span(&self, member: &ast::Member) -> Span {
+        let (name, body_start) = match member {
+            ast::Member::MethodDecl(d) => {
+                (d.name(), d.body().map(|b| b.syntax().text_range().start()))
+            }
+            ast::Member::ConstructorDecl(d) => {
+                (d.name(), d.body().map(|b| b.syntax().text_range().start()))
+            }
+            _ => (None, None),
+        };
+        let Some(name) = name else {
+            return Span::new(self.file, TextRange::empty(self.class_pos()));
+        };
+        let start = name.text_range().start();
+        let limit = body_start.unwrap_or_else(|| member.syntax().text_range().end());
+        let end = member
+            .syntax()
+            .descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+            .filter(|t| {
+                t.text_range().start() < limit
+                    && !t.kind().is_trivia()
+                    && t.kind() != merapi_syntax::SyntaxKind::SEMICOLON
+            })
+            .map(|t| t.text_range().end())
+            .max()
+            .unwrap_or_else(|| name.text_range().end());
+        Span::new(self.file, TextRange::new(start, end))
+    }
+
+    fn ecj_abstract_shown(&self) -> String {
+        match self.model.complete(self.class) {
+            Ok(info) if matches!(info.nesting, merapi_model::Nesting::Anonymous { .. }) => {
+                self.ecj_owner_name(self.class)
+            }
+            _ => self.types.simple_name(self.class),
+        }
+    }
+
+    fn ecj_enum_constant(&self) -> Option<String> {
+        self.sources
+            .class_node(self.index)?
+            .parent()
+            .and_then(ast::EnumConstant::cast)
+            .and_then(|c| c.name())
+            .map(|n| n.text().to_string())
+    }
+
+    fn ecj_declaring_abstract(&self) -> bool {
+        if self.info.flags.contains(Flags::ABSTRACT) {
+            return true;
+        }
+        if self.info.flags.contains(Flags::ENUM) && self.ecj_enum_constant().is_none() {
+            return self
+                .info
+                .methods
+                .iter()
+                .any(|m| m.flags.contains(Flags::ABSTRACT));
+        }
+        false
+    }
+
+    fn ecj_method_modifier_checks(
+        &self,
+        out: &mut Vec<Diagnostic>,
+        member: &ast::Member,
+        minfo: &MethodInfo,
+    ) {
+        let f = minfo.flags;
+        let declared = match member {
+            ast::Member::MethodDecl(d) => crate::enter::modifier_flags(d.modifiers().as_ref()),
+            _ => Flags(0),
+        };
+        let at = self.ecj_header_span(member);
+        let selector = minfo.name.to_string();
+        if self.info.is_interface() {
+            if !f.contains(Flags::ABSTRACT) || self.info.flags.contains(Flags::ANNOTATION) {
+                return;
+            }
+            if f.contains(Flags::STRICT) {
+                out.push(
+                    Diagnostic::error(messages::ILLEGAL_STRICTFP_FOR_ABSTRACT_INTERFACE_METHOD)
+                        .arg(&selector)
+                        .at(at),
+                );
+            }
+            if f.intersects(Flags(Flags::STATIC.0 | Flags::DEFAULT.0)) {
+                out.push(
+                    Diagnostic::error(messages::ILLEGAL_MODIFIER_COMBINATION_FOR_INTERFACE_METHOD)
+                        .arg(&selector)
+                        .at(at),
+                );
+            }
+            if f.contains(Flags::PRIVATE) {
+                out.push(
+                    Diagnostic::error(
+                        messages::ILLEGAL_MODIFIER_COMBINATION_FOR_PRIVATE_INTERFACE_METHOD,
+                    )
+                    .arg(&selector)
+                    .at(at),
+                );
+            }
+            if declared.intersects(Flags(
+                Flags::FINAL.0
+                    | Flags::SYNCHRONIZED.0
+                    | Flags::NATIVE.0
+                    | Flags::TRANSIENT.0
+                    | Flags::VOLATILE.0
+                    | Flags::PROTECTED.0,
+            )) {
+                out.push(
+                    Diagnostic::error(messages::ILLEGAL_MODIFIER_FOR_INTERFACE_METHOD)
+                        .arg(&selector)
+                        .at(at),
+                );
+            }
+            return;
+        }
+        if self.info.flags.contains(Flags::ANNOTATION) {
+            return;
+        }
+        let abstract_ = f.contains(Flags::ABSTRACT);
+        let native_strict = f.contains(Flags::NATIVE)
+            && matches!(member, ast::Member::MethodDecl(d) if crate::enter::modifier_flags(d.modifiers().as_ref()).contains(Flags::STRICT));
+        let mut eff = f.0;
+        let access = eff & (Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0);
+        let shown = self.ecj_abstract_shown();
+        if access.count_ones() > 1 && (abstract_ || native_strict) {
+            out.push(
+                Diagnostic::error(messages::ILLEGAL_VISIBILITY_MODIFIER_COMBINATION_FOR_METHOD)
+                    .arg(&shown)
+                    .arg(&selector)
+                    .at(at),
+            );
+            if eff & Flags::PUBLIC.0 != 0 {
+                eff &= !(Flags::PROTECTED.0 | Flags::PRIVATE.0);
+            } else {
+                eff &= !Flags::PRIVATE.0;
+            }
+        }
+        if abstract_ {
+            if declared.intersects(Flags(
+                Flags::TRANSIENT.0 | Flags::VOLATILE.0 | Flags::DEFAULT.0,
+            )) || eff & Flags::INTERFACE.0 != 0
+            {
+                out.push(
+                    Diagnostic::error(messages::ILLEGAL_MODIFIER_FOR_METHOD)
+                        .arg(&selector)
+                        .at(at),
+                );
+            }
+            if eff
+                & (Flags::PRIVATE.0
+                    | Flags::STATIC.0
+                    | Flags::FINAL.0
+                    | Flags::SYNCHRONIZED.0
+                    | Flags::NATIVE.0
+                    | Flags::STRICT.0)
+                != 0
+            {
+                out.push(
+                    Diagnostic::error(messages::ILLEGAL_ABSTRACT_MODIFIER_COMBINATION_FOR_METHOD)
+                        .arg(&shown)
+                        .arg(&selector)
+                        .at(at),
+                );
+            }
+            if let Some(constant) = self.ecj_enum_constant() {
+                out.push(
+                    Diagnostic::error(messages::ABSTRACT_METHOD_IN_ENUM)
+                        .arg(constant)
+                        .arg(&selector)
+                        .at(at),
+                );
+            } else if !self.ecj_declaring_abstract() {
+                out.push(
+                    Diagnostic::error(messages::ABSTRACT_METHOD_IN_ABSTRACT_CLASS)
+                        .arg(&shown)
+                        .arg(&selector)
+                        .at(at),
+                );
+            }
+            if self.info.flags.contains(Flags::ENUM)
+                && self.ecj_enum_constant().is_none()
+                && self.sources.enum_constants(self.index).is_empty()
+            {
+                out.push(
+                    Diagnostic::error(messages::ENUM_ABSTRACT_METHOD_MUST_BE_IMPLEMENTED)
+                        .arg(&selector)
+                        .arg(self.types.display_list(&minfo.params))
+                        .arg(self.types.class_display(self.class))
+                        .at(at),
+                );
+            }
+        }
+        if native_strict {
+            out.push(
+                Diagnostic::error(messages::NATIVE_METHODS_CANNOT_BE_STRICTFP)
+                    .arg(&shown)
+                    .arg(&selector)
+                    .at(at),
+            );
+        }
+    }
+
+    fn ecj_ctor_checks(
+        &self,
+        out: &mut Vec<Diagnostic>,
+        index: usize,
+        member: &ast::Member,
+        decl: &ast::ConstructorDecl,
+        minfo: &MethodInfo,
+    ) {
+        let closed = decl
+            .syntax()
+            .descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+            .any(|t| t.kind() == merapi_syntax::SyntaxKind::R_PAREN);
+        if !closed {
+            return;
+        }
+        let raw = crate::enter::modifier_flags(decl.modifiers().as_ref());
+        let at = self.ecj_header_span(member);
+        let selector = self.types.simple_name(self.class);
+        let access = raw.0 & (Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0);
+        if self.info.flags.contains(Flags::ENUM) {
+            if raw.0 & !(Flags::PRIVATE.0 | Flags::STRICT.0) != 0 {
+                out.push(Diagnostic::error(messages::ILLEGAL_MODIFIER_FOR_ENUM_CONSTRUCTOR).at(at));
+            } else if raw.contains(Flags::STRICT) {
+                out.push(
+                    Diagnostic::error(messages::ILLEGAL_MODIFIER_FOR_CONSTRUCTOR)
+                        .arg(&selector)
+                        .at(at),
+                );
+            }
+        } else if raw.0 & !(Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0) != 0 {
+            out.push(
+                Diagnostic::error(messages::ILLEGAL_MODIFIER_FOR_CONSTRUCTOR)
+                    .arg(&selector)
+                    .at(at),
+            );
+        }
+        if access.count_ones() > 1 {
+            out.push(
+                Diagnostic::error(messages::ILLEGAL_VISIBILITY_MODIFIER_COMBINATION_FOR_METHOD)
+                    .arg(self.ecj_abstract_shown())
+                    .arg(&selector)
+                    .at(at),
+            );
+        }
+        if decl.body().is_none() {
+            let m = Meth {
+                owner: self.class,
+                index,
+                info: minfo,
+            };
+            out.push(
+                Diagnostic::error(messages::MISSING_METHOD_BODY)
+                    .arg(self.method_desc(&m))
+                    .arg(self.types.class_symbol(self.class))
+                    .at(at),
+            );
+        }
+    }
+
     fn ecj_name_range(&self) -> TextRange {
         self.sources
             .class_node(self.index)
@@ -2062,6 +2327,11 @@ impl ClassCx<'_> {
             return out;
         };
         if minfo.is_constructor() {
+            if self.sources.options.ecj.active
+                && let ast::Member::ConstructorDecl(decl) = member
+            {
+                self.ecj_ctor_checks(&mut out, index, member, decl, minfo);
+            }
             out.extend(self.sources.throws_diagnostics_in(
                 self.model,
                 self.header,
@@ -2075,6 +2345,9 @@ impl ClassCx<'_> {
             info: minfo,
         };
         let pos = self.method_pos(index).unwrap_or_else(|| self.class_pos());
+        if self.sources.options.ecj.active {
+            self.ecj_method_modifier_checks(&mut out, member, minfo);
+        }
         if self.sources.options.value_classes()
             && self.info.flags.contains(Flags::VALUE_CLASS)
             && minfo.name.as_str() == "finalize"
@@ -2184,12 +2457,20 @@ impl ClassCx<'_> {
         let Some(minfo) = self.info.methods.get(index) else {
             return;
         };
-        let at = Span::new(self.file, TextRange::empty(pos));
+        let at = if self.sources.options.ecj.active {
+            self.ecj_header_span(member)
+        } else {
+            Span::new(self.file, TextRange::empty(pos))
+        };
         let f = minfo.flags;
         match decl.body() {
             None => {
-                if f.contains(Flags::DEFAULT)
-                    || !f.intersects(Flags(Flags::ABSTRACT.0 | Flags::NATIVE.0))
+                let ecj_iface_abstract = self.sources.options.ecj.active
+                    && self.info.is_interface()
+                    && f.contains(Flags::ABSTRACT);
+                if !ecj_iface_abstract
+                    && (f.contains(Flags::DEFAULT)
+                        || !f.intersects(Flags(Flags::ABSTRACT.0 | Flags::NATIVE.0)))
                 {
                     let m = Meth {
                         owner: self.class,
@@ -2212,11 +2493,13 @@ impl ClassCx<'_> {
                 let abstract_only = f.contains(Flags::ABSTRACT)
                     && !f.intersects(Flags(Flags::DEFAULT.0 | Flags::PRIVATE.0));
                 if abstract_only && self.info.is_interface() {
-                    let body_pos = crate::attr::start(body.syntax());
-                    out.push(
-                        Diagnostic::error(messages::INTF_METH_CANT_HAVE_BODY)
-                            .at(Span::new(self.file, TextRange::empty(body_pos))),
-                    );
+                    let span = if self.sources.options.ecj.active {
+                        at
+                    } else {
+                        let body_pos = crate::attr::start(body.syntax());
+                        Span::new(self.file, TextRange::empty(body_pos))
+                    };
+                    out.push(Diagnostic::error(messages::INTF_METH_CANT_HAVE_BODY).at(span));
                 } else if abstract_only {
                     out.push(Diagnostic::error(messages::ABSTRACT_METH_CANT_HAVE_BODY).at(at));
                 } else if f.contains(Flags::NATIVE) {

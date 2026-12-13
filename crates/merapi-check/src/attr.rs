@@ -2436,6 +2436,72 @@ pub fn attribute<'a>(
     Some(a)
 }
 
+fn ecj_abstract_declared_diagnostics(
+    cx: &ClassCx,
+    class_node: &SyntaxNode,
+    is_enum: bool,
+    report: Option<&(Span, Option<String>, String)>,
+) -> Vec<Diagnostic> {
+    let info = cx.info;
+    let own: Vec<_> = info
+        .methods
+        .iter()
+        .filter(|m| m.flags.contains(Flags::ABSTRACT) && !m.is_constructor())
+        .collect();
+    if own.is_empty() {
+        return Vec::new();
+    }
+    let constant_name = class_node
+        .parent()
+        .and_then(ast::EnumConstant::cast)
+        .and_then(|c| c.name());
+    let mut out = Vec::new();
+    if is_enum && constant_name.is_none() {
+        for constant in cx.sources.enum_constants(cx.index) {
+            if constant.body().is_some() {
+                continue;
+            }
+            let Some(name) = constant.name() else {
+                continue;
+            };
+            for m in &own {
+                out.push(
+                    Diagnostic::error(crate::ecj_messages::ENUM_CONSTANT_MUST_IMPLEMENT_ABSTRACT)
+                        .arg(name.text().to_string())
+                        .arg(format!("{}({})", m.name, cx.types.display_list(&m.params)))
+                        .at(Span::new(cx.file, name.text_range())),
+                );
+            }
+        }
+        return out;
+    }
+    if info.is_interface()
+        || info.flags.contains(Flags::ANNOTATION)
+        || info.flags.contains(Flags::ABSTRACT)
+    {
+        return out;
+    }
+    if let Some(name) = constant_name {
+        out.push(
+            Diagnostic::error(messages::ENUM_CONSTANT_CANNOT_DEFINE_ABSTRACT_METHOD)
+                .arg(name.text().to_string())
+                .at(Span::new(cx.file, name.text_range())),
+        );
+    } else if let Some((at, _, shown)) = report {
+        let arg = if matches!(info.nesting, merapi_model::Nesting::Anonymous { .. }) {
+            shown.clone()
+        } else {
+            cx.types.simple_name(cx.class)
+        };
+        out.push(
+            Diagnostic::error(messages::ABSTRACT_METHODS_IN_CONCRETE_CLASS)
+                .arg(arg)
+                .at(*at),
+        );
+    }
+    out
+}
+
 pub fn attribute_with<'a>(
     model: &'a Model,
     mt: Option<&'a merapi_types::Types<'a>>,
@@ -2542,12 +2608,20 @@ pub fn attribute_with<'a>(
     {
         unit_flags = Flags(unit_flags.0 | Flags::ABSTRACT.0);
     } else if let Some((method, owner)) = unimplemented
-        && (!ecj || own_unimplemented)
+        && (!ecj || (own_unimplemented && !is_enum))
     {
         let (at, _, shown) = report.as_ref().expect("report for unimplemented method");
         let mut d = Diagnostic::error(messages::DOES_NOT_OVERRIDE_ABSTRACT).at(*at);
         d.args = vec![shown.clone(), method, cx.types.class_symbol(owner)];
         diagnostics.push(d);
+    }
+    if ecj {
+        diagnostics.extend(ecj_abstract_declared_diagnostics(
+            &cx,
+            &class_node,
+            is_enum,
+            report.as_ref(),
+        ));
     }
     let extends_enum = match &decl {
         Some(ast::TypeDecl::ClassDecl(d)) => d

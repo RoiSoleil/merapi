@@ -848,6 +848,63 @@ pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnost
     None
 }
 
+pub(crate) fn ecj_method_replacement(iface: bool, element: bool, raw: Flags) -> bool {
+    if element {
+        return false;
+    }
+    let mut f = raw.0;
+    if iface && f & Flags::PRIVATE.0 == 0 {
+        f |= Flags::PUBLIC.0;
+        if f & (Flags::STATIC.0 | Flags::DEFAULT.0) == 0 {
+            f |= Flags::ABSTRACT.0;
+        }
+    }
+    if iface {
+        if f & Flags::ABSTRACT.0 == 0 {
+            return false;
+        }
+        let illegal = f
+            & (Flags::FINAL.0
+                | Flags::SYNCHRONIZED.0
+                | Flags::NATIVE.0
+                | Flags::TRANSIENT.0
+                | Flags::VOLATILE.0
+                | Flags::PROTECTED.0)
+            != 0;
+        let combo = f & (Flags::STRICT.0 | Flags::DEFAULT.0 | Flags::STATIC.0) != 0;
+        let private_bad = f & Flags::PRIVATE.0 != 0;
+        return illegal || combo || private_bad;
+    }
+    let abstract_bad = f & Flags::ABSTRACT.0 != 0
+        && (f
+            & (Flags::PRIVATE.0
+                | Flags::STATIC.0
+                | Flags::FINAL.0
+                | Flags::SYNCHRONIZED.0
+                | Flags::NATIVE.0
+                | Flags::STRICT.0
+                | Flags::TRANSIENT.0
+                | Flags::VOLATILE.0
+                | Flags::DEFAULT.0
+                | Flags::INTERFACE.0)
+            != 0
+            || {
+                let access = f & (Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0);
+                access.count_ones() > 1
+            });
+    let native_strict = f & Flags::NATIVE.0 != 0 && f & Flags::STRICT.0 != 0;
+    abstract_bad || native_strict
+}
+
+pub(crate) fn ecj_ctor_replacement(is_enum: bool, raw: Flags) -> bool {
+    if is_enum {
+        return raw.0 & !Flags::PRIVATE.0 != 0;
+    }
+    let access = raw.0 & (Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0);
+    raw.0 & !(Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0) != 0
+        || access.count_ones() > 1
+}
+
 struct Pending {
     internal: String,
     span: Span,
@@ -3876,18 +3933,21 @@ impl Sources {
                             token_span(file.file, &name_tok),
                         ));
                         let element = class.node.kind == ANNOTATION_TYPE_DECL;
-                        if let Some(d) = check_flags(
-                            if element {
-                                ModTarget::AnnotationElement
-                            } else {
-                                ModTarget::Method {
-                                    iface: class.is_interface,
-                                    value: class_flags & Flags::VALUE_CLASS.0 != 0,
-                                }
-                            },
-                            raw_mflags,
-                            token_span(file.file, &name_tok),
-                        ) {
+                        if !(self.options.ecj.active
+                            && ecj_method_replacement(class.is_interface, element, raw_mflags))
+                            && let Some(d) = check_flags(
+                                if element {
+                                    ModTarget::AnnotationElement
+                                } else {
+                                    ModTarget::Method {
+                                        iface: class.is_interface,
+                                        value: class_flags & Flags::VALUE_CLASS.0 != 0,
+                                    }
+                                },
+                                raw_mflags,
+                                token_span(file.file, &name_tok),
+                            )
+                        {
                             diagnostics.push(d);
                         }
                         let mut mflags = raw_mflags.0;
@@ -4044,18 +4104,29 @@ impl Sources {
                             None => Vec::new(),
                         };
                         let scope = &cscope;
-                        if let Some(d) = check_flags(
-                            ModTarget::Ctor,
-                            modifier_flags(c.modifiers().as_ref()),
-                            token_span(file.file, &name_tok),
-                        ) {
+                        let raw_ctor = modifier_flags(c.modifiers().as_ref());
+                        let ctor_closed = c
+                            .syntax()
+                            .descendants_with_tokens()
+                            .filter_map(|e| e.into_token())
+                            .any(|t| t.kind() == merapi_syntax::SyntaxKind::R_PAREN);
+                        let ecj_ctor = self.options.ecj.active
+                            && ctor_closed
+                            && ecj_ctor_replacement(is_enum, raw_ctor);
+                        if !ecj_ctor
+                            && let Some(d) = check_flags(
+                                ModTarget::Ctor,
+                                raw_ctor,
+                                token_span(file.file, &name_tok),
+                            )
+                        {
                             diagnostics.push(d);
                         }
-                        let mut mflags = modifier_flags(c.modifiers().as_ref()).0
-                            & (Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0);
+                        let mut mflags =
+                            raw_ctor.0 & (Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0);
                         if is_enum {
                             let illegal = mflags & (Flags::PUBLIC.0 | Flags::PROTECTED.0);
-                            if illegal != 0 {
+                            if illegal != 0 && !ecj_ctor {
                                 diagnostics.push(
                                     Diagnostic::error(messages::MOD_NOT_ALLOWED_HERE)
                                         .arg(flag_set(illegal))
