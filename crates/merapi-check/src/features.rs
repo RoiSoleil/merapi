@@ -951,7 +951,7 @@ impl Scan {
                     top = p;
                 }
                 let pos = match top.parent() {
-                    Some(p) if p.kind() == LOCAL_VAR_DECL => p
+                    Some(p) if matches!(p.kind(), LOCAL_VAR_DECL | RESOURCE) => p
                         .children()
                         .find(|c| c.kind() == VARIABLE_DECLARATOR)
                         .and_then(|d| child_token(&d, IDENT))

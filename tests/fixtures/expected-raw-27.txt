@@ -854,6 +854,7 @@ errors/restricted-names-release15
 errors/restricted-names-release8
 errors/restricted-record-starts-release16
 errors/restricted-record-starts-release8
+errors/restricted-resource-release9
 errors/restricted-type-names
 errors/sealed-errors
 errors/sealed-member-permits-order
