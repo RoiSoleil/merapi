@@ -579,7 +579,7 @@ fn needs_patch(
         && model.find(&format!("java/lang/{internal}")).is_none()
 }
 
-fn bound_head_segments(text: &str) -> Option<(Vec<String>, bool)> {
+fn bound_head_segments(text: &str) -> Option<(Vec<String>, bool, Vec<Option<usize>>)> {
     let chars: Vec<char> = text.chars().collect();
     let mut cleaned = String::new();
     let mut i = 0;
@@ -657,7 +657,10 @@ fn bound_head_segments(text: &str) -> Option<(Vec<String>, bool)> {
     }
     let chars: Vec<char> = head.chars().collect();
     let mut segments = Vec::new();
+    let mut arg_counts: Vec<Option<usize>> = Vec::new();
     let mut current = String::new();
+    let mut current_args: Option<usize> = None;
+    let mut arg_has_content = false;
     let mut parameterized = false;
     let mut angle: usize = 0;
     let mut i = 0;
@@ -665,17 +668,33 @@ fn bound_head_segments(text: &str) -> Option<(Vec<String>, bool)> {
         match chars[i] {
             '<' => {
                 parameterized = true;
+                if angle == 0 {
+                    current_args = Some(1);
+                    arg_has_content = false;
+                }
                 angle += 1;
             }
-            '>' => angle = angle.saturating_sub(1),
+            '>' => {
+                angle = angle.saturating_sub(1);
+                if angle == 0 && !arg_has_content {
+                    current_args = Some(0);
+                }
+            }
+            ',' if angle == 1 => {
+                if let Some(count) = current_args.as_mut() {
+                    *count += 1;
+                }
+            }
             '.' if angle == 0 => {
                 if current.is_empty() {
                     return None;
                 }
                 segments.push(std::mem::take(&mut current));
+                arg_counts.push(current_args.take());
             }
             '[' if angle == 0 => break,
             c if angle == 0 && (c.is_alphanumeric() || c == '_' || c == '$') => current.push(c),
+            c if angle >= 1 && !c.is_whitespace() => arg_has_content = true,
             _ => {}
         }
         i += 1;
@@ -684,7 +703,46 @@ fn bound_head_segments(text: &str) -> Option<(Vec<String>, bool)> {
         return None;
     }
     segments.push(current);
-    Some((segments, parameterized))
+    arg_counts.push(current_args);
+    Some((segments, parameterized, arg_counts))
+}
+
+fn model_bound_internal(model: &Model, id: TypeVarId) -> Option<String> {
+    let mut visiting: Vec<TypeVarId> = Vec::new();
+    let mut current = id;
+    loop {
+        if visiting.contains(&current) {
+            return None;
+        }
+        visiting.push(current);
+        let info = model.type_var_info(current)?;
+        let bound = info.bounds().next()?;
+        match bound {
+            Type::TypeVar(next) => current = *next,
+            Type::Class(ct) => {
+                let name = model.class_name(ct.class);
+                if name.as_str() == "java/lang/Object" {
+                    return None;
+                }
+                return Some(name.as_str().to_string());
+            }
+            Type::Intersection(c) => {
+                let first = c.explicit_components().first()?;
+                match first {
+                    Type::TypeVar(next) => current = *next,
+                    Type::Class(ct) => {
+                        let name = model.class_name(ct.class);
+                        if name.as_str() == "java/lang/Object" {
+                            return None;
+                        }
+                        return Some(name.as_str().to_string());
+                    }
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        }
+    }
 }
 
 fn name_combinations(parts: &[String]) -> Vec<String> {
@@ -706,17 +764,40 @@ fn name_combinations(parts: &[String]) -> Vec<String> {
     out
 }
 
-fn unresolved_parameterized_qualified(
+fn visible_from_package(model: &Model, candidate: &str, package: &str) -> bool {
+    let candidate_package = candidate
+        .rsplit_once('/')
+        .map(|(parent, _)| parent)
+        .unwrap_or("");
+    if candidate_package == package {
+        return true;
+    }
+    let mut end = candidate.len();
+    while end > 0 {
+        let prefix = &candidate[..end];
+        if let Some(class) = model.find(prefix)
+            && let Ok(info) = model.complete(class)
+            && !info.flags.contains(Flags::PUBLIC)
+        {
+            return false;
+        }
+        match candidate[..end].rfind(['/', '$']) {
+            Some(pos) => end = pos,
+            None => break,
+        }
+    }
+    true
+}
+
+fn resolved_qualified_internal(
     model: &Model,
     imports: &FxHashMap<String, String>,
     package: &str,
     text: &str,
-) -> bool {
-    let Some((segments, parameterized)) = bound_head_segments(text) else {
-        return false;
-    };
+) -> Option<String> {
+    let (segments, parameterized, arg_counts) = bound_head_segments(text)?;
     if !parameterized || segments.len() < 2 {
-        return false;
+        return None;
     }
     let mut groups: Vec<Vec<String>> = vec![segments.clone()];
     if !package.is_empty() {
@@ -734,12 +815,25 @@ fn unresolved_parameterized_qualified(
     }
     for group in &groups {
         for candidate in name_combinations(group) {
-            if model.find(&candidate).is_some() {
-                return false;
+            let Some(class) = model.find(&candidate) else {
+                continue;
+            };
+            if !visible_from_package(model, &candidate, package) {
+                continue;
             }
+            if let Some(Some(count)) = arg_counts.last()
+                && *count > 0
+                && let Ok(info) = model.complete(class)
+            {
+                let params = info.type_params.len();
+                if params == 0 || params != *count {
+                    return None;
+                }
+            }
+            return Some(candidate);
         }
     }
-    true
+    None
 }
 
 fn slot_erasure(
@@ -755,17 +849,40 @@ fn slot_erasure(
         && let Some(info) = model.type_var_info(*id)
         && let Some(bound_text) = bound_chain(info.name.as_str(), bounds)
     {
-        let bound_erasure = syntax_erasure(imports, bound_text, 0)?;
         let base = base_type_text(text, imports)?;
         let (dims, _) = base.split_once('|')?;
-        if unresolved_parameterized_qualified(model, imports, package, bound_text) {
-            return Some(format!(
-                "{}Ljava/lang/Object;",
-                "[".repeat(dims.len() + extra_dims)
-            ));
+        let prefix = "[".repeat(dims.len() + extra_dims);
+        if let Some((segments, parameterized, _)) = bound_head_segments(bound_text)
+            && parameterized
+            && !matches!(
+                segments[0].as_str(),
+                "boolean"
+                    | "byte"
+                    | "char"
+                    | "short"
+                    | "int"
+                    | "long"
+                    | "float"
+                    | "double"
+                    | "void"
+            )
+        {
+            if let Some(internal) = model_bound_internal(model, *id) {
+                return Some(format!("{prefix}L{internal};"));
+            }
+            if segments.len() >= 2 {
+                if let Some(internal) =
+                    resolved_qualified_internal(model, imports, package, bound_text)
+                {
+                    return Some(format!("{prefix}L{internal};"));
+                }
+                return Some(format!("{prefix}Ljava/lang/Object;"));
+            }
+            return Some(format!("{prefix}L{};", segments[0]));
         }
+        let bound_erasure = syntax_erasure(imports, bound_text, 0)?;
         let inner = bound_erasure.trim_start_matches('[');
-        return Some(format!("{}{}", "[".repeat(dims.len() + extra_dims), inner));
+        return Some(format!("{prefix}{inner}"));
     }
     syntax_erasure(imports, text, extra_dims)
 }
