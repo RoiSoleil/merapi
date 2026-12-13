@@ -2195,6 +2195,7 @@ impl ClassCx<'_> {
         pos: TextSize,
         m: &Meth<'_>,
         sub: &mut SubSig<'_>,
+        member: &ast::Member,
     ) {
         let mt = sub.mt;
         let members = self.clash_members(mt);
@@ -2258,6 +2259,11 @@ impl ClassCx<'_> {
             .map(|a| !needed[a] || sub.get(cands[a].0, cands[a].1))
             .collect();
         let at = Span::new(self.file, TextRange::empty(pos));
+        let ecj = self.sources.options.ecj.active;
+        let raw_owner = |owner: ClassId| {
+            mt.as_super(&mt.declared_type(self.class), owner)
+                .is_some_and(|t| mt.is_raw(&t))
+        };
         if is_static {
             for (a, &(s, sinfo)) in cands.iter().enumerate() {
                 if !needed[a] || subsig[a] {
@@ -2277,22 +2283,36 @@ impl ClassCx<'_> {
                             .chain(i.params.iter().cloned())
                     })
                     .collect();
-                let (sym_desc, other_desc, where_clause) =
+                let (sym_desc, other_desc, owner1, owner2, where_clause) =
                     self.types.with_distinct_type_vars(&shown, || {
                         (
                             self.method_desc(m),
                             self.method_desc(&other),
+                            if ecj {
+                                self.ecj_owner_name(m.owner)
+                            } else {
+                                self.owner_name(m.owner)
+                            },
+                            if ecj && !raw_owner(s.class) {
+                                self.ecj_owner_name(s.class)
+                            } else {
+                                self.owner_name(s.class)
+                            },
                             crate::attr::Attr::new(self, false).where_clause(&shown),
                         )
                     });
                 out.push(
                     Diagnostic::error(messages::NAME_CLASH_SAME_ERASURE_NO_HIDE)
                         .arg(sym_desc)
-                        .arg(self.owner_name(m.owner))
+                        .arg(owner1)
                         .arg(other_desc)
-                        .arg(self.owner_name(s.class))
+                        .arg(owner2)
                         .arg(where_clause)
-                        .at(at),
+                        .at(if ecj {
+                            self.ecj_header_span(member)
+                        } else {
+                            at
+                        }),
                 );
                 return;
             }
@@ -2302,7 +2322,7 @@ impl ClassCx<'_> {
             if !needed[a] || (m1 != sym && !(subsig[a] && mt.is_overridable_in(m1, self.class))) {
                 continue;
             }
-            for (b, &(m2, _)) in cands.iter().enumerate() {
+            for (b, &(m2, info2)) in cands.iter().enumerate() {
                 if b == a || keys[b] != keys[a] || subsig[b] {
                     continue;
                 }
@@ -2326,24 +2346,43 @@ impl ClassCx<'_> {
                 };
                 let site = mt.declared_type(self.class);
                 let p1 = mt.method_type(&site, m1).params;
-                let p2 = mt.method_type(&site, m2).params;
+                let p2 = if ecj && m1 == sym && !raw_owner(m2.class) {
+                    info2.params.clone()
+                } else {
+                    mt.method_type(&site, m2).params
+                };
                 let shown: Vec<Type> = p1.iter().chain(p2.iter()).cloned().collect();
-                let (s1, s2, where_clause) = self.types.with_distinct_type_vars(&shown, || {
-                    (
-                        self.types.display_list(&p1),
-                        self.types.display_list(&p2),
-                        crate::attr::Attr::new(self, false).where_clause(&shown),
-                    )
-                });
+                let (s1, s2, o1, o2, where_clause) =
+                    self.types.with_distinct_type_vars(&shown, || {
+                        (
+                            self.types.display_list(&p1),
+                            self.types.display_list(&p2),
+                            if ecj && m1 == sym {
+                                self.ecj_owner_name(m1.class)
+                            } else {
+                                self.owner_name(m1.class)
+                            },
+                            if ecj && m1 == sym && !raw_owner(m2.class) {
+                                self.ecj_owner_name(m2.class)
+                            } else {
+                                self.owner_name(m2.class)
+                            },
+                            crate::attr::Attr::new(self, false).where_clause(&shown),
+                        )
+                    });
                 out.push(
                     d.arg(name)
                         .arg(s1)
-                        .arg(self.owner_name(m1.class))
+                        .arg(o1)
                         .arg(name)
                         .arg(s2)
-                        .arg(self.owner_name(m2.class))
+                        .arg(o2)
                         .arg(where_clause)
-                        .at(at),
+                        .at(if ecj && m1 == sym {
+                            self.ecj_header_span(member)
+                        } else {
+                            at
+                        }),
                 );
                 self.clashed.borrow_mut().push(m.index);
                 return;
@@ -2391,7 +2430,7 @@ impl ClassCx<'_> {
         }
         let mut sub = self.types.mt.map(|mt| SubSig::new(mt, &m));
         if let Some(sub) = &mut sub {
-            self.check_clashes(&mut out, pos, &m, sub);
+            self.check_clashes(&mut out, pos, &m, sub, member);
         }
         let accessor = self.info.flags.contains(Flags::RECORD)
             && minfo.params.is_empty()

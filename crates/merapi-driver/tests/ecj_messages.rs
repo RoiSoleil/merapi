@@ -12772,3 +12772,71 @@ fn abstract_method_diagnostics_like_ecj() {
         assert_eq!(lines, Vec::<String>::new(), "{source}");
     }
 }
+
+#[test]
+fn name_clash_messages_read_like_ecj() {
+    let expected = |lines: &[&str]| -> String {
+        let mut text = lines.join("\n");
+        text.push('\n');
+        text
+    };
+    let Some(text) = ecj_full_text(
+        "B.java",
+        "interface I<E extends Comparable<E>> { void test(E element); }\nclass A implements I<Integer> { public void test(Integer i) {} }\npublic class B extends A { public void test(Comparable i) {} }\n",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in B.java (at line 3)",
+            "\tpublic class B extends A { public void test(Comparable i) {} }",
+            "\t                                       ^^^^^^^^^^^^^^^^^^",
+            "Name clash: The method test(Comparable) of type B has the same erasure as test(E) of type I<E> but does not override it",
+            "----------",
+            "2. WARNING in B.java (at line 3)",
+            "\tpublic class B extends A { public void test(Comparable i) {} }",
+            "\t                                            ^^^^^^^^^^",
+            "Comparable is a raw type. References to generic type Comparable<T> should be parameterized",
+            "----------",
+            "2 problems (1 error, 1 warning)",
+        ])
+    );
+    let Some(text) = ecj_full_text(
+        "E.java",
+        "interface I<U>{ int compareTo(U o); }\nabstract class F<T extends F<T>> implements I<T>{ public final int compareTo(T o) { return 0; } }\npublic class E extends F<E> { public int compareTo(Object o) { return 0; } }\n",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in E.java (at line 3)",
+            "\tpublic class E extends F<E> { public int compareTo(Object o) { return 0; } }",
+            "\t                                         ^^^^^^^^^^^^^^^^^^^",
+            "Name clash: The method compareTo(Object) of type E has the same erasure as compareTo(U) of type I<U> but does not override it",
+            "----------",
+            "1 problem (1 error)",
+        ])
+    );
+    let Some(text) = ecj_full_text(
+        "X.java",
+        "public enum X {\n\t;\n\tpublic int compareTo(Object o) { return 0; }\n}\n",
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        expected(&[
+            "----------",
+            "1. ERROR in X.java (at line 3)",
+            "\tpublic int compareTo(Object o) { return 0; }",
+            "\t           ^^^^^^^^^^^^^^^^^^^",
+            "Name clash: The method compareTo(Object) of type X has the same erasure as compareTo(T) of type Comparable<T> but does not override it",
+            "----------",
+            "1 problem (1 error)",
+        ])
+    );
+}
