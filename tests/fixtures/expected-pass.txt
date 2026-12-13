@@ -279,6 +279,7 @@ basic/protected-access-invoke
 basic/protected-constants-super
 basic/protected-constants-super-release8
 basic/qualified-diamond-poly-argument
+basic/qualified-super-boxed-incdec
 basic/qualified-super-field
 basic/qualified-super-field-compound
 basic/qualified-super-field-write

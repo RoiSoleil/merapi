@@ -371,6 +371,16 @@ impl Rewriter<'_> {
         let n = self.access_count[owner];
         self.access_count[owner] += 1;
         let name = Symbol::intern(&format!("access${n}{}{}", code / 10, code % 10));
+        let slot = self.accesses.len();
+        self.accesses.push(Access {
+            owner,
+            name,
+            descriptor: Symbol::intern(""),
+            target,
+            params: Vec::new(),
+            ret: e.ty.clone(),
+            kind,
+        });
         let class_ty = Type::class(class);
         let mut params = Vec::new();
         let mut args = Vec::new();
@@ -414,7 +424,7 @@ impl Rewriter<'_> {
         descriptor.push(')');
         descriptor.push_str(target.descriptor.as_str());
         let descriptor = Symbol::intern(&descriptor);
-        self.accesses.push(Access {
+        self.accesses[slot] = Access {
             owner,
             name,
             descriptor,
@@ -422,7 +432,7 @@ impl Rewriter<'_> {
             params: params.clone(),
             ret: e.ty.clone(),
             kind,
-        });
+        };
         let mut param_types = vec![class_ty];
         param_types.extend(params);
         e.kind = ExprKind::Invoke {
@@ -466,6 +476,117 @@ impl Rewriter<'_> {
             };
             self.qualified_super_access(ctx, e, class, owner, target, AccessKind::Read, 1, r, None);
             return;
+        }
+        if !lvalue && self.in_lambda == 0 {
+            let boxed_postfix = match &e.kind {
+                ExprKind::IncDec {
+                    target,
+                    increment,
+                    prefix: false,
+                    operand,
+                } if matches!(target.ty, Type::Class(_))
+                    && self.qualified_super_field(ctx, target).is_some() =>
+                {
+                    Some((*increment, *operand, (**target).clone()))
+                }
+                _ => None,
+            };
+            if let Some((increment, operand, target)) = boxed_postfix {
+                let pos = e.pos;
+                let boxed_ty = Type::class(
+                    self.model
+                        .find(crate::types::box_name(operand))
+                        .unwrap_or_else(|| self.model.object_class()),
+                );
+                let assign_ty = target.ty.clone();
+                let mut binary_read = target.clone();
+                binary_read.ty = boxed_ty.clone();
+                let mut assign_target = target.clone();
+                assign_target.ty = boxed_ty.clone();
+                let mut init_read = target;
+                init_read.ty = boxed_ty.clone();
+                let tmp = LocalId(self.alias_base + self.aliases.len() as u32);
+                self.aliases.push(Alias {
+                    frame: ctx.frame,
+                    local: LocalId(u32::MAX),
+                    name: Symbol::intern("tmp"),
+                    ty: boxed_ty.clone(),
+                    proxy: Expr::new(ExprKind::Local(tmp), boxed_ty.clone(), pos),
+                });
+                let promoted = crate::types::binary_promote(operand, PrimitiveType::Int);
+                let one = crate::attr::convert_prim(
+                    Expr::constant(Const::Int(1), Type::Primitive(PrimitiveType::Int), pos),
+                    PrimitiveType::Int,
+                    promoted,
+                );
+                let unboxed = Expr::new(
+                    ExprKind::Unbox {
+                        expr: Box::new(binary_read),
+                        prim: operand,
+                    },
+                    Type::Primitive(operand),
+                    pos,
+                );
+                let lhs = crate::attr::convert_prim(unboxed, operand, promoted);
+                let binary = Expr::new(
+                    ExprKind::Binary {
+                        op: if increment {
+                            BinaryOp::Add
+                        } else {
+                            BinaryOp::Sub
+                        },
+                        operand: promoted,
+                        lhs: Box::new(lhs),
+                        rhs: Box::new(one),
+                    },
+                    Type::Primitive(promoted),
+                    pos,
+                );
+                let narrowed = crate::attr::convert_prim(binary, promoted, operand);
+                let value = Expr::new(
+                    ExprKind::Box {
+                        expr: Box::new(narrowed),
+                        prim: operand,
+                    },
+                    boxed_ty.clone(),
+                    pos,
+                );
+                let assign = Expr::new(
+                    ExprKind::Assign {
+                        target: Box::new(assign_target),
+                        value: Box::new(value),
+                    },
+                    assign_ty,
+                    pos,
+                );
+                *e = Expr::new(
+                    ExprKind::Let {
+                        stmts: vec![Stmt {
+                            kind: StmtKind::Local {
+                                local: tmp,
+                                init: Some(init_read),
+                            },
+                            pos,
+                        }],
+                        expr: Box::new(Expr::new(
+                            ExprKind::Seq {
+                                first: Box::new(assign),
+                                then: Box::new(Expr::new(
+                                    ExprKind::Local(tmp),
+                                    boxed_ty.clone(),
+                                    pos,
+                                )),
+                            },
+                            boxed_ty.clone(),
+                            pos,
+                        )),
+                    },
+                    boxed_ty,
+                    pos,
+                );
+                self.expr(ctx, e);
+                return;
+            }
         }
         let write = match &e.kind {
             ExprKind::Assign { target, .. } => self
