@@ -160,7 +160,7 @@ impl Checker<'_> {
         }
     }
 
-    fn global(&self, ctx: usize, name: &str) -> Res {
+    fn global(&self, ctx: usize, name: &str, stack: &mut Vec<Res>) -> Res {
         let file_index = self.sources.classes()[ctx].file;
         let file = &self.sources.files[file_index];
         let package = file.package.as_str();
@@ -177,7 +177,7 @@ impl Checker<'_> {
                 {
                     let mut res = self.of(Some(c));
                     for seg in &texts[k..] {
-                        res = self.member(&res, seg, ctx, &mut Vec::new());
+                        res = self.member(&res, seg, ctx, stack);
                     }
                     return res;
                 }
@@ -193,10 +193,10 @@ impl Checker<'_> {
         }
         for import in imports.iter().filter(|i| i.on_demand) {
             if import.is_static {
-                let owner = self.import_owner(ctx, file_index, &import.texts);
+                let owner = self.import_owner(ctx, file_index, &import.texts, stack);
                 if matches!(owner, Res::Class(_) | Res::Binary(_))
                     && let found @ (Res::Class(_) | Res::Binary(_)) =
-                        self.member(&owner, name, ctx, &mut Vec::new())
+                        self.member(&owner, name, ctx, stack)
                 {
                     return found;
                 }
@@ -208,11 +208,11 @@ impl Checker<'_> {
             }
         }
         for import in imports.iter().filter(|i| i.on_demand && !i.is_static) {
-            let owner = self.import_owner(ctx, file_index, &import.texts);
+            let owner = self.import_owner(ctx, file_index, &import.texts, stack);
             if !matches!(owner, Res::Class(_) | Res::Binary(_)) {
                 continue;
             }
-            let found = self.member(&owner, name, ctx, &mut Vec::new());
+            let found = self.member(&owner, name, ctx, stack);
             let class = match found {
                 Res::Class(i) => self.sources.classes()[i].id,
                 Res::Binary(c) => c,
@@ -235,7 +235,13 @@ impl Checker<'_> {
         Res::Package(name.to_string())
     }
 
-    fn import_owner(&self, ctx: usize, file_index: usize, texts: &[String]) -> Res {
+    fn import_owner(
+        &self,
+        ctx: usize,
+        file_index: usize,
+        texts: &[String],
+        stack: &mut Vec<Res>,
+    ) -> Res {
         for k in (1..=texts.len()).rev() {
             if let Some(c) = self
                 .sources
@@ -243,7 +249,7 @@ impl Checker<'_> {
             {
                 let mut res = self.of(Some(c));
                 for seg in &texts[k..] {
-                    res = self.member(&res, seg, ctx, &mut Vec::new());
+                    res = self.member(&res, seg, ctx, stack);
                 }
                 return res;
             }
@@ -292,7 +298,7 @@ impl Checker<'_> {
             }
             current = classes[o].outer;
         }
-        self.global(ctx, name)
+        self.global(ctx, name, stack)
     }
 
     fn resolve(&self, ct: &ast::ClassType, ctx: usize, visited: &mut Vec<Res>) -> Res {
@@ -845,7 +851,9 @@ impl Checker<'_> {
                 } else {
                     &import.texts[..import.texts.len().saturating_sub(1)]
                 };
-                if let Res::Class(owner) = self.import_owner(ctx, file_index, texts) {
+                if let Res::Class(owner) =
+                    self.import_owner(ctx, file_index, texts, &mut Vec::new())
+                {
                     let owner_file = classes[owner].file;
                     if owner_file != file_index && self.file_state[owner_file] == 0 {
                         for (c, class) in classes.iter().enumerate() {

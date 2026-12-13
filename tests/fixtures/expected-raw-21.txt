@@ -306,6 +306,7 @@ basic/static-init
 basic/static-ondemand-inaccessible
 basic/static-ondemand-members
 basic/static-ondemand-private-member
+basic/static-ondemand-self-supertype
 basic/static-via-type-variable
 basic/strictfp
 basic/strictfp-release8
