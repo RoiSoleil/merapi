@@ -211,7 +211,7 @@ fn classfile_lint_output(fixture: &Path, threads: &str) -> std::process::Output 
     if let Some(jdk) = jdk::latest() {
         command.env("JAVA_HOME", jdk.home);
     }
-    command
+    let output = command
         .arg(format!("--jobs={threads}"))
         .current_dir(fixture)
         .arg("--mode=javac")
@@ -220,7 +220,13 @@ fn classfile_lint_output(fixture: &Path, threads: &str) -> std::process::Output 
         .arg(work.path())
         .args(&sources)
         .output()
-        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(output.status.code(), Some(0 | 1)),
+        "{}: {output:?}",
+        fixture.display()
+    );
+    output
 }
 
 #[test]
@@ -358,6 +364,7 @@ class N { void h() { class L4 implements pc.A.I { } } }
             .arg("M.java")
             .output()
             .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
         outputs.push(output);
     }
     let stderr = String::from_utf8_lossy(&outputs[0].stderr);
@@ -421,6 +428,7 @@ fn newer_param_class_file_order_is_stable_across_parallel_runs() {
             .unwrap()
     };
     let serial = run("1", 0);
+    assert_eq!(serial.status.code(), Some(1), "{serial:?}");
     let stderr = String::from_utf8_lossy(&serial.stderr);
     assert!(stderr.contains("big.major.version"), "{stderr}");
     assert_eq!(serial, run("2", 0));
@@ -471,7 +479,8 @@ fn once_per_compilation_errors_do_not_depend_on_threads() {
             .args(&sources)
             .output()
             .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(
             stderr.matches("reifiable.types.instanceof").count(),
             1,
