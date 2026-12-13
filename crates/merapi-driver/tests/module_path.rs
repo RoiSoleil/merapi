@@ -458,6 +458,31 @@ fn module_path_matches_javac() {
         case.main = Some("M".to_string());
         cases.push(case);
     }
+    let patch_dir = root.join("patch-info");
+    write(
+        root,
+        "patch-info/module-info.java",
+        "module java.prefs { requires java.xml; exports java.util.prefs; }\n",
+    );
+    let patch_source = write(
+        root,
+        "patch-info/java/util/prefs/Patchy.java",
+        "package java.util.prefs;\npublic class Patchy { public static int answer() { return 42; } }\n",
+    );
+    cases.push(Fixture {
+        name: "patch-module-info".to_string(),
+        dir: patch_dir.clone(),
+        sources: vec![patch_source],
+        options: vec![
+            "--patch-module".to_string(),
+            format!("java.prefs={}", patch_dir.display()),
+        ],
+        main: None,
+        program_args: Vec::new(),
+        min_jdk: None,
+        max_jdk: None,
+        exact_stderr: false,
+    });
     let javac = Compiler::Javac(jdk.clone());
     let merapi = Compiler::Merapi {
         exe: PathBuf::from(env!("CARGO_BIN_EXE_merapi")),

@@ -3,6 +3,7 @@ basic/access-constructor-release8
 basic/accessible-receiver-sites
 basic/annotated-static-member-of-parameterized
 basic/annotations
+basic/anon-chain-args-first
 basic/anon-in-inner-ctor-captures
 basic/anon-init-exceptions
 basic/anon-nested-inner-of-super
@@ -50,6 +51,7 @@ basic/ctor-explicit-type-args
 basic/ctor-explicit-type-args-anon
 basic/ctor-ref-type-qualifier
 basic/cyclic-check-inherited-member
+basic/dead-branch-lambdas
 basic/debug-vars
 basic/deep-expressions
 basic/default-beats-abstract-superclass-method
@@ -128,6 +130,7 @@ basic/inherited-member-type-access
 basic/inherited-member-type-outer
 basic/inherited-member-type-owner
 basic/inner-class-outer-while-entering
+basic/inner-outer-ctor-only
 basic/interfaces
 basic/intersection-bound-member-return
 basic/intersection-bound-override-return

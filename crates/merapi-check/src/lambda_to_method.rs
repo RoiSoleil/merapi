@@ -24,6 +24,7 @@ struct Lowering<'t, 'a> {
     deserialize: Vec<crate::lambda_serial::Case>,
     javac: u32,
     lambda_count: u32,
+    prune_dead: bool,
 }
 
 struct Ctx<'v> {
@@ -198,6 +199,45 @@ impl<'t, 'a> Lowering<'t, 'a> {
         self.types.model
     }
 
+    fn class_def_in_expr(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::New { class, .. } => self
+                .model()
+                .complete(*class)
+                .is_ok_and(|i| matches!(i.nesting, merapi_model::Nesting::Anonymous { .. })),
+            ExprKind::Lambda(l) => l.body.stmts.iter().any(|s| self.class_def_in_stmt(s)),
+            _ => {
+                let found = std::cell::Cell::new(false);
+                e.for_each_child(&mut |c| {
+                    if !found.get() && self.class_def_in_expr(c) {
+                        found.set(true);
+                    }
+                });
+                found.get()
+            }
+        }
+    }
+
+    fn class_def_in_stmt(&self, s: &Stmt) -> bool {
+        if matches!(s.kind, StmtKind::LocalClass { .. }) {
+            return true;
+        }
+        let found = std::cell::Cell::new(false);
+        s.for_each_part(
+            &mut |e| {
+                if !found.get() && self.class_def_in_expr(e) {
+                    found.set(true);
+                }
+            },
+            &mut |st| {
+                if !found.get() && self.class_def_in_stmt(st) {
+                    found.set(true);
+                }
+            },
+        );
+        found.get()
+    }
+
     fn descriptor(&self, params: &[Type], ret: &Type) -> Symbol {
         let model = self.model();
         let mut d = String::from("(");
@@ -269,11 +309,57 @@ impl<'t, 'a> Lowering<'t, 'a> {
                 );
                 e.annos = annos;
             }
+            ExprKind::CondAnd(a, b) => {
+                let branched = a.constant.as_ref().and_then(Const::as_bool);
+                self.expr(a, cx);
+                if !self.prune_dead || branched != Some(false) {
+                    self.expr(b, cx);
+                }
+            }
+            ExprKind::CondOr(a, b) => {
+                let branched = a.constant.as_ref().and_then(Const::as_bool);
+                self.expr(a, cx);
+                if !self.prune_dead || branched != Some(true) {
+                    self.expr(b, cx);
+                }
+            }
+            ExprKind::Conditional {
+                cond,
+                then,
+                otherwise,
+            } => {
+                let branched = cond.constant.as_ref().and_then(Const::as_bool);
+                self.expr(cond, cx);
+                if !self.prune_dead || branched != Some(false) || self.class_def_in_expr(then) {
+                    self.expr(then, cx);
+                }
+                if !self.prune_dead || branched != Some(true) || self.class_def_in_expr(otherwise) {
+                    self.expr(otherwise, cx);
+                }
+            }
             _ => e.for_each_child_mut(&mut |c| self.expr(c, cx)),
         }
     }
 
     fn stmt(&mut self, s: &mut Stmt, cx: &mut Ctx<'_>) {
+        if let StmtKind::If {
+            cond,
+            then,
+            otherwise,
+        } = &mut s.kind
+        {
+            let branched = cond.constant.as_ref().and_then(Const::as_bool);
+            self.expr(cond, cx);
+            if !self.prune_dead || branched != Some(false) || self.class_def_in_stmt(then) {
+                self.stmt(then, cx);
+            }
+            if let Some(o) = otherwise
+                && (!self.prune_dead || branched != Some(true) || self.class_def_in_stmt(o))
+            {
+                self.stmt(o, cx);
+            }
+            return;
+        }
         let pending = match &s.kind {
             StmtKind::Local { local, .. } => Some(cx.table[local.index()].name),
             _ => None,
@@ -569,7 +655,13 @@ impl<'t, 'a> Lowering<'t, 'a> {
 const POST_ORDER_NAMES_BEFORE: u32 = 24;
 pub(crate) const LOWER_BEFORE_LAMBDAS_SINCE: u32 = 24;
 
-pub fn lambda_to_method(types: &Types<'_>, unit: &mut ClassUnit, major_version: u16, javac: u32) {
+pub fn lambda_to_method(
+    types: &Types<'_>,
+    unit: &mut ClassUnit,
+    major_version: u16,
+    javac: u32,
+    ecj: bool,
+) {
     crate::types::clear_captures();
     if !unit_has_functional(unit) {
         return;
@@ -585,6 +677,7 @@ pub fn lambda_to_method(types: &Types<'_>, unit: &mut ClassUnit, major_version: 
         deserialize: Vec::new(),
         javac,
         lambda_count: 0,
+        prune_dead: !ecj && javac >= LOWER_BEFORE_LAMBDAS_SINCE,
     };
     let class_strict = unit.flags.contains(Flags::STRICT);
     let mut order: Vec<(TextSize, bool, usize)> = Vec::new();

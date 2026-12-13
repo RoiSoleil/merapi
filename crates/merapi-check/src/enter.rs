@@ -936,6 +936,7 @@ struct Discover<'a> {
     value_classes: bool,
     late_super: bool,
     source: u32,
+    args_first: bool,
 }
 
 fn declares_class(node: &rowan::GreenNodeData) -> bool {
@@ -1326,6 +1327,20 @@ impl Discover<'_> {
                 );
                 return;
             }
+            if self.args_first && kind == METHOD_CALL {
+                let children: Vec<_> = child.children().collect();
+                for c in &children {
+                    if c.kind() == ARG_LIST {
+                        self.code_node(c, encl, encl_name, member, static_ctx);
+                    }
+                }
+                for c in &children {
+                    if c.kind() != ARG_LIST {
+                        self.code_node(c, encl, encl_name, member, static_ctx);
+                    }
+                }
+                return;
+            }
             if kind == NEW_EXPR
                 && let Some(body) = child.children().find(|c| c.kind() == CLASS_BODY)
             {
@@ -1378,6 +1393,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             value_classes: options.value_classes(),
             late_super: false,
             source: options.source,
+            args_first: !options.ecj.active,
         };
         let is_package_info = unit
             .path

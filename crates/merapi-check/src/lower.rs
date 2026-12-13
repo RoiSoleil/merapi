@@ -207,6 +207,7 @@ struct Rewriter<'a> {
     used: Vec<bool>,
     captured: Vec<Vec<CapturedVar>>,
     ctor_extra: Vec<Vec<Type>>,
+    prune_dead: bool,
 }
 
 fn erase(model: &Model, t: &Type) -> Type {
@@ -234,6 +235,45 @@ impl Rewriter<'_> {
 
     fn class_type(&self, c: usize) -> Type {
         Type::class(self.classes[c])
+    }
+
+    fn class_def_in_expr(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::New { class, .. } => self
+                .model
+                .complete(*class)
+                .is_ok_and(|i| matches!(i.nesting, merapi_model::Nesting::Anonymous { .. })),
+            ExprKind::Lambda(l) => l.body.stmts.iter().any(|s| self.class_def_in_stmt(s)),
+            _ => {
+                let found = std::cell::Cell::new(false);
+                e.for_each_child(&mut |c| {
+                    if !found.get() && self.class_def_in_expr(c) {
+                        found.set(true);
+                    }
+                });
+                found.get()
+            }
+        }
+    }
+
+    fn class_def_in_stmt(&self, s: &Stmt) -> bool {
+        if matches!(s.kind, StmtKind::LocalClass { .. }) {
+            return true;
+        }
+        let found = std::cell::Cell::new(false);
+        s.for_each_part(
+            &mut |e| {
+                if !found.get() && self.class_def_in_expr(e) {
+                    found.set(true);
+                }
+            },
+            &mut |st| {
+                if !found.get() && self.class_def_in_stmt(st) {
+                    found.set(true);
+                }
+            },
+        );
+        found.get()
     }
 
     fn outer_this(&mut self, ctx: &Ctx<'_>, target: ClassId, pos: TextSize) -> Expr {
@@ -765,11 +805,23 @@ impl Rewriter<'_> {
             | ExprKind::Unbox { expr: a, .. }
             | ExprKind::InstanceOf { expr: a, .. }
             | ExprKind::NullCheck(a) => self.expr(ctx, a),
+            ExprKind::CondAnd(a, b) => {
+                let branched = a.constant.as_ref().and_then(Const::as_bool);
+                self.expr(ctx, a);
+                if !self.prune_dead || branched != Some(false) {
+                    self.expr(ctx, b);
+                }
+            }
+            ExprKind::CondOr(a, b) => {
+                let branched = a.constant.as_ref().and_then(Const::as_bool);
+                self.expr(ctx, a);
+                if !self.prune_dead || branched != Some(true) {
+                    self.expr(ctx, b);
+                }
+            }
             ExprKind::ArrayElement { array: a, index: b }
             | ExprKind::Binary { lhs: a, rhs: b, .. }
             | ExprKind::RefCompare { lhs: a, rhs: b, .. }
-            | ExprKind::CondAnd(a, b)
-            | ExprKind::CondOr(a, b)
             | ExprKind::Seq { first: a, then: b } => {
                 self.expr(ctx, a);
                 self.expr(ctx, b);
@@ -853,9 +905,14 @@ impl Rewriter<'_> {
                 then,
                 otherwise,
             } => {
+                let branched = cond.constant.as_ref().and_then(Const::as_bool);
                 self.expr(ctx, cond);
-                self.expr(ctx, then);
-                self.expr(ctx, otherwise);
+                if !self.prune_dead || branched != Some(false) || self.class_def_in_expr(then) {
+                    self.expr(ctx, then);
+                }
+                if !self.prune_dead || branched != Some(true) || self.class_def_in_expr(otherwise) {
+                    self.expr(ctx, otherwise);
+                }
             }
             ExprKind::Lambda(l) => {
                 self.in_lambda += 1;
@@ -914,9 +971,14 @@ impl Rewriter<'_> {
                 then,
                 otherwise,
             } => {
+                let branched = cond.constant.as_ref().and_then(Const::as_bool);
                 self.expr(ctx, cond);
-                self.stmt(ctx, then);
-                if let Some(o) = otherwise {
+                if !self.prune_dead || branched != Some(false) || self.class_def_in_stmt(then) {
+                    self.stmt(ctx, then);
+                }
+                if let Some(o) = otherwise
+                    && (!self.prune_dead || branched != Some(true) || self.class_def_in_stmt(o))
+                {
                     self.stmt(ctx, o);
                 }
             }
@@ -1275,6 +1337,7 @@ pub fn lower_nest(
         used: vec![false; units.len()],
         captured,
         ctor_extra: vec![Vec::new(); units.len()],
+        prune_dead: !ecj && javac >= crate::lambda_to_method::LOWER_BEFORE_LAMBDAS_SINCE,
     };
     let mut ctor_params: Vec<CtorParams> = vec![Vec::new(); units.len()];
     for c in 0..units.len() {
