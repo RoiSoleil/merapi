@@ -463,6 +463,14 @@ impl SourceCompleter for Completer {
 
     fn busy(&self) -> bool {
         self.sources.entering(self.index)
+            || self
+                .sources
+                .classes
+                .get()
+                .and_then(|classes| classes.get(self.index))
+                .is_some_and(|class| {
+                    class.kind == NestKind::Anonymous && class.anon.read().is_none()
+                })
     }
 }
 
