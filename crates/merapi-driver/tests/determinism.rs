@@ -4,6 +4,8 @@ use std::process::Command;
 
 use merapi_testkit::jdk;
 
+const JOBS: [&[&str]; 4] = [&["--jobs=1"], &["--jobs=2"], &["--jobs=8"], &[]];
+
 const OUTER: &str = r#"package p;
 
 public class Outer {
@@ -103,9 +105,9 @@ fn output_is_identical_across_runs_and_ignores_stale_classes() {
     compile(root, &sources, &stale, &stale);
     compile(root, &sources, &stale, &stale);
     let mut first: Option<BTreeMap<String, Vec<u8>>> = None;
-    for run in 0..5 {
+    for (run, extra) in JOBS.into_iter().chain([&[][..]]).enumerate() {
         let out = root.join(format!("out{run}"));
-        compile(root, &sources, &out, &stale);
+        compile_with(root, &sources, &out, &stale, extra);
         let mut files = BTreeMap::new();
         read_tree(&out, &out, &mut files);
         assert!(files.contains_key("p/Outer$1.class"));
@@ -172,9 +174,8 @@ fn bridges_of_a_deep_source_hierarchy_do_not_depend_on_threads() {
     }
     let classpath = root.join("none");
     let mut first: Option<BTreeMap<String, Vec<u8>>> = None;
-    for run in 0..4 {
+    for (run, extra) in JOBS.into_iter().enumerate() {
         let out = root.join(format!("out{run}"));
-        let extra: &[&str] = if run == 0 { &["--jobs=1"] } else { &[] };
         compile_with(root, &sources, &out, &classpath, extra);
         let mut files = BTreeMap::new();
         read_tree(&out, &out, &mut files);
@@ -190,7 +191,7 @@ fn bridges_of_a_deep_source_hierarchy_do_not_depend_on_threads() {
     }
 }
 
-fn classfile_lint_output(fixture: &Path, threads: &str) -> String {
+fn classfile_lint_output(fixture: &Path, threads: &str) -> std::process::Output {
     let work = tempfile::tempdir().unwrap();
     let mut sources: Vec<PathBuf> = Vec::new();
     let mut pending = vec![fixture.join("src")];
@@ -210,8 +211,8 @@ fn classfile_lint_output(fixture: &Path, threads: &str) -> String {
     if let Some(jdk) = jdk::latest() {
         command.env("JAVA_HOME", jdk.home);
     }
-    let output = command
-        .env("RAYON_NUM_THREADS", threads)
+    command
+        .arg(format!("--jobs={threads}"))
         .current_dir(fixture)
         .arg("--mode=javac")
         .args(options.split_whitespace())
@@ -219,12 +220,7 @@ fn classfile_lint_output(fixture: &Path, threads: &str) -> String {
         .arg(work.path())
         .args(&sources)
         .output()
-        .unwrap();
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    )
+        .unwrap()
 }
 
 #[test]
@@ -293,7 +289,8 @@ fn newer_class_file_order_ignores_thread_count() {
             )
             .unwrap();
             let serial = classfile_lint_output(work.path(), "1");
-            assert!(serial.contains("is newer than"), "{name}{lint}: {serial}");
+            let stderr = String::from_utf8_lossy(&serial.stderr);
+            assert!(stderr.contains("is newer than"), "{name}{lint}: {stderr}");
             for threads in ["2", "8"] {
                 let parallel = classfile_lint_output(work.path(), threads);
                 assert_eq!(serial, parallel, "{name}{lint} {threads}");
@@ -361,9 +358,10 @@ class N { void h() { class L4 implements pc.A.I { } } }
             .arg("M.java")
             .output()
             .unwrap();
-        outputs.push(String::from_utf8_lossy(&output.stderr).into_owned());
+        outputs.push(output);
     }
-    assert!(outputs[0].contains("cyclic.inheritance"), "{}", outputs[0]);
+    let stderr = String::from_utf8_lossy(&outputs[0].stderr);
+    assert!(stderr.contains("cyclic.inheritance"), "{stderr}");
     assert_eq!(outputs[0], outputs[1]);
     assert_eq!(outputs[0], outputs[2]);
 }
@@ -409,7 +407,7 @@ fn newer_param_class_file_order_is_stable_across_parallel_runs() {
     let run = |jobs: &str, run: usize| {
         let out = work.path().join(format!("out{jobs}-{run}"));
         std::fs::create_dir_all(&out).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        Command::new(env!("CARGO_BIN_EXE_merapi"))
             .current_dir(work.path())
             .env("JAVA_HOME", &jdk.home)
             .args(["--mode=javac", "-XDrawDiagnostics"])
@@ -420,15 +418,12 @@ fn newer_param_class_file_order_is_stable_across_parallel_runs() {
             .arg(&out)
             .args(&sources)
             .output()
-            .unwrap();
-        format!(
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        )
+            .unwrap()
     };
     let serial = run("1", 0);
-    assert!(serial.contains("big.major.version"), "{serial}");
+    let stderr = String::from_utf8_lossy(&serial.stderr);
+    assert!(stderr.contains("big.major.version"), "{stderr}");
+    assert_eq!(serial, run("2", 0));
     for index in 0..20 {
         assert_eq!(serial, run("8", index), "run {index}");
     }
@@ -456,17 +451,15 @@ fn once_per_compilation_errors_do_not_depend_on_threads() {
         .unwrap();
         sources.push(path);
     }
-    let mut first: Option<String> = None;
-    for run in 0..4 {
+    let mut first = None;
+    for (run, extra) in JOBS.into_iter().enumerate() {
         let mut command = Command::new(env!("CARGO_BIN_EXE_merapi"));
         if let Some(jdk) = jdk::latest() {
             command.env("JAVA_HOME", jdk.home);
         }
-        if run == 0 {
-            command.arg("--jobs=1");
-        }
         let output = command
             .current_dir(root)
+            .args(extra)
             .args([
                 "--mode=javac",
                 "-XDrawDiagnostics",
@@ -485,8 +478,8 @@ fn once_per_compilation_errors_do_not_depend_on_threads() {
             "{stderr}"
         );
         match &first {
-            None => first = Some(stderr),
-            Some(f) => assert_eq!(f, &stderr, "run {run} differs from the single-threaded run"),
+            None => first = Some(output),
+            Some(f) => assert_eq!(f, &output, "run {run} differs from the single-threaded run"),
         }
     }
 }
