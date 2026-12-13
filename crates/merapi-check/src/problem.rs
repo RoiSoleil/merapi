@@ -1,5 +1,5 @@
 use merapi_diag::{Diagnostic, MessageKey, Mode};
-use merapi_model::{Flags, Model, ModuleId, Type, Wildcard};
+use merapi_model::{Flags, Model, ModuleId, Type, TypeVarId, Wildcard};
 use merapi_span::{FileId, Symbol, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::{SyntaxKind, SyntaxNode};
@@ -477,20 +477,42 @@ fn syntax_erasure(
 }
 
 fn is_error_ty(model: &Model, ty: &Type) -> bool {
+    is_error_ty_with(model, ty, &mut Vec::new())
+}
+
+fn is_error_ty_with(model: &Model, ty: &Type, visiting: &mut Vec<TypeVarId>) -> bool {
     match ty {
         Type::Error => true,
-        Type::Array(inner) => is_error_ty(model, inner),
-        Type::Class(c) => c.args.iter().any(|a| is_error_ty(model, a)),
-        Type::TypeVar(id) => model
-            .type_var_info(*id)
-            .and_then(|info| info.bounds().next())
-            .is_some_and(|bound| is_error_ty(model, bound)),
+        Type::Array(inner) => is_error_ty_with(model, inner, visiting),
+        Type::Class(c) => c.args.iter().any(|a| is_error_ty_with(model, a, visiting)),
+        Type::TypeVar(id) => {
+            if visiting.contains(id) {
+                return false;
+            }
+            match model
+                .type_var_info(*id)
+                .and_then(|info| info.bounds().next())
+            {
+                Some(bound) => {
+                    visiting.push(*id);
+                    let found = is_error_ty_with(model, bound, visiting);
+                    visiting.pop();
+                    found
+                }
+                None => false,
+            }
+        }
         Type::Wildcard(w) => match &**w {
-            Wildcard::Extends(bound) | Wildcard::Super(bound) => is_error_ty(model, bound),
+            Wildcard::Extends(bound) | Wildcard::Super(bound) => {
+                is_error_ty_with(model, bound, visiting)
+            }
             Wildcard::Unbounded => false,
         },
-        Type::Captured(c) => is_error_ty(model, c.upper()),
-        Type::Intersection(c) => c.components.iter().any(|a| is_error_ty(model, a)),
+        Type::Captured(c) => is_error_ty_with(model, c.upper(), visiting),
+        Type::Intersection(c) => c
+            .components
+            .iter()
+            .any(|a| is_error_ty_with(model, a, visiting)),
         _ => false,
     }
 }

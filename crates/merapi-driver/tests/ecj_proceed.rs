@@ -367,6 +367,43 @@ fn promoted_optional_error_tags_only_when_fatal() {
 }
 
 #[test]
+fn f_bounded_type_variables_do_not_overflow_in_problem_stubs() {
+    let bounded = "interface I<E extends Comparable<E>> { void test(E element); }\nclass A implements I<Integer> { public void test(Integer i) {} }\npublic class B extends A { public void test(Comparable i) {} }\n";
+    let Some(run) = compile_case(&[("B.java", bounded)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    assert_eq!(
+        run.classes.keys().collect::<Vec<_>>(),
+        ["A.class", "B.class", "I.class"]
+    );
+    let (_, methods) = members(&run.classes["I.class"]);
+    assert_eq!(method(&methods, "test").1, "(Ljava/lang/Comparable;)V");
+    let self_bounded = "interface I<U>{ int compareTo(U o); }\nabstract class F<T extends F<T>> implements I<T>{ public final int compareTo(T o) { return 0; } }\npublic class E extends F<E> { public int compareTo(Object o) { return 0; } }\n";
+    let Some(run) = compile_case(&[("E.java", self_bounded)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    assert_eq!(
+        run.classes.keys().collect::<Vec<_>>(),
+        ["E.class", "F.class", "I.class"]
+    );
+    let (_, methods) = members(&run.classes["F.class"]);
+    let descriptors: Vec<&str> = methods
+        .iter()
+        .filter(|m| m.0 == "compareTo")
+        .map(|m| m.1.as_str())
+        .collect();
+    assert!(descriptors.contains(&"(LF;)I"), "{descriptors:?}");
+    assert!(
+        descriptors.contains(&"(Ljava/lang/Object;)I"),
+        "{descriptors:?}"
+    );
+    let (_, methods) = members(&run.classes["I.class"]);
+    assert_eq!(method(&methods, "compareTo").1, "(Ljava/lang/Object;)I");
+}
+
+#[test]
 fn valid_class_is_unchanged_by_the_flag() {
     let source = "class T { int x; String s; void m(int a){} int f(){return 1;} }\n";
     let Some(with_flag) = compile_case(&[("T.java", source)], true) else {
