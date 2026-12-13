@@ -1156,6 +1156,7 @@ modules/package-clash-add-modules-multiple
 modules/package-clash-add-reads-all-unnamed
 modules/package-clash-binary-requires
 modules/package-clash-from-requires
+modules/package-clash-recovered-mention
 modules/patch-module
 modules/patch-sources-uses
 modules/resource-package
