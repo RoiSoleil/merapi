@@ -754,6 +754,53 @@ class X { F f = H::foo; }
 }
 
 #[test]
+fn nested_parameter_method_reference_stays_silent_like_ecj() {
+    for param in [
+        "List<? extends List<?>>",
+        "List<? super List<?>>",
+        "List<List<?>>",
+    ] {
+        let source = format!(
+            "import java.util.List;\ninterface F {{ Object m(List a); }}\nclass H {{ static <T extends MissingB> List<T> foo({param} p) {{ return null; }} }}\nclass X {{ F f = H::foo; }}\n"
+        );
+        let Some(mut lines) = ecj_problems(&[("X.java", &source)], &["--release", "21"]) else {
+            return;
+        };
+        lines.retain(|l| !l.contains("WARNING in"));
+        assert_eq!(
+            lines,
+            [
+                "List is a raw type. References to generic type List<E> should be parameterized",
+                "MissingB cannot be resolved to a type",
+            ],
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn nested_return_method_reference_dangles_like_ecj() {
+    let source = "import java.util.List;
+interface F { Object m(List a); }
+class H { static <T extends MissingB> List<? extends List<?>> foo(List p) { return null; } }
+class X { F f = H::foo; }
+";
+    let Some(mut lines) = ecj_problems(&[("X.java", source)], &["--release", "21"]) else {
+        return;
+    };
+    lines.retain(|l| !l.contains("WARNING in"));
+    assert_eq!(
+        lines,
+        [
+            "List is a raw type. References to generic type List<E> should be parameterized",
+            "MissingB cannot be resolved to a type",
+            "List is a raw type. References to generic type List<E> should be parameterized",
+            "The type H does not define foo(List) that is applicable here",
+        ]
+    );
+}
+
+#[test]
 fn method_type_variable_bounds_resolve_in_method_scope() {
     let cases: [(&str, Vec<&str>); 7] = [
         (

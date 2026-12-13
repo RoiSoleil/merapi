@@ -2178,6 +2178,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let mut ecj_ast_thrown: Vec<String> = Vec::new();
         let mut ecj_missing_reported = false;
+        let mut ecj_suppress_missing = false;
+        let mut ecj_force_dangling = false;
         if self.cx.sources.options.ecj.active
             && !self.speculative
             && let Some(mid) = lookup.method
@@ -2227,7 +2229,74 @@ impl<'a, 'c> Attr<'a, 'c> {
                 desc_params,
                 Some(&desc.ret),
             );
-            if let Some((shown_params, missing, ast_thrown)) = ecj_missing.clone() {
+            if targs.is_none()
+                && m.type_arguments().is_none()
+                && lookup.kind != Kind::Ctor
+                && !minfo.flags.contains(Flags::VARARGS)
+            {
+                let mvars: Vec<TypeVarId> = minfo
+                    .type_params
+                    .iter()
+                    .copied()
+                    .filter(|v| {
+                        self.ecj_mref_bounds(mid, *v)
+                            .1
+                            .first()
+                            .is_some_and(|(_, missing)| *missing)
+                    })
+                    .collect();
+                if !mvars.is_empty() {
+                    let mentions = |t: &Type| {
+                        let mut vars = HashSet::new();
+                        self.ecj_type_vars(t, &mut vars);
+                        mvars.iter().any(|v| vars.contains(v))
+                    };
+                    let param_mentions = minfo.params.iter().any(&mentions);
+                    if !param_mentions {
+                        let ret_mentions = mentions(&minfo.ret);
+                        let ret_bare = matches!(&minfo.ret, Type::TypeVar(v) if mvars.contains(v));
+                        let unchecked: Vec<bool> = desc_params
+                            .iter()
+                            .zip(minfo.params.iter())
+                            .map(|(d, f)| self.ecj_unchecked_mref_arg(d, f))
+                            .collect();
+                        let unchecked_any = unchecked.iter().any(|b| *b);
+                        let ret_top_wild = minfo.ret == Type::Error
+                            || shown_ret == Type::Error
+                            || [&minfo.ret, &shown_ret].iter().any(|t| {
+                                matches!(t, Type::Class(c) if c.args.iter().any(|a| matches!(a, Type::Wildcard(_))))
+                            });
+                        if unchecked_any {
+                            let second_trivial = minfo.params.get(1).is_some_and(|p| {
+                                matches!(p, Type::Class(c) if !c.args.is_empty() && c.args.iter().all(|a| match a {
+                                    Type::Wildcard(w) => match &**w {
+                                        Wildcard::Unbounded => true,
+                                        Wildcard::Extends(b) => self.ecj_is_object_ty(b),
+                                        Wildcard::Super(_) => false,
+                                    },
+                                    _ => false,
+                                }))
+                            });
+                            if ret_bare
+                                || (minfo.type_params.len() >= 2 && ret_mentions)
+                                || (unchecked.first().is_some_and(|b| *b)
+                                    && second_trivial
+                                    && ret_mentions)
+                            {
+                                ecj_force_dangling = true;
+                            } else {
+                                ecj_suppress_missing = true;
+                            }
+                        } else if ret_top_wild {
+                            ecj_force_dangling = true;
+                        }
+                    }
+                }
+            }
+            if !ecj_suppress_missing
+                && !ecj_force_dangling
+                && let Some((shown_params, missing, ast_thrown)) = ecj_missing.clone()
+            {
                 ecj_missing_reported = true;
                 ecj_ast_thrown = ast_thrown;
                 let owner = self.mref_missing_owner(&q, &lookup, &desc, mid);
@@ -2243,6 +2312,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                 );
             }
         }
+        if ecj_force_dangling
+            && !ecj_missing_reported
+            && let Some(name) = Self::mref_name(m)
+        {
+            let text = self.ecj_dangling_text(&q, &name, &desc);
+            self.functional_error(at, "invalid method reference", &text);
+            return Expr::error(pos);
+        }
         if !ecj_missing_reported
             && let Some(text) = self.ecj_mref_dangling(&q, m, &lookup, &desc, targs.as_deref())
         {
@@ -2250,6 +2327,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::error(pos);
         }
         if !ecj_missing_reported
+            && !ecj_suppress_missing
             && let Some((params, name, missing)) =
                 self.ecj_mref_container_missing(&lookup, &desc, targs.as_deref())
             && let Some(mid) = lookup.method
@@ -2483,6 +2561,26 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     fn ecj_is_object_ty(&self, ty: &Type) -> bool {
         matches!(ty, Type::Class(c) if c.class == self.syms().object && c.args.is_empty() && c.outer.is_none())
+    }
+
+    fn ecj_bound_parameterized(&self, t: &Type) -> bool {
+        let Type::Class(c) = t else {
+            return false;
+        };
+        c.args.iter().any(|a| match a {
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Unbounded => false,
+                Wildcard::Extends(b) | Wildcard::Super(b) => !self.ecj_is_object_ty(b),
+            },
+            _ => true,
+        })
+    }
+
+    fn ecj_unchecked_mref_arg(&self, desc_arg: &Type, formal: &Type) -> bool {
+        let (Type::Class(d), Type::Class(f)) = (desc_arg, formal) else {
+            return false;
+        };
+        d.args.is_empty() && d.class == f.class && self.ecj_bound_parameterized(formal)
     }
 
     fn ecj_decl_descriptor_params(&self, desc: &MethodType) -> Option<Vec<Type>> {
