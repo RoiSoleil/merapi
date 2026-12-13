@@ -1064,10 +1064,8 @@ impl Checker<'_> {
                         current = self.sources.classes()[o].outer;
                     }
                 }
-                Res::Binary(bid) => {
-                    if binaries.insert(bid) {
-                        pending.extend(self.supertypes(&Res::Binary(bid), &mut Vec::new()));
-                    }
+                Res::Binary(bid) if binaries.insert(bid) => {
+                    pending.extend(self.supertypes(&Res::Binary(bid), &mut Vec::new()));
                 }
                 _ => {}
             }

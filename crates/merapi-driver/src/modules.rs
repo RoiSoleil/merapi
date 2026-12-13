@@ -872,16 +872,6 @@ pub(crate) fn clash_roots(
     (roots, spanned)
 }
 
-pub fn completed_module_clash_diagnostics(
-    options: &Options,
-    model: &merapi_model::Model,
-    units: &[ParsedFile],
-    whole_graph: bool,
-) -> Vec<Diagnostic> {
-    let (roots, spanned) = clash_roots(model, units);
-    clash_diagnostics(options, model, &roots, &spanned, false, whole_graph)
-}
-
 pub fn recovered_module_clash_diagnostics(
     options: &Options,
     model: &merapi_model::Model,
@@ -889,27 +879,11 @@ pub fn recovered_module_clash_diagnostics(
     spanned: &[merapi_model::ModuleId],
     whole_graph: bool,
 ) -> Vec<Diagnostic> {
-    clash_diagnostics(options, model, roots, spanned, true, whole_graph)
-}
-
-fn clash_diagnostics(
-    options: &Options,
-    model: &merapi_model::Model,
-    roots: &[merapi_model::ModuleId],
-    spanned: &[merapi_model::ModuleId],
-    recovered: bool,
-    whole_graph: bool,
-) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     if !model.is_modular() || options.mode == merapi_diag::Mode::Ecj {
         return out;
     }
-    let modules = if recovered {
-        model.recovered_completed_modules(roots, whole_graph)
-    } else {
-        model.completed_modules(roots, whole_graph)
-    };
-    for module in modules {
+    for module in model.recovered_completed_modules(roots, whole_graph) {
         if module == merapi_model::ModuleId::UNNAMED
             || spanned.contains(&module)
             || model.module_kind(module) == merapi_model::ModuleKind::Automatic

@@ -534,9 +534,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.cx.sources.options.ecj.active {
             return None;
         }
-        let Some(prime) = self.invoke_bad_candidate(cands, exprs, poly, types) else {
-            return None;
-        };
+        let prime = self.invoke_bad_candidate(cands, exprs, poly, types)?;
         let class = prime.class;
         if let Some(mut d) = crate::enter::bad_class_file(self.model(), class, at) {
             let has_inaccessible = cands.iter().any(|c| c.inaccessible);

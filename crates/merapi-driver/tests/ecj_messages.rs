@@ -9274,7 +9274,6 @@ fn ecj_lambda_parameter_type_mismatched_reports_like_ecj() {
 }
 
 #[test]
-#[test]
 fn ecj_mixed_var_and_void_lambda_parameters_keep_void_binding() {
     let cases: [(&str, &str, Vec<String>); 3] = [
         (
