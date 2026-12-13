@@ -309,40 +309,40 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
         };
     let mut mode = last_mode(&expanded).unwrap_or(program_mode);
     let mut all_args = Vec::new();
-    if mode != Mode::Ecj {
-        if let Some(value) = crate::env::var_os("JDK_JAVAC_OPTIONS") {
-            let value = value.to_string_lossy();
-            let tokens = match argfile::tokenize_env(&value) {
-                Ok(tokens) => tokens,
-                Err(argfile::UnmatchedQuote) => {
-                    let diagnostic =
-                        Diagnostic::error(messages::UNMATCHED_QUOTE).arg("JDK_JAVAC_OPTIONS");
-                    return early.fail(
-                        mode,
-                        last_format(&expanded),
-                        &diagnostic,
-                        Trailer::Usage,
-                        ExitCode::CommandLine,
-                    );
-                }
-            };
-            all_args = match argfile::expand(tokens) {
-                Ok(env_args) => env_args,
-                Err(error) => {
-                    let diagnostic = argfile_diagnostic(error);
-                    return early.fail(
-                        mode,
-                        last_format(&expanded),
-                        &diagnostic,
-                        Trailer::None,
-                        ExitCode::System,
-                    );
-                }
-            };
-            mode = last_mode(&expanded)
-                .or_else(|| last_mode(&all_args))
-                .unwrap_or(program_mode);
-        }
+    if mode != Mode::Ecj
+        && let Some(value) = crate::env::var_os("JDK_JAVAC_OPTIONS")
+    {
+        let value = value.to_string_lossy();
+        let tokens = match argfile::tokenize_env(&value) {
+            Ok(tokens) => tokens,
+            Err(argfile::UnmatchedQuote) => {
+                let diagnostic =
+                    Diagnostic::error(messages::UNMATCHED_QUOTE).arg("JDK_JAVAC_OPTIONS");
+                return early.fail(
+                    mode,
+                    last_format(&expanded),
+                    &diagnostic,
+                    Trailer::Usage,
+                    ExitCode::CommandLine,
+                );
+            }
+        };
+        all_args = match argfile::expand(tokens) {
+            Ok(env_args) => env_args,
+            Err(error) => {
+                let diagnostic = argfile_diagnostic(error);
+                return early.fail(
+                    mode,
+                    last_format(&expanded),
+                    &diagnostic,
+                    Trailer::None,
+                    ExitCode::System,
+                );
+            }
+        };
+        mode = last_mode(&expanded)
+            .or_else(|| last_mode(&all_args))
+            .unwrap_or(program_mode);
     }
     all_args.extend(expanded);
     early.raw = raw_diagnostics(&all_args);

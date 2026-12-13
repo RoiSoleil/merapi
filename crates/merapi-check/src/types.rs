@@ -210,16 +210,16 @@ impl Types<'_> {
                 let Some(info) = self.model.type_var_info(*v) else {
                     return;
                 };
-                if let merapi_model::TypeVarOwner::Method(m) = info.owner {
-                    if let Some(method) = self.model.method(m) {
-                        for p in method.type_params.iter() {
-                            self.collect_vars(&Type::TypeVar(*p), out, caps);
-                        }
-                        for p in method.params.iter() {
-                            self.collect_vars(p, out, caps);
-                        }
-                        self.collect_vars(&method.ret, out, caps);
+                if let merapi_model::TypeVarOwner::Method(m) = info.owner
+                    && let Some(method) = self.model.method(m)
+                {
+                    for p in method.type_params.iter() {
+                        self.collect_vars(&Type::TypeVar(*p), out, caps);
                     }
+                    for p in method.params.iter() {
+                        self.collect_vars(p, out, caps);
+                    }
+                    self.collect_vars(&method.ret, out, caps);
                 }
                 let bounds: Vec<Type> = info.bounds().cloned().collect();
                 for b in &bounds {
@@ -227,12 +227,11 @@ impl Types<'_> {
                 }
             }
             Type::Class(c) => {
-                if let Ok(info) = self.model.complete(c.class) {
-                    if matches!(info.nesting, merapi_model::Nesting::Anonymous { .. }) {
-                        if let Some(sup) = info.interfaces.first().or(info.superclass.as_ref()) {
-                            self.collect_vars(sup, out, caps);
-                        }
-                    }
+                if let Ok(info) = self.model.complete(c.class)
+                    && matches!(info.nesting, merapi_model::Nesting::Anonymous { .. })
+                    && let Some(sup) = info.interfaces.first().or(info.superclass.as_ref())
+                {
+                    self.collect_vars(sup, out, caps);
                 }
                 for a in c.args.iter() {
                     self.collect_vars(a, out, caps);

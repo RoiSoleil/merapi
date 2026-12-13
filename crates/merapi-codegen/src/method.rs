@@ -747,10 +747,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 if v.open_range.is_none() {
                     v.open_range = Some((at, self.insns));
                 }
-            } else if let Some((start, stamp)) = v.open_range.take() {
-                if self.insns > stamp {
-                    v.ranges.push((start, at));
-                }
+            } else if let Some((start, stamp)) = v.open_range.take()
+                && self.insns > stamp
+            {
+                v.ranges.push((start, at));
             }
         }
     }
@@ -759,10 +759,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         let tracked =
             matches!(v.kind, VarKind::Binding | VarKind::PreservedBinding) || !v.ranges.is_empty();
         let mut segments = v.ranges;
-        if let Some((start, stamp)) = v.open_range {
-            if self.insns > stamp {
-                segments.push((start, end));
-            }
+        if let Some((start, stamp)) = v.open_range
+            && self.insns > stamp
+        {
+            segments.push((start, end));
         }
         if segments.is_empty() {
             if tracked || !self.code_bound(v.start) {

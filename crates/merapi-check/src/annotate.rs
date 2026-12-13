@@ -2652,18 +2652,18 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
             cx.inner_varargs(attr, c.ty().as_ref(), ty, 0, varargs, TypeTarget::Field);
         field_types.extend(with_target(ellipsis.clone(), TypeTarget::Field));
         field_types.extend(element_types);
-        if let Some(f) = info.fields.get(i) {
-            if !field.is_empty() || !field_types.is_empty() {
-                out.members.push(MemberAnnotations {
-                    field: true,
-                    name: f.name,
-                    descriptor: f.descriptor,
-                    pos: *pos,
-                    decl: field,
-                    types: field_types.clone(),
-                    ..MemberAnnotations::default()
-                });
-            }
+        if let Some(f) = info.fields.get(i)
+            && (!field.is_empty() || !field_types.is_empty())
+        {
+            out.members.push(MemberAnnotations {
+                field: true,
+                name: f.name,
+                descriptor: f.descriptor,
+                pos: *pos,
+                decl: field,
+                types: field_types.clone(),
+                ..MemberAnnotations::default()
+            });
         }
         if !constant_attr.is_empty() || !field_types.is_empty() {
             out.components.push(MemberAnnotations {

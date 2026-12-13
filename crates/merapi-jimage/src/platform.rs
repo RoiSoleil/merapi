@@ -128,24 +128,24 @@ impl Platform {
         if !supported.contains(&release) {
             return Err(Error::UnsupportedRelease { release, supported });
         }
-        if release >= 9 {
-            if let Some(listed) = ctsym.system_modules(release)? {
-                let image = JImage::open(modules_path(java_home))?;
-                let mut modules: Vec<String> = listed
-                    .into_iter()
-                    .filter(|m| matches!(image.find(&format!("/modules/{m}")), Ok(Some(_))))
-                    .collect();
-                modules.sort();
-                modules.dedup();
-                return Ok(Platform::new(
-                    java_home,
-                    Some(release),
-                    Backend::Image {
-                        image,
-                        modules: Some(modules),
-                    },
-                ));
-            }
+        if release >= 9
+            && let Some(listed) = ctsym.system_modules(release)?
+        {
+            let image = JImage::open(modules_path(java_home))?;
+            let mut modules: Vec<String> = listed
+                .into_iter()
+                .filter(|m| matches!(image.find(&format!("/modules/{m}")), Ok(Some(_))))
+                .collect();
+            modules.sort();
+            modules.dedup();
+            return Ok(Platform::new(
+                java_home,
+                Some(release),
+                Backend::Image {
+                    image,
+                    modules: Some(modules),
+                },
+            ));
         }
         Ok(Platform::new(
             java_home,

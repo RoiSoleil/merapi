@@ -160,10 +160,10 @@ impl CtSym {
                 if c == PREVIEW_CODE {
                     continue;
                 }
-                if let Some(release) = c.to_digit(36).filter(|&r| r >= MIN_KNOWN_TARGET) {
-                    if !releases.contains(&release) {
-                        releases.push(release);
-                    }
+                if let Some(release) = c.to_digit(36).filter(|&r| r >= MIN_KNOWN_TARGET)
+                    && !releases.contains(&release)
+                {
+                    releases.push(release);
                 }
             }
         }

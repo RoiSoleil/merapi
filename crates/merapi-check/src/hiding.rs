@@ -676,10 +676,11 @@ fn method_desc(
             .iter()
             .enumerate()
             .map(|(i, t)| {
-                if minfo.is_varargs() && i + 1 == minfo.params.len() {
-                    if let Type::Array(e) = t {
-                        return format!("{}...", short.short_type(e));
-                    }
+                if minfo.is_varargs()
+                    && i + 1 == minfo.params.len()
+                    && let Type::Array(e) = t
+                {
+                    return format!("{}...", short.short_type(e));
                 }
                 short.short_type(t)
             })

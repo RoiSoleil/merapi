@@ -422,7 +422,9 @@ fn number(text: &str) -> Option<u64> {
 
 fn diagnostics(fields: Vec<String>) -> Vec<HostDiagnostic> {
     fields
-        .chunks_exact(9)
+        .as_chunks::<9>()
+        .0
+        .iter()
         .map(|c| HostDiagnostic {
             kind: parse_kind(&c[0]),
             code: c[1].clone(),
@@ -559,11 +561,15 @@ fn decode(env: &mut JNIEnv, result: JObjectArray) -> jni::errors::Result<HostRes
     let output = read_string(env, next())?;
     let stdout = read_string(env, next())?;
     let rewritten = read_strings(env, next())?
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| (PathBuf::from(&pair[0]), pair[1].clone()))
         .collect();
     let failures = read_strings(env, next())?
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| (PathBuf::from(&pair[0]), pair[1].clone()))
         .collect();
     Ok(HostResult {

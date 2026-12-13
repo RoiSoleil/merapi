@@ -744,12 +744,13 @@ fn sym_string(e: &Env, m: MethodId) -> String {
         if k > 0 {
             out.push(',');
         }
-        if k + 1 == n && info.flags.contains(Flags::VARARGS) {
-            if let Type::Array(el) = p {
-                out.push_str(&e.show(el));
-                out.push_str("...");
-                continue;
-            }
+        if k + 1 == n
+            && info.flags.contains(Flags::VARARGS)
+            && let Type::Array(el) = p
+        {
+            out.push_str(&e.show(el));
+            out.push_str("...");
+            continue;
         }
         out.push_str(&e.show(p));
     }

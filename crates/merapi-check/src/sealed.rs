@@ -546,17 +546,15 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                 }
             }
         }
-    } else if ecj {
-        if let Some(clause) = sources.permits_clause(index) {
-            let scope = sources.type_scope(model, index);
-            for t in clause.types() {
-                let Some(sub) = scope.resolve_type(&t, &mut Vec::new()).class_id() else {
-                    continue;
-                };
-                let at = node_span(cx.file, crate::attr::start(t.syntax()), t.syntax());
-                if let Some(diagnostic) = proximity_diagnostic(cx, sub, at) {
-                    out.push(diagnostic);
-                }
+    } else if ecj && let Some(clause) = sources.permits_clause(index) {
+        let scope = sources.type_scope(model, index);
+        for t in clause.types() {
+            let Some(sub) = scope.resolve_type(&t, &mut Vec::new()).class_id() else {
+                continue;
+            };
+            let at = node_span(cx.file, crate::attr::start(t.syntax()), t.syntax());
+            if let Some(diagnostic) = proximity_diagnostic(cx, sub, at) {
+                out.push(diagnostic);
             }
         }
     }

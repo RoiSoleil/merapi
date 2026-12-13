@@ -344,7 +344,9 @@ impl JImage {
             return Err(self.corrupt("invalid directory content"));
         }
         content
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|c| self.location_at(self.order.u32([c[0], c[1], c[2], c[3]])))
             .collect()
     }
@@ -396,7 +398,7 @@ impl JImage {
         }
         let modern = self.header.minor_version >= 1;
         let mut links = Vec::with_capacity(content.len() / 8);
-        for pair in content.chunks_exact(8) {
+        for pair in content.as_chunks::<8>().0 {
             let flags = self.order.u32([pair[0], pair[1], pair[2], pair[3]]);
             let module = self.order.u32([pair[4], pair[5], pair[6], pair[7]]);
             let (normal, has_resources) = if modern {

@@ -1213,20 +1213,20 @@ pub(crate) fn implicit_package_diagnostics(file: FileId, root: &SyntaxNode) -> V
     if bare.is_empty() {
         return Vec::new();
     }
-    if bare.len() == 1 && bare[0].kind() != CONSTRUCTOR_DECL {
-        if let Some((tok, kind)) =
+    if bare.len() == 1
+        && bare[0].kind() != CONSTRUCTOR_DECL
+        && let Some((tok, kind)) =
             implicit_package_expected(&bare[0], type_before, empty_before > 0)
-        {
-            let text = tok.text().to_string();
-            return vec![
-                Diagnostic::error(merapi_syntax::messages::EXPECTED)
-                    .arg(kind.javac_name().to_string())
-                    .arg(format!("`{text}`"))
-                    .arg(text)
-                    .arg(kind.text().unwrap_or("token").to_string())
-                    .at(Span::new(file, tok.text_range())),
-            ];
-        }
+    {
+        let text = tok.text().to_string();
+        return vec![
+            Diagnostic::error(merapi_syntax::messages::EXPECTED)
+                .arg(kind.javac_name().to_string())
+                .arg(format!("`{text}`"))
+                .arg(text)
+                .arg(kind.text().unwrap_or("token").to_string())
+                .at(Span::new(file, tok.text_range())),
+        ];
     }
     if bare.len() == 1 && bare[0].kind() == CONSTRUCTOR_DECL {
         return Vec::new();

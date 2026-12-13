@@ -1487,7 +1487,7 @@ fn result_type(op: Opcode) -> Option<RT> {
         0x31 => RT::Double,
         0x60..=0x77 => by4(0x60),
         0x78..=0x83 => {
-            if (c - 0x78) % 2 == 0 {
+            if (c - 0x78).is_multiple_of(2) {
                 RT::Integer
             } else {
                 RT::Long

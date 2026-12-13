@@ -857,19 +857,19 @@ impl<'a, 'c> Attr<'a, 'c> {
     ) -> LocalId {
         self.check_local_hiding(name, VarKind::Binding, pos);
         let id = LocalId(self.locals.len() as u32);
-        if self.cx.sources.options.ecj.active {
-            if let Some(existing) = self.lookup_local(name) {
-                let (kind, owner) = self.owner_desc.clone();
-                let outside_lambda = self
-                    .lambda_start
-                    .is_some_and(|first| existing.index() < first);
-                let key = if outside_lambda {
-                    messages::LAMBDA_REDECLARES_LOCAL
-                } else {
-                    messages::ALREADY_DEFINED_LOCAL
-                };
-                self.error(key, at, &[name.to_string(), kind.to_string(), owner]);
-            }
+        if self.cx.sources.options.ecj.active
+            && let Some(existing) = self.lookup_local(name)
+        {
+            let (kind, owner) = self.owner_desc.clone();
+            let outside_lambda = self
+                .lambda_start
+                .is_some_and(|first| existing.index() < first);
+            let key = if outside_lambda {
+                messages::LAMBDA_REDECLARES_LOCAL
+            } else {
+                messages::ALREADY_DEFINED_LOCAL
+            };
+            self.error(key, at, &[name.to_string(), kind.to_string(), owner]);
         }
         let found = self
             .scopes

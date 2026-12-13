@@ -1082,30 +1082,30 @@ fn enum_constant(p: &mut Parser<'_>) {
 fn member(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
     let unbalanced = p.ecj && !p.ecj_braces_balanced();
     let method_member = unbalanced && starts_ecj_method_member(p);
-    if let Some(recovery) = p.ecj_static_recovery.take() {
-        if unbalanced {
-            if !p.at(AT) && method_member && p.ecj_class_depth == 1 {
-                push_delete_token(p, recovery.close, "}");
-                p.ecj_method_after_static = Some(None);
-            } else if p.at(STATIC_KW) && p.nth_at(1, L_BRACE) {
-                if let Some(close) = ecj_second_static_eof_close(p) {
-                    p.push_error_force(p.current_range(), messages::MISPLACED_CONSTRUCTS);
-                    p.ecj_second_static_eof = Some(close);
-                } else {
-                    p.push_error_force_args(
-                        recovery.open,
-                        messages::INSERT_TO_COMPLETE,
-                        vec!["}".to_string(), "Block".to_string()],
-                    );
-                }
-                if recovery.body_error {
-                    p.drop_missing_initializer_errors(recovery.errors_start);
-                }
-            } else if p.at(L_BRACE) {
-                p.ecj_pending_instance = true;
-                if recovery.body_error {
-                    p.drop_missing_initializer_errors(recovery.errors_start);
-                }
+    if let Some(recovery) = p.ecj_static_recovery.take()
+        && unbalanced
+    {
+        if !p.at(AT) && method_member && p.ecj_class_depth == 1 {
+            push_delete_token(p, recovery.close, "}");
+            p.ecj_method_after_static = Some(None);
+        } else if p.at(STATIC_KW) && p.nth_at(1, L_BRACE) {
+            if let Some(close) = ecj_second_static_eof_close(p) {
+                p.push_error_force(p.current_range(), messages::MISPLACED_CONSTRUCTS);
+                p.ecj_second_static_eof = Some(close);
+            } else {
+                p.push_error_force_args(
+                    recovery.open,
+                    messages::INSERT_TO_COMPLETE,
+                    vec!["}".to_string(), "Block".to_string()],
+                );
+            }
+            if recovery.body_error {
+                p.drop_missing_initializer_errors(recovery.errors_start);
+            }
+        } else if p.at(L_BRACE) {
+            p.ecj_pending_instance = true;
+            if recovery.body_error {
+                p.drop_missing_initializer_errors(recovery.errors_start);
             }
         }
     }
@@ -2362,17 +2362,19 @@ pub(crate) fn member_rest(
         m.complete(p, COMPACT_CONSTRUCTOR_DECL);
         return;
     }
-    if p.ecj && !has_type_params && !is_record {
-        if let Some((count, span)) = broken_generic_decl_shape(p) {
-            p.push_error_force(span, messages::INSERT_GT_TO_COMPLETE_REFERENCE_TYPE1);
-            p.push_error_force(span, messages::INSERT_IDENT_TO_COMPLETE_METHOD_HEADER_NAME);
-            p.push_error_force(span, messages::INSERT_PAREN_TO_COMPLETE_METHOD_DECLARATION);
-            for _ in 0..count {
-                p.bump_any();
-            }
-            m.complete(p, ERROR);
-            return;
+    if p.ecj
+        && !has_type_params
+        && !is_record
+        && let Some((count, span)) = broken_generic_decl_shape(p)
+    {
+        p.push_error_force(span, messages::INSERT_GT_TO_COMPLETE_REFERENCE_TYPE1);
+        p.push_error_force(span, messages::INSERT_IDENT_TO_COMPLETE_METHOD_HEADER_NAME);
+        p.push_error_force(span, messages::INSERT_PAREN_TO_COMPLETE_METHOD_DECLARATION);
+        for _ in 0..count {
+            p.bump_any();
         }
+        m.complete(p, ERROR);
+        return;
     }
     let is_void = p.at(VOID_KW);
     let restricted = decl_type_restriction(p, false);
@@ -2851,10 +2853,10 @@ pub(crate) fn formal_parameters(
                     p.lambda_array_params.truncate(checked);
                 }
                 first = false;
-                if let Some(range) = varargs {
-                    if !outcome.unnamed_recovered {
-                        seen_varargs = Some(range);
-                    }
+                if let Some(range) = varargs
+                    && !outcome.unnamed_recovered
+                {
+                    seen_varargs = Some(range);
                 }
                 if ctx == ParamCtx::Lambda && !lambda_failed {
                     match lambda_kind {

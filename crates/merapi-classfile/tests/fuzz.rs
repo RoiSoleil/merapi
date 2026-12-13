@@ -30,10 +30,10 @@ fn exercise(bytes: &[u8]) {
     let _ = common::walk(bytes);
     if let Ok(cf) = ClassFile::parse(bytes) {
         for mode in [Mode::Preserve, Mode::Rebuild { compute_maxs: true }] {
-            if let Ok(mut b) = from_class(&cf, mode) {
-                if let Ok(out) = b.to_bytes() {
-                    let _ = common::walk(&out);
-                }
+            if let Ok(mut b) = from_class(&cf, mode)
+                && let Ok(out) = b.to_bytes()
+            {
+                let _ = common::walk(&out);
             }
         }
     }

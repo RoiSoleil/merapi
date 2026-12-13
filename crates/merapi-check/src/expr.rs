@@ -1676,13 +1676,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                     let (found, h) =
                         self.method_candidates(&Type::class(c), c, &name, targs.as_deref());
-                    if !on_demand && hidden.is_none() {
-                        if let Some(h) = h {
-                            hidden = Some(crate::resolve::HiddenCands {
-                                flags: h.flags,
-                                cands: Vec::new(),
-                            });
-                        }
+                    if !on_demand
+                        && hidden.is_none()
+                        && let Some(h) = h
+                    {
+                        hidden = Some(crate::resolve::HiddenCands {
+                            flags: h.flags,
+                            cands: Vec::new(),
+                        });
                     }
                     for mut f in found {
                         let importable = f.flags.contains(Flags::PUBLIC)
