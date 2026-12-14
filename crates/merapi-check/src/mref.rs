@@ -1312,7 +1312,21 @@ impl<'a, 'c> Attr<'a, 'c> {
                 {
                     Ok(unb)
                 } else if bound.success() && unb.success() {
-                    Err((bound, BadRef::Ambiguous(Box::new(unb))))
+                    let clash = |s: &Search| {
+                        s.found()
+                            .is_some_and(|m| mt.method_flags(m).contains(Flags::CLASH))
+                    };
+                    if clash(&bound) {
+                        let mut bound = bound;
+                        if let (Some(res), Some(pick)) = (bound.res.as_mut(), unb.found()) {
+                            res.selection = Selection::Found(pick);
+                        }
+                        Ok(bound)
+                    } else if clash(&unb) {
+                        Ok(bound)
+                    } else {
+                        Err((bound, BadRef::Ambiguous(Box::new(unb))))
+                    }
                 } else if bound.success() {
                     Err((bound, BadRef::InstanceInStatic))
                 } else if unb.success() {
@@ -2139,6 +2153,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                     Some(Err(_)) => recorded().or(checked),
                     checked => checked,
                 };
+                let arity_mismatch = matches!(
+                    checked,
+                    Some(Err(merapi_types::MethodCheckError::ArityMismatch { .. }))
+                );
                 let inst = match checked {
                     Some(Ok(i)) => Some(i),
                     Some(Err(e)) if !void => {
@@ -2164,6 +2182,34 @@ impl<'a, 'c> Attr<'a, 'c> {
                         MethodType::new(lookup.args.clone(), p.return_type(mt), Vec::new())
                     }
                     None => {
+                        if arity_mismatch
+                            && !self.cx.sources.options.ecj.active
+                            && let Some(method) = lookup.method
+                            && let Some(info) = self.model().method(method)
+                        {
+                            let types = self.types();
+                            let required = if info.params.is_empty() {
+                                "no arguments".to_string()
+                            } else {
+                                types.display_list(&info.params)
+                            };
+                            let found = if lookup.args.is_empty() {
+                                "no arguments".to_string()
+                            } else {
+                                types.display_list(&lookup.args)
+                            };
+                            let args = [
+                                info.name.to_string(),
+                                String::new(),
+                                types.kind_name(method.class).to_string(),
+                                types.class_symbol(method.class),
+                                required,
+                                found,
+                                "actual and formal argument lists differ in length".to_string(),
+                            ];
+                            self.error(messages::CANT_APPLY_METHOD, at, &args);
+                            return Expr::error(pos);
+                        }
                         if let Some(text) =
                             self.ecj_mref_dangling(&q, m, &lookup, &desc, targs.as_deref())
                         {

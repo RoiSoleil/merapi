@@ -792,6 +792,7 @@ errors/lower-error-before-flow
 errors/lower-error-call-args-flow
 errors/member-class-modifiers
 errors/merged-abstract-thrown
+errors/method-reference-clash-search
 errors/method-reference-qualifier-checks
 errors/method-type-var-bound-cycle
 errors/min-context-op
