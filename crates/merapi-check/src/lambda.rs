@@ -183,7 +183,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         a.info = self.info.clone();
         a.scopes = self.scopes.clone();
         a.ret = self.ret.clone();
-        a.owner_desc = self.owner_desc.clone();
+        a.owner = self.owner.clone();
         a.targets = self.targets.clone();
         a.in_ctor = self.in_ctor;
         a.lambda_in_ctor = self.lambda_in_ctor;

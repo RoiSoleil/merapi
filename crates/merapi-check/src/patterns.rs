@@ -860,7 +860,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.cx.sources.options.ecj.active
             && let Some(existing) = self.lookup_local(name)
         {
-            let (kind, owner) = self.owner_desc.clone();
+            let (kind, owner) = self.owner_desc();
             let outside_lambda = self
                 .lambda_start
                 .is_some_and(|first| existing.index() < first);
@@ -893,7 +893,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.clashes.push(id);
                 }
             } else if !self.clashes.contains(&existing) {
-                let (kind, owner) = self.owner_desc.clone();
+                let (kind, owner) = self.owner_desc();
                 let outside_lambda = self
                     .lambda_start
                     .is_some_and(|first| existing.index() < first);

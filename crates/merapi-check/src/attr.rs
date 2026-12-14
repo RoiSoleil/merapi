@@ -150,6 +150,14 @@ pub(crate) struct Target {
 }
 
 #[derive(Clone)]
+pub(crate) enum OwnerDesc<'a> {
+    Class,
+    Method { name: Symbol, params: &'a [Type] },
+    Constructor { params: &'a [Type] },
+    Initializer(&'static str),
+}
+
+#[derive(Clone)]
 pub(crate) struct LocalInfo {
     pub is_final: bool,
     pub constant: Option<Const>,
@@ -166,7 +174,7 @@ pub struct Attr<'a, 'c> {
     pub is_static: bool,
     pub ret: Option<Type>,
     pub unsafe_varargs: Option<crate::ir::LocalId>,
-    pub owner_desc: (&'static str, String),
+    pub(crate) owner: OwnerDesc<'a>,
     pub(crate) targets: Vec<Target>,
     pub in_ctor: bool,
     pub method_params: bool,
@@ -317,7 +325,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             is_static,
             ret: None,
             unsafe_varargs: None,
-            owner_desc: ("class", cx.types.class_symbol(cx.class)),
+            owner: OwnerDesc::Class,
             targets: Vec::new(),
             in_ctor: false,
             method_params: false,
@@ -381,6 +389,25 @@ impl<'a, 'c> Attr<'a, 'c> {
                 s.static_ctx = is_static;
                 s
             },
+        }
+    }
+
+    pub(crate) fn owner_desc(&self) -> (&'static str, String) {
+        match self.owner {
+            OwnerDesc::Class => ("class", self.cx.types.class_symbol(self.cx.class)),
+            OwnerDesc::Method { name, params } => (
+                "method",
+                format!("{name}({})", self.types().display_list(params)),
+            ),
+            OwnerDesc::Constructor { params } => (
+                "constructor",
+                format!(
+                    "{}({})",
+                    self.cx.types.class_symbol(self.cx.class),
+                    self.types().display_list(params)
+                ),
+            ),
+            OwnerDesc::Initializer(kind) => (kind, String::new()),
         }
     }
 
@@ -474,7 +501,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             && !unnamed
             && let Some(existing) = self.lookup_local(name)
         {
-            let (kind, owner) = self.owner_desc.clone();
+            let (kind, owner) = self.owner_desc();
             let outside_lambda = self
                 .lambda_start
                 .is_some_and(|first| existing.index() < first);
@@ -3006,14 +3033,11 @@ pub fn attribute_with<'a>(
                 let mut attr = Attr::new(&cx, is_static);
                 attr.in_ctor = true;
                 attr.init_field = Some(None);
-                attr.owner_desc = (
-                    if is_static {
-                        "static initializer"
-                    } else {
-                        "instance initializer"
-                    },
-                    String::new(),
-                );
+                attr.owner = OwnerDesc::Initializer(if is_static {
+                    "static initializer"
+                } else {
+                    "instance initializer"
+                });
                 let body = match init.body() {
                     Some(b) => attr.block(&b),
                     None => Block::default(),

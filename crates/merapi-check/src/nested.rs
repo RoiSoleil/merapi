@@ -771,7 +771,7 @@ impl<'a> Attr<'a, '_> {
             Some(t) => Span::new(self.cx.file, t.text_range()),
             None => self.span_at(pos, node),
         };
-        let (kind, owner) = self.owner_desc.clone();
+        let (kind, owner) = self.owner_desc();
         self.error(
             messages::DUPLICATE_NESTED_TYPE,
             at,

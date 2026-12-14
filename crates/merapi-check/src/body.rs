@@ -82,24 +82,6 @@ pub fn field_constant(cx: &ClassCx<'_>, field: usize) -> Option<Const> {
     cell.get().cloned().flatten()
 }
 
-fn method_owner_desc(cx: &ClassCx<'_>, name: &str, params: &[Type]) -> (&'static str, String) {
-    if name == "<init>" {
-        (
-            "constructor",
-            format!(
-                "{}({})",
-                cx.types.class_symbol(cx.class),
-                cx.types.display_list(params)
-            ),
-        )
-    } else {
-        (
-            "method",
-            format!("{}({})", name, cx.types.display_list(params)),
-        )
-    }
-}
-
 pub fn default_constructor(
     cx: &ClassCx<'_>,
     index: usize,
@@ -217,7 +199,16 @@ pub fn method(
         attr.suppress |= crate::lint::DEPRECATION;
     }
     attr.in_ctor = is_ctor;
-    attr.owner_desc = method_owner_desc(cx, minfo.name.as_str(), &minfo.params);
+    attr.owner = if minfo.name.as_str() == "<init>" {
+        crate::attr::OwnerDesc::Constructor {
+            params: &minfo.params,
+        }
+    } else {
+        crate::attr::OwnerDesc::Method {
+            name: minfo.name,
+            params: &minfo.params,
+        }
+    };
     if let ast::Member::MethodDecl(_) | ast::Member::ConstructorDecl(_) = member {
         let node = member.syntax();
         let mods = match member {

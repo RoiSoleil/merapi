@@ -125,8 +125,8 @@ impl Attr<'_, '_> {
                         && model
                             .complete(f.class)
                             .is_ok_and(|c| c.flags.contains(Flags::RECORD));
-                    let (kind, owner) = &self.owner_desc;
-                    if *kind == "constructor" || (!record_component && owner.starts_with("set")) {
+                    let (kind, owner) = self.owner_desc();
+                    if kind == "constructor" || (!record_component && owner.starts_with("set")) {
                         return;
                     }
                 }
