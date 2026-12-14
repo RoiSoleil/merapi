@@ -6598,6 +6598,37 @@ fn type_param_named(tps: Option<ast::TypeParameters>, name: &str) -> bool {
     })
 }
 
+struct MemberVisit {
+    items: [ClassId; 65],
+    len: usize,
+}
+
+impl MemberVisit {
+    fn new() -> MemberVisit {
+        MemberVisit {
+            items: [ClassId::from_index(0); 65],
+            len: 0,
+        }
+    }
+
+    fn first(&self) -> ClassId {
+        self.items[0]
+    }
+
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn contains(&self, c: ClassId) -> bool {
+        self.items[..self.len].contains(&c)
+    }
+
+    fn push(&mut self, c: ClassId) {
+        self.items[self.len] = c;
+        self.len += 1;
+    }
+}
+
 impl Sources {
     pub fn member_classes_named(&self, index: usize, name: Symbol) -> Option<ClassId> {
         self.classes()[index]
@@ -6609,7 +6640,7 @@ impl Sources {
     }
 
     pub fn find_member_type(&self, model: &Model, owner: ClassId, name: &str) -> Option<ClassId> {
-        let mut visited = Vec::with_capacity(64);
+        let mut visited = MemberVisit::new();
         self.member_type_in(model, owner, Symbol::intern(name), &mut visited, true)
     }
 
@@ -6656,10 +6687,10 @@ impl Sources {
         model: &Model,
         owner: ClassId,
         name: Symbol,
-        visited: &mut Vec<ClassId>,
+        visited: &mut MemberVisit,
         immediate: bool,
     ) -> Option<ClassId> {
-        if visited.contains(&owner) || visited.len() > 64 {
+        if visited.contains(owner) || visited.len() > 64 {
             return None;
         }
         visited.push(owner);
@@ -6683,7 +6714,7 @@ impl Sources {
                 } else if in_interface || has(PUBLIC_KW) || has(PROTECTED_KW) {
                     true
                 } else {
-                    self.package_member_inherited(model, visited[0], owner)
+                    self.package_member_inherited(model, visited.first(), owner)
                 };
                 return inherited.then_some(c);
             }
@@ -6728,7 +6759,7 @@ impl Sources {
                 let accessible = visited.len() == 1
                     || f.intersects(Flags(Flags::PUBLIC.0 | Flags::PROTECTED.0))
                     || (!f.contains(Flags::PRIVATE)
-                        && self.package_member_inherited(model, visited[0], owner));
+                        && self.package_member_inherited(model, visited.first(), owner));
                 return accessible.then_some(c);
             }
         }
@@ -7050,7 +7081,7 @@ impl TypeScope<'_> {
                                 self.model,
                                 class.id,
                                 sym,
-                                &mut Vec::with_capacity(64),
+                                &mut MemberVisit::new(),
                                 false,
                             )
                         }
@@ -7077,11 +7108,14 @@ impl TypeScope<'_> {
             }
             prev = anc;
         }
-        self.global_type(name)
+        self.global_type_sym(name, sym)
     }
 
     fn global_type(&self, name: &str) -> Lookup {
-        let sym = Symbol::intern(name);
+        self.global_type_sym(name, Symbol::intern(name))
+    }
+
+    fn global_type_sym(&self, name: &str, sym: Symbol) -> Lookup {
         let scope = self.sources.scope(self.model, self.file_index);
         let used = |key: crate::unused::ImportUse| {
             let file = self.file_id();
