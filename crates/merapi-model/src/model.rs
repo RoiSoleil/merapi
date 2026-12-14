@@ -3044,15 +3044,13 @@ impl Model {
             if self.class_present_in(m, name) {
                 let package = self.package_sym(m, package_name);
                 let id = self.canonical_class(m, name, package);
-                self.class_refs.write().insert((from, name), id);
-                return id;
+                return self.remember_ref(from, m, name, id, false);
             }
         }
         let package = self.lookup_package_sym(from, package_name);
         let module = self.package_module(package);
         let id = self.canonical_class(module, name, package);
-        self.class_refs.write().insert((from, name), id);
-        id
+        self.remember_ref(from, module, name, id, false)
     }
 
     pub(crate) fn enter_class_sym(&self, from: ModuleId, name: Symbol) -> ClassId {
@@ -3082,13 +3080,31 @@ impl Model {
                 if self.class_present_in(m, name) {
                     let other = self.package_sym(m, package_name);
                     let id = self.canonical_class(m, name, other);
-                    self.class_refs.write().insert((from, name), id);
-                    return id;
+                    return self.remember_ref(from, m, name, id, false);
                 }
             }
         }
         let id = self.canonical_class(module, name, package);
-        *self.class_refs.write().entry((from, name)).or_insert(id)
+        self.remember_ref(from, module, name, id, true)
+    }
+
+    fn remember_ref(
+        &self,
+        from: ModuleId,
+        module: ModuleId,
+        name: Symbol,
+        id: ClassId,
+        keep_existing: bool,
+    ) -> ClassId {
+        let ids = self.class_ids.read();
+        let id = ids.get(&(module, name)).copied().unwrap_or(id);
+        let mut refs = self.class_refs.write();
+        if keep_existing {
+            *refs.entry((from, name)).or_insert(id)
+        } else {
+            refs.insert((from, name), id);
+            id
+        }
     }
 
     fn canonical_class(&self, module: ModuleId, name: Symbol, package: PackageId) -> ClassId {
@@ -3110,17 +3126,19 @@ impl Model {
     ) -> Result<ClassId> {
         let name = Symbol::intern(internal_name);
         let package = self.package_sym(module, Symbol::intern(split_package(internal_name)));
-        let mut ids = self.class_ids.write();
-        let id = *ids
-            .entry((module, name))
-            .or_insert_with(|| ClassId(self.classes.push(ClassEntry::new(name, module, package))));
-        let entry = self.class_entry(id);
         let already = || {
             Error::new(
                 ErrorKind::AlreadyDefined,
                 format!("class {internal_name} is already defined"),
             )
         };
+        let id = self.canonical_class(module, name, package);
+        let entry = self.class_entry(id);
+        let _completing = entry.completing.lock();
+        let mut ids = self.class_ids.write();
+        if ids.get(&(module, name)) != Some(&id) {
+            return Err(already());
+        }
         if entry.module != module || entry.name != name {
             return Err(already());
         }
@@ -3132,9 +3150,18 @@ impl Model {
         {
             return Err(already());
         }
-        entry.defined.set(source).map_err(|_| already())?;
-        drop(ids);
-        Ok(id)
+        if !entry.located_info.get().is_some_and(Result::is_ok) {
+            entry.defined.set(source).map_err(|_| already())?;
+            return Ok(id);
+        }
+        let fresh = ClassId(self.classes.push(ClassEntry::new(name, module, package)));
+        ids.insert((module, name), fresh);
+        self.class_entry(fresh)
+            .defined
+            .set(source)
+            .map_err(|_| already())?;
+        self.class_refs.write().retain(|_, found| *found != id);
+        Ok(fresh)
     }
 
     pub fn find_class(&self, from: ModuleId, internal_name: &str) -> Option<ClassId> {
@@ -3582,9 +3609,12 @@ impl Model {
             _ => None,
         };
         let lock = entry.completing.lock();
+        let relocated = !std::ptr::eq(cell, entry.info_cell());
+        let cell = entry.info_cell();
         if let Some(done) = cell.get() {
             return done.as_ref().map_err(Clone::clone);
         }
+        let enclosing = enclosing.filter(|_| !relocated);
         let before = BUSY.with(|b| b.get());
         let result = match enclosing {
             Some(e) => Err(e),

@@ -950,6 +950,46 @@ fn source_definition_shadows_a_located_class_path_class() {
 }
 
 #[test]
+fn source_definition_after_class_path_completion_gets_a_fresh_entry() {
+    let Some(jdk) = jdk_or_skip() else {
+        return;
+    };
+    let f = fixture(&jdk);
+    let model = model(&jdk, vec![f.dir.clone()]);
+    let located = model.find("p/A").unwrap();
+    assert!(model.declared_field(located, "fromDir").unwrap().is_some());
+    let chain = model.superclass_chain(located).unwrap();
+    let formals = model.formals(located);
+    let a = model
+        .define_class(
+            ModuleId::UNNAMED,
+            "p/A",
+            ClassSource::Source(std::sync::Arc::new(Fixed)),
+        )
+        .unwrap();
+    assert_ne!(a, located);
+    assert_eq!(model.find("p/A"), Some(a));
+    assert!(model.is_defined(ModuleId::UNNAMED, "p/A"));
+    assert!(model.declared_field(a, "fromDir").unwrap().is_none());
+    assert!(model.declared_field(located, "fromDir").unwrap().is_some());
+    assert_eq!(
+        model.complete(a).unwrap().source_file.unwrap().as_str(),
+        "Src.java"
+    );
+    assert_eq!(model.superclass_chain(located).unwrap(), chain);
+    assert_eq!(model.formals(located), formals);
+    assert_eq!(
+        model.superclass_chain(a).unwrap(),
+        vec![model.object_class()]
+    );
+    assert!(
+        model
+            .define_class(ModuleId::UNNAMED, "p/A", ClassSource::Missing)
+            .is_err()
+    );
+}
+
+#[test]
 fn source_classes_take_precedence() {
     let Some(jdk) = jdk_or_skip() else {
         return;
