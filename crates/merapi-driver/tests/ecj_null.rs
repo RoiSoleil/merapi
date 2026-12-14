@@ -74,6 +74,27 @@ public class R {
 }
 "#;
 
+const EXPRESSION_LAMBDAS: &str = r#"import java.util.List;
+import org.eclipse.jdt.annotation.*;
+
+public class X {
+    interface S { @NonNull String get(); }
+    interface L { List<@NonNull String> get(); }
+    interface V { void run(); }
+
+    static String legacy() { return ""; }
+
+    void m(List<@Nullable String> nullables, boolean b) {
+        L l = () -> nullables;
+        L l2 = () -> { return nullables; };
+        S s = () -> legacy();
+        S c = () -> b ? null : "";
+        S c2 = () -> { return b ? null : ""; };
+        V v = () -> legacy();
+    }
+}
+"#;
+
 fn write(root: &Path, path: &str, text: &str) {
     let file = root.join(path);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -124,12 +145,7 @@ fn ecj_problems(jdk: &Jdk, dir: &Path, args: &[&str]) -> Vec<String> {
         .collect()
 }
 
-#[test]
-fn returns_are_checked_against_their_own_lambda_or_method() {
-    let Some(jdk) = jdk::latest() else {
-        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
-        return;
-    };
+fn type_use_problems(jdk: &Jdk, name: &str, source: &str) -> Vec<String> {
     let work = tempfile::tempdir().unwrap();
     let mut args = vec!["-warn:+nullAnnot".to_string(), "-cp".into(), "src".into()];
     args.extend(write_annotations(
@@ -138,11 +154,21 @@ fn returns_are_checked_against_their_own_lambda_or_method() {
         "org.eclipse.jdt.annotation",
         "ElementType.TYPE_USE",
     ));
-    write(work.path(), "src/R.java", RETURNS);
-    args.push("src/R.java".into());
+    let path = format!("src/{name}.java");
+    write(work.path(), &path, source);
+    args.push(path);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    ecj_problems(jdk, work.path(), &args)
+}
+
+#[test]
+fn returns_are_checked_against_their_own_lambda_or_method() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
     assert_eq!(
-        ecj_problems(&jdk, work.path(), &args),
+        type_use_problems(&jdk, "R", RETURNS),
         [
             "\tS t = () -> { return null; };",
             "\t                     ^^^^",
@@ -152,6 +178,31 @@ fn returns_are_checked_against_their_own_lambda_or_method() {
             "Null type mismatch: required '@NonNull String' but the provided value is null",
             "\treturn null;",
             "\t       ^^^^",
+            "Null type mismatch: required '@NonNull String' but the provided value is null",
+        ]
+    );
+}
+
+#[test]
+fn expression_lambdas_check_only_the_descriptor_nullness() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "X", EXPRESSION_LAMBDAS),
+        [
+            "\tL l2 = () -> { return nullables; };",
+            "\t                      ^^^^^^^^^",
+            "Null type mismatch (type annotations): required 'List<@NonNull String>' but this expression has type 'List<@Nullable String>'",
+            "\tS s = () -> legacy();",
+            "\t            ^^^^^^^^",
+            "Null type safety (type annotations): The expression of type 'String' needs unchecked conversion to conform to '@NonNull String'",
+            "\tS c = () -> b ? null : \"\";",
+            "\t            ^^^^^^^^^^^^^",
+            "Null type mismatch: required '@NonNull String' but the provided value is inferred as @Nullable",
+            "\tS c2 = () -> { return b ? null : \"\"; };",
+            "\t                          ^^^^",
             "Null type mismatch: required '@NonNull String' but the provided value is null",
         ]
     );
