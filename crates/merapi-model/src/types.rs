@@ -702,4 +702,26 @@ mod tests {
             "[Ljava/lang/Object;"
         );
     }
+
+    #[test]
+    fn cached_class_equals_empty_parameterized() {
+        let class = ClassId::from_index(4_000_001);
+        assert_eq!(
+            Type::class(class),
+            Type::parameterized(class, Vec::new(), None)
+        );
+    }
+
+    #[test]
+    fn class_cache_is_thread_safe() {
+        let class = ClassId::from_index(4_000_000);
+        let expected = Type::parameterized(class, Vec::new(), None);
+        let results: Vec<bool> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..8)
+                .map(|_| scope.spawn(|| (0..1000).all(|_| Type::class(class) == expected)))
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        assert!(results.into_iter().all(|ok| ok));
+    }
 }
