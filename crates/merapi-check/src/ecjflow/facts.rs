@@ -4,6 +4,7 @@ use merapi_span::{FileId, Span, TextRange, TextSize};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::info::Var;
+use super::nulls::{NKind, NONNULL, NType, Nulls};
 use crate::ir::{
     BinaryOp, Block, ClassUnit, Expr, ExprKind, Initializer, InvokeKind, LocalVar, Operand, Stmt,
     StmtKind,
@@ -70,6 +71,34 @@ pub struct Facts {
     pub field_infos: Vec<Diagnostic>,
     pub closing_fields: FxHashMap<TextSize, Vec<(ClassId, String, TextRange)>>,
     pub lines: Vec<u32>,
+    pub nulls: Option<Box<NullFacts>>,
+}
+
+#[derive(Default)]
+pub struct NullFacts {
+    pub exprs: FxHashMap<TextSize, NType>,
+    pub calls: FxHashMap<TextSize, NullCall>,
+    pub decls: FxHashMap<TextSize, NType>,
+    pub returns: FxHashMap<TextSize, NType>,
+    pub fields: FxHashMap<TextSize, NullField>,
+    pub field_decls: FxHashMap<TextSize, NullField>,
+    pub lambda_returns: FxHashMap<TextSize, NType>,
+}
+
+pub struct NullCall {
+    pub params: Vec<NType>,
+    pub ret: NType,
+    pub varargs: bool,
+    pub decl_tag: u8,
+    pub param_decl_tags: Vec<u8>,
+    pub readable: String,
+    pub legacy: Option<(String, String)>,
+}
+
+pub struct NullField {
+    pub name: String,
+    pub ty: NType,
+    pub decl_tag: u8,
 }
 
 pub struct OwningNames<'a> {
@@ -922,6 +951,8 @@ struct Collect<'a> {
     tries: Vec<TryFrame>,
     leak: bool,
     owning: Option<&'a OwningNames<'a>>,
+    nulls: Option<&'a Nulls<'a>>,
+    null_bits: u32,
 }
 
 fn is_base(t: &Type) -> bool {
@@ -1495,6 +1526,15 @@ impl Collect<'_> {
     }
 
     fn declare_all(&mut self) {
+        if let Some(n) = self.nulls {
+            let bits = self.null_bits;
+            let nf = self.facts.nulls.get_or_insert_with(Default::default);
+            for l in self.locals.iter().filter(|l| !l.synthetic) {
+                nf.decls
+                    .entry(l.pos)
+                    .or_insert_with(|| n.local_type(&l.ty, &l.annos, &l.decl_annos, bits));
+            }
+        }
         for (i, l) in self.locals.iter().enumerate() {
             if l.synthetic {
                 continue;
@@ -1521,6 +1561,22 @@ impl Collect<'_> {
         {
             self.facts.throw_raises.insert(e.pos, r);
         }
+        if let Some(n) = self.nulls
+            && let StmtKind::Local {
+                local,
+                init: Some(init),
+            } = &s.kind
+            && let Some(d) = self
+                .locals
+                .get(local.0 as usize)
+                .and_then(|l| n.local_default(&l.decl_annos))
+        {
+            let saved = self.null_bits;
+            self.null_bits = d;
+            self.expr(init);
+            self.null_bits = saved;
+            return;
+        }
         let mut exprs = Vec::new();
         let mut stmts = Vec::new();
         s.for_each_part(&mut |e| exprs.push(e), &mut |s| stmts.push(s));
@@ -1535,6 +1591,9 @@ impl Collect<'_> {
     fn expr(&mut self, e: &Expr) {
         if self.leak {
             self.leak_facts(e);
+        }
+        if self.nulls.is_some() {
+            self.null_facts(e);
         }
         if let Some(c) = &e.constant {
             self.facts.constants.insert(e.pos);
@@ -1681,6 +1740,37 @@ impl Collect<'_> {
                         self.facts.lambda_tags.insert(e.pos, tags.0);
                     }
                 }
+                if let Some(n) = self.nulls {
+                    let ret = n
+                        .method(l.func.iface, l.func.sam_name, l.func.sam_desc)
+                        .map(|mn| mn.ret.clone())
+                        .filter(|r| !has_type_var(r));
+                    let bits = self.null_bits;
+                    let nf = self.facts.nulls.get_or_insert_with(Default::default);
+                    if let Some(r) = ret {
+                        nf.lambda_returns.insert(e.pos, r);
+                    }
+                    let (first, last) = l.locals;
+                    for local in self
+                        .locals
+                        .get(first as usize..last as usize)
+                        .unwrap_or_default()
+                        .iter()
+                        .filter(|l| !l.synthetic)
+                    {
+                        nf.decls.insert(
+                            local.pos,
+                            n.local_type(&local.ty, &local.annos, &local.decl_annos, bits),
+                        );
+                    }
+                    if l.implicit_params {
+                        for p in &l.params {
+                            if let Some(local) = self.locals.get(p.0 as usize) {
+                                nf.decls.insert(local.pos, NType::other());
+                            }
+                        }
+                    }
+                }
                 let saved = std::mem::take(&mut self.tries);
                 self.block(&l.body);
                 self.tries = saved;
@@ -1703,11 +1793,444 @@ impl Collect<'_> {
     }
 }
 
+impl Collect<'_> {
+    fn null_method(&mut self, class: ClassId, m: &crate::ir::MethodUnit) {
+        let Some(n) = self.nulls else {
+            return;
+        };
+        let Some(mn) = n.method(class, m.name, m.descriptor) else {
+            return;
+        };
+        let nf = self.facts.nulls.get_or_insert_with(Default::default);
+        nf.returns.entry(m.pos).or_insert_with(|| mn.ret.clone());
+        let declared: Vec<&LocalVar> = m
+            .params
+            .iter()
+            .filter_map(|p| m.locals.get(p.0 as usize))
+            .filter(|l| !l.synthetic)
+            .collect();
+        let skip = declared.len().saturating_sub(mn.params.len());
+        for (l, p) in declared.iter().skip(skip).zip(mn.params.iter()) {
+            nf.decls.insert(l.pos, p.clone());
+        }
+    }
+
+    fn null_local(&self, frame: u32, id: u32) -> NType {
+        let locals = if frame == self.frame {
+            Some(self.locals)
+        } else {
+            self.frames.get(&frame).copied()
+        };
+        let Some(l) = locals.and_then(|ls| ls.get(id as usize)) else {
+            return NType::other();
+        };
+        if let Some(nt) = self
+            .facts
+            .nulls
+            .as_ref()
+            .and_then(|nf| nf.decls.get(&l.pos))
+        {
+            return nt.clone();
+        }
+        match self.nulls {
+            Some(n) => n.local_type(&l.ty, &l.annos, &l.decl_annos, self.null_bits),
+            None => NType::other(),
+        }
+    }
+
+    fn receiver_map(
+        &self,
+        n: &Nulls<'_>,
+        recv: Option<&Expr>,
+        owner: ClassId,
+    ) -> Vec<(merapi_model::TypeVarId, NType)> {
+        let Some(r) = recv else {
+            return Vec::new();
+        };
+        let params = n.class_params(owner);
+        if params.is_empty() {
+            return Vec::new();
+        }
+        let rt = self.ntype(r);
+        if let NKind::Class { class, args, .. } = &rt.kind
+            && *class == owner
+            && args.len() == params.len()
+        {
+            return params.into_iter().zip(args.iter().cloned()).collect();
+        }
+        if let Some(mt) = self.types.mt
+            && let Some(Type::Class(ct)) = mt.as_super(&r.ty, owner)
+            && ct.args.len() == params.len()
+        {
+            return params
+                .into_iter()
+                .zip(ct.args.iter().map(|a| n.from_type(a)))
+                .collect();
+        }
+        Vec::new()
+    }
+
+    fn ntype(&self, e: &Expr) -> NType {
+        let Some(n) = self.nulls else {
+            return NType::other();
+        };
+        match &e.kind {
+            ExprKind::Null => NType::plain(NKind::Null),
+            ExprKind::Local(id) => self.null_local(self.frame, id.0),
+            ExprKind::Captured { frame, local, .. } => self.null_local(*frame, local.0),
+            ExprKind::Field {
+                receiver, field, ..
+            } => match n.field(field.owner, field.name) {
+                Some(f) => {
+                    let map = self.receiver_map(n, Some(receiver), f.owner);
+                    capture_top(n.subst(&f.ty, &map))
+                }
+                None => n.from_type(&e.ty),
+            },
+            ExprKind::StaticField { field, .. } => match n.field(field.owner, field.name) {
+                Some(f) => f.ty.clone(),
+                None => n.from_type(&e.ty),
+            },
+            ExprKind::Invoke { .. } => match self.null_call_types(e) {
+                Some((_, ret, _)) => ret,
+                None => n.from_type(&e.ty),
+            },
+            ExprKind::New { .. } | ExprKind::NewArray { .. } | ExprKind::ArrayLiteral { .. } => {
+                let mut nt = n.from_type(&e.ty);
+                for (c, path, _, _) in &e.annos {
+                    let tag = n.anno_tag(c.ty);
+                    n.place(&mut nt, path, tag, Some(c.ty));
+                }
+                n.apply_defaults(&mut nt, self.null_bits, 0);
+                nt
+            }
+            ExprKind::CheckCast(inner) => {
+                if e.annos.is_empty() && inner.pos == e.pos {
+                    return self.ntype(inner);
+                }
+                let mut nt = n.from_type(&e.ty);
+                for (c, path, _, _) in &e.annos {
+                    let tag = n.anno_tag(c.ty);
+                    n.place(&mut nt, path, tag, Some(c.ty));
+                }
+                nt
+            }
+            ExprKind::ArrayElement { array, .. } => match self.ntype(array).kind {
+                NKind::Array(c) => *c,
+                _ => n.from_type(&e.ty),
+            },
+            ExprKind::Conditional {
+                then, otherwise, ..
+            } => {
+                let a = self.ntype(then);
+                let b = self.ntype(otherwise);
+                if a == b { a } else { n.from_type(&e.ty) }
+            }
+            ExprKind::Assign { target, .. } => self.ntype(target),
+            ExprKind::Let { expr, .. } => self.ntype(expr),
+            ExprKind::Lambda(_) | ExprKind::MethodRef(_) => NType::other(),
+            ExprKind::ClassLit(_) => {
+                let mut nt = n.from_type(&e.ty);
+                if n.type_use
+                    && let NKind::Class { args, .. } = &mut nt.kind
+                    && let Some(a) = args.first_mut()
+                {
+                    a.tag = NONNULL;
+                }
+                nt
+            }
+            _ => n.from_type(&e.ty),
+        }
+    }
+
+    fn null_call_types(
+        &self,
+        e: &Expr,
+    ) -> Option<(Vec<NType>, NType, std::rc::Rc<super::nulls::MethodNulls>)> {
+        let n = self.nulls?;
+        let (mn, map) = match &e.kind {
+            ExprKind::Invoke {
+                kind,
+                receiver,
+                method,
+                ..
+            } => {
+                let mut mn = n.method(method.owner, method.name, method.descriptor)?;
+                let map = if matches!(kind, InvokeKind::Static) {
+                    Vec::new()
+                } else {
+                    if let Some(r) = receiver.as_deref() {
+                        mn = n.merged_method(&r.ty, method.name, method.descriptor, &mn);
+                    }
+                    self.receiver_map(n, receiver.as_deref(), mn.owner)
+                };
+                (mn, map)
+            }
+            ExprKind::New { ctor, .. } => {
+                let mn = n.method(ctor.owner, ctor.name, ctor.descriptor)?;
+                let mut nt = n.from_type(&e.ty);
+                for (c, path, _, _) in &e.annos {
+                    let tag = n.anno_tag(c.ty);
+                    n.place(&mut nt, path, tag, Some(c.ty));
+                }
+                let params = n.class_params(mn.owner);
+                let map = match nt.kind {
+                    NKind::Class { args, .. } if args.len() == params.len() => {
+                        params.into_iter().zip(args).collect()
+                    }
+                    _ => Vec::new(),
+                };
+                (mn, map)
+            }
+            _ => return None,
+        };
+        let mut map = map;
+        if !mn.type_params.is_empty()
+            && let ExprKind::Invoke { args, .. } = &e.kind
+        {
+            let mut bindings: Vec<Binding> = Vec::new();
+            for (p, a) in mn.params.iter().zip(args.iter()) {
+                let p = n.subst(p, &map);
+                let provided = self.ntype(a);
+                unify(&p, &provided, &mn.type_params, false, &mut bindings);
+            }
+            map.extend(resolve_bindings(bindings));
+        }
+        let erase = |t: &NType| erase_vars(&n.subst(t, &map), &mn.type_params);
+        let params = mn.params.iter().map(erase).collect();
+        let mut ret = capture_top(erase(&mn.ret));
+        if let ExprKind::Invoke { method, .. } = &e.kind
+            && method.name.as_str() == "getClass"
+            && method.descriptor.as_str() == "()Ljava/lang/Class;"
+            && mn.owner == n.model.object_class()
+        {
+            ret = n.from_type(&e.ty);
+            ret.tag = NONNULL;
+            if n.type_use
+                && let NKind::Class { args, .. } = &mut ret.kind
+                && let Some(NType {
+                    kind: NKind::Wildcard(_, Some(b)),
+                    ..
+                }) = args.first_mut()
+            {
+                b.tag = NONNULL;
+            }
+        }
+        Some((params, ret, mn))
+    }
+
+    fn null_facts(&mut self, e: &Expr) {
+        let Some(n) = self.nulls else {
+            return;
+        };
+        if !matches!(e.kind, ExprKind::Unbox { .. }) {
+            let nt = self.ntype(e);
+            let nf = self.facts.nulls.get_or_insert_with(Default::default);
+            nf.exprs.entry(e.pos).or_insert(nt);
+        }
+        match &e.kind {
+            ExprKind::Invoke { method, .. } | ExprKind::New { ctor: method, .. } => {
+                let ctor = matches!(e.kind, ExprKind::New { .. });
+                if let Some((params, ret, mn)) = self.null_call_types(e) {
+                    let declared: Vec<Type> = n
+                        .model
+                        .complete(mn.owner)
+                        .ok()
+                        .and_then(|i| {
+                            i.methods
+                                .iter()
+                                .find(|m| {
+                                    m.name == method.name && m.descriptor == method.descriptor
+                                })
+                                .map(|m| m.params.to_vec())
+                        })
+                        .unwrap_or_default();
+                    let readable = n.method_readable(mn.owner, method.name, &declared, ctor);
+                    let legacy = if let ExprKind::Invoke { kind, receiver, .. } = &e.kind
+                        && !matches!(kind, InvokeKind::Static)
+                    {
+                        let map = self.receiver_map(n, receiver.as_deref(), mn.owner);
+                        let tag = receiver.as_deref().map_or(0, |r| self.ntype(r).tag);
+                        n.legacy_receiver(mn.owner, method.name, method.descriptor, &mn, &map, tag)
+                    } else {
+                        None
+                    };
+                    let nf = self.facts.nulls.get_or_insert_with(Default::default);
+                    nf.calls.entry(e.pos).or_insert(NullCall {
+                        params,
+                        ret,
+                        varargs: mn.varargs,
+                        decl_tag: mn.decl_tag,
+                        param_decl_tags: mn.param_decl_tags.clone(),
+                        readable,
+                        legacy,
+                    });
+                }
+            }
+            ExprKind::Field { field, .. } | ExprKind::StaticField { field, .. } => {
+                if let Some(f) = n.field(field.owner, field.name) {
+                    let ty = self.ntype(e);
+                    let nf = self.facts.nulls.get_or_insert_with(Default::default);
+                    nf.fields.entry(e.pos).or_insert(NullField {
+                        name: field.name.to_string(),
+                        ty,
+                        decl_tag: f.decl_tag,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+struct Binding {
+    var: merapi_model::TypeVarId,
+    ty: NType,
+    exact: bool,
+    hints: u8,
+}
+
+fn unify(
+    param: &NType,
+    provided: &NType,
+    vars: &[merapi_model::TypeVarId],
+    exact: bool,
+    out: &mut Vec<Binding>,
+) {
+    use super::nulls::MASK;
+    match (&param.kind, &provided.kind) {
+        (NKind::Var(v), _) if vars.contains(v) => {
+            if param.tag & MASK != 0
+                || matches!(
+                    provided.kind,
+                    NKind::Null | NKind::Other | NKind::Prim(_) | NKind::Void | NKind::Wildcard(..)
+                )
+            {
+                return;
+            }
+            let hints = provided.tag & MASK;
+            match out.iter_mut().find(|b| b.var == *v) {
+                Some(b) => {
+                    b.hints |= hints;
+                    if exact && !b.exact {
+                        b.ty = provided.clone();
+                        b.exact = true;
+                    }
+                }
+                None => out.push(Binding {
+                    var: *v,
+                    ty: provided.clone(),
+                    exact,
+                    hints,
+                }),
+            }
+        }
+        (
+            NKind::Class {
+                class: a, args: pa, ..
+            },
+            NKind::Class {
+                class: b, args: qa, ..
+            },
+        ) if a == b && pa.len() == qa.len() => {
+            for (x, y) in pa.iter().zip(qa.iter()) {
+                unify(x, y, vars, !matches!(x.kind, NKind::Wildcard(..)), out);
+            }
+        }
+        (NKind::Wildcard(_, Some(b)), NKind::Wildcard(_, Some(q))) => unify(b, q, vars, false, out),
+        (NKind::Wildcard(_, Some(b)), _) => unify(b, provided, vars, false, out),
+        (NKind::Array(a), NKind::Array(b)) => unify(a, b, vars, exact, out),
+        _ => {}
+    }
+}
+
+fn resolve_bindings(bindings: Vec<Binding>) -> Vec<(merapi_model::TypeVarId, NType)> {
+    use super::nulls::{MASK, NONNULL, NULLABLE};
+    bindings
+        .into_iter()
+        .map(|b| {
+            let mut ty = b.ty;
+            if !(b.exact && ty.tag & MASK != 0) {
+                let bits = if b.hints == NONNULL | NULLABLE {
+                    0
+                } else {
+                    b.hints
+                };
+                if bits != ty.tag & MASK {
+                    ty.tag = (ty.tag & !MASK) | bits;
+                    if bits == 0 {
+                        ty.anno = None;
+                    }
+                }
+            }
+            (b.var, ty)
+        })
+        .collect()
+}
+
+fn has_type_var(nt: &NType) -> bool {
+    match &nt.kind {
+        NKind::Var(_) => true,
+        NKind::Class { args, outer, .. } => {
+            args.iter().any(has_type_var) || outer.as_deref().is_some_and(has_type_var)
+        }
+        NKind::Array(c) => has_type_var(c),
+        NKind::Wildcard(_, b) => b.as_deref().is_some_and(has_type_var),
+        _ => false,
+    }
+}
+
+fn capture_top(nt: NType) -> NType {
+    match nt.kind {
+        NKind::Wildcard(1, Some(b)) => {
+            let mut b = *b;
+            if nt.tag & super::nulls::MASK != 0 {
+                b.tag = nt.tag;
+                b.anno = nt.anno;
+            }
+            b
+        }
+        NKind::Wildcard(..) => NType::other(),
+        _ => nt,
+    }
+}
+
+fn erase_vars(nt: &NType, vars: &[merapi_model::TypeVarId]) -> NType {
+    match &nt.kind {
+        NKind::Var(v) if vars.contains(v) => NType {
+            tag: nt.tag,
+            anno: nt.anno,
+            kind: NKind::Other,
+        },
+        NKind::Class { class, args, outer } => NType {
+            tag: nt.tag,
+            anno: nt.anno,
+            kind: NKind::Class {
+                class: *class,
+                args: args.iter().map(|a| erase_vars(a, vars)).collect(),
+                outer: outer.as_ref().map(|o| Box::new(erase_vars(o, vars))),
+            },
+        },
+        NKind::Array(c) => NType {
+            tag: nt.tag,
+            anno: nt.anno,
+            kind: NKind::Array(Box::new(erase_vars(c, vars))),
+        },
+        NKind::Wildcard(k, b) => NType {
+            tag: nt.tag,
+            anno: nt.anno,
+            kind: NKind::Wildcard(*k, b.as_ref().map(|b| Box::new(erase_vars(b, vars)))),
+        },
+        _ => nt.clone(),
+    }
+}
+
 pub fn collect(
     types: &Types<'_>,
     units: &[ClassUnit],
     leak: bool,
     owning: Option<&OwningNames<'_>>,
+    nulls: Option<&Nulls<'_>>,
 ) -> FxHashMap<FileId, Facts> {
     let mut frames: FxHashMap<u32, &[LocalVar]> = FxHashMap::default();
     for unit in units {
@@ -1775,6 +2298,18 @@ pub fn collect(
         for (f, l) in &frames {
             facts.frame_sizes.entry(*f).or_insert(l.len() as u32);
         }
+        if let Some(n) = nulls {
+            let nf = facts.nulls.get_or_insert_with(Default::default);
+            for f in &unit.fields {
+                if let Some(fd) = n.field(unit.class, f.name) {
+                    nf.field_decls.entry(f.pos).or_insert(NullField {
+                        name: f.name.to_string(),
+                        ty: fd.ty.clone(),
+                        decl_tag: fd.decl_tag,
+                    });
+                }
+            }
+        }
         for m in &unit.methods {
             let mut c = Collect {
                 facts,
@@ -1786,7 +2321,13 @@ pub fn collect(
                 tries: Vec::new(),
                 leak,
                 owning,
+                nulls,
+                null_bits: 0,
             };
+            if let Some(n) = nulls {
+                c.null_bits = n.method_default(unit.class, m.name, m.descriptor);
+                c.null_method(unit.class, m);
+            }
             c.declare_all();
             if let Some(b) = &m.body {
                 c.block(b);
@@ -1798,6 +2339,7 @@ pub fn collect(
                     value,
                     locals,
                     frame,
+                    field,
                     ..
                 } => {
                     let mut c = Collect {
@@ -1810,6 +2352,11 @@ pub fn collect(
                         tries: Vec::new(),
                         leak,
                         owning,
+                        nulls,
+                        null_bits: nulls.map_or(0, |n| {
+                            n.field_default(unit.class, field.name)
+                                .unwrap_or_else(|| n.class_default(unit.class))
+                        }),
                     };
                     c.declare_all();
                     c.expr(value);
@@ -1830,6 +2377,8 @@ pub fn collect(
                         tries: Vec::new(),
                         leak,
                         owning,
+                        nulls,
+                        null_bits: nulls.map_or(0, |n| n.class_default(unit.class)),
                     };
                     c.declare_all();
                     c.block(body);

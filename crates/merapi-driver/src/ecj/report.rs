@@ -101,6 +101,13 @@ impl EcjReport {
         match problem.and_then(|p| p.option) {
             Some(option) => match self.config.get(option) {
                 ERROR => Some(Severity::Error),
+                WARNING
+                    if d.severity == Severity::Info
+                        && d.key
+                            == merapi_check::ecj_messages::NONNULL_TYPE_VARIABLE_FROM_LEGACY =>
+                {
+                    Some(Severity::Info)
+                }
                 WARNING => Some(Severity::Warning),
                 INFO => Some(Severity::Info),
                 IGNORE => None,

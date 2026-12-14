@@ -13,6 +13,7 @@ pub const CAN_ONLY_NULL: u32 = 0x0001;
 pub const CAN_ONLY_NON_NULL: u32 = 0x0002;
 pub const MAY_NULL: u32 = 0x0003;
 pub const IN_UNBOXING: u32 = 0x0010;
+pub const ASSIGN_TO_NONNULL: u32 = 0x0080;
 pub const CHECK_MASK: u32 = 0x00FF;
 pub const IN_COMPARISON_NULL: u32 = 0x0100;
 pub const IN_COMPARISON_NON_NULL: u32 = 0x0200;
@@ -40,6 +41,7 @@ pub struct Subject {
     pub range: TextRange,
     pub unboxed: Option<String>,
     pub fixed_status: u32,
+    pub specd: u8,
 }
 
 #[derive(Clone, Debug)]
@@ -47,6 +49,15 @@ pub struct NullRec {
     pub subject: Subject,
     pub check: u32,
     pub info: Option<Ufi>,
+    pub mismatch: Option<Box<Mismatch>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Mismatch {
+    pub node: merapi_syntax::SyntaxNode,
+    pub provided: super::nulls::NType,
+    pub expected: super::nulls::NType,
+    pub matching: Option<super::nulls::Matching>,
 }
 
 #[derive(Clone, Debug)]
@@ -71,6 +82,20 @@ pub struct Ctx {
     pub escaping: Vec<(usize, usize, Ufi)>,
     pub try_ctx: Option<usize>,
     pub resource_exits: Vec<(usize, super::leak::Loc, usize, Ufi)>,
+    pub checked_fields: Vec<Option<CheckedField>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FieldKey {
+    This(Vec<String>),
+    Qualified(TextSize, Vec<String>),
+}
+
+#[derive(Clone, Debug)]
+pub struct CheckedField {
+    pub key: Option<FieldKey>,
+    pub ttl: i32,
+    pub info: u32,
 }
 
 impl Ctx {
@@ -103,6 +128,7 @@ impl Ctx {
             escaping: Vec::new(),
             try_ctx: None,
             resource_exits: Vec::new(),
+            checked_fields: Vec::new(),
         }
     }
 

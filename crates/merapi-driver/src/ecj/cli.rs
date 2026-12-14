@@ -64,6 +64,7 @@ pub struct Config {
     pub classpaths: Vec<String>,
     pub bootclasspaths: Vec<String>,
     pub sourcepath: Option<String>,
+    pub annotation_paths: Vec<String>,
     pub module_path: Option<String>,
     pub module_source_path: Option<String>,
     pub extdirs: Option<Vec<String>>,
@@ -106,6 +107,7 @@ impl Config {
             classpaths: Vec::new(),
             bootclasspaths: Vec::new(),
             sourcepath: None,
+            annotation_paths: Vec::new(),
             module_path: None,
             module_source_path: None,
             extdirs: None,
@@ -848,6 +850,9 @@ fn configure_with(
                 if v.is_empty() || v.starts_with('-') {
                     return Err(invalid("configure.missingAnnotationPath", &[&v]));
                 }
+                config
+                    .annotation_paths
+                    .extend(v.split(':').filter(|p| !p.is_empty()).map(str::to_string));
             }
             _ => {
                 if let Some(version) = arg.strip_prefix('-').and_then(option_string_to_version) {

@@ -337,6 +337,99 @@ pub const CANNOT_HIDE_INSTANCE_WITH_STATIC: MessageKey = ecj(
     "This static method cannot hide the instance method from {0}",
 );
 
+pub const NULLITY_IS_NULL: MessageKey = ecj(
+    "W4601",
+    "Null type mismatch: required '{0}' but the provided value is null",
+);
+pub const NULLITY_POTENTIALLY_NULL: MessageKey = ecj(
+    "W4602",
+    "Null type mismatch: required '{0}' but the provided value is inferred as @{1}",
+);
+pub const NULLITY_IS_UNKNOWN: MessageKey = ecj(
+    "W4603",
+    "Null type safety: The expression of type '{0}' needs unchecked conversion to conform to '{1}'",
+);
+pub const NULLITY_SPECD_NULLABLE: MessageKey = ecj(
+    "W4604",
+    "Null type mismatch: required '{0}' but the provided value is specified as @{1}",
+);
+pub const NULLITY_TYPE_MISMATCH: MessageKey = ecj(
+    "W4605",
+    "Null type mismatch (type annotations): required '{0}' but this expression has type '{1}'",
+);
+pub const NULLITY_TYPE_MISMATCH_SUPER: MessageKey = ecj(
+    "W4606",
+    "Null type mismatch (type annotations): required '{0}' but this expression has type '{1}', corresponding supertype is '{2}'",
+);
+pub const NULLITY_UNCHECKED: MessageKey = ecj(
+    "W4607",
+    "Null type safety (type annotations): The expression of type '{1}' needs unchecked conversion to conform to '{0}'",
+);
+pub const NULLITY_UNCHECKED_SUPER: MessageKey = ecj(
+    "W4608",
+    "Null type safety (type annotations): The expression of type '{1}' needs unchecked conversion to conform to '{0}', corresponding supertype is '{2}'",
+);
+pub const NULLITY_TO_UNANNOTATED: MessageKey = ecj(
+    "W4609",
+    "Unsafe null type conversion (type annotations): The value of type '{1}' is made accessible using the less-annotated type '{0}'",
+);
+pub const NULLITY_NULL_TO_FREE_TYPE_VARIABLE: MessageKey = ecj(
+    "W4610",
+    "Null type mismatch (type annotations): 'null' is not compatible to the free type variable '{0}'",
+);
+pub const NULLITY_AGAINST_FREE_TYPE_VARIABLE: MessageKey = ecj(
+    "W4611",
+    "Null type mismatch (type annotations): required '{0}' but this expression has type '{1}', where '{0}' is a free type variable",
+);
+pub const NULLITY_PROVIDED_FREE_TYPE_VARIABLE: MessageKey = ecj(
+    "W4612",
+    "Null type safety: required '@{0}' but this expression has type '{1}', a free type variable that may represent a '@{2}' type",
+);
+pub const DEREFERENCING_NULLABLE: MessageKey = ecj(
+    "W4613",
+    "Potential null pointer access: this expression has a '@{0}' type",
+);
+pub const POTENTIAL_NULL_MESSAGE_SEND: MessageKey = ecj(
+    "W4614",
+    "Potential null pointer access: The method {0} may return null",
+);
+pub const NULLABLE_FIELD_REFERENCE: MessageKey = ecj(
+    "W4615",
+    "Potential null pointer access: The field {0} is specified as @{1}",
+);
+pub const REDUNDANT_CHECK_ON_SPECD_NON_NULL_LOCAL: MessageKey = ecj(
+    "W4616",
+    "Redundant null check: The variable {0} is specified as @{1}",
+);
+pub const SPECD_NON_NULL_LOCAL_COMPARISON: MessageKey = ecj(
+    "W4617",
+    "Null comparison always yields false: The variable {0} is specified as @{1}",
+);
+pub const REDUNDANT_CHECK_AGAINST_NON_NULL_TYPE: MessageKey = ecj(
+    "W4618",
+    "Redundant null check: comparing '{0}' against null",
+);
+pub const REDUNDANT_CHECK_ON_NON_NULL_MESSAGE_SEND: MessageKey = ecj(
+    "W4619",
+    "Redundant null check: The method {0} cannot return null",
+);
+pub const NON_NULL_MESSAGE_SEND_COMPARISON: MessageKey = ecj(
+    "W4620",
+    "Null comparison always yields false: The method {0} cannot return null",
+);
+pub const REDUNDANT_CHECK_ON_SPECD_NON_NULL_FIELD: MessageKey = ecj(
+    "W4621",
+    "Redundant null check: The field {0} is specified as @{1}",
+);
+pub const SPECD_NON_NULL_FIELD_COMPARISON: MessageKey = ecj(
+    "W4622",
+    "Null comparison always yields false: The field {0} is specified as @{1}",
+);
+pub const NONNULL_TYPE_VARIABLE_FROM_LEGACY: MessageKey = ecj(
+    "W4623",
+    "Unsafe interpretation of method return type as '@{0}' based on the receiver type '{1}'. Type '{2}' doesn't seem to be designed with null type annotations in mind",
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

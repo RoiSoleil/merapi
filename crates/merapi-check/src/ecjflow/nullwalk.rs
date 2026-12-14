@@ -1,0 +1,1146 @@
+use merapi_syntax::SyntaxKind::*;
+use merapi_syntax::SyntaxNode;
+use merapi_syntax::ast::{self, AstNode};
+
+use super::context::{
+    ASSIGN_TO_NONNULL, CheckedField, DEFER_NULL_DIAGNOSTIC, FieldKey, HIDE_NULL_COMPARISON_WARNING,
+    Kind, Mismatch, NullRec,
+};
+use super::facts::{Local, NullCall, NullFacts, NullField};
+use super::info::{
+    Flow, NON_NULL, NULL, POTENTIALLY_NON_NULL, POTENTIALLY_NULL, POTENTIALLY_UNKNOWN, REACHABLE,
+    UNKNOWN,
+};
+use super::nulls::{self, MASK, Matching, Mode, NKind, NONNULL, NType, NULLABLE};
+use super::walk::{Walker, strip};
+use crate::ecj_messages as em;
+use crate::unused::trimmed_range;
+
+const FREE_TYPEVARIABLE: u32 = POTENTIALLY_NULL | POTENTIALLY_NON_NULL;
+
+fn expr_key(s: &SyntaxNode) -> merapi_span::TextSize {
+    if s.kind() == NEW_EXPR
+        && ast::NewExpr::cast(s.clone())
+            .and_then(|n| n.outer())
+            .is_some()
+    {
+        return trimmed_range(s).start();
+    }
+    crate::attr::pref(s)
+}
+
+fn is_free_var(t: &NType) -> bool {
+    matches!(t.kind, NKind::Var(_)) && t.tag & MASK == 0
+}
+
+fn expr_range(e: &SyntaxNode) -> merapi_span::TextRange {
+    trimmed_range(&strip(e))
+}
+
+impl<'a> Walker<'a> {
+    pub(super) fn nulls_active(&self) -> bool {
+        self.nulls.is_some() && self.facts.nulls.is_some()
+    }
+
+    fn nf(&self) -> Option<&'a NullFacts> {
+        self.nulls?;
+        self.facts.nulls.as_deref()
+    }
+
+    fn type_use(&self) -> bool {
+        self.nulls.is_some_and(|n| n.type_use)
+    }
+
+    pub(super) fn provided_type(&self, e: &SyntaxNode) -> NType {
+        let s = strip(e);
+        if s.kind() == LITERAL
+            && ast::Literal::cast(s.clone()).and_then(|l| l.kind()) == Some(NULL_KW)
+        {
+            return NType::plain(NKind::Null);
+        }
+        if s.kind() == ARRAY_INITIALIZER {
+            return NType::other();
+        }
+        let mut nt = self
+            .nf()
+            .and_then(|nf| nf.exprs.get(&expr_key(&s)))
+            .cloned()
+            .unwrap_or_else(NType::other);
+        if s.kind() == NEW_EXPR
+            && let NKind::Class { args, .. } = &mut nt.kind
+            && !args.is_empty()
+            && s.children()
+                .filter(|c| !matches!(c.kind(), ARG_LIST | CLASS_BODY))
+                .flat_map(|c| c.descendants())
+                .any(|d| d.kind() == TYPE_ARGUMENTS && d.children().next().is_none())
+        {
+            for a in args.iter_mut() {
+                *a = NType::other();
+            }
+        }
+        nt
+    }
+
+    fn poly_conditional(&self, c: &SyntaxNode) -> Option<(SyntaxNode, SyntaxNode)> {
+        let (t, f) = conditional_branches(c)?;
+        let poly_branch = |b: &SyntaxNode| {
+            matches!(strip(b).kind(), LAMBDA_EXPR | METHOD_REF)
+                || (strip(b).kind() == CONDITIONAL_EXPR
+                    && self.poly_conditional(&strip(b)).is_some())
+        };
+        if poly_branch(&t) || poly_branch(&f) {
+            return Some((t, f));
+        }
+        let model = self.nulls?.model;
+        let primitive_like = |b: &SyntaxNode| match self.provided_type(b).kind {
+            NKind::Prim(_) => true,
+            NKind::Class { class, .. } => matches!(
+                model.class_name(class).as_str(),
+                "java/lang/Byte"
+                    | "java/lang/Short"
+                    | "java/lang/Character"
+                    | "java/lang/Integer"
+                    | "java/lang/Long"
+                    | "java/lang/Float"
+                    | "java/lang/Double"
+                    | "java/lang/Boolean"
+            ),
+            _ => false,
+        };
+        if primitive_like(&t) && primitive_like(&f) {
+            return None;
+        }
+        Some((t, f))
+    }
+
+    fn analyse(
+        &self,
+        e: &SyntaxNode,
+        required: &NType,
+        provided: &NType,
+        status: i32,
+        mode: Mode,
+        local_flow: bool,
+    ) -> Matching {
+        let s = strip(e);
+        let zero_dims: Vec<bool> = if s.kind() == ARRAY_CREATION_EXPR {
+            ast::ArrayCreationExpr::cast(s)
+                .map(|a| {
+                    a.dim_exprs()
+                        .map(|d| {
+                            d.expr().is_some_and(|x| {
+                                x.syntax().kind() == LITERAL
+                                    && super::walk::trimmed(x.syntax()) == "0"
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        match self.nulls {
+            Some(n) => nulls::analyse(
+                required,
+                provided,
+                status,
+                mode,
+                local_flow,
+                &|a, b| n.var_reaches(a, b),
+                &zero_dims,
+            ),
+            None => nulls::analyse(
+                required,
+                provided,
+                status,
+                mode,
+                local_flow,
+                &|a, b| a == b,
+                &zero_dims,
+            ),
+        }
+    }
+
+    fn branch_statuses(&self, c: &SyntaxNode) -> (u32, u32) {
+        self.cond_branches
+            .get(&c.text_range().start())
+            .copied()
+            .unwrap_or((u32::MAX, u32::MAX))
+    }
+
+    fn null_call(&self, e: &SyntaxNode) -> Option<&'a NullCall> {
+        let s = strip(e);
+        self.nf()?.calls.get(&expr_key(&s))
+    }
+
+    fn null_field(&self, e: &SyntaxNode) -> Option<&'a NullField> {
+        let s = strip(e);
+        self.nf()?.fields.get(&crate::attr::pref(&s))
+    }
+
+    pub(super) fn decl_type(&self, l: &Local) -> Option<&'a NType> {
+        self.nf()?.decls.get(&l.pos)
+    }
+
+    pub(super) fn specd_tag(&self, l: &Local) -> u8 {
+        self.decl_type(l).map_or(0, |t| t.tag & MASK)
+    }
+
+    pub(super) fn annotated_status(&self, e: &SyntaxNode) -> Option<u32> {
+        self.nf()?;
+        let s = strip(e);
+        match s.kind() {
+            METHOD_CALL => {
+                let call = self.null_call(&s)?;
+                let mut tag = call.decl_tag & MASK;
+                if tag == 0 {
+                    tag = call.ret.tag & MASK;
+                }
+                if tag == 0 && is_free_var(&call.ret) && self.type_use() {
+                    return Some(FREE_TYPEVARIABLE);
+                }
+                Some(nulls::status_from_tag(tag))
+            }
+            NAME_EXPR | FIELD_ACCESS => {
+                let f = self.null_field(&s)?;
+                let tag = (f.decl_tag | f.ty.tag) & MASK;
+                if tag & NONNULL != 0 || self.is_checked_field_access(&s) {
+                    Some(NON_NULL)
+                } else if tag & NULLABLE != 0 {
+                    Some(POTENTIALLY_NULL)
+                } else if is_free_var(&f.ty) && self.type_use() {
+                    Some(FREE_TYPEVARIABLE)
+                } else {
+                    Some(UNKNOWN)
+                }
+            }
+            ARRAY_ACCESS => {
+                let t = self.provided_type(&s);
+                if t.tag & MASK == 0 && is_free_var(&t) && self.type_use() {
+                    return Some(FREE_TYPEVARIABLE);
+                }
+                Some(nulls::status_from_tag(t.tag))
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn syn_fields(&self) -> bool {
+        self.nulls.is_some_and(|n| n.env.options.syntactic_fields)
+    }
+
+    pub(super) fn field_key(&self, e: &SyntaxNode) -> Option<FieldKey> {
+        let s = strip(e);
+        match s.kind() {
+            NAME_EXPR => {
+                if self.local_of(&s).is_some() || self.null_field(&s).is_none() {
+                    return None;
+                }
+                Some(FieldKey::This(vec![name_text(&s)?]))
+            }
+            FIELD_ACCESS => {
+                if let Some(tokens) = this_field_tokens(&s) {
+                    return Some(FieldKey::This(tokens));
+                }
+                let mut tokens = Vec::new();
+                let mut cur = s.clone();
+                loop {
+                    match cur.kind() {
+                        FIELD_ACCESS => {
+                            tokens.push(name_text(&cur)?);
+                            cur = cur.children().find(|c| ast::Expr::can_cast(c.kind()))?;
+                        }
+                        NAME_EXPR => {
+                            tokens.push(name_text(&cur)?);
+                            break;
+                        }
+                        _ => return None,
+                    }
+                }
+                tokens.reverse();
+                match self.local_of(&cur) {
+                    Some(l) => Some(FieldKey::Qualified(l.pos, tokens)),
+                    None => Some(FieldKey::This(tokens)),
+                }
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn is_qualified_name(e: &SyntaxNode) -> bool {
+        let mut cur = strip(e);
+        if cur.kind() != FIELD_ACCESS {
+            return false;
+        }
+        loop {
+            match cur.kind() {
+                FIELD_ACCESS => match cur.children().find(|c| ast::Expr::can_cast(c.kind())) {
+                    Some(r) => cur = r,
+                    None => return false,
+                },
+                NAME_EXPR => return true,
+                _ => return false,
+            }
+        }
+    }
+
+    pub(super) fn record_checked_field(
+        &mut self,
+        ci: usize,
+        key: Option<FieldKey>,
+        ttl: i32,
+        info: u32,
+    ) {
+        let entry = CheckedField { key, ttl, info };
+        let slots = &mut self.ctxs[ci].checked_fields;
+        if let Some(slot) = slots.iter_mut().find(|s| s.is_none()) {
+            *slot = Some(entry);
+            return;
+        }
+        slots.push(Some(entry));
+        slots.push(None);
+    }
+
+    pub(super) fn record_checked_reference(
+        &mut self,
+        ci: usize,
+        e: &SyntaxNode,
+        ttl: i32,
+        info: u32,
+    ) {
+        let key = self.field_key(e);
+        self.record_checked_field(ci, key, ttl, info);
+    }
+
+    pub(super) fn expire_checked_fields(&mut self, ci: usize) {
+        for slot in self.ctxs[ci].checked_fields.iter_mut() {
+            if let Some(c) = slot {
+                c.ttl -= 1;
+                if c.ttl == 0 {
+                    *slot = None;
+                }
+            }
+        }
+    }
+
+    pub(super) fn extend_checked_fields(&mut self, ci: usize, t: i32) {
+        for c in self.ctxs[ci].checked_fields.iter_mut().flatten() {
+            if c.ttl > 0 {
+                c.ttl += t;
+            }
+        }
+    }
+
+    pub(super) fn checked_field_keys(&self, ci: usize, info: u32) -> Vec<Option<FieldKey>> {
+        self.ctxs[ci]
+            .checked_fields
+            .iter()
+            .flatten()
+            .filter(|c| c.info == info)
+            .map(|c| c.key.clone())
+            .collect()
+    }
+
+    pub(super) fn is_checked_field_access(&self, e: &SyntaxNode) -> bool {
+        if self.ctxs[self.cur].checked_fields.is_empty() {
+            return false;
+        }
+        let Some(key) = self.field_key(e) else {
+            return false;
+        };
+        for c in self.ctxs[self.cur].checked_fields.iter().flatten() {
+            if c.key.as_ref() == Some(&key) {
+                return c.info == NON_NULL;
+            }
+        }
+        false
+    }
+
+    pub(super) fn is_reference_field(&self, e: &SyntaxNode) -> bool {
+        let s = strip(e);
+        matches!(s.kind(), NAME_EXPR | FIELD_ACCESS)
+            && self.local_of(&s).is_none()
+            && self
+                .null_field(&s)
+                .is_some_and(|f| !matches!(f.ty.kind, NKind::Prim(_)))
+    }
+
+    pub(super) fn syntactic_false_branch(&mut self, cond: &SyntaxNode, flow: &Flow) {
+        let Some(b) = ast::BinaryExpr::cast(strip(cond)) else {
+            return;
+        };
+        let (Some(l), Some(r)) = (b.lhs(), b.rhs()) else {
+            return;
+        };
+        let (l, r) = (l.syntax().clone(), r.syntax().clone());
+        if self.null_status_of(&r, flow) == NULL && self.is_reference_field(&l) {
+            self.record_checked_reference(self.cur, &l, 1, NON_NULL);
+        }
+        if self.null_status_of(&l, flow) == NULL && self.is_reference_field(&r) {
+            self.record_checked_reference(self.cur, &r, 1, NON_NULL);
+        }
+    }
+
+    pub(super) fn seed_parameter(&self, l: &Local, flow: &mut Flow) {
+        let Some(t) = self.decl_type(l) else {
+            return;
+        };
+        let tag = t.tag & MASK;
+        if tag == NONNULL {
+            flow.mark_as_definitely_non_null(l.var);
+        } else if tag == NULLABLE {
+            flow.mark_potentially_null_bit(l.var);
+        } else if self.type_use() && is_free_var(t) {
+            flow.mark_null_status(l.var, FREE_TYPEVARIABLE);
+        }
+    }
+
+    pub(super) fn null_check_npe(&mut self, e: &SyntaxNode, ttl: i32) -> Option<bool> {
+        self.nf()?;
+        let s = strip(e);
+        let nullable = self
+            .nulls
+            .map(|n| n.nullable_name.clone())
+            .unwrap_or_default();
+        match s.kind() {
+            METHOD_CALL => {
+                let call = self.null_call(&s)?;
+                let status = self.annotated_status(&s).unwrap_or(UNKNOWN);
+                if status & POTENTIALLY_NULL != 0 {
+                    let readable = call.readable.clone();
+                    self.report(
+                        em::POTENTIAL_NULL_MESSAGE_SEND,
+                        &[&readable],
+                        expr_range(&s),
+                    );
+                } else if call.ret.tag & MASK == NONNULL {
+                    self.report_legacy(&s);
+                }
+                Some(true)
+            }
+            FIELD_ACCESS | NAME_EXPR => {
+                if s.kind() == NAME_EXPR && self.local_of(&s).is_some() {
+                    return None;
+                }
+                let f = self.null_field(&s)?;
+                if self.is_checked_field_access(&s) {
+                    return Some(true);
+                }
+                let simple = s.kind() == NAME_EXPR;
+                let name_range = s
+                    .children_with_tokens()
+                    .filter_map(|t| t.into_token())
+                    .filter(|t| t.kind() == IDENT)
+                    .last()
+                    .map(|t| t.text_range())
+                    .unwrap_or_else(|| expr_range(&s));
+                if self.type_use() && (simple || Self::is_qualified_name(&s)) {
+                    if f.ty.tag & MASK == NONNULL {
+                        return Some(true);
+                    }
+                    if f.ty.tag & NULLABLE != 0 {
+                        self.report(em::DEREFERENCING_NULLABLE, &[&nullable], name_range);
+                        return Some(true);
+                    }
+                }
+                if ttl > 0 && self.syn_fields() {
+                    self.record_checked_reference(self.cur, &s, ttl, NON_NULL);
+                }
+                if self.type_use() && f.ty.tag & NULLABLE != 0 {
+                    self.report(em::DEREFERENCING_NULLABLE, &[&nullable], name_range);
+                    return Some(true);
+                }
+                if f.decl_tag & NULLABLE != 0 {
+                    let name = f.name.clone();
+                    self.report(
+                        em::NULLABLE_FIELD_REFERENCE,
+                        &[&name, &nullable],
+                        name_range,
+                    );
+                    return Some(true);
+                }
+                Some(false)
+            }
+            ARRAY_ACCESS => {
+                let t = self.provided_type(&s);
+                if t.tag & MASK == NONNULL {
+                    return Some(true);
+                }
+                if t.tag & NULLABLE != 0 {
+                    self.report(em::DEREFERENCING_NULLABLE, &[&nullable], expr_range(&s));
+                    return Some(true);
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn analyse_arguments(&mut self, node: &SyntaxNode, flow: &Flow) {
+        let Some(call) = self.null_call(node) else {
+            return;
+        };
+        let Some(arg_list) = node.children().find(|c| c.kind() == ARG_LIST) else {
+            return;
+        };
+        let args: Vec<SyntaxNode> = arg_list
+            .children()
+            .filter(|c| ast::Expr::can_cast(c.kind()))
+            .collect();
+        let type_use = self.type_use();
+        let has_flow = call.param_decl_tags.iter().any(|t| *t != 0);
+        let mut num = call.params.len();
+        let mut pass_through = false;
+        let mut var_pos = None;
+        if (type_use || has_flow) && call.varargs && num > 0 {
+            let vp = num - 1;
+            var_pos = Some(vp);
+            if num == args.len() {
+                let last = self.provided_type(&args[vp]);
+                if matches!(last.kind, NKind::Null)
+                    || matches!(last.kind, NKind::Other)
+                    || last.dims() == call.params[vp].dims()
+                {
+                    pass_through = true;
+                }
+            }
+            if !pass_through {
+                num -= 1;
+            }
+        }
+        if type_use {
+            for i in 0..num.min(args.len()) {
+                let expected = call.params[i].clone();
+                self.analyse_one_argument(&expected, &args[i], flow);
+            }
+            if !pass_through
+                && let Some(vp) = var_pos
+                && let NKind::Array(elem) = &call.params[vp].kind
+            {
+                let elem = (**elem).clone();
+                for a in args.iter().skip(num) {
+                    self.analyse_one_argument(&elem, a, flow);
+                }
+            }
+        } else if has_flow {
+            for i in 0..num.min(args.len()) {
+                if call.param_decl_tags[i] & NONNULL != 0 {
+                    let status = self.null_status_of(&args[i], flow);
+                    if status != NON_NULL {
+                        let provided = self.provided_type(&args[i]);
+                        let mut expected = call.params[i].clone();
+                        expected.tag = NONNULL;
+                        self.record_nullity_mismatch(
+                            &args[i], &provided, &expected, status, None, flow,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    fn analyse_one_argument(&mut self, expected: &NType, arg: &SyntaxNode, flow: &Flow) {
+        let s = strip(arg);
+        if s.kind() == CONDITIONAL_EXPR
+            && expected.is_reference()
+            && let Some((t, f)) = self.poly_conditional(&s)
+        {
+            let (st, sf) = self.branch_statuses(&s);
+            self.internal_analyse_one_argument(expected, &t, st, flow);
+            self.internal_analyse_one_argument(expected, &f, sf, flow);
+            return;
+        }
+        let status = self.null_status_of(arg, flow);
+        self.internal_analyse_one_argument(expected, arg, status, flow);
+    }
+
+    fn internal_analyse_one_argument(
+        &mut self,
+        expected: &NType,
+        arg: &SyntaxNode,
+        status: u32,
+        flow: &Flow,
+    ) {
+        let provided = self.provided_type(arg);
+        let m = self.analyse(
+            arg,
+            expected,
+            &provided,
+            status as i32,
+            Mode::Compatible,
+            false,
+        );
+        if m.is_any_mismatch() {
+            self.record_nullity_mismatch(arg, &provided, expected, status, Some(m), flow);
+        } else {
+            self.legacy_warning(arg, &m);
+        }
+    }
+
+    fn legacy_warning(&mut self, e: &SyntaxNode, m: &Matching) {
+        if m.severity != nulls::Severity::Ok || !m.warn || m.null_status != NON_NULL as i32 {
+            return;
+        }
+        self.report_legacy(e);
+    }
+
+    fn report_legacy(&mut self, e: &SyntaxNode) {
+        let s = strip(e);
+        if s.kind() != METHOD_CALL {
+            return;
+        }
+        let Some(call) = self.null_call(&s) else {
+            return;
+        };
+        let Some((declaring, original)) = &call.legacy else {
+            return;
+        };
+        let Some(n) = self.nulls else {
+            return;
+        };
+        let mut d = merapi_diag::Diagnostic::warning(em::NONNULL_TYPE_VARIABLE_FROM_LEGACY)
+            .at(merapi_span::Span::new(self.file_id(), expr_range(&s)));
+        d.args = vec![n.nonnull_name.clone(), declaring.clone(), original.clone()];
+        d.severity = merapi_diag::Severity::Info;
+        self.push_diagnostic(d);
+    }
+
+    pub(super) fn check_return(&mut self, e: &SyntaxNode, flow: &Flow) {
+        if flow.reach_mode() != REACHABLE {
+            return;
+        }
+        let Some(required) = self.ret_type.clone() else {
+            return;
+        };
+        if self.type_use() {
+            let s = strip(e);
+            if s.kind() == CONDITIONAL_EXPR
+                && required.is_reference()
+                && let Some((t, f)) = self.poly_conditional(&s)
+            {
+                let (st, sf) = self.branch_statuses(&s);
+                self.internal_check_against(&required, &t, st, flow);
+                self.internal_check_against(&required, &f, sf, flow);
+                return;
+            }
+            let status = self.null_status_of(e, flow);
+            self.internal_check_against(&required, e, status, flow);
+        } else {
+            let status = self.null_status_of(e, flow);
+            if status != NON_NULL && required.tag & NONNULL != 0 {
+                let provided = self.provided_type(e);
+                self.record_nullity_mismatch(e, &provided, &required, status, None, flow);
+            }
+        }
+    }
+
+    pub(super) fn check_lambda_expression(&mut self, e: &SyntaxNode, flow: &Flow) {
+        let Some(required) = self.ret_type.clone() else {
+            return;
+        };
+        let status = self.null_status_of(e, flow);
+        if status != NON_NULL && required.tag & NONNULL != 0 {
+            let provided = self.provided_type(e);
+            self.record_nullity_mismatch(e, &provided, &required, status, None, flow);
+        }
+    }
+
+    fn internal_check_against(
+        &mut self,
+        required: &NType,
+        e: &SyntaxNode,
+        status: u32,
+        flow: &Flow,
+    ) {
+        let provided = self.provided_type(e);
+        let m = self.analyse(
+            e,
+            required,
+            &provided,
+            status as i32,
+            Mode::Compatible,
+            true,
+        );
+        if m.is_definite_mismatch() {
+            self.report_type_mismatch(e, &provided, required, &m);
+        } else {
+            self.legacy_warning(e, &m);
+            if m.is_unchecked() {
+                self.record_nullity_mismatch(e, &provided, required, status, Some(m), flow);
+            }
+        }
+    }
+
+    pub(super) fn check_assignment(
+        &mut self,
+        var: &NType,
+        decl_tag: u8,
+        is_local: bool,
+        e: &SyntaxNode,
+        status: u32,
+        flow: &Flow,
+    ) -> u32 {
+        let provided = self.provided_type(e);
+        let mut has_reported = false;
+        let lhs_tag;
+        if !self.type_use() {
+            lhs_tag = decl_tag & MASK;
+        } else {
+            let s = strip(e);
+            if s.kind() == CONDITIONAL_EXPR
+                && var.is_reference()
+                && let Some((t, f)) = self.poly_conditional(&s)
+            {
+                let (st, sf) = self.branch_statuses(&s);
+                let s1 = self.check_assignment(var, decl_tag, is_local, &t, st, flow);
+                let s2 = self.check_assignment(var, decl_tag, is_local, &f, sf, flow);
+                return if s1 == s2 { s1 } else { status };
+            }
+            lhs_tag = var.tag & MASK;
+            let m = self.analyse(e, var, &provided, status as i32, Mode::Compatible, is_local);
+            if m.is_any_mismatch() {
+                self.record_nullity_mismatch(e, &provided, var, status, Some(m), flow);
+                has_reported = true;
+            } else {
+                self.legacy_warning(e, &m);
+                if m.null_status != UNKNOWN as i32 {
+                    return m.null_status as u32;
+                }
+            }
+        }
+        if lhs_tag == NONNULL && status != NON_NULL {
+            if !has_reported {
+                self.record_nullity_mismatch(e, &provided, var, status, None, flow);
+            }
+            return NON_NULL;
+        } else if lhs_tag == NULLABLE && status == UNKNOWN {
+            if self.type_use() && is_free_var(&provided) {
+                return POTENTIALLY_NULL | POTENTIALLY_NON_NULL;
+            }
+            return POTENTIALLY_NULL | POTENTIALLY_UNKNOWN;
+        }
+        status
+    }
+
+    fn record_nullity_mismatch(
+        &mut self,
+        e: &SyntaxNode,
+        provided: &NType,
+        required: &NType,
+        status: u32,
+        m: Option<Matching>,
+        flow: &Flow,
+    ) {
+        self.record_mismatch_from(self.cur, e, provided, required, status, m, flow);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_mismatch_from(
+        &mut self,
+        start: usize,
+        e: &SyntaxNode,
+        provided: &NType,
+        required: &NType,
+        status: u32,
+        m: Option<Matching>,
+        flow: &Flow,
+    ) {
+        let s = strip(e);
+        if s.kind() == NAME_EXPR
+            && let Some(l) = self.local_of(&s)
+            && !l.var.base
+        {
+            let hide = self.ctxs[start].tag & HIDE_NULL_COMPARISON_WARNING;
+            let mut ci = Some(start);
+            while let Some(c) = ci {
+                let take = match self.ctxs[c].kind {
+                    Kind::Loop => true,
+                    Kind::Finally => {
+                        status == UNKNOWN
+                            || (self.ctxs[c].tag & DEFER_NULL_DIAGNOSTIC != 0 && status != NULL)
+                    }
+                    _ => false,
+                };
+                if take {
+                    let info = (self.ctxs[c].kind == Kind::Loop).then(|| flow.unconditional_copy());
+                    let subject = self.subject(&s, Some(&l));
+                    self.ctxs[c].nulls.push(NullRec {
+                        subject,
+                        check: ASSIGN_TO_NONNULL | hide,
+                        info,
+                        mismatch: Some(Box::new(Mismatch {
+                            node: s.clone(),
+                            provided: provided.clone(),
+                            expected: required.clone(),
+                            matching: m,
+                        })),
+                    });
+                    return;
+                }
+                ci = self.ctxs[c].parent;
+            }
+        }
+        match m {
+            Some(m) => self.report_type_mismatch(e, provided, required, &m),
+            None => self.report_decl_mismatch(e, provided, required, status),
+        }
+    }
+
+    pub(super) fn deferred_mismatch(
+        &mut self,
+        mm: &Mismatch,
+        status: u32,
+        defer: bool,
+        parent: Option<usize>,
+        flow: &Flow,
+    ) {
+        if status == NON_NULL {
+            return;
+        }
+        if defer {
+            if let Some(p) = parent {
+                self.record_mismatch_from(
+                    p,
+                    &mm.node,
+                    &mm.provided,
+                    &mm.expected,
+                    status,
+                    None,
+                    flow,
+                );
+            }
+            return;
+        }
+        match &mm.matching {
+            Some(m) => {
+                let mut m = m.clone();
+                if m.null_status != status as i32 {
+                    m.null_status = status as i32;
+                    m.at_detail = false;
+                }
+                self.report_type_mismatch(&mm.node, &mm.provided, &mm.expected, &m);
+            }
+            None => self.report_decl_mismatch(&mm.node, &mm.provided, &mm.expected, status),
+        }
+    }
+
+    fn render(&self, t: &NType) -> String {
+        self.nulls.map(|n| n.render(t, true)).unwrap_or_default()
+    }
+
+    fn short_annotated(&self, t: &NType) -> String {
+        let Some(n) = self.nulls else {
+            return String::new();
+        };
+        if t.tag & MASK != 0 {
+            return n.render(t, true);
+        }
+        format!("@{} {}", n.nonnull_name, n.render_plain(t, true))
+    }
+
+    fn var_name(&self, t: &NType) -> String {
+        match &t.kind {
+            NKind::Var(v) => self
+                .nulls
+                .and_then(|n| n.model.type_var_info(*v))
+                .map(|i| i.name.to_string())
+                .unwrap_or_default(),
+            _ => String::new(),
+        }
+    }
+
+    fn mismatch_is_null(&mut self, e: &SyntaxNode, required: &NType) {
+        let range = expr_range(e);
+        if self.type_use() && is_free_var(required) && !required.has_null_annotations() {
+            let name = self.var_name(required);
+            self.report(em::NULLITY_NULL_TO_FREE_TYPE_VARIABLE, &[&name], range);
+            return;
+        }
+        let arg = if self.type_use() {
+            self.render(required)
+        } else {
+            self.short_annotated(required)
+        };
+        self.report(em::NULLITY_IS_NULL, &[&arg], range);
+    }
+
+    fn report_type_mismatch(
+        &mut self,
+        e: &SyntaxNode,
+        provided: &NType,
+        required: &NType,
+        m: &Matching,
+    ) {
+        let Some(n) = self.nulls else {
+            return;
+        };
+        if matches!(provided.kind, NKind::Null) || m.null_status == NULL as i32 {
+            self.mismatch_is_null(e, required);
+            return;
+        }
+        let range = expr_range(e);
+        if required.tag & NONNULL != 0
+            && m.is_potentially_null_mismatch()
+            && provided.tag & NULLABLE == 0
+        {
+            if is_free_var(provided) && !provided.has_null_annotations() {
+                let p = self.render(provided);
+                let nn = n.nonnull_name.clone();
+                let nl = n.nullable_name.clone();
+                self.report(
+                    em::NULLITY_PROVIDED_FREE_TYPE_VARIABLE,
+                    &[&nn, &p, &nl],
+                    range,
+                );
+                return;
+            }
+            let r = self.short_annotated(required);
+            let nl = n.nullable_name.clone();
+            self.report(em::NULLITY_POTENTIALLY_NULL, &[&r, &nl], range);
+            return;
+        }
+        let key = if m.is_annotated_to_unannotated() {
+            em::NULLITY_TO_UNANNOTATED
+        } else if m.is_unchecked() {
+            em::NULLITY_UNCHECKED
+        } else if is_free_var(required) && !required.has_null_annotations() {
+            em::NULLITY_AGAINST_FREE_TYPE_VARIABLE
+        } else {
+            em::NULLITY_TYPE_MISMATCH
+        };
+        let r = if key == em::NULLITY_AGAINST_FREE_TYPE_VARIABLE {
+            self.var_name(required)
+        } else {
+            self.render(required)
+        };
+        let p = self.render(provided);
+        self.report(key, &[&r, &p], range);
+    }
+
+    fn report_decl_mismatch(
+        &mut self,
+        e: &SyntaxNode,
+        provided: &NType,
+        required: &NType,
+        status: u32,
+    ) {
+        let Some(n) = self.nulls else {
+            return;
+        };
+        if status & NULL != 0 {
+            self.mismatch_is_null(e, required);
+            return;
+        }
+        let range = expr_range(e);
+        let s = strip(e);
+        let nl = n.nullable_name.clone();
+        let specd_nullable = |this: &Self| -> bool {
+            if s.kind() == METHOD_CALL {
+                return false;
+            }
+            if let Some(l) = this.local_of(&s) {
+                return this.specd_tag(&l) & NULLABLE != 0;
+            }
+            this.null_field(&s)
+                .is_some_and(|f| (f.decl_tag | f.ty.tag) & NULLABLE != 0)
+        };
+        if s.kind() == METHOD_CALL
+            && self
+                .null_call(&s)
+                .is_some_and(|c| c.decl_tag & NULLABLE != 0)
+        {
+            self.specd_nullable(e, provided, required);
+            return;
+        }
+        if status & POTENTIALLY_NULL != 0 {
+            if specd_nullable(self) {
+                self.specd_nullable(e, provided, required);
+                return;
+            }
+            let r = self.short_annotated(required);
+            self.report(em::NULLITY_POTENTIALLY_NULL, &[&r, &nl], range);
+            return;
+        }
+        if self.type_use() {
+            let m = Matching {
+                severity: nulls::Severity::Unchecked,
+                at_detail: false,
+                null_status: UNKNOWN as i32,
+                super_hint: None,
+                warn: false,
+            };
+            self.report_type_mismatch(e, provided, required, &m);
+        } else {
+            let p = n.render_plain(provided, true);
+            let r = self.short_annotated(required);
+            self.report(em::NULLITY_IS_UNKNOWN, &[&p, &r], range);
+        }
+    }
+
+    fn specd_nullable(&mut self, e: &SyntaxNode, provided: &NType, required: &NType) {
+        let Some(n) = self.nulls else {
+            return;
+        };
+        let range = expr_range(e);
+        let r = self.short_annotated(required);
+        if provided.has_null_annotations() && self.type_use() {
+            let p = self.render(provided);
+            self.report(em::NULLITY_TYPE_MISMATCH, &[&r, &p], range);
+            return;
+        }
+        let nl = n.nullable_name.clone();
+        self.report(em::NULLITY_SPECD_NULLABLE, &[&r, &nl], range);
+    }
+
+    pub(super) fn annotated_non_null_comparison(
+        &mut self,
+        e: &SyntaxNode,
+        check_for_null: bool,
+    ) -> Option<bool> {
+        let n = self.nulls?;
+        self.nf()?;
+        let location = strip(e);
+        let t = self.provided_type(&location);
+        if t.tag & MASK == NONNULL && n.type_use {
+            if self.opts.null {
+                let r = self.render(&t);
+                self.report(
+                    em::REDUNDANT_CHECK_AGAINST_NON_NULL_TYPE,
+                    &[&r],
+                    trimmed_range(e),
+                );
+            }
+            return Some(true);
+        }
+        let mut x = location.clone();
+        loop {
+            match x.kind() {
+                ASSIGN_EXPR => return Some(false),
+                CAST_EXPR => match super::walk::cast_operand(&x) {
+                    Some(i) => x = strip(&i),
+                    None => break,
+                },
+                _ => break,
+            }
+        }
+        match x.kind() {
+            METHOD_CALL => {
+                let call = self.null_call(&x)?;
+                if self.opts.null {
+                    let key = if check_for_null {
+                        em::NON_NULL_MESSAGE_SEND_COMPARISON
+                    } else {
+                        em::REDUNDANT_CHECK_ON_NON_NULL_MESSAGE_SEND
+                    };
+                    let short = short_readable(&call.readable);
+                    self.report(key, &[&short], trimmed_range(e));
+                }
+                Some(true)
+            }
+            NAME_EXPR | FIELD_ACCESS if self.local_of(&x).is_none() => {
+                let f = self.null_field(&x)?;
+                if (f.decl_tag | f.ty.tag) & NONNULL == 0 {
+                    return None;
+                }
+                if self.opts.null {
+                    let key = if check_for_null {
+                        em::SPECD_NON_NULL_FIELD_COMPARISON
+                    } else {
+                        em::REDUNDANT_CHECK_ON_SPECD_NON_NULL_FIELD
+                    };
+                    let range = if x.kind() == NAME_EXPR {
+                        trimmed_range(e)
+                    } else {
+                        x.children_with_tokens()
+                            .filter_map(|t| t.into_token())
+                            .filter(|t| t.kind() == IDENT)
+                            .last()
+                            .map(|t| t.text_range())
+                            .unwrap_or_else(|| trimmed_range(e))
+                    };
+                    let name = f.name.clone();
+                    let nn = n.nonnull_name.clone();
+                    self.report(key, &[&name, &nn], range);
+                }
+                Some(true)
+            }
+            _ => None,
+        }
+    }
+}
+
+fn short_readable(readable: &str) -> String {
+    let Some((name, rest)) = readable.split_once('(') else {
+        return readable.to_string();
+    };
+    let params = rest.trim_end_matches(')');
+    let mut out = Vec::new();
+    let mut depth = 0;
+    let mut cur = String::new();
+    for ch in params.chars() {
+        match ch {
+            '<' => {
+                depth += 1;
+                cur.push(ch);
+            }
+            '>' => {
+                depth -= 1;
+                cur.push(ch);
+            }
+            ',' if depth == 0 => {
+                out.push(std::mem::take(&mut cur));
+            }
+            _ => cur.push(ch),
+        }
+    }
+    if !cur.trim().is_empty() {
+        out.push(cur);
+    }
+    let shorten = |s: &str| -> String {
+        let mut r = String::new();
+        let mut word = String::new();
+        for ch in s.trim().chars() {
+            if ch.is_alphanumeric() || ch == '_' || ch == '$' || ch == '.' {
+                word.push(ch);
+            } else {
+                r.push_str(word.rsplit('.').next().unwrap_or(&word));
+                word.clear();
+                r.push(ch);
+            }
+        }
+        r.push_str(word.rsplit('.').next().unwrap_or(&word));
+        r
+    };
+    let ps: Vec<String> = out.iter().map(|p| shorten(p)).collect();
+    format!("{name}({})", ps.join(", "))
+}
+
+fn name_text(n: &SyntaxNode) -> Option<String> {
+    n.children_with_tokens()
+        .filter_map(|t| t.into_token())
+        .filter(|t| t.kind() == IDENT)
+        .last()
+        .map(|t| t.text().to_string())
+}
+
+fn this_field_tokens(n: &SyntaxNode) -> Option<Vec<String>> {
+    if n.kind() != FIELD_ACCESS {
+        return None;
+    }
+    let recv = n.children().find(|c| ast::Expr::can_cast(c.kind()))?;
+    let mut tokens = match recv.kind() {
+        THIS_EXPR if super::walk::trimmed(&recv) == "this" => Vec::new(),
+        FIELD_ACCESS => this_field_tokens(&recv)?,
+        _ => return None,
+    };
+    tokens.push(name_text(n)?);
+    Some(tokens)
+}
+
+fn conditional_branches(c: &SyntaxNode) -> Option<(SyntaxNode, SyntaxNode)> {
+    let mut it = c.children().filter(|n| ast::Expr::can_cast(n.kind()));
+    let _cond = it.next()?;
+    let t = it.next()?;
+    let f = it.next()?;
+    Some((t, f))
+}

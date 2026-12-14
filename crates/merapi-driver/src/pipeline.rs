@@ -2093,9 +2093,42 @@ pub fn compile(
                 })
             })
             .collect();
+        let null_env = options
+            .ecj
+            .as_ref()
+            .filter(|c| c.get("org.eclipse.jdt.core.compiler.annotation.nullanalysis") == "enabled")
+            .map(|c| {
+                let list = |k: &str| -> Vec<String> {
+                    let key = format!("org.eclipse.jdt.core.compiler.annotation.{k}");
+                    let mut names = vec![c.get(&key).trim().to_string()];
+                    names.extend(
+                        c.get(&format!("{key}.secondary"))
+                            .split(',')
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty()),
+                    );
+                    names
+                };
+                merapi_check::ecjflow::nulls::NullEnv {
+                    options: merapi_check::ecjflow::nulls::NullOptions {
+                        nonnull: list("nonnull"),
+                        nullable: list("nullable"),
+                        nonnull_by_default: list("nonnullbydefault"),
+                        syntactic_fields: c.get(
+                            "org.eclipse.jdt.core.compiler.problem.syntacticNullAnalysisForFields",
+                        ) == "enabled",
+                        annotation_paths: c.annotation_paths.clone(),
+                    },
+                    units: attributed
+                        .iter()
+                        .flat_map(|(_, a)| a.units.iter().map(|u| (u.class, u)))
+                        .collect(),
+                }
+            });
         let dead_code: Vec<merapi_check::ecjflow::Analysis> = match (&use_index, ecj_flow) {
             (Some((_, tainted)), Some(o))
-                if o.dead_code
+                if null_env.is_some()
+                    || o.dead_code
                     || o.unnecessary_else
                     || o.null
                     || o.comparing_identical
@@ -2116,6 +2149,7 @@ pub fn compile(
                             tainted,
                             o,
                             owning_names.as_ref().map(|(o, n)| (o.as_str(), n.as_str())),
+                            null_env.as_ref(),
                         )
                     })
                     .collect()

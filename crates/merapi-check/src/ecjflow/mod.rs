@@ -2,6 +2,8 @@ mod context;
 mod facts;
 mod info;
 mod leak;
+pub mod nulls;
+mod nullwalk;
 mod walk;
 
 use merapi_diag::Diagnostic;
@@ -38,7 +40,9 @@ pub fn analyse(
     tainted: &Tainted,
     options: Options,
     owning: Option<(&str, &str)>,
+    null_env: Option<&nulls::NullEnv<'_>>,
 ) -> Analysis {
+    let null_ctx = null_env.map(|env| nulls::Nulls::new(types.model, sources, env));
     let names = owning.map(|(o, n)| facts::OwningNames {
         sources,
         model: types.model,
@@ -46,7 +50,13 @@ pub fn analyse(
         not_owning: n,
         wrapper_cache: std::cell::RefCell::new(rustc_hash::FxHashMap::default()),
     });
-    let mut facts = facts::collect(types, units, options.leak, names.as_ref());
+    let mut facts = facts::collect(
+        types,
+        units,
+        options.leak,
+        names.as_ref(),
+        null_ctx.as_ref(),
+    );
     if options.leak {
         for unit in units {
             let Some(f) = facts.get_mut(&unit.file) else {
@@ -99,6 +109,7 @@ pub fn analyse(
             options,
             tainted,
         );
+        w.nulls = null_ctx.as_ref();
         w.members(&node, &node, tainted);
         out.extend(w.out);
         if !field_info_files.contains(&unit.file) {

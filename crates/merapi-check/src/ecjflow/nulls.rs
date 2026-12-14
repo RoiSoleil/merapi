@@ -1,0 +1,2276 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use merapi_model::{ClassId, Flags, Model, Nesting, Type, TypeVarId, TypeVarOwner, Wildcard};
+use merapi_span::{Symbol, TextSize};
+use rustc_hash::FxHashMap;
+
+use crate::annotate::{AValue, Compound, TypeTarget};
+use crate::enter::Sources;
+use crate::ir::ClassUnit;
+
+pub const NONNULL: u8 = 1;
+pub const NULLABLE: u8 = 2;
+pub const MASK: u8 = 3;
+
+pub const LOC_PARAMETER: u32 = 8;
+pub const LOC_RETURN: u32 = 16;
+pub const LOC_FIELD: u32 = 32;
+pub const LOC_TYPE_ARGUMENT: u32 = 64;
+pub const LOC_TYPE_PARAMETER: u32 = 128;
+pub const LOC_TYPE_BOUND: u32 = 256;
+pub const LOC_ARRAY_CONTENTS: u32 = 512;
+pub const LOC_RECORD_COMPONENT: u32 = 1024;
+pub const UNSPECIFIED: u32 = 2;
+const TRUE_VALUE: u32 = LOC_PARAMETER | LOC_RETURN | LOC_FIELD | LOC_RECORD_COMPONENT;
+const V2_DEFAULT: u32 = LOC_PARAMETER | LOC_RETURN | LOC_FIELD | LOC_TYPE_BOUND | LOC_TYPE_ARGUMENT;
+
+#[derive(Clone, Debug, Default)]
+pub struct NullOptions {
+    pub nonnull: Vec<String>,
+    pub nullable: Vec<String>,
+    pub nonnull_by_default: Vec<String>,
+    pub syntactic_fields: bool,
+    pub annotation_paths: Vec<String>,
+}
+
+pub struct NullEnv<'a> {
+    pub options: NullOptions,
+    pub units: FxHashMap<ClassId, &'a ClassUnit>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NType {
+    pub tag: u8,
+    pub anno: Option<ClassId>,
+    pub kind: NKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NKind {
+    Prim(&'static str),
+    Void,
+    Class {
+        class: ClassId,
+        args: Vec<NType>,
+        outer: Option<Box<NType>>,
+    },
+    Array(Box<NType>),
+    Var(TypeVarId),
+    Wildcard(u8, Option<Box<NType>>),
+    Null,
+    Other,
+}
+
+impl NType {
+    pub fn plain(kind: NKind) -> NType {
+        NType {
+            tag: 0,
+            anno: None,
+            kind,
+        }
+    }
+
+    pub fn other() -> NType {
+        NType::plain(NKind::Other)
+    }
+
+    pub fn is_reference(&self) -> bool {
+        !matches!(self.kind, NKind::Prim(_) | NKind::Void | NKind::Other)
+    }
+
+    pub fn accepts_default(&self) -> bool {
+        matches!(self.kind, NKind::Class { .. } | NKind::Array(_))
+    }
+
+    pub fn has_null_annotations(&self) -> bool {
+        if self.tag != 0 {
+            return true;
+        }
+        match &self.kind {
+            NKind::Class { args, outer, .. } => {
+                args.iter().any(NType::has_null_annotations)
+                    || outer.as_ref().is_some_and(|o| o.has_null_annotations())
+            }
+            NKind::Array(c) => c.has_null_annotations(),
+            NKind::Wildcard(_, Some(b)) => b.has_null_annotations(),
+            _ => false,
+        }
+    }
+
+    pub fn dims(&self) -> usize {
+        match &self.kind {
+            NKind::Array(c) => 1 + c.dims(),
+            _ => 0,
+        }
+    }
+
+    pub fn with_tag(mut self, tag: u8) -> NType {
+        self.tag = tag;
+        self.anno = None;
+        self
+    }
+}
+
+#[derive(Clone)]
+pub struct MethodNulls {
+    pub params: Vec<NType>,
+    pub ret: NType,
+    pub varargs: bool,
+    pub decl_tag: u8,
+    pub param_decl_tags: Vec<u8>,
+    pub owner: ClassId,
+    pub type_params: Vec<TypeVarId>,
+}
+
+pub struct FieldNulls {
+    pub ty: NType,
+    pub decl_tag: u8,
+    pub owner: ClassId,
+}
+
+pub struct Nulls<'a> {
+    pub model: &'a Model,
+    pub sources: &'a Sources,
+    pub env: &'a NullEnv<'a>,
+    pub type_use: bool,
+    pub nonnull_name: String,
+    pub nullable_name: String,
+    tags: RefCell<FxHashMap<ClassId, u8>>,
+    methods: RefCell<MethodCache>,
+    fields: RefCell<FieldCache>,
+    class_defaults: RefCell<FxHashMap<ClassId, u32>>,
+    var_defaults: RefCell<FxHashMap<TypeVarId, u8>>,
+    external: RefCell<ExternalCache>,
+}
+
+type MethodCache = FxHashMap<(ClassId, Symbol, Symbol), Option<Rc<MethodNulls>>>;
+type FieldCache = FxHashMap<(ClassId, Symbol), Option<Rc<FieldNulls>>>;
+type ExternalCache = FxHashMap<ClassId, Option<Rc<FxHashMap<String, String>>>>;
+
+const TAG_NNBD: u8 = 4;
+
+fn simple(name: &str) -> String {
+    name.rsplit(['.', '/', '$'])
+        .next()
+        .unwrap_or(name)
+        .to_string()
+}
+
+fn internal(name: &str) -> String {
+    name.trim().replace('.', "/")
+}
+
+impl<'a> Nulls<'a> {
+    pub fn new(model: &'a Model, sources: &'a Sources, env: &'a NullEnv<'a>) -> Nulls<'a> {
+        let nonnull_name = env
+            .options
+            .nonnull
+            .first()
+            .map(|s| simple(s))
+            .unwrap_or_default();
+        let nullable_name = env
+            .options
+            .nullable
+            .first()
+            .map(|s| simple(s))
+            .unwrap_or_default();
+        let mut n = Nulls {
+            model,
+            sources,
+            env,
+            type_use: false,
+            nonnull_name,
+            nullable_name,
+            tags: RefCell::default(),
+            methods: RefCell::default(),
+            fields: RefCell::default(),
+            class_defaults: RefCell::default(),
+            var_defaults: RefCell::default(),
+            external: RefCell::default(),
+        };
+        n.type_use = n.uses_type_annotations();
+        n
+    }
+
+    fn find_class(&self, name: &str) -> Option<ClassId> {
+        let internal = internal(name);
+        if let Some(c) = self.model.find(&internal) {
+            return Some(c);
+        }
+        let mut parts: Vec<&str> = internal.split('/').collect();
+        while parts.len() > 1 {
+            let last = parts.pop()?;
+            let candidate = format!("{}${}", parts.join("/"), last);
+            if let Some(c) = self.model.find(&candidate) {
+                return Some(c);
+            }
+            let _ = last;
+        }
+        None
+    }
+
+    fn uses_type_annotations(&self) -> bool {
+        let type_use = |name: Option<&String>| -> Option<bool> {
+            let c = self.find_class(name?)?;
+            let info = self.model.complete(c).ok()?;
+            Some(
+                info.annotation_meta
+                    .targets
+                    .as_ref()
+                    .is_some_and(|t| t.iter().any(|s| s.as_str() == "TYPE_USE")),
+            )
+        };
+        let nullable = type_use(self.env.options.nullable.first());
+        let nonnull = type_use(self.env.options.nonnull.first());
+        match (nullable, nonnull) {
+            (Some(a), Some(b)) => a && b,
+            (Some(a), None) | (None, Some(a)) => a,
+            (None, None) => false,
+        }
+    }
+
+    pub fn anno_tag(&self, c: ClassId) -> u8 {
+        if let Some(t) = self.tags.borrow().get(&c) {
+            return *t;
+        }
+        let name = self.model.class_name(c).as_str().replace('$', "/");
+        let matches = |list: &[String]| list.iter().any(|n| internal(n) == name);
+        let tag = if matches(&self.env.options.nonnull) {
+            NONNULL
+        } else if matches(&self.env.options.nullable) {
+            NULLABLE
+        } else if matches(&self.env.options.nonnull_by_default) {
+            TAG_NNBD
+        } else {
+            0
+        };
+        self.tags.borrow_mut().insert(c, tag);
+        tag
+    }
+
+    fn desc_tag(&self, desc: &str) -> (u8, Option<ClassId>) {
+        let name = desc
+            .strip_prefix('L')
+            .and_then(|d| d.strip_suffix(';'))
+            .unwrap_or(desc);
+        match self.model.find(name) {
+            Some(c) => (self.anno_tag(c), Some(c)),
+            None => {
+                let dotted = name.replace(['/', '$'], "/");
+                let matches = |list: &[String]| list.iter().any(|n| internal(n) == dotted);
+                if matches(&self.env.options.nonnull) {
+                    (NONNULL, None)
+                } else if matches(&self.env.options.nullable) {
+                    (NULLABLE, None)
+                } else if matches(&self.env.options.nonnull_by_default) {
+                    (TAG_NNBD, None)
+                } else {
+                    (0, None)
+                }
+            }
+        }
+    }
+
+    pub fn from_type(&self, t: &Type) -> NType {
+        let kind = match t {
+            Type::Primitive(p) => NKind::Prim(p.keyword()),
+            Type::Void => NKind::Void,
+            Type::Class(ct) => NKind::Class {
+                class: ct.class,
+                args: ct.args.iter().map(|a| self.from_type(a)).collect(),
+                outer: ct
+                    .outer
+                    .as_ref()
+                    .filter(|o| matches!(o, Type::Class(c) if !c.args.is_empty()))
+                    .map(|o| Box::new(self.from_type(o))),
+            },
+            Type::Array(c) => NKind::Array(Box::new(self.from_type(c))),
+            Type::TypeVar(v) => {
+                let mut nt = NType::plain(NKind::Var(*v));
+                nt.tag = self.var_default_tag(*v);
+                return nt;
+            }
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Unbounded => NKind::Wildcard(0, None),
+                Wildcard::Extends(b) => NKind::Wildcard(1, Some(Box::new(self.from_type(b)))),
+                Wildcard::Super(b) => NKind::Wildcard(2, Some(Box::new(self.from_type(b)))),
+            },
+            Type::Null => NKind::Null,
+            Type::Captured(c) => match &c.wildcard {
+                Wildcard::Unbounded => NKind::Wildcard(0, None),
+                Wildcard::Extends(b) => NKind::Wildcard(1, Some(Box::new(self.from_type(b)))),
+                Wildcard::Super(b) => NKind::Wildcard(2, Some(Box::new(self.from_type(b)))),
+            },
+            _ => NKind::Other,
+        };
+        NType::plain(kind)
+    }
+
+    pub fn inner_depth(&self, mut c: ClassId) -> usize {
+        let mut depth = 0;
+        while self.sources.has_outer_instance(self.model, c) {
+            let Some(o) = self.sources.outer_class(self.model, c) else {
+                break;
+            };
+            depth += 1;
+            c = o;
+            if depth > 64 {
+                break;
+            }
+        }
+        depth
+    }
+
+    pub fn place(&self, nt: &mut NType, path: &[(u8, u8)], tag: u8, anno: Option<ClassId>) {
+        if tag & MASK == 0 {
+            return;
+        }
+        if let NKind::Class { class, .. } = &nt.kind {
+            let class = *class;
+            let steps = path.iter().take_while(|p| p.0 == 1).count();
+            let depth = self.inner_depth(class);
+            if steps < depth {
+                if steps == path.len() {
+                    self.place_outer(nt, depth - steps, tag, anno);
+                }
+                return;
+            }
+            let rest = &path[steps.min(depth)..];
+            match rest.first() {
+                None => {
+                    if matches!(nt.kind, NKind::Var(_)) && nt.anno.is_none() {
+                        nt.tag &= !MASK;
+                    }
+                    nt.tag |= tag;
+                    if nt.anno.is_none() {
+                        nt.anno = anno;
+                    }
+                }
+                Some((3, i)) => {
+                    if let NKind::Class { args, .. } = &mut nt.kind
+                        && let Some(a) = args.get_mut(*i as usize)
+                    {
+                        self.place(a, &rest[1..], tag, anno);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        match path.first() {
+            None => {
+                nt.tag |= tag;
+                if nt.anno.is_none() {
+                    nt.anno = anno;
+                }
+            }
+            Some((0, _)) => {
+                if let NKind::Array(c) = &mut nt.kind {
+                    self.place(c, &path[1..], tag, anno);
+                }
+            }
+            Some((2, _)) => {
+                if let NKind::Wildcard(_, Some(b)) = &mut nt.kind {
+                    self.place(b, &path[1..], tag, anno);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn place_outer(&self, nt: &mut NType, up: usize, tag: u8, anno: Option<ClassId>) {
+        if up == 0 {
+            nt.tag |= tag;
+            if nt.anno.is_none() {
+                nt.anno = anno;
+            }
+            return;
+        }
+        let NKind::Class { class, outer, .. } = &mut nt.kind else {
+            return;
+        };
+        let Some(o) = self.sources.outer_class(self.model, *class) else {
+            return;
+        };
+        let ob = outer.get_or_insert_with(|| {
+            Box::new(NType::plain(NKind::Class {
+                class: o,
+                args: Vec::new(),
+                outer: None,
+            }))
+        });
+        self.place_outer(ob, up - 1, tag, anno);
+    }
+
+    pub fn apply_nested_defaults(&self, nt: &mut NType, bits: u32) {
+        if bits & (LOC_TYPE_ARGUMENT | LOC_ARRAY_CONTENTS | LOC_TYPE_BOUND) == 0
+            || bits == UNSPECIFIED
+        {
+            return;
+        }
+        match &mut nt.kind {
+            NKind::Class { args, outer, .. } => {
+                for a in args.iter_mut() {
+                    if bits & LOC_TYPE_ARGUMENT != 0 && a.accepts_default() && a.tag == 0 {
+                        a.tag = NONNULL;
+                    }
+                    self.apply_nested_defaults(a, bits);
+                }
+                if let Some(o) = outer {
+                    self.apply_nested_defaults(o, bits);
+                }
+            }
+            NKind::Array(c) => {
+                if bits & LOC_ARRAY_CONTENTS != 0 && c.accepts_default() && c.tag == 0 {
+                    c.tag = NONNULL;
+                }
+                self.apply_nested_defaults(c, bits);
+            }
+            NKind::Wildcard(_, Some(b)) => {
+                if bits & LOC_TYPE_BOUND != 0 && b.accepts_default() && b.tag == 0 {
+                    b.tag = NONNULL;
+                }
+                self.apply_nested_defaults(b, bits);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn apply_defaults(&self, nt: &mut NType, bits: u32, location: u32) {
+        if bits == UNSPECIFIED || bits == 0 {
+            return;
+        }
+        self.apply_nested_defaults(nt, bits);
+        if bits & location != 0 && nt.accepts_default() && nt.tag == 0 {
+            nt.tag = NONNULL;
+        }
+    }
+
+    fn default_from_compounds(&self, annos: &[Compound]) -> Option<u32> {
+        for a in annos {
+            if self.anno_tag(a.ty) != TAG_NNBD {
+                continue;
+            }
+            let value = a
+                .values
+                .iter()
+                .find(|(n, _)| n.as_str() == "value")
+                .map(|(_, v)| v);
+            return Some(match value {
+                Some(v) => avalue_bits(v),
+                None => self.declared_default_bits(a.ty),
+            });
+        }
+        None
+    }
+
+    fn default_from_summaries(&self, annos: &[merapi_model::AnnoSummary]) -> Option<u32> {
+        for a in annos {
+            let (tag, class) = self.desc_tag(a.ty.as_str());
+            if tag != TAG_NNBD {
+                continue;
+            }
+            return Some(match &a.value {
+                Some(names) if names.is_empty() => UNSPECIFIED,
+                Some(names) => names.iter().fold(0, |b, n| b | location_bits(n.as_str())),
+                None => class.map_or(TRUE_VALUE, |c| self.declared_default_bits(c)),
+            });
+        }
+        None
+    }
+
+    fn declared_default_bits(&self, nnbd: ClassId) -> u32 {
+        let Ok(info) = self.model.complete(nnbd) else {
+            return TRUE_VALUE;
+        };
+        let index = info.methods.iter().position(|m| m.name.as_str() == "value");
+        match index.map(|i| (i, &info.methods[i])) {
+            Some((i, m)) if matches!(m.ret, Type::Array(_)) => {
+                if let Some(t) = info.type_annos.as_ref()
+                    && let Some(Some(names)) = t.method_defaults.get(i)
+                {
+                    return if names.is_empty() {
+                        UNSPECIFIED
+                    } else {
+                        names.iter().fold(0, |b, n| b | location_bits(n.as_str()))
+                    };
+                }
+                if let Some(u) = self.env.units.get(&nnbd)
+                    && let Some(ma) = u
+                        .annotations
+                        .members
+                        .iter()
+                        .find(|ma| !ma.field && ma.name.as_str() == "value")
+                    && let Some(d) = &ma.default
+                {
+                    return avalue_bits(d);
+                }
+                V2_DEFAULT
+            }
+            _ => TRUE_VALUE,
+        }
+    }
+
+    fn external_annotation(&self, owner: ClassId, key: &str) -> Option<String> {
+        if self.env.options.annotation_paths.is_empty() {
+            return None;
+        }
+        if let Some(e) = self.external.borrow().get(&owner) {
+            return e.as_ref().and_then(|m| m.get(key).cloned());
+        }
+        let name = self.model.class_name(owner);
+        let parsed = self.env.options.annotation_paths.iter().find_map(|root| {
+            let path = std::path::Path::new(root).join(format!("{}.eea", name.as_str()));
+            std::fs::read_to_string(path)
+                .ok()
+                .map(|t| Rc::new(parse_external(&t)))
+        });
+        let found = parsed.as_ref().and_then(|m| m.get(key).cloned());
+        self.external.borrow_mut().insert(owner, parsed);
+        found
+    }
+
+    fn var_default_tag(&self, v: TypeVarId) -> u8 {
+        if !self.type_use {
+            return 0;
+        }
+        if let Some(t) = self.var_defaults.borrow().get(&v) {
+            return *t;
+        }
+        let bits = match self.model.type_var_info(v).map(|i| i.owner) {
+            Some(TypeVarOwner::Class(c)) => self.class_default(c),
+            Some(TypeVarOwner::Method(m)) => match self.model.method(m) {
+                Some(info) => self.method_default(m.class, info.name, info.descriptor),
+                None => 0,
+            },
+            None => 0,
+        };
+        let tag = if bits & LOC_TYPE_PARAMETER != 0 {
+            NONNULL
+        } else {
+            0
+        };
+        self.var_defaults.borrow_mut().insert(v, tag);
+        tag
+    }
+
+    pub fn class_default(&self, c: ClassId) -> u32 {
+        if let Some(b) = self.class_defaults.borrow().get(&c) {
+            return *b;
+        }
+        let own = match self.env.units.get(&c) {
+            Some(u) => self.default_from_compounds(&u.annotations.class),
+            None => self
+                .model
+                .complete(c)
+                .ok()
+                .and_then(|i| i.type_annos.as_ref())
+                .and_then(|t| self.default_from_summaries(&t.class_annos)),
+        };
+        let bits = match own {
+            Some(b) => b,
+            None => match self.enclosing_default(c) {
+                Some(b) => b,
+                None => self.package_default(c),
+            },
+        };
+        self.class_defaults.borrow_mut().insert(c, bits);
+        bits
+    }
+
+    fn enclosing_default(&self, c: ClassId) -> Option<u32> {
+        let info = self.model.complete(c).ok()?;
+        match info.nesting {
+            Nesting::TopLevel => None,
+            Nesting::Member { outer } => Some(self.class_default(outer)),
+            Nesting::Local { enclosing } | Nesting::Anonymous { enclosing } => {
+                if let Some(em) = info.enclosing_method
+                    && let Some((name, desc)) = em.method
+                    && let Some(m) = self.method_default_own(enclosing, name, desc)
+                {
+                    return Some(m);
+                }
+                Some(self.class_default(enclosing))
+            }
+        }
+    }
+
+    fn package_default(&self, c: ClassId) -> u32 {
+        let pkg = self.model.package_name(self.model.class_package(c));
+        let name = if pkg.as_str().is_empty() {
+            "package-info".to_string()
+        } else {
+            format!("{}/package-info", pkg.as_str())
+        };
+        let Some(p) = self.model.find(&name) else {
+            return 0;
+        };
+        if p == c {
+            return 0;
+        }
+        match self.env.units.get(&p) {
+            Some(u) => self
+                .default_from_compounds(&u.annotations.class)
+                .unwrap_or(0),
+            None => self
+                .model
+                .complete(p)
+                .ok()
+                .and_then(|i| i.type_annos.as_ref())
+                .and_then(|t| self.default_from_summaries(&t.class_annos))
+                .unwrap_or(0),
+        }
+    }
+
+    fn method_default_own(&self, c: ClassId, name: Symbol, desc: Symbol) -> Option<u32> {
+        match self.env.units.get(&c) {
+            Some(u) => {
+                let ma = u
+                    .annotations
+                    .members
+                    .iter()
+                    .find(|m| !m.field && m.name == name && m.descriptor == desc)?;
+                self.default_from_compounds(&ma.decl)
+            }
+            None => {
+                let info = self.model.complete(c).ok()?;
+                let idx = info
+                    .methods
+                    .iter()
+                    .position(|m| m.name == name && m.descriptor == desc)?;
+                let t = info.type_annos.as_ref()?;
+                self.default_from_summaries(t.method_annos.get(idx)?)
+            }
+        }
+    }
+
+    pub fn method_default(&self, c: ClassId, name: Symbol, desc: Symbol) -> u32 {
+        self.method_default_own(c, name, desc)
+            .unwrap_or_else(|| self.class_default(c))
+    }
+
+    pub fn var_reaches(&self, from: TypeVarId, to: TypeVarId) -> bool {
+        let mut seen = Vec::new();
+        let mut stack = vec![from];
+        while let Some(v) = stack.pop() {
+            if v == to {
+                return true;
+            }
+            if seen.contains(&v) {
+                continue;
+            }
+            seen.push(v);
+            if let Some(info) = self.model.type_var_info(v) {
+                for b in info.class_bound.iter().chain(info.interface_bounds.iter()) {
+                    if let Type::TypeVar(w) = b {
+                        stack.push(*w);
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn type_roots(&self, t: &Type, out: &mut Vec<ClassId>) {
+        match t {
+            Type::Class(ct) => out.push(ct.class),
+            Type::TypeVar(v) => {
+                if let Some(info) = self.model.type_var_info(*v) {
+                    for b in info.class_bound.iter().chain(info.interface_bounds.iter()) {
+                        self.type_roots(b, out);
+                    }
+                }
+            }
+            Type::Intersection(i) => {
+                for c in i.components.iter() {
+                    self.type_roots(c, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn is_subclass(&self, sub: ClassId, sup: ClassId) -> bool {
+        let mut seen = Vec::new();
+        let mut stack = vec![sub];
+        while let Some(c) = stack.pop() {
+            if c == sup {
+                return true;
+            }
+            if seen.contains(&c) {
+                continue;
+            }
+            seen.push(c);
+            if let Ok(info) = self.model.complete(c) {
+                for t in info.superclass.iter().chain(info.interfaces.iter()) {
+                    if let Type::Class(ct) = t {
+                        stack.push(ct.class);
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    pub fn merged_method(
+        &self,
+        receiver: &Type,
+        name: Symbol,
+        desc: Symbol,
+        current: &Rc<MethodNulls>,
+    ) -> Rc<MethodNulls> {
+        if !self.type_use {
+            return current.clone();
+        }
+        let mut roots = Vec::new();
+        self.type_roots(receiver, &mut roots);
+        let Some(params_end) = desc.as_str().find(')') else {
+            return current.clone();
+        };
+        let params_part = &desc.as_str()[..=params_end];
+        let mut found: Vec<(ClassId, Symbol)> = Vec::new();
+        let mut seen = Vec::new();
+        let mut stack = roots;
+        stack.reverse();
+        while let Some(c) = stack.pop() {
+            if seen.contains(&c) {
+                continue;
+            }
+            seen.push(c);
+            let Ok(info) = self.model.complete(c) else {
+                continue;
+            };
+            if let Some(m) = info
+                .methods
+                .iter()
+                .find(|m| m.name == name && m.descriptor.as_str().starts_with(params_part))
+            {
+                if !m.flags.contains(Flags::ABSTRACT) {
+                    return current.clone();
+                }
+                found.push((c, m.descriptor));
+                continue;
+            }
+            for t in info.superclass.iter().chain(info.interfaces.iter()).rev() {
+                if let Type::Class(ct) = t {
+                    stack.push(ct.class);
+                }
+            }
+        }
+        let maximal: Vec<(ClassId, Symbol)> = found
+            .iter()
+            .filter(|(a, _)| {
+                !found
+                    .iter()
+                    .any(|(b, _)| b != a && self.is_subclass(*b, *a))
+            })
+            .cloned()
+            .collect();
+        if maximal.len() < 2 {
+            return current.clone();
+        }
+        let mut merged = (**current).clone();
+        for (c, d) in maximal {
+            let Some(other) = self.method(c, name, d) else {
+                continue;
+            };
+            let (a, b) = (merged.ret.tag & MASK, other.ret.tag & MASK);
+            if a != b && (b & NONNULL != 0 || a & NULLABLE != 0) {
+                merged.ret.tag = (merged.ret.tag & !MASK) | b;
+                merged.ret.anno = other.ret.anno;
+            }
+            for (p, q) in merged.params.iter_mut().zip(other.params.iter()) {
+                let (a, b) = (p.tag & MASK, q.tag & MASK);
+                if a != b && (b == NULLABLE || a == NONNULL) {
+                    p.tag = (p.tag & !MASK) | b;
+                    p.anno = q.anno;
+                }
+            }
+        }
+        Rc::new(merged)
+    }
+
+    pub fn method(&self, c: ClassId, name: Symbol, desc: Symbol) -> Option<Rc<MethodNulls>> {
+        let key = (c, name, desc);
+        if let Some(m) = self.methods.borrow().get(&key) {
+            return m.clone();
+        }
+        let m = self.compute_method(c, name, desc).map(Rc::new);
+        self.methods.borrow_mut().insert(key, m.clone());
+        m
+    }
+
+    fn inherited_constructor(
+        &self,
+        sup: ClassId,
+        name: Symbol,
+        desc: Symbol,
+    ) -> Option<Rc<MethodNulls>> {
+        let own = param_descriptors(desc.as_str());
+        let ids = self.model.methods_named(sup, name.as_str()).ok()?;
+        let mut best: Option<(usize, Symbol)> = None;
+        for id in ids {
+            if id.class != sup {
+                continue;
+            }
+            let Some(m) = self.model.method(id) else {
+                continue;
+            };
+            let inner = param_descriptors(m.descriptor.as_str());
+            if own.ends_with(&inner) && best.is_none_or(|(l, _)| inner.len() > l) {
+                best = Some((inner.len(), m.descriptor));
+            }
+        }
+        self.method(sup, name, best?.1)
+    }
+
+    fn find_declaring_method(
+        &self,
+        c: ClassId,
+        name: Symbol,
+        desc: Symbol,
+    ) -> Option<(ClassId, usize)> {
+        let ids = self.model.methods_named(c, name.as_str()).ok()?;
+        for id in ids {
+            if let Some(m) = self.model.method(id)
+                && m.descriptor == desc
+            {
+                return Some((id.class, id.index as usize));
+            }
+        }
+        None
+    }
+
+    fn compute_method(&self, c: ClassId, name: Symbol, desc: Symbol) -> Option<MethodNulls> {
+        let (owner, index) = self.find_declaring_method(c, name, desc)?;
+        let info = self.model.complete(owner).ok()?;
+        let m = info.methods.get(index)?;
+        if m.is_constructor()
+            && matches!(info.nesting, Nesting::Anonymous { .. })
+            && let Some(Type::Class(sup)) = &info.superclass
+            && let Some(inherited) = self.inherited_constructor(sup.class, name, desc)
+        {
+            let extra = m.params.len().saturating_sub(inherited.params.len());
+            let mut params: Vec<NType> = m.params[..extra]
+                .iter()
+                .map(|p| self.from_type(p))
+                .collect();
+            params.extend(inherited.params.iter().cloned());
+            let mut param_decl_tags = vec![0u8; extra];
+            param_decl_tags.extend(inherited.param_decl_tags.iter().copied());
+            return Some(MethodNulls {
+                params,
+                ret: self.from_type(&m.ret),
+                varargs: inherited.varargs,
+                decl_tag: 0,
+                param_decl_tags,
+                owner,
+                type_params: Vec::new(),
+            });
+        }
+        let mut params: Vec<NType> = m.params.iter().map(|p| self.from_type(p)).collect();
+        let mut ret = self.from_type(&m.ret);
+        let mut decl_tag = 0u8;
+        let mut param_decl_tags = vec![0u8; params.len()];
+        match self.env.units.get(&owner) {
+            Some(u) => {
+                if let Some(ma) = u
+                    .annotations
+                    .members
+                    .iter()
+                    .find(|ma| !ma.field && ma.name == name && ma.descriptor == desc)
+                {
+                    for tc in &ma.types {
+                        let tag = self.anno_tag(tc.anno.ty);
+                        match tc.target {
+                            TypeTarget::Return => {
+                                self.place(&mut ret, &tc.path, tag, Some(tc.anno.ty))
+                            }
+                            TypeTarget::Parameter(i) => {
+                                if let Some(p) = params.get_mut(i as usize) {
+                                    self.place(p, &tc.path, tag, Some(tc.anno.ty));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    for a in &ma.decl {
+                        decl_tag |= self.anno_tag(a.ty) & MASK;
+                    }
+                    for (i, ps) in ma.params.iter().enumerate() {
+                        if let Some(t) = param_decl_tags.get_mut(i) {
+                            for a in ps {
+                                *t |= self.anno_tag(a.ty) & MASK;
+                            }
+                        }
+                    }
+                }
+            }
+            None => {
+                if let Some(t) = info.type_annos.as_ref()
+                    && let Some(entries) = t.methods.get(index)
+                {
+                    for e in entries.iter() {
+                        let (tag, anno) = self.desc_tag(e.ty.as_str());
+                        match e.target {
+                            0x14 => self.place(&mut ret, &e.path, tag, anno),
+                            0x16 => {
+                                if let Some(p) = params.get_mut(e.index as usize) {
+                                    self.place(p, &e.path, tag, anno);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                for a in m.annotation_types.iter() {
+                    decl_tag |= self.desc_tag(a.as_str()).0 & MASK;
+                }
+                for (i, ps) in m.parameter_annotation_types.iter().enumerate() {
+                    if let Some(t) = param_decl_tags.get_mut(i) {
+                        for a in ps.iter() {
+                            *t |= self.desc_tag(a.as_str()).0 & MASK;
+                        }
+                    }
+                }
+            }
+        }
+        let mut has_external = false;
+        if !self.env.units.contains_key(&owner) {
+            let raw = if m.generic_signature {
+                self.model.method_signature(m)
+            } else {
+                m.descriptor.as_str().to_string()
+            };
+            if let Some(sig) = self.external_annotation(owner, &format!("{}{raw}", name.as_str())) {
+                has_external = true;
+                external_method(&sig, &mut params, &mut ret);
+                if !self.type_use {
+                    decl_tag |= ret.tag & MASK;
+                    for (t, p) in param_decl_tags.iter_mut().zip(params.iter()) {
+                        *t |= p.tag & MASK;
+                    }
+                }
+            }
+        }
+        if !has_external
+            && !self.env.units.contains_key(&owner)
+            && self.model.class_name(owner).as_str() == "java/util/Objects"
+            && name.as_str() == "requireNonNull"
+            && matches!(
+                desc.as_str(),
+                "(Ljava/lang/Object;)Ljava/lang/Object;"
+                    | "(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;"
+            )
+        {
+            ret.tag = NONNULL;
+            for p in params.iter_mut() {
+                p.tag = NULLABLE;
+            }
+            if !self.type_use {
+                decl_tag = NONNULL;
+                for t in param_decl_tags.iter_mut() {
+                    *t = NULLABLE;
+                }
+            }
+            return Some(MethodNulls {
+                params,
+                ret,
+                varargs: false,
+                decl_tag,
+                param_decl_tags,
+                owner,
+                type_params: m.type_params.to_vec(),
+            });
+        }
+        if info.flags.contains(Flags::ENUM)
+            && ((name.as_str() == "valueOf"
+                && m.params.len() == 1
+                && desc.as_str().starts_with("(Ljava/lang/String;)"))
+                || (name.as_str() == "values"
+                    && m.params.is_empty()
+                    && desc.as_str().starts_with("()[")))
+        {
+            if self.type_use {
+                ret.tag = NONNULL;
+                if let NKind::Array(c) = &mut ret.kind {
+                    c.tag = NONNULL;
+                }
+            } else {
+                ret.tag |= NONNULL;
+                decl_tag = NONNULL;
+            }
+            return Some(MethodNulls {
+                params,
+                ret,
+                varargs: false,
+                decl_tag,
+                param_decl_tags,
+                owner,
+                type_params: Vec::new(),
+            });
+        }
+        if !self.type_use {
+            if ret.is_reference() {
+                ret.tag |= decl_tag;
+            }
+            for (p, t) in params.iter_mut().zip(&param_decl_tags) {
+                if p.is_reference() {
+                    p.tag |= *t;
+                }
+            }
+        }
+        let compact = m.is_constructor()
+            && self.env.units.contains_key(&owner)
+            && !m.parameters.is_empty()
+            && m.parameters
+                .iter()
+                .all(|p| p.flags.contains(Flags::MANDATED));
+        if compact {
+            for (i, p) in params.iter_mut().enumerate() {
+                if let Some(pname) = m.parameters.get(i).and_then(|pi| pi.name)
+                    && let Some(f) = self.compute_field_at(owner, pname, LOC_RECORD_COMPONENT)
+                {
+                    *p = f.ty;
+                    param_decl_tags[i] = f.decl_tag;
+                }
+            }
+        }
+        let bits = if compact {
+            0
+        } else {
+            self.method_default(owner, name, desc)
+        };
+        if !m.is_constructor() {
+            self.apply_defaults(&mut ret, bits, LOC_RETURN);
+        }
+        for p in params.iter_mut() {
+            self.apply_defaults(p, bits, LOC_PARAMETER);
+        }
+        if !self.type_use && bits != UNSPECIFIED {
+            if bits & LOC_RETURN != 0
+                && decl_tag == 0
+                && ret.accepts_default()
+                && !m.is_constructor()
+            {
+                decl_tag = NONNULL;
+            }
+            for (p, t) in params.iter().zip(param_decl_tags.iter_mut()) {
+                if bits & LOC_PARAMETER != 0 && *t == 0 && p.accepts_default() {
+                    *t = NONNULL;
+                }
+            }
+        }
+        Some(MethodNulls {
+            params,
+            ret,
+            varargs: m.is_varargs(),
+            decl_tag,
+            param_decl_tags,
+            owner,
+            type_params: m.type_params.to_vec(),
+        })
+    }
+
+    pub fn field(&self, c: ClassId, name: Symbol) -> Option<Rc<FieldNulls>> {
+        let key = (c, name);
+        if let Some(f) = self.fields.borrow().get(&key) {
+            return f.clone();
+        }
+        let f = self.compute_field(c, name).map(Rc::new);
+        self.fields.borrow_mut().insert(key, f.clone());
+        f
+    }
+
+    fn compute_field(&self, c: ClassId, name: Symbol) -> Option<FieldNulls> {
+        self.compute_field_at(c, name, LOC_FIELD)
+    }
+
+    fn compute_field_at(&self, c: ClassId, name: Symbol, location: u32) -> Option<FieldNulls> {
+        let id = match self.model.find_field(c, name.as_str()).ok()? {
+            merapi_model::FieldLookup::Found(id) => id,
+            _ => return None,
+        };
+        let owner = id.class;
+        let info = self.model.complete(owner).ok()?;
+        let f = info.fields.get(id.index as usize)?;
+        let mut ty = self.from_type(&f.ty);
+        let mut decl_tag = 0u8;
+        match self.env.units.get(&owner) {
+            Some(u) => {
+                if let Some(ma) = u
+                    .annotations
+                    .members
+                    .iter()
+                    .find(|ma| ma.field && ma.name == name)
+                {
+                    for tc in &ma.types {
+                        if tc.target == TypeTarget::Field {
+                            let tag = self.anno_tag(tc.anno.ty);
+                            self.place(&mut ty, &tc.path, tag, Some(tc.anno.ty));
+                        }
+                    }
+                    for a in &ma.decl {
+                        decl_tag |= self.anno_tag(a.ty) & MASK;
+                    }
+                }
+            }
+            None => {
+                if let Some(t) = info.type_annos.as_ref()
+                    && let Some(entries) = t.fields.get(id.index as usize)
+                {
+                    for e in entries.iter() {
+                        if e.target == 0x13 {
+                            let (tag, anno) = self.desc_tag(e.ty.as_str());
+                            self.place(&mut ty, &e.path, tag, anno);
+                        }
+                    }
+                }
+                for a in f.annotation_types.iter() {
+                    decl_tag |= self.desc_tag(a.as_str()).0 & MASK;
+                }
+            }
+        }
+        if !self.env.units.contains_key(&owner) {
+            let raw = if f.generic_signature {
+                f.ty.signature(self.model)
+            } else {
+                f.descriptor.as_str().to_string()
+            };
+            if let Some(sig) = self.external_annotation(owner, &format!("{}:{raw}", name.as_str()))
+            {
+                let b = sig.as_bytes();
+                let mut i = 0;
+                external_type(b, &mut i, Some(&mut ty));
+                if !self.type_use {
+                    decl_tag |= ty.tag & MASK;
+                }
+            }
+        }
+        if !self.type_use && ty.is_reference() {
+            ty.tag |= decl_tag;
+        }
+        let bits = self
+            .field_default(owner, name)
+            .unwrap_or_else(|| self.class_default(owner));
+        if f.flags.contains(Flags::ENUM) {
+            ty.tag = NONNULL;
+            decl_tag = NONNULL;
+        } else {
+            self.apply_defaults(&mut ty, bits, location);
+            if !self.type_use
+                && bits != UNSPECIFIED
+                && bits & location != 0
+                && decl_tag == 0
+                && ty.accepts_default()
+            {
+                decl_tag = NONNULL;
+            }
+        }
+        Some(FieldNulls {
+            ty,
+            decl_tag,
+            owner,
+        })
+    }
+
+    pub fn local_default(&self, decl_annos: &[Compound]) -> Option<u32> {
+        if decl_annos.is_empty() {
+            return None;
+        }
+        self.default_from_compounds(decl_annos)
+    }
+
+    pub fn field_default(&self, owner: ClassId, name: Symbol) -> Option<u32> {
+        match self.env.units.get(&owner) {
+            Some(u) => {
+                let ma = u
+                    .annotations
+                    .members
+                    .iter()
+                    .find(|ma| ma.field && ma.name == name)?;
+                self.default_from_compounds(&ma.decl)
+            }
+            None => {
+                let info = self.model.complete(owner).ok()?;
+                let index = info.fields.iter().position(|f| f.name == name)?;
+                let summaries = info.type_annos.as_ref()?.field_annos.get(index)?;
+                self.default_from_summaries(summaries)
+            }
+        }
+    }
+
+    pub fn local_type(
+        &self,
+        ty: &Type,
+        annos: &[crate::annotate::PathAnno],
+        decl_annos: &[Compound],
+        bits: u32,
+    ) -> NType {
+        let bits = self.local_default(decl_annos).unwrap_or(bits);
+        let mut nt = self.from_type(ty);
+        if self.type_use {
+            for (c, path, _) in annos {
+                let tag = self.anno_tag(c.ty);
+                self.place(&mut nt, path, tag, Some(c.ty));
+            }
+        } else if nt.is_reference() {
+            for c in decl_annos {
+                let tag = self.anno_tag(c.ty) & MASK;
+                if tag != 0 {
+                    nt.tag |= tag;
+                    nt.anno = Some(c.ty);
+                }
+            }
+        }
+        self.apply_nested_defaults(&mut nt, bits);
+        nt
+    }
+
+    pub fn subst(&self, nt: &NType, map: &[(TypeVarId, NType)]) -> NType {
+        match &nt.kind {
+            NKind::Var(v) => match map.iter().find(|(k, _)| k == v) {
+                Some((_, r)) => {
+                    let mut r = r.clone();
+                    if nt.tag != 0 {
+                        r.tag = nt.tag;
+                        r.anno = nt.anno;
+                    }
+                    r
+                }
+                None => nt.clone(),
+            },
+            NKind::Class { class, args, outer } => NType {
+                tag: nt.tag,
+                anno: nt.anno,
+                kind: NKind::Class {
+                    class: *class,
+                    args: args.iter().map(|a| self.subst(a, map)).collect(),
+                    outer: outer.as_ref().map(|o| Box::new(self.subst(o, map))),
+                },
+            },
+            NKind::Array(c) => NType {
+                tag: nt.tag,
+                anno: nt.anno,
+                kind: NKind::Array(Box::new(self.subst(c, map))),
+            },
+            NKind::Wildcard(k, b) => NType {
+                tag: nt.tag,
+                anno: nt.anno,
+                kind: NKind::Wildcard(*k, b.as_ref().map(|b| Box::new(self.subst(b, map)))),
+            },
+            _ => nt.clone(),
+        }
+    }
+
+    fn binary_annotated(&self, c: ClassId) -> bool {
+        if self.class_default(c) != 0 {
+            return true;
+        }
+        let Ok(info) = self.model.complete(c) else {
+            return false;
+        };
+        let Some(t) = info.type_annos.as_ref() else {
+            return false;
+        };
+        let null = |e: &merapi_model::TypeAnnoEntry| self.desc_tag(e.ty.as_str()).0 & MASK != 0;
+        t.class.iter().any(null)
+            || t.methods.iter().any(|m| m.iter().any(null))
+            || t.fields.iter().any(|f| f.iter().any(null))
+    }
+
+    pub fn legacy_receiver(
+        &self,
+        owner: ClassId,
+        name: Symbol,
+        desc: Symbol,
+        mn: &MethodNulls,
+        map: &[(TypeVarId, NType)],
+        receiver_tag: u8,
+    ) -> Option<(String, String)> {
+        if self.env.units.contains_key(&owner) || mn.ret.tag & MASK != 0 {
+            return None;
+        }
+        let info = self.model.complete(owner).ok()?;
+        let m = info
+            .methods
+            .iter()
+            .find(|m| m.name == name && m.descriptor == desc)?;
+        let Type::TypeVar(v) = &m.ret else {
+            return None;
+        };
+        if !info.type_params.contains(v) || self.binary_annotated(owner) {
+            return None;
+        }
+        let params = self.class_params(owner);
+        let args: Vec<NType> = params
+            .iter()
+            .map(|p| {
+                map.iter()
+                    .find(|(k, _)| k == p)
+                    .map(|(_, t)| t.clone())
+                    .unwrap_or_else(|| NType::plain(NKind::Var(*p)))
+            })
+            .collect();
+        let mut declaring = NType::plain(NKind::Class {
+            class: owner,
+            args,
+            outer: None,
+        });
+        declaring.tag = receiver_tag & MASK;
+        let declaring = self.render(&declaring, true);
+        let names: Vec<String> = params
+            .iter()
+            .filter_map(|p| self.model.type_var_info(*p).map(|i| i.name.to_string()))
+            .collect();
+        let original = if names.is_empty() {
+            self.short_class_name(owner)
+        } else {
+            format!("{}<{}>", self.short_class_name(owner), names.join(","))
+        };
+        Some((declaring, original))
+    }
+
+    pub fn class_params(&self, c: ClassId) -> Vec<TypeVarId> {
+        self.model
+            .complete(c)
+            .map(|i| i.type_params.to_vec())
+            .unwrap_or_default()
+    }
+
+    fn anno_name(&self, nt: &NType) -> String {
+        let mut out = String::new();
+        if nt.tag & MASK == 0 {
+            return out;
+        }
+        if self.type_use
+            && let Some(a) = nt.anno
+        {
+            out.push('@');
+            out.push_str(&self.short_class_name(a));
+            out.push(' ');
+            return out;
+        }
+        if nt.tag & NONNULL != 0 {
+            out.push('@');
+            out.push_str(&self.nonnull_name);
+            out.push(' ');
+        }
+        if nt.tag & NULLABLE != 0 {
+            out.push('@');
+            out.push_str(&self.nullable_name);
+            out.push(' ');
+        }
+        out
+    }
+
+    pub fn short_class_name(&self, c: ClassId) -> String {
+        let Ok(info) = self.model.complete(c) else {
+            return simple(self.model.class_name(c).as_str());
+        };
+        match info.nesting {
+            Nesting::Member { outer } => {
+                format!(
+                    "{}.{}",
+                    self.short_class_name(outer),
+                    info.simple_name.as_str()
+                )
+            }
+            _ => info.simple_name.as_str().to_string(),
+        }
+    }
+
+    pub fn render(&self, nt: &NType, short: bool) -> String {
+        if !self.type_use {
+            let plain = self.render_plain(nt, short);
+            return format!("{}{}", self.anno_name(nt), plain);
+        }
+        self.render_annotated(nt, short)
+    }
+
+    fn render_annotated(&self, nt: &NType, short: bool) -> String {
+        match &nt.kind {
+            NKind::Prim(p) => p.to_string(),
+            NKind::Void => "void".into(),
+            NKind::Null => "null".into(),
+            NKind::Other => String::new(),
+            NKind::Class { class, args, outer } => {
+                let mut s = String::new();
+                let info = self.model.complete(*class).ok();
+                let member_outer = info.and_then(|i| match i.nesting {
+                    Nesting::Member { outer } => Some(outer),
+                    _ => None,
+                });
+                match (member_outer, outer) {
+                    (_, Some(o)) => {
+                        s.push_str(&self.render_annotated(o, short));
+                        s.push('.');
+                    }
+                    (Some(o), None) => {
+                        s.push_str(&self.render_annotated(
+                            &NType::plain(NKind::Class {
+                                class: o,
+                                args: Vec::new(),
+                                outer: None,
+                            }),
+                            short,
+                        ));
+                        s.push('.');
+                    }
+                    (None, None) => {
+                        if !short {
+                            let name = self.model.class_name(*class);
+                            if let Some((pkg, _)) = name.as_str().rsplit_once('/') {
+                                s.push_str(&pkg.replace('/', "."));
+                                s.push('.');
+                            }
+                        }
+                    }
+                }
+                s.push_str(&self.anno_name(nt));
+                match info {
+                    Some(i) => s.push_str(i.simple_name.as_str()),
+                    None => s.push_str(&simple(self.model.class_name(*class).as_str())),
+                }
+                if !args.is_empty() {
+                    s.push('<');
+                    for (i, a) in args.iter().enumerate() {
+                        if i > 0 {
+                            s.push(',');
+                        }
+                        s.push_str(&self.render_annotated(a, short));
+                    }
+                    s.push('>');
+                }
+                s
+            }
+            NKind::Array(_) => {
+                let mut dims = Vec::new();
+                let mut cur = nt;
+                while let NKind::Array(c) = &cur.kind {
+                    dims.push(cur);
+                    cur = c;
+                }
+                let any = cur.tag != 0 || dims.iter().any(|d| d.tag != 0);
+                let leaf = self.render_annotated(cur, short);
+                if !any && !cur.has_null_annotations() {
+                    return format!("{leaf}{}", "[]".repeat(dims.len()));
+                }
+                if !any {
+                    return format!("{leaf}{}", "[]".repeat(dims.len()));
+                }
+                let brackets: Vec<String> = dims
+                    .iter()
+                    .map(|d| format!("{}[]", self.anno_name(d).replace(' ', "")))
+                    .collect();
+                format!("{leaf} {}", brackets.join(" "))
+            }
+            NKind::Var(v) => {
+                let mut s = self.anno_name(nt);
+                let Some(info) = self.model.type_var_info(*v) else {
+                    return s;
+                };
+                s.push_str(info.name.as_str());
+                if let Some(b) = &info.class_bound {
+                    s.push_str(" extends ");
+                    s.push_str(&self.render_annotated(&self.from_type(b), short));
+                    for i in info.interface_bounds.iter() {
+                        s.push_str(" & ");
+                        s.push_str(&self.render_annotated(&self.from_type(i), short));
+                    }
+                } else if !info.interface_bounds.is_empty() {
+                    s.push_str(" extends ");
+                    for (k, i) in info.interface_bounds.iter().enumerate() {
+                        if k > 0 {
+                            s.push_str(" & ");
+                        }
+                        s.push_str(&self.render_bound(i, short));
+                    }
+                }
+                s
+            }
+            NKind::Wildcard(k, b) => {
+                let mut s = self.anno_name(nt);
+                s.push('?');
+                match (k, b) {
+                    (1, Some(b)) => {
+                        s.push_str(" extends ");
+                        s.push_str(&self.render_annotated(b, short));
+                    }
+                    (2, Some(b)) => {
+                        s.push_str(" super ");
+                        s.push_str(&self.render_annotated(b, short));
+                    }
+                    _ => {}
+                }
+                s
+            }
+        }
+    }
+
+    fn render_bound(&self, t: &Type, short: bool) -> String {
+        match t {
+            Type::TypeVar(v) => self
+                .model
+                .type_var_info(*v)
+                .map(|i| i.name.to_string())
+                .unwrap_or_default(),
+            _ => self.render_annotated(&self.from_type(t), short),
+        }
+    }
+
+    pub fn render_plain(&self, nt: &NType, short: bool) -> String {
+        let mut stripped = nt.clone();
+        strip_tags(&mut stripped);
+        let saved = self.type_use;
+        let s = self.render_annotated_plain(&stripped, short);
+        let _ = saved;
+        s
+    }
+
+    fn render_annotated_plain(&self, nt: &NType, short: bool) -> String {
+        match &nt.kind {
+            NKind::Var(v) => self
+                .model
+                .type_var_info(*v)
+                .map(|i| i.name.to_string())
+                .unwrap_or_default(),
+            NKind::Array(c) => format!("{}[]", self.render_annotated_plain(c, short)),
+            NKind::Class { class, args, outer } => {
+                let mut s = String::new();
+                if let Some(o) = outer {
+                    s.push_str(&self.render_annotated_plain(o, short));
+                    s.push('.');
+                    s.push_str(
+                        self.model
+                            .complete(*class)
+                            .map(|i| i.simple_name.to_string())
+                            .unwrap_or_default()
+                            .as_str(),
+                    );
+                } else if short {
+                    s.push_str(&self.short_class_name(*class));
+                } else {
+                    s.push_str(
+                        &self
+                            .model
+                            .class_name(*class)
+                            .as_str()
+                            .replace(['/', '$'], "."),
+                    );
+                }
+                if !args.is_empty() {
+                    s.push('<');
+                    for (i, a) in args.iter().enumerate() {
+                        if i > 0 {
+                            s.push(',');
+                        }
+                        s.push_str(&self.render_annotated_plain(a, short));
+                    }
+                    s.push('>');
+                }
+                s
+            }
+            NKind::Wildcard(k, b) => match (k, b) {
+                (1, Some(b)) => format!("? extends {}", self.render_annotated_plain(b, short)),
+                (2, Some(b)) => format!("? super {}", self.render_annotated_plain(b, short)),
+                _ => "?".into(),
+            },
+            _ => self.render_annotated(nt, short),
+        }
+    }
+
+    pub fn method_readable(&self, c: ClassId, name: Symbol, params: &[Type], ctor: bool) -> String {
+        let n = if ctor {
+            self.model
+                .complete(c)
+                .map(|i| i.simple_name.to_string())
+                .unwrap_or_default()
+        } else {
+            name.to_string()
+        };
+        let ps: Vec<String> = params
+            .iter()
+            .map(|p| self.render_plain(&self.from_type(p), false))
+            .collect();
+        format!("{n}({})", ps.join(", "))
+    }
+}
+
+fn param_descriptors(desc: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let b = desc.as_bytes();
+    let mut i = 1;
+    while i < b.len() && b[i] != b')' {
+        let start = i;
+        while b[i] == b'[' {
+            i += 1;
+        }
+        if b[i] == b'L' {
+            while b[i] != b';' {
+                i += 1;
+            }
+        }
+        i += 1;
+        out.push(&desc[start..i]);
+    }
+    out
+}
+
+fn strip_tags(nt: &mut NType) {
+    nt.tag = 0;
+    nt.anno = None;
+    match &mut nt.kind {
+        NKind::Class { args, outer, .. } => {
+            for a in args {
+                strip_tags(a);
+            }
+            if let Some(o) = outer {
+                strip_tags(o);
+            }
+        }
+        NKind::Array(c) => strip_tags(c),
+        NKind::Wildcard(_, Some(b)) => strip_tags(b),
+        _ => {}
+    }
+}
+
+fn location_bits(name: &str) -> u32 {
+    match name {
+        "FIELD" => LOC_FIELD,
+        "PARAMETER" => LOC_PARAMETER,
+        "TYPE_BOUND" => LOC_TYPE_BOUND,
+        "RETURN_TYPE" => LOC_RETURN,
+        "TYPE_ARGUMENT" => LOC_TYPE_ARGUMENT,
+        "TYPE_PARAMETER" => LOC_TYPE_PARAMETER,
+        "ARRAY_CONTENTS" => LOC_ARRAY_CONTENTS,
+        "RECORD_COMPONENT" => LOC_RECORD_COMPONENT,
+        "true" => TRUE_VALUE,
+        "false" => UNSPECIFIED,
+        _ => 0,
+    }
+}
+
+fn avalue_bits(v: &AValue) -> u32 {
+    match v {
+        AValue::Array(vs) if vs.is_empty() => UNSPECIFIED,
+        AValue::Array(vs) => vs.iter().fold(0, |b, v| b | avalue_bits(v)),
+        AValue::Enum { name, .. } => location_bits(name.as_str()),
+        AValue::Const { tag: b'Z', value } => match value {
+            crate::ir::Const::Int(0) => UNSPECIFIED,
+            _ => TRUE_VALUE,
+        },
+        _ => 0,
+    }
+}
+
+pub fn status_from_tag(tag: u8) -> u32 {
+    use super::info::{NON_NULL, POTENTIALLY_NULL, POTENTIALLY_UNKNOWN, UNKNOWN};
+    if tag & NONNULL != 0 {
+        NON_NULL
+    } else if tag & NULLABLE != 0 {
+        POTENTIALLY_NULL | POTENTIALLY_UNKNOWN
+    } else {
+        UNKNOWN
+    }
+}
+
+pub type Key = TextSize;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Severity {
+    Ok,
+    LegacyWarning,
+    Unchecked,
+    UncheckedToUnannotated,
+    Mismatch,
+}
+
+impl Severity {
+    pub fn is_any_mismatch(self) -> bool {
+        self > Severity::LegacyWarning
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Compatible,
+    Exact,
+    BoundCheck,
+    BoundSuperCheck,
+    OverrideReturn,
+    Override,
+}
+
+impl Mode {
+    fn required_nullable_matches_all(self) -> bool {
+        matches!(self, Mode::Compatible | Mode::Override)
+    }
+
+    fn to_detail(self) -> Mode {
+        match self {
+            Mode::OverrideReturn | Mode::Override => Mode::Override,
+            _ => Mode::Exact,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Matching {
+    pub severity: Severity,
+    pub at_detail: bool,
+    pub null_status: i32,
+    pub super_hint: Option<NType>,
+    pub warn: bool,
+}
+
+impl Matching {
+    fn new(severity: Severity, null_status: i32) -> Matching {
+        Matching {
+            severity,
+            at_detail: false,
+            null_status,
+            super_hint: None,
+            warn: false,
+        }
+    }
+
+    pub fn ok() -> Matching {
+        Matching::new(Severity::Ok, super::info::UNKNOWN as i32)
+    }
+
+    pub fn ok_non_null() -> Matching {
+        Matching::new(Severity::Ok, super::info::NON_NULL as i32)
+    }
+
+    pub fn is_any_mismatch(&self) -> bool {
+        self.severity.is_any_mismatch()
+    }
+
+    pub fn is_unchecked(&self) -> bool {
+        matches!(
+            self.severity,
+            Severity::Unchecked | Severity::UncheckedToUnannotated
+        )
+    }
+
+    pub fn is_annotated_to_unannotated(&self) -> bool {
+        self.severity == Severity::UncheckedToUnannotated
+    }
+
+    pub fn is_definite_mismatch(&self) -> bool {
+        self.severity == Severity::Mismatch
+    }
+
+    pub fn is_potentially_null_mismatch(&self) -> bool {
+        !self.is_definite_mismatch()
+            && self.null_status != -1
+            && (self.null_status as u32) & super::info::POTENTIALLY_NULL != 0
+    }
+}
+
+fn valid_bits(tag: u8) -> u8 {
+    let t = tag & MASK;
+    if t == MASK { 0 } else { t }
+}
+
+fn wildcard_tag(t: &NType) -> u8 {
+    let own = t.tag & MASK;
+    if own != 0 {
+        return own;
+    }
+    match &t.kind {
+        NKind::Wildcard(k, Some(b)) => {
+            let bt = b.tag & MASK;
+            match k {
+                2 if bt & NULLABLE != 0 => NULLABLE,
+                1 if bt & NONNULL != 0 => NONNULL,
+                _ => 0,
+            }
+        }
+        _ => 0,
+    }
+}
+
+fn required_bits(t: &NType, mode: Mode) -> u8 {
+    let tag = wildcard_tag(t);
+    if tag != 0 {
+        return valid_bits(tag);
+    }
+    match &t.kind {
+        NKind::Wildcard(k, b) => {
+            let bt = b.as_ref().map_or(0, |b| b.tag & MASK);
+            match k {
+                2 if bt == NULLABLE => return NULLABLE,
+                1 if bt == NONNULL => return NONNULL,
+                _ => {}
+            }
+            MASK
+        }
+        NKind::Var(_) => match mode {
+            Mode::BoundCheck | Mode::BoundSuperCheck | Mode::Override | Mode::OverrideReturn => 0,
+            _ => NONNULL,
+        },
+        _ => 0,
+    }
+}
+
+fn provided_bits(t: &NType) -> u8 {
+    let tag = wildcard_tag(t);
+    if tag != 0 {
+        return valid_bits(tag);
+    }
+    match &t.kind {
+        NKind::Wildcard(..) => MASK,
+        _ => 0,
+    }
+}
+
+fn severity_of(
+    required: u8,
+    provided: u8,
+    status: i32,
+    mode: Mode,
+    required_type: &NType,
+) -> Severity {
+    use super::info::{NON_NULL, NULL};
+    if required == provided {
+        return Severity::Ok;
+    }
+    let is_var = matches!(required_type.kind, NKind::Var(_));
+    if required == 0 {
+        return match mode {
+            Mode::Exact => {
+                if provided == NONNULL && !is_var {
+                    Severity::UncheckedToUnannotated
+                } else {
+                    Severity::Ok
+                }
+            }
+            Mode::Compatible | Mode::BoundCheck | Mode::BoundSuperCheck => Severity::Ok,
+            Mode::OverrideReturn => {
+                if provided == NONNULL || !is_var {
+                    Severity::Ok
+                } else {
+                    Severity::Unchecked
+                }
+            }
+            Mode::Override => Severity::Unchecked,
+        };
+    }
+    if required == MASK {
+        if mode == Mode::Exact
+            && provided == NONNULL
+            && let NKind::Wildcard(2, b) = &required_type.kind
+        {
+            if b.as_ref().is_some_and(|b| b.tag & MASK != 0) {
+                return Severity::Ok;
+            }
+            return Severity::UncheckedToUnannotated;
+        }
+        return Severity::Ok;
+    }
+    if required == NONNULL {
+        let fall = |provided: u8| {
+            if provided == 0 {
+                Severity::Unchecked
+            } else {
+                Severity::Mismatch
+            }
+        };
+        return match mode {
+            Mode::Compatible => {
+                if status == NULL as i32 {
+                    Severity::Mismatch
+                } else if status == NON_NULL as i32 {
+                    Severity::Ok
+                } else {
+                    fall(provided)
+                }
+            }
+            Mode::BoundSuperCheck => {
+                if status == NON_NULL as i32 {
+                    Severity::Ok
+                } else {
+                    fall(provided)
+                }
+            }
+            _ => fall(provided),
+        };
+    }
+    if required == NULLABLE {
+        return match mode {
+            Mode::Compatible | Mode::OverrideReturn | Mode::BoundSuperCheck => Severity::Ok,
+            Mode::BoundCheck | Mode::Exact => {
+                if provided == 0 {
+                    Severity::Unchecked
+                } else {
+                    Severity::Mismatch
+                }
+            }
+            Mode::Override => Severity::Mismatch,
+        };
+    }
+    Severity::Ok
+}
+
+fn same_types(required: &NType, provided: &NType) -> bool {
+    if required == provided {
+        return true;
+    }
+    if matches!(required.kind, NKind::Array(_))
+        || matches!(&required.kind, NKind::Class { args, .. } if !args.is_empty())
+    {
+        return false;
+    }
+    let base_eq = match (&required.kind, &provided.kind) {
+        (NKind::Class { class: a, .. }, NKind::Class { class: b, args, .. }) => {
+            a == b && args.is_empty()
+        }
+        (NKind::Var(a), NKind::Var(b)) => a == b,
+        (NKind::Prim(a), NKind::Prim(b)) => a == b,
+        _ => false,
+    };
+    base_eq && required.tag & MASK == provided.tag & MASK
+}
+
+pub fn analyse(
+    required: &NType,
+    provided: &NType,
+    status: i32,
+    mode: Mode,
+    local_flow: bool,
+    reach: &dyn Fn(TypeVarId, TypeVarId) -> bool,
+    zero_dims: &[bool],
+) -> Matching {
+    use super::info::NULL;
+    if matches!(required.kind, NKind::Other) || matches!(provided.kind, NKind::Other) {
+        return Matching::ok();
+    }
+    let mut status = status;
+    if same_types(required, provided) {
+        if required.tag & NONNULL != 0 && required.tag & NULLABLE == 0 {
+            let mut m = Matching::ok_non_null();
+            m.warn = true;
+            return m;
+        }
+        return Matching::ok();
+    }
+    let mut severity = Severity::Ok;
+    let mut ok = Matching::ok();
+    let mut at_detail = false;
+    if let NKind::Array(_) = &required.kind {
+        let req_dims = dim_tags(required);
+        if req_dims.iter().any(|t| *t != 0) {
+            let dims = required.dims();
+            if dims == provided.dims() {
+                let prov_dims = dim_tags(provided);
+                let mut current = status;
+                for (i, &req) in req_dims.iter().enumerate().take(dims + 1) {
+                    let rb = valid_bits(req);
+                    let pb = valid_bits(prov_dims.get(i).copied().unwrap_or(0));
+                    if i == 0
+                        && rb == NULLABLE
+                        && status != -1
+                        && mode.required_nullable_matches_all()
+                    {
+                        if status == NULL as i32 {
+                            break;
+                        }
+                    } else {
+                        if i > 0 {
+                            current = -1;
+                        }
+                        let s = severity_of(
+                            rb,
+                            pb,
+                            current,
+                            if i == 0 { mode } else { mode.to_detail() },
+                            required,
+                        );
+                        if i > 0
+                            && s == Severity::Unchecked
+                            && pb == 0
+                            && rb != 0
+                            && zero_dims.get(i - 1).copied().unwrap_or(false)
+                        {
+                            status = -1;
+                            break;
+                        }
+                        severity = severity.max(s);
+                        if severity == Severity::Mismatch {
+                            if status == NULL as i32 {
+                                return Matching {
+                                    severity,
+                                    at_detail: true,
+                                    null_status: status,
+                                    super_hint: None,
+                                    warn: false,
+                                };
+                            }
+                            return Matching::new(Severity::Mismatch, super::info::UNKNOWN as i32);
+                        }
+                    }
+                    if severity == Severity::Ok {
+                        status = -1;
+                    }
+                }
+            } else if matches!(provided.kind, NKind::Null) && dims > 0 && req_dims[0] == NONNULL {
+                return Matching::new(Severity::Mismatch, super::info::UNKNOWN as i32);
+            }
+        }
+    } else if required.has_null_annotations()
+        || provided.has_null_annotations()
+        || matches!(required.kind, NKind::Var(_))
+    {
+        let rb = required_bits(required, mode);
+        if !(rb == NULLABLE && status != -1 && mode.required_nullable_matches_all()) {
+            let pb = provided_bits(provided);
+            let s = severity_of(rb, pb, status, mode, required);
+            severity = severity.max(s);
+            if severity == Severity::Unchecked
+                && let (NKind::Var(r), NKind::Var(p)) = (&required.kind, &provided.kind)
+                && reach(*p, *r)
+            {
+                severity = Severity::Ok;
+            }
+            if !severity.is_any_mismatch() && pb == NONNULL {
+                ok = Matching::ok_non_null();
+                ok.warn = local_flow || rb == NONNULL;
+            }
+        }
+        if severity != Severity::Mismatch
+            && status != NULL as i32
+            && let (
+                NKind::Class {
+                    class: rc,
+                    args: ra,
+                    outer: ro,
+                },
+                NKind::Class {
+                    class: pc,
+                    args: pa,
+                    outer: po,
+                },
+            ) = (&required.kind, &provided.kind)
+        {
+            if rc == pc && !ra.is_empty() && ra.len() == pa.len() {
+                for (r, p) in ra.iter().zip(pa) {
+                    let m = analyse(r, p, -1, mode.to_detail(), true, reach, &[]);
+                    severity = severity.max(m.severity);
+                    if severity == Severity::Mismatch {
+                        return Matching {
+                            severity,
+                            at_detail: true,
+                            null_status: status,
+                            super_hint: None,
+                            warn: false,
+                        };
+                    } else if severity != Severity::Ok {
+                        at_detail = true;
+                    }
+                }
+            }
+            if let (Some(r), Some(p)) = (ro, po) {
+                let m = analyse(r, p, -1, mode, true, reach, &[]);
+                severity = severity.max(m.severity);
+            }
+        }
+    }
+    if !severity.is_any_mismatch() {
+        return ok;
+    }
+    Matching {
+        severity,
+        at_detail,
+        null_status: status,
+        super_hint: None,
+        warn: false,
+    }
+}
+
+fn dim_tags(t: &NType) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut cur = t;
+    while let NKind::Array(c) = &cur.kind {
+        out.push(cur.tag & MASK);
+        cur = c;
+    }
+    out.push(cur.tag & MASK);
+    out
+}
+
+fn parse_external(text: &str) -> FxHashMap<String, String> {
+    let tail = |l: &str| -> String { l.split_whitespace().next().unwrap_or("").to_string() };
+    let lines: Vec<&str> = text.lines().collect();
+    let mut map = FxHashMap::default();
+    let mut i = 1;
+    while i < lines.len() && lines[i].starts_with(" <") {
+        i += 1;
+    }
+    while i < lines.len() {
+        let selector = lines[i].trim();
+        i += 1;
+        if selector.is_empty() {
+            continue;
+        }
+        let Some(raw) = lines.get(i).filter(|l| l.starts_with(' ')) else {
+            continue;
+        };
+        i += 1;
+        let Some(annotated) = lines.get(i).filter(|l| l.starts_with(' ')) else {
+            continue;
+        };
+        i += 1;
+        if selector.starts_with("super ") {
+            continue;
+        }
+        let raw = tail(&raw[1..]);
+        let annotated = tail(&annotated[1..]);
+        if raw.contains('(') {
+            map.insert(format!("{selector}{raw}"), annotated);
+        } else {
+            map.insert(format!("{selector}:{raw}"), annotated);
+        }
+    }
+    map
+}
+
+fn external_mark(s: &[u8], i: &mut usize) -> Option<u8> {
+    let tag = match s.get(*i) {
+        Some(b'0') => NULLABLE,
+        Some(b'1') => NONNULL,
+        _ => return None,
+    };
+    *i += 1;
+    Some(tag)
+}
+
+fn external_set(nt: &mut Option<&mut NType>, tag: Option<u8>) {
+    if let (Some(n), Some(t)) = (nt.as_deref_mut(), tag) {
+        n.tag = (n.tag & !MASK) | t;
+        n.anno = None;
+    }
+}
+
+fn external_type(s: &[u8], i: &mut usize, mut nt: Option<&mut NType>) {
+    let Some(&c) = s.get(*i) else {
+        return;
+    };
+    *i += 1;
+    match c {
+        b'L' => {
+            let tag = external_mark(s, i);
+            external_set(&mut nt, tag);
+            let mut args = match nt {
+                Some(NType {
+                    kind: NKind::Class { args, .. },
+                    ..
+                }) => Some(args),
+                _ => None,
+            };
+            while let Some(&b) = s.get(*i) {
+                *i += 1;
+                match b {
+                    b';' => return,
+                    b'<' => {
+                        let mut k = 0;
+                        while let Some(&b) = s.get(*i) {
+                            if b == b'>' {
+                                *i += 1;
+                                break;
+                            }
+                            let target = args.as_deref_mut().and_then(|a| a.get_mut(k));
+                            external_arg(s, i, target);
+                            k += 1;
+                        }
+                    }
+                    b'.' => {
+                        let _ = external_mark(s, i);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        b'T' => {
+            let tag = external_mark(s, i);
+            external_set(&mut nt, tag);
+            while let Some(&b) = s.get(*i) {
+                *i += 1;
+                if b == b';' {
+                    break;
+                }
+            }
+        }
+        b'[' => {
+            let tag = external_mark(s, i);
+            external_set(&mut nt, tag);
+            let component = match nt {
+                Some(NType {
+                    kind: NKind::Array(c),
+                    ..
+                }) => Some(&mut **c),
+                _ => None,
+            };
+            external_type(s, i, component);
+        }
+        _ => {}
+    }
+}
+
+fn external_arg(s: &[u8], i: &mut usize, mut nt: Option<&mut NType>) {
+    match s.get(*i) {
+        Some(b'*') => {
+            *i += 1;
+            let tag = external_mark(s, i);
+            external_set(&mut nt, tag);
+        }
+        Some(b'+' | b'-') => {
+            *i += 1;
+            let tag = external_mark(s, i);
+            external_set(&mut nt, tag);
+            let bound = match nt {
+                Some(NType {
+                    kind: NKind::Wildcard(_, Some(b)),
+                    ..
+                }) => Some(&mut **b),
+                _ => None,
+            };
+            external_type(s, i, bound);
+        }
+        _ => external_type(s, i, nt),
+    }
+}
+
+fn external_method(sig: &str, params: &mut [NType], ret: &mut NType) {
+    let s = sig.as_bytes();
+    let mut i = 0;
+    if s.first() == Some(&b'<') {
+        let mut depth = 0;
+        while let Some(&b) = s.get(i) {
+            i += 1;
+            match b {
+                b'<' => depth += 1,
+                b'>' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if s.get(i) != Some(&b'(') {
+        return;
+    }
+    i += 1;
+    let mut k = 0;
+    while s.get(i).is_some_and(|b| *b != b')') {
+        external_type(s, &mut i, params.get_mut(k));
+        k += 1;
+    }
+    i += 1;
+    external_type(s, &mut i, Some(ret));
+}

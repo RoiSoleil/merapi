@@ -23,6 +23,7 @@ pub struct Walker<'a> {
     pub(super) ctxs: Vec<Ctx>,
     pub(super) cur: usize,
     cond_status: FxHashMap<TextSize, u32>,
+    pub(super) cond_branches: FxHashMap<TextSize, (u32, u32)>,
     slots: Vec<Ufi>,
     bool_updates: FxHashMap<TextSize, (Var, bool, bool)>,
     tainted: &'a Tainted,
@@ -33,6 +34,8 @@ pub struct Walker<'a> {
     in_else_if: bool,
     pub out: Vec<Diagnostic>,
     pub dead_compounds: Vec<TextSize>,
+    pub(super) nulls: Option<&'a super::nulls::Nulls<'a>>,
+    pub(super) ret_type: Option<super::nulls::NType>,
 }
 
 pub(super) fn strip(n: &SyntaxNode) -> SyntaxNode {
@@ -98,7 +101,7 @@ fn label_text(t: Option<merapi_syntax::SyntaxToken>) -> Option<String> {
     t.map(|t| ast::token_name(&t).to_string())
 }
 
-fn trimmed(node: &SyntaxNode) -> String {
+pub(super) fn trimmed(node: &SyntaxNode) -> String {
     node.text()
         .to_string()
         .split_whitespace()
@@ -134,6 +137,7 @@ impl<'a> Walker<'a> {
             ctxs: Vec::new(),
             cur: 0,
             cond_status: FxHashMap::default(),
+            cond_branches: FxHashMap::default(),
             slots: Vec::new(),
             bool_updates: FxHashMap::default(),
             tainted,
@@ -144,6 +148,8 @@ impl<'a> Walker<'a> {
             in_else_if: false,
             out: Vec::new(),
             dead_compounds: Vec::new(),
+            nulls: None,
+            ret_type: None,
         }
     }
 
@@ -171,6 +177,28 @@ impl<'a> Walker<'a> {
             (Some(_), k) if k == em::POTENTIAL_NULL_LOCAL => em::POTENTIAL_NULL_UNBOXING,
             (_, k) => k,
         };
+        if let Some(n) = self.nulls {
+            if key == em::POTENTIAL_NULL_LOCAL
+                && s.specd & super::nulls::NULLABLE != 0
+                && n.type_use
+            {
+                let name = n.nullable_name.clone();
+                self.report(em::DEREFERENCING_NULLABLE, &[&name], s.range);
+                return;
+            }
+            if s.specd & super::nulls::NONNULL != 0
+                && (key == em::REDUNDANT_CHECK_ON_NON_NULL || key == em::NON_NULL_COMPARED_TO_NULL)
+            {
+                let key = if key == em::REDUNDANT_CHECK_ON_NON_NULL {
+                    em::REDUNDANT_CHECK_ON_SPECD_NON_NULL_LOCAL
+                } else {
+                    em::SPECD_NON_NULL_LOCAL_COMPARISON
+                };
+                let name = n.nonnull_name.clone();
+                self.report(key, &[&s.name, &name], s.range);
+                return;
+            }
+        }
         let arg = if key == em::NULL_UNBOXING || key == em::POTENTIAL_NULL_UNBOXING {
             s.unboxed.clone().unwrap_or_default()
         } else {
@@ -204,6 +232,23 @@ impl<'a> Walker<'a> {
                         continue;
                     }
                     if let Some(body) = child.children().find_map(ast::Block::cast) {
+                        if self.nulls_active() {
+                            self.ret_type = if child.kind() == METHOD_DECL {
+                                child
+                                    .children_with_tokens()
+                                    .filter_map(|t| t.into_token())
+                                    .find(|t| t.kind() == IDENT)
+                                    .and_then(|t| {
+                                        self.facts
+                                            .nulls
+                                            .as_ref()
+                                            .and_then(|n| n.returns.get(&t.text_range().start()))
+                                            .cloned()
+                                    })
+                            } else {
+                                None
+                            };
+                        }
                         let mut flow = self.member_root();
                         let stmts: Vec<SyntaxNode> =
                             body.statements().map(|s| s.syntax().clone()).collect();
@@ -228,6 +273,7 @@ impl<'a> Walker<'a> {
                     if tainted.covers(self.file, &child) {
                         continue;
                     }
+                    self.ret_type = None;
                     if let Some(f) = ast::FieldDecl::cast(child.clone()) {
                         for d in f.declarators() {
                             if let Some(init) = d.initializer() {
@@ -235,11 +281,31 @@ impl<'a> Walker<'a> {
                                 let flow =
                                     Flow::U(self.expr(init.syntax(), flow).unconditional_inits());
                                 self.check_npe_by_unboxing(init.syntax(), &flow);
+                                if self.nulls_active()
+                                    && let Some(name) = d.name()
+                                    && let Some(fd) =
+                                        self.facts.nulls.as_ref().and_then(|n| {
+                                            n.field_decls.get(&name.text_range().start())
+                                        })
+                                {
+                                    let status = self.null_status(init.syntax(), &flow);
+                                    let ty = fd.ty.clone();
+                                    let tag = fd.decl_tag;
+                                    self.check_assignment(
+                                        &ty,
+                                        tag,
+                                        false,
+                                        init.syntax(),
+                                        status,
+                                        &flow,
+                                    );
+                                }
                             }
                         }
                     }
                 }
                 ENUM_CONSTANT => {
+                    self.ret_type = None;
                     if !tainted.covers(self.file, &child) {
                         for n in child.children().filter(|n| n.kind() == ARG_LIST) {
                             let flow = self.member_root();
@@ -271,10 +337,12 @@ impl<'a> Walker<'a> {
     fn local_type(&mut self, body: &SyntaxNode, flow: &Flow) {
         let saved_outer = self.outer.replace((flow.clone(), self.cur));
         let saved_cur = self.cur;
+        let saved_ret = self.ret_type.take();
         let tainted = self.tainted;
         self.members(body, body, tainted);
         self.cur = saved_cur;
         self.outer = saved_outer;
+        self.ret_type = saved_ret;
     }
 
     fn placed(&self, l: &Local) -> Local {
@@ -300,6 +368,7 @@ impl<'a> Walker<'a> {
         self.ctxs.clear();
         self.slots.clear();
         self.cond_status.clear();
+        self.cond_branches.clear();
         let flow = Flow::U(Ufi::initial());
         self.ctxs.push(Ctx::new(Kind::Root, None, 0, &flow));
         self.cur = 0;
@@ -318,6 +387,9 @@ impl<'a> Walker<'a> {
         let name = ast::Parameter::cast(p.clone()).and_then(|p| p.name());
         if let Some(l) = self.decl_local(name) {
             self.rl_declare(&l);
+            if self.nulls_active() {
+                self.seed_parameter(&l, flow);
+            }
             if !flow.unconditional_inits().has_null_info_for(l.var) {
                 flow.mark_null_status(l.var, UNKNOWN);
             }
@@ -342,7 +414,7 @@ impl<'a> Walker<'a> {
         }
     }
 
-    fn subject(&self, e: &SyntaxNode, local: Option<&Local>) -> Subject {
+    pub(super) fn subject(&self, e: &SyntaxNode, local: Option<&Local>) -> Subject {
         let s = strip(e);
         Subject {
             var: local.map(|l| l.var),
@@ -350,6 +422,7 @@ impl<'a> Walker<'a> {
             range: trimmed_range(e),
             unboxed: self.facts.unboxed.get(&self.unbox_key(&s)).cloned(),
             fixed_status: UNKNOWN,
+            specd: local.map_or(0, |l| self.specd_tag(l)),
         }
     }
 
@@ -365,6 +438,23 @@ impl<'a> Walker<'a> {
             return self.unbox_key(i.syntax());
         }
         pos
+    }
+
+    pub(super) fn file_id(&self) -> FileId {
+        self.file
+    }
+
+    pub(super) fn push_diagnostic(&mut self, d: Diagnostic) {
+        if let Some(p) = &d.primary
+            && self.tainted.in_collision(self.file, p.span.range)
+        {
+            return;
+        }
+        self.out.push(d);
+    }
+
+    pub(super) fn null_status_of(&self, e: &SyntaxNode, flow: &Flow) -> u32 {
+        self.null_status(e, flow)
     }
 
     fn null_status(&self, e: &SyntaxNode, flow: &Flow) -> u32 {
@@ -387,7 +477,7 @@ impl<'a> Walker<'a> {
                     if self.facts.constants.contains(&pos) {
                         NON_NULL
                     } else {
-                        UNKNOWN
+                        self.annotated_status(&e).unwrap_or(UNKNOWN)
                     }
                 }
             },
@@ -395,10 +485,11 @@ impl<'a> Walker<'a> {
                 if self.facts.constants.contains(&pos) {
                     NON_NULL
                 } else {
-                    UNKNOWN
+                    self.annotated_status(&e).unwrap_or(UNKNOWN)
                 }
             }
-            METHOD_CALL | ARRAY_ACCESS | SUPER_EXPR => UNKNOWN,
+            METHOD_CALL | ARRAY_ACCESS => self.annotated_status(&e).unwrap_or(UNKNOWN),
+            SUPER_EXPR => UNKNOWN,
             CAST_EXPR => cast_operand(&e).map_or(UNKNOWN, |i| self.null_status(&i, flow)),
             ASSIGN_EXPR => {
                 let a = ast::AssignExpr::cast(e.clone());
@@ -461,6 +552,9 @@ impl<'a> Walker<'a> {
                 flow = self.stmt(&s, flow);
             }
             self.merge_finally_null_info(self.cur, &flow);
+            if self.syn_fields() {
+                self.expire_checked_fields(self.cur);
+            }
             if self.rl_on() {
                 self.rl_clean_up_unassigned(&s, &flow);
             }
@@ -531,7 +625,7 @@ impl<'a> Walker<'a> {
                 let mut flow = flow;
                 if let Some(lock) = s.lock() {
                     flow = Flow::U(self.expr(lock.syntax(), flow).unconditional_inits());
-                    self.check_npe(lock.syntax(), &mut flow);
+                    self.check_npe_ttl(lock.syntax(), &mut flow, 1);
                 }
                 match s.body() {
                     Some(b) => {
@@ -550,6 +644,9 @@ impl<'a> Walker<'a> {
                 if let Some(e) = &ret {
                     flow = self.expr(e, flow);
                     self.check_npe_by_unboxing(e, &flow);
+                    if self.nulls_active() {
+                        self.check_return(e, &flow);
+                    }
                     if self.rl_on() && flow.reach_mode() == REACHABLE {
                         flow = self.rl_return_expression(e, flow);
                     }
@@ -563,6 +660,9 @@ impl<'a> Walker<'a> {
                     self.rl_exit(&flow, loc, ret.as_ref());
                 }
                 self.record_abrupt_exit(self.cur);
+                if self.syn_fields() {
+                    self.expire_checked_fields(self.cur);
+                }
                 Flow::dead_end()
             }
             ast::Stmt::ThrowStmt(t) => {
@@ -659,9 +759,14 @@ impl<'a> Walker<'a> {
             None if self.rl_on() => self.rl_clean_up_after_assignment(false, init.syntax()),
             None => {}
         }
-        let status = self.null_status(init.syntax(), &flow);
+        let mut status = self.null_status(init.syntax(), &flow);
         if let Some(l) = local {
             flow.mark_as_definitely_assigned(l.var);
+            if self.nulls_active()
+                && let Some(t) = self.decl_type(&l).cloned()
+            {
+                status = self.check_assignment(&t, t.tag, true, init.syntax(), status, &flow);
+            }
             if !l.var.base {
                 flow.mark_null_status(l.var, status);
             }
@@ -748,6 +853,11 @@ impl<'a> Walker<'a> {
         let cond = cond.syntax().clone();
         let incoming = flow.clone();
         let condition_flow = self.expr(&cond, flow);
+        let syn = self.syn_fields();
+        let null_fields = (syn
+            && ast::BinaryExpr::cast(strip(&cond))
+                .is_some_and(|b| matches!(b.op(), Some(EQ2 | NEQ))))
+        .then(|| self.checked_field_keys(self.cur, NULL));
         let initial = Self::initial_level(&incoming);
         let opt = self.optimized(&cond);
         self.check_npe_by_unboxing(&cond, &incoming);
@@ -779,6 +889,21 @@ impl<'a> Walker<'a> {
             }
             self.update_on_bool(&cond, &mut then_flow, true);
             then_flow = self.stmt(t.syntax(), then_flow);
+            if syn && t.syntax().kind() != BLOCK {
+                self.expire_checked_fields(self.cur);
+            }
+        }
+        if syn {
+            self.expire_checked_fields(self.cur);
+            let then_exit = then_flow.tag() & UNREACHABLE_OR_DEAD != 0;
+            if let Some(keys) = null_fields
+                && (otherwise.is_some() || then_exit)
+            {
+                let ttl = if otherwise.is_some() { 1 } else { 2 };
+                for k in keys {
+                    self.record_checked_field(self.cur, k, ttl, NON_NULL);
+                }
+            }
         }
         if let Some(e) = &otherwise {
             if self.opts.unnecessary_else
@@ -801,6 +926,9 @@ impl<'a> Walker<'a> {
                 self.in_else_if = true;
             }
             else_flow = self.stmt(e.syntax(), else_flow);
+            if syn && e.syntax().kind() != BLOCK {
+                self.expire_checked_fields(self.cur);
+            }
         }
         if self.rl_on() {
             self.rl_correlate_null_checked_field(&cond, &then_flow, &mut else_flow);
@@ -1276,7 +1404,7 @@ impl<'a> Walker<'a> {
         if let Some(it) = f.iterable() {
             flow = Flow::U(self.expr(it.syntax(), flow).unconditional_inits());
             let mut probe = flow.clone();
-            self.check_npe(it.syntax(), &mut probe);
+            self.check_npe_ttl(it.syntax(), &mut probe, 1);
         }
         let element = f
             .variable()
@@ -1349,7 +1477,22 @@ impl<'a> Walker<'a> {
         let mut flow = flow;
         if let Some(sel) = &selector {
             flow = Flow::U(self.expr(sel.syntax(), flow).unconditional_inits());
-            if self.local_of(sel.syntax()).is_some_and(|l| !l.var.base) {
+            if self.nulls_active() {
+                let contains_null = block.as_ref().is_some_and(|b| {
+                    b.syntax().descendants().any(|n| {
+                        n.kind() == LITERAL
+                            && ast::Literal::cast(n.clone()).and_then(|l| l.kind()) == Some(NULL_KW)
+                            && n.ancestors().any(|a| a.kind() == SWITCH_LABEL)
+                    })
+                });
+                let is_ref = self.provided_type(sel.syntax()).is_reference()
+                    || self.local_of(sel.syntax()).is_some_and(|l| !l.var.base);
+                if !contains_null && is_ref {
+                    self.check_npe_ttl(sel.syntax(), &mut flow, 1);
+                } else {
+                    self.check_npe_by_unboxing(sel.syntax(), &flow);
+                }
+            } else if self.local_of(sel.syntax()).is_some_and(|l| !l.var.base) {
                 self.check_npe(sel.syntax(), &mut flow);
             } else {
                 self.check_npe_by_unboxing(sel.syntax(), &flow);
@@ -1382,6 +1525,25 @@ impl<'a> Walker<'a> {
                 if l.is_default() || l.syntax().descendants().any(|n| n.kind() == DEFAULT_LABEL) {
                     has_default = true;
                 }
+                if l.is_default()
+                    && matches!(case, ast::SwitchCase::SwitchRule(_))
+                    && let Some(sel) = &selector
+                {
+                    let sel = sel.syntax();
+                    if let Some(local) = self
+                        .local_of(sel)
+                        .filter(|_| strip(sel).kind() == NAME_EXPR)
+                    {
+                        if !local.var.base {
+                            entry.mark_as_definitely_non_null(local.var);
+                        }
+                    } else if self.syn_fields()
+                        && self.provided_type(sel).is_reference()
+                        && (strip(sel).kind() == FIELD_ACCESS || self.is_reference_field(sel))
+                    {
+                        self.record_checked_reference(ci, sel, 2, NON_NULL);
+                    }
+                }
                 if l.syntax().descendants().any(|n| n.kind() == CASE_PATTERN) {
                     patterns = true;
                 }
@@ -1390,16 +1552,18 @@ impl<'a> Walker<'a> {
                     .descendants()
                     .filter(|n| n.kind() == TYPE_PATTERN)
                 {
-                    for d in p
-                        .descendants()
-                        .filter(|n| n.kind() == VARIABLE_DECLARATOR || n.kind() == PARAMETER)
-                    {
-                        let tok = d
-                            .children_with_tokens()
-                            .filter_map(|t| t.into_token())
-                            .find(|t| t.kind() == IDENT);
-                        if let Some(local) = self.decl_local(tok) {
-                            entry.mark_as_definitely_assigned(local.var);
+                    let tok = p
+                        .children_with_tokens()
+                        .filter_map(|t| t.into_token())
+                        .find(|t| t.kind() == IDENT);
+                    if let Some(local) = self.decl_local(tok) {
+                        entry.mark_as_definitely_assigned(local.var);
+                        let nested = p
+                            .ancestors()
+                            .skip(1)
+                            .take_while(|a| a != l.syntax())
+                            .any(|a| a.kind() == RECORD_PATTERN);
+                        if !nested {
                             entry.mark_as_definitely_non_null(local.var);
                         }
                     }
@@ -1415,6 +1579,9 @@ impl<'a> Walker<'a> {
                     }
                 }
             }
+            if self.syn_fields() {
+                self.expire_checked_fields(ci);
+            }
             match case {
                 ast::SwitchCase::SwitchGroup(g) => {
                     case_inits = Flow::U(
@@ -1427,6 +1594,9 @@ impl<'a> Walker<'a> {
                         level = self.complain(s.syntax(), &case_inits, level);
                         if level < COMPLAINED_UNREACHABLE {
                             case_inits = self.stmt(s.syntax(), case_inits);
+                            if self.syn_fields() {
+                                self.expire_checked_fields(ci);
+                            }
                         }
                     }
                 }
@@ -1464,6 +1634,9 @@ impl<'a> Walker<'a> {
                             f
                         }
                     };
+                    if self.syn_fields() {
+                        self.expire_checked_fields(ci);
+                    }
                     self.record_break_from(ci, &out);
                     case_inits = Flow::dead_end();
                 }
@@ -1708,6 +1881,9 @@ impl<'a> Walker<'a> {
         let had = self.ctxs[ci].tag & HIDE_NULL_COMPARISON_WARNING;
         self.ctxs[ci].tag |= HIDE_NULL_COMPARISON_WARNING;
         let cond_flow = self.expr(&cond, flow.clone());
+        if self.syn_fields() {
+            self.extend_checked_fields(ci, 1);
+        }
         self.ctxs[ci].tag = (self.ctxs[ci].tag & !HIDE_NULL_COMPARISON_WARNING) | had;
         let assert_when_true = cond_flow.inits_when_true().unconditional_inits();
         let mut assert_info = cond_flow.inits_when_false();
@@ -1915,6 +2091,9 @@ impl<'a> Walker<'a> {
             return flow;
         };
         self.record_abrupt_exit(target);
+        if self.syn_fields() {
+            self.expire_checked_fields(target);
+        }
         let mut u = flow.unconditional_inits();
         let mut c = Some(self.cur);
         while let Some(i) = c {
@@ -1940,6 +2119,9 @@ impl<'a> Walker<'a> {
             return flow;
         };
         self.record_abrupt_exit(target);
+        if self.syn_fields() {
+            self.expire_checked_fields(target);
+        }
         let mut u = flow.unconditional_inits();
         let mut c = Some(self.cur);
         while let Some(i) = c {
@@ -2030,6 +2212,10 @@ impl<'a> Walker<'a> {
     }
 
     fn check_npe(&mut self, e: &SyntaxNode, flow: &mut Flow) -> bool {
+        self.check_npe_ttl(e, flow, 0)
+    }
+
+    fn check_npe_ttl(&mut self, e: &SyntaxNode, flow: &mut Flow, ttl: i32) -> bool {
         let s = strip(e);
         if matches!(s.kind(), CONDITIONAL_EXPR | SWITCH_EXPR) {
             let status = self
@@ -2049,6 +2235,11 @@ impl<'a> Walker<'a> {
                 }
             }
             return true;
+        }
+        if self.nulls_active()
+            && let Some(done) = self.null_check_npe(e, ttl)
+        {
+            return done;
         }
         let Some(local) = self.local_of(e) else {
             return false;
@@ -2120,6 +2311,7 @@ impl<'a> Walker<'a> {
                 subject: s.clone(),
                 check: IN_UNBOXING,
                 info,
+                mismatch: None,
             });
             return;
         }
@@ -2134,6 +2326,7 @@ impl<'a> Walker<'a> {
             subject: s.clone(),
             check,
             info: Some(flow.unconditional_copy()),
+            mismatch: None,
         });
     }
 
@@ -2477,6 +2670,7 @@ impl<'a> Walker<'a> {
             subject: s.clone(),
             check,
             info: None,
+            mismatch: None,
         });
     }
 
@@ -2539,6 +2733,12 @@ impl<'a> Walker<'a> {
             let Some(var) = s.var else {
                 continue;
             };
+            if c == ASSIGN_TO_NONNULL {
+                if let Some(mm) = &rec.mismatch {
+                    self.deferred_mismatch(mm, flow.null_status(var), defer, parent, &flow);
+                }
+                continue;
+            }
             if defer {
                 if let Some(p) = parent {
                     self.record_using_null_reference(p, s, check, &mut flow);
@@ -2622,6 +2822,12 @@ impl<'a> Walker<'a> {
             let Some(var) = s.var else {
                 continue;
             };
+            if c == ASSIGN_TO_NONNULL {
+                if let Some(mm) = &rec.mismatch {
+                    self.deferred_mismatch(mm, flow.null_status(var), defer, parent, &flow);
+                }
+                continue;
+            }
             let unboxing = c & CHECK_MASK & !HIDE_NULL_COMPARISON_WARNING_MASK == CAN_ONLY_NULL
                 && s.unboxed.is_some();
             let mut handled = false;
@@ -2801,6 +3007,9 @@ impl<'a> Walker<'a> {
                 }
             }
         }
+        if self.nulls_active() {
+            self.analyse_arguments(node, &flow);
+        }
         flow
     }
 
@@ -2882,6 +3091,9 @@ impl<'a> Walker<'a> {
             self.ctxs[ci].tag |= INSIDE_NEGATION;
         }
         let cond = self.expr(arg, flow.clone());
+        if self.syn_fields() {
+            self.extend_checked_fields(ci, 2);
+        }
         self.ctxs[ci].tag = saved;
         let (pass, mut fail) = if pass_on_true {
             (
@@ -2921,6 +3133,8 @@ impl<'a> Walker<'a> {
             } else {
                 out.mark_as_definitely_non_null(l.var);
             }
+        } else if !expect_null && self.syn_fields() && self.is_reference_field(arg) {
+            self.record_checked_reference(self.cur, arg, 3, NON_NULL);
         }
         if will_fail {
             out.set_reach_mode(UNREACHABLE_BY_NULLANALYSIS);
@@ -2942,7 +3156,7 @@ impl<'a> Walker<'a> {
                 let mut flow = Flow::U(self.expr(&recv, flow).unconditional_inits());
                 self.rl_field_receiver_acquisition(&recv, &mut flow);
                 if !self.facts.static_fields.contains(&crate::attr::pref(node)) {
-                    self.check_npe(&recv, &mut flow);
+                    self.check_npe_ttl(&recv, &mut flow, 1);
                 }
                 flow
             }
@@ -2953,7 +3167,12 @@ impl<'a> Walker<'a> {
                     flow = Flow::U(self.expr(r.syntax(), flow).unconditional_inits());
                     let is_static = self.facts.static_calls.contains(&crate::attr::pref(node));
                     if !is_static {
-                        self.check_npe(r.syntax(), &mut flow);
+                        let ttl = if node.parent().is_some_and(|p| p.kind() == EXPR_STMT) {
+                            3
+                        } else {
+                            2
+                        };
+                        self.check_npe_ttl(r.syntax(), &mut flow, ttl);
                     }
                 }
                 let resources = self.rl_on() && flow.reach_mode() == REACHABLE;
@@ -2975,6 +3194,9 @@ impl<'a> Walker<'a> {
                     }
                 }
                 self.record_abrupt_exit(self.cur);
+                if self.syn_fields() {
+                    self.expire_checked_fields(self.cur);
+                }
                 flow
             }
             ARRAY_CREATION_EXPR => {
@@ -3018,7 +3240,7 @@ impl<'a> Walker<'a> {
                 let mut flow = flow;
                 if let Some(arr) = a.as_ref().and_then(|a| a.array()) {
                     flow = Flow::U(self.expr(arr.syntax(), flow).unconditional_inits());
-                    self.check_npe(arr.syntax(), &mut flow);
+                    self.check_npe_ttl(arr.syntax(), &mut flow, 1);
                 }
                 if let Some(idx) = a.and_then(|a| a.index()) {
                     flow = Flow::U(self.expr(idx.syntax(), flow).unconditional_inits());
@@ -3057,6 +3279,15 @@ impl<'a> Walker<'a> {
                     return flow;
                 };
                 let saved_cur = self.cur;
+                let saved_ret = self.ret_type.take();
+                if self.nulls_active() {
+                    self.ret_type = self
+                        .facts
+                        .nulls
+                        .as_ref()
+                        .and_then(|n| n.lambda_returns.get(&crate::attr::pref(node)))
+                        .cloned();
+                }
                 let ci = self.push_ctx(Kind::Lambda, &flow);
                 self.ctxs[ci].tag &= !(DEFER_NULL_DIAGNOSTIC | PREEMPT_NULL_DIAGNOSTIC);
                 self.ctxs[ci].conditional_level = -1;
@@ -3071,12 +3302,16 @@ impl<'a> Walker<'a> {
                 } else if let Some(e) = l.body_expr() {
                     let f = self.expr(e.syntax(), lambda_flow);
                     self.check_npe_by_unboxing(e.syntax(), &f);
+                    if self.nulls_active() && f.reach_mode() == REACHABLE {
+                        self.check_lambda_expression(e.syntax(), &f);
+                    }
                     if self.rl_on() && f.reach_mode() == REACHABLE {
                         self.rl_return_expression(e.syntax(), f);
                     }
                 }
                 self.rl_pop_scope(prev);
                 self.cur = saved_cur;
+                self.ret_type = saved_ret;
                 flow
             }
             SWITCH_EXPR => {
@@ -3213,13 +3448,20 @@ impl<'a> Walker<'a> {
             Some(EQ2 | NEQ) => self.equal(node, &lhs, &rhs, b.op() == Some(EQ2), flow),
             _ => {
                 let string = self.is_string_concat(node);
+                let expire = !string && b.op() != Some(AMP) && self.syn_fields();
                 let mut flow = Flow::U(self.expr(&lhs, flow).unconditional_inits());
                 if !string {
                     self.check_npe(&lhs, &mut flow);
                 }
+                if expire {
+                    self.expire_checked_fields(self.cur);
+                }
                 let mut flow = Flow::U(self.expr(&rhs, flow).unconditional_inits());
                 if !string {
                     self.check_npe(&rhs, &mut flow);
+                }
+                if expire {
+                    self.expire_checked_fields(self.cur);
                 }
                 self.record_abrupt_exit(self.cur);
                 flow
@@ -3388,6 +3630,10 @@ impl<'a> Walker<'a> {
             return self.expr(rhs, merged);
         }
         let left = self.expr(lhs, flow.clone());
+        let negation_expire = |w: &Self| w.syn_fields() && w.ctxs[w.cur].tag & INSIDE_NEGATION != 0;
+        if negation_expire(self) {
+            self.expire_checked_fields(self.cur);
+        }
         let mut right = Flow::U(left.inits_when_true().unconditional_copy());
         let previous = right.reach_mode();
         if opt == Some(false) && right.reach_mode() & UNREACHABLE == 0 {
@@ -3396,6 +3642,9 @@ impl<'a> Walker<'a> {
         }
         self.update_on_bool(lhs, &mut right, true);
         let right = self.expr(rhs, right);
+        if negation_expire(self) {
+            self.expire_checked_fields(self.cur);
+        }
         self.check_npe_by_unboxing(lhs, &flow);
         self.check_npe_by_unboxing(rhs, &left.inits_when_true());
         let mut rf = right.inits_when_false();
@@ -3411,12 +3660,23 @@ impl<'a> Walker<'a> {
         let opt = self.optimized(lhs);
         if opt == Some(false) {
             let merged = Flow::U(self.expr(lhs, flow).unconditional_inits());
-            return self.expr(rhs, merged);
+            if self.syn_fields() {
+                self.expire_checked_fields(self.cur);
+            }
+            let merged = self.expr(rhs, merged);
+            if self.syn_fields() {
+                self.expire_checked_fields(self.cur);
+            }
+            return merged;
         }
         let ci = self.cur;
         let old = self.ctxs[ci].tag & INSIDE_NEGATION;
         self.ctxs[ci].tag |= INSIDE_NEGATION;
         let left = self.expr(lhs, flow.clone());
+        let positive_expire = |w: &Self| w.syn_fields() && w.ctxs[w.cur].tag & INSIDE_NEGATION == 0;
+        if positive_expire(self) {
+            self.expire_checked_fields(self.cur);
+        }
         if old == 0 {
             self.ctxs[ci].tag &= !INSIDE_NEGATION;
         }
@@ -3428,6 +3688,9 @@ impl<'a> Walker<'a> {
         }
         self.update_on_bool(lhs, &mut right, false);
         let right = self.expr(rhs, right);
+        if positive_expire(self) {
+            self.expire_checked_fields(self.cur);
+        }
         self.check_npe_by_unboxing(lhs, &flow);
         self.check_npe_by_unboxing(rhs, &left.inits_when_false());
         let mut rt = right.safe_inits_when_true();
@@ -3495,17 +3758,39 @@ impl<'a> Walker<'a> {
                 right_checked = self.expression_non_null_comparison(rhs, check_equality);
             }
         }
-        if !left_checked
-            && let Some(l) = self.local_of(lhs)
-            && !l.var.base
-        {
-            self.check_variable_comparison(lhs, &l, right_status, eq, result);
+        if !left_checked {
+            if let Some(l) = self.local_of(lhs) {
+                if !l.var.base {
+                    self.check_variable_comparison(lhs, &l, right_status, eq, result);
+                }
+            } else if matches!(right_status, NON_NULL | NULL)
+                && self.syn_fields()
+                && self.is_reference_field(lhs)
+            {
+                let info = if check_equality {
+                    right_status
+                } else {
+                    null_inverse(right_status)
+                };
+                self.record_checked_reference(ci, lhs, 1, info);
+            }
         }
-        if !right_checked
-            && let Some(l) = self.local_of(rhs)
-            && !l.var.base
-        {
-            self.check_variable_comparison(rhs, &l, left_status, eq, result);
+        if !right_checked {
+            if let Some(l) = self.local_of(rhs) {
+                if !l.var.base {
+                    self.check_variable_comparison(rhs, &l, left_status, eq, result);
+                }
+            } else if matches!(left_status, NON_NULL | NULL)
+                && self.syn_fields()
+                && self.is_reference_field(rhs)
+            {
+                let info = if check_equality {
+                    left_status
+                } else {
+                    null_inverse(left_status)
+                };
+                self.record_checked_reference(ci, rhs, 1, info);
+            }
         }
         if left_checked || right_checked {
             if check_equality {
@@ -3521,6 +3806,11 @@ impl<'a> Walker<'a> {
     }
 
     fn expression_non_null_comparison(&mut self, e: &SyntaxNode, check_for_null: bool) -> bool {
+        if self.nulls_active()
+            && let Some(r) = self.annotated_non_null_comparison(e, check_for_null)
+        {
+            return r;
+        }
         let location = strip(e);
         let mut x = location.clone();
         loop {
@@ -3676,6 +3966,9 @@ impl<'a> Walker<'a> {
             );
             when_true = Some(t);
         } else {
+            if self.syn_fields() && self.is_reference_field(&e) {
+                self.record_checked_reference(self.cur, &e, 1, NON_NULL);
+            }
             flow = Flow::U(self.expr(&e, flow).unconditional_inits());
         }
         if let Some(p) = i.pattern() {
@@ -3734,6 +4027,12 @@ impl<'a> Walker<'a> {
         self.update_on_bool(&cond, &mut true_flow, true);
         let true_flow = self.expr(&t, true_flow);
         self.check_npe_by_unboxing(&t, &true_flow);
+        let syn = self.syn_fields();
+        let mut if_true_status = None;
+        if syn {
+            if_true_status = Some(self.null_status(&t, &true_flow));
+            self.expire_checked_fields(self.cur);
+        }
         let mut false_flow = flow.inits_when_false();
         if opt_true && mode & UNREACHABLE == 0 {
             false_flow.set_reach_mode(UNREACHABLE_OR_DEAD);
@@ -3742,12 +4041,23 @@ impl<'a> Walker<'a> {
             }
         }
         self.update_on_bool(&cond, &mut false_flow, false);
+        let syn_false = syn
+            && ast::BinaryExpr::cast(strip(&cond))
+                .is_some_and(|b| matches!(b.op(), Some(EQ2 | NEQ)));
+        if syn_false {
+            self.syntactic_false_branch(&cond, &flow);
+        }
         let false_flow = self.expr(&f, false_flow);
         self.check_npe_by_unboxing(&f, &false_flow);
+        let mut if_false_status = None;
+        if syn_false {
+            if_false_status = Some(self.null_status(&f, &false_flow));
+            self.expire_checked_fields(self.cur);
+        }
         self.ctxs[self.cur].conditional_level -= 1;
         let status;
         let mut merged = if opt_true {
-            status = self.null_status(&t, &true_flow);
+            status = if_true_status.unwrap_or_else(|| self.null_status(&t, &true_flow));
             let mut m = true_flow.clone();
             m.add_potential_initializations_from(&false_flow);
             m
@@ -3757,8 +4067,10 @@ impl<'a> Walker<'a> {
             m.add_potential_initializations_from(&true_flow);
             m
         } else {
-            let ts = self.null_status(&t, &true_flow);
-            let fs = self.null_status(&f, &false_flow);
+            let ts = if_true_status.unwrap_or_else(|| self.null_status(&t, &true_flow));
+            let fs = if_false_status.unwrap_or_else(|| self.null_status(&f, &false_flow));
+            if_true_status = Some(ts);
+            if_false_status = Some(fs);
             status = if ts == fs {
                 ts
             } else if true_flow.reach_mode() != REACHABLE {
@@ -3790,6 +4102,15 @@ impl<'a> Walker<'a> {
             Flow::C(tt.merged_with(&ft), tf.merged_with(&ff))
         };
         self.cond_status.insert(node.text_range().start(), status);
+        if self.nulls_active() {
+            self.cond_branches.insert(
+                node.text_range().start(),
+                (
+                    if_true_status.unwrap_or(u32::MAX),
+                    if_false_status.unwrap_or(u32::MAX),
+                ),
+            );
+        }
         merged.set_reach_mode(mode);
         merged
     }
@@ -3868,8 +4189,50 @@ impl<'a> Walker<'a> {
         if let Some(l) = &local {
             flow.mark_as_definitely_assigned(l.var);
         }
-        let status = self.null_status(&rhs, &flow);
-        if let Some(l) = &local
+        let mut status = self.null_status(&rhs, &flow);
+        if self.nulls_active() {
+            if let Some(l) = &local {
+                if let Some(t) = self.decl_type(l).cloned() {
+                    if status == NULL && !first && !l.var.base {
+                        let s = self.subject(&lhs, Some(l));
+                        self.record_using_null_reference(
+                            self.cur,
+                            &s,
+                            CAN_ONLY_NULL | IN_ASSIGNMENT,
+                            &mut flow,
+                        );
+                    }
+                    let checked = self.check_assignment(&t, t.tag, true, &rhs, status, &flow);
+                    if !l.var.base {
+                        flow.mark_null_status(l.var, checked);
+                        self.mark_finally_null_status(self.cur, l.var, checked);
+                    }
+                    status = u32::MAX;
+                }
+            } else if let Some(f) = self
+                .facts
+                .nulls
+                .as_ref()
+                .and_then(|n| n.fields.get(&crate::attr::pref(&lhs)))
+            {
+                let ty = f.ty.clone();
+                let tag = f.decl_tag;
+                let checked = self.check_assignment(&ty, tag, false, &rhs, status, &flow);
+                if checked == NON_NULL
+                    && self.syn_fields()
+                    && matches!(strip(&lhs).kind(), NAME_EXPR | FIELD_ACCESS)
+                {
+                    let ttl = if node.parent().is_some_and(|p| p.kind() == EXPR_STMT) {
+                        2
+                    } else {
+                        1
+                    };
+                    self.record_checked_reference(self.cur, &lhs, ttl, NON_NULL);
+                }
+            }
+        }
+        if status != u32::MAX
+            && let Some(l) = &local
             && !l.var.base
         {
             if status == NULL && !first {
@@ -3977,4 +4340,12 @@ fn label_referenced(node: &SyntaxNode, label: &str) -> bool {
         }
     }
     false
+}
+
+fn null_inverse(status: u32) -> u32 {
+    match status {
+        NULL => NON_NULL,
+        NON_NULL => NULL,
+        s => s,
+    }
 }

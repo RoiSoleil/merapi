@@ -863,6 +863,10 @@ impl Flow {
         self.each(|u| u.mark_as_definitely_null(v));
     }
 
+    pub fn mark_potentially_null_bit(&mut self, v: Var) {
+        self.each(|u| u.mark_potentially_null_bit(v));
+    }
+
     pub fn mark_null_status(&mut self, v: Var, status: u32) {
         self.each(|u| u.mark_null_status(v, status));
     }

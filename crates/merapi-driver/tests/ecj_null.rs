@@ -1,0 +1,216 @@
+use std::path::Path;
+use std::process::Command;
+
+use merapi_testkit::jdk::{self, Jdk};
+
+const OUTER: &str = r#"package p;
+
+import ANNOTATIONS.*;
+
+public class Outer {
+    public class Inner {
+        public Inner(@NonNull String s, @Nullable String t) {}
+    }
+
+    public class Gen<T> {
+        public Gen(@NonNull String s, T t) {}
+    }
+
+    public static class Nested {
+        public Nested(@Nullable String s, @NonNull String t) {}
+    }
+
+    public enum E {
+        A("a", null);
+
+        E(@NonNull String s, @Nullable String t) {}
+
+        public static void use(@Nullable String s, @NonNull String t) {}
+    }
+}
+"#;
+
+const CLIENT: &str = r#"import p.Outer;
+
+public class C {
+    void f(Outer o) {
+        o.new Inner(null, null);
+        o.new Gen<String>(null, null);
+        new Outer.Nested(null, null);
+        Outer.E.use(null, null);
+    }
+}
+"#;
+
+const RETURNS: &str = r#"import java.util.function.Supplier;
+import org.eclipse.jdt.annotation.*;
+
+public class R {
+    interface S { @NonNull String get(); }
+
+    Supplier<String> field = () -> { return null; };
+
+    @NonNull String lambda() {
+        Supplier<String> s = () -> { return null; };
+        S t = () -> { return null; };
+        S u = () -> null;
+        Supplier<String> v = () -> null;
+        return "";
+    }
+
+    @Nullable String afterAnonymous() {
+        Object o = new Object() {
+            @NonNull String inner() { return "x"; }
+        };
+        return null;
+    }
+
+    @NonNull String afterLocalClass() {
+        class L {
+            @Nullable String inner() { return null; }
+        }
+        return null;
+    }
+}
+"#;
+
+fn write(root: &Path, path: &str, text: &str) {
+    let file = root.join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, text).unwrap();
+}
+
+fn write_annotations(root: &Path, dir: &str, package: &str, target: &str) -> Vec<String> {
+    let folder = package.replace('.', "/");
+    ["NonNull", "Nullable"]
+        .iter()
+        .map(|name| {
+            let path = format!("{dir}/{folder}/{name}.java");
+            let text = format!(
+                "package {package};\n\nimport java.lang.annotation.*;\n\n\
+                 @Retention(RetentionPolicy.CLASS)\n@Target({target})\n\
+                 public @interface {name} {{}}\n"
+            );
+            write(root, &path, &text);
+            path
+        })
+        .collect()
+}
+
+fn ecj_problems(jdk: &Jdk, dir: &Path, args: &[&str]) -> Vec<String> {
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(dir)
+        .env("JAVA_HOME", &jdk.home)
+        .args([
+            "--mode=ecj",
+            "-21",
+            "-proc:none",
+            "-d",
+            "none",
+            "-warn:-unused",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    stderr
+        .lines()
+        .chain(stdout.lines())
+        .filter(|l| {
+            !l.starts_with("----") && !l.contains(".java (at line") && !l.contains("problem")
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn returns_are_checked_against_their_own_lambda_or_method() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let mut args = vec!["-warn:+nullAnnot".to_string(), "-cp".into(), "src".into()];
+    args.extend(write_annotations(
+        work.path(),
+        "src",
+        "org.eclipse.jdt.annotation",
+        "ElementType.TYPE_USE",
+    ));
+    write(work.path(), "src/R.java", RETURNS);
+    args.push("src/R.java".into());
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    assert_eq!(
+        ecj_problems(&jdk, work.path(), &args),
+        [
+            "\tS t = () -> { return null; };",
+            "\t                     ^^^^",
+            "Null type mismatch: required '@NonNull String' but the provided value is null",
+            "\tS u = () -> null;",
+            "\t            ^^^^",
+            "Null type mismatch: required '@NonNull String' but the provided value is null",
+            "\treturn null;",
+            "\t       ^^^^",
+            "Null type mismatch: required '@NonNull String' but the provided value is null",
+        ]
+    );
+}
+
+#[test]
+fn javac_compiled_type_annotations_skip_synthetic_constructor_parameters() {
+    javac_compiled_constructor_parameters(
+        "org.eclipse.jdt.annotation",
+        "ElementType.TYPE_USE",
+        "-warn:+nullAnnot",
+    );
+}
+
+#[test]
+fn javac_compiled_declaration_annotations_skip_synthetic_constructor_parameters() {
+    javac_compiled_constructor_parameters(
+        "org.foo",
+        "{ElementType.METHOD, ElementType.PARAMETER}",
+        "-warn:+nullAnnot(org.foo.Nullable|org.foo.NonNull|org.foo.NonNullByDefault)",
+    );
+}
+
+fn javac_compiled_constructor_parameters(package: &str, target: &str, option: &str) {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let mut sources = write_annotations(work.path(), "lib", package, target);
+    write(
+        work.path(),
+        "lib/p/Outer.java",
+        &OUTER.replace("ANNOTATIONS", package),
+    );
+    sources.push("lib/p/Outer.java".into());
+    write(work.path(), "src/C.java", CLIENT);
+    let status = Command::new(jdk.javac())
+        .current_dir(work.path())
+        .args(["-d", "lib-out"])
+        .args(&sources)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(
+        ecj_problems(&jdk, work.path(), &[option, "-cp", "lib-out", "src/C.java"]),
+        [
+            "\to.new Inner(null, null);",
+            "\t            ^^^^",
+            "Null type mismatch: required '@NonNull String' but the provided value is null",
+            "\to.new Gen<String>(null, null);",
+            "\t                  ^^^^",
+            "Null type mismatch: required '@NonNull String' but the provided value is null",
+            "\tnew Outer.Nested(null, null);",
+            "\t                       ^^^^",
+            "Null type mismatch: required '@NonNull String' but the provided value is null",
+            "\tOuter.E.use(null, null);",
+            "\t                  ^^^^",
+            "Null type mismatch: required '@NonNull String' but the provided value is null",
+        ]
+    );
+}
