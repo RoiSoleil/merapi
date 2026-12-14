@@ -230,7 +230,6 @@ pub struct Attr<'a, 'c> {
     pub(crate) yields: Vec<crate::switch::YieldCx<'c>>,
     pub(crate) early_lhs: bool,
     pub init_field: Option<Option<u32>>,
-    pub(crate) anno_group: u32,
     pub(crate) find_local: Option<TextSize>,
     pub(crate) find_probe: Option<Type>,
 }
@@ -381,7 +380,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             yields: Vec::new(),
             early_lhs: false,
             init_field: None,
-            anno_group: 0,
             find_local: None,
             find_probe: None,
             scope: {
@@ -1759,12 +1757,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.cx.sources.options.ecj.active && decl.declarators().all(|d| d.name().is_none()) {
             self.diags.truncate(diag_mark);
         }
-        let merge_group = if decl.declarators().count() > 1 {
-            self.anno_group += 1;
-            self.anno_group
-        } else {
-            0
-        };
+        let shared_dims = (decl.declarators().count() > 1)
+            .then(|| decl.declarators().last().map_or(0, |d| d.dims()));
+        let mut merge_group = 0;
         for d in decl.declarators() {
             let Some(name_tok) = d.name() else {
                 continue;
@@ -1792,6 +1787,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                         kind: VarKind::Local,
                     },
                 );
+                if shared_dims.is_some() && merge_group == 0 {
+                    merge_group = local.index() as u32 + 1;
+                }
                 let mut annos = Vec::new();
                 if let Some(t) = &ty_node {
                     let (collected, preceding_len) = self.collect_type_annos_parts(
@@ -1801,9 +1799,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                         vec![(0u8, 0u8); d.dims()],
                     );
                     annos = collected;
-                    if merge_group > 0 {
+                    if let Some(last) = shared_dims {
                         for anno in annos.iter_mut().skip(preceding_len) {
                             anno.2 = merge_group;
+                            crate::annotate::rebase_dims(&mut anno.1, d.dims(), last);
                         }
                     }
                     let mark = self.diags.len();

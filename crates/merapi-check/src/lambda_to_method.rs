@@ -515,6 +515,11 @@ impl<'t, 'a> Lowering<'t, 'a> {
                 }
             }
         };
+        for v in table.iter_mut() {
+            for anno in v.annos.iter_mut().filter(|a| a.2 != 0) {
+                anno.2 = map(LocalId(anno.2 - 1)).0 + 1;
+            }
+        }
         let remap = Remap { map: &map };
         for p in l.params.iter_mut() {
             remap.id(p);

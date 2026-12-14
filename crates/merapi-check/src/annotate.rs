@@ -2000,6 +2000,12 @@ pub(crate) fn type_array_depth(syntax: Option<&ast::Type>) -> usize {
     depth
 }
 
+pub(crate) fn rebase_dims(path: &mut Vec<(u8, u8)>, from: usize, to: usize) {
+    if from != to && path.len() >= from {
+        path.splice(..from, std::iter::repeat_n((0u8, 0u8), to));
+    }
+}
+
 pub(crate) fn insert_varargs_level(list: &mut [PathAnno], at: usize, levels: usize) {
     for (_, path, _) in list.iter_mut() {
         if path.len() >= at && path[..at].iter().all(|step| *step == (0u8, 0u8)) {
@@ -2493,7 +2499,16 @@ fn collect_annotations(
             ));
         }
         if let Some((t, dims, _)) = &raw {
-            types.extend(cx.inner(attr, Some(t), &finfo.ty, *dims, TypeTarget::Field));
+            let mut inner = cx.inner(attr, Some(t), &finfo.ty, *dims, TypeTarget::Field);
+            if let Some(ast::Member::FieldDecl(f)) = members.get(member)
+                && f.declarators().count() > 1
+            {
+                let last = f.declarators().last().map_or(0, |d| d.dims());
+                for tc in &mut inner {
+                    rebase_dims(&mut tc.path, *dims, last);
+                }
+            }
+            types.extend(inner);
         }
         types.extend(element_types);
         if !a.decl.is_empty() || !types.is_empty() {

@@ -241,21 +241,26 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 let handler = self.entry_with(&state_try, vt);
                 let types = self.handler_types(h);
                 if let Handler::User(c) = h {
+                    let mut seq = 0;
                     for ((ty, _), annos) in c.types.iter().zip(c.annos.iter()) {
                         if matches!(ty, Type::Error) {
                             continue;
                         }
                         let ct = self.class_ref(ty);
                         for (anno, path, _) in annos {
-                            self.code_annos.push((
-                                anno.clone(),
-                                path.clone(),
-                                0x42,
-                                TargetInfo::Catch {
-                                    start: start.0,
-                                    catch_type: ct,
-                                },
+                            self.catch_annos.push((
+                                (self.table_seq(), c.param.index() as u32, 0, seq),
+                                (
+                                    anno.clone(),
+                                    path.clone(),
+                                    0x42,
+                                    TargetInfo::Catch {
+                                        start: start.0,
+                                        catch_type: ct,
+                                    },
+                                ),
                             ));
+                            seq += 1;
                         }
                     }
                 }
@@ -326,9 +331,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 let slot = self.declare(c.param, false);
                 let ty = self.local_ty(c.param);
                 self.store_local(slot, &ty);
-                for s in &c.body.stmts {
-                    self.gen_stmt(s);
-                }
+                self.gen_block(&c.body);
                 self.close_scope(limit);
                 self.stat_begin(c.body.end);
             }

@@ -130,6 +130,7 @@ struct HandlerEntry {
 struct Table<'u> {
     vars: &'u [LocalVar],
     slots: Vec<Option<u16>>,
+    seq: u32,
 }
 
 struct OpenVar {
@@ -139,9 +140,10 @@ struct OpenVar {
     descriptor: String,
     signature: Option<String>,
     annos: Vec<merapi_check::annotate::PathAnno>,
+    order: (u32, u32),
     code: u8,
     kind: VarKind,
-    ranges: Vec<(Label, Label)>,
+    ranges: Vec<(Label, Label, u32)>,
     open_range: Option<(Label, usize)>,
 }
 
@@ -154,6 +156,7 @@ pub struct MethodGen<'a, 'u> {
     pub member_refs: FxHashMap<(MemberRef, bool), u16>,
     code: CodeBuilder,
     tables: Vec<Table<'u>>,
+    tables_entered: u32,
     next_reg: u16,
     lvar: Vec<Option<VT>>,
     state: State,
@@ -167,8 +170,9 @@ pub struct MethodGen<'a, 'u> {
     pending_line: Option<TextSize>,
     targets: FxHashMap<TargetId, JumpEnv>,
     scopes: Vec<Vec<OpenVar>>,
-    lvt: Vec<Lvt>,
-    lvtt: Vec<Lvt>,
+    lvt: Vec<(u32, Lvt)>,
+    lvtt: Vec<(u32, Lvt)>,
+    close_seq: u32,
     local_annos: Vec<crate::annotations::LocalAnno>,
     code_annos: Vec<crate::annotations::CodeAnno>,
     invoke_annos_seen: Vec<TextSize>,
@@ -195,7 +199,7 @@ pub struct MethodGen<'a, 'u> {
     pub proxies_active: bool,
     pub init_redirects: Vec<(MemberRef, u16, Type)>,
     ctor_pos: TextSize,
-    segment_group: u32,
+    pub(crate) catch_annos: Vec<((u32, u32, u32, u32), crate::annotations::CodeAnno)>,
     stored: Vec<bool>,
     suppress_seal: usize,
     unwind_twr_nullable: bool,
@@ -344,6 +348,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 code
             },
             tables: Vec::new(),
+            tables_entered: 0,
             next_reg: 0,
             lvar: Vec::new(),
             state: State::default(),
@@ -358,6 +363,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             scopes: vec![Vec::new()],
             lvt: Vec::new(),
             lvtt: Vec::new(),
+            close_seq: 0,
             local_annos: Vec::new(),
             code_annos: Vec::new(),
             invoke_annos_seen: Vec::new(),
@@ -387,7 +393,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             proxies_active: false,
             init_redirects: Vec::new(),
             ctor_pos: TextSize::from(0),
-            segment_group: 0,
+            catch_annos: Vec::new(),
             stored: Vec::new(),
             suppress_seal: 0,
             unwind_twr_nullable: false,
@@ -427,6 +433,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     slot: 0,
                     start,
                     annos: Vec::new(),
+                    order: (0, 0),
                     code: 0x40,
                     kind: VarKind::Param,
                     ranges: Vec::new(),
@@ -455,7 +462,13 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.tables.push(Table {
             vars,
             slots: vec![None; vars.len()],
+            seq: self.tables_entered,
         });
+        self.tables_entered += 1;
+    }
+
+    pub(crate) fn table_seq(&self) -> u32 {
+        self.tables.last().map_or(0, |t| t.seq)
     }
 
     pub fn leave_table(&mut self) {
@@ -610,6 +623,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             return 0;
         };
         let var = &table.vars[id.index()];
+        let table_seq = table.seq;
         let slot = self.next_reg;
         table.slots[id.index()] = Some(slot);
         let w = width(&var.ty);
@@ -650,6 +664,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     } else {
                         var.annos.clone()
                     },
+                    order: (table_seq, id.index() as u32),
                     code: if var.kind == VarKind::Resource {
                         0x41
                     } else {
@@ -745,6 +760,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             }
         }
         for (si, vi, open) in actions {
+            self.close_seq += 1;
+            let seq = self.close_seq;
             let Some(v) = self.scopes.get_mut(si).and_then(|s| s.get_mut(vi)) else {
                 continue;
             };
@@ -755,7 +772,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             } else if let Some((start, stamp)) = v.open_range.take()
                 && self.insns > stamp
             {
-                v.ranges.push((start, at));
+                v.ranges.push((start, at, seq));
             }
         }
     }
@@ -764,49 +781,57 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         let tracked =
             matches!(v.kind, VarKind::Binding | VarKind::PreservedBinding) || !v.ranges.is_empty();
         let mut segments = v.ranges;
+        self.close_seq += 1;
+        let seq = self.close_seq;
         if let Some((start, stamp)) = v.open_range
             && self.insns > stamp
         {
-            segments.push((start, end));
+            segments.push((start, end, seq));
         }
         if segments.is_empty() {
-            if tracked || !self.code_bound(v.start) {
+            if tracked || v.open_range.is_some() || !self.code_bound(v.start) {
                 return;
             }
-            segments.push((v.start, end));
+            segments.push((v.start, end, seq));
         }
-        let group = if segments.len() > 1 && tracked {
-            self.segment_group += 1;
-            0x8000_0000 | self.segment_group
-        } else {
-            0
-        };
         let name = self.pool.utf8(v.name.as_str());
         let descriptor = self.pool.utf8(&v.descriptor);
         if let Some(sig) = &v.signature {
             let signature = self.pool.utf8(sig);
-            for (start, end) in &segments {
-                self.lvtt.push(Lvt {
+            for (start, end, seq) in &segments {
+                self.lvtt.push((
+                    *seq,
+                    Lvt {
+                        start: *start,
+                        end: *end,
+                        name,
+                        descriptor: signature,
+                        index: v.slot,
+                    },
+                ));
+            }
+        }
+        for (start, end, seq) in &segments {
+            self.lvt.push((
+                *seq,
+                Lvt {
                     start: *start,
                     end: *end,
                     name,
-                    descriptor: signature,
+                    descriptor,
                     index: v.slot,
-                });
-            }
+                },
+            ));
         }
-        for (start, end) in &segments {
-            self.lvt.push(Lvt {
-                start: *start,
-                end: *end,
-                name,
-                descriptor,
-                index: v.slot,
-            });
-        }
-        for (anno, path, own_group) in &v.annos {
-            let anno_group = if group != 0 { group } else { *own_group };
-            for (start, end) in &segments {
+        let mut shared = 0;
+        for (seq, (anno, path, group)) in v.annos.iter().enumerate() {
+            let key = if *group != 0 {
+                shared += 1;
+                (v.order.0, *group - 1, 1, shared - 1)
+            } else {
+                (v.order.0, v.order.1, 0, seq as u32)
+            };
+            for (start, end, seq) in &segments {
                 self.local_annos.push((
                     anno.clone(),
                     path.clone(),
@@ -814,7 +839,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     *start,
                     *end,
                     v.slot,
-                    anno_group,
+                    key,
+                    *seq,
                 ));
             }
         }
@@ -826,11 +852,6 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             .any(|slot| self.stored.get(slot).copied().unwrap_or(false));
         let initialized = (saved.0 as usize..self.lvar.len())
             .any(|slot| self.lvar[slot].is_some() && self.state.is_defined(slot));
-        let fresh_label = self
-            .frames
-            .last()
-            .map(|f| f.0)
-            .filter(|l| self.fresh_at == self.insns && self.fresh.contains(l));
         if initialized {
             let deferred = std::mem::take(&mut self.deferred_breaks);
             for l in &deferred {
@@ -859,6 +880,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         if !vars.is_empty() {
             self.flush_goto();
             let end = self.code.here();
+            let mut vars = vars;
+            vars.sort_by_key(|v| v.slot);
             for v in vars {
                 self.close_var(v, end);
             }
@@ -875,8 +898,6 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             && at == self.insns
             && self.alive
             && self.pending_goto.is_none()
-            && (self.fresh_at == self.insns && self.fresh.contains(&label)
-                || fresh_label == Some(label))
         {
             self.frame_here(label);
         }
@@ -977,77 +998,77 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             .unwrap_or(self.code.attributes.len());
         let ranks = self.code.label_ranks();
         let rank = |l: Label| ranks.get(l.id() as usize).copied().unwrap_or(u32::MAX);
-        self.lvt.sort_by_key(|e| (rank(e.end), e.index));
-        self.lvtt.sort_by_key(|e| (rank(e.end), e.index));
-        self.local_annos.sort_by_key(|e| (rank(e.4), e.5));
+        self.lvt.sort_by_key(|(seq, e)| (rank(e.end), *seq));
+        self.lvtt.sort_by_key(|(seq, e)| (rank(e.end), *seq));
+        self.local_annos.sort_by_key(|e| (rank(e.4), e.7));
         if self.opts.vars && !self.lvt.is_empty() {
-            let lvt = std::mem::take(&mut self.lvt);
+            let lvt = std::mem::take(&mut self.lvt)
+                .into_iter()
+                .map(|(_, e)| e)
+                .collect();
             self.code
                 .attributes
                 .insert(at, CodeAttr::LocalVariableTable(lvt));
             at += 1;
         }
         if self.opts.vars && !self.lvtt.is_empty() {
-            let lvtt = std::mem::take(&mut self.lvtt);
+            let lvtt = std::mem::take(&mut self.lvtt)
+                .into_iter()
+                .map(|(_, e)| e)
+                .collect();
             self.code
                 .attributes
                 .insert(at, CodeAttr::LocalVariableTypeTable(lvtt));
-            at += 1;
         }
-        if !self.local_annos.is_empty() || !self.code_annos.is_empty() {
+        if !self.local_annos.is_empty()
+            || !self.code_annos.is_empty()
+            || !self.catch_annos.is_empty()
+        {
             let mut entries: Vec<crate::annotations::CodeAnno> =
                 std::mem::take(&mut self.code_annos);
-            let mut merged: Vec<(usize, u32)> = Vec::new();
+            let mut keyed = std::mem::take(&mut self.catch_annos);
             let local_annos = std::mem::take(&mut self.local_annos);
-            for (anno, path, code, start, end, index, group) in local_annos.iter().cloned() {
+            for (anno, path, code, start, end, index, key, _) in local_annos.iter().cloned() {
                 let repeats = local_annos
                     .iter()
-                    .filter(|(_, p, c, s, e, i, _)| {
-                        *p == path && *c == code && *s == start && *e == end && *i == index
+                    .filter(|(_, p, c, s, e, i, k, _)| {
+                        *p == path
+                            && *c == code
+                            && *s == start
+                            && *e == end
+                            && *i == index
+                            && k.2 == key.2
                     })
                     .count();
                 let target = LocalVarTarget { start, end, index };
-                let existing = if group > 0 {
-                    merged
-                        .iter()
-                        .find(|(entry, g)| {
-                            *g == group
-                                && entries[*entry].0 == anno
-                                && entries[*entry].1 == path
-                                && entries[*entry].2 == code
-                        })
-                        .map(|(entry, _)| *entry)
-                } else {
-                    None
-                };
+                let existing = keyed.iter_mut().find(|(k, entry)| {
+                    *k == key && entry.2 == code && matches!(entry.3, TargetInfo::LocalVar(_))
+                });
                 match existing {
-                    Some(entry) => {
-                        if let TargetInfo::LocalVar(targets) = &mut entries[entry].3 {
-                            for _ in 0..repeats {
-                                targets.push(target.clone());
-                            }
-                        }
+                    Some((_, (_, _, _, TargetInfo::LocalVar(targets)))) => {
+                        targets.extend(std::iter::repeat_n(target, repeats));
                     }
-                    None => {
-                        merged.push((entries.len(), group));
-                        entries.push((
+                    _ => keyed.push((
+                        key,
+                        (
                             anno,
                             path,
                             code,
                             TargetInfo::LocalVar(vec![target; repeats]),
-                        ));
-                    }
+                        ),
+                    )),
                 }
             }
+            keyed.sort_by_key(|(k, _)| *k);
+            entries.extend(keyed.into_iter().map(|(_, entry)| entry));
             let mut emitter = crate::annotations::Emitter {
                 model: self.model,
                 descriptors: Vec::new(),
                 last_default: (0, 0),
             };
-            for attr in emitter.code_annotations(self.pool, &entries) {
-                self.code.attributes.insert(at, attr);
-                at += 1;
-            }
+            self.code
+                .attributes
+                .extend(emitter.code_annotations(self.pool, &entries));
         }
         (self.code, self.uses_indy)
     }
