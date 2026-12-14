@@ -12988,3 +12988,54 @@ fn static_instance_messages_read_like_ecj() {
         ])
     );
 }
+
+#[test]
+fn diamond_type_parameter_bounds_like_ecj() {
+    let sub = ("Sub.java", "class Sub { static class Inner<X> {} }\n");
+    let syntax = "Syntax error on token \"<\", ? expected after this token";
+    let incorrect = "Incorrect number of arguments for type Sub.Inner<X>; it cannot be parameterized with arguments <>";
+    for (qm, expected) in [
+        (
+            "class QM<T extends Sub.Inner<>> { void m(T t) {} }\n",
+            &[syntax][..],
+        ),
+        (
+            "class QM<T extends Sub.Inner<> & java.io.Serializable> { void m(T t) {} }\n",
+            &[incorrect][..],
+        ),
+        (
+            "class QM<T extends java.util.List<Sub.Inner<>>> { void m(T t) {} }\n",
+            &[syntax][..],
+        ),
+        (
+            "class QM<T extends java.util.List<Sub.Inner<> > & java.io.Serializable> { void m(T t) {} }\n",
+            &[incorrect][..],
+        ),
+        (
+            "class QM<T extends java.util.List<? extends Sub.Inner<>>> { void m(T t) {} }\n",
+            &[syntax][..],
+        ),
+        (
+            "class QM<T extends Sub.Inner<>[]> { void m(T t) {} }\n",
+            &[incorrect][..],
+        ),
+    ] {
+        let Some(lines) = ecj_problems(&[sub, ("QM.java", qm)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines.as_slice(), expected, "{qm}");
+    }
+    let Some(lines) = ecj_problems(
+        &[
+            sub,
+            (
+                "QM.java",
+                "class QM<T extends Sub.Inner<T>> { Sub.Inner<String> f = new Sub.Inner<>(); <U> U pick(U u) { return u; } Sub.Inner<String> g = this.<Sub.Inner<String>>pick(f); }\n",
+            ),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(lines, Vec::<String>::new());
+}

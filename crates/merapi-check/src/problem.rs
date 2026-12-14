@@ -230,13 +230,22 @@ struct MethodSyntax {
     bounds: FxHashMap<String, String>,
 }
 
+fn bound_has_diamond(ty: &ast::Type) -> bool {
+    ty.syntax().descendants().any(|node| {
+        node.kind() == CLASS_TYPE
+            && ast::ClassType::cast(node)
+                .is_some_and(|ct| ct.type_arguments().is_some_and(|args| args.is_diamond()))
+    })
+}
+
 fn type_bounds(params: ast::TypeParameters) -> FxHashMap<String, String> {
     let mut out = FxHashMap::default();
     for param in params.params() {
         if let Some(name) = param.name() {
             let bound = param
                 .bounds()
-                .first()
+                .into_iter()
+                .find(|ty| !bound_has_diamond(ty))
                 .map(|t| t.syntax().text().to_string());
             if let Some(bound) = bound {
                 out.insert(name.text().to_string(), bound);

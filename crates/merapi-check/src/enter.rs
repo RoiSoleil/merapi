@@ -4998,6 +4998,54 @@ impl Sources {
             }
             for (j, b) in bounds.iter().enumerate() {
                 let ty = scope.resolve_type(b, diagnostics);
+                if self.options.ecj.active {
+                    let mut diamond_diags = 0;
+                    for node in b.syntax().descendants() {
+                        if node.kind() != CLASS_TYPE {
+                            continue;
+                        }
+                        let Some(ct) = ast::ClassType::cast(node) else {
+                            continue;
+                        };
+                        if !ct.type_arguments().is_some_and(|args| args.is_diamond()) {
+                            continue;
+                        }
+                        let mut sink = Vec::new();
+                        let resolved =
+                            scope.resolve_type(&ast::Type::ClassType(ct.clone()), &mut sink);
+                        let Some(class) = resolved.class_id() else {
+                            continue;
+                        };
+                        let formals = scope.param_count(class);
+                        let name = if let Some(index) = self.class_index(class) {
+                            let mut name = scope.ecj_short_class_name(class);
+                            if formals != 0 {
+                                let vars: Vec<_> = self
+                                    .class_vars(index)
+                                    .iter()
+                                    .map(|(n, _)| n.as_str())
+                                    .collect();
+                                name.push_str(&format!("<{}>", vars.join(",")));
+                            }
+                            name
+                        } else {
+                            crate::unused::Short(scope.model).short_class(class)
+                        };
+                        let error = if formals == 0 {
+                            Diagnostic::error(messages::TYPE_DOESNT_TAKE_PARAMS)
+                        } else {
+                            Diagnostic::error(messages::WRONG_NUMBER_TYPE_ARGS)
+                                .arg(formals.to_string())
+                        };
+                        diagnostics
+                            .push(error.arg(name).arg("").at(scope.supertype_name_span(&ct)));
+                        diamond_diags += 1;
+                    }
+                    if diamond_diags > 0 {
+                        bound_diagnosed = true;
+                        continue;
+                    }
+                }
                 if matches!(ty, Type::Error) {
                     bound_diagnosed = true;
                     if j == 0 {
@@ -5095,6 +5143,9 @@ impl Sources {
                 }
             }
             let info = &mut vars[start + i];
+            if class_bound.is_none() && interface_bounds.is_empty() && bound_diagnosed {
+                class_bound = Some(self.syms.object_type());
+            }
             info.class_bound = class_bound;
             info.interface_bounds = interface_bounds.into_boxed_slice();
             info.bound_diagnosed = bound_diagnosed;

@@ -65,6 +65,7 @@ basic/deprecation-signature-order
 basic/diamond-anonymous
 basic/diamond-anonymous-ctor-signature
 basic/diamond-binary-class-throws-var
+basic/diamond-type-parameter-bound-valid
 basic/eager-capture-lambda-return
 basic/enum-basic
 basic/enum-features
@@ -630,6 +631,7 @@ errors/diamond-anonymous
 errors/diamond-anonymous-inaccessible-argument
 errors/diamond-enclosing-type
 errors/diamond-source-class-throws-var
+errors/diamond-type-parameter-bound
 errors/duplicate-class
 errors/duplicate-local-classes
 errors/duplicate-type-parameters

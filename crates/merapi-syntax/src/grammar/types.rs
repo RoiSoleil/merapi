@@ -309,6 +309,58 @@ pub(crate) fn type_parameters(p: &mut Parser<'_>) {
     m.complete(p, TYPE_PARAMETERS);
 }
 
+fn type_bound(p: &mut Parser<'_>) -> bool {
+    let err_start = p.errors.len();
+    let Some(mut ty) = parse_type(p) else {
+        return false;
+    };
+    if !p.ecj {
+        return false;
+    }
+    let end = p.position();
+    let mut decisions = Vec::new();
+    for i in err_start..p.errors.len() {
+        let (gt_index, error) = &p.errors[i];
+        if error.key != messages::ILLEGAL_START_OF_TYPE || *gt_index == 0 {
+            continue;
+        }
+        let gt_index = *gt_index as usize;
+        if gt_index >= end {
+            continue;
+        }
+        let lt_back = end - gt_index + 1;
+        if p.nth_prev(lt_back) != LT {
+            continue;
+        }
+        let close = error.range;
+        let joined = if gt_index + 1 < end {
+            let next_back = end - gt_index - 1;
+            p.nth_prev(next_back) == GT && p.nth_prev_range(next_back).start() == close.end()
+        } else {
+            p.at(GT) && p.current_range().start() == close.end()
+        };
+        decisions.push((i, joined, p.nth_prev_range(lt_back)));
+    }
+    let mut remove = Vec::new();
+    let mut transformed = false;
+    for (i, joined, open) in decisions {
+        if joined {
+            let (_, error) = &mut p.errors[i];
+            error.key = messages::EXPECTED_AFTER_THIS_TOKEN;
+            error.args = vec!["<".into(), "?".into()];
+            error.range = open;
+            ty.change_kind(p, ERROR);
+            transformed = true;
+        } else {
+            remove.push(i);
+        }
+    }
+    for i in remove.into_iter().rev() {
+        p.errors.remove(i);
+    }
+    transformed
+}
+
 fn type_parameter(p: &mut Parser<'_>) {
     let m = p.start();
     type_annotations(p);
@@ -324,11 +376,14 @@ fn type_parameter(p: &mut Parser<'_>) {
     if p.at(EXTENDS_KW) {
         let b = p.start();
         p.bump(EXTENDS_KW);
-        parse_type(p);
+        let mut poisoned = type_bound(p);
         while p.eat(AMP) {
-            parse_type(p);
+            poisoned |= type_bound(p);
         }
-        b.complete(p, TYPE_BOUND);
+        let mut bound = b.complete(p, TYPE_BOUND);
+        if poisoned {
+            bound.change_kind(p, ERROR);
+        }
     }
     m.complete(p, TYPE_PARAMETER);
 }
