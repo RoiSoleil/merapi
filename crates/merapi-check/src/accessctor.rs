@@ -283,7 +283,14 @@ fn directly_or_indirectly_local(model: &Model, class: ClassId) -> bool {
     }
 }
 
-pub fn access_constructors(model: &Model, units: &mut Vec<ClassUnit>, major_version: u16) {
+pub fn access_constructors(
+    model: &Model,
+    units: &mut Vec<ClassUnit>,
+    major_version: u16,
+) -> (
+    FxHashMap<MemberRef, MemberRef>,
+    FxHashMap<MemberRef, MethodUnit>,
+) {
     let mut found: Vec<(TextSize, MemberRef)> = Vec::new();
     for u in units.iter() {
         let current = u.class;
@@ -297,7 +304,7 @@ pub fn access_constructors(model: &Model, units: &mut Vec<ClassUnit>, major_vers
     }
     found.sort_by_key(|(pos, _)| *pos);
     let mut used: Vec<MemberRef> = Vec::new();
-    for (_, m) in found {
+    for &(_, m) in &found {
         if !used.contains(&m) {
             used.push(m);
         }
@@ -326,26 +333,27 @@ pub fn access_constructors(model: &Model, units: &mut Vec<ClassUnit>, major_vers
         }
     }
     if used.is_empty() {
-        return;
+        return Default::default();
     }
     let Some(top) = units
         .iter()
         .position(|u| u.nest.host.is_none())
         .or_else(|| (!units.is_empty()).then_some(0))
     else {
-        return;
+        return Default::default();
     };
     let tag = tag_class(model, units, top, major_version);
     let tag_ty = Type::class(tag);
     let tag_desc = format!("L{};", model.class_name(tag));
     let mut access: FxHashMap<MemberRef, MemberRef> = FxHashMap::default();
+    let mut bodies: FxHashMap<MemberRef, MethodUnit> = FxHashMap::default();
     for m in &used {
         let d = m.descriptor.as_str();
         let close = d.find(')').unwrap_or(d.len());
         let descriptor = Symbol::intern(&format!("{}{tag_desc}{}", &d[..close], &d[close..]));
         let a = MemberRef { descriptor, ..*m };
         access.insert(*m, a);
-        if let Some(u) = units.iter_mut().find(|u| u.class == m.owner) {
+        if let Some(u) = units.iter().find(|u| u.class == m.owner) {
             let pos = u.decl_pos;
             let throws = u
                 .methods
@@ -355,7 +363,7 @@ pub fn access_constructors(model: &Model, units: &mut Vec<ClassUnit>, major_vers
                 .unwrap_or_default();
             let mut body = access_body(model, u.class, m, &a, pos);
             body.throws = throws;
-            u.methods.push(body);
+            bodies.insert(*m, body);
         }
     }
     for u in units.iter_mut() {
@@ -376,4 +384,6 @@ pub fn access_constructors(model: &Model, units: &mut Vec<ClassUnit>, major_vers
             }
         }
     }
+    let originals = access.iter().map(|(m, a)| (*a, *m)).collect();
+    (originals, bodies)
 }

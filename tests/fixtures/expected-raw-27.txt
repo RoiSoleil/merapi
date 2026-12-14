@@ -1,5 +1,7 @@
 basic/abstract-overrider-thrown-intersection
 basic/access-constructor-release8
+basic/access-ctor-args-release8
+basic/access-numbering-release8
 basic/accessible-receiver-sites
 basic/annotated-static-member-of-parameterized
 basic/annotations

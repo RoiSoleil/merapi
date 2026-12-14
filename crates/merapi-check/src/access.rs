@@ -138,6 +138,8 @@ struct Env<'a> {
     model: &'a Model,
     nest: &'a [ClassId],
     private: bool,
+    access_ctors: &'a FxHashMap<MemberRef, MemberRef>,
+    outer_this: rustc_hash::FxHashSet<ClassId>,
     decls: std::cell::RefCell<FxHashMap<(MemberRef, bool), Declared>>,
 }
 
@@ -159,6 +161,7 @@ struct Scan<'a> {
     env: &'a Env<'a>,
     current: ClassId,
     found: Vec<(TextSize, Key, u32, Extra)>,
+    after: Vec<(std::ops::Range<usize>, TextSize, Vec<ClassId>)>,
 }
 
 fn declared(model: &Model, m: &MemberRef, method: bool) -> Option<(ClassId, Flags)> {
@@ -298,14 +301,11 @@ impl Scan<'_> {
     }
 
     fn ctor(&mut self, m: &MemberRef, pos: TextSize) {
-        if !self.env.private || m.owner == self.current || !self.env.nest.contains(&m.owner) {
-            return;
-        }
-        if member_flags(self.env.model, m, true).is_some_and(|f| f.contains(Flags::PRIVATE)) {
+        if let Some(original) = self.env.access_ctors.get(m) {
             self.found.push((
                 pos,
                 Key {
-                    member: *m,
+                    member: *original,
                     method: true,
                     is_static: false,
                     site: None,
@@ -350,6 +350,22 @@ impl Scan<'_> {
             ExprKind::Invoke {
                 method,
                 receiver,
+                args,
+                ..
+            } if method.name.as_str() == "<init>" => {
+                self.construct(method, args, e.pos);
+                if let Some(receiver) = receiver {
+                    self.expr(receiver);
+                }
+                return;
+            }
+            ExprKind::New { ctor, args, .. } => {
+                self.construct(ctor, args, e.pos);
+                return;
+            }
+            ExprKind::Invoke {
+                method,
+                receiver,
                 kind,
                 args,
                 ..
@@ -370,9 +386,6 @@ impl Scan<'_> {
                 ) {
                     self.found.push((e.pos, k.at(e.pos, 0), DEREF, Extra::None));
                 }
-                if method.name.as_str() == "<init>" {
-                    self.ctor(method, e.pos);
-                }
                 if start < after_args && after_args < self.found.len() {
                     for (order, ..) in &mut self.found[start..] {
                         *order = e.pos;
@@ -380,7 +393,6 @@ impl Scan<'_> {
                 }
                 return;
             }
-            ExprKind::New { ctor, .. } => self.ctor(ctor, e.pos),
             ExprKind::Assign { target, value } => {
                 if let Some(k) = self.target_key(target) {
                     self.found
@@ -461,6 +473,38 @@ impl Scan<'_> {
             for s in &l.body.stmts {
                 self.stmt(s);
             }
+        }
+    }
+
+    fn construct(&mut self, ctor: &MemberRef, args: &[Expr], pos: TextSize) {
+        let outer = self.env.outer_this.contains(&ctor.owner) && !args.is_empty();
+        let (qualifier, explicit) = match outer {
+            true => (args.first(), &args[1..]),
+            false => (None, args),
+        };
+        let start = self.found.len();
+        for arg in explicit {
+            self.expr(arg);
+        }
+        let after_args = self.found.len();
+        self.ctor(ctor, pos);
+        if let Some(q) = qualifier {
+            self.expr(q);
+        }
+        if after_args < self.found.len() {
+            let base = self.found[start..after_args]
+                .iter()
+                .fold(pos, |at, (p, ..)| at.max(*p));
+            let defs = crate::lower::ClassDefScan {
+                model: self.env.model,
+                scan_lambdas: true,
+            };
+            let mut classes = Vec::new();
+            for arg in explicit {
+                defs.class_defs_in(arg, &mut classes);
+            }
+            self.after
+                .push((after_args..self.found.len(), base, classes));
         }
     }
 
@@ -1201,42 +1245,98 @@ fn unit_exprs<'u>(unit: &'u ClassUnit, f: &mut dyn FnMut(&'u Stmt), g: &mut dyn 
 
 pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: u16, javac: u32) {
     let private = major_version < 55;
-    if private {
-        crate::accessctor::access_constructors(model, units, major_version);
-    }
+    let (access_ctors, mut ctor_bodies) = if private {
+        crate::accessctor::access_constructors(model, units, major_version)
+    } else {
+        Default::default()
+    };
     let nest: Vec<ClassId> = units.iter().map(|u| u.class).collect();
     let env = Env {
         model,
         nest: &nest,
         private,
+        access_ctors: &access_ctors,
+        outer_this: units
+            .iter()
+            .filter(|u| u.nest.has_outer_this)
+            .map(|u| u.class)
+            .collect(),
         decls: std::cell::RefCell::new(FxHashMap::default()),
     };
     let mut found = Vec::new();
+    let mut after = Vec::new();
+    let mut last_event: FxHashMap<ClassId, TextSize> = FxHashMap::default();
     for u in units.iter() {
         let mut scan = Scan {
             env: &env,
             current: u.class,
             found: Vec::new(),
+            after: Vec::new(),
         };
         let cell = std::cell::RefCell::new(&mut scan);
         unit_exprs(u, &mut |s| cell.borrow_mut().stmt(s), &mut |e| {
             cell.borrow_mut().expr(e)
         });
+        let offset = found.len();
+        if let Some(last) = scan.found.iter().map(|(p, ..)| *p).max() {
+            last_event.insert(u.class, last);
+        }
+        after.extend(
+            scan.after
+                .into_iter()
+                .map(|(r, base, classes)| (r.start + offset..r.end + offset, base, classes)),
+        );
         found.extend(scan.found);
     }
-    if found.is_empty() {
+    if found.is_empty() && ctor_bodies.is_empty() {
         return;
     }
-    found.sort_by_key(|(pos, _, _, _)| *pos);
+    let outer_of: FxHashMap<ClassId, ClassId> = units
+        .iter()
+        .filter_map(|u| u.nest.outer.map(|o| (u.class, o)))
+        .collect();
+    let mut nested_last: FxHashMap<ClassId, TextSize> = FxHashMap::default();
+    for (&class, &last) in &last_event {
+        let mut cur = Some(class);
+        while let Some(c) = cur {
+            let at = nested_last.entry(c).or_insert(last);
+            *at = (*at).max(last);
+            cur = outer_of.get(&c).copied();
+        }
+    }
+    let mut anchored = vec![false; found.len()];
+    for (range, base, classes) in after {
+        let anchor = classes
+            .iter()
+            .filter_map(|c| nested_last.get(c))
+            .fold(base, |at, &p| at.max(p));
+        for i in range {
+            found[i].0 = anchor;
+            anchored[i] = true;
+        }
+    }
+    let mut found: Vec<_> = found
+        .into_iter()
+        .zip(anchored)
+        .map(|((pos, key, code, extra), late)| ((pos, late), key, code, extra))
+        .collect();
+    found.sort_by_key(|(order, _, _, _)| *order);
     let mut nums: FxHashMap<Key, usize> = FxHashMap::default();
     let mut accessors: Vec<Accessor> = Vec::new();
+    let mut entered: Vec<(ClassId, Result<usize, MethodUnit>)> = Vec::new();
     let mut names: FxHashMap<(Key, u32), (Symbol, Symbol)> = FxHashMap::default();
     let mut bases: rustc_hash::FxHashSet<(MemberRef, bool, bool)> = Default::default();
     for (_, key, code, extra) in found {
         let next = nums.len();
         let anum = *nums.entry(key).or_insert(next);
+        if code == CTOR {
+            if let Some(body) = ctor_bodies.remove(&key.member) {
+                entered.push((key.member.owner, Err(body)));
+            }
+            continue;
+        }
         bases.insert((key.member, key.method, key.site.is_some()));
-        if code == CTOR || names.contains_key(&(key, code)) {
+        if names.contains_key(&(key, code)) {
             continue;
         }
         let name = Symbol::intern(&format!("access${anum}{}{}", code / 10, code % 10));
@@ -1265,6 +1365,7 @@ pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: 
         };
         let descriptor = Symbol::intern(&descriptor);
         names.insert((key, code), (name, descriptor));
+        entered.push((key.member.owner, Ok(accessors.len())));
         accessors.push(Accessor {
             owner: key.member.owner,
             name,
@@ -1274,7 +1375,12 @@ pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: 
             extra,
         });
     }
-    for u in units.iter_mut() {
+    let mut leftover: Vec<(MemberRef, MethodUnit)> = ctor_bodies.into_iter().collect();
+    leftover.sort_by(|a, b| {
+        (a.0.owner, a.0.descriptor.as_str()).cmp(&(b.0.owner, b.0.descriptor.as_str()))
+    });
+    entered.extend(leftover.into_iter().map(|(m, body)| (m.owner, Err(body))));
+    for u in units.iter_mut().filter(|_| !names.is_empty()) {
         let rw = Rewrite {
             model,
             env: &env,
@@ -1325,11 +1431,13 @@ pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: 
                 .unwrap_or(u.methods.len())
         })
         .collect();
-    for a in &accessors {
-        if let Some(&i) = index.get(&a.owner) {
-            let pos = units[i].decl_pos;
-            let at = insert_at[i];
-            units[i].methods.insert(at, accessor_body(model, a, pos));
+    for (owner, member) in entered {
+        if let Some(&i) = index.get(&owner) {
+            let body = match member {
+                Ok(a) => accessor_body(model, &accessors[a], units[i].decl_pos),
+                Err(body) => body,
+            };
+            units[i].methods.insert(insert_at[i], body);
             insert_at[i] += 1;
         }
     }

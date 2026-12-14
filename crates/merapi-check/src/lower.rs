@@ -262,6 +262,13 @@ impl ClassDefScan<'_> {
         self.any_stmt(s, &mut |_| true)
     }
 
+    pub fn class_defs_in(&self, e: &Expr, out: &mut Vec<ClassId>) {
+        self.any_expr(e, &mut |c| {
+            out.push(c);
+            false
+        });
+    }
+
     fn any_expr(&self, e: &Expr, visit: &mut dyn FnMut(ClassId) -> bool) -> bool {
         match &e.kind {
             ExprKind::New { class, args, .. } => {
