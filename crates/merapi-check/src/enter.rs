@@ -6808,14 +6808,18 @@ pub enum Lookup {
 }
 
 pub(crate) fn is_class_level(node: &SyntaxNode) -> bool {
-    class_decl_kind(node.kind())
-        || (node.kind() == COMPILATION_UNIT
-            && ast::CompilationUnit::cast(node.clone())
-                .is_some_and(|c| c.is_implicitly_declared_class()))
-        || (node.kind() == CLASS_BODY
-            && node
-                .parent()
-                .is_some_and(|p| matches!(p.kind(), NEW_EXPR | ENUM_CONSTANT)))
+    let kind = node.kind();
+    if class_decl_kind(kind) {
+        return true;
+    }
+    if kind == COMPILATION_UNIT {
+        return ast::CompilationUnit::cast(node.clone())
+            .is_some_and(|c| c.is_implicitly_declared_class());
+    }
+    kind == CLASS_BODY
+        && node
+            .parent()
+            .is_some_and(|p| matches!(p.kind(), NEW_EXPR | ENUM_CONSTANT))
 }
 
 fn type_param_named(tps: Option<ast::TypeParameters>, name: &str) -> bool {
@@ -6826,20 +6830,20 @@ fn type_param_named(tps: Option<ast::TypeParameters>, name: &str) -> bool {
 }
 
 struct MemberVisit {
-    items: [ClassId; 65],
+    items: [std::mem::MaybeUninit<ClassId>; 65],
     len: usize,
 }
 
 impl MemberVisit {
     fn new() -> MemberVisit {
         MemberVisit {
-            items: [ClassId::from_index(0); 65],
+            items: [const { std::mem::MaybeUninit::uninit() }; 65],
             len: 0,
         }
     }
 
     fn first(&self) -> ClassId {
-        self.items[0]
+        unsafe { self.items[0].assume_init() }
     }
 
     fn len(&self) -> usize {
@@ -6847,11 +6851,13 @@ impl MemberVisit {
     }
 
     fn contains(&self, c: ClassId) -> bool {
-        self.items[..self.len].contains(&c)
+        self.items[..self.len]
+            .iter()
+            .any(|x| unsafe { x.assume_init() } == c)
     }
 
     fn push(&mut self, c: ClassId) {
-        self.items[self.len] = c;
+        self.items[self.len].write(c);
         self.len += 1;
     }
 }
