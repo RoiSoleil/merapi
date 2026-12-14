@@ -104,17 +104,14 @@ impl SourceFile {
     }
 }
 
-fn compute_line_starts(text: &str) -> Vec<TextSize> {
+fn has_eol_candidate(word: u64) -> bool {
+    let x = (word & 0xf8f8_f8f8_f8f8_f8f8) ^ 0x0808_0808_0808_0808;
+    x.wrapping_sub(0x0101_0101_0101_0101) & !x & 0x8080_8080_8080_8080 != 0
+}
+
+fn compute_line_starts_with_cr(text: &str) -> Vec<TextSize> {
     let bytes = text.as_bytes();
     let mut starts = vec![TextSize::from(0)];
-    if !text.contains('\r') {
-        let mut i = 0;
-        while let Some(off) = text[i..].find('\n') {
-            i += off + 1;
-            starts.push(TextSize::from(i as u32));
-        }
-        return starts;
-    }
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
@@ -128,6 +125,35 @@ fn compute_line_starts(text: &str) -> Vec<TextSize> {
             _ => {}
         }
         i += 1;
+    }
+    starts
+}
+
+fn compute_line_starts(text: &str) -> Vec<TextSize> {
+    let bytes = text.as_bytes();
+    let mut starts = Vec::with_capacity(bytes.len() / 64 + 1);
+    starts.push(TextSize::from(0));
+    let mut chunks = bytes.chunks_exact(8);
+    let mut i = 0usize;
+    for chunk in &mut chunks {
+        let word = u64::from_ne_bytes(chunk.try_into().unwrap());
+        if has_eol_candidate(word) {
+            for (j, &b) in chunk.iter().enumerate() {
+                if b == b'\n' {
+                    starts.push(TextSize::from((i + j + 1) as u32));
+                } else if b == b'\r' {
+                    return compute_line_starts_with_cr(text);
+                }
+            }
+        }
+        i += 8;
+    }
+    for (j, &b) in chunks.remainder().iter().enumerate() {
+        if b == b'\n' {
+            starts.push(TextSize::from((i + j + 1) as u32));
+        } else if b == b'\r' {
+            return compute_line_starts_with_cr(text);
+        }
     }
     starts
 }
