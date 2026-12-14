@@ -29,7 +29,7 @@ fn expr_key(s: &SyntaxNode) -> merapi_span::TextSize {
     crate::attr::pref(s)
 }
 
-fn is_free_var(t: &NType) -> bool {
+pub(super) fn is_free_var(t: &NType) -> bool {
     matches!(t.kind, NKind::Var(_)) && t.tag & MASK == 0
 }
 
@@ -47,7 +47,44 @@ impl<'a> Walker<'a> {
         self.facts.nulls.as_deref()
     }
 
-    fn type_use(&self) -> bool {
+    pub(super) fn foreach_element_type(&self, iterable: &SyntaxNode) -> Option<NType> {
+        let n = self.nulls?;
+        let s = strip(iterable);
+        let local = self.local_of(&s).filter(|_| s.kind() == NAME_EXPR);
+        let t = if let Some(l) = local {
+            self.decl_type(&l).cloned()?
+        } else if let Some(f) = self.null_field(&s) {
+            f.ty.clone()
+        } else {
+            self.provided_type(&s)
+        };
+        let elem = match &t.kind {
+            NKind::Array(c) => (**c).clone(),
+            NKind::Class { .. } => {
+                let iterable_class = n.model.find("java/lang/Iterable")?;
+                let sup = n.as_super(&t, iterable_class)?;
+                let NKind::Class { args, .. } = sup.kind else {
+                    return None;
+                };
+                let a = args.into_iter().next()?;
+                match a.kind {
+                    NKind::Wildcard(1, Some(b)) => {
+                        let mut b = *b;
+                        if a.tag & MASK != 0 {
+                            b.tag = (b.tag & !MASK) | (a.tag & MASK);
+                        }
+                        b
+                    }
+                    NKind::Wildcard(..) => return None,
+                    _ => a,
+                }
+            }
+            _ => return None,
+        };
+        Some(elem)
+    }
+
+    pub(super) fn type_use(&self) -> bool {
         self.nulls.is_some_and(|n| n.type_use)
     }
 
@@ -681,13 +718,29 @@ impl<'a> Walker<'a> {
         flow: &Flow,
     ) -> u32 {
         let provided = self.provided_type(e);
+        self.check_assignment_with(var, decl_tag, is_local, e, status, flow, provided, true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn check_assignment_with(
+        &mut self,
+        var: &NType,
+        decl_tag: u8,
+        is_local: bool,
+        e: &SyntaxNode,
+        status: u32,
+        flow: &Flow,
+        provided: NType,
+        from_expr: bool,
+    ) -> u32 {
         let mut has_reported = false;
         let lhs_tag;
         if !self.type_use() {
             lhs_tag = decl_tag & MASK;
         } else {
             let s = strip(e);
-            if s.kind() == CONDITIONAL_EXPR
+            if from_expr
+                && s.kind() == CONDITIONAL_EXPR
                 && var.is_reference()
                 && let Some((t, f)) = self.poly_conditional(&s)
             {
@@ -695,6 +748,28 @@ impl<'a> Walker<'a> {
                 let s1 = self.check_assignment(var, decl_tag, is_local, &t, st, flow);
                 let s2 = self.check_assignment(var, decl_tag, is_local, &f, sf, flow);
                 return if s1 == s2 { s1 } else { status };
+            }
+            if from_expr
+                && s.kind() == SWITCH_EXPR
+                && let Some(block) = ast::SwitchExpr::cast(s.clone()).and_then(|x| x.block())
+            {
+                let results = super::walk::switch_results(block.syntax());
+                if !results.is_empty() {
+                    let mut first = None;
+                    let mut identical = true;
+                    for re in &results {
+                        let st = self.null_status_of(re, flow);
+                        let r = self.check_assignment(var, decl_tag, is_local, re, st, flow);
+                        match first {
+                            None => first = Some(r),
+                            Some(f) => identical &= f == r,
+                        }
+                    }
+                    return match first {
+                        Some(f) if identical => f,
+                        _ => status,
+                    };
+                }
             }
             lhs_tag = var.tag & MASK;
             let m = self.analyse(e, var, &provided, status as i32, Mode::Compatible, is_local);

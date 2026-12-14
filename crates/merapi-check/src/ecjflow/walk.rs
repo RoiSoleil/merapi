@@ -1421,6 +1421,33 @@ impl<'a> Walker<'a> {
         let mut action = cond_info.null_info_less_unconditional_copy();
         if let Some(l) = &element {
             action.mark_as_definitely_unknown(l.var);
+            if self.nulls_active()
+                && let Some(it) = f.iterable()
+                && let Some(elem) = self.foreach_element_type(it.syntax())
+                && let Some(var) = self.decl_type(l).cloned()
+            {
+                let elem_status = match elem.tag & super::nulls::MASK {
+                    0 if super::nullwalk::is_free_var(&elem) => {
+                        POTENTIALLY_NULL | POTENTIALLY_NON_NULL
+                    }
+                    0 => UNKNOWN,
+                    super::nulls::NONNULL => NON_NULL,
+                    _ => POTENTIALLY_NON_NULL | POTENTIALLY_NULL,
+                };
+                let status = self.check_assignment_with(
+                    &var,
+                    var.tag,
+                    true,
+                    it.syntax(),
+                    elem_status,
+                    &Flow::U(action.clone()),
+                    elem,
+                    false,
+                );
+                if var.is_reference() && !l.var.base {
+                    action.mark_null_status(l.var, status);
+                }
+            }
         }
         let body = f.body().map(|b| b.syntax().clone());
         let Some(body) = body.filter(|b| !is_empty_block(b)) else {

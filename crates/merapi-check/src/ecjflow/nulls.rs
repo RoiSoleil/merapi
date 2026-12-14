@@ -1404,6 +1404,32 @@ impl<'a> Nulls<'a> {
         Some((declaring, original))
     }
 
+    pub fn as_super(&self, nt: &NType, target: ClassId) -> Option<NType> {
+        let NKind::Class { class, args, .. } = &nt.kind else {
+            return None;
+        };
+        if *class == target {
+            return Some(nt.clone());
+        }
+        let info = self.model.complete(*class).ok()?;
+        let map: Vec<(TypeVarId, NType)> = if args.len() == info.type_params.len() {
+            info.type_params
+                .iter()
+                .copied()
+                .zip(args.iter().cloned())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        for t in info.superclass.iter().chain(info.interfaces.iter()) {
+            let sup = self.subst(&self.from_type(t), &map);
+            if let Some(r) = self.as_super(&sup, target) {
+                return Some(r);
+            }
+        }
+        None
+    }
+
     pub fn class_params(&self, c: ClassId) -> Vec<TypeVarId> {
         self.model
             .complete(c)
