@@ -9658,7 +9658,11 @@ impl TypeScope<'_> {
                 Lookup::Found(c) if STATIC_TYPE_ERROR.with(|e| e.take()) == Some(c) => {
                     diagnostics.push(
                         Diagnostic::error(messages::NON_STATIC_CLASS)
-                            .arg(self.sources.canonical_name(self.model, c))
+                            .arg(if self.sources.options.ecj.active {
+                                name.clone()
+                            } else {
+                                self.sources.canonical_name(self.model, c)
+                            })
                             .at(token_span(file, &name_tok)),
                     );
                     TypeOrPackage::Missing

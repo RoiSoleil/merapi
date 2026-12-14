@@ -5649,6 +5649,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             let _ = self.call_args(n.args());
             return Expr::error(pos);
         }
+        if self.syms().ecj && qualifier.is_none() {
+            self.ecj_parameterized_allocation(&ct, &created);
+        }
         let cargs = self.call_args(n.args());
         let at = self.span_at(pos, node);
         if let Type::TypeVar(_) = created {
@@ -5737,6 +5740,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let sources = self.cx.sources;
         if sources.has_outer_instance(self.model(), class) {
+            let mut deferred = false;
             let outer = match qualifier {
                 Some(q) => {
                     let checked = match n.outer() {
@@ -5750,10 +5754,36 @@ impl<'a, 'c> Attr<'a, 'c> {
                         Some(q)
                     }
                 }
+                None if self.syms().ecj
+                    && self.model().complete(class).is_ok_and(|i| {
+                        matches!(i.nesting, merapi_model::Nesting::Member { .. })
+                    }) =>
+                {
+                    let mark = self.diags.len();
+                    let outer = self.outer_instance_of(class, false, Some(at), pos);
+                    if outer.is_none()
+                        && self.diags.len() == mark + 1
+                        && (self.diags[mark].key == messages::NON_STATIC_THIS
+                            || self.diags[mark].key == messages::ENCL_CLASS_REQUIRED)
+                        && let Some(o) = sources.instance_outer_class(self.model(), class)
+                    {
+                        self.diags.truncate(mark);
+                        let shown = crate::unused::Short(self.model()).short_class(o);
+                        let range = crate::unused::trimmed_range(node);
+                        self.error(
+                            crate::ecj_messages::MISSING_ENCLOSING_INSTANCE,
+                            Span::new(self.cx.file, range),
+                            &[shown],
+                        );
+                        deferred = true;
+                    }
+                    outer
+                }
                 None => self.outer_instance_of(class, false, Some(at), pos),
             };
             match outer {
                 Some(o) => Self::insert_outer_arg(&mut e, o),
+                None if deferred => return Expr::new(ExprKind::Error, e.ty.clone(), pos),
                 None => return Expr::error(pos),
             }
         } else if qualifier.is_some() {
@@ -5763,6 +5793,52 @@ impl<'a, 'c> Attr<'a, 'c> {
         e.annos = new_annos;
         e.annos.extend(targ_annos);
         e
+    }
+
+    fn ecj_parameterized_allocation(&mut self, ct: &ast::ClassType, created: &Type) {
+        let mut q = ct.qualifier();
+        let mut qualified_args = false;
+        while let Some(c) = q {
+            qualified_args |= c.type_arguments().is_some();
+            q = c.qualifier();
+        }
+        if !qualified_args {
+            return;
+        }
+        let Type::Class(c) = created else {
+            return;
+        };
+        let sources = self.cx.sources;
+        let mut cur = Some(c);
+        while let Some(t) = cur {
+            let member = self
+                .model()
+                .complete(t.class)
+                .is_ok_and(|i| matches!(i.nesting, merapi_model::Nesting::Member { .. }));
+            if member && !sources.has_outer_instance(self.model(), t.class) {
+                return;
+            }
+            if t.args.is_empty() && !self.types().type_params(t.class).is_empty() {
+                return;
+            }
+            cur = match &t.outer {
+                Some(Type::Class(o)) => Some(o),
+                _ => None,
+            };
+        }
+        let Some(outer) = &c.outer else {
+            return;
+        };
+        let end = ct
+            .name()
+            .map_or(ct.syntax().text_range().end(), |n| n.text_range().end());
+        let range = merapi_span::TextRange::new(ct.syntax().text_range().start(), end);
+        let shown = [self.display(created), self.display(outer)];
+        self.error(
+            crate::ecj_messages::ILLEGAL_QUALIFIED_PARAMETERIZED_ALLOCATION,
+            Span::new(self.cx.file, range),
+            &shown,
+        );
     }
 
     fn index_value(&mut self, e: &ast::Expr) -> Expr {

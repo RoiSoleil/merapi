@@ -13505,3 +13505,31 @@ fn member_type_arguments_missing_like_ecj() {
         ]
     );
 }
+
+#[test]
+fn member_allocations_like_ecj() {
+    let Some(lines) = ecj_problems(
+        &[(
+            "W.java",
+            "public class W {\n  static void a() {\n    Item k = new Item();\n    int u;\n  }\n  static void b() {\n    new Item();\n    int x = \"\";\n  }\n  void c() {\n    G<Exception>.Item j = new G<Exception>.Item();\n  }\n  class Item {}\n}\nclass G<T> {\n  class Item {}\n  static void d() {\n    Item i;\n  }\n}\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    let lines: Vec<String> = lines
+        .into_iter()
+        .filter(|l| !l.contains(". WARNING in "))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "The value of the local variable k is not used",
+            "No enclosing instance of type W is accessible. Must qualify the allocation with an enclosing instance of type W (e.g. x.new A() where x is an instance of W).",
+            "The value of the local variable u is not used",
+            "Type mismatch: cannot convert from String to int",
+            "Cannot allocate the member type G<Exception>.Item using a parameterized compound name; use its simple name and an enclosing instance of type G<Exception>",
+            "Cannot make a static reference to the non-static type Item",
+        ]
+    );
+}

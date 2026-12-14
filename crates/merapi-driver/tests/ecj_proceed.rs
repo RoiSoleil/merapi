@@ -552,3 +552,24 @@ fn valid_class_is_unchanged_by_the_flag() {
     let (_, methods) = members(&with_flag.classes["T.class"]);
     assert!(methods.iter().all(|m| m.3.is_none()));
 }
+
+#[test]
+fn missing_enclosing_instance_writes_a_problem_method() {
+    let source = "class A {\n  class B {}\n  static void m() {\n    new B();\n  }\n  void ok() {\n    new B();\n  }\n}\n";
+    let Some(run) = compile_case(&[("A.java", source)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    assert_eq!(
+        run.classes.keys().collect::<Vec<_>>(),
+        ["A$B.class", "A.class"]
+    );
+    let (_, methods) = members(&run.classes["A.class"]);
+    assert_eq!(method(&methods, "ok").3, None);
+    assert_eq!(
+        method(&methods, "m").3.as_deref(),
+        Some(
+            "Unresolved compilation problem: \n\tNo enclosing instance of type A is accessible. Must qualify the allocation with an enclosing instance of type A (e.g. x.new A() where x is an instance of A).\n"
+        )
+    );
+}

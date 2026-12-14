@@ -620,6 +620,23 @@ impl Tainted {
             .is_some_and(|n| self.covers(file, &n))
     }
 
+    pub fn covers_flow_at(&self, sources: &Sources, file: FileId, pos: TextSize) -> bool {
+        if self.flow.is_empty() {
+            return false;
+        }
+        let Some(f) = sources.files.iter().find(|f| f.file == file) else {
+            return false;
+        };
+        let root = SyntaxNode::new_root(f.green.clone());
+        if pos >= root.text_range().end() {
+            return false;
+        }
+        root.token_at_offset(pos)
+            .right_biased()
+            .and_then(|t| t.parent())
+            .is_some_and(|n| self.covers_flow(file, &n))
+    }
+
     pub fn collision_ranges(&self, file: FileId) -> &[TextRange] {
         self.collision.get(&file).map(Vec::as_slice).unwrap_or(&[])
     }

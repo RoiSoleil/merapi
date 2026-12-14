@@ -2392,6 +2392,13 @@ pub fn compile(
                         (!ecj_flow_error(d)
                             || d.primary.as_ref().is_none_or(|l| {
                                 !tainted.covers_at(&sources_db, l.span.file, l.span.range.start())
+                                    && (d.key
+                                        != merapi_check::ecj_messages::MISSING_ENCLOSING_INSTANCE
+                                        || !tainted.covers_flow_at(
+                                            &sources_db,
+                                            l.span.file,
+                                            l.span.range.start(),
+                                        ))
                             }))
                             && !tainted.flow_suppressed(d)
                             && !tainted.suppress_lambda_missing(&sources_db, d)
@@ -2798,6 +2805,7 @@ fn needs_package_info(
 fn ecj_flow_error(d: &Diagnostic) -> bool {
     d.key == merapi_check::messages::CANT_ASSIGN_FINAL_FIELD
         || d.key == merapi_check::messages::CANT_ASSIGN_FINAL
+        || d.key == merapi_check::ecj_messages::MISSING_ENCLOSING_INSTANCE
 }
 
 fn ecj_mandatory(d: &Diagnostic) -> bool {
