@@ -14277,3 +14277,105 @@ The method toString() of type T should be tagged with @Override since it actuall
 "#,
     );
 }
+
+#[test]
+fn override_annotations_require_overriding_like_ecj() {
+    ecj_exact(
+        "import java.util.*;
+interface I { void a(); default void d() {} static void s() {} }
+abstract class A<E> { abstract void x(); void y() {} static void z() {} void g(E e) {} private void p() {} }
+class T extends A<String> implements I {
+	@Override public void a() {}
+	@Override void x() {}
+	@Override void y() {}
+	@Override static void z() {}
+	@Override public void d() {}
+	@Override public static void s() {}
+	@Override void g(String s) {}
+	@Override void g(Object o) {}
+	@Override void p() {}
+	@Override void q() {}
+	@Override public <U> void r(List<U> l) {}
+	@Override public String toString() { return \"\"; }
+	@Override public boolean equals(T t) { return false; }
+	Object o = new A<Integer>() { @Override void x() {} @Override void w(int... a) {} };
+}
+interface J extends I { @Override void a(); @Override String toString(); @Override int foo(); @Override default void d() {} }
+record R(int x) { @Override public int x() { return x; } @Override public int y() { return 0; } }
+enum E { K { @Override void m() {} @Override void n() {} }; void m() {} }
+",
+        r#"----------
+1. WARNING in T.java (at line 3)
+	abstract class A<E> { abstract void x(); void y() {} static void z() {} void g(E e) {} private void p() {} }
+	                 ^
+The type parameter E is hiding the type E
+----------
+2. WARNING in T.java (at line 3)
+	abstract class A<E> { abstract void x(); void y() {} static void z() {} void g(E e) {} private void p() {} }
+	                                                                                                    ^^^
+The method p() from the type A<E> is never used locally
+----------
+3. ERROR in T.java (at line 8)
+	@Override static void z() {}
+	                      ^^^
+The method z() of type T must override or implement a supertype method
+----------
+4. ERROR in T.java (at line 10)
+	@Override public static void s() {}
+	                             ^^^
+The method s() of type T must override or implement a supertype method
+----------
+5. ERROR in T.java (at line 12)
+	@Override void g(Object o) {}
+	               ^^^^^^^^^^^
+Name clash: The method g(Object) of type T has the same erasure as g(E) of type A<E> but does not override it
+----------
+6. ERROR in T.java (at line 12)
+	@Override void g(Object o) {}
+	               ^^^^^^^^^^^
+The method g(Object) of type T must override or implement a supertype method
+----------
+7. ERROR in T.java (at line 13)
+	@Override void p() {}
+	               ^^^
+The method p() of type T must override or implement a supertype method
+----------
+8. ERROR in T.java (at line 14)
+	@Override void q() {}
+	               ^^^
+The method q() of type T must override or implement a supertype method
+----------
+9. ERROR in T.java (at line 15)
+	@Override public <U> void r(List<U> l) {}
+	                          ^^^^^^^^^^^^
+The method r(List<U>) of type T must override or implement a supertype method
+----------
+10. ERROR in T.java (at line 17)
+	@Override public boolean equals(T t) { return false; }
+	                         ^^^^^^^^^^^
+The method equals(T) of type T must override or implement a supertype method
+----------
+11. ERROR in T.java (at line 18)
+	Object o = new A<Integer>() { @Override void x() {} @Override void w(int... a) {} };
+	                                                                   ^^^^^^^^^^^
+The method w(int...) of type new A<Integer>(){} must override or implement a supertype method
+----------
+12. ERROR in T.java (at line 20)
+	interface J extends I { @Override void a(); @Override String toString(); @Override int foo(); @Override default void d() {} }
+	                                                                                       ^^^^^
+The method foo() of type J must override or implement a supertype method
+----------
+13. ERROR in T.java (at line 21)
+	record R(int x) { @Override public int x() { return x; } @Override public int y() { return 0; } }
+	                                                                              ^^^
+The method y() of type R must override or implement a supertype method
+----------
+14. ERROR in T.java (at line 22)
+	enum E { K { @Override void m() {} @Override void n() {} }; void m() {} }
+	                                                  ^^^
+The method n() of type new E(){} must override or implement a supertype method
+----------
+14 problems (12 errors, 2 warnings)
+"#,
+    );
+}

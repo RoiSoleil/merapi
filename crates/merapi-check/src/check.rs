@@ -346,7 +346,7 @@ impl ClassCx<'_> {
         (overriding, implementing)
     }
 
-    fn ecj_missing_override(
+    fn ecj_override_annotation(
         &self,
         out: &mut Vec<Diagnostic>,
         pos: TextSize,
@@ -355,27 +355,32 @@ impl ClassCx<'_> {
         annotated: bool,
         accessor: bool,
     ) {
-        if annotated {
+        if annotated && accessor {
             return;
         }
-        let key = if accessor {
-            crate::ecj_messages::RECORD_ACCESSOR_MISSING_OVERRIDE
+        let d = if accessor {
+            Diagnostic::warning(crate::ecj_messages::RECORD_ACCESSOR_MISSING_OVERRIDE)
         } else {
             let (overriding, implementing) =
                 checked.map_or((false, false), |c| self.ecj_override_kind(m, c));
-            let overriding = overriding && !m.info.flags.contains(Flags::STATIC);
+            let instance = !m.info.flags.contains(Flags::STATIC);
+            let overriding = overriding && instance;
             let interface = self.sources.options.ecj.override_interface;
-            if !self.info.is_interface() && overriding {
-                crate::ecj_messages::MISSING_OVERRIDE_ANNOTATION
+            if annotated {
+                if overriding || (implementing && instance) {
+                    return;
+                }
+                Diagnostic::error(crate::ecj_messages::METHOD_MUST_OVERRIDE_OR_IMPLEMENT)
+            } else if !self.info.is_interface() && overriding {
+                Diagnostic::warning(crate::ecj_messages::MISSING_OVERRIDE_ANNOTATION)
             } else if interface && (implementing || (self.info.is_interface() && overriding)) {
-                crate::ecj_messages::MISSING_OVERRIDE_ANNOTATION_INTERFACE
+                Diagnostic::warning(crate::ecj_messages::MISSING_OVERRIDE_ANNOTATION_INTERFACE)
             } else {
                 return;
             }
         };
         out.push(
-            Diagnostic::warning(key)
-                .arg(m.info.name.as_str())
+            d.arg(m.info.name.as_str())
                 .arg(self.ecj_own_params(m))
                 .arg(self.ecj_owner_name(self.class))
                 .at(self.ecj_header_span_for(m.index, pos)),
@@ -2835,7 +2840,7 @@ impl ClassCx<'_> {
                 .iter()
                 .any(|rc| rc.name == minfo.name);
         if self.sources.options.ecj.active {
-            self.ecj_missing_override(
+            self.ecj_override_annotation(
                 &mut out,
                 pos,
                 &m,
@@ -2880,7 +2885,9 @@ impl ClassCx<'_> {
             }
         }
         let annotation = self.override_annotation(member);
+        let ecj = self.sources.options.ecj.active;
         if let Some(at) = annotation
+            && !ecj
             && !minfo.flags.contains(Flags::STATIC)
             && !accessor
             && !self.is_overrider(&m)
@@ -2910,6 +2917,7 @@ impl ClassCx<'_> {
                     .at(Span::new(self.file, TextRange::empty(pos))),
             );
         } else if let Some(at) = annotation
+            && !ecj
             && minfo.flags.contains(Flags::STATIC)
         {
             out.push(
