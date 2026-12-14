@@ -13573,3 +13573,63 @@ R$1 cannot be resolved to a type\n\
 5 problems (5 errors)\n"
     );
 }
+
+#[test]
+fn missing_enclosing_class_of_binary_member_is_reported_once_like_ecj() {
+    let lib = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/errors/binary-name-missing-outer/lib"
+    );
+    let Some(fields) = ecj_output(
+        "class R {\n    pc.Outer$Pub a;\n    pc.Outer$Pkg b;\n}\n",
+        &["-cp", lib],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        fields,
+        "----------\n\
+1. ERROR in R.java (at line 1)\n\
+\tclass R {\n\
+\t^\n\
+The type pc.Outer cannot be resolved. It is indirectly referenced from required .class files\n\
+----------\n\
+2. ERROR in R.java (at line 2)\n\
+\tpc.Outer$Pub a;\n\
+\t^^^^^^^^^^^^\n\
+The nested type pc.Outer$Pub cannot be referenced using its binary name\n\
+----------\n\
+3. ERROR in R.java (at line 3)\n\
+\tpc.Outer$Pkg b;\n\
+\t^^^^^^^^^^^^\n\
+The nested type pc.Outer$Pkg cannot be referenced using its binary name\n\
+----------\n\
+3 problems (3 errors)\n"
+    );
+    let Some(header) = ecj_output(
+        "class S { pc.Outer$Pub a; }\nclass R extends pc.Outer$Pkg {}\n",
+        &["-cp", lib],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        header,
+        "----------\n\
+1. ERROR in R.java (at line 1)\n\
+\tclass S { pc.Outer$Pub a; }\n\
+\t          ^^^^^^^^^^^^\n\
+The nested type pc.Outer$Pub cannot be referenced using its binary name\n\
+----------\n\
+2. ERROR in R.java (at line 2)\n\
+\tclass R extends pc.Outer$Pkg {}\n\
+\t                ^^^^^^^^^^^^\n\
+The type pc.Outer cannot be resolved. It is indirectly referenced from required .class files\n\
+----------\n\
+3. ERROR in R.java (at line 2)\n\
+\tclass R extends pc.Outer$Pkg {}\n\
+\t                ^^^^^^^^^^^^\n\
+The nested type pc.Outer$Pkg cannot be referenced using its binary name\n\
+----------\n\
+3 problems (3 errors)\n"
+    );
+}

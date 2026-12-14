@@ -465,7 +465,10 @@ pub struct SourceClass {
 pub struct EcjIndirect {
     seen: FxHashSet<(FileId, ClassId)>,
     diagnostics: Vec<Diagnostic>,
+    first: FxHashMap<ClassId, (EcjIndirectOrder, Diagnostic)>,
 }
+
+type EcjIndirectOrder = (u64, u8, TextSize, u8, String, TextSize);
 
 pub struct Sources {
     generation: u64,
@@ -2087,11 +2090,26 @@ impl Sources {
         }
     }
 
+    fn ecj_indirect_first(&self, missing: ClassId, order: EcjIndirectOrder, d: Diagnostic) {
+        let mut state = self.ecj_indirect.lock();
+        match state.first.get(&missing) {
+            Some((o, _)) if *o <= order => {}
+            _ => {
+                state.first.insert(missing, (order, d));
+            }
+        }
+    }
+
     pub fn take_ecj_diags(&self) -> Vec<Diagnostic> {
         let mut out: Vec<(_, Diagnostic)> = self.ecj_diags.lock().drain().collect();
         out.sort_by_key(|(k, _)| *k);
         let mut diagnostics: Vec<Diagnostic> = out.into_iter().map(|(_, d)| d).collect();
-        diagnostics.extend(std::mem::take(&mut self.ecj_indirect.lock().diagnostics));
+        let mut state = self.ecj_indirect.lock();
+        diagnostics.extend(std::mem::take(&mut state.diagnostics));
+        let mut first: Vec<(EcjIndirectOrder, Diagnostic)> =
+            state.first.drain().map(|(_, v)| v).collect();
+        first.sort_by(|(a, x), (b, y)| a.cmp(b).then_with(|| x.args.cmp(&y.args)));
+        diagnostics.extend(first.into_iter().map(|(_, d)| d));
         diagnostics
     }
 
@@ -7613,7 +7631,7 @@ impl TypeScope<'_> {
         false
     }
 
-    fn ecj_flat_name(&self, name: &str) -> Option<bool> {
+    fn ecj_flat_name(&self, name: &str) -> Option<(bool, ClassId)> {
         if !name.contains('$') {
             return None;
         }
@@ -7629,20 +7647,80 @@ impl TypeScope<'_> {
             };
             let c = self.sources.find(self.model, self.file_index, &internal)?;
             let kind = self.flat_name_nesting(c, name)?;
-            Some(self.sources.class_index(c).is_none() || kind == NestKind::Member)
+            Some((
+                self.sources.class_index(c).is_none() || kind == NestKind::Member,
+                c,
+            ))
         };
         hit(self.sources.files[self.file_index].package.as_str())
             .or_else(|| scope.on_demand.iter().find_map(|p| hit(p.as_str())))
     }
 
-    fn ecj_flat_name_error(&self, name: String, at: Span) -> Diagnostic {
-        if self.ecj_flat_name(&name) == Some(true) {
+    fn ecj_flat_name_error(&self, name: String, node: &SyntaxNode, at: Span) -> Diagnostic {
+        if let Some((true, c)) = self.ecj_flat_name(&name) {
+            self.ecj_missing_enclosing_member(c, node, at);
             Diagnostic::error(messages::ECJ_INTERNAL_TYPE_NAME)
                 .arg(name)
                 .at(at)
         } else {
             self.cant_resolve_unqualified(name, at)
         }
+    }
+
+    fn ecj_missing_enclosing_member(&self, c: ClassId, node: &SyntaxNode, at: Span) {
+        if self.sources.class_index(c).is_some() {
+            return;
+        }
+        let Some(outer) = self.model.complete(c).ok().and_then(|i| match i.nesting {
+            merapi_model::Nesting::Member { outer } => Some(outer),
+            _ => None,
+        }) else {
+            return;
+        };
+        if !self
+            .model
+            .complete(outer)
+            .is_err_and(|e| e.kind == merapi_model::ErrorKind::NotFound && e.detail.is_none())
+        {
+            return;
+        }
+        let supertype = node.ancestors().any(|a| {
+            matches!(
+                a.kind(),
+                EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE | PERMITS_CLAUSE
+            )
+        });
+        let order = (
+            (u64::from(!self.header) << 60) | ((self.file_index as u64) << 32),
+            0,
+            TextSize::from(0),
+            0,
+            String::new(),
+            at.range.start(),
+        );
+        let order = if supertype {
+            order
+        } else {
+            ecj_member_order(node)
+                .map_or((order.0, 1, order.2, 0, order.4, order.5), |(c, k, n)| {
+                    (order.0, 0, c, k, n, order.5)
+                })
+        };
+        let at = if supertype {
+            at
+        } else {
+            Span::new(
+                at.file,
+                TextRange::new(TextSize::from(0), TextSize::from(0)),
+            )
+        };
+        self.sources.ecj_indirect_first(
+            outer,
+            order,
+            Diagnostic::error(messages::ECJ_INDIRECT_CLASS_FILES)
+                .arg(self.model.class_name(outer).as_str().replace('/', "."))
+                .at(at),
+        );
     }
 
     fn source_flat_name(&self, c: ClassId, name: &str) -> bool {
@@ -9463,8 +9541,11 @@ impl TypeScope<'_> {
                         if self.sources.options.ecj.active
                             && self.ecj_flat_name(&name).is_some() =>
                     {
-                        diagnostics
-                            .push(self.ecj_flat_name_error(name, token_span(self.file_id(), &tok)));
+                        diagnostics.push(self.ecj_flat_name_error(
+                            name,
+                            ct.syntax(),
+                            token_span(self.file_id(), &tok),
+                        ));
                         return (Type::Error, false);
                     }
                     Lookup::Found(c)
@@ -10055,7 +10136,11 @@ impl TypeScope<'_> {
                 Lookup::Found(_) | Lookup::NotFound
                     if self.sources.options.ecj.active && self.ecj_flat_name(&name).is_some() =>
                 {
-                    diagnostics.push(self.ecj_flat_name_error(name, token_span(file, &name_tok)));
+                    diagnostics.push(self.ecj_flat_name_error(
+                        name,
+                        ct.syntax(),
+                        token_span(file, &name_tok),
+                    ));
                     TypeOrPackage::Missing
                 }
                 Lookup::Found(c)
@@ -10196,6 +10281,9 @@ impl TypeScope<'_> {
                                         NestKind::Local | NestKind::Anonymous
                                     )
                                 });
+                            if let Some(c) = found {
+                                self.ecj_missing_enclosing_member(c, ct.syntax(), at_name);
+                            }
                             diagnostics.push(if source_local {
                                 Diagnostic::error(messages::CANT_RESOLVE_TYPE)
                                     .arg(format!("{p}.{name}"))
@@ -10330,6 +10418,48 @@ impl TypeScope<'_> {
             }
         }
     }
+}
+
+fn ecj_member_order(node: &SyntaxNode) -> Option<(TextSize, u8, String)> {
+    let mut member: Option<(u8, String)> = None;
+    for a in node.ancestors() {
+        match a.kind() {
+            BLOCK | INITIALIZER | NEW_EXPR | VARIABLE_DECLARATOR | ENUM_CONSTANT => return None,
+            FIELD_DECL => {
+                member = a
+                    .children()
+                    .filter_map(ast::VariableDeclarator::cast)
+                    .filter_map(|v| v.name())
+                    .map(|t| ast::token_name(&t).into_owned())
+                    .min()
+                    .map(|n| (0, n));
+            }
+            RECORD_COMPONENT | METHOD_DECL => {
+                let name = a
+                    .children_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .find(|t| t.kind() == IDENT)
+                    .map(|t| ast::token_name(&t).into_owned())
+                    .unwrap_or_default();
+                member = Some((u8::from(a.kind() == METHOD_DECL), name));
+            }
+            CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL => {
+                member = Some((1, "<init>".to_string()));
+            }
+            CLASS_DECL | INTERFACE_DECL | ENUM_DECL | RECORD_DECL | ANNOTATION_TYPE_DECL => {
+                let (kind, name) = member?;
+                let local = a.ancestors().any(|b| {
+                    matches!(
+                        b.kind(),
+                        BLOCK | INITIALIZER | NEW_EXPR | VARIABLE_DECLARATOR | ENUM_CONSTANT
+                    )
+                });
+                return (!local).then(|| (a.text_range().start(), kind, name));
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 fn class_file_names(model: &Model, class: ClassId) -> (String, String) {

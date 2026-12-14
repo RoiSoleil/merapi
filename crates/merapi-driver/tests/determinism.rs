@@ -868,3 +868,77 @@ fn ecj_superinterface_collisions_run(newer: bool) {
         }
     }
 }
+
+#[test]
+fn ecj_missing_enclosing_classes_do_not_depend_on_threads() {
+    if jdk::latest().is_none() {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        eprintln!("no JDK found: determinism test skipped");
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    std::fs::create_dir_all(root.join("lib/pc")).unwrap();
+    std::fs::create_dir_all(root.join("lib/pq")).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    let outer = root.join("lib/pc/Outer.java");
+    let other = root.join("lib/pq/Other.java");
+    std::fs::write(
+        &outer,
+        "package pc;\npublic class Outer { public static class Pub {} }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &other,
+        "package pq;\npublic class Other { public static class X {} }\n",
+    )
+    .unwrap();
+    let classes = root.join("classes");
+    compile(root, &[outer, other], &classes, &classes);
+    std::fs::remove_file(classes.join("pc/Outer.class")).unwrap();
+    std::fs::remove_file(classes.join("pq/Other.class")).unwrap();
+    let mut sources = Vec::new();
+    for i in 0..16 {
+        let path = root.join(format!("src/R{i}.java"));
+        std::fs::write(
+            &path,
+            format!(
+                "class R{i} {{\n    pq.Other$X b;\n    pc.Outer$Pub a;\n    void m() {{ pc.Outer$Pub c; pq.Other$X d; }}\n}}\n"
+            ),
+        )
+        .unwrap();
+        sources.push(path);
+    }
+    let mut first = None;
+    for extra in JOBS {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_merapi"));
+        if let Some(jdk) = jdk::latest() {
+            command.env("JAVA_HOME", jdk.home);
+        }
+        let output = command
+            .current_dir(root)
+            .args(extra)
+            .args(["--mode=ecj", "-21", "-d", "none", "-cp"])
+            .arg(&classes)
+            .args(&sources)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert_eq!(
+            stderr
+                .matches("It is indirectly referenced from required .class files")
+                .count(),
+            2,
+            "{stderr}"
+        );
+        assert!(
+            stderr.find("type pc.Outer cannot") < stderr.find("type pq.Other cannot"),
+            "{stderr}"
+        );
+        match &first {
+            None => first = Some(stderr),
+            Some(f) => assert_eq!(f, &stderr, "{extra:?}"),
+        }
+    }
+}
