@@ -1357,12 +1357,59 @@ impl ClassCx<'_> {
         )
     }
 
+    fn acyclic_hierarchy(
+        &self,
+        class: ClassId,
+        path: &mut Vec<ClassId>,
+        done: &mut FxHashSet<ClassId>,
+    ) -> bool {
+        if done.contains(&class) {
+            return true;
+        }
+        if path.contains(&class) {
+            return false;
+        }
+        let Ok(info) = self.model.complete(class) else {
+            return true;
+        };
+        path.push(class);
+        let supers = info
+            .superclass_id()
+            .into_iter()
+            .chain(info.interfaces.iter().filter_map(Type::class_id));
+        for sup in supers {
+            if !self.acyclic_hierarchy(sup, path, done) {
+                return false;
+            }
+        }
+        path.pop();
+        done.insert(class);
+        true
+    }
+
     pub fn check_implementations(&self) -> Vec<Diagnostic> {
         let mut out = Vec::new();
         let origin = self.class;
         let origin_interface = self.info.is_interface();
-        let Ok(closure) = self.model.self_and_supertypes(origin) else {
-            return out;
+        let ecj = self.sources.options.ecj.active;
+        let closure = match self.types.mt {
+            Some(mt)
+                if !ecj
+                    && self.acyclic_hierarchy(
+                        origin,
+                        &mut Vec::new(),
+                        &mut FxHashSet::default(),
+                    ) =>
+            {
+                mt.closure(&mt.declared_type(origin))
+                    .iter()
+                    .filter_map(Type::class_id)
+                    .collect()
+            }
+            _ => match self.model.self_and_supertypes(origin) {
+                Ok(closure) => closure,
+                Err(_) => return out,
+            },
         };
         for lc in closure {
             let Ok(linfo) = self.model.complete(lc) else {
@@ -1389,12 +1436,12 @@ impl ClassCx<'_> {
                     continue;
                 };
                 if (imp.owner == abs.owner && std::ptr::eq(imp.info, abs.info))
-                    || (self.sources.options.ecj.active && imp.owner != origin)
+                    || (ecj && imp.owner != origin)
                 {
                     continue;
                 }
                 if self.is_interface_class(imp.owner) != origin_interface
-                    || (imp.owner == origin && absm.flags.contains(Flags::DEFAULT))
+                    || (ecj && imp.owner == origin && absm.flags.contains(Flags::DEFAULT))
                 {
                     continue;
                 }
@@ -1752,21 +1799,38 @@ impl ClassCx<'_> {
         skip: &[(ClassId, Type)],
         map: &mut Vec<(ClassId, Type)>,
     ) {
+        self.type_closure_in(mt, t, false, skip, map);
+    }
+
+    fn type_closure_in(
+        &self,
+        mt: &merapi_types::Types<'_>,
+        t: &Type,
+        erased: bool,
+        skip: &[(ClassId, Type)],
+        map: &mut Vec<(ClassId, Type)>,
+    ) {
         let Some(c) = t.class_id() else {
             return;
         };
-        if !matches!(t, Type::Class(_))
-            || skip.iter().any(|(k, _)| *k == c)
-            || map.iter().any(|(k, _)| *k == c)
-        {
+        if !matches!(t, Type::Class(_)) || skip.iter().any(|(k, _)| *k == c) {
+            return;
+        }
+        let javac = !self.sources.options.ecj.active;
+        if let Some(slot) = map.iter_mut().find(|(k, _)| *k == c) {
+            if javac {
+                slot.1 = t.clone();
+            }
             return;
         }
         map.push((c, t.clone()));
+        let erased = javac && (erased || mt.is_raw(t));
+        let lower = |s: Type| if erased { mt.erasure(&s) } else { s };
         if let Some(sup) = mt.supertype(t) {
-            self.type_closure(mt, &sup, skip, map);
+            self.type_closure_in(mt, &lower(sup), erased, skip, map);
         }
         for i in mt.interfaces(t) {
-            self.type_closure(mt, &i, skip, map);
+            self.type_closure_in(mt, &lower(i), erased, skip, map);
         }
     }
 
@@ -1898,25 +1962,29 @@ impl ClassCx<'_> {
             };
             if compound.is_none()
                 && let Some(imp) = self.implementation(&abs, self.class)
-                && !imp.info.flags.contains(Flags::ABSTRACT)
+                && !imp
+                    .info
+                    .flags
+                    .intersects(Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0))
             {
                 continue;
             }
-            let st1 = mt.method_type(t1, id1);
+            let mut st1 = None;
             let mut erased1: Option<Vec<Type>> = None;
             for (i2, (id2, s2)) in methods2.iter().enumerate() {
                 if id1 == *id2 || s2.name != s1.name || !usable2[i2] {
                     continue;
                 }
+                let st1 = &*st1.get_or_insert_with(|| mt.method_type(t1, id1));
                 let st2 = types2[i2].get_or_insert_with(|| mt.method_type(t2, *id2));
-                if !mt.override_equivalent(&st1, st2) {
+                if !mt.override_equivalent(st1, st2) {
                     let erased1 = erased1.get_or_insert_with(|| {
                         s1.params.iter().map(|p| p.erasure(self.model)).collect()
                     });
                     let erased2 = erased2s[i2].get_or_insert_with(|| {
                         s2.params.iter().map(|p| p.erasure(self.model)).collect()
                     });
-                    if erased1.as_slice() != erased2.as_slice() || common(id1, *id2, &st1, st2) {
+                    if erased1.as_slice() != erased2.as_slice() || common(id1, *id2, st1, st2) {
                         continue;
                     }
                     let p1 = mt
@@ -1950,7 +2018,7 @@ impl ClassCx<'_> {
                     || (refs
                         && (mt.covariant_return_type(&rt1, &rt2, &mut Warner::new())
                             || mt.covariant_return_type(&rt2, &rt1, &mut Warner::new())))
-                    || common(id1, *id2, &st1, st2);
+                    || common(id1, *id2, st1, st2);
                 if compat {
                     continue;
                 }
@@ -1958,7 +2026,7 @@ impl ClassCx<'_> {
                     let range = compound.unwrap_or_else(|| self.ecj_name_range());
                     out.push(
                         Diagnostic::error(crate::ecj_messages::INHERITED_INCOMPATIBLE_RETURN_TYPE)
-                            .arg(self.ecj_inherited_list(mt, roots, s1.name, &st1))
+                            .arg(self.ecj_inherited_list(mt, roots, s1.name, st1))
                             .at(Span::new(self.file, range)),
                     );
                     return true;
@@ -2602,7 +2670,12 @@ impl ClassCx<'_> {
                     }
                     None => self.overrides(&m, &other, self.class),
                 };
-                if overrides && !other.info.flags.contains(Flags::ABSTRACT) {
+                let skipped = if self.sources.options.ecj.active {
+                    Flags::ABSTRACT
+                } else {
+                    Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0)
+                };
+                if overrides && !other.info.flags.intersects(skipped) {
                     self.check_override_pair(&mut out, pos, &m, &other, None);
                 }
             }

@@ -117,13 +117,14 @@ impl Types<'_> {
     pub fn class_bound_conflicts(&self, t: &Type) -> Vec<(ClassId, Vec<Type>, Vec<Type>)> {
         let mut seen = rustc_hash::FxHashMap::default();
         let mut out = Vec::new();
-        self.collect_class_bound_conflicts(t, &mut seen, &mut out, 0);
+        self.collect_class_bound_conflicts(t, false, &mut seen, &mut out, 0);
         out
     }
 
     fn collect_class_bound_conflicts(
         &self,
         t: &Type,
+        erased: bool,
         seen: &mut rustc_hash::FxHashMap<ClassId, Type>,
         out: &mut Vec<(ClassId, Vec<Type>, Vec<Type>)>,
         depth: u32,
@@ -132,7 +133,14 @@ impl Types<'_> {
             return;
         }
         let is_class = matches!(t, Type::Class(_));
-        for it in self.interfaces(t) {
+        let erased = erased || self.is_raw(t);
+        let mut interfaces = self.interfaces(t);
+        if erased {
+            for it in &mut interfaces {
+                *it = self.erasure(it);
+            }
+        }
+        for it in interfaces {
             let Type::Class(c) = &it else {
                 continue;
             };
@@ -148,15 +156,18 @@ impl Types<'_> {
                     out.push((c.class, old_params, new_params));
                 }
             }
-            self.collect_class_bound_conflicts(&it, seen, out, depth + 1);
+            self.collect_class_bound_conflicts(&it, erased, seen, out, depth + 1);
         }
-        let Some(st) = self.supertype(t) else {
+        let Some(mut st) = self.supertype(t) else {
             return;
         };
         if is_class && !matches!(st, Type::Class(_)) {
             return;
         }
-        self.collect_class_bound_conflicts(&st, seen, out, depth + 1);
+        if erased {
+            st = self.erasure(&st);
+        }
+        self.collect_class_bound_conflicts(&st, erased, seen, out, depth + 1);
     }
 
     pub fn direct_supertypes(&self, t: &Type) -> Vec<Type> {
