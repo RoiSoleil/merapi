@@ -805,7 +805,28 @@ fn ctor_call_from(p: &mut Parser<'_>, cm: CompletedMarker) -> CompletedMarker {
     done
 }
 
-fn retag_types(p: &mut Parser<'_>, chain: &mut [CompletedMarker]) {
+enum Chain {
+    One(CompletedMarker),
+    Many(Vec<CompletedMarker>),
+}
+
+impl Chain {
+    fn push(&mut self, cm: CompletedMarker) {
+        match self {
+            Chain::One(first) => *self = Chain::Many(vec![*first, cm]),
+            Chain::Many(v) => v.push(cm),
+        }
+    }
+
+    fn iter_mut(&mut self) -> &mut [CompletedMarker] {
+        match self {
+            Chain::One(cm) => std::slice::from_mut(cm),
+            Chain::Many(v) => v,
+        }
+    }
+}
+
+fn retag_types(p: &mut Parser<'_>, chain: &mut Chain) {
     for cm in chain.iter_mut() {
         cm.change_kind(p, CLASS_TYPE);
     }
@@ -815,8 +836,7 @@ fn name_chain(p: &mut Parser<'_>, type_allowed: bool) -> CompletedMarker {
     let m = p.start();
     ident_or_error(p);
     let mut cm = m.complete(p, NAME_EXPR);
-    let mut chain: Vec<CompletedMarker> = Vec::new();
-    chain.push(cm);
+    let mut chain = Chain::One(cm);
     loop {
         match p.current() {
             L_BRACK => {
