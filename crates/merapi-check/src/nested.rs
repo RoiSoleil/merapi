@@ -366,6 +366,26 @@ pub fn anon_constructor(
     (unit, attr.diags)
 }
 
+fn in_explicit_lambda_argument(node: &SyntaxNode) -> bool {
+    node.ancestors().skip(1).any(|anc| {
+        let Some(lambda) = ast::LambdaExpr::cast(anc.clone()) else {
+            return false;
+        };
+        if crate::lambda::is_implicit(&lambda) {
+            return false;
+        }
+        let mut arg = anc;
+        while let Some(parent) = arg.parent() {
+            match parent.kind() {
+                PAREN_EXPR => arg = parent,
+                ARG_LIST => return true,
+                _ => return false,
+            }
+        }
+        false
+    })
+}
+
 fn anon_init_thrown(
     units: &mut [ClassUnit],
     index: usize,
@@ -1590,9 +1610,14 @@ impl<'a> Attr<'a, '_> {
                     }
                 }
             }
+            let speculative_site = problems
+                .iter()
+                .any(|p| matches!(p, merapi_model::SupertypeProblem::Bad(_)))
+                && in_explicit_lambda_argument(node);
             if !emitted_bad {
                 for problem in problems {
                     match problem {
+                        merapi_model::SupertypeProblem::Cycle(_) if speculative_site => {}
                         merapi_model::SupertypeProblem::Cycle(c) => {
                             self.error(
                                 messages::CYCLIC_INHERITANCE,
