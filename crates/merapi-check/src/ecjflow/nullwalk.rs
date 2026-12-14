@@ -1079,11 +1079,18 @@ impl<'a> Walker<'a> {
         if t.tag & MASK == NONNULL && n.type_use {
             if self.opts.null {
                 let r = self.render(&t);
-                self.report(
-                    em::REDUNDANT_CHECK_AGAINST_NON_NULL_TYPE,
-                    &[&r],
-                    trimmed_range(e),
-                );
+                let range = if matches!(location.kind(), FIELD_ACCESS | NAME_EXPR) {
+                    location
+                        .children_with_tokens()
+                        .filter_map(|t| t.into_token())
+                        .filter(|t| t.kind() == IDENT)
+                        .last()
+                        .map(|t| t.text_range())
+                        .unwrap_or_else(|| trimmed_range(e))
+                } else {
+                    trimmed_range(e)
+                };
+                self.report(em::REDUNDANT_CHECK_AGAINST_NON_NULL_TYPE, &[&r], range);
             }
             return Some(true);
         }
