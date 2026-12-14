@@ -422,6 +422,7 @@ errors/anon-init-lambda-inference
 errors/anon-init-twr-close
 errors/anon-inner-without-enclosing
 errors/anonymous-reads-blank-final-before-init
+errors/array-and-varargs-methods
 errors/array-creation-with-type-arguments
 errors/array-dimension-limit
 errors/assign-non-variable
@@ -725,6 +726,7 @@ errors/enum-errors
 errors/enum-label-qualified
 errors/enum-label-qualified-release17
 errors/enum-static-ref-in-lambda
+errors/equivalent-duplicate-methods
 errors/erased-cast-to-inaccessible-class
 errors/erroneous-superclass
 errors/erroneous-superclass-ctor
@@ -1009,6 +1011,7 @@ errors/restricted-record-starts-release8
 errors/restricted-resource-release9
 errors/restricted-type-names
 errors/returns
+errors/same-erasure-methods
 errors/sealed-errors
 errors/sealed-member-permits-order
 errors/signature-polymorphic-cast

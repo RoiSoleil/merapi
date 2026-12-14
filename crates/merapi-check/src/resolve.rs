@@ -1856,6 +1856,12 @@ impl Attr<'_, '_> {
             let key = (key, info.name);
             let same_key = keys.get(&key).and_then(|indices| {
                 indices.iter().copied().find(|&i| {
+                    if out[i].owner == id.class
+                        && (out[i].flags.contains(Flags::CLASH)
+                            || info.flags.contains(Flags::CLASH))
+                    {
+                        return false;
+                    }
                     let (Some(mt), Some(old)) = (self.types().mt, out[i].method) else {
                         return true;
                     };
@@ -2529,7 +2535,7 @@ impl Attr<'_, '_> {
             } else if b_more && !a_more {
                 Pick::Found(m2)
             } else {
-                Pick::Ambiguous(vec![m2, m1])
+                ambiguity(cands, m1, m2)
             }
         };
         let mut best: Option<Pick> = None;
@@ -2605,7 +2611,7 @@ impl Attr<'_, '_> {
             let erased =
                 |c: &Cand| -> Vec<Type> { c.params.iter().map(|p| types.erasure(p)).collect() };
             if a.params != b.params && erased(a) != erased(b) {
-                return Pick::Ambiguous(vec![m2, m1]);
+                return ambiguity(cands, m1, m2);
             }
             if a.owner != b.owner {
                 if types.is_subclass(a.owner, b.owner) {
@@ -2618,14 +2624,19 @@ impl Attr<'_, '_> {
             let a_abstract = a.flags.contains(Flags::ABSTRACT);
             let b_abstract = b.flags.contains(Flags::ABSTRACT);
             if a_abstract != b_abstract && !self.same_declared_erasure(a, b) {
-                return Pick::Ambiguous(vec![m2, m1]);
+                return ambiguity(cands, m1, m2);
             }
             return match (a_abstract, b_abstract) {
                 (true, false) => Pick::Found(m2),
                 (false, true) => Pick::Found(m1),
-                (true, true) if !self.same_declared_erasure(a, b) => Pick::Ambiguous(vec![m2, m1]),
-                (true, true) => Pick::Found(m2),
-                (false, false) => Pick::Ambiguous(vec![m2, m1]),
+                (true, true) if !self.same_declared_erasure(a, b) => ambiguity(cands, m1, m2),
+                (true, true)
+                    if !a.flags.contains(Flags::CLASH) && !b.flags.contains(Flags::CLASH) =>
+                {
+                    Pick::Found(m2)
+                }
+                (true, true) => ambiguity(cands, m1, m2),
+                (false, false) => ambiguity(cands, m1, m2),
             };
         }
         if m1_more {
@@ -2634,7 +2645,7 @@ impl Attr<'_, '_> {
         if m2_more {
             return Pick::Found(m2);
         }
-        Pick::Ambiguous(vec![m2, m1])
+        ambiguity(cands, m1, m2)
     }
 
     pub fn conversion_text(&self, arg: &Expr, param: &Type, source_declared: bool) -> String {
@@ -3057,4 +3068,14 @@ fn private_hidden_by_site(site: &Type) -> bool {
         site,
         Type::TypeVar(_) | Type::Captured(_) | Type::Intersection(_)
     )
+}
+
+fn ambiguity(cands: &[Cand], m1: usize, m2: usize) -> Pick {
+    let c1 = cands[m1].flags.contains(Flags::CLASH);
+    let c2 = cands[m2].flags.contains(Flags::CLASH);
+    if c1 || c2 {
+        Pick::Found(if c1 { m2 } else { m1 })
+    } else {
+        Pick::Ambiguous(vec![m2, m1])
+    }
 }

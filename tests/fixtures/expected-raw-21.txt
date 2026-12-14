@@ -387,6 +387,7 @@ errors/annotation-targets
 errors/anon-init-exceptions
 errors/anon-init-lambda-inference
 errors/anon-init-twr-close
+errors/array-and-varargs-methods
 errors/array-creation-with-type-arguments
 errors/array-dimension-limit
 errors/assign-non-variable
@@ -898,6 +899,7 @@ errors/restricted-names-release8
 errors/restricted-record-starts-release8
 errors/restricted-resource-release9
 errors/restricted-type-names
+errors/same-erasure-methods
 errors/sealed-errors
 errors/sealed-member-permits-order
 errors/signature-polymorphic-cast

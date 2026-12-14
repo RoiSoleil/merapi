@@ -344,8 +344,39 @@ pub struct Header {
     pub fields: Vec<FieldSource>,
     pub diagnostics: Vec<Diagnostic>,
     pub where_pending: Vec<(usize, Vec<Type>)>,
+    pub unique_pending: Vec<UniquePending>,
     pub throws_pending: Vec<(Type, Type, Span)>,
     pub record: Option<RecordHeader>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UniqueClash {
+    Varargs,
+    Erasure,
+}
+
+impl UniqueClash {
+    fn key(self) -> merapi_diag::MessageKey {
+        match self {
+            UniqueClash::Varargs => messages::ARRAY_AND_VARARGS,
+            UniqueClash::Erasure => messages::NAME_CLASH_SAME_ERASURE,
+        }
+    }
+}
+
+pub struct PendingSig {
+    pub type_params: Box<[TypeVarId]>,
+    pub params: Box<[Type]>,
+    pub varargs: bool,
+}
+
+pub struct UniquePending {
+    pub diagnostic: usize,
+    pub clash: UniqueClash,
+    pub name: Option<Symbol>,
+    pub class: ClassId,
+    pub sym: PendingSig,
+    pub other: PendingSig,
 }
 
 pub struct Supers {
@@ -4011,6 +4042,7 @@ impl Sources {
         }
         let mut diagnostics = Vec::new();
         let mut where_pending = Vec::new();
+        let mut unique_pending = Vec::new();
         let mut throws_pending = Vec::new();
         let types = Types::new(model, &self.syms);
         let mut scope = self.type_scope(model, index);
@@ -4657,6 +4689,36 @@ impl Sources {
                         }
                         if let Some(dup) =
                             self.duplicate_method(&lcx, &methods, name, &params, &mtype_params)
+                            && let Some(clash) = self.unique_clash(
+                                &lcx,
+                                &methods[dup],
+                                varargs,
+                                &params,
+                                &mtype_params,
+                            )
+                        {
+                            unique_pending.push(UniquePending {
+                                diagnostic: diagnostics.len(),
+                                clash,
+                                name: Some(name),
+                                class: id,
+                                sym: PendingSig {
+                                    type_params: mtype_params.clone().into(),
+                                    params: params.clone().into(),
+                                    varargs,
+                                },
+                                other: PendingSig {
+                                    type_params: methods[dup].type_params.clone(),
+                                    params: methods[dup].params.clone(),
+                                    varargs: methods[dup].flags.contains(Flags::VARARGS),
+                                },
+                            });
+                            diagnostics.push(
+                                Diagnostic::error(clash.key()).at(token_span(file.file, &name_tok)),
+                            );
+                            mflags |= Flags::CLASH.0;
+                        } else if let Some(dup) =
+                            self.duplicate_method(&lcx, &methods, name, &params, &mtype_params)
                         {
                             diagnostics.push(
                                 Diagnostic::error(messages::ALREADY_DEFINED_METHOD)
@@ -4791,6 +4853,36 @@ impl Sources {
                             vars: &type_vars,
                         };
                         if let Some(dup) =
+                            self.duplicate_method(&lcx, &methods, name, &params, &ctype_params)
+                            && let Some(clash) = self.unique_clash(
+                                &lcx,
+                                &methods[dup],
+                                varargs,
+                                &params,
+                                &ctype_params,
+                            )
+                        {
+                            unique_pending.push(UniquePending {
+                                diagnostic: diagnostics.len(),
+                                clash,
+                                name: None,
+                                class: id,
+                                sym: PendingSig {
+                                    type_params: ctype_params.clone().into(),
+                                    params: params.clone().into(),
+                                    varargs,
+                                },
+                                other: PendingSig {
+                                    type_params: methods[dup].type_params.clone(),
+                                    params: methods[dup].params.clone(),
+                                    varargs: methods[dup].flags.contains(Flags::VARARGS),
+                                },
+                            });
+                            diagnostics.push(
+                                Diagnostic::error(clash.key()).at(token_span(file.file, &name_tok)),
+                            );
+                            mflags |= Flags::CLASH.0;
+                        } else if let Some(dup) =
                             self.duplicate_method(&lcx, &methods, name, &params, &ctype_params)
                         {
                             diagnostics.push(
@@ -5236,6 +5328,7 @@ impl Sources {
             fields: field_sources,
             diagnostics,
             where_pending,
+            unique_pending,
             throws_pending,
             record,
         });
@@ -5294,14 +5387,58 @@ impl Sources {
     ) -> Option<usize> {
         methods.iter().position(|m| {
             m.name == name
+                && !m.flags.contains(Flags::CLASH)
                 && m.params.len() == params.len()
                 && (m
                     .params
                     .iter()
                     .zip(params)
                     .all(|(a, b)| a.erasure(cx) == b.erasure(cx))
-                    || same_generic_args(cx, &m.type_params, &m.params, tparams, params))
+                    || same_generic_args(
+                        cx,
+                        self.syms.object,
+                        &m.type_params,
+                        &m.params,
+                        tparams,
+                        params,
+                    ))
         })
+    }
+
+    fn unique_clash(
+        &self,
+        cx: &dyn TypeContext,
+        other: &MethodInfo,
+        varargs: bool,
+        params: &[Type],
+        tparams: &[TypeVarId],
+    ) -> Option<UniqueClash> {
+        if self.options.ecj.active {
+            return None;
+        }
+        if varargs != other.flags.contains(Flags::VARARGS) {
+            return Some(UniqueClash::Varargs);
+        }
+        let object = self.syms.object;
+        let same_args = match (tparams.is_empty(), other.type_params.is_empty()) {
+            (_, true) => {
+                params.len() == other.params.len()
+                    && params
+                        .iter()
+                        .zip(other.params.iter())
+                        .all(|(a, b)| equivalent_type(a, b, object))
+            }
+            (true, false) => false,
+            (false, false) => same_generic_args(
+                cx,
+                object,
+                tparams,
+                params,
+                &other.type_params,
+                &other.params,
+            ),
+        };
+        (!same_args).then_some(UniqueClash::Erasure)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -5732,6 +5869,58 @@ impl Sources {
             for (i, shown) in &header.where_pending {
                 let d = out[*i].clone();
                 out[*i] = d.arg(types.where_clause(shown));
+            }
+        }
+        if !header.unique_pending.is_empty() {
+            let types = Types::new(model, &self.syms);
+            for p in &header.unique_pending {
+                let shown: Vec<Type> = [&p.sym, &p.other]
+                    .into_iter()
+                    .flat_map(|sig| {
+                        sig.type_params
+                            .iter()
+                            .map(|v| Type::TypeVar(*v))
+                            .chain(sig.params.iter().cloned())
+                    })
+                    .collect();
+                let sig = |sig: &PendingSig| {
+                    let prefix = if sig.type_params.is_empty() {
+                        String::new()
+                    } else {
+                        let names: Vec<String> = sig
+                            .type_params
+                            .iter()
+                            .map(|v| types.display(&Type::TypeVar(*v)))
+                            .collect();
+                        format!("<{}>", names.join(","))
+                    };
+                    let last = sig.params.len().wrapping_sub(1);
+                    let params: Vec<String> = sig
+                        .params
+                        .iter()
+                        .enumerate()
+                        .map(|(i, t)| match t {
+                            Type::Array(e) if sig.varargs && i == last => {
+                                format!("{}...", types.display(e))
+                            }
+                            _ => types.display(t),
+                        })
+                        .collect();
+                    let name = match p.name {
+                        Some(name) => name.to_string(),
+                        None => types.class_symbol(p.class),
+                    };
+                    format!("{prefix}{name}({})", params.join(","))
+                };
+                let d = out[p.diagnostic].clone();
+                out[p.diagnostic] = types.with_distinct_type_vars(&shown, || {
+                    let d = d.arg(sig(&p.sym)).arg(sig(&p.other));
+                    let d = match p.clash {
+                        UniqueClash::Varargs => d.arg(types.class_symbol(p.class)),
+                        UniqueClash::Erasure => d,
+                    };
+                    d.arg(types.where_clause(&shown))
+                });
             }
         }
         out
@@ -10339,6 +10528,7 @@ pub fn primitive_of(kind: merapi_syntax::SyntaxKind) -> Option<PrimitiveType> {
 
 fn same_generic_args(
     cx: &dyn TypeContext,
+    object: ClassId,
     vars1: &[TypeVarId],
     params1: &[Type],
     vars2: &[TypeVarId],
@@ -10353,13 +10543,53 @@ fn same_generic_args(
         };
         let ba: Vec<&Type> = ia.bounds().collect();
         let bb: Vec<Type> = ib.bounds().map(|t| rename_vars(t, vars2, vars1)).collect();
-        ba.len() == bb.len() && bb.iter().all(|t| ba.contains(&t))
+        ba.len() == bb.len()
+            && bb
+                .iter()
+                .all(|t| ba.iter().any(|a| equivalent_type(a, t, object)))
     });
     bounds_match
         && params1
             .iter()
             .zip(params2)
-            .all(|(a, b)| *a == rename_vars(b, vars2, vars1))
+            .all(|(a, b)| equivalent_type(a, &rename_vars(b, vars2, vars1), object))
+}
+
+fn equivalent_type(a: &Type, b: &Type, object: ClassId) -> bool {
+    match (a, b) {
+        (Type::Class(x), Type::Class(y)) => {
+            x.class == y.class
+                && x.args.len() == y.args.len()
+                && x.args
+                    .iter()
+                    .zip(y.args.iter())
+                    .all(|(p, q)| equivalent_type(p, q, object))
+                && match (&x.outer, &y.outer) {
+                    (Some(p), Some(q)) => equivalent_type(p, q, object),
+                    (None, None) => true,
+                    _ => false,
+                }
+        }
+        (Type::Array(x), Type::Array(y)) => equivalent_type(x, y, object),
+        (Type::Wildcard(x), Type::Wildcard(y)) => {
+            let unbounded = |w: &merapi_model::Wildcard| match w {
+                merapi_model::Wildcard::Unbounded => true,
+                merapi_model::Wildcard::Extends(Type::Class(c)) => {
+                    c.class == object && c.args.is_empty()
+                }
+                _ => false,
+            };
+            match (&**x, &**y) {
+                _ if unbounded(x) || unbounded(y) => unbounded(x) && unbounded(y),
+                (merapi_model::Wildcard::Extends(p), merapi_model::Wildcard::Extends(q))
+                | (merapi_model::Wildcard::Super(p), merapi_model::Wildcard::Super(q)) => {
+                    equivalent_type(p, q, object)
+                }
+                _ => false,
+            }
+        }
+        _ => a == b,
+    }
 }
 
 fn rename_vars(t: &Type, from: &[TypeVarId], to: &[TypeVarId]) -> Type {

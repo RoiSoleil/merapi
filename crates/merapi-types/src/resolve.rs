@@ -3023,13 +3023,22 @@ impl Types<'_> {
         let (Some(s1), Some(s2)) = (sig_of(m1), sig_of(m2)) else {
             return Best::Ambiguous(vec![m2, m1]);
         };
+        let ambiguity = || {
+            let c1 = self.method_flags(m1).contains(Flags::CLASH);
+            let c2 = self.method_flags(m2).contains(Flags::CLASH);
+            if c1 || c2 {
+                Best::Found(if c1 { m2 } else { m1 })
+            } else {
+                Best::Ambiguous(vec![m2, m1])
+            }
+        };
         let m1_more = self.signature_more_specific(args, &s1, &s2, phase);
         let m2_more = self.signature_more_specific(args, &s2, &s1, phase);
         if m1_more && m2_more {
             let mt1 = self.method_type(site, m1);
             let mt2 = self.method_type(site, m2);
             if !self.override_equivalent(&mt1, &mt2) {
-                return Best::Ambiguous(vec![m2, m1]);
+                return ambiguity();
             }
             let f1 = self.method_flags(m1);
             let f2 = self.method_flags(m2);
@@ -3055,7 +3064,7 @@ impl Types<'_> {
             let a1 = f1.contains(Flags::ABSTRACT);
             let a2 = f2.contains(Flags::ABSTRACT);
             if a1 != a2 && !self.same_erased_params(m1, m2) {
-                return Best::Ambiguous(vec![m2, m1]);
+                return ambiguity();
             }
             if a1 && !a2 {
                 return Best::Found(m2);
@@ -3063,7 +3072,7 @@ impl Types<'_> {
             if a2 && !a1 {
                 return Best::Found(m1);
             }
-            return Best::Ambiguous(vec![m2, m1]);
+            return ambiguity();
         }
         if m1_more {
             return Best::Found(m1);
@@ -3071,7 +3080,7 @@ impl Types<'_> {
         if m2_more {
             return Best::Found(m2);
         }
-        Best::Ambiguous(vec![m2, m1])
+        ambiguity()
     }
 
     fn same_erased_params(&self, m1: MethodId, m2: MethodId) -> bool {

@@ -40,6 +40,7 @@ impl Flags {
     pub const PREVIEW_REFLECTIVE: Flags = Flags(1 << 27);
     pub const REQUIRES_IDENTITY: Flags = Flags(1 << 28);
     pub const VALUE_CLASS: Flags = Flags(1 << 29);
+    pub const CLASH: Flags = Flags(1 << 30);
 
     pub const ACCESS_MASK: u32 = 0xFFFF;
 

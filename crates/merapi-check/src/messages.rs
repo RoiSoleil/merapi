@@ -224,6 +224,14 @@ pub const NAME_CLASH_SAME_ERASURE: MessageKey = MessageKey {
     raw: "compiler.err.name.clash.same.erasure: {0}, {1}",
 };
 
+pub const ARRAY_AND_VARARGS: MessageKey = MessageKey {
+    code: "M2720",
+    merapi: "cannot declare both `{0}` and `{1}` in `{2}`",
+    javac: "cannot declare both {0} and {1} in {2}{3}",
+    ecj: "Duplicate method {1} in type {2}",
+    raw: "compiler.err.array.and.varargs: {0}, {1}, {2}",
+};
+
 pub const NAME_CLASH_SAME_ERASURE_NO_OVERRIDE: MessageKey = MessageKey {
     code: "M2644",
     merapi: "name clash: `{0}({1})` in `{2}` and `{3}({4})` in `{5}` have the same erasure, yet neither overrides the other",
