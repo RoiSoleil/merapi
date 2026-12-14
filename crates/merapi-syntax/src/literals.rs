@@ -567,6 +567,9 @@ pub fn strip_indent(s: &[u16]) -> Vec<u16> {
 }
 
 pub fn identifier_text(text: &str) -> Cow<'_, str> {
+    if text.bytes().all(|b| b.is_ascii_graphic() && b != b'\\') {
+        return Cow::Borrowed(text);
+    }
     let decoded = decode_unicode_escapes(text);
     if decoded
         .chars()
