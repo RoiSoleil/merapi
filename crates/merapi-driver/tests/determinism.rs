@@ -492,3 +492,119 @@ fn once_per_compilation_errors_do_not_depend_on_threads() {
         }
     }
 }
+
+#[test]
+fn newer_class_files_behind_model_caches_ignore_thread_count() {
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let lib_src = work.path().join("libsrc/q");
+    std::fs::create_dir_all(&lib_src).unwrap();
+    let lib_sources = [
+        (
+            "Outer",
+            "package q;\npublic class Outer<T> {\n    public class In<U> {\n        public U u;\n        public T t() { return null; }\n    }\n}\n",
+        ),
+        (
+            "Base",
+            "package q;\npublic class Base<T> {\n    public T get() { return null; }\n    public void bm() {}\n}\n",
+        ),
+        (
+            "Mid",
+            "package q;\npublic class Mid extends Base<String> {}\n",
+        ),
+        (
+            "Iface",
+            "package q;\npublic interface Iface {\n    default void im() {}\n}\n",
+        ),
+        (
+            "Impl",
+            "package q;\npublic class Impl implements Iface {}\n",
+        ),
+    ];
+    let mut lib_files = Vec::new();
+    for (name, text) in lib_sources {
+        let path = lib_src.join(format!("{name}.java"));
+        std::fs::write(&path, text).unwrap();
+        lib_files.push(path);
+    }
+    let lib = work.path().join("lib");
+    let status = Command::new(jdk.javac())
+        .arg("-d")
+        .arg(&lib)
+        .args(&lib_files)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    for name in ["Outer", "Base", "Iface"] {
+        let path = lib.join(format!("q/{name}.class"));
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[6..8].copy_from_slice(&(jdk.feature as u16 + 45).to_be_bytes());
+        std::fs::write(&path, bytes).unwrap();
+    }
+    let sources = [
+        (
+            "A",
+            "class A {\n    q.Outer<String>.In<Integer> f;\n    void m() { int x = \"s\"; }\n}\n",
+        ),
+        (
+            "B",
+            "class B extends q.Mid {\n    void m() { bm(); int x = \"s\"; }\n}\n",
+        ),
+        (
+            "C",
+            "class C extends q.Impl {\n    void m() { im(); int x = \"s\"; }\n}\n",
+        ),
+        (
+            "D",
+            "class D {\n    void m(q.Outer<String>.In<Integer> i) { Integer k = i.u; int x = \"s\"; }\n}\n",
+        ),
+        (
+            "E",
+            "class E {\n    void m() { String s = new q.Mid().get(); int x = \"s\"; }\n}\n",
+        ),
+        (
+            "F",
+            "class F {\n    q.Outer<String>.In<Integer> g() { return null; }\n    void m() { int x = \"s\"; }\n}\n",
+        ),
+    ];
+    let mut files = Vec::new();
+    for (name, text) in sources {
+        let path = work.path().join(format!("{name}.java"));
+        std::fs::write(&path, text).unwrap();
+        files.push(path);
+    }
+    let run = |lint: &[&str], jobs: &str, index: usize| {
+        let out = work.path().join(format!("out-{jobs}-{index}"));
+        std::fs::create_dir_all(&out).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .args(["--mode=javac", "-XDrawDiagnostics"])
+            .args(lint)
+            .arg(format!("--jobs={jobs}"))
+            .arg("-cp")
+            .arg(&lib)
+            .arg("-d")
+            .arg(&out)
+            .args(&files)
+            .output()
+            .unwrap()
+    };
+    for lint in [&[][..], &["-Xlint:classfile"][..]] {
+        let serial = run(lint, "1", 0);
+        assert_eq!(serial.status.code(), Some(1), "{serial:?}");
+        let stderr = String::from_utf8_lossy(&serial.stderr);
+        for name in ["Outer", "Base", "Iface"] {
+            assert!(
+                stderr.contains(&format!("big.major.version: {name}.class")),
+                "{lint:?} {name}: {stderr}"
+            );
+        }
+        assert_eq!(serial, run(lint, "2", 0), "{lint:?}");
+        for index in 0..20 {
+            assert_eq!(serial, run(lint, "8", index), "{lint:?} run {index}");
+        }
+    }
+}

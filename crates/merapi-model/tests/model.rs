@@ -7,8 +7,8 @@ use merapi_classfile::{Attribute, ClassFile};
 use merapi_jimage::Platform;
 use merapi_model::{
     ClassId, ClassSource, ConstValue, FieldLookup, Flags, Model, ModelOptions, ModuleId,
-    ModuleInfo, ModuleKind, ModuleOptions, Nesting, RequiresInfo, SourceModule, Type, TypeContext,
-    TypeVarOwner,
+    ModuleInfo, ModuleKind, ModuleOptions, Nesting, ReadUnit, RequiresInfo, SourceModule, Type,
+    TypeContext, TypeVarOwner,
 };
 use merapi_span::Symbol;
 use merapi_testkit::jdk::{self, Jdk};
@@ -1447,4 +1447,70 @@ fn object_class_signature_has_no_superclass() {
         model.class_signature(&stripped),
         "<T:Ljava/lang/Object;>Ljava/lang/Object;"
     );
+}
+
+fn newer_lib(jdk: &Jdk, root: &Path, sources: &[(&str, &str)], newer: &[&str]) -> PathBuf {
+    let out = root.join("lib");
+    compile(jdk, &root.join("src"), sources, &out, &[]);
+    for name in newer {
+        let path = out.join(format!("{name}.class"));
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[6..8].copy_from_slice(&(jdk.feature as u16 + 45).to_be_bytes());
+        std::fs::write(&path, bytes).unwrap();
+    }
+    out
+}
+
+type CacheOp<'a> = &'a dyn Fn(&Model, ClassId);
+
+fn newer_key_after_cache_hit(
+    jdk: &Jdk,
+    lib: &Path,
+    class: &str,
+    newer: &str,
+    op: CacheOp<'_>,
+) -> u64 {
+    let model = model(jdk, vec![lib.to_path_buf()]);
+    model.set_max_class_major(jdk.feature as u16 + 44);
+    model.enable_read_tracking();
+    let id = model.find(class).unwrap();
+    for index in [5, 1] {
+        let _read = ReadUnit::enter_phase(&model, 2, index);
+        op(&model, id);
+    }
+    model
+        .take_newer_classfiles()
+        .into_iter()
+        .find(|(_, path, _)| path.ends_with(format!("{newer}.class")))
+        .map(|(key, _, _)| key)
+        .unwrap()
+}
+
+#[test]
+fn model_cache_hits_record_newer_class_file_reads() {
+    let Some(jdk) = jdk_or_skip() else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let lib = newer_lib(
+        &jdk,
+        temp.path(),
+        &[(
+            "q/Outer.java",
+            "package q; public class Outer<T> { public class In<U> {} }",
+        )],
+        &["q/Outer"],
+    );
+    let first = 1 << 4 | 2;
+    let ops: [(&str, CacheOp); 2] = [
+        ("formals", &|m, c| drop(m.formals(c))),
+        ("declared_type", &|m, c| drop(m.declared_type(c))),
+    ];
+    for (name, op) in ops {
+        assert_eq!(
+            newer_key_after_cache_hit(&jdk, &lib, "q/Outer$In", "Outer", op),
+            first,
+            "{name}"
+        );
+    }
 }

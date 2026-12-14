@@ -63,8 +63,6 @@ pub struct Types<'m> {
     object_type: Type,
     array_super: Type,
     pub(crate) ivars: Arc<IvarRegistry>,
-    formals: RwLock<FxHashMap<ClassId, Arc<[Type]>>>,
-    declared: RwLock<FxHashMap<ClassId, Type>>,
     tvar_upper: RwLock<FxHashMap<TypeVarId, Type>>,
     pub(crate) as_super_cache: RwLock<FxHashMap<(ClassId, ClassId), Option<Type>>>,
     pub(crate) closure_cache: RwLock<FxHashMap<Type, Arc<[Type]>>>,
@@ -106,8 +104,6 @@ impl<'m> Types<'m> {
             object_type,
             array_super,
             ivars: Arc::new(IvarRegistry::new()),
-            formals: RwLock::new(FxHashMap::default()),
-            declared: RwLock::new(FxHashMap::default()),
             tvar_upper: RwLock::new(FxHashMap::default()),
             as_super_cache: RwLock::new(FxHashMap::default()),
             closure_cache: RwLock::new(FxHashMap::default()),
@@ -184,21 +180,7 @@ impl<'m> Types<'m> {
     }
 
     pub fn formals(&self, class: ClassId) -> Arc<[Type]> {
-        if let Some(f) = self.formals.read().get(&class) {
-            return f.clone();
-        }
-        let mut out = Vec::new();
-        if let Some(outer) = self.outer_instance_class(class) {
-            out.extend(self.formals(outer).iter().cloned());
-        }
-        out.extend(
-            self.own_type_params(class)
-                .iter()
-                .map(|&v| Type::TypeVar(v)),
-        );
-        let arc: Arc<[Type]> = out.into();
-        self.formals.write().insert(class, arc.clone());
-        arc
+        self.model.formals(class)
     }
 
     pub fn is_generic(&self, class: ClassId) -> bool {
@@ -216,25 +198,7 @@ impl<'m> Types<'m> {
     }
 
     pub fn declared_type(&self, class: ClassId) -> Type {
-        if let Some(t) = self.declared.read().get(&class) {
-            return t.clone();
-        }
-        let args: Vec<Type> = self
-            .own_type_params(class)
-            .iter()
-            .map(|&v| Type::TypeVar(v))
-            .collect();
-        let outer = self.outer_instance_class(class).and_then(|o| {
-            let ot = self.declared_type(o);
-            ot.is_parameterized().then_some(ot)
-        });
-        let t = if args.is_empty() && outer.is_none() {
-            Type::class(class)
-        } else {
-            Type::parameterized(class, args, outer)
-        };
-        self.declared.write().insert(class, t.clone());
-        t
+        self.model.declared_type(class)
     }
 
     pub fn allparams(&self, t: &Type) -> Vec<Type> {

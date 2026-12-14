@@ -12,11 +12,12 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::arena::AppendVec;
 use crate::classpath::{Directory, Entry};
 use crate::error::{Error, ErrorKind, Result};
+use crate::flags::Flags;
 use crate::ids::{ClassId, FieldId, MethodId, ModuleId, PackageId, TypeVarId};
 use crate::modules::{self, Found, ModuleOptions};
 use crate::reader;
 use crate::symbols::{ClassInfo, FieldInfo, MethodInfo, ModuleInfo};
-use crate::types::{TypeContext, TypeVarInfo};
+use crate::types::{Type, TypeContext, TypeVarInfo};
 
 pub trait SourceCompleter: Send + Sync {
     fn complete(&self, model: &Model, class: ClassId) -> Result<ClassInfo>;
@@ -152,6 +153,8 @@ struct ClassEntry {
     defined: OnceLock<ClassSource>,
     defined_info: OnceLock<Result<ClassInfo>>,
     completing: parking_lot::Mutex<()>,
+    formals: OnceLock<Arc<[Type]>>,
+    declared: OnceLock<Type>,
     first_read: std::sync::atomic::AtomicU64,
     newer: std::sync::atomic::AtomicU8,
 }
@@ -167,6 +170,8 @@ impl ClassEntry {
             defined: OnceLock::new(),
             defined_info: OnceLock::new(),
             completing: parking_lot::Mutex::new(()),
+            formals: OnceLock::new(),
+            declared: OnceLock::new(),
             first_read: std::sync::atomic::AtomicU64::new(u64::MAX),
             newer: std::sync::atomic::AtomicU8::new(0),
         }
@@ -3270,6 +3275,125 @@ impl Model {
             self.record_read(class, entry);
         }
         result
+    }
+
+    pub fn formals(&self, class: ClassId) -> Arc<[Type]> {
+        let entry = self.class_entry(class);
+        if let Some(f) = entry.formals.get() {
+            if self.completion_reads_tracked() {
+                self.replay_outer_reads(class);
+            }
+            return f.clone();
+        }
+        let (arc, cacheable) = self.compute_formals(class, 0);
+        if cacheable {
+            entry.formals.get_or_init(|| arc.clone()).clone()
+        } else {
+            arc
+        }
+    }
+
+    #[inline]
+    pub fn completion_reads_tracked(&self) -> bool {
+        self.has_newer.load(Ordering::Acquire) || self.classfile_lint.load(Ordering::Relaxed) != 0
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn replay_outer_reads(&self, class: ClassId) {
+        let mut current = class;
+        for _ in 0..=256 {
+            let Ok(info) = self.complete(current) else {
+                return;
+            };
+            let crate::Nesting::Member { outer } = info.nesting else {
+                return;
+            };
+            if info.flags.contains(Flags::STATIC) || info.is_interface() {
+                return;
+            }
+            match self.complete(outer) {
+                Ok(outer_info) if !outer_info.is_interface() => current = outer,
+                _ => return,
+            }
+        }
+    }
+
+    fn compute_formals(&self, class: ClassId, depth: u32) -> (Arc<[Type]>, bool) {
+        if depth > 256 {
+            return (Arc::from([]), false);
+        }
+        let Ok(info) = self.complete(class) else {
+            return (Arc::from([]), false);
+        };
+        let mut out: Vec<Type> = Vec::new();
+        let mut cacheable = true;
+        if let crate::Nesting::Member { outer } = info.nesting
+            && !info.flags.contains(Flags::STATIC)
+            && !info.is_interface()
+        {
+            match self.complete(outer) {
+                Ok(outer_info) if !outer_info.is_interface() => {
+                    let (outer_formals, outer_cacheable) = self.compute_formals(outer, depth + 1);
+                    cacheable = outer_cacheable;
+                    out.extend(outer_formals.iter().cloned());
+                }
+                Ok(_) => {}
+                Err(_) => cacheable = false,
+            }
+        }
+        out.extend(info.type_params.iter().map(|&v| Type::TypeVar(v)));
+        (out.into(), cacheable)
+    }
+
+    pub fn declared_type(&self, class: ClassId) -> Type {
+        let entry = self.class_entry(class);
+        if let Some(t) = entry.declared.get() {
+            if self.completion_reads_tracked() {
+                self.replay_outer_reads(class);
+            }
+            return t.clone();
+        }
+        let (t, cacheable) = self.compute_declared(class, 0);
+        if cacheable {
+            entry.declared.get_or_init(|| t.clone()).clone()
+        } else {
+            t
+        }
+    }
+
+    fn compute_declared(&self, class: ClassId, depth: u32) -> (Type, bool) {
+        if depth > 256 {
+            return (Type::class(class), false);
+        }
+        let Ok(info) = self.complete(class) else {
+            return (Type::class(class), false);
+        };
+        let args: Vec<Type> = info.type_params.iter().map(|&v| Type::TypeVar(v)).collect();
+        let mut cacheable = true;
+        let mut outer = None;
+        if let crate::Nesting::Member { outer: outer_class } = info.nesting
+            && !info.flags.contains(Flags::STATIC)
+            && !info.is_interface()
+        {
+            match self.complete(outer_class) {
+                Ok(outer_info) if !outer_info.is_interface() => {
+                    let (ot, outer_cacheable) = self.compute_declared(outer_class, depth + 1);
+                    cacheable = outer_cacheable;
+                    if ot.is_parameterized() {
+                        outer = Some(ot);
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => cacheable = false,
+            }
+        }
+        let t = if args.is_empty() && outer.is_none() {
+            Type::class(class)
+        } else {
+            Type::parameterized(class, args, outer)
+        };
+        (t, cacheable)
     }
 
     fn complete_entry<'a>(
