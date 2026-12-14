@@ -154,6 +154,7 @@ pub struct Expr {
     pub constant: Option<Const>,
     pub pos: TextSize,
     pub annos: Vec<crate::annotate::TypeAnno>,
+    pub literal: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -405,6 +406,7 @@ impl Expr {
             constant: None,
             pos,
             annos: Vec::new(),
+            literal: false,
         }
     }
 
@@ -415,6 +417,7 @@ impl Expr {
             constant: Some(value),
             pos,
             annos: Vec::new(),
+            literal: false,
         }
     }
 
@@ -425,6 +428,26 @@ impl Expr {
     pub fn is_error(&self) -> bool {
         matches!(self.ty, Type::Error)
     }
+}
+
+pub fn ref_exp_value(equal: bool, lhs: &Expr, rhs: &Expr) -> Option<bool> {
+    if matches!(lhs.ty, Type::Null) {
+        return exp_value_is_null(equal, rhs);
+    }
+    if matches!(rhs.ty, Type::Null) {
+        return exp_value_is_null(equal, lhs);
+    }
+    None
+}
+
+fn exp_value_is_null(equal: bool, t: &Expr) -> Option<bool> {
+    if matches!(t.ty, Type::Null) {
+        return Some(equal);
+    }
+    if matches!(t.kind, ExprKind::Const) && t.literal {
+        return Some(!equal);
+    }
+    None
 }
 
 #[derive(Clone, Debug)]

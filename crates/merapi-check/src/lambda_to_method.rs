@@ -122,8 +122,13 @@ impl<'m> Captures<'m> {
                 then,
                 otherwise,
             } => {
-                self.expr(cond);
                 let branched = cond.constant.as_ref().and_then(Const::as_bool);
+                let drop_cond = self.prune_dead
+                    && ((branched == Some(true) && !self.class_defs.class_def_in_expr(otherwise))
+                        || (branched == Some(false) && !self.class_defs.class_def_in_expr(then)));
+                if !drop_cond {
+                    self.expr(cond);
+                }
                 if !self.prune_dead
                     || branched != Some(false)
                     || self.class_defs.class_def_in_expr(then)
@@ -160,8 +165,15 @@ impl<'m> Captures<'m> {
                 otherwise,
             } = &s.kind
         {
-            self.expr(cond);
             let branched = cond.constant.as_ref().and_then(Const::as_bool);
+            let drop_cond = (branched == Some(true)
+                && otherwise
+                    .as_ref()
+                    .is_none_or(|o| !self.class_defs.class_def_in_stmt(o)))
+                || (branched == Some(false) && !self.class_defs.class_def_in_stmt(then));
+            if !drop_cond {
+                self.expr(cond);
+            }
             if branched != Some(false) || self.class_defs.class_def_in_stmt(then) {
                 self.stmt(then);
             }
@@ -371,7 +383,13 @@ impl<'t, 'a> Lowering<'t, 'a> {
                 otherwise,
             } => {
                 let branched = cond.constant.as_ref().and_then(Const::as_bool);
-                self.expr(cond, cx);
+                let drop_cond = self.prune_dead
+                    && ((branched == Some(true)
+                        && !self.class_defs().class_def_in_expr(otherwise))
+                        || (branched == Some(false) && !self.class_defs().class_def_in_expr(then)));
+                if !drop_cond {
+                    self.expr(cond, cx);
+                }
                 if !self.prune_dead
                     || branched != Some(false)
                     || self.class_defs().class_def_in_expr(then)
@@ -408,7 +426,15 @@ impl<'t, 'a> Lowering<'t, 'a> {
         } = &mut s.kind
         {
             let branched = cond.constant.as_ref().and_then(Const::as_bool);
-            self.expr(cond, cx);
+            let drop_cond = self.prune_dead
+                && ((branched == Some(true)
+                    && otherwise
+                        .as_ref()
+                        .is_none_or(|o| !self.class_defs().class_def_in_stmt(o)))
+                    || (branched == Some(false) && !self.class_defs().class_def_in_stmt(then)));
+            if !drop_cond {
+                self.expr(cond, cx);
+            }
             if !self.prune_dead
                 || branched != Some(false)
                 || self.class_defs().class_def_in_stmt(then)

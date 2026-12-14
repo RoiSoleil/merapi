@@ -923,7 +923,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             ast::Expr::ArrayAccess(a) => self.array_access(a),
             ast::Expr::CastExpr(c) => self.cast(c),
             ast::Expr::ParenExpr(p) => match p.expr() {
-                Some(inner) => self.expr(&inner),
+                Some(inner) => {
+                    let mut v = self.expr(&inner);
+                    v.literal = false;
+                    v
+                }
                 None => Expr::error(pos),
             },
             ast::Expr::PrefixExpr(p) => self.prefix(p),
@@ -977,7 +981,7 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     fn literal(&mut self, l: &ast::Literal, pos: TextSize) -> Expr {
         let prim = |p| Type::Primitive(p);
-        match l.value() {
+        let mut e = match l.value() {
             LiteralValue::Int(v) => Expr::constant(Const::Int(v), prim(PrimitiveType::Int), pos),
             LiteralValue::Long(v) => Expr::constant(Const::Long(v), prim(PrimitiveType::Long), pos),
             LiteralValue::Float(v) => {
@@ -999,7 +1003,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             ),
             LiteralValue::Null => Expr::new(ExprKind::Null, Type::Null, pos),
             LiteralValue::Invalid => Expr::error(pos),
-        }
+        };
+        e.literal = true;
+        e
     }
 
     pub(crate) fn type_qualifier(&mut self, e: &ast::Expr) -> Resolved {
@@ -6134,6 +6140,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if !creation && !matches!(v.kind, ExprKind::Null) && self.types().is_subtype(s, t) {
                     let mut v = v;
                     v.ty = target;
+                    v.literal = false;
                     self.upcast_pos.insert(v.pos, pos);
                     v.annos.extend(cast_annos.iter().cloned());
                     v

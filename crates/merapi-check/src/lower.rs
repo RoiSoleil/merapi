@@ -918,9 +918,17 @@ impl Rewriter<'_> {
             | ExprKind::NullCheck(a) => self.expr(ctx, a),
             ExprKind::CondAnd(a, b) => self.logical(ctx, a, b, false, &mut e.constant),
             ExprKind::CondOr(a, b) => self.logical(ctx, a, b, true, &mut e.constant),
+            ExprKind::RefCompare { equal, lhs, rhs } => {
+                self.expr(ctx, lhs);
+                self.expr(ctx, rhs);
+                if self.prune_dead
+                    && let Some(v) = crate::ir::ref_exp_value(*equal, lhs, rhs)
+                {
+                    e.constant = Some(Const::Int(v as i32));
+                }
+            }
             ExprKind::ArrayElement { array: a, index: b }
             | ExprKind::Binary { lhs: a, rhs: b, .. }
-            | ExprKind::RefCompare { lhs: a, rhs: b, .. }
             | ExprKind::Seq { first: a, then: b } => {
                 self.expr(ctx, a);
                 self.expr(ctx, b);

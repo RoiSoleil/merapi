@@ -688,6 +688,7 @@ impl Rewrite<'_> {
                         constant: target.constant,
                         pos: target.pos,
                         annos: Vec::new(),
+                        literal: target.literal,
                     },
                 ),
             },
@@ -703,6 +704,7 @@ impl Rewrite<'_> {
                         constant: target.constant,
                         pos: target.pos,
                         annos: Vec::new(),
+                        literal: target.literal,
                     },
                 ),
             },
@@ -716,6 +718,7 @@ impl Rewrite<'_> {
                     constant: target.constant,
                     pos: target.pos,
                     annos: Vec::new(),
+                    literal: target.literal,
                 },
             ),
         }
@@ -748,6 +751,7 @@ impl Rewrite<'_> {
                             constant: None,
                             pos,
                             annos: Vec::new(),
+                            literal: false,
                         };
                         if let ExprKind::Field { receiver, .. } = &mut out.kind {
                             self.expr(receiver);
@@ -765,6 +769,7 @@ impl Rewrite<'_> {
                         constant: None,
                         pos,
                         annos: Vec::new(),
+                        literal: false,
                     },
                 }
             }
@@ -997,6 +1002,7 @@ impl Rewrite<'_> {
                     constant: e.constant,
                     pos,
                     annos: Vec::new(),
+                    literal: e.literal,
                 };
                 self.inner(&mut out);
                 out
