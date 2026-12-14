@@ -1,28 +1,57 @@
 use std::fmt;
 use std::hash::BuildHasher;
 use std::num::NonZeroU32;
+use std::ptr;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 
-use parking_lot::{Mutex, RwLock};
-use rustc_hash::{FxBuildHasher, FxHashMap};
+use parking_lot::Mutex;
+use rustc_hash::FxBuildHasher;
 
 const SHARDS: usize = 64;
 const FIRST_BUCKET: u32 = 5;
 const BUCKETS: usize = 28;
+const INITIAL_CAPACITY: usize = 32;
+
+struct Entry {
+    hash: u64,
+    text: &'static str,
+    symbol: Symbol,
+}
+
+struct Table {
+    slots: Box<[AtomicPtr<Entry>]>,
+}
+
+impl Table {
+    fn new(capacity: usize) -> *mut Table {
+        let slots: Box<[AtomicPtr<Entry>]> = (0..capacity)
+            .map(|_| AtomicPtr::new(ptr::null_mut()))
+            .collect();
+        Box::into_raw(Box::new(Table { slots }))
+    }
+}
+
+struct Shard {
+    table: AtomicPtr<Table>,
+    count: Mutex<usize>,
+}
 
 struct Interner {
-    shards: Box<[RwLock<FxHashMap<&'static str, Symbol>>]>,
-    buckets: [AtomicPtr<AtomicPtr<&'static str>>; BUCKETS],
+    shards: Box<[Shard]>,
+    buckets: [AtomicPtr<AtomicPtr<Entry>>; BUCKETS],
     next: AtomicU32,
     grow: Mutex<()>,
 }
 
 static INTERNER: LazyLock<Interner> = LazyLock::new(|| Interner {
     shards: (0..SHARDS)
-        .map(|_| RwLock::new(FxHashMap::default()))
+        .map(|_| Shard {
+            table: AtomicPtr::new(ptr::null_mut()),
+            count: Mutex::new(0),
+        })
         .collect(),
-    buckets: std::array::from_fn(|_| AtomicPtr::new(std::ptr::null_mut())),
+    buckets: std::array::from_fn(|_| AtomicPtr::new(ptr::null_mut())),
     next: AtomicU32::new(0),
     grow: Mutex::new(()),
 });
@@ -38,8 +67,41 @@ fn bucket_len(bucket: usize) -> usize {
     1usize << (bucket as u32 + FIRST_BUCKET)
 }
 
+unsafe fn find<'a>(table: &'a Table, hash: u64, text: &str) -> Option<&'a Entry> {
+    let mask = table.slots.len() - 1;
+    let mut index = (hash as usize) & mask;
+    loop {
+        let slot = table.slots[index].load(Ordering::Acquire);
+        if slot.is_null() {
+            return None;
+        }
+        let entry = unsafe { &*slot };
+        if entry.hash == hash
+            && entry.text.len() == text.len()
+            && (ptr::eq(entry.text.as_ptr(), text.as_ptr())
+                || entry.text.as_bytes() == text.as_bytes())
+        {
+            return Some(entry);
+        }
+        index = (index + 1) & mask;
+    }
+}
+
+unsafe fn insert_into(table: &Table, entry: *mut Entry) {
+    let mask = table.slots.len() - 1;
+    let mut index = (unsafe { (*entry).hash } as usize) & mask;
+    loop {
+        let slot = &table.slots[index];
+        if slot.load(Ordering::Relaxed).is_null() {
+            slot.store(entry, Ordering::Release);
+            return;
+        }
+        index = (index + 1) & mask;
+    }
+}
+
 impl Interner {
-    fn bucket(&self, bucket: usize) -> *mut AtomicPtr<&'static str> {
+    fn bucket(&self, bucket: usize) -> *mut AtomicPtr<Entry> {
         let ptr = self.buckets[bucket].load(Ordering::Acquire);
         if !ptr.is_null() {
             return ptr;
@@ -49,39 +111,69 @@ impl Interner {
         if !ptr.is_null() {
             return ptr;
         }
-        let slots: Box<[AtomicPtr<&'static str>]> = (0..bucket_len(bucket))
-            .map(|_| AtomicPtr::new(std::ptr::null_mut()))
+        let slots: Box<[AtomicPtr<Entry>]> = (0..bucket_len(bucket))
+            .map(|_| AtomicPtr::new(ptr::null_mut()))
             .collect();
         let ptr = Box::leak(slots).as_mut_ptr();
         self.buckets[bucket].store(ptr, Ordering::Release);
         ptr
     }
 
+    #[inline]
     fn intern(&self, text: &str) -> Symbol {
         let hash = FxBuildHasher.hash_one(text);
         let shard = &self.shards[(hash >> 58) as usize % SHARDS];
-        if let Some(&symbol) = shard.read().get(text) {
-            return symbol;
+        let table = shard.table.load(Ordering::Acquire);
+        if !table.is_null()
+            && let Some(entry) = unsafe { find(&*table, hash, text) }
+        {
+            return entry.symbol;
         }
-        let mut map = shard.write();
-        if let Some(&symbol) = map.get(text) {
-            return symbol;
+        self.intern_slow(shard, text, hash)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn intern_slow(&self, shard: &Shard, text: &str, hash: u64) -> Symbol {
+        let mut count = shard.count.lock();
+        let mut table = shard.table.load(Ordering::Acquire);
+        if table.is_null() {
+            table = Table::new(INITIAL_CAPACITY);
+            shard.table.store(table, Ordering::Release);
+        } else if let Some(entry) = unsafe { find(&*table, hash, text) } {
+            return entry.symbol;
+        }
+        let current = unsafe { &*table };
+        if (*count + 1) * 4 > current.slots.len() * 3 {
+            let capacity = current.slots.len() * 2;
+            let new = Table::new(capacity);
+            for slot in &current.slots {
+                let entry = slot.load(Ordering::Relaxed);
+                if !entry.is_null() {
+                    unsafe { insert_into(&*new, entry) };
+                }
+            }
+            shard.table.store(new, Ordering::Release);
+            table = new;
         }
         let index = self.next.fetch_add(1, Ordering::Relaxed);
         let text: &'static str = Box::leak(text.to_owned().into_boxed_str());
+        let symbol = Symbol(NonZeroU32::new(index + 1).expect("symbol table overflow"));
+        let entry = Box::into_raw(Box::new(Entry { hash, text, symbol }));
         let (bucket, offset) = locate(index);
         let slots = self.bucket(bucket);
-        let entry: *mut &'static str = Box::leak(Box::new(text));
         unsafe { (*slots.add(offset)).store(entry, Ordering::Release) };
-        let symbol = Symbol(NonZeroU32::new(index + 1).expect("symbol table overflow"));
-        map.insert(text, symbol);
+        unsafe { insert_into(&*table, entry) };
+        *count += 1;
         symbol
     }
 
+    #[inline]
     fn resolve(&self, symbol: Symbol) -> &'static str {
         let (bucket, offset) = locate(symbol.0.get() - 1);
         let slots = self.buckets[bucket].load(Ordering::Acquire);
-        unsafe { *(*slots.add(offset)).load(Ordering::Acquire) }
+        let entry = unsafe { (*slots.add(offset)).load(Ordering::Acquire) };
+        unsafe { (*entry).text }
     }
 }
 
@@ -89,10 +181,12 @@ impl Interner {
 pub struct Symbol(NonZeroU32);
 
 impl Symbol {
+    #[inline]
     pub fn intern(text: &str) -> Symbol {
         INTERNER.intern(text)
     }
 
+    #[inline]
     pub fn as_str(self) -> &'static str {
         INTERNER.resolve(self)
     }
