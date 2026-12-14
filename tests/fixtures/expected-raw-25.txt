@@ -1216,4 +1216,5 @@ processing/proc-only
 processing/processor-error
 processing/round-warnings-only
 processing/rounds
+processing/unclaimed-mixed
 processing/werror

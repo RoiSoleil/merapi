@@ -54,8 +54,18 @@ public final class Host {
                 jc = j;
             }
             if (jc != null && context != null) {
-                return com.sun.tools.javac.util.Log.instance(context).getDiagnosticFormatter()
-                        .formatMessage(jc, java.util.Locale.getDefault());
+                java.util.Locale locale = java.util.Locale.getDefault();
+                com.sun.tools.javac.api.DiagnosticFormatter<com.sun.tools.javac.util.JCDiagnostic> formatter =
+                        com.sun.tools.javac.util.Log.instance(context).getDiagnosticFormatter();
+                String text = formatter.formatMessage(jc, locale);
+                Object basic = formatter instanceof com.sun.tools.javac.util.ForwardingDiagnosticFormatter<?, ?> f
+                        ? f.getDelegatedFormatter() : formatter;
+                com.sun.tools.javac.code.Lint.LintCategory lint = jc.getLintCategory();
+                if (lint == null || !(basic instanceof com.sun.tools.javac.util.BasicDiagnosticFormatter)) {
+                    return text;
+                }
+                return com.sun.tools.javac.util.JavacMessages.instance(context)
+                        .getLocalizedString(locale, "compiler.warn.lintOption", lint.option) + text;
             }
             return d.getMessage(null);
         }
