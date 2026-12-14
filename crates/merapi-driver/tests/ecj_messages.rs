@@ -13533,3 +13533,43 @@ fn member_allocations_like_ecj() {
         ]
     );
 }
+
+#[test]
+fn source_nested_binary_names_follow_ecj_package_members() {
+    let Some(text) = ecj_output(
+        "package pc;\nclass R {\n    static class In {}\n    void m() { Object o = new Object() {}; class Loc {} }\n    pc.R$1 a;\n    pc.R$In b;\n    pc.R$1Loc c;\n    R$In d;\n    R$1 e;\n}\n",
+        &[],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        "----------\n\
+1. ERROR in R.java (at line 5)\n\
+\tpc.R$1 a;\n\
+\t^^^^^^\n\
+pc.R$1 cannot be resolved to a type\n\
+----------\n\
+2. ERROR in R.java (at line 6)\n\
+\tpc.R$In b;\n\
+\t^^^^^^^\n\
+The nested type pc.R$In cannot be referenced using its binary name\n\
+----------\n\
+3. ERROR in R.java (at line 7)\n\
+\tpc.R$1Loc c;\n\
+\t^^^^^^^^^\n\
+pc.R$1Loc cannot be resolved to a type\n\
+----------\n\
+4. ERROR in R.java (at line 8)\n\
+\tR$In d;\n\
+\t^^^^\n\
+The nested type R$In cannot be referenced using its binary name\n\
+----------\n\
+5. ERROR in R.java (at line 9)\n\
+\tR$1 e;\n\
+\t^^^\n\
+R$1 cannot be resolved to a type\n\
+----------\n\
+5 problems (5 errors)\n"
+    );
+}

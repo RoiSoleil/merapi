@@ -926,6 +926,7 @@ errors/sealed-member-permits-order
 errors/signature-polymorphic-cast
 errors/source-15-local-enum-and-labels
 errors/source-24-early-assignment
+errors/source-flat-name-nested
 errors/source-level-10
 errors/source-level-13
 errors/source-level-20

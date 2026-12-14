@@ -907,6 +907,7 @@ errors/sealed-member-permits-order
 errors/signature-polymorphic-cast
 errors/source-15-local-enum-and-labels
 errors/source-24-early-assignment
+errors/source-flat-name-nested
 errors/source-removed
 errors/source-target-conflict
 errors/static-class-from-parameterized-qualifier

@@ -7537,36 +7537,59 @@ impl TypeScope<'_> {
         false
     }
 
-    fn ecj_binary_type_name(&self, name: &str) -> bool {
+    fn ecj_flat_name(&self, name: &str) -> Option<bool> {
         if !name.contains('$') {
-            return false;
+            return None;
         }
         let scope = self.sources.scope(self.model, self.file_index);
         if scope.single.contains_key(&Symbol::intern(name)) {
-            return false;
+            return None;
         }
-        let nested = |package: &str| {
+        let hit = |package: &str| {
             let internal = if package.is_empty() {
                 name.to_string()
             } else {
                 format!("{}/{name}", package.replace('.', "/"))
             };
-            self.sources
-                .find(self.model, self.file_index, &internal)
-                .is_some_and(|c| self.flat_name_package_member(c, name))
+            let c = self.sources.find(self.model, self.file_index, &internal)?;
+            let kind = self.flat_name_nesting(c, name)?;
+            Some(self.sources.class_index(c).is_none() || kind == NestKind::Member)
         };
-        nested(self.sources.files[self.file_index].package.as_str())
-            || scope.on_demand.iter().any(|p| nested(p.as_str()))
+        hit(self.sources.files[self.file_index].package.as_str())
+            .or_else(|| scope.on_demand.iter().find_map(|p| hit(p.as_str())))
     }
 
-    fn flat_name_package_member(&self, c: ClassId, name: &str) -> bool {
+    fn ecj_flat_name_error(&self, name: String, at: Span) -> Diagnostic {
+        if self.ecj_flat_name(&name) == Some(true) {
+            Diagnostic::error(messages::ECJ_INTERNAL_TYPE_NAME)
+                .arg(name)
+                .at(at)
+        } else {
+            self.cant_resolve_unqualified(name, at)
+        }
+    }
+
+    fn source_flat_name(&self, c: ClassId, name: &str) -> bool {
+        name.contains('$')
+            && self.sources.class_index(c).is_some()
+            && self.flat_name_nesting(c, name).is_some()
+    }
+
+    fn flat_name_nesting(&self, c: ClassId, name: &str) -> Option<NestKind> {
         let flat = self.model.class_name(c);
-        let simple = flat.as_str().rsplit('/').next().unwrap_or(flat.as_str());
-        simple == name
-            && self
-                .model
-                .complete(c)
-                .is_ok_and(|i| !matches!(i.nesting, merapi_model::Nesting::TopLevel))
+        if flat.as_str().rsplit('/').next() != Some(name) {
+            return None;
+        }
+        let kind = match self.sources.class_index(c) {
+            Some(i) => self.sources.classes()[i].kind,
+            None => match self.model.complete(c).ok()?.nesting {
+                merapi_model::Nesting::TopLevel => NestKind::Top,
+                merapi_model::Nesting::Member { .. } => NestKind::Member,
+                merapi_model::Nesting::Local { .. } => NestKind::Local,
+                merapi_model::Nesting::Anonymous { .. } => NestKind::Anonymous,
+            },
+        };
+        (kind != NestKind::Top).then_some(kind)
     }
 
     fn flat_name_access_error(&self, c: ClassId, at: Span) -> Option<Diagnostic> {
@@ -9361,12 +9384,18 @@ impl TypeScope<'_> {
                         return (Type::Error, false);
                     }
                     Lookup::Found(_)
-                        if self.sources.options.ecj.active && self.ecj_binary_type_name(&name) =>
+                        if self.sources.options.ecj.active
+                            && self.ecj_flat_name(&name).is_some() =>
+                    {
+                        diagnostics
+                            .push(self.ecj_flat_name_error(name, token_span(self.file_id(), &tok)));
+                        return (Type::Error, false);
+                    }
+                    Lookup::Found(c)
+                        if !self.sources.options.ecj.active && self.source_flat_name(c, &name) =>
                     {
                         diagnostics.push(
-                            Diagnostic::error(messages::ECJ_INTERNAL_TYPE_NAME)
-                                .arg(name)
-                                .at(token_span(self.file_id(), &tok)),
+                            self.cant_resolve_unqualified(name, token_span(self.file_id(), &tok)),
                         );
                         return (Type::Error, false);
                     }
@@ -9948,13 +9977,16 @@ impl TypeScope<'_> {
                     TypeOrPackage::Missing
                 }
                 Lookup::Found(_) | Lookup::NotFound
-                    if self.sources.options.ecj.active && self.ecj_binary_type_name(&name) =>
+                    if self.sources.options.ecj.active && self.ecj_flat_name(&name).is_some() =>
                 {
-                    diagnostics.push(
-                        Diagnostic::error(messages::ECJ_INTERNAL_TYPE_NAME)
-                            .arg(name)
-                            .at(token_span(file, &name_tok)),
-                    );
+                    diagnostics.push(self.ecj_flat_name_error(name, token_span(file, &name_tok)));
+                    TypeOrPackage::Missing
+                }
+                Lookup::Found(c)
+                    if !self.sources.options.ecj.active && self.source_flat_name(c, &name) =>
+                {
+                    diagnostics
+                        .push(self.cant_resolve_unqualified(name, token_span(file, &name_tok)));
                     TypeOrPackage::Missing
                 }
                 Lookup::Found(c) => TypeOrPackage::Type(c),
@@ -10034,10 +10066,11 @@ impl TypeScope<'_> {
                         let internal = format!("{}/{}", p.replace('.', "/"), name);
                         let file_data = &self.sources.files[self.file_index];
                         let found = self.sources.find(self.model, self.file_index, &internal);
-                        let nested = found.is_some_and(|c| {
-                            self.model.complete(c).is_ok_and(|i| {
+                        let nested = found.is_some_and(|c| match self.sources.class_index(c) {
+                            Some(i) => self.sources.classes()[i].kind != NestKind::Top,
+                            None => self.model.complete(c).is_ok_and(|i| {
                                 !matches!(i.nesting, merapi_model::Nesting::TopLevel)
-                            })
+                            }),
                         });
                         if nested
                             && !self.sources.options.ecj.active
@@ -10054,6 +10087,7 @@ impl TypeScope<'_> {
                                 name_tok.text_range().end(),
                             );
                             let missing_outer = found
+                                .filter(|&c| self.sources.class_index(c).is_none())
                                 .and_then(|c| self.model.complete(c).ok())
                                 .and_then(|i| match i.nesting {
                                     merapi_model::Nesting::Local { enclosing }
@@ -10064,7 +10098,10 @@ impl TypeScope<'_> {
                                     | merapi_model::Nesting::Member { .. } => None,
                                 })
                                 .filter(|&o| {
-                                    self.model.complete(o).is_err_and(|e| e.detail.is_none())
+                                    self.model.complete(o).is_err_and(|e| {
+                                        e.kind == merapi_model::ErrorKind::NotFound
+                                            && e.detail.is_none()
+                                    })
                                 });
                             if let Some(outer) = missing_outer {
                                 diagnostics.push(
@@ -10075,11 +10112,24 @@ impl TypeScope<'_> {
                                         .at(at_name),
                                 );
                             }
-                            diagnostics.push(
+                            let source_local = found
+                                .and_then(|c| self.sources.class_index(c))
+                                .is_some_and(|i| {
+                                    matches!(
+                                        self.sources.classes()[i].kind,
+                                        NestKind::Local | NestKind::Anonymous
+                                    )
+                                });
+                            diagnostics.push(if source_local {
+                                Diagnostic::error(messages::CANT_RESOLVE_TYPE)
+                                    .arg(format!("{p}.{name}"))
+                                    .arg(p.clone())
+                                    .at(at_name)
+                            } else {
                                 Diagnostic::error(messages::ECJ_INTERNAL_TYPE_NAME)
                                     .arg(format!("{p}.{name}"))
-                                    .at(at_name),
-                            );
+                                    .at(at_name)
+                            });
                             return TypeOrPackage::Missing;
                         }
                         if let Some(c) = found.filter(|_| !nested) {
