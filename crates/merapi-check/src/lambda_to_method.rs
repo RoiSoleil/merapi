@@ -54,6 +54,7 @@ fn java_hash(s: &str) -> i32 {
 }
 
 pub(crate) struct Captures {
+    before_lower: bool,
     first: u32,
     last: u32,
     extra: Vec<LocalId>,
@@ -62,8 +63,9 @@ pub(crate) struct Captures {
 }
 
 impl Captures {
-    pub(crate) fn of(l: &Lambda) -> Captures {
+    pub(crate) fn of(l: &Lambda, before_lower: bool) -> Captures {
         let mut c = Captures {
+            before_lower,
             first: l.locals.0,
             last: l.locals.1,
             extra: l.extra.clone(),
@@ -88,6 +90,7 @@ impl Captures {
                 }
             }
             ExprKind::This => self.this = true,
+            ExprKind::OuterThis { .. } if self.before_lower => self.this = true,
             ExprKind::Lambda(l) => {
                 for s in &l.body.stmts {
                     self.stmt(s);
@@ -199,43 +202,11 @@ impl<'t, 'a> Lowering<'t, 'a> {
         self.types.model
     }
 
-    fn class_def_in_expr(&self, e: &Expr) -> bool {
-        match &e.kind {
-            ExprKind::New { class, .. } => self
-                .model()
-                .complete(*class)
-                .is_ok_and(|i| matches!(i.nesting, merapi_model::Nesting::Anonymous { .. })),
-            ExprKind::Lambda(l) => l.body.stmts.iter().any(|s| self.class_def_in_stmt(s)),
-            _ => {
-                let found = std::cell::Cell::new(false);
-                e.for_each_child(&mut |c| {
-                    if !found.get() && self.class_def_in_expr(c) {
-                        found.set(true);
-                    }
-                });
-                found.get()
-            }
+    fn class_defs(&self) -> crate::lower::ClassDefScan<'_> {
+        crate::lower::ClassDefScan {
+            model: self.model(),
+            scan_lambdas: true,
         }
-    }
-
-    fn class_def_in_stmt(&self, s: &Stmt) -> bool {
-        if matches!(s.kind, StmtKind::LocalClass { .. }) {
-            return true;
-        }
-        let found = std::cell::Cell::new(false);
-        s.for_each_part(
-            &mut |e| {
-                if !found.get() && self.class_def_in_expr(e) {
-                    found.set(true);
-                }
-            },
-            &mut |st| {
-                if !found.get() && self.class_def_in_stmt(st) {
-                    found.set(true);
-                }
-            },
-        );
-        found.get()
     }
 
     fn descriptor(&self, params: &[Type], ret: &Type) -> Symbol {
@@ -330,10 +301,16 @@ impl<'t, 'a> Lowering<'t, 'a> {
             } => {
                 let branched = cond.constant.as_ref().and_then(Const::as_bool);
                 self.expr(cond, cx);
-                if !self.prune_dead || branched != Some(false) || self.class_def_in_expr(then) {
+                if !self.prune_dead
+                    || branched != Some(false)
+                    || self.class_defs().class_def_in_expr(then)
+                {
                     self.expr(then, cx);
                 }
-                if !self.prune_dead || branched != Some(true) || self.class_def_in_expr(otherwise) {
+                if !self.prune_dead
+                    || branched != Some(true)
+                    || self.class_defs().class_def_in_expr(otherwise)
+                {
                     self.expr(otherwise, cx);
                 }
             }
@@ -350,11 +327,16 @@ impl<'t, 'a> Lowering<'t, 'a> {
         {
             let branched = cond.constant.as_ref().and_then(Const::as_bool);
             self.expr(cond, cx);
-            if !self.prune_dead || branched != Some(false) || self.class_def_in_stmt(then) {
+            if !self.prune_dead
+                || branched != Some(false)
+                || self.class_defs().class_def_in_stmt(then)
+            {
                 self.stmt(then, cx);
             }
             if let Some(o) = otherwise
-                && (!self.prune_dead || branched != Some(true) || self.class_def_in_stmt(o))
+                && (!self.prune_dead
+                    || branched != Some(true)
+                    || self.class_defs().class_def_in_stmt(o))
             {
                 self.stmt(o, cx);
             }
@@ -380,7 +362,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
     }
 
     fn lambda(&mut self, mut l: Lambda, pos: TextSize, cx: &mut Ctx<'_>) -> Expr {
-        let caps = Captures::of(&l);
+        let caps = Captures::of(&l, !self.prune_dead);
         let captured = caps.locals;
         let this = caps.this;
         let post_order = self.javac < POST_ORDER_NAMES_BEFORE;
