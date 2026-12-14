@@ -20,6 +20,16 @@ public class Main {
 
     private Main(Object a, int b) { secret = b; }
 
+    private int lazyValue = 9;
+    private Main(long x) { secret = (int) x; }
+    private Main(java.util.function.Supplier<Object> s) { secret = (Integer) s.get(); }
+    private static Object use(Object o) { return o; }
+
+    static class Wrap {
+        Object wrap() { return Main.use(new Main(8L)); }
+        Object lazy(Main o) { return new Main(() -> o.lazyValue); }
+    }
+
     static class Sub extends Main {
         Sub(Main o) { super(o.secret); }
     }
@@ -41,5 +51,6 @@ public class Main {
                 + " " + m.inner(o).v + " " + ((Main) m.anon(o)).secret);
         Inner i = o.new Inner();
         System.out.println((i.plain(o) != null) + " " + ((Main) i.hidden(o)).secret);
+        System.out.println(((Main) new Wrap().wrap()).secret + " " + ((Main) new Wrap().lazy(o)).secret);
     }
 }

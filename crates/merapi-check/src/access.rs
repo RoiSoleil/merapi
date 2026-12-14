@@ -161,7 +161,28 @@ struct Scan<'a> {
     env: &'a Env<'a>,
     current: ClassId,
     found: Vec<(TextSize, Key, u32, Extra)>,
-    after: Vec<(std::ops::Range<usize>, TextSize, Vec<ClassId>)>,
+    after: Vec<Deferred>,
+}
+
+struct Deferred {
+    args: std::ops::Range<usize>,
+    late: std::ops::Range<usize>,
+    pos: TextSize,
+    classes: Vec<ClassId>,
+    lambdas: Vec<LambdaKey>,
+}
+
+type LambdaKey = (ClassId, Symbol, Symbol);
+
+fn lambda_impls(e: &Expr, out: &mut Vec<LambdaKey>) {
+    crate::nested::walk_expr(e, false, &mut |e, _| {
+        if let ExprKind::Indy(indy) = &e.kind
+            && indy.implementation.name.as_str().starts_with("lambda$")
+        {
+            let m = &indy.implementation;
+            out.push((m.owner, m.name, m.descriptor));
+        }
+    });
 }
 
 fn declared(model: &Model, m: &MemberRef, method: bool) -> Option<(ClassId, Flags)> {
@@ -386,11 +407,7 @@ impl Scan<'_> {
                 ) {
                     self.found.push((e.pos, k.at(e.pos, 0), DEREF, Extra::None));
                 }
-                if start < after_args && after_args < self.found.len() {
-                    for (order, ..) in &mut self.found[start..] {
-                        *order = e.pos;
-                    }
-                }
+                self.defer(args, start..after_args, e.pos, false);
                 return;
             }
             ExprKind::Assign { target, value } => {
@@ -491,21 +508,39 @@ impl Scan<'_> {
         if let Some(q) = qualifier {
             self.expr(q);
         }
-        if after_args < self.found.len() {
-            let base = self.found[start..after_args]
-                .iter()
-                .fold(pos, |at, (p, ..)| at.max(*p));
-            let defs = crate::lower::ClassDefScan {
-                model: self.env.model,
-                scan_lambdas: true,
-            };
-            let mut classes = Vec::new();
-            for arg in explicit {
-                defs.class_defs_in(arg, &mut classes);
-            }
-            self.after
-                .push((after_args..self.found.len(), base, classes));
+        self.defer(explicit, start..after_args, pos, true);
+    }
+
+    fn defer(
+        &mut self,
+        args: &[Expr],
+        arg_events: std::ops::Range<usize>,
+        pos: TextSize,
+        always: bool,
+    ) {
+        if arg_events.end == self.found.len() {
+            return;
         }
+        let defs = crate::lower::ClassDefScan {
+            model: self.env.model,
+            scan_lambdas: true,
+        };
+        let mut classes = Vec::new();
+        let mut lambdas = Vec::new();
+        for arg in args {
+            defs.class_defs_in(arg, &mut classes);
+            lambda_impls(arg, &mut lambdas);
+        }
+        if !always && arg_events.is_empty() && classes.is_empty() && lambdas.is_empty() {
+            return;
+        }
+        self.after.push(Deferred {
+            late: arg_events.end..self.found.len(),
+            args: arg_events,
+            pos,
+            classes,
+            lambdas,
+        });
     }
 
     fn receiver_of(&mut self, t: &Expr) {
@@ -1229,17 +1264,42 @@ fn finish(
     }
 }
 
-fn unit_exprs<'u>(unit: &'u ClassUnit, f: &mut dyn FnMut(&'u Stmt), g: &mut dyn FnMut(&'u Expr)) {
-    for init in &unit.initializers {
-        match init {
-            Initializer::Field { value, .. } => g(value),
-            Initializer::Block { body, .. } => body.stmts.iter().for_each(&mut *f),
+struct Nested<'a> {
+    units: &'a [ClassUnit],
+    found: &'a [(TextSize, Key, u32, Extra)],
+    lambdas: &'a FxHashMap<LambdaKey, (std::ops::Range<usize>, usize, usize)>,
+    classes: &'a FxHashMap<ClassId, TextSize>,
+    defs: crate::lower::ClassDefScan<'a>,
+}
+
+impl Nested<'_> {
+    fn lambda_last(&self, key: &LambdaKey, depth: u32) -> Option<TextSize> {
+        let (range, ui, mi) = self.lambdas.get(key)?;
+        let mut last = self.found[range.clone()].iter().map(|(p, ..)| *p).max();
+        let body = self.units[*ui].methods[*mi].body.as_ref()?;
+        if depth > 16 {
+            return last;
         }
-    }
-    for m in &unit.methods {
-        if let Some(b) = &m.body {
-            b.stmts.iter().for_each(&mut *f);
+        let mut classes = Vec::new();
+        let mut lambdas = Vec::new();
+        for s in &body.stmts {
+            self.defs.class_defs_in_stmt(s, &mut classes);
         }
+        crate::nested::walk_stmts(&body.stmts, &mut |e, _| {
+            if let ExprKind::Indy(indy) = &e.kind
+                && indy.implementation.name.as_str().starts_with("lambda$")
+            {
+                let m = &indy.implementation;
+                lambdas.push((m.owner, m.name, m.descriptor));
+            }
+        });
+        for c in &classes {
+            last = last.max(self.classes.get(c).copied());
+        }
+        for l in &lambdas {
+            last = last.max(self.lambda_last(l, depth + 1));
+        }
+        last
     }
 }
 
@@ -1264,28 +1324,43 @@ pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: 
         decls: std::cell::RefCell::new(FxHashMap::default()),
     };
     let mut found = Vec::new();
-    let mut after = Vec::new();
+    let mut after: Vec<Deferred> = Vec::new();
     let mut last_event: FxHashMap<ClassId, TextSize> = FxHashMap::default();
-    for u in units.iter() {
+    let mut lambda_ranges: FxHashMap<LambdaKey, (std::ops::Range<usize>, usize, usize)> =
+        FxHashMap::default();
+    for (ui, u) in units.iter().enumerate() {
         let mut scan = Scan {
             env: &env,
             current: u.class,
             found: Vec::new(),
             after: Vec::new(),
         };
-        let cell = std::cell::RefCell::new(&mut scan);
-        unit_exprs(u, &mut |s| cell.borrow_mut().stmt(s), &mut |e| {
-            cell.borrow_mut().expr(e)
-        });
         let offset = found.len();
+        for init in &u.initializers {
+            match init {
+                Initializer::Field { value, .. } => scan.expr(value),
+                Initializer::Block { body, .. } => body.stmts.iter().for_each(|s| scan.stmt(s)),
+            }
+        }
+        for (mi, m) in u.methods.iter().enumerate() {
+            let before = scan.found.len();
+            if let Some(b) = &m.body {
+                b.stmts.iter().for_each(|s| scan.stmt(s));
+            }
+            if m.name.as_str().starts_with("lambda$") {
+                let range = offset + before..offset + scan.found.len();
+                lambda_ranges.insert((u.class, m.name, m.descriptor), (range, ui, mi));
+            }
+        }
         if let Some(last) = scan.found.iter().map(|(p, ..)| *p).max() {
             last_event.insert(u.class, last);
         }
-        after.extend(
-            scan.after
-                .into_iter()
-                .map(|(r, base, classes)| (r.start + offset..r.end + offset, base, classes)),
-        );
+        let shift = |r: std::ops::Range<usize>| r.start + offset..r.end + offset;
+        after.extend(scan.after.into_iter().map(|d| Deferred {
+            args: shift(d.args),
+            late: shift(d.late),
+            ..d
+        }));
         found.extend(scan.found);
     }
     if found.is_empty() && ctor_bodies.is_empty() {
@@ -1305,12 +1380,32 @@ pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: 
         }
     }
     let mut anchored = vec![false; found.len()];
-    for (range, base, classes) in after {
-        let anchor = classes
-            .iter()
-            .filter_map(|c| nested_last.get(c))
-            .fold(base, |at, &p| at.max(p));
-        for i in range {
+    let nested = Nested {
+        units,
+        found: &found,
+        lambdas: &lambda_ranges,
+        classes: &nested_last,
+        defs: crate::lower::ClassDefScan {
+            model,
+            scan_lambdas: true,
+        },
+    };
+    let mut anchors = Vec::with_capacity(after.len());
+    for d in &after {
+        let mut anchor = d.pos;
+        for c in &d.classes {
+            anchor = anchor.max(nested.classes.get(c).copied().unwrap_or(anchor));
+        }
+        if javac >= crate::lambda_to_method::LOWER_BEFORE_LAMBDAS_SINCE {
+            for l in &d.lambdas {
+                anchor = anchor.max(nested.lambda_last(l, 0).unwrap_or(anchor));
+            }
+        }
+        anchors.push(anchor);
+    }
+    for (d, anchor) in after.into_iter().zip(anchors) {
+        let anchor = found[d.args].iter().fold(anchor, |at, (p, ..)| at.max(*p));
+        for i in d.late {
             found[i].0 = anchor;
             anchored[i] = true;
         }
