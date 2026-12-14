@@ -1285,11 +1285,11 @@ impl Attr<'_, '_> {
                     }
                     return Resolved::Error;
                 }
-                if this_or_super(site_node) {
+                if this_or_super(site_node) && !self.cx.sources.options.ecj.active {
                     self.error(messages::CANT_RESOLVE_VAR_NO_LOCATION, at, &[name]);
                     return Resolved::Error;
                 }
-                if self.ecj_mref_lhs && self.cx.sources.options.ecj.active {
+                if self.cx.sources.options.ecj.active {
                     let name_at = Span::new(self.cx.file, tok.text_range());
                     self.error(messages::CANT_RESOLVE_VAR_NO_LOCATION, name_at, &[name]);
                     return Resolved::Error;
@@ -1349,6 +1349,11 @@ impl Attr<'_, '_> {
                         .find_map(|&c| self.cx.scope.member_type(c, &name))
                 {
                     return Resolved::Type(m);
+                }
+                if self.cx.sources.options.ecj.active {
+                    let name_at = Span::new(self.cx.file, tok.text_range());
+                    self.error(messages::CANT_RESOLVE_VAR_NO_LOCATION, name_at, &[name]);
+                    return Resolved::Error;
                 }
                 let location = self.types().location(bounds[0]);
                 self.error(messages::CANT_RESOLVE_VAR, at, &[name, location]);
@@ -1437,6 +1442,11 @@ impl Attr<'_, '_> {
                         if crate::enter::mentions_unresolved_class(model, &e.ty) {
                             return Resolved::Error;
                         }
+                        if self.cx.sources.options.ecj.active {
+                            let name_at = Span::new(self.cx.file, tok.text_range());
+                            self.error(messages::CANT_RESOLVE_VAR_NO_LOCATION, name_at, &[name]);
+                            return Resolved::Error;
+                        }
                         if this_or_super(site_node) {
                             self.error(messages::CANT_RESOLVE_VAR_NO_LOCATION, at, &[name]);
                             return Resolved::Error;
@@ -1447,6 +1457,11 @@ impl Attr<'_, '_> {
                     }
                     Type::Primitive(p) => {
                         self.error(messages::CANT_DEREF, at, &[p.keyword().to_string(), name]);
+                        Resolved::Error
+                    }
+                    _ if self.cx.sources.options.ecj.active => {
+                        let name_at = Span::new(self.cx.file, tok.text_range());
+                        self.error(messages::CANT_RESOLVE_VAR_NO_LOCATION, name_at, &[name]);
                         Resolved::Error
                     }
                     other => {

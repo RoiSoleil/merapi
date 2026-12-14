@@ -1797,9 +1797,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.call_args_text(&cargs)
                 };
                 let simple = self.ecj_site_name(&site_ty, site_class);
-                if mc
-                    .receiver()
-                    .is_some_and(|r| crate::resolve::this_or_super(r.syntax()))
+                if !self.cx.sources.options.ecj.active
+                    && mc
+                        .receiver()
+                        .is_some_and(|r| crate::resolve::this_or_super(r.syntax()))
                 {
                     self.error(
                         messages::CANT_RESOLVE_METHOD_NO_LOCATION,

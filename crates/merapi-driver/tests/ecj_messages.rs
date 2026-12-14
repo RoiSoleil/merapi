@@ -13633,3 +13633,71 @@ The nested type pc.Outer$Pkg cannot be referenced using its binary name\n\
 3 problems (3 errors)\n"
     );
 }
+
+#[test]
+fn unknown_members_on_selects_read_like_ecj() {
+    ecj_exact(
+        "class T<V extends T<V>> {
+	T<V> y;
+	V v;
+	int[] arr;
+	int a = y.nope + this.nope + super.nope + T.nope;
+	int b = v.nope + arr.nope + new T<V>().nope;
+	int c = this.none() + super.none() + T.this.none();
+}
+",
+        r#"----------
+1. ERROR in T.java (at line 5)
+	int a = y.nope + this.nope + super.nope + T.nope;
+	          ^^^^
+nope cannot be resolved or is not a field
+----------
+2. ERROR in T.java (at line 5)
+	int a = y.nope + this.nope + super.nope + T.nope;
+	                      ^^^^
+nope cannot be resolved or is not a field
+----------
+3. ERROR in T.java (at line 5)
+	int a = y.nope + this.nope + super.nope + T.nope;
+	                                   ^^^^
+nope cannot be resolved or is not a field
+----------
+4. ERROR in T.java (at line 5)
+	int a = y.nope + this.nope + super.nope + T.nope;
+	                                            ^^^^
+nope cannot be resolved or is not a field
+----------
+5. ERROR in T.java (at line 6)
+	int b = v.nope + arr.nope + new T<V>().nope;
+	          ^^^^
+nope cannot be resolved or is not a field
+----------
+6. ERROR in T.java (at line 6)
+	int b = v.nope + arr.nope + new T<V>().nope;
+	                     ^^^^
+nope cannot be resolved or is not a field
+----------
+7. ERROR in T.java (at line 6)
+	int b = v.nope + arr.nope + new T<V>().nope;
+	                                       ^^^^
+nope cannot be resolved or is not a field
+----------
+8. ERROR in T.java (at line 7)
+	int c = this.none() + super.none() + T.this.none();
+	             ^^^^
+The method none() is undefined for the type T<V>
+----------
+9. ERROR in T.java (at line 7)
+	int c = this.none() + super.none() + T.this.none();
+	                            ^^^^
+The method none() is undefined for the type Object
+----------
+10. ERROR in T.java (at line 7)
+	int c = this.none() + super.none() + T.this.none();
+	                                            ^^^^
+The method none() is undefined for the type T<V>
+----------
+10 problems (10 errors)
+"#,
+    );
+}
