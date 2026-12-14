@@ -553,19 +553,17 @@ impl Scan {
             ENUM_DECL if self.rejects_local_enum() => true,
             CLASS_TYPE if self.lang.ecj => {
                 self.source < 10
-                    && g.children().count() == 1
-                    && g.children().any(|c| {
-                        c.as_token()
-                            .is_some_and(|t| kind_of(t.kind()) == IDENT && t.text() == "var")
-                    })
+                    && {
+                        let mut children = g.children();
+                        matches!(children.next(), Some(rowan::NodeOrToken::Token(t)) if kind_of(t.kind()) == IDENT && t.text() == "var")
+                            && children.next().is_none()
+                    }
             }
             CLASS_TYPE => {
-                g.children().count() == 1
-                    && g.children().any(|c| {
-                        c.as_token().is_some_and(|t| {
-                            kind_of(t.kind()) == IDENT && self.unrestricted(t.text()).is_some()
-                        })
-                    })
+                let mut children = g.children();
+                let single = matches!(children.next(), Some(rowan::NodeOrToken::Token(t)) if kind_of(t.kind()) == IDENT && self.unrestricted(t.text()).is_some())
+                    && children.next().is_none();
+                single
                     && !matches!(
                         self.ancestor(1),
                         Some(THROWS_CLAUSE | NEW_EXPR | ARRAY_CREATION_EXPR | CLASS_TYPE)
