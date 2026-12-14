@@ -51,7 +51,7 @@ jobs:
           distribution: temurin
           java-version: '25'
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --workspace
+      - run: cargo build --release
       - run: ./target/release/merapi-bench target/release/merapi tests/fixtures 5 | tee -a "$GITHUB_STEP_SUMMARY"
         env:
           MERAPI_ORACLE_JDK: ${{ env.JAVA_HOME }}

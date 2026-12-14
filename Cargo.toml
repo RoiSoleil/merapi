@@ -1,6 +1,20 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+default-members = [
+    "crates/merapi-check",
+    "crates/merapi-classfile",
+    "crates/merapi-codegen",
+    "crates/merapi-diag",
+    "crates/merapi-driver",
+    "crates/merapi-jimage",
+    "crates/merapi-jvm",
+    "crates/merapi-model",
+    "crates/merapi-span",
+    "crates/merapi-syntax",
+    "crates/merapi-testkit",
+    "crates/merapi-types",
+]
 
 [workspace.package]
 version = "0.1.0"
