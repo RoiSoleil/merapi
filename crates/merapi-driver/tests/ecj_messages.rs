@@ -13355,3 +13355,65 @@ The nested type Outer$Pkg cannot be referenced using its binary name\n\
 3 problems (3 errors)\n"
     );
 }
+
+#[test]
+fn inherited_method_checks_like_ecj() {
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "C.java",
+            "interface I<T> { T m(); }\ninterface J extends I<String> { }\ninterface K extends I<Integer> { }\nclass C implements J, K { }\n",
+            &[
+                "The interface I cannot be implemented more than once with different arguments: I<Integer> and I<String>",
+            ],
+        ),
+        (
+            "R.java",
+            "interface I { default String x() { return \"\"; } }\ninterface J { Object y(); }\ninterface K<T> { default T z() { return null; } }\nrecord R(int x, int y, int z) implements I, J, K<String> { }\nrecord S(int x) implements I { public int x() { return x; } }\n",
+            &[
+                "The return type is incompatible with K<String>.z()",
+                "The return type is incompatible with J.y()",
+                "The return type is incompatible with I.x()",
+                "The return type is incompatible with I.x()",
+            ],
+        ),
+        (
+            "V.java",
+            "class A { void m(int... a) {} void n(int[] a) {} }\nclass B extends A { void m(int[] a) {} void n(int... a) {} }\ninterface I { void k(String... s); }\ninterface J extends I { void k(String[] s); }\nabstract class C implements J { public void k(String... s) {} }\n",
+            &[
+                "1. WARNING in V.java (at line 2)",
+                "Varargs methods should only override or be overridden by other varargs methods unlike B.m(int[]) and A.m(int...)",
+                "2. WARNING in V.java (at line 2)",
+                "Varargs methods should only override or be overridden by other varargs methods unlike B.n(int...) and A.n(int[])",
+                "3. WARNING in V.java (at line 4)",
+                "Varargs methods should only override or be overridden by other varargs methods unlike J.k(String[]) and I.k(String...)",
+                "4. WARNING in V.java (at line 5)",
+                "Varargs methods should only override or be overridden by other varargs methods unlike C.k(String...) and J.k(String[])",
+            ],
+        ),
+        (
+            "X.java",
+            "abstract class X implements J {}\nclass X2 implements J {\n  public A foo(Number n) { return null; }\n}\ninterface I {\n  <T extends Exception & Cloneable> T foo(Number n);\n}\ninterface J extends I {\n  A foo(Number n);\n}\nabstract class A extends Exception implements Cloneable {\n\tprivate static final long serialVersionUID = 1L;\n}\n",
+            &[
+                "1. WARNING in X.java (at line 3)",
+                "Type safety: The return type A for foo(Number) from the type X2 needs unchecked conversion to conform to T from the type I",
+                "2. WARNING in X.java (at line 9)",
+                "Type safety: The return type A for foo(Number) from the type J needs unchecked conversion to conform to T from the type I",
+            ],
+        ),
+    ];
+    for (name, text, expected) in cases {
+        let Some(lines) = ecj_problems(&[(name, text)], &["--release", "21"]) else {
+            return;
+        };
+        let lines: Vec<String> = lines
+            .into_iter()
+            .map(|l| match (l.find(" in "), l.rfind('/')) {
+                (Some(i), Some(j)) if l.contains(". WARNING in ") && j > i => {
+                    format!("{}{}", &l[..i + 4], &l[j + 1..])
+                }
+                _ => l,
+            })
+            .collect();
+        assert_eq!(lines.as_slice(), *expected, "{name}");
+    }
+}

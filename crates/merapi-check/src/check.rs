@@ -313,6 +313,42 @@ impl ClassCx<'_> {
         other: &Meth<'_>,
         site: Option<&Type>,
     ) {
+        self.check_override_pair_with(out, pos, m, other, site, true);
+    }
+
+    fn ecj_replay_plan(
+        &self,
+        out: &mut Vec<Diagnostic>,
+        pos: TextSize,
+        m: &Meth<'_>,
+        clashes: &[Diagnostic],
+        checked: &[crate::ecj_verify::Checked],
+    ) {
+        out.extend(clashes.iter().cloned());
+        for c in checked {
+            if !c.overridden
+                && let Some(info) = self.model.method(c.id)
+            {
+                let other = Meth {
+                    owner: c.id.class,
+                    index: c.id.index as usize,
+                    info,
+                };
+                self.check_override_pair_with(out, pos, m, &other, Some(&c.decl), false);
+            }
+            out.extend(c.bridge.iter().cloned());
+        }
+    }
+
+    fn check_override_pair_with(
+        &self,
+        out: &mut Vec<Diagnostic>,
+        pos: TextSize,
+        m: &Meth<'_>,
+        other: &Meth<'_>,
+        site: Option<&Type>,
+        unchecked_warning: bool,
+    ) {
         let mf = m.info.flags;
         let of = other.info.flags;
         if mf.intersects(Flags(Flags::SYNTHETIC.0 | Flags::BRIDGE.0))
@@ -379,7 +415,7 @@ impl ClassCx<'_> {
             return;
         }
         let (ok, unchecked, mres, ores) = self.result_check_warned(m, other, site);
-        if ok && unchecked {
+        if ok && unchecked && unchecked_warning {
             let verb = if !self.is_interface_class(other.owner) || self.is_interface_class(m.owner)
             {
                 "overrides"
@@ -694,7 +730,7 @@ impl ClassCx<'_> {
     fn ecj_header_span_for(&self, index: usize, fallback: TextSize) -> Span {
         let member = match self.header.methods.get(index) {
             Some(MethodSource::Declared { member }) => *member,
-            _ => return Span::new(self.file, TextRange::empty(fallback)),
+            _ => return Span::new(self.file, self.ecj_name_range()),
         };
         match self.members().get(member) {
             Some(m) => self.ecj_header_span(m),
@@ -1391,15 +1427,30 @@ impl ClassCx<'_> {
         let mut out = Vec::new();
         let origin = self.class;
         let origin_interface = self.info.is_interface();
-        let ecj = self.sources.options.ecj.active;
+        if self.sources.options.ecj.active {
+            for (index, clashes, checked) in self.ecj_current_plans() {
+                if matches!(
+                    self.header.methods.get(*index),
+                    Some(crate::enter::MethodSource::Declared { .. })
+                ) {
+                    continue;
+                }
+                let Some(info) = self.info.methods.get(*index) else {
+                    continue;
+                };
+                let m = Meth {
+                    owner: origin,
+                    index: *index,
+                    info,
+                };
+                let pos = self.method_pos(*index).unwrap_or_else(|| self.class_pos());
+                self.ecj_replay_plan(&mut out, pos, &m, clashes, checked);
+            }
+            return out;
+        }
         let closure = match self.types.mt {
             Some(mt)
-                if !ecj
-                    && self.acyclic_hierarchy(
-                        origin,
-                        &mut Vec::new(),
-                        &mut FxHashSet::default(),
-                    ) =>
+                if self.acyclic_hierarchy(origin, &mut Vec::new(), &mut FxHashSet::default()) =>
             {
                 mt.closure(&mt.declared_type(origin))
                     .iter()
@@ -1436,27 +1487,7 @@ impl ClassCx<'_> {
                     continue;
                 };
                 if (imp.owner == abs.owner && std::ptr::eq(imp.info, abs.info))
-                    || (ecj && imp.owner != origin)
-                {
-                    continue;
-                }
-                if self.is_interface_class(imp.owner) != origin_interface
-                    || (ecj && imp.owner == origin && absm.flags.contains(Flags::DEFAULT))
-                {
-                    continue;
-                }
-                if ecj
-                    && self
-                        .info
-                        .methods
-                        .iter()
-                        .position(|m| std::ptr::eq(m, imp.info))
-                        .is_some_and(|i| {
-                            matches!(
-                                self.header.methods.get(i),
-                                Some(crate::enter::MethodSource::Declared { .. })
-                            )
-                        })
+                    || self.is_interface_class(imp.owner) != origin_interface
                 {
                     continue;
                 }
@@ -2581,20 +2612,7 @@ impl ClassCx<'_> {
             None
         };
         if let Some((clashes, checked)) = ecj_plan {
-            out.extend(clashes.iter().cloned());
-            for c in checked {
-                if !c.overridden
-                    && let Some(info) = self.model.method(c.id)
-                {
-                    let other = Meth {
-                        owner: c.id.class,
-                        index: c.id.index as usize,
-                        info,
-                    };
-                    self.check_override_pair(&mut out, pos, &m, &other, Some(&c.decl));
-                }
-                out.extend(c.bridge.iter().cloned());
-            }
+            self.ecj_replay_plan(&mut out, pos, &m, clashes, checked);
         } else if let Some(sub) = &mut sub
             && !self.sources.options.ecj.active
         {

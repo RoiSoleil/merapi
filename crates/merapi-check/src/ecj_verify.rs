@@ -81,10 +81,10 @@ pub(crate) struct Checked {
     pub id: MethodId,
     pub decl: Type,
     pub overridden: bool,
-    pub bridge: Option<Diagnostic>,
+    pub bridge: Vec<Diagnostic>,
 }
 
-pub(crate) type CurrentPlans = FxHashMap<usize, (Vec<Diagnostic>, Vec<Checked>)>;
+pub(crate) type CurrentPlans = Vec<(usize, Vec<Diagnostic>, Vec<Checked>)>;
 
 struct Verifier<'c, 'a> {
     cx: &'c ClassCx<'a>,
@@ -111,35 +111,37 @@ impl<'a> ClassCx<'a> {
         v.out
     }
 
-    pub(crate) fn ecj_current_plan(
-        &self,
-        index: usize,
-    ) -> Option<&(Vec<Diagnostic>, Vec<Checked>)> {
-        self.ecj_plan
-            .get_or_init(|| {
-                let at = self
-                    .sources
-                    .class_node(self.index)
-                    .and_then(|n| crate::check::ecj_type_name_range(&n))
-                    .map_or_else(
-                        || {
-                            Span::new(
-                                self.file,
-                                TextRange::empty(self.sources.class_pos(self.index)),
-                            )
-                        },
-                        |r| Span::new(self.file, r),
-                    );
-                match self.ecj_verifier(Reporting {
-                    at,
-                    shown: String::new(),
-                    constant: None,
-                }) {
-                    Some(mut v) => v.current_plans(),
-                    None => FxHashMap::default(),
-                }
-            })
-            .get(&index)
+    pub(crate) fn ecj_current_plan(&self, index: usize) -> Option<(&[Diagnostic], &[Checked])> {
+        self.ecj_current_plans()
+            .iter()
+            .find(|(i, _, _)| *i == index)
+            .map(|(_, clashes, checked)| (clashes.as_slice(), checked.as_slice()))
+    }
+
+    pub(crate) fn ecj_current_plans(&self) -> &CurrentPlans {
+        self.ecj_plan.get_or_init(|| {
+            let at = self
+                .sources
+                .class_node(self.index)
+                .and_then(|n| crate::check::ecj_type_name_range(&n))
+                .map_or_else(
+                    || {
+                        Span::new(
+                            self.file,
+                            TextRange::empty(self.sources.class_pos(self.index)),
+                        )
+                    },
+                    |r| Span::new(self.file, r),
+                );
+            match self.ecj_verifier(Reporting {
+                at,
+                shown: String::new(),
+                constant: None,
+            }) {
+                Some(mut v) => v.current_plans(),
+                None => Vec::new(),
+            }
+        })
     }
 
     fn ecj_verifier<'c>(&'c self, rep: Reporting) -> Option<Verifier<'c, 'a>> {
@@ -677,7 +679,7 @@ impl Verifier<'_, '_> {
         let original = self.original(inherited);
         let inherited_ret = Self::leaf(&original.sig.ret);
         let current_ret = Self::leaf(&current.sig.ret);
-        if self.is_parameterized_actual(inherited_ret) {
+        if matches!(inherited_ret, Type::Class(c) if !c.args.is_empty()) {
             return !self.is_raw(current_ret);
         }
         if matches!(current_ret, Type::TypeVar(_))
@@ -694,21 +696,35 @@ impl Verifier<'_, '_> {
     }
 
     fn unsafe_return_warning(&mut self, current: &Mb, inherited: &Mb) {
+        let d = self.unsafe_return(current, inherited, self.rep.at);
+        self.out.push(d);
+    }
+
+    fn unsafe_return(&self, current: &Mb, inherited: &Mb, at: Span) -> Diagnostic {
         let original = self.original(current);
-        let d = Diagnostic::warning(crate::lint_messages::OVERRIDE_UNCHECKED_RET)
+        Diagnostic::warning(crate::lint_messages::OVERRIDE_UNCHECKED_RET)
             .arg(String::new())
             .arg(self.type_str(&current.sig.ret))
             .arg(self.type_str(&inherited.sig.ret))
             .arg(current.name.to_string())
             .arg(self.params_str(&original, &original.sig.params))
-            .arg(self.type_str(&current.decl))
-            .arg(self.type_str(&inherited.decl))
+            .arg(self.short_type(&current.decl))
+            .arg(self.short_type(&inherited.decl))
             .arg(String::new())
             .arg(self.type_str(&current.sig.ret))
             .arg(self.type_str(&inherited.sig.ret))
-            .at(self.rep.at)
-            .lint("unchecked");
-        self.out.push(d);
+            .at(at)
+            .lint("unchecked")
+    }
+
+    fn varargs_conflict(&self, one: &Mb, two: &Mb, at: Span) -> Diagnostic {
+        Diagnostic::warning(em::VARARGS_CONFLICT)
+            .arg(one.name.to_string())
+            .arg(self.params_str(one, &one.sig.params))
+            .arg(self.type_str(&one.decl))
+            .arg(self.params_str(two, &two.sig.params))
+            .arg(self.type_str(&two.decl))
+            .at(at)
     }
 
     fn package_of(&self, c: ClassId) -> merapi_model::PackageId {
@@ -865,11 +881,33 @@ impl Verifier<'_, '_> {
                         && (Self::static_(cm) != Self::static_(m)
                             || (!self.return_types_compatible(cm, m)
                                 && !self.unsafe_return_override(cm, m)));
-                    let bridge = if conflict || Self::static_(m) || m.flags.contains(Flags::FINAL) {
-                        None
-                    } else {
-                        self.bridge_name_clash(cm, m, &non_matching, &current, &mut bridges)
-                    };
+                    let mut bridge = Vec::new();
+                    if !conflict && !Self::static_(m) && !m.flags.contains(Flags::FINAL) {
+                        if cm.flags.contains(Flags::VARARGS) != m.flags.contains(Flags::VARARGS) {
+                            bridge.push(self.varargs_conflict(
+                                cm,
+                                m,
+                                self.ecj_method_span(cm.id.index as usize),
+                            ));
+                        }
+                        let original = self.original(m);
+                        if !self.same_type(&original.sig.ret, &cm.sig.ret)
+                            && !self.acceptable_return_type_override(cm, m)
+                        {
+                            bridge.push(self.unsafe_return(
+                                cm,
+                                &original,
+                                self.ecj_return_span(cm.id.index as usize),
+                            ));
+                        }
+                        bridge.extend(self.bridge_name_clash(
+                            cm,
+                            m,
+                            &non_matching,
+                            &current,
+                            &mut bridges,
+                        ));
+                    }
                     checked.push(Checked {
                         id: m.id,
                         decl: m.decl.clone(),
@@ -877,7 +915,7 @@ impl Verifier<'_, '_> {
                         bridge,
                     });
                 }
-                plans.insert(cm.id.index as usize, (clashes, checked));
+                plans.push((cm.id.index as usize, clashes, checked));
             }
         }
         plans
@@ -1785,6 +1823,19 @@ impl Verifier<'_, '_> {
         self.out.push(d);
     }
 
+    fn ecj_return_span(&self, index: usize) -> Span {
+        let range = (|| {
+            let MethodSource::Declared { member } = *self.cx.header.methods.get(index)? else {
+                return None;
+            };
+            match self.cx.members().get(member)? {
+                ast::Member::MethodDecl(d) => Some(AstNode::syntax(&d.return_type()?).text_range()),
+                _ => None,
+            }
+        })();
+        range.map_or(self.rep.at, |r| Span::new(self.cx.file, r))
+    }
+
     fn ecj_method_span(&self, index: usize) -> Span {
         let range = (|| {
             let MethodSource::Declared { member } = *self.cx.header.methods.get(index)? else {
@@ -2290,6 +2341,18 @@ impl Verifier<'_, '_> {
     }
 
     fn short_type(&self, t: &Type) -> String {
+        if let Some(c) = t.class_id()
+            && let Ok(info) = self.cx.model.complete(c)
+            && let merapi_model::Nesting::Anonymous { .. } = info.nesting
+        {
+            let base = info
+                .interfaces
+                .first()
+                .or(info.superclass.as_ref())
+                .map(|t| self.type_str(t))
+                .unwrap_or_default();
+            return format!("new {base}(){{}}");
+        }
         let base = self.type_str(t);
         if let Some(c) = t.class_id()
             && let Ok(info) = self.cx.model.complete(c)
@@ -2440,13 +2503,7 @@ impl Verifier<'_, '_> {
         }
         for a in abstracts {
             if concrete.flags.contains(Flags::VARARGS) != a.flags.contains(Flags::VARARGS) {
-                let d = Diagnostic::warning(em::VARARGS_CONFLICT)
-                    .arg(concrete.name.to_string())
-                    .arg(self.params_str(concrete, &concrete.sig.params))
-                    .arg(self.type_str(&concrete.decl))
-                    .arg(self.params_str(a, &a.sig.params))
-                    .arg(self.type_str(&a.decl))
-                    .at(self.rep.at);
+                let d = self.varargs_conflict(concrete, a, self.rep.at);
                 self.out.push(d);
             }
             let original = self.original(a);
