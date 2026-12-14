@@ -15,9 +15,8 @@ pub struct LexError {
 #[derive(Debug)]
 pub struct Lexed<'a> {
     text: &'a str,
-    kinds: Vec<SyntaxKind>,
-    contextual: Vec<SyntaxKind>,
-    starts: Vec<u32>,
+    tokens: Vec<(u32, SyntaxKind, SyntaxKind)>,
+    end: u32,
     errors: Vec<LexError>,
 }
 
@@ -31,16 +30,14 @@ impl<'a> Lexed<'a> {
         if unicode::has_unicode_escape(text) {
             let translated = unicode::translate(text);
             let mut lexed = Lexer::new(&translated.text, templates).run();
-            for start in lexed.starts.iter_mut() {
-                *start = translated.raw_offset(*start);
+            for token in lexed.tokens.iter_mut() {
+                token.0 = translated.raw_offset(token.0);
             }
-            if lexed.kinds.is_empty() && !text.is_empty() {
-                lexed.kinds.push(ERROR_TOKEN);
-                lexed.contextual.push(EOF);
-                lexed.starts.insert(0, 0);
+            if lexed.tokens.is_empty() && !text.is_empty() {
+                lexed.tokens.push((0, ERROR_TOKEN, EOF));
             }
-            if let Some(first) = lexed.starts.first_mut() {
-                *first = 0;
+            if let Some(first) = lexed.tokens.first_mut() {
+                first.0 = 0;
             }
             for error in lexed.errors.iter_mut() {
                 let start = translated.raw_offset(error.range.start().into());
@@ -82,18 +79,16 @@ impl<'a> Lexed<'a> {
             lexed.errors = ordered.into_iter().map(|(_, _, error)| error).collect();
             Lexed {
                 text,
-                kinds: lexed.kinds,
-                contextual: lexed.contextual,
-                starts: lexed.starts,
+                tokens: lexed.tokens,
+                end: translated.raw_offset(translated.text.len() as u32),
                 errors: lexed.errors,
             }
         } else {
             let lexed = Lexer::new(text, templates).run();
             Lexed {
                 text,
-                kinds: lexed.kinds,
-                contextual: lexed.contextual,
-                starts: lexed.starts,
+                tokens: lexed.tokens,
+                end: text.len() as u32,
                 errors: lexed.errors,
             }
         }
@@ -104,19 +99,19 @@ impl<'a> Lexed<'a> {
     }
 
     pub fn len(&self) -> usize {
-        self.kinds.len()
+        self.tokens.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.kinds.is_empty()
+        self.tokens.is_empty()
     }
 
     pub fn kind(&self, i: usize) -> SyntaxKind {
-        self.kinds.get(i).copied().unwrap_or(EOF)
+        self.tokens.get(i).map(|token| token.1).unwrap_or(EOF)
     }
 
     pub fn contextual_kind(&self, i: usize) -> SyntaxKind {
-        self.contextual.get(i).copied().unwrap_or(EOF)
+        self.tokens.get(i).map(|token| token.2).unwrap_or(EOF)
     }
 
     pub fn text(&self, i: usize) -> &'a str {
@@ -125,17 +120,23 @@ impl<'a> Lexed<'a> {
     }
 
     pub fn text_start(&self, i: usize) -> usize {
-        self.starts[i.min(self.kinds.len())] as usize
+        let i = i.min(self.tokens.len());
+        if i == self.tokens.len() {
+            self.end as usize
+        } else {
+            self.tokens[i].0 as usize
+        }
     }
 
     pub fn text_range(&self, i: usize) -> std::ops::Range<usize> {
-        self.starts[i] as usize..self.starts[i + 1] as usize
+        self.tokens[i].0 as usize..self.text_start(i + 1)
     }
 
     pub fn range(&self, i: usize) -> TextRange {
+        let range = self.text_range(i);
         TextRange::new(
-            TextSize::from(self.starts[i]),
-            TextSize::from(self.starts[i + 1]),
+            TextSize::from(range.start as u32),
+            TextSize::from(range.end as u32),
         )
     }
 
@@ -146,10 +147,6 @@ impl<'a> Lexed<'a> {
     pub(crate) fn take_errors(&mut self) -> Vec<LexError> {
         std::mem::take(&mut self.errors)
     }
-
-    pub fn kinds(&self) -> &[SyntaxKind] {
-        &self.kinds
-    }
 }
 
 pub fn tokenize(text: &str) -> Lexed<'_> {
@@ -157,9 +154,7 @@ pub fn tokenize(text: &str) -> Lexed<'_> {
 }
 
 struct RawLexed {
-    kinds: Vec<SyntaxKind>,
-    contextual: Vec<SyntaxKind>,
-    starts: Vec<u32>,
+    tokens: Vec<(u32, SyntaxKind, SyntaxKind)>,
     errors: Vec<LexError>,
     emitted: Vec<u32>,
 }
@@ -193,9 +188,7 @@ impl<'a> Lexer<'a> {
             bytes: src.as_bytes(),
             pos: 0,
             out: RawLexed {
-                kinds: Vec::with_capacity(estimate),
-                contextual: Vec::with_capacity(estimate),
-                starts: Vec::with_capacity(estimate + 1),
+                tokens: Vec::with_capacity(estimate),
                 errors: Vec::new(),
                 emitted: Vec::new(),
             },
@@ -213,14 +206,11 @@ impl<'a> Lexer<'a> {
             self.contextual = EOF;
             let kind = self.token();
             debug_assert!(self.pos > start);
-            self.out.kinds.push(kind);
-            self.out.contextual.push(self.contextual);
-            self.out.starts.push(start as u32);
+            self.out.tokens.push((start as u32, kind, self.contextual));
         }
         if let Some(frame) = self.frames.first().copied() {
             self.template_error(frame);
         }
-        self.out.starts.push(self.bytes.len() as u32);
         self.out
     }
 

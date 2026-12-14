@@ -40,18 +40,14 @@ pub(crate) fn guarded<R>(f: impl FnOnce() -> R) -> R {
 }
 
 pub(crate) struct Input {
-    kinds: Vec<SyntaxKind>,
-    contextual: Vec<SyntaxKind>,
-    joint: Vec<bool>,
+    tokens: Vec<(SyntaxKind, SyntaxKind, bool)>,
     raw: Vec<u32>,
 }
 
 impl Input {
     pub(crate) fn new(lexed: &Lexed<'_>) -> Input {
         let n = lexed.len();
-        let mut kinds = Vec::with_capacity(n / 2 + 1);
-        let mut contextual = Vec::with_capacity(n / 2 + 1);
-        let mut joint = Vec::with_capacity(n / 2 + 1);
+        let mut tokens: Vec<(SyntaxKind, SyntaxKind, bool)> = Vec::with_capacity(n / 2 + 1);
         let mut raw = Vec::with_capacity(n / 2 + 1);
         let mut prev_raw: Option<usize> = None;
         for i in 0..n {
@@ -61,47 +57,40 @@ impl Input {
             }
             if let Some(p) = prev_raw
                 && p + 1 == i
-                && let Some(last) = joint.last_mut()
+                && let Some(last) = tokens.last_mut()
             {
-                *last = true;
+                last.2 = true;
             }
-            kinds.push(kind);
-            contextual.push(lexed.contextual_kind(i));
-            joint.push(false);
+            tokens.push((kind, lexed.contextual_kind(i), false));
             raw.push(i as u32);
             prev_raw = Some(i);
         }
         raw.push(n as u32);
-        Input {
-            kinds,
-            contextual,
-            joint,
-            raw,
-        }
+        Input { tokens, raw }
     }
 
     pub(crate) fn kind(&self, i: usize) -> SyntaxKind {
-        self.kinds.get(i).copied().unwrap_or(EOF)
+        self.tokens.get(i).map(|token| token.0).unwrap_or(EOF)
     }
 
     pub(crate) fn contextual(&self, i: usize) -> SyntaxKind {
-        self.contextual.get(i).copied().unwrap_or(EOF)
+        self.tokens.get(i).map(|token| token.1).unwrap_or(EOF)
     }
 
     pub(crate) fn is_joint(&self, i: usize) -> bool {
-        self.joint.get(i).copied().unwrap_or(false)
+        self.tokens.get(i).map(|token| token.2).unwrap_or(false)
     }
 
     pub(crate) fn raw_index(&self, i: usize) -> usize {
-        self.raw[i.min(self.kinds.len())] as usize
+        self.raw[i.min(self.tokens.len())] as usize
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.kinds.len()
+        self.tokens.len()
     }
 
     pub(crate) fn token_index_for_raw(&self, raw: usize) -> usize {
-        self.raw[..self.kinds.len()].partition_point(|&r| (r as usize) < raw)
+        self.raw[..self.tokens.len()].partition_point(|&r| (r as usize) < raw)
     }
 }
 
