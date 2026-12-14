@@ -96,11 +96,12 @@ pub fn from_class(cf: &ClassFile<'_>, mode: Mode) -> Result<ClassBuilder> {
     for m in cf.methods.iter() {
         let name = cv.idx(m.name_index)?;
         let descriptor = cv.idx(m.descriptor_index)?;
+        let is_init = cp.utf8(m.name_index)?.as_bytes() == b"<init>";
         let ctx = MethodContext {
             this_class,
             access_flags: m.access_flags,
-            name: cp.utf8(m.name_index)?.as_bytes().to_vec(),
-            descriptor: cp.utf8(m.descriptor_index)?.as_bytes().to_vec(),
+            is_init,
+            descriptor: cp.utf8(m.descriptor_index)?.as_bytes().to_vec().into(),
         };
         methods.push(MethodBuilder {
             access_flags: m.access_flags,

@@ -147,15 +147,21 @@ impl ClassBuilder {
             put_attributes(&mut body, &f.attributes, pool, None)?;
         }
         body.len_u2(self.methods.len(), "methods")?;
+        let mut desc_buf = Vec::new();
         for m in &self.methods {
             body.u2(m.access_flags);
             body.u2(m.name);
             body.u2(m.descriptor);
+            let is_init = pool.utf8_at(m.name) == Some(b"<init>");
+            desc_buf.clear();
+            if let Some(d) = pool.utf8_at(m.descriptor) {
+                desc_buf.extend_from_slice(d);
+            }
             let ctx = MethodContext {
                 this_class: self.this_class,
                 access_flags: m.access_flags,
-                name: pool.utf8_at(m.name).unwrap_or_default().to_vec(),
-                descriptor: pool.utf8_at(m.descriptor).unwrap_or_default().to_vec(),
+                is_init,
+                descriptor: std::borrow::Cow::Borrowed(&desc_buf),
             };
             put_attributes(&mut body, &m.attributes, pool, Some(&ctx))?;
         }

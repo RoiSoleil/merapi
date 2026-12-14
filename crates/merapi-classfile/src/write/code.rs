@@ -161,11 +161,11 @@ pub struct CodeBuilder {
     pub compress_catch_table: bool,
 }
 
-pub(crate) struct MethodContext {
+pub(crate) struct MethodContext<'a> {
     pub this_class: u16,
     pub access_flags: u16,
-    pub name: Vec<u8>,
-    pub descriptor: Vec<u8>,
+    pub is_init: bool,
+    pub descriptor: std::borrow::Cow<'a, [u8]>,
 }
 
 struct Layout {
@@ -305,15 +305,11 @@ impl CodeBuilder {
         self.emit(Insn::Branch { opcode, target });
     }
 
-    pub fn tail_labels(&self) -> Vec<Label> {
-        self.items
-            .iter()
-            .rev()
-            .map_while(|i| match i {
-                Item::Label(l) => Some(*l),
-                Item::Insn(_) => None,
-            })
-            .collect()
+    pub fn tail_labels(&self) -> impl Iterator<Item = Label> + '_ {
+        self.items.iter().rev().map_while(|i| match i {
+            Item::Label(l) => Some(*l),
+            Item::Insn(_) => None,
+        })
     }
 
     pub fn retarget(&mut self, from: Label, to: Label) {
@@ -504,8 +500,8 @@ impl CodeBuilder {
         }
     }
 
-    fn emit_code(&self, lay: &Layout) -> Result<Vec<u8>, WriteError> {
-        let mut out: Vec<u8> = Vec::with_capacity(lay.len as usize);
+    fn emit_code(&self, lay: &Layout, out: &mut Vec<u8>) -> Result<(), WriteError> {
+        let start = out.len();
         for (k, item) in self.items.iter().enumerate() {
             let Item::Insn(insn) = item else { continue };
             check_insn(insn)?;
@@ -636,8 +632,8 @@ impl CodeBuilder {
                 }
             }
         }
-        debug_assert_eq!(out.len() as u32, lay.len);
-        Ok(out)
+        debug_assert_eq!((out.len() - start) as u32, lay.len);
+        Ok(())
     }
 
     fn stack_delta(insn: &Insn, pool: &mut ConstantPoolBuilder) -> Result<(u16, u16), WriteError> {
@@ -832,7 +828,13 @@ impl CodeBuilder {
         out: &mut Vec<u8>,
     ) -> Result<(), WriteError> {
         let lay = self.layout()?;
-        let code = self.emit_code(&lay)?;
+        let header = out.len();
+        out.u2(0);
+        out.u2(0);
+        out.u4(0);
+        let code_start = out.len();
+        self.emit_code(&lay, out)?;
+        let code_len = out.len() - code_start;
         let max_stack = match self.max_stack {
             Some(v) => v,
             None => self.compute_max_stack(pool)?,
@@ -841,10 +843,9 @@ impl CodeBuilder {
             Some(v) => v,
             None => self.compute_max_locals(pool, ctx)?.max(self.min_locals),
         };
-        out.u2(max_stack);
-        out.u2(max_locals);
-        out.u4(code.len() as u32);
-        out.extend_from_slice(&code);
+        out[header..header + 2].copy_from_slice(&max_stack.to_be_bytes());
+        out[header + 2..header + 4].copy_from_slice(&max_locals.to_be_bytes());
+        out[header + 4..header + 8].copy_from_slice(&(code_len as u32).to_be_bytes());
         let mut table = Vec::with_capacity(self.handlers.len());
         for h in &self.handlers {
             let start = to_u16(lay.pos(h.start)?)?;
@@ -1040,8 +1041,8 @@ impl CodeBuilder {
         }
         let initial = initial_locals(pool, ctx)?;
         let mut states: Vec<(u32, bool, Vec<RT>, Vec<RT>)> = Vec::with_capacity(resolved.len());
-        let mut prev_locals = initial.clone();
         for (pos, spec) in &resolved {
+            let prev_locals = states.last().map_or(initial.as_slice(), |s| s.2.as_slice());
             let (full, locals, stack) = match spec {
                 FrameSpec::Auto { locals, stack } => (
                     false,
@@ -1053,10 +1054,12 @@ impl CodeBuilder {
                     Self::resolve_all(locals, lay)?,
                     Self::resolve_all(stack, lay)?,
                 ),
-                FrameSpec::Same { .. } => (false, prev_locals.clone(), Vec::new()),
-                FrameSpec::SameLocals1 { stack, .. } => {
-                    (false, prev_locals.clone(), vec![Self::resolve(stack, lay)?])
-                }
+                FrameSpec::Same { .. } => (false, prev_locals.to_vec(), Vec::new()),
+                FrameSpec::SameLocals1 { stack, .. } => (
+                    false,
+                    prev_locals.to_vec(),
+                    vec![Self::resolve(stack, lay)?],
+                ),
                 FrameSpec::Chop(k) => {
                     let k = *k as usize;
                     if k > prev_locals.len() {
@@ -1069,12 +1072,11 @@ impl CodeBuilder {
                     )
                 }
                 FrameSpec::Append(extra) => {
-                    let mut l = prev_locals.clone();
+                    let mut l = prev_locals.to_vec();
                     l.extend(Self::resolve_all(extra, lay)?);
                     (false, l, Vec::new())
                 }
             };
-            prev_locals = locals.clone();
             states.push((*pos, full, locals, stack));
         }
         for &k in widened {
@@ -1527,20 +1529,48 @@ pub(crate) fn initial_locals(
 ) -> Result<Vec<RT>, WriteError> {
     let desc = JavaStr::from_bytes(&ctx.descriptor)
         .to_str()
-        .ok_or(WriteError::BadDescriptor)?
-        .into_owned();
-    let m = MethodDescriptor::parse(&desc).map_err(|_| WriteError::BadDescriptor)?;
-    let mut v = Vec::with_capacity(m.parameters.len() + 1);
+        .ok_or(WriteError::BadDescriptor)?;
+    let s: &str = &desc;
+    let b = s.as_bytes();
+    if b.first() != Some(&b'(') {
+        return Err(WriteError::BadDescriptor);
+    }
+    let mut v = Vec::new();
     if ctx.access_flags & access::STATIC == 0 {
         let is_object = pool.class_name_at(ctx.this_class) == Some(b"java/lang/Object");
-        if ctx.name == b"<init>" && !is_object {
+        if ctx.is_init && !is_object {
             v.push(RT::UninitializedThis);
         } else {
             v.push(RT::Object(ctx.this_class));
         }
     }
-    for p in &m.parameters {
-        v.push(field_type_vtype(pool, p));
+    let mut i = 1;
+    let mut slots = 0usize;
+    loop {
+        match b.get(i) {
+            Some(b')') => break,
+            Some(_) => {
+                let (t, end) =
+                    FieldType::parse_prefix(s, i).map_err(|_| WriteError::BadDescriptor)?;
+                slots += t.slot_size() as usize;
+                if slots > 255 {
+                    return Err(WriteError::BadDescriptor);
+                }
+                v.push(field_type_vtype(pool, &t));
+                i = end;
+            }
+            None => return Err(WriteError::BadDescriptor),
+        }
+    }
+    i += 1;
+    if b.get(i) == Some(&b'V') {
+        i += 1;
+    } else {
+        let (_, end) = FieldType::parse_prefix(s, i).map_err(|_| WriteError::BadDescriptor)?;
+        i = end;
+    }
+    if i != b.len() {
+        return Err(WriteError::BadDescriptor);
     }
     Ok(v)
 }
