@@ -1058,6 +1058,7 @@ struct Pending {
     internal: String,
     span: Span,
     duplicate: bool,
+    diag_at: usize,
 }
 
 struct Discover<'a> {
@@ -1067,7 +1068,7 @@ struct Discover<'a> {
     classes: Vec<SourceClass>,
     pending: Vec<Pending>,
     base: usize,
-    seen: &'a mut FxHashMap<(ModuleId, Symbol), ()>,
+    seen: FxHashMap<(ModuleId, Symbol), ()>,
     module: ModuleId,
     counters: FxHashMap<(Symbol, Symbol), u32>,
     diagnostics: &'a mut Vec<Diagnostic>,
@@ -1249,6 +1250,7 @@ impl Discover<'_> {
             internal: internal.clone(),
             span: decl_span,
             duplicate,
+            diag_at: self.diagnostics.len(),
         });
         if duplicate {
             self.diagnostics.push(
@@ -1511,24 +1513,36 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
     let mut diagnostics = Vec::new();
     let mut files = Vec::new();
     let mut classes: Vec<SourceClass> = Vec::new();
-    let mut seen: FxHashMap<(ModuleId, Symbol), ()> = FxHashMap::default();
+    let mut seen_global: FxHashSet<(ModuleId, Symbol)> = FxHashSet::default();
     let mut pending: Vec<Pending> = Vec::new();
     let mut anon_next: FxHashMap<usize, u32> = FxHashMap::default();
-    for (file_index, unit) in units.into_iter().enumerate() {
+    struct FileEnter {
+        classes: Vec<SourceClass>,
+        pending: Vec<Pending>,
+        diagnostics: Vec<Diagnostic>,
+        anon_local: Vec<(usize, u32)>,
+        file_classes: Vec<usize>,
+        package: String,
+    }
+    let discover_file = |file_index: usize,
+                         unit: &ParsedFile,
+                         seen: FxHashMap<(ModuleId, Symbol), ()>|
+     -> FileEnter {
         let root = ast::CompilationUnit::cast_root(SyntaxNode::new_root(unit.green.clone()));
         let package = package_of(&root);
         let mut file_classes = Vec::new();
+        let mut local_diags: Vec<Diagnostic> = Vec::new();
         let mut discover = Discover {
             object: model.object_class(),
             file_index,
             file: unit.file,
             classes: Vec::new(),
             pending: Vec::new(),
-            base: classes.len(),
-            seen: &mut seen,
+            base: 0,
+            seen,
             module: unit.module,
             counters: FxHashMap::default(),
-            diagnostics: &mut diagnostics,
+            diagnostics: &mut local_diags,
             early: false,
             value_classes: options.value_classes(),
             late_super: false,
@@ -1703,6 +1717,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             );
             file_classes.push(index);
         }
+        let mut anon_local: Vec<(usize, u32)> = Vec::new();
         for &top in &file_classes {
             let name = Symbol::intern(&discover.pending[top - discover.base].internal);
             let next = discover
@@ -1710,10 +1725,74 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                 .get(&(name, Symbol::intern("")))
                 .copied()
                 .unwrap_or(1);
-            anon_next.insert(top, next);
+            anon_local.push((top, next));
         }
-        classes.append(&mut discover.classes);
-        pending.append(&mut discover.pending);
+        let classes_local = std::mem::take(&mut discover.classes);
+        let pending_local = std::mem::take(&mut discover.pending);
+        FileEnter {
+            classes: classes_local,
+            pending: pending_local,
+            diagnostics: local_diags,
+            anon_local,
+            file_classes,
+            package,
+        }
+    };
+    for (file_index, unit) in units.into_iter().enumerate() {
+        let mut result = discover_file(file_index, &unit, FxHashMap::default());
+        if result
+            .pending
+            .iter()
+            .any(|p| seen_global.contains(&(unit.module, Symbol::intern(&p.internal))))
+        {
+            let seen = seen_global.iter().map(|&key| (key, ())).collect();
+            result = discover_file(file_index, &unit, seen);
+        }
+        let FileEnter {
+            classes: mut classes_local,
+            pending: mut pending_local,
+            diagnostics: local_diags,
+            anon_local,
+            mut file_classes,
+            package,
+        } = result;
+        let base = classes.len();
+        let diag_base = diagnostics.len();
+        let mut dup_diags: Vec<(usize, Diagnostic)> = Vec::new();
+        for (local_i, p) in pending_local.iter_mut().enumerate() {
+            let key = (unit.module, Symbol::intern(&p.internal));
+            if seen_global.insert(key) || p.duplicate {
+                continue;
+            }
+            p.duplicate = true;
+            classes_local[local_i].supported = false;
+            dup_diags.push((
+                p.diag_at,
+                Diagnostic::error(messages::DUPLICATE_CLASS)
+                    .arg(p.internal.replace(['/', '$'], "."))
+                    .at(p.span),
+            ));
+        }
+        diagnostics.extend(local_diags);
+        for (shift, (at, diag)) in dup_diags.into_iter().enumerate() {
+            diagnostics.insert(diag_base + at + shift, diag);
+        }
+        for c in classes_local.iter_mut() {
+            if let Some(outer) = &mut c.outer {
+                *outer += base;
+            }
+            for m in &mut c.members {
+                *m += base;
+            }
+        }
+        for top in &mut file_classes {
+            *top += base;
+        }
+        for (idx, next) in anon_local {
+            anon_next.insert(idx + base, next);
+        }
+        classes.append(&mut classes_local);
+        pending.append(&mut pending_local);
         files.push(FileData {
             file: unit.file,
             path: unit.path,

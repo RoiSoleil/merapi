@@ -169,6 +169,7 @@ basic/lambda-switch-pending-thrown
 basic/lambda-wildcard-arg-reattributed
 basic/linetable-implicit-ctor
 basic/local-anon-in-local-super-call
+basic/local-class-names-skip-earlier-files
 basic/logic
 basic/lvti-nested-super-wildcard
 basic/lvti-nested-super-wildcard-object
