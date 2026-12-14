@@ -2410,7 +2410,15 @@ impl<'a, 'c> Attr<'a, 'c> {
             && self.types().is_interface(cand.owner)
         {
             let shown = self.types().class_symbol(cand.owner);
-            let call_at = self.span_at(pos, node);
+            let call_at = match self
+                .syms()
+                .ecj
+                .then(|| crate::ecj_spans::method_name(node))
+                .flatten()
+            {
+                Some(range) => Span::new(self.cx.file, range),
+                None => self.span_at(pos, node),
+            };
             self.error(
                 messages::ILLEGAL_STATIC_INTF_METH_CALL,
                 call_at,

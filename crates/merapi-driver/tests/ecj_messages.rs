@@ -14051,3 +14051,53 @@ The type parameter Y should not be bounded by the final type T.R. Final types ca
 "#,
     );
 }
+
+#[test]
+fn static_context_method_spans_like_ecj() {
+    ecj_exact(
+        "interface I {
+	public static void foo() {
+		bar();
+		this.bar();
+	}
+	public default void bar () {
+		this.foo();
+	}
+}
+interface II extends I{
+	public static void foobar() {
+		super.bar();
+	}
+}
+class C { void inst() {} static void st() { inst(); } }
+",
+        r#"----------
+1. ERROR in T.java (at line 3)
+	bar();
+	^^^
+Cannot make a static reference to the non-static method bar() from the type I
+----------
+2. ERROR in T.java (at line 4)
+	this.bar();
+	^^^^
+Cannot use this in a static context
+----------
+3. ERROR in T.java (at line 7)
+	this.foo();
+	     ^^^
+This static method of interface I can only be accessed as I.foo
+----------
+4. ERROR in T.java (at line 12)
+	super.bar();
+	^^^^^
+Cannot use super in a static context
+----------
+5. ERROR in T.java (at line 15)
+	class C { void inst() {} static void st() { inst(); } }
+	                                            ^^^^
+Cannot make a static reference to the non-static method inst() from the type C
+----------
+5 problems (5 errors)
+"#,
+    );
+}

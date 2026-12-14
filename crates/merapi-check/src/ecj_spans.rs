@@ -58,7 +58,7 @@ fn unreachable_statement(root: &SyntaxNode, pos: TextSize) -> Option<TextRange> 
     Some(crate::unused::stmt_range(&stmt))
 }
 
-fn method_name(call: &SyntaxNode) -> Option<TextRange> {
+pub(crate) fn method_name(call: &SyntaxNode) -> Option<TextRange> {
     let args = call.children().find(|n| n.kind() == ARG_LIST)?;
     let name = std::iter::successors(args.first_token()?.prev_token(), |t| t.prev_token())
         .find(|t| !t.kind().is_trivia())?;
@@ -152,6 +152,15 @@ fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> O
             .find(|n| n.kind() == METHOD_CALL && n.text_range().contains_range(range))?;
         let name = method_name(&call)?;
         return range.contains_range(name).then_some(name);
+    }
+    if key == messages::NON_STATIC_METHOD {
+        let token = root.token_at_offset(range.start()).right_biased()?;
+        let call = token
+            .parent_ancestors()
+            .find(|n| n.kind() == METHOD_CALL && n.text_range().contains_range(range))?;
+        let name = method_name(&call)?;
+        let implicit = trimmed_range(&call).start() == name.start();
+        return (implicit && range.contains_range(name)).then_some(name);
     }
     if key == messages::CANT_ASSIGN_FINAL_FIELD {
         let dot = root
