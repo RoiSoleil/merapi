@@ -159,6 +159,7 @@ struct ClassEntry {
     declared: OnceLock<Type>,
     first_read: std::sync::atomic::AtomicU64,
     newer: std::sync::atomic::AtomicU8,
+    replay_outer: std::sync::atomic::AtomicU8,
 }
 
 impl ClassEntry {
@@ -176,6 +177,7 @@ impl ClassEntry {
             declared: OnceLock::new(),
             first_read: std::sync::atomic::AtomicU64::new(u64::MAX),
             newer: std::sync::atomic::AtomicU8::new(0),
+            replay_outer: std::sync::atomic::AtomicU8::new(0),
         }
     }
 
@@ -3566,7 +3568,7 @@ impl Model {
 
     #[inline]
     pub fn completion_reads_tracked(&self) -> bool {
-        self.has_newer.load(Ordering::Acquire) || self.classfile_lint.load(Ordering::Relaxed) != 0
+        self.classfile_lint.load(Ordering::Relaxed) != 0 || self.has_newer.load(Ordering::Acquire)
     }
 
     #[cold]
@@ -3574,25 +3576,39 @@ impl Model {
     fn replay_outer_reads(&self, class: ClassId, entry: &ClassEntry) {
         let mut class = class;
         let mut entry = entry;
-        let Some(mut info) = self.completed_entry(class, entry) else {
-            return;
-        };
-        for _ in 0..=256 {
+        for _ in 0..=257 {
+            if self.classfile_lint.load(Ordering::Relaxed) != 0 {
+                self.note_first_read(entry);
+            }
+            if self.has_newer.load(Ordering::Acquire) {
+                self.record_read(class, entry);
+            }
+            match entry.replay_outer.load(Ordering::Relaxed) {
+                1 => return,
+                2 => {}
+                _ => {
+                    let Some(info) = self.completed_entry(class, entry) else {
+                        return;
+                    };
+                    let crate::Nesting::Member { outer } = info.nesting else {
+                        return;
+                    };
+                    if info.flags.contains(Flags::STATIC) || info.is_interface() {
+                        return;
+                    }
+                    class = outer;
+                    entry = self.class_entry(class);
+                    continue;
+                }
+            }
+            let Some(Ok(info)) = entry.info_cell().get() else {
+                return;
+            };
             let crate::Nesting::Member { outer } = info.nesting else {
                 return;
             };
-            if info.flags.contains(Flags::STATIC) || info.is_interface() {
-                return;
-            }
             class = outer;
             entry = self.class_entry(class);
-            let Some(outer_info) = self.completed_entry(class, entry) else {
-                return;
-            };
-            if outer_info.is_interface() {
-                return;
-            }
-            info = outer_info;
         }
     }
 
@@ -3740,6 +3756,14 @@ impl Model {
             drop(lock);
             drop(guard);
             return busy();
+        }
+        if let Ok(info) = &result {
+            let follow = matches!(info.nesting, crate::Nesting::Member { .. })
+                && !info.flags.contains(Flags::STATIC)
+                && !info.is_interface();
+            entry
+                .replay_outer
+                .store(1 + u8::from(follow), Ordering::Relaxed);
         }
         let done = cell.get_or_init(|| result);
         drop(lock);
