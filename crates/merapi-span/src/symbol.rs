@@ -2,7 +2,6 @@ use std::fmt;
 use std::hash::BuildHasher;
 use std::num::NonZeroU32;
 use std::ptr;
-use std::sync::LazyLock;
 use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 
 use parking_lot::Mutex;
@@ -13,7 +12,7 @@ const INITIAL_CAPACITY: usize = 32;
 const PAGE_SHIFT: u32 = 10;
 const PAGE_SIZE: usize = 1 << PAGE_SHIFT;
 const PAGE_MASK: usize = PAGE_SIZE - 1;
-const PAGE_COUNT: usize = 8192;
+const PAGE_COUNT: usize = 65536;
 const MAX_SYMBOLS: usize = PAGE_SIZE * PAGE_COUNT;
 
 struct TextSlot {
@@ -50,23 +49,23 @@ struct Shard {
 }
 
 struct Interner {
-    shards: Box<[Shard]>,
+    shards: [Shard; SHARDS],
     pages: [AtomicPtr<TextPage>; PAGE_COUNT],
     next: AtomicU32,
     grow: Mutex<()>,
 }
 
-static INTERNER: LazyLock<Interner> = LazyLock::new(|| Interner {
-    shards: (0..SHARDS)
-        .map(|_| Shard {
+static INTERNER: Interner = Interner {
+    shards: [const {
+        Shard {
             table: AtomicPtr::new(ptr::null_mut()),
             count: Mutex::new(0),
-        })
-        .collect(),
-    pages: std::array::from_fn(|_| AtomicPtr::new(ptr::null_mut())),
+        }
+    }; SHARDS],
+    pages: [const { AtomicPtr::new(ptr::null_mut()) }; PAGE_COUNT],
     next: AtomicU32::new(0),
     grow: Mutex::new(()),
-});
+};
 
 unsafe fn find<'a>(table: &'a Table, hash: u64, text: &str) -> Option<&'a Entry> {
     let mask = table.slots.len() - 1;
@@ -131,7 +130,7 @@ impl Interner {
     #[inline]
     fn intern(&self, text: &str) -> Symbol {
         let hash = FxBuildHasher.hash_one(text);
-        let shard = &self.shards[(hash >> 58) as usize % SHARDS];
+        let shard = &self.shards[((hash >> 58) as usize) & (SHARDS - 1)];
         let table = shard.table.load(Ordering::Acquire);
         if !table.is_null()
             && let Some(entry) = unsafe { find(&*table, hash, text) }
