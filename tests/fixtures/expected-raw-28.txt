@@ -414,7 +414,11 @@ errors/bad-class-file-binary-array
 errors/bad-class-file-ctor-ref
 errors/bad-class-file-ctor-ref-overload
 errors/bad-class-file-enclosing
+errors/bad-class-file-enclosing-busy-source
+errors/bad-class-file-enclosing-class-missing
+errors/bad-class-file-enclosing-class-unloaded
 errors/bad-class-file-enclosing-method
+errors/bad-class-file-enclosing-method-prefix
 errors/bad-class-file-enclosing-owner
 errors/bad-class-file-generic-method
 errors/bad-class-file-import

@@ -1410,7 +1410,7 @@ pub fn compile(
             multi_release: Some(levels.target),
             member_annotations: options.ecj.is_some(),
             unnamed_reads_module_path: options.ecj.is_some() && source_level >= 9,
-            member_types_by_index: options.ecj.is_some(),
+            ecj_class_reader: options.ecj.is_some(),
         }) {
             Ok(m) => m,
             Err(e) => {

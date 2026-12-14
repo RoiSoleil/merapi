@@ -11,7 +11,7 @@ use merapi_span::Symbol;
 
 use crate::classfile_lint::{ClassfileNotes, Collector, Place};
 use crate::error::BadClassDetail;
-use crate::error::{Error, Result};
+use crate::error::{Error, ErrorKind, Result};
 use crate::flags::Flags;
 use crate::ids::{ClassId, MethodId, ModuleId, TypeVarId};
 use crate::model::Model;
@@ -536,7 +536,7 @@ fn read_class_inner(
 ) -> std::result::Result<(ClassInfo, Option<ClassfileNotes>), String> {
     let name = model.class_name(class);
     let collect_annotations = model.collect_member_annotations();
-    let by_index = model.member_types_by_index();
+    let ecj = model.ecj_class_reader();
     let cf = match ClassFile::parse(bytes) {
         Ok(cf) => cf,
         Err(e) => {
@@ -667,7 +667,7 @@ fn read_class_inner(
                             Some((outer.map(sym).transpose()?, inner_name, entry.access_flags));
                     } else if let Some(outer) = outer
                         && sym(outer)? == name
-                        && (!by_index
+                        && (!ecj
                             || (entry.outer_class == cf.this_class
                                 && entry.inner_name != 0
                                 && !cp.utf8(entry.inner_name).map_err(fmt_err)?.is_empty()))
@@ -773,21 +773,53 @@ fn read_class_inner(
         Nesting::Local { enclosing } | Nesting::Anonymous { enclosing } => Some(enclosing),
     };
     if let Some(em) = enclosing_method
-        && let Some((mname, mdesc)) = em.method
+        && !ecj
     {
-        let valid = model.complete(em.class).is_ok_and(|info| {
-            info.methods
-                .iter()
-                .any(|m| m.name == mname && m.descriptor == mdesc)
+        let outer_name = model.class_name(em.class);
+        let enclosing_prefix = name
+            .as_str()
+            .strip_prefix(outer_name.as_str())
+            .is_some_and(|rest| rest.starts_with('$'));
+        let completed = model.complete(em.class);
+        let transient = completed
+            .as_ref()
+            .is_err_and(|e| matches!(e.kind, ErrorKind::Busy | ErrorKind::Cycle));
+        let missing = completed
+            .as_ref()
+            .is_err_and(|e| e.kind == ErrorKind::NotFound && e.detail.is_none());
+        let source_class = matches!(model.source(em.class), crate::model::ClassSource::Source(_));
+        let simple = |n: &str| n.rsplit('/').next().unwrap_or(n).to_string();
+        if !transient && ((!enclosing_prefix && !source_class) || missing) {
+            let text = format!(
+                "bad enclosing class for {}: {}",
+                simple(name.as_str()),
+                simple(outer_name.as_str())
+            );
+            *detail = Some(BadClassDetail {
+                text: text.clone(),
+                raw: format!(
+                    "(compiler.misc.bad.enclosing.class: {}, {})",
+                    name.as_str().replace('/', "."),
+                    outer_name.as_str().replace('/', ".")
+                ),
+                where_clause: String::new(),
+            });
+            return Err(text);
+        }
+        let method_found = em.method.is_none_or(|(mname, mdesc)| {
+            completed.as_ref().is_ok_and(|info| {
+                info.methods
+                    .iter()
+                    .any(|m| m.name == mname && m.descriptor == mdesc)
+            })
         });
-        if !valid {
-            let simple = name
-                .as_str()
-                .rsplit('/')
-                .next()
-                .unwrap_or(name.as_str())
-                .to_string();
-            let text = format!("bad enclosing method attribute for class {simple}");
+        if !transient && (!method_found || !enclosing_prefix) {
+            let shown = if method_found {
+                name.as_str().replace('/', ".")
+            } else {
+                simple(name.as_str())
+            };
+            let text = format!("bad enclosing method attribute for class {shown}");
             *detail = Some(BadClassDetail {
                 text: text.clone(),
                 raw: format!(

@@ -2757,7 +2757,8 @@ impl Sources {
                 }
                 continue;
             }
-            if class_segments >= 2 && (self.options.ecj.active || !is_bad_class_file(model, class)) {
+            if class_segments >= 2 && (self.options.ecj.active || !is_bad_class_file(model, class))
+            {
                 let canonical = self.canonical_name(model, class);
                 if canonical != texts[..class_segments].join(".") {
                     scope.diagnostics.push(
@@ -9355,13 +9356,10 @@ impl TypeScope<'_> {
                 == Some(&class)
         });
         if !single {
-            return bad_scope_class_file(
-                self.model,
-                class,
-                at,
-                messages::CANT_RESOLVE_TYPE,
-                self.location(),
-            );
+            let mut d = bad_class_file(self.model, class, at)?;
+            let (name, _) = class_file_names(self.model, class);
+            d.fallback = vec![self.cant_resolve_unqualified(name.to_string(), at)];
+            return Some(d);
         }
         bad_class_file(self.model, class, at)
     }

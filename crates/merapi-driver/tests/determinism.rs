@@ -421,6 +421,72 @@ fn anonymous_and_local_cycle_sites_across_files_ignore_thread_count() {
 }
 
 #[test]
+fn enclosing_method_checks_against_busy_source_classes_ignore_thread_count() {
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    let lib = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/errors/bad-class-file-enclosing-method-prefix/lib");
+    let work = tempfile::tempdir().unwrap();
+    let mut files = vec![
+        (
+            "Src.java".to_string(),
+            "package pc;\npublic class Src extends Base { void m() {} }\n".to_string(),
+        ),
+        (
+            "Base.java".to_string(),
+            "package pc;\npublic class Base extends Base2 {}\n".to_string(),
+        ),
+        (
+            "Base2.java".to_string(),
+            "package pc;\npublic class Base2 {}\n".to_string(),
+        ),
+    ];
+    for i in 1..=16 {
+        files.push((
+            format!("U{i}.java"),
+            format!(
+                "package pc;\nclass U{i} extends Host$1L {{ static class N extends Src {{}} }}\n"
+            ),
+        ));
+    }
+    files.sort();
+    for (name, text) in &files {
+        std::fs::write(work.path().join(name), text).unwrap();
+    }
+    let mut outputs = Vec::new();
+    for jobs in ["1", "2", "8", "1", "2", "8"] {
+        let out = work.path().join(format!("out{jobs}"));
+        std::fs::create_dir_all(&out).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .args(["--mode=javac", "-XDrawDiagnostics"])
+            .arg(format!("--jobs={jobs}"))
+            .arg("-cp")
+            .arg(&lib)
+            .arg("-d")
+            .arg(&out)
+            .args(files.iter().map(|(name, _)| name))
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        outputs.push(output);
+    }
+    let stderr = String::from_utf8_lossy(&outputs[0].stderr);
+    assert!(
+        stderr.starts_with(
+            "U1.java:2:18: compiler.err.cant.access: pc.Host$1L, (compiler.misc.bad.class.file.header: Host$1L.class, (compiler.misc.bad.enclosing.method: pc.Host$1L))\n\
+U10.java:2:19: compiler.err.cant.resolve: kindname.class, Host$1L, , \n"
+        ),
+        "{stderr}"
+    );
+    for output in &outputs[1..] {
+        assert_eq!(&outputs[0], output);
+    }
+}
+
+#[test]
 fn newer_param_class_file_order_is_stable_across_parallel_runs() {
     let Some(jdk) = jdk::latest() else {
         return;
