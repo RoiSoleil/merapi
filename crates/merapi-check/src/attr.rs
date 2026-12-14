@@ -467,10 +467,19 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub fn location(&self) -> String {
-        match self.cx.outers.first() {
-            Some(outer) if self.class_header => self.types().location(outer.class),
-            _ => self.types().location(self.cx.class),
+        let class = match self.cx.outers.first() {
+            Some(outer) if self.class_header => outer.class,
+            _ => self.cx.class,
+        };
+        if self
+            .cx
+            .sources
+            .class_index(class)
+            .is_some_and(|i| self.cx.sources.generic_location_type(i).is_some())
+        {
+            return self.cx.sources.site_location(self.cx.model, class);
         }
+        self.types().location(class)
     }
 
     pub(crate) fn name_range(&self, pos: TextSize, name: &str) -> TextRange {

@@ -1782,6 +1782,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
                 let location = match &site {
                     Site::Value(v) => self.value_location(v, node),
+                    _ if mc.receiver().is_none()
+                        && self.cx.sources.class_index(site_class).is_some_and(|i| {
+                            self.cx.sources.generic_location_type(i).is_some()
+                        }) =>
+                    {
+                        self.cx.sources.site_location(self.cx.model, site_class)
+                    }
                     _ => self.types().location(site_class),
                 };
                 let args_text = if self.cx.sources.options.ecj.active {

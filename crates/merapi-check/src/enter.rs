@@ -3316,6 +3316,27 @@ impl Sources {
             || model.package_prefix_exists(module, path)
     }
 
+    pub fn site_location(&self, model: &Model, class: ClassId) -> String {
+        let Some(i) = self.class_index(class) else {
+            return self.location(model, class);
+        };
+        let Some(t) = self.generic_location_type(i) else {
+            return self.location(model, class);
+        };
+        let c = &self.classes()[i];
+        let kind = if c.node.kind == ANNOTATION_TYPE_DECL {
+            "@interface"
+        } else if c.is_interface {
+            "interface"
+        } else {
+            "class"
+        };
+        if self.syms.raw {
+            return format!("{kind} {}", self.raw_generic_location(i));
+        }
+        format!("{kind} {}", Types::new(model, &self.syms).display(&t))
+    }
+
     pub fn location(&self, model: &Model, class: ClassId) -> String {
         let types = Types::new(model, &self.syms);
         match self.class_index(class) {
@@ -3357,6 +3378,45 @@ impl Sources {
             }
             None => types.location(class),
         }
+    }
+
+    fn raw_generic_location(&self, index: usize) -> String {
+        let class = &self.classes()[index];
+        let vars = self.class_vars(index);
+        let args = if vars.is_empty() {
+            String::new()
+        } else {
+            let names: Vec<&str> = vars.iter().map(|(n, _)| n.as_str()).collect();
+            format!("<{}>", names.join(","))
+        };
+        match class.outer {
+            Some(o) if class.kind == NestKind::Member && class.has_outer_this => {
+                format!(
+                    "{}.{}{args}",
+                    self.raw_generic_location(o),
+                    class.simple_name
+                )
+            }
+            _ => format!("{}{args}", self.source_class_name(index)),
+        }
+    }
+
+    pub(crate) fn generic_location_type(&self, index: usize) -> Option<Type> {
+        let class = &self.classes()[index];
+        let outer = if class.kind == NestKind::Member && class.has_outer_this {
+            class.outer.and_then(|o| self.generic_location_type(o))
+        } else {
+            None
+        };
+        let args: Vec<Type> = self
+            .class_vars(index)
+            .iter()
+            .map(|(_, v)| Type::TypeVar(*v))
+            .collect();
+        if args.is_empty() && outer.is_none() {
+            return None;
+        }
+        Some(Type::parameterized(class.id, args, outer))
     }
 
     pub(crate) fn generic_with_outers(&self, index: usize) -> bool {
@@ -8905,7 +8965,7 @@ impl TypeScope<'_> {
 
     fn location(&self) -> String {
         match self.class {
-            Some(c) => self.sources.location(self.model, c),
+            Some(c) => self.sources.site_location(self.model, c),
             None => String::new(),
         }
     }

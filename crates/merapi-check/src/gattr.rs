@@ -1019,7 +1019,7 @@ impl Attr<'_, '_> {
             _ if segments.len() > 1 => Qualifier::Package(first.text().to_string()),
             _ => {
                 let at = self.span_at(first.text_range().start(), node);
-                let location = self.cx.sources.location(self.model(), self.cx.class);
+                let location = self.cx.sources.site_location(self.model(), self.cx.class);
                 self.error(
                     messages::CANT_RESOLVE_TYPE,
                     at,
