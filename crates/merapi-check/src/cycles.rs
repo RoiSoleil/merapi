@@ -99,6 +99,17 @@ pub(crate) fn class_type_name(ct: &ast::ClassType) -> Option<String> {
         .map(|t| ast::token_name(&t).to_string())
 }
 
+fn edge_pos(ct: &ast::ClassType) -> merapi_span::TextSize {
+    let dot = ct
+        .qualifier()
+        .and_then(|_| crate::enter::first_token(ct.syntax(), merapi_syntax::SyntaxKind::DOT));
+    match (dot, ct.name()) {
+        (Some(d), _) => d.text_range().start(),
+        (None, Some(t)) => t.text_range().start(),
+        (None, None) => ct.syntax().text_range().start(),
+    }
+}
+
 pub(crate) fn class_type(ty: &ast::Type) -> Option<ast::ClassType> {
     match ty {
         ast::Type::ClassType(ct) => Some(ct.clone()),
@@ -939,10 +950,7 @@ impl Checker<'_> {
                 if class_returned {
                     let class = &self.sources.classes()[c];
                     let file = self.sources.files[class.file].file;
-                    let pos = ct.name().map_or_else(
-                        || ct.syntax().text_range().start(),
-                        |t| t.text_range().start(),
-                    );
+                    let pos = edge_pos(&ct);
                     let at = node_span(file, pos, ct.syntax());
                     self.internal_check(&res, &at);
                 }
@@ -955,10 +963,7 @@ impl Checker<'_> {
                     let file = self.sources.files[class.file].file;
                     let simple = class_type_name(&ct)
                         .unwrap_or_else(|| self.sources.classes()[target].simple_name.to_string());
-                    let pos = ct.name().map_or_else(
-                        || ct.syntax().text_range().start(),
-                        |t| t.text_range().start(),
-                    );
+                    let pos = edge_pos(&ct);
                     let at = node_span(file, pos, ct.syntax());
                     if !self.sources.options.ecj.active {
                         let d = Diagnostic::error(messages::CANT_RESOLVE_TYPE)

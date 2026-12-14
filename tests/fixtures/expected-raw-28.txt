@@ -625,6 +625,7 @@ errors/ctor-prologue
 errors/cyclic
 errors/cyclic-check-member-of-cycle
 errors/cyclic-inheritance
+errors/cyclic-member-edge-qualified
 errors/cyclic-packages
 errors/cyclic-path
 errors/cyclic-static-imports
