@@ -230,6 +230,10 @@ basic/no-debug
 basic/null-pointer
 basic/objects
 basic/observable-parent-release8
+basic/observable-qualified-annotation-release8
+basic/observable-qualified-ctor-bound-release8
+basic/observable-qualified-method-bound-release8
+basic/observable-qualified-release8
 basic/ondemand-import-inaccessible
 basic/outer-super-method-ref
 basic/overloads
@@ -836,6 +840,12 @@ errors/new-with-wildcard-type-arguments
 errors/non-static
 errors/not-applicable
 errors/not-loop-label
+errors/observable-qualified-annotation-value-release8
+errors/observable-qualified-body-release8
+errors/observable-qualified-ctor-body-release8
+errors/observable-qualified-next-class-release8
+errors/observable-qualified-receiver-release8
+errors/observable-qualified-shadow-release8
 errors/ondemand-ambiguous-annotation
 errors/ondemand-ambiguous-expression
 errors/ondemand-import-ambiguous

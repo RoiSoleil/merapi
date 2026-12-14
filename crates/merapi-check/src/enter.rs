@@ -583,6 +583,129 @@ pub fn decl_modifiers(decl: &ast::TypeDecl) -> Option<ast::Modifiers> {
     }
 }
 
+fn bound_names(params: &ast::TypeParameters, out: &mut Vec<Vec<String>>) {
+    for param in params.params() {
+        for bound in param.bounds() {
+            type_names(&bound, out);
+        }
+    }
+}
+
+fn decl_base_types(decl: &ast::TypeDecl) -> Vec<ast::Type> {
+    let mut out = Vec::new();
+    let extends = match decl {
+        ast::TypeDecl::ClassDecl(d) => d.extends_clause(),
+        ast::TypeDecl::InterfaceDecl(d) => d.extends_clause(),
+        ast::TypeDecl::EnumDecl(d) => d.extends_clause(),
+        ast::TypeDecl::RecordDecl(d) => d.extends_clause(),
+        ast::TypeDecl::AnnotationTypeDecl(d) => d.extends_clause(),
+    };
+    if let Some(clause) = extends {
+        out.extend(clause.types());
+    }
+    let implements = match decl {
+        ast::TypeDecl::ClassDecl(d) => d.implements_clause(),
+        ast::TypeDecl::InterfaceDecl(d) => d.implements_clause(),
+        ast::TypeDecl::EnumDecl(d) => d.implements_clause(),
+        ast::TypeDecl::RecordDecl(d) => d.implements_clause(),
+        ast::TypeDecl::AnnotationTypeDecl(d) => d.implements_clause(),
+    };
+    if let Some(clause) = implements {
+        out.extend(clause.types());
+    }
+    out
+}
+
+fn annotation_names(ann: &ast::Annotation, out: &mut Vec<Vec<String>>) {
+    if let Some(name) = ann.name() {
+        let segments: Vec<String> = name
+            .segments()
+            .map(|t| ast::token_name(&t).to_string())
+            .collect();
+        if segments.len() >= 2 {
+            out.push(segments);
+        }
+    }
+}
+
+fn type_names(ty: &ast::Type, out: &mut Vec<Vec<String>>) {
+    match ty {
+        ast::Type::ClassType(ct) => {
+            let segments: Vec<_> = ct.qualified_name().split('.').map(str::to_owned).collect();
+            if segments.len() >= 2 {
+                out.push(segments);
+            }
+            if let Some(args) = ct.type_arguments() {
+                for arg in args.args() {
+                    type_names(&arg, out);
+                }
+            }
+            for ann in ct.annotations() {
+                annotation_names(&ann, out);
+            }
+        }
+        ast::Type::ArrayType(a) => {
+            if let Some(e) = a.element() {
+                type_names(&e, out);
+            }
+        }
+        ast::Type::WildcardType(w) => {
+            if let Some(b) = w.bound() {
+                type_names(&b, out);
+            }
+        }
+        ast::Type::IntersectionType(i) => {
+            for t in i.types() {
+                type_names(&t, out);
+            }
+        }
+        ast::Type::UnionType(u) => {
+            for t in u.types() {
+                type_names(&t, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn callable_names(node: &SyntaxNode, out: &mut Vec<Vec<String>>) {
+    let start = out.len();
+    let params = node.children().find_map(ast::TypeParameters::cast);
+    if let Some(tps) = &params {
+        bound_names(tps, out);
+    }
+    if let Some(ty) = node.children().find_map(ast::Type::cast) {
+        type_names(&ty, out);
+    }
+    if let Some(list) = node.children().find_map(ast::ParameterList::cast) {
+        if let Some(receiver) = list.receiver()
+            && let Some(ty) = receiver.syntax().children().find_map(ast::Type::cast)
+        {
+            type_names(&ty, out);
+        }
+        for p in list.params() {
+            if let Some(ty) = p.ty() {
+                type_names(&ty, out);
+            }
+        }
+    }
+    if let Some(clause) = node.children().find_map(ast::ThrowsClause::cast) {
+        for ty in clause.types() {
+            type_names(&ty, out);
+        }
+    }
+    if let Some(params) = params {
+        let mut local = out.split_off(start);
+        local.retain(|name| {
+            !params
+                .params()
+                .filter_map(|p| p.name())
+                .any(|t| ast::token_name(&t) == name[0])
+        });
+        out.extend(local);
+    }
+}
+
 pub fn decl_keyword_pos(decl: &ast::TypeDecl) -> TextSize {
     let node = decl.syntax();
     node.children_with_tokens()
@@ -2663,6 +2786,11 @@ impl Sources {
                 }
             }
         }
+        let enter_time_names: Vec<Vec<String>> = if empty_packages.is_empty() {
+            Vec::new()
+        } else {
+            self.enter_time_qualified_names(file_index, &scope)
+        };
         for (package, at) in empty_packages {
             let prefix = format!("{package}/");
             let child = |name: Symbol| name.as_str().starts_with(&prefix);
@@ -2673,7 +2801,10 @@ impl Sources {
                     .values()
                     .chain(&scope.static_on_demand)
                     .chain(scope.static_single.iter().map(|(class, _)| class))
-                    .any(|&class| child(model.package_name(model.class_package(class))));
+                    .any(|&class| child(model.package_name(model.class_package(class))))
+                || enter_time_names.iter().any(|segments| {
+                    self.name_passes_through(model, file.module, &package, segments)
+                });
             if !observable {
                 scope.diagnostics.push(
                     Diagnostic::error(messages::PACKAGE_DOES_NOT_EXIST)
@@ -2690,6 +2821,93 @@ impl Sources {
             .get()?
             .get(&(module, Symbol::intern(internal)))
             .copied()
+    }
+
+    fn enter_time_qualified_names(&self, file_index: usize, scope: &FileScope) -> Vec<Vec<String>> {
+        let Some(&index) = self.files[file_index]
+            .classes
+            .iter()
+            .find(|&&i| self.classes()[i].kind == NestKind::Top)
+        else {
+            return Vec::new();
+        };
+        let Some(decl) = self.decl(index) else {
+            return Vec::new();
+        };
+        let mut names = Vec::new();
+        if let Some(mods) = decl_modifiers(&decl) {
+            for ann in mods.annotations() {
+                annotation_names(&ann, &mut names);
+            }
+        }
+        if let Some(tps) = self.decl_type_params(index) {
+            bound_names(&tps, &mut names);
+        }
+        for ty in decl_base_types(&decl) {
+            type_names(&ty, &mut names);
+        }
+        let mut member_names = Vec::new();
+        for member in self.members(index) {
+            match member {
+                ast::Member::FieldDecl(f) => {
+                    if let Some(ty) = f.ty() {
+                        type_names(&ty, &mut member_names);
+                    }
+                }
+                ast::Member::MethodDecl(m) => callable_names(m.syntax(), &mut member_names),
+                ast::Member::ConstructorDecl(c) => callable_names(c.syntax(), &mut member_names),
+                _ => {}
+            }
+        }
+        names.extend(member_names.into_iter().filter(|name| {
+            self.member_classes_named(index, Symbol::intern(&name[0]))
+                .is_none()
+        }));
+        names.retain(|name| {
+            let Some(first) = name.first() else {
+                return false;
+            };
+            let first = Symbol::intern(first);
+            !scope.single.contains_key(&first)
+                && !self.class_vars(index).iter().any(|&(n, _)| n == first)
+                && !self.files[file_index].classes.iter().any(|&i| {
+                    self.classes()[i].kind == NestKind::Top
+                        && self.classes()[i].simple_name == first
+                })
+        });
+        names
+    }
+
+    fn name_passes_through(
+        &self,
+        model: &Model,
+        module: ModuleId,
+        package: &str,
+        segments: &[String],
+    ) -> bool {
+        let depth = package.split('/').count();
+        if segments.len() <= depth || segments[..depth].join("/") != package {
+            return false;
+        }
+        for i in 1..depth {
+            let path = segments[..i].join("/");
+            if self.class_resolvable(model, module, &path)
+                || !self.package_reachable(model, module, &path)
+            {
+                return false;
+            }
+        }
+        let path = segments[..=depth].join("/");
+        self.class_resolvable(model, module, &path) || self.package_reachable(model, module, &path)
+    }
+
+    fn class_resolvable(&self, model: &Model, module: ModuleId, internal: &str) -> bool {
+        model.find_class(module, internal).is_some() || self.class_named(module, internal).is_some()
+    }
+
+    fn package_reachable(&self, model: &Model, module: ModuleId, path: &str) -> bool {
+        model.package_exists(model.lookup_package(module, path))
+            || model.package_prefix_exists(module, path)
     }
 
     pub fn location(&self, model: &Model, class: ClassId) -> String {
