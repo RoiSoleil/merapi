@@ -170,6 +170,8 @@ basic/lambda-wildcard-arg-reattributed
 basic/linetable-implicit-ctor
 basic/local-anon-in-local-super-call
 basic/local-class-names-skip-earlier-files
+basic/local-class-names-skip-later-files
+basic/local-class-names-skip-same-file
 basic/logic
 basic/lvti-nested-super-wildcard
 basic/lvti-nested-super-wildcard-object
@@ -760,6 +762,7 @@ errors/lambda-switch-pending-thrown
 errors/late-super-paren-this
 errors/legacy-exhaustive-before-26
 errors/legacy-texts-before-26
+errors/local-class-names-skip-explicit-classes
 errors/local-interface-source-15
 errors/lossy
 errors/lower-error-after-flow

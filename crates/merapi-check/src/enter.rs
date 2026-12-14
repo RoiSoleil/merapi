@@ -1071,6 +1071,7 @@ struct Discover<'a> {
     pending: Vec<Pending>,
     base: usize,
     seen: FxHashMap<(ModuleId, Symbol), &'static str>,
+    reserved: &'a FxHashSet<(ModuleId, Symbol)>,
     module: ModuleId,
     counters: FxHashMap<(Symbol, Symbol), u32>,
     diagnostics: &'a mut Vec<Diagnostic>,
@@ -1273,14 +1274,22 @@ impl Discover<'_> {
         let index = self.base + self.classes.len();
         let key = Symbol::intern(&internal);
         let kind_name = type_kind_name(node.kind());
-        let existing = match self.seen.entry((self.module, key)) {
-            std::collections::hash_map::Entry::Occupied(e) => Some(*e.get()),
-            std::collections::hash_map::Entry::Vacant(e) => {
-                e.insert(kind_name);
-                None
+        let reserved = !self.ecj
+            && !self.reserved.is_empty()
+            && self.reserved.contains(&(self.module, key))
+            && (matches!(kind, NestKind::Local | NestKind::Anonymous) || self.inside_local(outer));
+        let existing = if reserved {
+            None
+        } else {
+            match self.seen.entry((self.module, key)) {
+                std::collections::hash_map::Entry::Occupied(e) => Some(*e.get()),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    e.insert(kind_name);
+                    None
+                }
             }
         };
-        let duplicate = existing.is_some();
+        let duplicate = reserved || existing.is_some();
         self.classes.push(SourceClass {
             id: self.object,
             file: self.file_index,
@@ -1340,6 +1349,12 @@ impl Discover<'_> {
                 }),
             };
             self.diagnostics.push(d.at(name_span));
+        } else if reserved {
+            self.diagnostics.push(
+                Diagnostic::error(messages::DUPLICATE_CLASS)
+                    .arg(internal.replace(['/', '$'], "."))
+                    .at(name_span),
+            );
         }
         let body = if matches!(node.kind(), CLASS_BODY | COMPILATION_UNIT) {
             Some(node.clone())
@@ -1495,10 +1510,8 @@ impl Discover<'_> {
         let mut i = self.counters.get(&key).copied().unwrap_or(1);
         loop {
             let candidate = format!("{encl}${i}{name}");
-            if !self
-                .seen
-                .contains_key(&(self.module, Symbol::intern(&candidate)))
-            {
+            let probe = (self.module, Symbol::intern(&candidate));
+            if !self.seen.contains_key(&probe) && !self.reserved.contains(&probe) {
                 self.counters.insert(key, i + 1);
                 return candidate;
             }
@@ -1608,7 +1621,8 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
     }
     let discover_file = |file_index: usize,
                          unit: &ParsedFile,
-                         seen: FxHashMap<(ModuleId, Symbol), &'static str>|
+                         seen: FxHashMap<(ModuleId, Symbol), &'static str>,
+                         reserved: &FxHashSet<(ModuleId, Symbol)>|
      -> FileEnter {
         let root = ast::CompilationUnit::cast_root(SyntaxNode::new_root(unit.green.clone()));
         let package = package_of(&root);
@@ -1622,6 +1636,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             pending: Vec::new(),
             base: 0,
             seen,
+            reserved,
             module: unit.module,
             counters: FxHashMap::default(),
             diagnostics: &mut local_diags,
@@ -1821,22 +1836,45 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             package,
         }
     };
+    let no_reserved = FxHashSet::default();
     let results: Vec<FileEnter> = {
         use rayon::prelude::*;
         units
             .par_iter()
             .enumerate()
-            .map(|(file_index, unit)| discover_file(file_index, unit, FxHashMap::default()))
+            .map(|(file_index, unit)| {
+                discover_file(file_index, unit, FxHashMap::default(), &no_reserved)
+            })
             .collect()
     };
+    let local_derived = |classes: &[SourceClass], index: usize| {
+        let mut current = Some(index);
+        while let Some(i) = current {
+            if matches!(classes[i].kind, NestKind::Local | NestKind::Anonymous) {
+                return true;
+            }
+            current = classes[i].outer;
+        }
+        false
+    };
+    let mut explicit: FxHashSet<(ModuleId, Symbol)> = FxHashSet::default();
+    if !options.ecj.active {
+        for (unit, result) in units.iter().zip(&results) {
+            for (i, p) in result.pending.iter().enumerate() {
+                if !local_derived(&result.classes, i) {
+                    explicit.insert((unit.module, Symbol::intern(&p.internal)));
+                }
+            }
+        }
+    }
     for ((file_index, unit), mut result) in units.into_iter().enumerate().zip(results) {
-        if result
-            .pending
-            .iter()
-            .any(|p| seen_global.contains(&(unit.module, Symbol::intern(&p.internal))))
-        {
+        if result.pending.iter().enumerate().any(|(i, p)| {
+            let key = (unit.module, Symbol::intern(&p.internal));
+            seen_global.contains(&key)
+                || (explicit.contains(&key) && local_derived(&result.classes, i))
+        }) {
             let seen = seen_global.iter().map(|&key| (key, "class")).collect();
-            result = discover_file(file_index, &unit, seen);
+            result = discover_file(file_index, &unit, seen, &explicit);
         }
         let FileEnter {
             classes: mut classes_local,
@@ -1851,7 +1889,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         let mut dup_diags: Vec<(usize, Diagnostic)> = Vec::new();
         for (local_i, p) in pending_local.iter_mut().enumerate() {
             let key = (unit.module, Symbol::intern(&p.internal));
-            if seen_global.insert(key) || p.duplicate {
+            if p.duplicate || seen_global.insert(key) {
                 continue;
             }
             p.duplicate = true;
