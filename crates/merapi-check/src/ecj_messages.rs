@@ -190,6 +190,10 @@ pub const ENUM_CONSTANT_MUST_IMPLEMENT_ABSTRACT: MessageKey = ecj(
 pub const INCOMPATIBLE_RETURN_TYPE: MessageKey =
     ecj("W4553", "The return type is incompatible with {0}");
 
+pub const SUPERINTERFACES_COLLIDE: MessageKey = ecj(
+    "W4584",
+    "The interface {2} cannot be implemented more than once with different arguments: {0} and {1}",
+);
 pub const INHERITED_INCOMPATIBLE_RETURN_TYPE: MessageKey = ecj(
     "W4549",
     "The return types are incompatible for the inherited methods {0}",

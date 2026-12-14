@@ -794,3 +794,77 @@ fn class_names_reused_as_member_names_ignore_thread_count() {
         }
     }
 }
+
+#[test]
+fn ecj_superinterface_collisions_do_not_depend_on_threads() {
+    if jdk::latest().is_none() {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        eprintln!("no JDK found: determinism test skipped");
+        return;
+    }
+    for newer in [false, true] {
+        ecj_superinterface_collisions_run(newer);
+    }
+}
+
+fn ecj_superinterface_collisions_run(newer: bool) {
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    std::fs::create_dir_all(root.join("src/c")).unwrap();
+    let mut sources = Vec::new();
+    let base = root.join("src/c/I.java");
+    std::fs::write(
+        &base,
+        "package c;\n\npublic interface I<T> {\n    void m(T t);\n}\n\ninterface J extends I<Integer> {\n}\n",
+    )
+    .unwrap();
+    sources.push(base);
+    for i in 0..24 {
+        let path = root.join(format!("src/c/C{i}.java"));
+        let field = if newer { "pc.S s;" } else { "" };
+        std::fs::write(
+            &path,
+            format!(
+                "package c;\n\nabstract class C{i} implements I<String>, J {{\n}}\n\nabstract class D{i} extends C{i} implements I<String> {{\n    public void m(String s) {{\n    }}\n    {field}\n}}\n"
+            ),
+        )
+        .unwrap();
+        sources.push(path);
+    }
+    let lib = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/errors/class-file-version-newer-order/lib");
+    let run = |jobs: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_merapi"));
+        if let Some(jdk) = jdk::latest() {
+            command.env("JAVA_HOME", jdk.home);
+        }
+        command
+            .current_dir(root)
+            .arg(format!("--jobs={jobs}"))
+            .args(["--mode=ecj", "--release", "21", "-d", "none"])
+            .args(if newer {
+                vec!["-cp".to_string(), lib.display().to_string()]
+            } else {
+                Vec::new()
+            })
+            .args(&sources)
+            .output()
+            .unwrap()
+    };
+    let serial = run("1");
+    assert!(!serial.status.success(), "{serial:?}");
+    assert!(
+        String::from_utf8_lossy(&serial.stderr)
+            .contains("cannot be implemented more than once with different arguments"),
+        "{serial:?}"
+    );
+    for index in 0..20 {
+        for jobs in ["2", "8"] {
+            assert_eq!(
+                serial,
+                run(jobs),
+                "run {index} with {jobs} threads, newer {newer}"
+            );
+        }
+    }
+}

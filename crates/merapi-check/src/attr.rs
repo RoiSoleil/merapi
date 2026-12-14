@@ -2684,6 +2684,7 @@ pub fn attribute_with<'a>(
     diagnostics.extend(cx.check_value_supertype());
     if ecj {
         let (at, constant, shown) = report.expect("report for ecj verification");
+        diagnostics.extend(cx.ecj_supertype_collisions(&class_node));
         diagnostics.extend(cx.check_implementations());
         diagnostics.extend(cx.ecj_verify_methods(crate::ecj_verify::Reporting {
             at,
@@ -2701,7 +2702,6 @@ pub fn attribute_with<'a>(
     }
     diagnostics.extend(inner_static_declarations(&cx, members));
     if ecj {
-        diagnostics.extend(class_bound_conflicts(&cx, &class_node, decl_pos));
         diagnostics.extend(generic_throwable(&cx, &class_node));
     }
     diagnostics.extend(cx.dimension_limits());

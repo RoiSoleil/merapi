@@ -74,6 +74,7 @@ struct EcjGraph {
 #[derive(Default)]
 pub(crate) struct EcjCache {
     graph: parking_lot::RwLock<FxHashMap<ClassId, std::sync::Arc<EcjGraph>>>,
+    collide: parking_lot::RwLock<FxHashMap<ClassId, bool>>,
 }
 
 struct Verifier<'c, 'a> {
@@ -88,14 +89,21 @@ struct Verifier<'c, 'a> {
     out: Vec<Diagnostic>,
 }
 
-impl ClassCx<'_> {
+impl<'a> ClassCx<'a> {
     pub fn ecj_verify_methods(&self, rep: Reporting) -> Vec<Diagnostic> {
-        let Some(mt) = self.types.mt else {
-            return Vec::new();
-        };
         if self.info.flags.contains(Flags::ANNOTATION) {
             return Vec::new();
         }
+        let Some(mut v) = self.ecj_verifier(rep) else {
+            return Vec::new();
+        };
+        v.is_abstract = v.class_is_abstract(self.class);
+        v.verify();
+        v.out
+    }
+
+    fn ecj_verifier<'c>(&'c self, rep: Reporting) -> Option<Verifier<'c, 'a>> {
+        let mt = self.types.mt?;
         let this = mt.declared_type(self.class);
         let is_interface = self.info.is_interface();
         let reset_wildcard_superclass = !is_interface
@@ -113,7 +121,7 @@ impl ClassCx<'_> {
         } else {
             mt.supertype(&this)
         };
-        let mut v = Verifier {
+        Some(Verifier {
             cx: self,
             mt,
             interfaces: if reset_wildcard_superclass {
@@ -127,10 +135,94 @@ impl ClassCx<'_> {
             is_abstract: false,
             rep,
             out: Vec::new(),
+        })
+    }
+}
+
+impl ClassCx<'_> {
+    pub fn ecj_supertype_collisions(
+        &self,
+        class_node: &merapi_syntax::SyntaxNode,
+    ) -> Vec<Diagnostic> {
+        let Some(mt) = self.types.mt else {
+            return Vec::new();
         };
-        v.is_abstract = v.class_is_abstract(self.class);
-        v.verify();
-        v.out
+        let Some(range) = crate::check::ecj_type_name_range(class_node) else {
+            return Vec::new();
+        };
+        let at = Span::new(self.file, range);
+        let v = Verifier {
+            cx: self,
+            mt,
+            this: mt.declared_type(self.class),
+            superclass: None,
+            interfaces: Vec::new(),
+            is_interface: self.info.is_interface(),
+            is_abstract: false,
+            rep: Reporting {
+                at,
+                shown: String::new(),
+                constant: None,
+            },
+            out: Vec::new(),
+        };
+        let mut out = Vec::new();
+        let report = |out: &mut Vec<Diagnostic>, (one, two): (Type, Type), at: Span| {
+            let name = one
+                .class_id()
+                .map(|c| self.types.class_display(c))
+                .unwrap_or_default();
+            out.push(
+                Diagnostic::error(em::SUPERINTERFACES_COLLIDE)
+                    .arg(v.short_type(&one))
+                    .arg(v.short_type(&two))
+                    .arg(name)
+                    .at(at),
+            );
+        };
+        for c in v.class_collisions(self.class) {
+            report(&mut out, c, at);
+        }
+        let params = class_node
+            .children()
+            .filter(|n| n.kind() == merapi_syntax::SyntaxKind::TYPE_PARAMETERS)
+            .flat_map(|n| n.children().filter_map(ast::TypeParameter::cast));
+        for (param, &var) in params.zip(self.info.type_params.iter()) {
+            let Some(info) = self.model.type_var_info(var) else {
+                continue;
+            };
+            let refs = param.bounds();
+            let declared: Vec<Type> = info.bounds().cloned().collect();
+            if refs.len() < 2 || declared.len() != refs.len() {
+                continue;
+            }
+            let superclass = match &info.class_bound {
+                Some(t @ Type::Class(_)) => t.clone(),
+                _ => mt.object_type(),
+            };
+            let check_superclass = info.class_bound.as_ref() == Some(&superclass);
+            'bound: for (bound, typeref) in declared.iter().zip(refs.iter()).skip(1) {
+                if check_superclass && let Some(c) = v.erased_collision(bound, &superclass) {
+                    report(
+                        &mut out,
+                        c,
+                        crate::sealed::type_ref_span(self.file, typeref),
+                    );
+                    break 'bound;
+                }
+                for other in info.interface_bounds.iter().rev() {
+                    if let Some(c) = v.erased_collision(bound, other) {
+                        report(
+                            &mut out,
+                            c,
+                            crate::sealed::type_ref_span(self.file, typeref),
+                        );
+                        break 'bound;
+                    }
+                }
+            }
+        }
+        out
     }
 }
 
@@ -685,8 +777,246 @@ impl Verifier<'_, '_> {
         self.is_param_subsig(&method, orig.as_ref().unwrap_or(inherited))
     }
 
+    fn ecj_original(&self, t: &Type) -> bool {
+        match t {
+            Type::Class(c) => {
+                c.args.is_empty()
+                    && !self.mt.is_raw(t)
+                    && c.outer.as_ref().is_none_or(|o| self.ecj_original(o))
+            }
+            _ => true,
+        }
+    }
+
+    fn ecj_supers(&self, t: &Type) -> (Option<Type>, Vec<Type>) {
+        let Some(class) = t.class_id() else {
+            return (None, Vec::new());
+        };
+        match self.ecj_graph(class) {
+            Some(g) => (
+                self.graph_supertype(t, class, &g),
+                self.graph_interfaces(t, class, &g),
+            ),
+            None => (None, Vec::new()),
+        }
+    }
+
+    fn super_type_originating_from(&self, t: &Type, key: ClassId) -> Option<Type> {
+        if t.class_id() == Some(key) {
+            return Some(t.clone());
+        }
+        let mut seen = Vec::new();
+        if !self.is_iface(key) {
+            let mut current = self.ecj_supers(t).0;
+            while let Some(c) = current {
+                let id = c.class_id()?;
+                if id == key {
+                    return Some(c);
+                }
+                if seen.contains(&id) {
+                    return None;
+                }
+                seen.push(id);
+                current = self.ecj_supers(&c).0;
+            }
+            return None;
+        }
+        let mut visit: Vec<Type> = Vec::new();
+        let mut current = Some(t.clone());
+        while let Some(c) = current {
+            let Some(id) = c.class_id() else {
+                break;
+            };
+            if seen.contains(&id) {
+                break;
+            }
+            seen.push(id);
+            let (sup, ifaces) = self.ecj_supers(&c);
+            for i in ifaces {
+                if !visit.contains(&i) {
+                    visit.push(i);
+                }
+            }
+            current = sup;
+        }
+        let mut k = 0;
+        while k < visit.len() {
+            if visit[k].class_id() == Some(key) {
+                return Some(visit[k].clone());
+            }
+            for i in self.ecj_supers(&visit[k].clone()).1 {
+                if !visit.contains(&i) {
+                    visit.push(i);
+                }
+            }
+            k += 1;
+        }
+        None
+    }
+
+    fn erased_collision(&self, one: &Type, two: &Type) -> Option<(Type, Type)> {
+        let (Some(one_class), Some(two_class)) = (one.class_id(), two.class_id()) else {
+            return None;
+        };
+        let object = self.cx.syms.object;
+        let mut invocations: FxHashMap<ClassId, Vec<Type>> = FxHashMap::default();
+        let mut visit: Vec<Type> = vec![one.clone()];
+        if !self.ecj_original(one) {
+            invocations.insert(one_class, vec![one.clone()]);
+        }
+        let mut i = 0;
+        while i < visit.len() {
+            let (sup, ifaces) = self.ecj_supers(&visit[i].clone());
+            for s in ifaces.into_iter().chain(sup) {
+                if visit.contains(&s) {
+                    continue;
+                }
+                if let Some(c) = s.class_id()
+                    && !self.ecj_original(&s)
+                {
+                    invocations.insert(c, vec![s.clone()]);
+                }
+                visit.push(s);
+            }
+            i += 1;
+        }
+        let mut erased: Vec<Option<ClassId>> = visit.iter().map(Type::class_id).collect();
+        let mut remaining = erased.len();
+        let two_interface = self.is_iface(two_class);
+        for slot in erased.iter_mut() {
+            let Some(key) = *slot else {
+                continue;
+            };
+            let found = if key == object && two_interface {
+                Some(Type::class(object))
+            } else {
+                self.super_type_originating_from(two, key)
+            };
+            let Some(found) = found else {
+                *slot = None;
+                remaining -= 1;
+                if remaining == 0 {
+                    return None;
+                }
+                continue;
+            };
+            let entry = invocations.entry(key).or_default();
+            if !entry.contains(&found) {
+                entry.push(found);
+            }
+        }
+        if remaining > 1 {
+            for i in 0..erased.len() {
+                let Some(a) = erased[i] else {
+                    continue;
+                };
+                for (j, slot) in erased.iter_mut().enumerate() {
+                    let Some(b) = *slot else {
+                        continue;
+                    };
+                    if i == j || (b == object && self.is_iface(a)) {
+                        continue;
+                    }
+                    if self.cx.model.is_subclass(a, b).unwrap_or(false) {
+                        *slot = None;
+                    }
+                }
+            }
+        }
+        erased
+            .into_iter()
+            .flatten()
+            .find_map(|key| match invocations.get(&key) {
+                Some(found) if found.len() > 1 => Some((found[0].clone(), found[1].clone())),
+                _ => None,
+            })
+    }
+
+    fn class_collisions(&self, class: ClassId) -> Vec<(Type, Type)> {
+        let Ok(info) = self.cx.model.complete(class) else {
+            return Vec::new();
+        };
+        let superclass = (!info.is_interface()).then(|| {
+            info.superclass
+                .clone()
+                .unwrap_or_else(|| self.mt.object_type())
+        });
+        let mut out = Vec::new();
+        'next: for (i, one) in info.interfaces.iter().enumerate() {
+            if let Some(sc) = &superclass
+                && let Some(c) = self.erased_collision(sc, one)
+            {
+                out.push(c);
+                continue;
+            }
+            for two in &info.interfaces[..i] {
+                if let Some(c) = self.erased_collision(one, two) {
+                    out.push(c);
+                    continue 'next;
+                }
+            }
+        }
+        out
+    }
+
+    fn hierarchy_collides(&self, class: ClassId) -> bool {
+        let tracked = self.cx.model.completion_reads_tracked();
+        if !tracked && let Some(&b) = self.cx.sources.ecj_cache.collide.read().get(&class) {
+            return b;
+        }
+        let failures = merapi_model::transient_failures();
+        let collides = matches!(
+            self.cx.model.source(class),
+            merapi_model::ClassSource::Source(_)
+        ) && !self.class_collisions(class).is_empty();
+        if !tracked && merapi_model::transient_failures() == failures {
+            self.cx
+                .sources
+                .ecj_cache
+                .collide
+                .write()
+                .insert(class, collides);
+        }
+        collides
+    }
+
+    fn superinterface_collisions(&self, interfaces: &[Type]) -> Vec<bool> {
+        let mut skip = vec![false; interfaces.len()];
+        let mut inconsistent = self.hierarchy_collides(self.cx.class);
+        let mut current = self.superclass.clone();
+        let mut seen = FxHashSet::default();
+        while !inconsistent && let Some(t) = current {
+            let Some(c) = t.class_id() else {
+                break;
+            };
+            if !seen.insert(c) {
+                break;
+            }
+            inconsistent |= self.ecj_original(&t) && self.hierarchy_collides(c);
+            current = self.ecj_supers(&t).0;
+        }
+        inconsistent = inconsistent
+            || interfaces.iter().any(|t| {
+                self.ecj_original(t) && t.class_id().is_some_and(|c| self.hierarchy_collides(c))
+            });
+        if !inconsistent {
+            return skip;
+        }
+        for i in 0..interfaces.len() {
+            let erasure = interfaces[i].class_id();
+            for j in i + 1..interfaces.len() {
+                if interfaces[j].class_id() == erasure {
+                    skip[i] = true;
+                    skip[j] = true;
+                }
+            }
+        }
+        skip
+    }
+
     fn ecj_graph(&self, c: ClassId) -> Option<std::sync::Arc<EcjGraph>> {
-        {
+        let tracked = self.cx.model.completion_reads_tracked();
+        if !tracked {
             let map = self.cx.sources.ecj_cache.graph.read();
             if let Some(g) = map.get(&c) {
                 return Some(std::sync::Arc::clone(g));
@@ -730,6 +1060,9 @@ impl Verifier<'_, '_> {
             methods: std::sync::Arc::from(methods.into_boxed_slice()),
             plain,
         });
+        if tracked {
+            return Some(graph);
+        }
         let mut map = self.cx.sources.ecj_cache.graph.write();
         Some(std::sync::Arc::clone(map.entry(c).or_insert(graph)))
     }
@@ -839,6 +1172,41 @@ impl Verifier<'_, '_> {
         }
     }
 
+    fn inherited_interfaces(&self) -> Vec<Type> {
+        let list = self.collected_interfaces();
+        if list.len() > 1 {
+            self.sort_types(list)
+        } else {
+            list
+        }
+    }
+
+    fn collected_interfaces(&self) -> Vec<Type> {
+        let mut list = Vec::new();
+        self.collect_interfaces(&self.interfaces, &mut list);
+        let mut cur = self.superclass.clone();
+        let mut seen = FxHashSet::default();
+        while let Some(t) = cur {
+            let Some(c) = t.class_id() else {
+                break;
+            };
+            if c == self.cx.syms.object || !seen.insert(c) {
+                break;
+            }
+            match self.ecj_graph(c) {
+                Some(g) => {
+                    self.collect_interfaces(&self.graph_interfaces(&t, c, &g), &mut list);
+                    cur = self.graph_supertype(&t, c, &g);
+                }
+                None => {
+                    self.collect_interfaces(&self.mt.interfaces(&t), &mut list);
+                    cur = self.mt.supertype(&t);
+                }
+            }
+        }
+        list
+    }
+
     fn compute_inherited(&mut self) -> Vec<(Symbol, Vec<Mb>)> {
         let mut table: Vec<(Symbol, Vec<Mb>)> = Vec::new();
         let mut non_visible: Vec<(Symbol, Vec<Mb>)> = Vec::new();
@@ -924,34 +1292,9 @@ impl Verifier<'_, '_> {
                 None => self.mt.supertype(&t),
             };
         }
-        let mut list = Vec::new();
-        self.collect_interfaces(&self.interfaces, &mut list);
-        let mut cur = self.superclass.clone();
-        let mut seen = FxHashSet::default();
-        while let Some(t) = cur {
-            let Some(c) = t.class_id() else {
-                break;
-            };
-            if c == self.cx.syms.object || !seen.insert(c) {
-                break;
-            }
-            match self.ecj_graph(c) {
-                Some(g) => {
-                    self.collect_interfaces(&self.graph_interfaces(&t, c, &g), &mut list);
-                    cur = self.graph_supertype(&t, c, &g);
-                }
-                None => {
-                    self.collect_interfaces(&self.mt.interfaces(&t), &mut list);
-                    cur = self.mt.supertype(&t);
-                }
-            }
-        }
-        let sorted = if list.len() > 1 {
-            self.sort_types(list)
-        } else {
-            list
-        };
-        for t in sorted.iter().rev() {
+        let sorted = self.inherited_interfaces();
+        let skip = self.superinterface_collisions(&sorted);
+        for (t, _) in sorted.iter().zip(skip).rev().filter(|(_, skip)| !skip) {
             let Some(c) = t.class_id() else {
                 continue;
             };
