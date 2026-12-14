@@ -133,10 +133,10 @@ fn compute_line_starts(text: &str) -> Vec<TextSize> {
     let bytes = text.as_bytes();
     let mut starts = Vec::with_capacity(bytes.len() / 64 + 1);
     starts.push(TextSize::from(0));
-    let mut chunks = bytes.chunks_exact(8);
+    let (chunks, remainder) = bytes.as_chunks::<8>();
     let mut i = 0usize;
-    for chunk in &mut chunks {
-        let word = u64::from_ne_bytes(chunk.try_into().unwrap());
+    for chunk in chunks {
+        let word = u64::from_ne_bytes(*chunk);
         if has_eol_candidate(word) {
             for (j, &b) in chunk.iter().enumerate() {
                 if b == b'\n' {
@@ -148,7 +148,7 @@ fn compute_line_starts(text: &str) -> Vec<TextSize> {
         }
         i += 8;
     }
-    for (j, &b) in chunks.remainder().iter().enumerate() {
+    for (j, &b) in remainder.iter().enumerate() {
         if b == b'\n' {
             starts.push(TextSize::from((i + j + 1) as u32));
         } else if b == b'\r' {

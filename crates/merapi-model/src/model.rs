@@ -3419,10 +3419,7 @@ impl Model {
             if self.has_newer.load(Ordering::Acquire) {
                 self.record_read(class, entry);
             }
-            return match done {
-                Ok(info) => Some(info),
-                Err(_) => None,
-            };
+            return done.as_ref().ok();
         }
         self.complete_miss_opt(class, entry)
     }
