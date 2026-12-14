@@ -1,7 +1,8 @@
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::ptr;
+use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use merapi_span::Symbol;
 
@@ -225,6 +226,20 @@ pub struct ClassType {
     pub outer: Option<Type>,
 }
 
+const CLASS_PAGE_SHIFT: usize = 10;
+const CLASS_PAGE_SIZE: usize = 1 << CLASS_PAGE_SHIFT;
+const CLASS_PAGE_MASK: usize = CLASS_PAGE_SIZE - 1;
+const CLASS_PAGE_COUNT: usize = 4096;
+const MAX_CACHED_CLASSES: usize = CLASS_PAGE_SIZE * CLASS_PAGE_COUNT;
+
+struct ClassPage {
+    slots: [OnceLock<Arc<ClassType>>; CLASS_PAGE_SIZE],
+}
+
+static CLASS_PAGES: [AtomicPtr<ClassPage>; CLASS_PAGE_COUNT] =
+    [const { AtomicPtr::new(ptr::null_mut()) }; CLASS_PAGE_COUNT];
+static CLASS_PAGE_LOCK: Mutex<()> = Mutex::new(());
+
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Wildcard {
     Unbounded,
@@ -262,11 +277,50 @@ pub trait TypeContext {
 
 impl Type {
     pub fn class(class: ClassId) -> Type {
+        let index = class.index();
+        if index < MAX_CACHED_CLASSES {
+            let page_index = index >> CLASS_PAGE_SHIFT;
+            let page = CLASS_PAGES[page_index].load(Ordering::Acquire);
+            if !page.is_null() {
+                let slot = unsafe { &(*page).slots[index & CLASS_PAGE_MASK] };
+                if let Some(class_type) = slot.get() {
+                    return Type::Class(class_type.clone());
+                }
+            }
+            return Self::cached_class(class, index, page_index);
+        }
         Type::Class(Arc::new(ClassType {
             class,
             args: Box::new([]),
             outer: None,
         }))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn cached_class(class: ClassId, index: usize, page_index: usize) -> Type {
+        let page = {
+            let _guard = CLASS_PAGE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let page = CLASS_PAGES[page_index].load(Ordering::Acquire);
+            if !page.is_null() {
+                page
+            } else {
+                let page = Box::into_raw(Box::new(ClassPage {
+                    slots: std::array::from_fn(|_| OnceLock::new()),
+                }));
+                CLASS_PAGES[page_index].store(page, Ordering::Release);
+                page
+            }
+        };
+        let slot = unsafe { &(*page).slots[index & CLASS_PAGE_MASK] };
+        let class_type = slot.get_or_init(|| {
+            Arc::new(ClassType {
+                class,
+                args: Box::new([]),
+                outer: None,
+            })
+        });
+        Type::Class(class_type.clone())
     }
 
     pub fn parameterized(class: ClassId, args: Vec<Type>, outer: Option<Type>) -> Type {
