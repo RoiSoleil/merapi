@@ -179,6 +179,7 @@ impl<'m> Types<'m> {
         self.info(class).map(|i| &*i.type_params).unwrap_or(&[])
     }
 
+    #[inline]
     pub fn formals(&self, class: ClassId) -> Arc<[Type]> {
         self.model.formals(class)
     }
@@ -197,6 +198,7 @@ impl<'m> Types<'m> {
         self.erasure(&self.member_type_of(&site, owner, member, false))
     }
 
+    #[inline]
     pub fn declared_type(&self, class: ClassId) -> Type {
         self.model.declared_type(class)
     }

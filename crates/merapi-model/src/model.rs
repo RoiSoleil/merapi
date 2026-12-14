@@ -3277,6 +3277,7 @@ impl Model {
         self.record_read(class, entry);
     }
 
+    #[inline]
     pub fn complete(&self, class: ClassId) -> Result<&ClassInfo> {
         let entry = self.class_entry(class);
         if self.classfile_lint.load(Ordering::Relaxed) != 0
@@ -3300,6 +3301,7 @@ impl Model {
         result
     }
 
+    #[inline]
     pub fn formals(&self, class: ClassId) -> Arc<[Type]> {
         let entry = self.class_entry(class);
         if let Some(f) = entry.formals.get() {
@@ -3369,6 +3371,7 @@ impl Model {
         (out.into(), cacheable)
     }
 
+    #[inline]
     pub fn declared_type(&self, class: ClassId) -> Type {
         let entry = self.class_entry(class);
         if let Some(t) = entry.declared.get() {
@@ -3574,6 +3577,7 @@ impl Model {
             .get_or_init(|| self.enter_class(ModuleId::UNNAMED, "java/lang/Object"))
     }
 
+    #[inline]
     pub fn field(&self, field: FieldId) -> Option<&FieldInfo> {
         self.complete(field.class)
             .ok()?
@@ -3581,6 +3585,7 @@ impl Model {
             .get(field.index as usize)
     }
 
+    #[inline]
     pub fn method(&self, method: MethodId) -> Option<&MethodInfo> {
         self.complete(method.class)
             .ok()?
