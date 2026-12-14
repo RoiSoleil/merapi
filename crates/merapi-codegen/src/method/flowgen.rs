@@ -39,7 +39,7 @@ fn first_stat_pos(b: &Block) -> TextSize {
 impl<'a, 'u> MethodGen<'a, 'u> {
     fn pos_here(&mut self) -> Pos {
         let l = self.here();
-        self.entry_labels.insert(l);
+        self.mark_entry(l);
         (l, self.insns)
     }
 
@@ -158,8 +158,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.fresh.clear();
         self.flush_goto();
         let label = self.code.here();
-        self.bound.insert(label);
-        self.entry_labels.insert(label);
+        self.mark_bound(label);
+        self.mark_entry(label);
         self.state = state.clone();
         self.state.push(pushed);
         self.alive = true;
@@ -587,9 +587,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     fn bind_entry(&mut self, label: Label, state: &State) {
         self.fresh.clear();
         self.flush_goto();
-        self.entry_labels.insert(label);
+        self.mark_entry(label);
         self.code.bind(label);
-        self.bound.insert(label);
+        self.mark_bound(label);
         self.state = state.clone();
         self.alive = true;
         self.sync_var_ranges(label);
@@ -599,8 +599,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     fn emit_switch(&mut self, keys: &[(i32, usize)], ncases: usize) -> (Vec<Label>, Label, State) {
         let labels: Vec<Label> = (0..ncases).map(|_| self.code.new_label()).collect();
         let default = self.code.new_label();
-        self.entry_labels.extend(labels.iter().copied());
-        self.entry_labels.insert(default);
+        for &label in &labels {
+            self.mark_entry(label);
+        }
+        self.mark_entry(default);
         let nlabels = keys.len() as i64;
         let (lo, hi) = keys.iter().fold((i32::MAX, i32::MIN), |(lo, hi), (k, _)| {
             (lo.min(*k), hi.max(*k))
@@ -640,7 +642,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             self.bind_entry(labels[i], &state_switch);
             if c.is_default {
                 self.code.bind(default);
-                self.bound.insert(default);
+                self.mark_bound(default);
                 default_bound = true;
             }
             for s in &c.stmts {

@@ -175,7 +175,7 @@ pub struct MethodGen<'a, 'u> {
     ret: Type,
     class_name: Symbol,
     assertions_owner: Symbol,
-    bound: rustc_hash::FxHashSet<Label>,
+    bound: Vec<bool>,
     envs: Vec<Env>,
     fins: Vec<FinData<'u>>,
     handlers: Vec<HandlerEntry>,
@@ -186,7 +186,7 @@ pub struct MethodGen<'a, 'u> {
     guarded: bool,
     fresh: Vec<Label>,
     fresh_dead: bool,
-    entry_labels: rustc_hash::FxHashSet<Label>,
+    entry_labels: Vec<bool>,
     fresh_at: usize,
     restart_used: rustc_hash::FxHashSet<TargetId>,
     deferred_breaks: Vec<Label>,
@@ -232,6 +232,11 @@ fn is_wide(ty: &Type) -> bool {
 
 fn width(ty: &Type) -> u16 {
     if is_wide(ty) { 2 } else { 1 }
+}
+
+#[inline]
+fn is_bound(bound: &[bool], label: Label) -> bool {
+    bound.get(label.id() as usize).copied().unwrap_or(false)
 }
 
 fn prim(ty: &Type) -> Option<PrimitiveType> {
@@ -362,7 +367,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 .assertions
                 .as_ref()
                 .map_or(unit.name, |a| model.class_name(a.flag.owner)),
-            bound: rustc_hash::FxHashSet::default(),
+            bound: Vec::new(),
             envs: Vec::new(),
             fins: Vec::new(),
             handlers: Vec::new(),
@@ -373,7 +378,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             guarded: false,
             fresh: Vec::new(),
             fresh_dead: false,
-            entry_labels: rustc_hash::FxHashSet::default(),
+            entry_labels: Vec::new(),
             fresh_at: 0,
             restart_used: rustc_hash::FxHashSet::default(),
             deferred_breaks: Vec::new(),
@@ -417,7 +422,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             g.max_reg = 1;
             if g.opts.vars {
                 let start = g.code.here();
-                g.bound.insert(start);
+                g.mark_bound(start);
                 g.scopes[0].push(OpenVar {
                     slot: 0,
                     start,
@@ -625,7 +630,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         if (self.opts.vars || !var.annos.is_empty()) && !var.synthetic {
             let start = if defined {
                 let l = self.code.here();
-                self.bound.insert(l);
+                self.mark_bound(l);
                 l
             } else {
                 self.code.new_label()
@@ -734,7 +739,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 let defined = self.state.is_defined(v.slot as usize);
                 if v.open_range.is_some() && !defined {
                     actions.push((si, vi, false));
-                } else if v.open_range.is_none() && defined && self.bound.contains(&v.start) {
+                } else if v.open_range.is_none() && defined && is_bound(&self.bound, v.start) {
                     actions.push((si, vi, true));
                 }
             }
@@ -877,8 +882,34 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
+    #[inline]
+    fn mark_bound(&mut self, label: Label) {
+        let i = label.id() as usize;
+        if self.bound.len() <= i {
+            self.bound.resize(i + 1, false);
+        }
+        self.bound[i] = true;
+    }
+
+    #[inline]
+    fn mark_entry(&mut self, label: Label) {
+        let i = label.id() as usize;
+        if self.entry_labels.len() <= i {
+            self.entry_labels.resize(i + 1, false);
+        }
+        self.entry_labels[i] = true;
+    }
+
+    #[inline]
+    fn is_entry(&self, label: Label) -> bool {
+        self.entry_labels
+            .get(label.id() as usize)
+            .copied()
+            .unwrap_or(false)
+    }
+
     fn code_bound(&self, label: Label) -> bool {
-        self.bound.contains(&label)
+        is_bound(&self.bound, label)
     }
 
     pub fn finish(mut self) -> (CodeBuilder, bool) {
@@ -1029,7 +1060,14 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.pending_line = Some(pos);
     }
 
+    #[inline]
     fn mark_line(&mut self) {
+        if self.pending_line.is_some() {
+            self.mark_line_now();
+        }
+    }
+
+    fn mark_line_now(&mut self) {
         let Some(pos) = self.pending_line.take() else {
             return;
         };
@@ -1044,7 +1082,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
         if self.lines.last().is_none_or(|l| l.1 != line) {
             let label = self.code.here();
-            self.bound.insert(label);
+            self.mark_bound(label);
             self.lines.push((label, line, self.insns));
         }
     }
@@ -1079,7 +1117,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.fresh.clear();
         self.flush_goto();
         let l = self.code.here();
-        self.bound.insert(l);
+        self.mark_bound(l);
         l
     }
 
@@ -1126,11 +1164,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         let threaded_only = op == Opcode::Goto
             && !self.fresh.is_empty()
             && self.fresh_dead
-            && self
-                .code
-                .tail_labels()
-                .iter()
-                .all(|l| !self.entry_labels.contains(l));
+            && self.code.tail_labels().iter().all(|l| !self.is_entry(*l));
         if !threaded_only {
             self.mark_line();
         }
@@ -1184,11 +1218,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         if op == Opcode::Goto
             && !self.fresh.is_empty()
             && self.fresh_at == self.insns
-            && self
-                .code
-                .tail_labels()
-                .iter()
-                .all(|l| !self.entry_labels.contains(l))
+            && self.code.tail_labels().iter().all(|l| !self.is_entry(*l))
         {
             let fresh = std::mem::take(&mut self.fresh);
             for f in &fresh {
@@ -1240,7 +1270,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             self.flush_goto();
         }
         self.code.bind(label);
-        self.bound.insert(label);
+        self.mark_bound(label);
         if count > 0 {
             if self.fresh.is_empty() || self.fresh_at != self.insns {
                 self.fresh.clear();
@@ -1287,7 +1317,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 
     fn entry_point(&mut self) -> Label {
         let label = self.here();
-        self.entry_labels.insert(label);
+        self.mark_entry(label);
         self.frame_here(label);
         label
     }
@@ -1999,7 +2029,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             let here_needed = self.scopes.iter().flatten().any(|v| {
                 v.slot == slot
                     && (v.open_range.is_none()
-                        && (!self.bound.contains(&v.start) || !v.ranges.is_empty()))
+                        && (!is_bound(&self.bound, v.start) || !v.ranges.is_empty()))
             });
             if here_needed {
                 let label = self.here();
@@ -2007,17 +2037,17 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     .scopes
                     .iter()
                     .flatten()
-                    .filter(|v| v.slot == slot && !self.bound.contains(&v.start))
+                    .filter(|v| v.slot == slot && !is_bound(&self.bound, v.start))
                     .map(|v| v.start)
                     .collect();
                 for l in pending {
                     self.code.bind(l);
-                    self.bound.insert(l);
+                    self.mark_bound(l);
                 }
                 for scope in self.scopes.iter_mut().flatten() {
                     if scope.slot == slot
                         && scope.open_range.is_none()
-                        && self.bound.contains(&scope.start)
+                        && is_bound(&self.bound, scope.start)
                     {
                         let start = if scope.ranges.is_empty() {
                             scope.start
