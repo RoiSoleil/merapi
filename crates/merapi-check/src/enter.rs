@@ -495,6 +495,7 @@ pub struct Sources {
     pub(crate) anon_supers: parking_lot::Mutex<FxHashMap<usize, ClassId>>,
     pub anon_first_sites: parking_lot::Mutex<FxHashMap<ClassId, (usize, u32)>>,
     pub anon_next: FxHashMap<usize, u32>,
+    pub binary_flat_names: std::sync::atomic::AtomicBool,
     pub syms: Symtab,
     pub options: CheckOptions,
 }
@@ -1998,6 +1999,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         anon_supers: parking_lot::Mutex::new(FxHashMap::default()),
         anon_first_sites: parking_lot::Mutex::new(FxHashMap::default()),
         anon_next,
+        binary_flat_names: std::sync::atomic::AtomicBool::new(false),
         syms: {
             let mut syms = Symtab::new(model, options.raw_diags, options.javac);
             syms.ecj = options.ecj.active;
@@ -7558,7 +7560,7 @@ impl TypeScope<'_> {
             format!("{package}/{name}")
         };
         let find = |internal: &str| self.sources.find(self.model, self.file_index, internal);
-        if let Some(c) = find(&internal) {
+        if let Some(c) = find(&internal).filter(|&c| !self.javac_flat_name_rejected(c, name)) {
             return Lookup::Found(c);
         }
         let module = self.sources.files[self.file_index].module;
@@ -7783,10 +7785,41 @@ impl TypeScope<'_> {
         );
     }
 
-    fn source_flat_name(&self, c: ClassId, name: &str) -> bool {
-        name.contains('$')
-            && self.sources.class_index(c).is_some()
-            && self.flat_name_nesting(c, name).is_some()
+    fn javac_flat_name_rejected(&self, c: ClassId, name: &str) -> bool {
+        if self.sources.options.ecj.active || !name.contains('$') {
+            return false;
+        }
+        let Some(kind) = self.flat_name_nesting(c, name) else {
+            return false;
+        };
+        if self.sources.class_index(c).is_some() {
+            return true;
+        }
+        let Some(info) = self
+            .model
+            .complete(c)
+            .ok()
+            .filter(|_| kind == NestKind::Member)
+        else {
+            return false;
+        };
+        let merapi_model::Nesting::Member { outer } = info.nesting else {
+            return false;
+        };
+        if !self
+            .model
+            .complete(outer)
+            .is_err_and(|e| e.kind == merapi_model::ErrorKind::NotFound && e.detail.is_none())
+        {
+            return false;
+        }
+        if info.flags.contains(Flags::STATIC) {
+            self.sources
+                .binary_flat_names
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            return false;
+        }
+        true
     }
 
     fn flat_name_nesting(&self, c: ClassId, name: &str) -> Option<NestKind> {
@@ -9608,9 +9641,7 @@ impl TypeScope<'_> {
                         ));
                         return (Type::Error, false);
                     }
-                    Lookup::Found(c)
-                        if !self.sources.options.ecj.active && self.source_flat_name(c, &name) =>
-                    {
+                    Lookup::Found(c) if self.javac_flat_name_rejected(c, &name) => {
                         diagnostics.push(
                             self.cant_resolve_unqualified(name, token_span(self.file_id(), &tok)),
                         );
@@ -10203,9 +10234,7 @@ impl TypeScope<'_> {
                     ));
                     TypeOrPackage::Missing
                 }
-                Lookup::Found(c)
-                    if !self.sources.options.ecj.active && self.source_flat_name(c, &name) =>
-                {
+                Lookup::Found(c) if self.javac_flat_name_rejected(c, &name) => {
                     diagnostics
                         .push(self.cant_resolve_unqualified(name, token_span(file, &name_tok)));
                     TypeOrPackage::Missing

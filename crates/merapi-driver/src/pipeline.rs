@@ -2270,6 +2270,22 @@ pub fn compile(
                 .flat_map(|k| [(k, true), (k, false)])
                 .collect()
         };
+        let debug = debug_info(options);
+        let opts = CodegenOptions {
+            major_version,
+            parameters: options.flags.iter().any(|f| f == "-parameters"),
+            lines: debug.lines,
+            vars: debug.vars,
+            source: debug.source,
+            value_classes: lang.value_classes(),
+            string_concat_inline: options.string_concat_inline,
+            ecj: options.ecj.is_some(),
+        };
+        let probe_enclosing = options.ecj.is_none()
+            && sources_db
+                .binary_flat_names
+                .load(std::sync::atomic::Ordering::Relaxed);
+        let mut missing_enclosing: Vec<merapi_model::ClassId> = Vec::new();
         let mut lowered: Vec<Vec<Diagnostic>> = vec![Vec::new(); results.len()];
         for (k, attr_part) in schedule {
             if !attr_part {
@@ -2340,17 +2356,51 @@ pub fn compile(
                     reporter.error_count() == 0
                 };
                 if push_todo && !stop(CompileState::TransTypes, 0) {
-                    for unit in a.units {
-                        if implicit_none && implicit.contains(&unit.file) {
-                            continue;
-                        }
-                        if unit.name.as_str().ends_with("/package-info")
-                            && !needs_package_info(&model, &unit, options.pkginfo)
-                        {
-                            continue;
-                        }
-                        todo.push(unit);
+                    let units: Vec<merapi_check::ir::ClassUnit> = a
+                        .units
+                        .into_iter()
+                        .filter(|unit| {
+                            !(implicit_none && implicit.contains(&unit.file))
+                                && (!unit.name.as_str().ends_with("/package-info")
+                                    || needs_package_info(&model, unit, options.pkginfo))
+                        })
+                        .collect();
+                    let mut generated: Vec<&merapi_check::ir::ClassUnit> = Vec::new();
+                    if probe_enclosing {
+                        generated = units.iter().collect();
+                        generated.sort_by_key(|u| {
+                            sources_db
+                                .class_index(u.class)
+                                .and_then(|i| sources_db.class_node(i))
+                                .map_or(u32::MAX, |n| u32::from(n.text_range().end()))
+                        });
                     }
+                    for unit in generated {
+                        if let Some((outer, at)) = merapi_codegen::missing_enclosing_class(
+                            &model,
+                            unit,
+                            &sources.get(unit.file),
+                            &opts,
+                            &missing_enclosing,
+                            reporter.error_count() > 0,
+                        ) {
+                            missing_enclosing.push(outer);
+                            let name = model.class_name(outer).as_str().replace(['/', '$'], ".");
+                            reporter.emit(&[Diagnostic::error(
+                                merapi_check::messages::CANT_ACCESS_COMPLETION_FAILURE,
+                            )
+                            .arg(name.rsplit('.').next().unwrap_or_default().to_string())
+                            .arg("")
+                            .arg(format!("class file for {name} not found"))
+                            .arg(name.clone())
+                            .arg(format!("(compiler.misc.class.file.not.found: {name})"))
+                            .at(merapi_span::Span::new(
+                                unit.file,
+                                merapi_span::TextRange::empty(at.unwrap_or(unit.decl_pos)),
+                            ))]);
+                        }
+                    }
+                    todo.extend(units);
                 }
                 continue;
             }
@@ -2619,17 +2669,6 @@ pub fn compile(
             }
             todo.retain(|u| !collided.contains(&u.class));
         }
-        let debug = debug_info(options);
-        let opts = CodegenOptions {
-            major_version,
-            parameters: options.flags.iter().any(|f| f == "-parameters"),
-            lines: debug.lines,
-            vars: debug.vars,
-            source: debug.source,
-            value_classes: lang.value_classes(),
-            string_concat_inline: options.string_concat_inline,
-            ecj: options.ecj.is_some(),
-        };
         let output_dir = options.output_dir.clone();
         let no_output = options.ecj.as_ref().is_some_and(|ecj| {
             (ecj.no_output() && !ecj.has_module_source_path())

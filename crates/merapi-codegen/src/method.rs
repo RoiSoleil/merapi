@@ -185,6 +185,7 @@ pub struct MethodGen<'a, 'u> {
     handlers: Vec<HandlerEntry>,
     max_reg: u16,
     pub internal_error: Option<&'static str>,
+    pub probe: Option<crate::Probe>,
     switch_exprs: Vec<SwitchExprCx>,
     restarts: FxHashMap<TargetId, Label>,
     guarded: bool,
@@ -379,6 +380,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             handlers: Vec::new(),
             max_reg: 0,
             internal_error: None,
+            probe: None,
             switch_exprs: Vec::new(),
             restarts: FxHashMap::default(),
             guarded: false,
@@ -1362,6 +1364,20 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         is_static: bool,
         pos: TextSize,
     ) {
+        let Some(start) = self.probe_start() else {
+            return self.gen_field_init_inner(field, value, is_static, pos);
+        };
+        self.gen_field_init_inner(field, value, is_static, pos);
+        self.probe_end(start, pos);
+    }
+
+    fn gen_field_init_inner(
+        &mut self,
+        field: &MemberRef,
+        value: &'u Expr,
+        is_static: bool,
+        pos: TextSize,
+    ) {
         if !self.alive {
             return;
         }
@@ -1403,6 +1419,14 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     pub fn gen_stmt(&mut self, s: &'u Stmt) {
+        let Some(start) = self.probe_start() else {
+            return self.gen_stmt_inner(s);
+        };
+        self.gen_stmt_inner(s);
+        self.probe_end(start, s.pos);
+    }
+
+    fn gen_stmt_inner(&mut self, s: &'u Stmt) {
         if !self.alive {
             return;
         }
@@ -2277,6 +2301,40 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     pub fn gen_expr(&mut self, e: &'u Expr) {
+        let Some(start) = self.probe_start() else {
+            return self.gen_expr_inner(e);
+        };
+        self.gen_expr_inner(e);
+        if !matches!(
+            e.kind,
+            ExprKind::StaticField { .. } | ExprKind::Field { .. } | ExprKind::Assign { .. }
+        ) {
+            self.probe_end(start, e.pos);
+        }
+    }
+
+    fn probe_start(&self) -> Option<usize> {
+        self.probe
+            .as_ref()
+            .filter(|p| p.found.is_none())
+            .map(|_| self.pool.len())
+    }
+
+    fn probe_end(&mut self, start: usize, pos: TextSize) {
+        let end = self.pool.len();
+        if end == start {
+            return;
+        }
+        if let Some(probe) = self.probe.as_mut()
+            && probe.found.is_none()
+            && let Some(outer) =
+                crate::missing_enclosing_in(self.model, self.pool, start, end, probe)
+        {
+            probe.found = Some((outer, Some(pos)));
+        }
+    }
+
+    fn gen_expr_inner(&mut self, e: &'u Expr) {
         {
             let mut cur = e;
             while let ExprKind::Seq { then, .. } = &cur.kind {

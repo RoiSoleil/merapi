@@ -597,6 +597,10 @@ errors/bad-class-file-use-condition
 errors/bad-class-file-use-field
 errors/bad-class-file-var-array
 errors/bad-operands
+errors/binary-flat-name-inner-missing-outer
+errors/binary-flat-name-missing-outer
+errors/binary-flat-name-missing-outer-code
+errors/binary-flat-name-missing-outer-field
 errors/binary-name-local-access
 errors/binary-name-missing-outer
 errors/binary-name-nested-access

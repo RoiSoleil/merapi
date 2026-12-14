@@ -128,11 +128,92 @@ fn access(flags: Flags, mask: u32) -> u16 {
     (flags.0 & mask & 0xFFFF) as u16
 }
 
+pub struct Probe {
+    module: merapi_model::ModuleId,
+    failed: Vec<merapi_model::ClassId>,
+    code_only: bool,
+    found: Option<(merapi_model::ClassId, Option<merapi_span::TextSize>)>,
+}
+
+pub fn missing_enclosing_class(
+    model: &Model,
+    unit: &ClassUnit,
+    source: &SourceFile,
+    opts: &CodegenOptions,
+    failed: &[merapi_model::ClassId],
+    code_only: bool,
+) -> Option<(merapi_model::ClassId, Option<merapi_span::TextSize>)> {
+    if unit.module.is_some() {
+        return None;
+    }
+    let mut probe = Some(Probe {
+        module: model.class_module(unit.class),
+        failed: failed.to_vec(),
+        code_only,
+        found: None,
+    });
+    let _ = generate_class(model, unit, source, opts, &mut probe);
+    probe.and_then(|p| p.found)
+}
+
+fn missing_enclosing(
+    model: &Model,
+    c: merapi_model::ClassId,
+    failed: &[merapi_model::ClassId],
+) -> Option<merapi_model::ClassId> {
+    let outer = match model.complete(c).ok()?.nesting {
+        merapi_model::Nesting::TopLevel => return None,
+        merapi_model::Nesting::Member { outer } => outer,
+        merapi_model::Nesting::Local { enclosing }
+        | merapi_model::Nesting::Anonymous { enclosing } => enclosing,
+    };
+    match model.complete(outer) {
+        Ok(_) => missing_enclosing(model, outer, failed),
+        Err(e)
+            if e.kind == merapi_model::ErrorKind::NotFound
+                && e.detail.is_none()
+                && !failed.contains(&outer) =>
+        {
+            Some(outer)
+        }
+        Err(_) => None,
+    }
+}
+
+pub(crate) fn missing_enclosing_in(
+    model: &Model,
+    pool: &ConstantPoolBuilder,
+    start: usize,
+    end: usize,
+    probe: &Probe,
+) -> Option<merapi_model::ClassId> {
+    let mut bootstrap = Vec::new();
+    let mut names = scan_pool(pool, start as u16, end as u16, &[], &[], &mut bootstrap);
+    names.extend(bootstrap);
+    names.iter().find_map(|n| {
+        if !n.contains(&b'$') {
+            return None;
+        }
+        let c = model.find_class(probe.module, std::str::from_utf8(n).ok()?)?;
+        missing_enclosing(model, c, &probe.failed)
+    })
+}
+
 pub fn generate(
     model: &Model,
     unit: &ClassUnit,
     source: &SourceFile,
     opts: &CodegenOptions,
+) -> Result<Vec<u8>, WriteError> {
+    generate_class(model, unit, source, opts, &mut None)
+}
+
+fn generate_class(
+    model: &Model,
+    unit: &ClassUnit,
+    source: &SourceFile,
+    opts: &CodegenOptions,
+    enclosing: &mut Option<Probe>,
 ) -> Result<Vec<u8>, WriteError> {
     if let Some(module) = &unit.module {
         return generate_module(model, unit, module, opts);
@@ -189,6 +270,7 @@ pub fn generate(
                     m.ret.clone(),
                 );
                 g.member_refs = std::mem::take(&mut member_refs);
+                g.probe = enclosing.take();
                 g.enter_table(&m.locals);
                 for &p in &m.params {
                     g.param(p);
@@ -250,6 +332,7 @@ pub fn generate(
                     return Err(WriteError::Internal(what));
                 }
                 member_refs = std::mem::take(&mut g.member_refs);
+                *enclosing = g.probe.take();
                 let (code, indy) = g.finish();
                 uses_indy |= indy;
                 Some(code)
@@ -272,6 +355,7 @@ pub fn generate(
             Type::Void,
         );
         g.member_refs = std::mem::take(&mut member_refs);
+        g.probe = enclosing.take();
         if unit.uses_assert {
             let top = merapi_check::outermost_class(model, unit.class);
             g.gen_assertions_init(unit.decl_pos, model.class_name(top));
@@ -294,6 +378,7 @@ pub fn generate(
         if let Some(what) = g.internal_error {
             return Err(WriteError::Internal(what));
         }
+        *enclosing = g.probe.take();
         let (code, indy) = g.finish();
         uses_indy |= indy;
         clinit_code = Some(code);
@@ -598,7 +683,7 @@ pub fn generate(
         cb.attributes.push(Attr::PermittedSubclasses(permitted));
     }
     let identity = unit.preview && opts.value_classes;
-    let inner = inner_classes(
+    let (inner, entered) = inner_classes(
         model,
         unit,
         &mut cb,
@@ -615,6 +700,15 @@ pub fn generate(
         },
         identity,
     );
+    if let Some(probe) = enclosing.as_mut()
+        && probe.found.is_none()
+        && !probe.code_only
+    {
+        probe.found = entered
+            .iter()
+            .find_map(|&c| missing_enclosing(model, c, &probe.failed))
+            .map(|outer| (outer, None));
+    }
     if !inner.is_empty() {
         cb.attributes.push(Attr::InnerClasses(inner));
     }
@@ -859,7 +953,7 @@ struct AnnoRanges {
 }
 
 fn scan_pool(
-    cb: &ClassBuilder,
+    pool: &ConstantPoolBuilder,
     from: u16,
     to: u16,
     header: &[Vec<u8>],
@@ -868,12 +962,12 @@ fn scan_pool(
 ) -> Vec<Vec<u8>> {
     let mut names: Vec<Vec<u8>> = Vec::new();
     for i in from..to {
-        match cb.pool.get(i) {
+        match pool.get(i) {
             Some(merapi_classfile::write::PoolEntry::Class(_)) => {
                 if throws_only.contains(&i) {
                     continue;
                 }
-                if let Some(n) = cb.pool.class_name_at(i) {
+                if let Some(n) = pool.class_name_at(i) {
                     if n.first() == Some(&b'[') {
                         descriptor_classes(n, &mut names);
                     } else if n.contains(&b'$') && !header.iter().any(|h| h.as_slice() == n) {
@@ -885,7 +979,7 @@ fn scan_pool(
             | Some(merapi_classfile::write::PoolEntry::Methodref(c, _))
             | Some(merapi_classfile::write::PoolEntry::InterfaceMethodref(c, _)) => {
                 let c = *c;
-                if let Some(n) = cb.pool.class_name_at(c) {
+                if let Some(n) = pool.class_name_at(c) {
                     if n.first() == Some(&b'[') {
                         descriptor_classes(n, &mut names);
                     } else if n.contains(&b'$') {
@@ -896,7 +990,7 @@ fn scan_pool(
             Some(merapi_classfile::write::PoolEntry::NameAndType(_, d))
             | Some(merapi_classfile::write::PoolEntry::MethodType(d)) => {
                 let d = *d;
-                if let Some(bytes) = cb.pool.utf8_at(d) {
+                if let Some(bytes) = pool.utf8_at(d) {
                     if bytes.starts_with(b"(Ljava/lang/invoke/MethodHandles$Lookup;") {
                         descriptor_classes(bytes, bootstrap);
                     } else {
@@ -924,7 +1018,7 @@ fn inner_classes(
     annotation_descriptors: &[String],
     ranges: &AnnoRanges,
     identity: bool,
-) -> Vec<InnerClass> {
+) -> (Vec<InnerClass>, Vec<merapi_model::ClassId>) {
     let count = cb.pool.len() as u16;
     let mut header: Vec<Vec<u8>> = Vec::new();
     for c in std::iter::once(unit.class)
@@ -939,7 +1033,7 @@ fn inner_classes(
     }
     let mut bootstrap: Vec<Vec<u8>> = Vec::new();
     let mut names = scan_pool(
-        cb,
+        &cb.pool,
         1,
         attr_start.min(count),
         &header,
@@ -1007,7 +1101,7 @@ fn inner_classes(
     }
     push_descriptors(&mut names, annotation_descriptors, ranges.class);
     names.extend(scan_pool(
-        cb,
+        &cb.pool,
         attr_start,
         ranges.record_pool_start.min(count),
         &header,
@@ -1016,7 +1110,7 @@ fn inner_classes(
     ));
     push_descriptors(&mut names, annotation_descriptors, ranges.record);
     names.extend(scan_pool(
-        cb,
+        &cb.pool,
         ranges.record_pool_start,
         count,
         &header,
@@ -1038,7 +1132,7 @@ fn inner_classes(
         }
     }
     let mut out = Vec::new();
-    for c in entered {
+    for &c in &entered {
         if model.class_name(c).as_str() == LOOKUP {
             let inner_class = cb.pool.class(LOOKUP);
             let outer_class = cb.pool.class("java/lang/invoke/MethodHandles");
@@ -1080,7 +1174,7 @@ fn inner_classes(
             access_flags: flags as u16,
         });
     }
-    out
+    (out, entered)
 }
 
 const LOOKUP: &str = "java/lang/invoke/MethodHandles$Lookup";
