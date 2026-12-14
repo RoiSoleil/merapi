@@ -6843,6 +6843,7 @@ impl MemberVisit {
     }
 
     fn first(&self) -> ClassId {
+        debug_assert!(self.len > 0);
         unsafe { self.items[0].assume_init() }
     }
 
