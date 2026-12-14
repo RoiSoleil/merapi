@@ -1495,20 +1495,32 @@ fn model_cache_hits_record_newer_class_file_reads() {
     let lib = newer_lib(
         &jdk,
         temp.path(),
-        &[(
-            "q/Outer.java",
-            "package q; public class Outer<T> { public class In<U> {} }",
-        )],
-        &["q/Outer"],
+        &[
+            (
+                "q/Outer.java",
+                "package q; public class Outer<T> { public class In<U> {} }",
+            ),
+            (
+                "q/N.java",
+                "package q; public class N { public void nm() {} }",
+            ),
+            ("q/Y.java", "package q; public class Y extends N {}"),
+        ],
+        &["q/Outer", "q/N"],
     );
     let first = 1 << 4 | 2;
-    let ops: [(&str, CacheOp); 2] = [
-        ("formals", &|m, c| drop(m.formals(c))),
-        ("declared_type", &|m, c| drop(m.declared_type(c))),
+    let ops: [(&str, &str, &str, CacheOp); 3] = [
+        ("formals", "q/Outer$In", "Outer", &|m, c| drop(m.formals(c))),
+        ("declared_type", "q/Outer$In", "Outer", &|m, c| {
+            drop(m.declared_type(c))
+        }),
+        ("methods_named", "q/Y", "N", &|m, c| {
+            drop(m.methods_named(c, "nm"))
+        }),
     ];
-    for (name, op) in ops {
+    for (name, class, newer, op) in ops {
         assert_eq!(
-            newer_key_after_cache_hit(&jdk, &lib, "q/Outer$In", "Outer", op),
+            newer_key_after_cache_hit(&jdk, &lib, class, newer, op),
             first,
             "{name}"
         );

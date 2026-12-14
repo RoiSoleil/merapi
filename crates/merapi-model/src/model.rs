@@ -203,6 +203,8 @@ impl Drop for CompletionGuard {
     }
 }
 
+type MethodsNamedCache = FxHashMap<(ClassId, Symbol), Arc<[MethodId]>>;
+
 pub struct Model {
     id: u64,
     platform: Option<Platform>,
@@ -224,6 +226,7 @@ pub struct Model {
     package_modules: RwLock<FxHashMap<Symbol, Arc<[ModuleId]>>>,
     output_owners: RwLock<FxHashMap<Symbol, Arc<[ModuleId]>>>,
     output_modules: OnceLock<Box<[ModuleId]>>,
+    pub(crate) methods_named_cache: RwLock<MethodsNamedCache>,
     hidden_packages: RwLock<FxHashMap<Symbol, bool>>,
     platform_packages: OnceLock<Box<[Symbol]>>,
     classes: AppendVec<ClassEntry>,
@@ -456,6 +459,7 @@ impl Model {
             package_modules: RwLock::new(FxHashMap::default()),
             output_owners: RwLock::new(FxHashMap::default()),
             output_modules: OnceLock::new(),
+            methods_named_cache: RwLock::new(FxHashMap::default()),
             hidden_packages: RwLock::new(FxHashMap::default()),
             platform_packages: OnceLock::new(),
             classes: AppendVec::new(),

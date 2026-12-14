@@ -1,7 +1,9 @@
+use std::sync::Arc;
+
 use merapi_span::Symbol;
 use rustc_hash::FxHashSet;
 
-use crate::error::Result;
+use crate::error::{ErrorKind, Result};
 use crate::flags::Flags;
 use crate::ids::{ClassId, FieldId, MethodId};
 use crate::model::Model;
@@ -97,21 +99,37 @@ impl Model {
 
     pub fn methods_named(&self, class: ClassId, name: &str) -> Result<Vec<MethodId>> {
         let name = Symbol::intern(name);
+        let cached = self.methods_named_cache.read().get(&(class, name)).cloned();
+        if let Some(found) = cached {
+            if self.completion_reads_tracked() {
+                self.self_and_supertypes_tracked(class)?;
+            }
+            return Ok(found.iter().copied().collect());
+        }
+        let (supers, mut complete_ok) = self.self_and_supertypes_tracked(class)?;
         let mut out = Vec::new();
-        for c in self.self_and_supertypes(class)? {
-            let Ok(info) = self.complete(c) else {
-                continue;
-            };
-            out.extend(
-                info.methods
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, m)| m.name == name)
-                    .map(|(index, _)| MethodId {
-                        class: c,
-                        index: index as u32,
-                    }),
-            );
+        for c in supers {
+            match self.complete(c) {
+                Ok(info) => out.extend(
+                    info.methods
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, m)| m.name == name)
+                        .map(|(index, _)| MethodId {
+                            class: c,
+                            index: index as u32,
+                        }),
+                ),
+                Err(e) if matches!(e.kind, ErrorKind::Busy | ErrorKind::Cycle) => {
+                    complete_ok = false;
+                }
+                Err(_) => {}
+            }
+        }
+        if complete_ok {
+            self.methods_named_cache
+                .write()
+                .insert((class, name), Arc::from(out.as_slice()));
         }
         Ok(out)
     }
@@ -134,40 +152,59 @@ impl Model {
     }
 
     pub fn self_and_supertypes(&self, class: ClassId) -> Result<Vec<ClassId>> {
+        Ok(self.self_and_supertypes_tracked(class)?.0)
+    }
+
+    fn self_and_supertypes_tracked(&self, class: ClassId) -> Result<(Vec<ClassId>, bool)> {
         self.complete(class)?;
         let mut out = vec![class];
-        self.close_supertypes(&mut out, None);
-        Ok(out)
+        let (_, complete_ok) = self.close_supertypes_tracked(&mut out, None);
+        Ok((out, complete_ok))
     }
 
     fn close_supertypes(&self, out: &mut Vec<ClassId>, target: Option<ClassId>) -> bool {
+        self.close_supertypes_tracked(out, target).0
+    }
+
+    fn close_supertypes_tracked(
+        &self,
+        out: &mut Vec<ClassId>,
+        target: Option<ClassId>,
+    ) -> (bool, bool) {
         let mut seen: Option<FxHashSet<ClassId>> = None;
+        let mut complete_ok = true;
         let mut i = 0;
         while i < out.len() {
-            if let Ok(info) = self.complete(out[i]) {
-                let supers = info
-                    .superclass_id()
-                    .into_iter()
-                    .chain(info.interfaces.iter().filter_map(|t| t.class_id()));
-                for sup in supers {
-                    let fresh = match &mut seen {
-                        Some(seen) => seen.insert(sup),
-                        None => !out.contains(&sup),
-                    };
-                    if fresh {
-                        if Some(sup) == target {
-                            return true;
-                        }
-                        out.push(sup);
-                        if seen.is_none() && out.len() > 32 {
-                            seen = Some(out.iter().copied().collect());
+            match self.complete(out[i]) {
+                Ok(info) => {
+                    let supers = info
+                        .superclass_id()
+                        .into_iter()
+                        .chain(info.interfaces.iter().filter_map(|t| t.class_id()));
+                    for sup in supers {
+                        let fresh = match &mut seen {
+                            Some(seen) => seen.insert(sup),
+                            None => !out.contains(&sup),
+                        };
+                        if fresh {
+                            if Some(sup) == target {
+                                return (true, complete_ok);
+                            }
+                            out.push(sup);
+                            if seen.is_none() && out.len() > 32 {
+                                seen = Some(out.iter().copied().collect());
+                            }
                         }
                     }
                 }
+                Err(e) if matches!(e.kind, ErrorKind::Busy | ErrorKind::Cycle) => {
+                    complete_ok = false;
+                }
+                Err(_) => {}
             }
             i += 1;
         }
-        false
+        (false, complete_ok)
     }
 
     pub fn is_subclass(&self, class: ClassId, base: ClassId) -> Result<bool> {
