@@ -2549,7 +2549,6 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 for a in args {
                     self.gen_expr(a);
                 }
-                self.stat_begin(e.pos);
                 let i = self.member_ref(ctor, false);
                 self.op_const(Opcode::Invokespecial, i, args.len() + 1, None);
                 let vt = self.vt(&e.ty);
@@ -2669,6 +2668,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 let vt = self.vt(&e.ty);
                 if !c.is_false() {
                     self.resolve(c.true_jumps);
+                    self.stat_begin(then.pos);
                     self.gen_expr(then);
                     if let Some(top) = self.state.stack.last_mut() {
                         *top = vt.clone();
@@ -2677,6 +2677,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 }
                 if !else_chain.is_empty() {
                     self.resolve(else_chain);
+                    self.stat_begin(otherwise.pos);
                     self.gen_expr(otherwise);
                     if let Some(top) = self.state.stack.last_mut() {
                         *top = vt.clone();

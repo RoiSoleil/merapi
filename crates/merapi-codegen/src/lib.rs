@@ -518,12 +518,12 @@ pub fn generate(
         let i = cb.pool.utf8(sig.as_str());
         cb.attributes.push(Attr::Signature(i));
     }
-    if unit.flags.contains(Flags::DEPRECATED) {
-        cb.attributes.push(Attr::Deprecated);
-    }
     if opts.source {
         let i = cb.pool.utf8(unit.source_file.as_str());
         cb.attributes.push(Attr::SourceFile(i));
+    }
+    if unit.flags.contains(Flags::DEPRECATED) {
+        cb.attributes.push(Attr::Deprecated);
     }
     let class_anno_start = annos.descriptors.len();
     let class_annos = annos.declaration(&mut cb.pool, &unit.annotations.class);
