@@ -30,7 +30,12 @@ impl Types<'_> {
                 let mut args: Option<Vec<Type>> = None;
                 for (i, a) in c.args.iter().enumerate() {
                     if let Some(n) = self.subst_opt(a, from, to) {
-                        args.get_or_insert_with(|| c.args[..i].to_vec()).push(n);
+                        let v = args.get_or_insert_with(|| {
+                            let mut v = Vec::with_capacity(c.args.len());
+                            v.extend(c.args[..i].iter().cloned());
+                            v
+                        });
+                        v.push(n);
                     } else if let Some(v) = args.as_mut() {
                         v.push(a.clone());
                     }
