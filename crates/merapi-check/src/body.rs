@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 
 use merapi_diag::Diagnostic;
-use merapi_model::{Flags, Model, Type};
+use merapi_model::{Flags, MethodInfo, Model, Type};
 use merapi_span::{Span, Symbol, TextRange, TextSize};
 use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
@@ -177,7 +177,15 @@ pub fn method(
     index: usize,
     member: &ast::Member,
 ) -> (MethodUnit, Vec<Diagnostic>) {
-    let minfo = &cx.info.methods[index];
+    method_with(cx, Some(index), &cx.info.methods[index], member)
+}
+
+pub fn method_with<'a>(
+    cx: &ClassCx<'a>,
+    index: Option<usize>,
+    minfo: &'a MethodInfo,
+    member: &ast::Member,
+) -> (MethodUnit, Vec<Diagnostic>) {
     let is_static = minfo.flags.contains(Flags::STATIC);
     let is_ctor = minfo.is_constructor();
     let mut attr = Attr::new(cx, is_static);
@@ -312,7 +320,7 @@ pub fn method(
         }
         _ => (None, None, None),
     };
-    let canonical = crate::records::canonical_kind(cx, index);
+    let canonical = index.and_then(|i| crate::records::canonical_kind(cx, i));
     let compact = canonical == Some(crate::enter::CanonicalKind::Compact);
     let pos = name_pos.unwrap_or_else(|| start(member.syntax()));
     let mut params = Vec::new();

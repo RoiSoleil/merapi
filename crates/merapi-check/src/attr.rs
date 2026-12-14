@@ -3027,6 +3027,21 @@ pub fn attribute_with<'a>(
                     let (unit, d) = crate::body::method(&cx, mi, member);
                     diagnostics.extend(d);
                     methods.push(unit);
+                } else if let Some((_, minfo)) = cx
+                    .header
+                    .duplicates
+                    .iter()
+                    .find(|(m, _)| *m == member_index)
+                {
+                    diagnostics
+                        .extend(cx.check_type_param_bounds(&minfo.type_params, member.syntax()));
+                    diagnostics.extend(sources.throws_diagnostics_in(
+                        model,
+                        header,
+                        Some(member.syntax().text_range()),
+                    ));
+                    let (_, d) = crate::body::method_with(&cx, None, minfo, member);
+                    diagnostics.extend(d);
                 } else {
                     diagnostics.extend(sources.throws_diagnostics_in(
                         model,

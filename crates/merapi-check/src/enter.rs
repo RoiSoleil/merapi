@@ -346,6 +346,7 @@ pub struct Header {
     pub diagnostics: Vec<Diagnostic>,
     pub where_pending: Vec<(usize, Vec<Type>)>,
     pub unique_pending: Vec<UniquePending>,
+    pub duplicates: Vec<(usize, MethodInfo)>,
     pub throws_pending: Vec<(Type, Type, Span)>,
     pub record: Option<RecordHeader>,
 }
@@ -354,6 +355,7 @@ pub struct Header {
 pub enum UniqueClash {
     Varargs,
     Erasure,
+    Duplicate,
 }
 
 impl UniqueClash {
@@ -361,6 +363,7 @@ impl UniqueClash {
         match self {
             UniqueClash::Varargs => messages::ARRAY_AND_VARARGS,
             UniqueClash::Erasure => messages::NAME_CLASH_SAME_ERASURE,
+            UniqueClash::Duplicate => messages::ALREADY_DEFINED_METHOD,
         }
     }
 }
@@ -374,6 +377,7 @@ pub struct PendingSig {
 pub struct UniquePending {
     pub diagnostic: usize,
     pub clash: UniqueClash,
+    pub location: &'static str,
     pub name: Option<Symbol>,
     pub class: ClassId,
     pub sym: PendingSig,
@@ -4044,6 +4048,13 @@ impl Sources {
         let mut diagnostics = Vec::new();
         let mut where_pending = Vec::new();
         let mut unique_pending = Vec::new();
+        let mut duplicates = Vec::new();
+        let location = match class.node.kind {
+            ENUM_DECL => "enum",
+            RECORD_DECL => "record",
+            INTERFACE_DECL => "interface",
+            _ => "class",
+        };
         let mut throws_pending = Vec::new();
         let types = Types::new(model, &self.syms);
         let mut scope = self.type_scope(model, index);
@@ -4692,19 +4703,44 @@ impl Sources {
                                 );
                             }
                         }
+                        let mut duplicate = None;
                         if let Some(dup) =
                             self.duplicate_method(&lcx, &methods, name, &params, &mtype_params)
-                            && let Some(clash) = self.unique_clash(
+                        {
+                            if self.options.ecj.active {
+                                diagnostics.push(
+                                    Diagnostic::error(messages::ALREADY_DEFINED_METHOD)
+                                        .arg("method")
+                                        .arg(local_sig(
+                                            &types,
+                                            &type_vars,
+                                            id,
+                                            &methods[dup].type_params,
+                                            name.as_str(),
+                                            &methods[dup].params,
+                                        ))
+                                        .arg(if class.is_interface {
+                                            "interface"
+                                        } else {
+                                            "class"
+                                        })
+                                        .arg(class.simple_name.as_str())
+                                        .at(token_span(file.file, &name_tok)),
+                                );
+                                type_vars.truncate(tv_mark);
+                                continue;
+                            }
+                            let clash = self.unique_clash(
                                 &lcx,
                                 &methods[dup],
                                 varargs,
                                 &params,
                                 &mtype_params,
-                            )
-                        {
+                            );
                             unique_pending.push(UniquePending {
                                 diagnostic: diagnostics.len(),
                                 clash,
+                                location,
                                 name: Some(name),
                                 class: id,
                                 sym: PendingSig {
@@ -4721,38 +4757,18 @@ impl Sources {
                             diagnostics.push(
                                 Diagnostic::error(clash.key()).at(token_span(file.file, &name_tok)),
                             );
-                            mflags |= Flags::CLASH.0;
-                        } else if let Some(dup) =
-                            self.duplicate_method(&lcx, &methods, name, &params, &mtype_params)
-                        {
-                            diagnostics.push(
-                                Diagnostic::error(messages::ALREADY_DEFINED_METHOD)
-                                    .arg("method")
-                                    .arg(local_sig(
-                                        &types,
-                                        &type_vars,
-                                        id,
-                                        &methods[dup].type_params,
-                                        name.as_str(),
-                                        &methods[dup].params,
-                                    ))
-                                    .arg(if class.is_interface {
-                                        "interface"
-                                    } else {
-                                        "class"
-                                    })
-                                    .arg(class.simple_name.as_str())
-                                    .at(token_span(file.file, &name_tok)),
-                            );
-                            type_vars.truncate(tv_mark);
-                            continue;
+                            if clash == UniqueClash::Duplicate {
+                                duplicate = Some(dup);
+                            } else {
+                                mflags |= Flags::CLASH.0;
+                            }
                         }
                         let signature_throws = throws.iter().any(has_type_var);
                         let generic_signature = !mtype_params.is_empty()
                             || signature_throws
                             || needs_signature(&ret)
                             || params.iter().any(needs_signature);
-                        methods.push(MethodInfo {
+                        let info = MethodInfo {
                             name,
                             descriptor: Symbol::intern(&descriptor),
                             flags: Flags(mflags),
@@ -4767,10 +4783,25 @@ impl Sources {
                             annotation_types: Box::new([]),
                             parameter_annotation_types: Box::new([]),
                             receiver_annotation_types: Box::new([]),
-                        });
-                        method_sources.push(MethodSource::Declared {
-                            member: member_index,
-                        });
+                        };
+                        if let Some(dup) = duplicate {
+                            let info = shared_type_params(
+                                info,
+                                &methods[dup].type_params,
+                                &mut type_vars,
+                                tv_mark,
+                                MethodId {
+                                    class: id,
+                                    index: dup as u32,
+                                },
+                            );
+                            duplicates.push((member_index, info));
+                        } else {
+                            methods.push(info);
+                            method_sources.push(MethodSource::Declared {
+                                member: member_index,
+                            });
+                        }
                     }
                     ast::Member::ConstructorDecl(c) => {
                         let Some(name_tok) = c.name() else {
@@ -4857,19 +4888,44 @@ impl Sources {
                             class: id,
                             vars: &type_vars,
                         };
+                        let mut duplicate = None;
                         if let Some(dup) =
                             self.duplicate_method(&lcx, &methods, name, &params, &ctype_params)
-                            && let Some(clash) = self.unique_clash(
+                        {
+                            if self.options.ecj.active {
+                                diagnostics.push(
+                                    Diagnostic::error(messages::ALREADY_DEFINED_METHOD)
+                                        .arg("constructor")
+                                        .arg(local_sig(
+                                            &types,
+                                            &type_vars,
+                                            id,
+                                            &methods[dup].type_params,
+                                            class.simple_name.as_str(),
+                                            &methods[dup].params,
+                                        ))
+                                        .arg(if class.is_interface {
+                                            "interface"
+                                        } else {
+                                            "class"
+                                        })
+                                        .arg(class.simple_name.as_str())
+                                        .at(token_span(file.file, &name_tok)),
+                                );
+                                type_vars.truncate(tv_mark);
+                                continue;
+                            }
+                            let clash = self.unique_clash(
                                 &lcx,
                                 &methods[dup],
                                 varargs,
                                 &params,
                                 &ctype_params,
-                            )
-                        {
+                            );
                             unique_pending.push(UniquePending {
                                 diagnostic: diagnostics.len(),
                                 clash,
+                                location,
                                 name: None,
                                 class: id,
                                 sym: PendingSig {
@@ -4886,31 +4942,11 @@ impl Sources {
                             diagnostics.push(
                                 Diagnostic::error(clash.key()).at(token_span(file.file, &name_tok)),
                             );
-                            mflags |= Flags::CLASH.0;
-                        } else if let Some(dup) =
-                            self.duplicate_method(&lcx, &methods, name, &params, &ctype_params)
-                        {
-                            diagnostics.push(
-                                Diagnostic::error(messages::ALREADY_DEFINED_METHOD)
-                                    .arg("constructor")
-                                    .arg(local_sig(
-                                        &types,
-                                        &type_vars,
-                                        id,
-                                        &methods[dup].type_params,
-                                        class.simple_name.as_str(),
-                                        &methods[dup].params,
-                                    ))
-                                    .arg(if class.is_interface {
-                                        "interface"
-                                    } else {
-                                        "class"
-                                    })
-                                    .arg(class.simple_name.as_str())
-                                    .at(token_span(file.file, &name_tok)),
-                            );
-                            type_vars.truncate(tv_mark);
-                            continue;
+                            if clash == UniqueClash::Duplicate {
+                                duplicate = Some(dup);
+                            } else {
+                                mflags |= Flags::CLASH.0;
+                            }
                         }
                         let descriptor = enum_prefix(with_outer(
                             merapi_model::types::method_descriptor(&params, &Type::Void, &lcx),
@@ -4919,7 +4955,7 @@ impl Sources {
                         let generic_signature = !ctype_params.is_empty()
                             || signature_throws
                             || params.iter().any(needs_signature);
-                        methods.push(MethodInfo {
+                        let info = MethodInfo {
                             name,
                             descriptor: Symbol::intern(&descriptor),
                             flags: Flags(mflags),
@@ -4934,10 +4970,25 @@ impl Sources {
                             annotation_types: Box::new([]),
                             parameter_annotation_types: Box::new([]),
                             receiver_annotation_types: Box::new([]),
-                        });
-                        method_sources.push(MethodSource::Declared {
-                            member: member_index,
-                        });
+                        };
+                        if let Some(dup) = duplicate {
+                            let info = shared_type_params(
+                                info,
+                                &methods[dup].type_params,
+                                &mut type_vars,
+                                tv_mark,
+                                MethodId {
+                                    class: id,
+                                    index: dup as u32,
+                                },
+                            );
+                            duplicates.push((member_index, info));
+                        } else {
+                            methods.push(info);
+                            method_sources.push(MethodSource::Declared {
+                                member: member_index,
+                            });
+                        }
                     }
                     ast::Member::CompactConstructorDecl(c) => {
                         if !is_record {
@@ -5334,6 +5385,7 @@ impl Sources {
             diagnostics,
             where_pending,
             unique_pending,
+            duplicates,
             throws_pending,
             record,
         });
@@ -5417,12 +5469,9 @@ impl Sources {
         varargs: bool,
         params: &[Type],
         tparams: &[TypeVarId],
-    ) -> Option<UniqueClash> {
-        if self.options.ecj.active {
-            return None;
-        }
+    ) -> UniqueClash {
         if varargs != other.flags.contains(Flags::VARARGS) {
-            return Some(UniqueClash::Varargs);
+            return UniqueClash::Varargs;
         }
         let object = self.syms.object;
         let same_args = match (tparams.is_empty(), other.type_params.is_empty()) {
@@ -5443,7 +5492,11 @@ impl Sources {
                 &other.params,
             ),
         };
-        (!same_args).then_some(UniqueClash::Erasure)
+        if same_args {
+            UniqueClash::Duplicate
+        } else {
+            UniqueClash::Erasure
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -5878,9 +5931,20 @@ impl Sources {
         }
         if !header.unique_pending.is_empty() {
             let types = Types::new(model, &self.syms);
+            let location = |c: ClassId| match model.complete(c) {
+                Ok(info) if matches!(info.nesting, merapi_model::Nesting::Anonymous { .. }) => {
+                    types.class_display(c)
+                }
+                _ => types.class_symbol(c),
+            };
             for p in &header.unique_pending {
-                let shown: Vec<Type> = [&p.sym, &p.other]
-                    .into_iter()
+                let sigs: &[&PendingSig] = if p.clash == UniqueClash::Duplicate {
+                    &[&p.other]
+                } else {
+                    &[&p.sym, &p.other]
+                };
+                let shown: Vec<Type> = sigs
+                    .iter()
                     .flat_map(|sig| {
                         sig.type_params
                             .iter()
@@ -5918,13 +5982,25 @@ impl Sources {
                     format!("{prefix}{name}({})", params.join(","))
                 };
                 let d = out[p.diagnostic].clone();
-                out[p.diagnostic] = types.with_distinct_type_vars(&shown, || {
-                    let d = d.arg(sig(&p.sym)).arg(sig(&p.other));
-                    let d = match p.clash {
-                        UniqueClash::Varargs => d.arg(types.class_symbol(p.class)),
-                        UniqueClash::Erasure => d,
-                    };
-                    d.arg(types.where_clause(&shown))
+                out[p.diagnostic] = types.with_distinct_type_vars(&shown, || match p.clash {
+                    UniqueClash::Duplicate => d
+                        .arg(if p.name.is_some() {
+                            "method"
+                        } else {
+                            "constructor"
+                        })
+                        .arg(sig(&p.other))
+                        .arg(p.location)
+                        .arg(location(p.class)),
+                    UniqueClash::Varargs => d
+                        .arg(sig(&p.sym))
+                        .arg(sig(&p.other))
+                        .arg(location(p.class))
+                        .arg(types.where_clause(&shown)),
+                    UniqueClash::Erasure => d
+                        .arg(sig(&p.sym))
+                        .arg(sig(&p.other))
+                        .arg(types.where_clause(&shown)),
                 });
             }
         }
@@ -10615,6 +10691,37 @@ fn same_generic_args(
             .iter()
             .zip(params2)
             .all(|(a, b)| equivalent_type(a, &rename_vars(b, vars2, vars1), object))
+}
+
+fn shared_type_params(
+    info: MethodInfo,
+    original: &[TypeVarId],
+    vars: &mut Vec<TypeVarInfo>,
+    mark: usize,
+    owner: MethodId,
+) -> MethodInfo {
+    let own: Vec<TypeVarId> = info.type_params.to_vec();
+    let same_names = !own.is_empty()
+        && own.len() == original.len()
+        && own
+            .iter()
+            .zip(original)
+            .all(|(a, b)| vars[a.index as usize].name == vars[b.index as usize].name);
+    if !same_names {
+        for v in &mut vars[mark..] {
+            v.owner = TypeVarOwner::Method(owner);
+        }
+        return info;
+    }
+    vars.truncate(mark);
+    let rename = |t: &Type| rename_vars(t, &own, original);
+    MethodInfo {
+        type_params: original.into(),
+        params: info.params.iter().map(rename).collect(),
+        ret: rename(&info.ret),
+        throws: info.throws.iter().map(rename).collect(),
+        ..info
+    }
 }
 
 fn equivalent_type(a: &Type, b: &Type, object: ClassId) -> bool {

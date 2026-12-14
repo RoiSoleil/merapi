@@ -9,6 +9,8 @@ class C {
     void n(Map<? super String, ?> a) {}
     <T> void p(List<T> t) {}
     <U> void p(List<U> t) {}
+    <T extends Comparable<? extends Object>> void q(T t) {}
+    <U extends Comparable<?>> void q(U t) {}
     void r(List<? super Object> a) {}
     void r(List<?> a) {}
 }

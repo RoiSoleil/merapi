@@ -703,6 +703,7 @@ errors/diamond-source-class-throws-var
 errors/diamond-type-parameter-bound
 errors/duplicate-class
 errors/duplicate-local-classes
+errors/duplicate-method-arguments
 errors/duplicate-nested-types
 errors/duplicate-nested-types-local
 errors/duplicate-type-parameters
