@@ -149,13 +149,22 @@ pub fn parse_with(text: &str, options: ParseOptions) -> Parse {
         (std::mem::take(&mut p.events), std::mem::take(&mut p.errors))
     };
     let (green, depth) = parser::build_tree(&lexed, events);
-    let starts: Vec<usize> = (0..lexed.len()).map(|i| lexed.text_start(i)).collect();
-    let mut ordered: Vec<(u32, u8, SyntaxError)> = lexed
-        .take_errors()
+    let lex_errors = lexed.take_errors();
+    let mut ordered: Vec<(u32, u8, SyntaxError)> = lex_errors
         .into_iter()
         .map(|e| {
             let offset: usize = e.range.start().into();
-            let raw = starts.partition_point(|&s| s <= offset).saturating_sub(1);
+            let mut lo = 0;
+            let mut hi = lexed.len();
+            while lo < hi {
+                let mid = (lo + hi) / 2;
+                if lexed.text_start(mid) <= offset {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            let raw = lo.saturating_sub(1);
             let order = input.token_index_for_raw(raw) as u32;
             (
                 order,
