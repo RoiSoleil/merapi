@@ -45,6 +45,39 @@ impl Types<'_> {
         self.subst(member, &formals, &actuals)
     }
 
+    pub(crate) fn instantiated_member_params(
+        &self,
+        t: &Type,
+        class: ClassId,
+        member: &Type,
+    ) -> Vec<Type> {
+        let formals = self.formals(class);
+        if formals.is_empty() {
+            return self.allparams(member);
+        }
+        if matches!(t, Type::Class(_)) && !crate::types::has_any_params(t) {
+            return match member {
+                Type::Class(_) => Vec::new(),
+                _ => self.allparams(&self.erasure(member)),
+            };
+        }
+        if let (Type::Class(c), Type::Class(g)) = (t, member)
+            && c.outer.is_none()
+            && g.outer.is_none()
+        {
+            let mut out = Vec::with_capacity(g.args.len());
+            for arg in g.args.iter() {
+                out.push(
+                    self.subst_opt(arg, formals.as_ref(), &c.args)
+                        .unwrap_or_else(|| arg.clone()),
+                );
+            }
+            return out;
+        }
+        let actuals = self.allparams(&self.class_bound(t));
+        self.allparams(&self.subst(member, &formals, &actuals))
+    }
+
     pub fn class_bound(&self, t: &Type) -> Type {
         match t {
             Type::Class(c) => match &c.outer {

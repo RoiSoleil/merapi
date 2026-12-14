@@ -160,16 +160,28 @@ impl Types<'_> {
                     return MemberSubst::None;
                 }
                 if let Type::Class(c) = site
-                    && c.class == owner
                     && c.outer.is_none()
                 {
-                    if c.args.is_empty() {
+                    if c.class == owner {
+                        if c.args.is_empty() {
+                            return MemberSubst::Erase;
+                        }
+                        if formals.as_ref() == &*c.args {
+                            return MemberSubst::None;
+                        }
+                        return MemberSubst::Subst(formals, c.args.to_vec());
+                    }
+                    let Some(generic) = self.class_as_super(c.class, owner) else {
+                        return MemberSubst::None;
+                    };
+                    let params = self.instantiated_member_params(site, c.class, &generic);
+                    if params.is_empty() {
                         return MemberSubst::Erase;
                     }
-                    if formals.as_ref() == &*c.args {
+                    if formals.as_ref() == params.as_slice() {
                         return MemberSubst::None;
                     }
-                    return MemberSubst::Subst(formals, c.args.to_vec());
+                    return MemberSubst::Subst(formals, params);
                 }
                 let Some(base) = self.as_outer_super(site, owner) else {
                     return MemberSubst::None;
