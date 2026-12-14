@@ -179,6 +179,13 @@ impl<'a> Walker<'a> {
         };
         if let Some(n) = self.nulls {
             if key == em::POTENTIAL_NULL_LOCAL
+                && let Some(ty) = &s.free_var
+            {
+                let name = n.nullable_name.clone();
+                self.report(em::FREE_TYPE_VARIABLE_REFERENCE, &[ty, &name], s.range);
+                return;
+            }
+            if key == em::POTENTIAL_NULL_LOCAL
                 && s.specd & super::nulls::NULLABLE != 0
                 && n.type_use
             {
@@ -423,6 +430,7 @@ impl<'a> Walker<'a> {
             unboxed: self.facts.unboxed.get(&self.unbox_key(&s)).cloned(),
             fixed_status: UNKNOWN,
             specd: local.map_or(0, |l| self.specd_tag(l)),
+            free_var: local.and_then(|l| self.free_var_name(l)),
         }
     }
 

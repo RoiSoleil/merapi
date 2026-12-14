@@ -243,6 +243,18 @@ impl<'a> Walker<'a> {
         self.nf()?.decls.get(&l.pos)
     }
 
+    pub(super) fn free_var_name(&self, l: &Local) -> Option<String> {
+        let n = self.nulls?;
+        let t = self.decl_type(l)?;
+        if !n.type_use || !is_free_var(t) {
+            return None;
+        }
+        let NKind::Var(v) = t.kind else {
+            return None;
+        };
+        Some(n.model.type_var_info(v)?.name.as_str().to_string())
+    }
+
     pub(super) fn specd_tag(&self, l: &Local) -> u8 {
         self.decl_type(l).map_or(0, |t| t.tag & MASK)
     }

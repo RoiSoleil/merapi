@@ -42,6 +42,7 @@ pub struct Subject {
     pub unboxed: Option<String>,
     pub fixed_status: u32,
     pub specd: u8,
+    pub free_var: Option<String>,
 }
 
 #[derive(Clone, Debug)]
