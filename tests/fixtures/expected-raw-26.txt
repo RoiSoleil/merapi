@@ -260,6 +260,7 @@ basic/protected-access-invoke
 basic/protected-constants-super
 basic/protected-constants-super-release8
 basic/qualified-diamond-poly-argument
+basic/qualified-member-type-access
 basic/qualified-super-boxed-incdec
 basic/qualified-super-field
 basic/qualified-super-field-compound
@@ -798,6 +799,7 @@ errors/override-local-names
 errors/override-package-access
 errors/override-rules
 errors/package-missing
+errors/package-private-member-type
 errors/package-private-not-inherited-across-packages
 errors/param-null-ctor-this-unresolved-array
 errors/param-null-ctor-this-unresolved-nested-list

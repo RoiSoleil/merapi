@@ -3051,7 +3051,18 @@ impl Sources {
         package: Symbol,
         module: ModuleId,
     ) -> Option<bool> {
-        let flags = match self.class_index(class) {
+        let flags = self.type_access_flags(model, class)?;
+        if flags.contains(Flags::PUBLIC) {
+            return Some(true);
+        }
+        if flags.contains(Flags::PRIVATE) {
+            return Some(false);
+        }
+        Some(model.class_package(class) == model.lookup_package(module, package.as_str()))
+    }
+
+    fn type_access_flags(&self, model: &Model, class: ClassId) -> Option<Flags> {
+        Some(match self.class_index(class) {
             Some(i) => {
                 let c = &self.classes()[i];
                 let declared =
@@ -3062,18 +3073,8 @@ impl Sources {
                     declared
                 }
             }
-            None => match model.complete(class) {
-                Ok(info) => info.flags,
-                Err(_) => return None,
-            },
-        };
-        if flags.contains(Flags::PUBLIC) {
-            return Some(true);
-        }
-        if flags.contains(Flags::PRIVATE) {
-            return Some(false);
-        }
-        Some(model.class_package(class) == model.lookup_package(module, package.as_str()))
+            None => model.complete(class).ok()?.flags,
+        })
     }
 
     pub fn static_member_type(&self, model: &Model, class: ClassId) -> bool {
@@ -6828,23 +6829,49 @@ impl TypeScope<'_> {
         Some(found)
     }
 
-    fn private_member_type(&self, owner: ClassId, c: ClassId, at: Span) -> Option<Diagnostic> {
-        let here = self.class?;
-        let private = match self.sources.class_index(c) {
-            Some(i) => self
-                .sources
-                .decl(i)
-                .as_ref()
-                .and_then(decl_modifiers)
-                .is_some_and(|m| m.has(PRIVATE_KW)),
-            None => self
-                .model
-                .complete(c)
-                .is_ok_and(|i| i.flags.contains(Flags::PRIVATE)),
-        };
-        if !private {
+    fn member_type_access_error(
+        &self,
+        ct: &ast::ClassType,
+        owner: ClassId,
+        c: ClassId,
+        at: Span,
+    ) -> Option<Diagnostic> {
+        let flags = self.sources.type_access_flags(self.model, c)?;
+        if flags.intersects(Flags::PUBLIC | Flags::PROTECTED) {
             return None;
         }
+        if !flags.contains(Flags::PRIVATE) {
+            if self.same_package_class(c) {
+                return None;
+            }
+            if self.sources.options.ecj.active {
+                return Some(
+                    Diagnostic::error(messages::ECJ_TYPE_NOT_VISIBLE)
+                        .arg(Self::qualified_type_name(ct))
+                        .at(span(
+                            self.file_id(),
+                            crate::attr::start(ct.syntax()),
+                            Self::class_type_name_end(ct),
+                        )),
+                );
+            }
+            let declaring = self.sources.outer_class(self.model, c).unwrap_or(owner);
+            let types = Types::new(self.model, &self.sources.syms);
+            let shown = |class| {
+                if self.sources.syms.raw {
+                    self.sources.canonical_name(self.model, class)
+                } else {
+                    types.class_display(class)
+                }
+            };
+            return Some(
+                Diagnostic::error(messages::CLASS_NOT_PUBLIC)
+                    .arg(shown(c))
+                    .arg(shown(declaring))
+                    .at(at),
+            );
+        }
+        let here = self.class?;
         let top = |mut x: ClassId| {
             for _ in 0..64 {
                 match self.sources.outer_class(self.model, x) {
@@ -8466,6 +8493,22 @@ impl TypeScope<'_> {
                     Some(c) if via_type_var && !self.sources.has_outer_instance(self.model, c) => c,
                     Some(c) if is_bad_class_file(self.model, c) => c,
                     Some(c) => {
+                        if !via_type_var
+                            && let Some(dot) = first_token(ct.syntax(), DOT)
+                            && let Some(d) = self.member_type_access_error(
+                                ct,
+                                owner,
+                                c,
+                                span(
+                                    self.file_id(),
+                                    dot.text_range().start(),
+                                    ct.syntax().text_range().end(),
+                                ),
+                            )
+                        {
+                            diagnostics.push(d);
+                            return (Type::Error, false);
+                        }
                         if self.sources.has_outer_instance(self.model, c) {
                             let declared = self.sources.outer_class(self.model, c);
                             let qt = match declared {
@@ -8961,7 +9004,7 @@ impl TypeScope<'_> {
                             .filter(|&c| !self.erroneous_applies(c))
                         {
                             Some(c) => {
-                                if let Some(d) = self.private_member_type(owner, c, at) {
+                                if let Some(d) = self.member_type_access_error(ct, owner, c, at) {
                                     diagnostics.push(d);
                                     return TypeOrPackage::Missing;
                                 }
