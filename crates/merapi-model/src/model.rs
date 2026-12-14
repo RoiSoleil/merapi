@@ -283,6 +283,7 @@ struct NewerClassfile {
 thread_local! {
     static COMPLETING: RefCell<Vec<(u64, ClassId)>> = const { RefCell::new(Vec::new()) };
     static BUSY: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static TRANSIENT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static SPECULATION: std::cell::Cell<Speculation> = const { std::cell::Cell::new(Speculation::Off) };
     static READ: std::cell::Cell<(u64, Option<merapi_span::FileId>)> = const { std::cell::Cell::new((u64::MAX, None)) };
 }
@@ -352,6 +353,14 @@ enum Speculation {
 
 pub fn speculation_aborted() -> bool {
     SPECULATION.with(|s| s.get() == Speculation::Aborted)
+}
+
+pub fn transient_failures() -> u64 {
+    TRANSIENT.with(|t| t.get())
+}
+
+fn note_transient_failure() {
+    TRANSIENT.with(|t| t.set(t.get() + 1));
 }
 
 fn split_package(internal: &str) -> &str {
@@ -3437,6 +3446,7 @@ impl Model {
         {
             SPECULATION.with(|s| s.set(Speculation::Aborted));
             BUSY.with(|b| b.set(b.get() + 1));
+            note_transient_failure();
             return Err(Error::new(
                 ErrorKind::Busy,
                 format!("{} is completed by another speculation", entry.name),
@@ -3444,6 +3454,7 @@ impl Model {
         }
         let key = (self.id, class);
         if COMPLETING.with(|c| c.borrow().contains(&key)) {
+            note_transient_failure();
             return Err(Error::new(
                 ErrorKind::Cycle,
                 format!("cyclic completion of {}", entry.name),
@@ -3451,6 +3462,7 @@ impl Model {
         }
         let busy = || {
             BUSY.with(|b| b.set(b.get() + 1));
+            note_transient_failure();
             Err(Error::new(
                 ErrorKind::Busy,
                 format!("{} is completed while supertypes are entered", entry.name),

@@ -63,6 +63,9 @@ pub struct ClassCx<'a> {
     pub(crate) clashed: std::cell::RefCell<Vec<usize>>,
     pub(crate) reifiable_reported: std::cell::Cell<bool>,
     pub final_assigns: std::cell::RefCell<Vec<(crate::ir::LocalId, TextSize, TextSize)>>,
+    pub(crate) implementation_cache: std::cell::RefCell<
+        rustc_hash::FxHashMap<(merapi_model::MethodId, ClassId), Option<merapi_model::MethodId>>,
+    >,
 }
 
 impl ClassCx<'_> {
@@ -2338,6 +2341,7 @@ impl<'a> ClassCx<'a> {
             clashed: Default::default(),
             reifiable_reported: Default::default(),
             final_assigns: Default::default(),
+            implementation_cache: Default::default(),
         })
     }
 

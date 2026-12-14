@@ -1053,7 +1053,32 @@ impl ClassCx<'_> {
     }
 
     fn implementation<'m>(&'m self, abs: &Meth<'_>, origin: ClassId) -> Option<Meth<'m>> {
-        self.implementation_checked(abs, origin, false)
+        let key = (abs.id(), origin);
+        let tracked = self.model.completion_reads_tracked();
+        let cached = if tracked {
+            None
+        } else {
+            self.implementation_cache.borrow().get(&key).copied()
+        };
+        if let Some(found) = cached {
+            return found.and_then(|id| {
+                let info = self.model.complete(id.class).ok()?;
+                let method = info.methods.get(id.index as usize)?;
+                Some(Meth {
+                    owner: id.class,
+                    index: id.index as usize,
+                    info: method,
+                })
+            });
+        }
+        let failures = merapi_model::transient_failures();
+        let result = self.implementation_checked(abs, origin, false);
+        if !tracked && merapi_model::transient_failures() == failures {
+            self.implementation_cache
+                .borrow_mut()
+                .insert(key, result.as_ref().map(|found| found.id()));
+        }
+        result
     }
 
     fn implementation_checked<'m>(
@@ -1855,7 +1880,12 @@ impl ClassCx<'_> {
                     mt.is_inherited_in(id, self.class)
                 }
         };
-        for (id1, s1) in self.method_ids(c1) {
+        let methods1 = self.method_ids(c1);
+        let methods2 = self.method_ids(c2);
+        let usable2: Vec<bool> = methods2.iter().map(|&(id2, s2)| usable(id2, s2)).collect();
+        let mut types2: Vec<Option<MethodType>> = (0..methods2.len()).map(|_| None).collect();
+        let mut erased2s: Vec<Option<Vec<Type>>> = (0..methods2.len()).map(|_| None).collect();
+        for (id1, s1) in methods1 {
             if !usable(id1, s1) {
                 continue;
             }
@@ -1871,24 +1901,27 @@ impl ClassCx<'_> {
                 continue;
             }
             let st1 = mt.method_type(t1, id1);
-            for (id2, s2) in self.method_ids(c2) {
-                if id1 == id2 || s2.name != s1.name || !usable(id2, s2) {
+            let mut erased1: Option<Vec<Type>> = None;
+            for (i2, (id2, s2)) in methods2.iter().enumerate() {
+                if id1 == *id2 || s2.name != s1.name || !usable2[i2] {
                     continue;
                 }
-                let st2 = mt.method_type(t2, id2);
-                if !mt.override_equivalent(&st1, &st2) {
-                    let erased1: Vec<Type> =
-                        s1.params.iter().map(|p| p.erasure(self.model)).collect();
-                    let erased2: Vec<Type> =
-                        s2.params.iter().map(|p| p.erasure(self.model)).collect();
-                    if erased1 != erased2 || common(id1, id2, &st1, &st2) {
+                let st2 = types2[i2].get_or_insert_with(|| mt.method_type(t2, *id2));
+                if !mt.override_equivalent(&st1, st2) {
+                    let erased1 = erased1.get_or_insert_with(|| {
+                        s1.params.iter().map(|p| p.erasure(self.model)).collect()
+                    });
+                    let erased2 = erased2s[i2].get_or_insert_with(|| {
+                        s2.params.iter().map(|p| p.erasure(self.model)).collect()
+                    });
+                    if erased1.as_slice() != erased2.as_slice() || common(id1, *id2, &st1, st2) {
                         continue;
                     }
                     let p1 = mt
                         .method_type(if compound.is_some() { t1 } else { site }, id1)
                         .params;
                     let p2 = mt
-                        .method_type(if compound.is_some() { t2 } else { site }, id2)
+                        .method_type(if compound.is_some() { t2 } else { site }, *id2)
                         .params;
                     out.push(
                         Diagnostic::error(messages::NAME_CLASH_SAME_ERASURE_NO_OVERRIDE)
@@ -1913,7 +1946,7 @@ impl ClassCx<'_> {
                     || (refs
                         && (mt.covariant_return_type(&rt1, &rt2, &mut Warner::new())
                             || mt.covariant_return_type(&rt2, &rt1, &mut Warner::new())))
-                    || common(id1, id2, &st1, &st2);
+                    || common(id1, *id2, &st1, st2);
                 if compat {
                     continue;
                 }
