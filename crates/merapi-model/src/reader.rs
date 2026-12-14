@@ -1557,7 +1557,7 @@ fn read_module_inner(bytes: &[u8]) -> std::result::Result<ModuleInfo, String> {
 mod tests {
     use merapi_span::Symbol;
 
-    use super::align_parameters;
+    use super::{align_parameters, plain_ascii};
     use crate::flags::Flags;
     use crate::symbols::ParameterInfo;
 
@@ -1599,5 +1599,23 @@ mod tests {
         let all = vec![param("a", Flags::default()), param("b", Flags::default())];
         assert_eq!(names(&align_parameters(all.clone(), 1)), ["b"]);
         assert_eq!(names(&align_parameters(all, 3)), ["a", "b", ""]);
+    }
+
+    #[test]
+    fn plain_ascii_checks_every_byte() {
+        assert!(plain_ascii(&[]));
+        for len in [7, 8, 9, 16] {
+            for pos in 0..len {
+                let mut bytes = vec![b'x'; len];
+                bytes[pos] = 0x7F;
+                assert!(plain_ascii(&bytes));
+                bytes[pos] = 0;
+                assert!(!plain_ascii(&bytes));
+                bytes[pos] = 0x80;
+                assert!(!plain_ascii(&bytes));
+                bytes[pos] = 0xFF;
+                assert!(!plain_ascii(&bytes));
+            }
+        }
     }
 }

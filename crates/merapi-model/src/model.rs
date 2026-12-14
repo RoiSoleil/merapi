@@ -3583,7 +3583,7 @@ impl Model {
             if self.has_newer.load(Ordering::Acquire) {
                 self.record_read(class, entry);
             }
-            match entry.replay_outer.load(Ordering::Relaxed) {
+            match entry.replay_outer.load(Ordering::Acquire) {
                 1 => return,
                 2 => {}
                 _ => {
@@ -3757,15 +3757,15 @@ impl Model {
             drop(guard);
             return busy();
         }
-        if let Ok(info) = &result {
+        let done = cell.get_or_init(|| result);
+        if let Ok(info) = done {
             let follow = matches!(info.nesting, crate::Nesting::Member { .. })
                 && !info.flags.contains(Flags::STATIC)
                 && !info.is_interface();
             entry
                 .replay_outer
-                .store(1 + u8::from(follow), Ordering::Relaxed);
+                .store(1 + u8::from(follow), Ordering::Release);
         }
-        let done = cell.get_or_init(|| result);
         drop(lock);
         drop(guard);
         done.as_ref().map_err(Clone::clone)
