@@ -212,7 +212,7 @@ fn access_body(
             name: Symbol::intern(&format!("x{i}")),
             ty: t.clone(),
             pos,
-            synthetic: true,
+            synthetic: false,
             is_final: false,
             kind: VarKind::Param,
             annos: Vec::new(),

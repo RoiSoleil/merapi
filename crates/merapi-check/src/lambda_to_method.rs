@@ -480,7 +480,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
         let lambda_annos = std::mem::take(&mut l.param_annos);
         let ncap = captured.len() as u32;
         let mut table: Vec<LocalVar> = Vec::new();
-        let source_types: FxHashMap<LocalId, Type> = captured
+        let mut source_types: FxHashMap<LocalId, Type> = captured
             .iter()
             .enumerate()
             .map(|(i, &c)| (LocalId(i as u32), cx.source_type(c)))
@@ -523,6 +523,13 @@ impl<'t, 'a> Lowering<'t, 'a> {
         let remap = Remap { map: &map };
         for p in l.params.iter_mut() {
             remap.id(p);
+        }
+        for p in &l.params {
+            if let Some(v) = table.get_mut(p.index()) {
+                v.synthetic = false;
+                let erased = v.ty.erasure(self.model());
+                source_types.insert(*p, std::mem::replace(&mut v.ty, erased));
+            }
         }
         for s in l.body.stmts.iter_mut() {
             remap.stmt(s);

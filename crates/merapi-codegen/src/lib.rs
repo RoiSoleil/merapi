@@ -360,8 +360,13 @@ pub fn generate(
     for (mi, m) in unit.methods.iter().enumerate() {
         let anno_start = annos.descriptors.len();
         let signature = m.signature.map(|s| cb.pool.utf8(s.as_str()));
+        let generated = m.flags.contains(Flags::SYNTHETIC)
+            && (m.name.as_str().starts_with("access$")
+                || m.name.as_str() == "<init>"
+                || m.name.as_str().starts_with("$deserializeLambda$"));
         let all_names = opts.parameters
             && !m.params.is_empty()
+            && !generated
             && !m.name.as_str().starts_with("lambda$")
             && m.params.len() == descriptor_param_count(m.descriptor.as_str());
         let method_parameters = if all_names {

@@ -1641,7 +1641,8 @@ pub fn lower_nest(
                 };
                 m.signature = Some(Symbol::intern(&sig));
             }
-            if outer_param.is_some() {
+            if let Some(o) = outer_param {
+                m.locals[o.index()].synthetic = synthetic_outer;
                 let outer_flag = if synthetic_outer {
                     Flags::SYNTHETIC.0
                 } else {
@@ -1771,7 +1772,7 @@ pub fn lower_nest(
             name: Symbol::intern("x0"),
             ty: owner_ty.clone(),
             pos,
-            synthetic: true,
+            synthetic: false,
             is_final: false,
             kind: VarKind::Param,
             annos: Vec::new(),
@@ -1782,7 +1783,7 @@ pub fn lower_nest(
                 name: Symbol::intern(&format!("x{}", i + 1)),
                 ty: p.clone(),
                 pos,
-                synthetic: true,
+                synthetic: false,
                 is_final: false,
                 kind: VarKind::Param,
                 annos: Vec::new(),
