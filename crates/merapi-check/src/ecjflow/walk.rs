@@ -4256,6 +4256,11 @@ impl<'a> Walker<'a> {
                     };
                     self.record_checked_reference(self.cur, &lhs, ttl, NON_NULL);
                 }
+            } else if lhs.kind() == ARRAY_ACCESS && self.type_use() {
+                let ty = self.provided_type(&lhs);
+                if ty.is_reference() {
+                    self.check_assignment(&ty, ty.tag, false, &rhs, status, &flow);
+                }
             }
         }
         if status != u32::MAX

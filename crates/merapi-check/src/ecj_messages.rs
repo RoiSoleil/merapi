@@ -441,6 +441,10 @@ pub const NONNULL_TYPE_VARIABLE_FROM_LEGACY: MessageKey = ecj(
     "W4623",
     "Unsafe interpretation of method return type as '@{0}' based on the receiver type '{1}'. Type '{2}' doesn't seem to be designed with null type annotations in mind",
 );
+pub const ARRAY_REFERENCE_POTENTIAL_NULL: MessageKey = ecj(
+    "W4624",
+    "Potential null pointer access: array element may be null",
+);
 
 #[cfg(test)]
 mod tests {

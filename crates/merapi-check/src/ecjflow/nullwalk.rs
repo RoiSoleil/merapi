@@ -504,7 +504,7 @@ impl<'a> Walker<'a> {
                     return Some(true);
                 }
                 if t.tag & NULLABLE != 0 {
-                    self.report(em::DEREFERENCING_NULLABLE, &[&nullable], expr_range(&s));
+                    self.report(em::ARRAY_REFERENCE_POTENTIAL_NULL, &[], expr_range(&s));
                     return Some(true);
                 }
                 None
