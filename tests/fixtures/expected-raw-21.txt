@@ -178,6 +178,7 @@ basic/logic
 basic/lvti-nested-super-wildcard
 basic/lvti-nested-super-wildcard-object
 basic/m2-regressions
+basic/max-locals-parity
 basic/member-type-package-chain
 basic/member-type-via-type-variable
 basic/methodref-converted-params

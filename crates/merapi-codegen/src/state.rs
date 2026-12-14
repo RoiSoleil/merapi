@@ -29,7 +29,7 @@ impl VT {
                 _ => VT::Int,
             },
             Type::Null => VT::Null,
-            Type::Array(_) => VT::Ref(Symbol::intern(&ty.erasure(model).descriptor(model))),
+            Type::Array(_) => VT::Ref(Symbol::intern(&ty.descriptor(model))),
             Type::Class(c) => VT::Ref(model.class_name(c.class)),
             Type::Void => VT::Int,
             _ => match ty.erasure(model) {

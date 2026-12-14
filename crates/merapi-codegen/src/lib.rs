@@ -159,7 +159,8 @@ pub fn generate(
         0x1DFF
     };
     let mut uses_indy = false;
-    let mut method_anno_ranges: Vec<(usize, usize, usize, usize)> = Vec::new();
+    let mut method_anno_ranges: Vec<(usize, usize, usize, usize)> =
+        Vec::with_capacity(unit.methods.len());
     let mut member_refs = rustc_hash::FxHashMap::default();
     let class_reads: Option<Vec<(MemberRef, Type)>> = {
         let reads: Vec<(MemberRef, Type)> = unit
@@ -171,7 +172,7 @@ pub fn generate(
             .collect();
         (!reads.is_empty()).then_some(reads)
     };
-    let mut codes: Vec<Option<CodeBuilder>> = Vec::new();
+    let mut codes: Vec<Option<CodeBuilder>> = Vec::with_capacity(unit.methods.len());
     for m in &unit.methods {
         let is_static = m.flags.contains(Flags::STATIC);
         let code = match &m.body {
@@ -302,7 +303,7 @@ pub fn generate(
     for &i in &unit.interfaces {
         cb.add_interface(model.class_name(i).as_str());
     }
-    let mut field_annos: Vec<(usize, usize)> = Vec::new();
+    let mut field_annos: Vec<(usize, usize)> = Vec::with_capacity(unit.fields.len());
     let assert_at = unit.uses_assert.then(|| {
         unit.fields
             .iter()
@@ -925,12 +926,16 @@ fn inner_classes(
     identity: bool,
 ) -> Vec<InnerClass> {
     let count = cb.pool.len() as u16;
-    let mut header: Vec<Vec<u8>> = vec![model.class_name(unit.class).as_str().as_bytes().to_vec()];
-    if let Some(sup) = unit.superclass {
-        header.push(model.class_name(sup).as_str().as_bytes().to_vec());
-    }
-    for &i in &unit.interfaces {
-        header.push(model.class_name(i).as_str().as_bytes().to_vec());
+    let mut header: Vec<Vec<u8>> = Vec::new();
+    for c in std::iter::once(unit.class)
+        .chain(unit.superclass)
+        .chain(unit.interfaces.iter().copied())
+    {
+        let name = model.class_name(c);
+        let bytes = name.as_str().as_bytes();
+        if bytes.contains(&b'$') {
+            header.push(bytes.to_vec());
+        }
     }
     let mut bootstrap: Vec<Vec<u8>> = Vec::new();
     let mut names = scan_pool(
@@ -949,7 +954,11 @@ fn inner_classes(
         .rev()
         .chain(unit.nest.local_classes.iter())
     {
-        names.push(model.class_name(c).as_str().as_bytes().to_vec());
+        let name = model.class_name(c);
+        let bytes = name.as_str().as_bytes();
+        if bytes.contains(&b'$') {
+            names.push(bytes.to_vec());
+        }
     }
     for (fi, f) in unit.fields.iter().enumerate() {
         descriptor_classes(f.descriptor.as_str().as_bytes(), &mut names);
@@ -972,7 +981,10 @@ fn inner_classes(
         for t in &m.throws {
             if let Some(c) = t.erasure(model).class_id() {
                 let name = model.class_name(c);
-                names.push(name.as_str().as_bytes().to_vec());
+                let bytes = name.as_str().as_bytes();
+                if bytes.contains(&b'$') {
+                    names.push(bytes.to_vec());
+                }
             }
         }
         push_descriptors(

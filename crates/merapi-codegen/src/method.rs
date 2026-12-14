@@ -649,7 +649,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             } else {
                 self.code.new_label()
             };
-            let descriptor = var.ty.erasure(model).descriptor(model);
+            let descriptor = var.ty.descriptor(model);
             let signature = merapi_check::needs_signature(&var.ty).then(|| var.ty.signature(model));
             let name = var.name;
             if let Some(scope) = self.scopes.last_mut() {
@@ -934,6 +934,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     pub fn finish(mut self) -> (CodeBuilder, bool) {
+        self.code.max_locals = Some(self.max_reg.max(self.code.min_locals));
         let saved = (0u16, 0usize);
         while self.scopes.len() > 1 {
             let s = self.scopes.len();
@@ -996,11 +997,22 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             .iter()
             .position(|a| matches!(a, CodeAttr::StackMapTable(_)))
             .unwrap_or(self.code.attributes.len());
-        let ranks = self.code.label_ranks();
-        let rank = |l: Label| ranks.get(l.id() as usize).copied().unwrap_or(u32::MAX);
-        self.lvt.sort_by_key(|(seq, e)| (rank(e.end), *seq));
-        self.lvtt.sort_by_key(|(seq, e)| (rank(e.end), *seq));
-        self.local_annos.sort_by_key(|e| (rank(e.4), e.7));
+        let sort_lvt = self.opts.vars && self.lvt.len() > 1;
+        let sort_lvtt = self.opts.vars && self.lvtt.len() > 1;
+        let sort_annos = self.local_annos.len() > 1;
+        if sort_lvt || sort_lvtt || sort_annos {
+            let ranks = self.code.label_ranks();
+            let rank = |l: Label| ranks.get(l.id() as usize).copied().unwrap_or(u32::MAX);
+            if sort_lvt {
+                self.lvt.sort_by_key(|(seq, e)| (rank(e.end), *seq));
+            }
+            if sort_lvtt {
+                self.lvtt.sort_by_key(|(seq, e)| (rank(e.end), *seq));
+            }
+            if sort_annos {
+                self.local_annos.sort_by_key(|e| (rank(e.4), e.7));
+            }
+        }
         if self.opts.vars && !self.lvt.is_empty() {
             let lvt = std::mem::take(&mut self.lvt)
                 .into_iter()
@@ -1143,7 +1155,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn frame_here(&mut self, label: Label) {
-        let mut locals = Vec::new();
+        let mut locals = Vec::with_capacity(self.lvar.len());
         let mut slot = 0;
         while slot < self.lvar.len() {
             match &self.lvar[slot] {
@@ -1185,21 +1197,13 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         let threaded_only = op == Opcode::Goto
             && !self.fresh.is_empty()
             && self.fresh_dead
-            && self.code.tail_labels().iter().all(|l| !self.is_entry(*l));
+            && self.code.tail_labels().all(|l| !self.is_entry(l));
         if !threaded_only {
             self.mark_line();
         }
         self.state.pop(branch_pops(op));
         let snapshot = self.state.clone();
-        match self.pending.get_mut(&label) {
-            Some((st, n)) => {
-                st.join(&snapshot);
-                *n += 1;
-            }
-            None => {
-                self.pending.insert(label, (snapshot, 1));
-            }
-        }
+        self.pending.insert(label, (snapshot, 1));
         if op == Opcode::Goto {
             let fresh = std::mem::take(&mut self.fresh);
             if !fresh.is_empty() && (threaded_only || !self.fresh_dead) {
@@ -1239,7 +1243,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         if op == Opcode::Goto
             && !self.fresh.is_empty()
             && self.fresh_at == self.insns
-            && self.code.tail_labels().iter().all(|l| !self.is_entry(*l))
+            && self.code.tail_labels().all(|l| !self.is_entry(l))
         {
             let fresh = std::mem::take(&mut self.fresh);
             for f in &fresh {
@@ -1937,7 +1941,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         match ty {
             Type::Class(c) => self.pool.class(model.class_name(c.class).as_str()),
             Type::Array(_) => {
-                let d = ty.erasure(model).descriptor(model);
+                let d = ty.descriptor(model);
                 self.pool.class(&d)
             }
             _ => self.pool.class("java/lang/Object"),
@@ -3323,7 +3327,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         let model = self.model;
         let mut desc = String::from("(");
         for t in dynamic {
-            desc.push_str(&t.erasure(model).descriptor(model));
+            desc.push_str(&t.descriptor(model));
         }
         desc.push_str(")Ljava/lang/String;");
         let factory = self.pool.method_ref(
