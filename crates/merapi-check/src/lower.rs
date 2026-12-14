@@ -364,7 +364,7 @@ impl Rewriter<'_> {
     }
 
     fn captured(
-        &mut self,
+        &self,
         ctx: &Ctx<'_>,
         frame: u32,
         local: LocalId,
@@ -402,7 +402,7 @@ impl Rewriter<'_> {
         let Some(&d) = self.index.get(&class) else {
             return Vec::new();
         };
-        let vars = self.captured[d].clone();
+        let vars = &self.captured[d];
         vars.iter()
             .map(|v| self.captured(ctx, v.frame, v.local, &v.ty, pos))
             .collect()

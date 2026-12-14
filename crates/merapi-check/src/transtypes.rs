@@ -175,10 +175,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
         t
     }
 
-    fn method_type(&mut self, owner: ClassId, desc: Symbol) -> (Vec<Type>, Type) {
-        if let Some(t) = self.methods.get(&(Some(owner), desc)) {
-            return t.clone();
-        }
+    fn parse_method_type(&self, owner: ClassId, desc: Symbol) -> (Vec<Type>, Type) {
         let s = desc.as_str();
         let mut params = Vec::new();
         let mut i = 1;
@@ -191,16 +188,49 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             i += len;
         }
         let ret = self.parse_one(Some(owner), s.get(i + 1..).unwrap_or("V")).0;
-        let out = (params, ret);
+        (params, ret)
+    }
+
+    fn method_type(&mut self, owner: ClassId, desc: Symbol) -> (Vec<Type>, Type) {
+        if let Some(t) = self.methods.get(&(Some(owner), desc)) {
+            return t.clone();
+        }
+        let out = self.parse_method_type(owner, desc);
         self.methods.insert((Some(owner), desc), out.clone());
         out
     }
 
-    fn erase(&self, t: &Type) -> Type {
+    fn method_ret(&mut self, owner: ClassId, desc: Symbol) -> Type {
+        if let Some(t) = self.methods.get(&(Some(owner), desc)) {
+            return t.1.clone();
+        }
+        let out = self.parse_method_type(owner, desc);
+        let ret = out.1.clone();
+        self.methods.insert((Some(owner), desc), out);
+        ret
+    }
+
+    fn is_erased(t: &Type) -> bool {
         match t {
-            Type::Primitive(_) | Type::Void | Type::Null | Type::Error => t.clone(),
-            Type::Class(c) if c.args.is_empty() && c.outer.is_none() => t.clone(),
-            _ => self.types.erasure(t),
+            Type::Primitive(_) | Type::Void | Type::Null | Type::Error => true,
+            Type::Class(c) => c.args.is_empty() && c.outer.is_none(),
+            Type::Array(c) => Self::is_erased(c),
+            _ => false,
+        }
+    }
+
+    #[inline]
+    fn erase(&self, t: &Type) -> Type {
+        if Self::is_erased(t) {
+            t.clone()
+        } else {
+            self.types.erasure(t)
+        }
+    }
+
+    fn erase_in_place(&self, t: &mut Type) {
+        if !Self::is_erased(t) {
+            *t = self.types.erasure(t);
         }
     }
 
@@ -224,13 +254,13 @@ impl<'a, 'b> TransTypes<'a, 'b> {
     }
 
     pub fn expr(&mut self, e: Expr, pt: Option<&Type>) -> Expr {
-        let orig = e.ty.clone();
+        let orig = pt.is_some_and(Type::is_primitive).then(|| e.ty.clone());
         let e = self.inner(e);
         if e.ty.is_primitive() || matches!(e.ty, Type::Void | Type::Null | Type::Error) {
             return e;
         }
         let target = match pt {
-            Some(p) if p.is_primitive() => self.erase(&orig),
+            Some(p) if p.is_primitive() => self.erase(orig.as_ref().expect("primitive target")),
             Some(p) => p.clone(),
             None => return e,
         };
@@ -305,11 +335,11 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             | ExprKind::OuterThis { .. }
             | ExprKind::Captured { .. }
             | ExprKind::Error => {
-                e.ty = self.erase(&e.ty);
+                self.erase_in_place(&mut e.ty);
             }
             ExprKind::NullCheck(a) | ExprKind::Guarded(a) => {
                 self.sub_erased(a);
-                e.ty = self.erase(&e.ty);
+                self.erase_in_place(&mut e.ty);
             }
             ExprKind::Bootstrap(call) => {
                 for a in call.args.iter_mut() {
@@ -317,11 +347,11 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                     let pt = self.erase(&v.ty);
                     *a = self.expr(v, Some(&pt));
                 }
-                e.ty = self.erase(&e.ty);
+                self.erase_in_place(&mut e.ty);
             }
             ExprKind::ClassLit(t) => {
-                *t = self.erase(t);
-                e.ty = self.erase(&e.ty);
+                self.erase_in_place(t);
+                self.erase_in_place(&mut e.ty);
             }
             ExprKind::Local(_) | ExprKind::StaticField { .. } | ExprKind::Field { .. } => {
                 return self.lvalue(e);
@@ -338,17 +368,24 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 if let Some(r) = receiver {
                     self.sub_erased(r);
                 }
-                let (declared, ret) = self.method_type(method.owner, method.descriptor);
-                let pts: Vec<Type> = if param_types.len() == args.len() {
-                    param_types.iter().map(|t| self.erase(t)).collect()
+                let owner = method.owner;
+                let descriptor = method.descriptor;
+                if param_types.len() == args.len() {
+                    let ret = self.method_ret(owner, descriptor);
+                    for (a, p) in args.iter_mut().zip(param_types.iter()) {
+                        let target = self.erase(p);
+                        let v = take(a);
+                        *a = self.expr(v, Some(&target));
+                    }
+                    e.ty = ret;
                 } else {
-                    declared
-                };
-                for (a, p) in args.iter_mut().zip(pts.iter()) {
-                    let v = take(a);
-                    *a = self.expr(v, Some(p));
+                    let (declared, ret) = self.method_type(owner, descriptor);
+                    for (a, p) in args.iter_mut().zip(declared.iter()) {
+                        let v = take(a);
+                        *a = self.expr(v, Some(p));
+                    }
+                    e.ty = ret;
                 }
-                e.ty = ret;
             }
             ExprKind::New {
                 args,
@@ -356,23 +393,29 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 ctor,
                 ..
             } => {
-                let pts: Vec<Type> = if param_types.len() == args.len() {
-                    param_types.iter().map(|t| self.erase(t)).collect()
+                let owner = ctor.owner;
+                let descriptor = ctor.descriptor;
+                if param_types.len() == args.len() {
+                    for (a, p) in args.iter_mut().zip(param_types.iter()) {
+                        let target = self.erase(p);
+                        let v = take(a);
+                        *a = self.expr(v, Some(&target));
+                    }
                 } else {
-                    self.method_type(ctor.owner, ctor.descriptor).0
-                };
-                for (a, p) in args.iter_mut().zip(pts.iter()) {
-                    let v = take(a);
-                    *a = self.expr(v, Some(p));
+                    let (declared, _) = self.method_type(owner, descriptor);
+                    for (a, p) in args.iter_mut().zip(declared.iter()) {
+                        let v = take(a);
+                        *a = self.expr(v, Some(p));
+                    }
                 }
-                e.ty = self.erase(&e.ty);
+                self.erase_in_place(&mut e.ty);
             }
             ExprKind::NewArray { dims } => {
                 for d in dims.iter_mut() {
                     let v = take(d);
                     *d = self.expr(v, None);
                 }
-                e.ty = self.erase(&e.ty);
+                self.erase_in_place(&mut e.ty);
             }
             ExprKind::ArrayLiteral { elements } => {
                 let ty = self.erase(&e.ty);
@@ -414,7 +457,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             }
             ExprKind::InstanceOf { expr, test } => {
                 self.sub(expr, None);
-                *test = self.erase(test);
+                self.erase_in_place(test);
             }
             ExprKind::PatternTest { expr, .. } => self.sub(expr, None),
             ExprKind::Switch(sw) => {
@@ -560,8 +603,10 @@ impl<'a, 'b> TransTypes<'a, 'b> {
         match &mut s.kind {
             StmtKind::Expr(e) => self.at(e, None),
             StmtKind::Local { local, init } => {
-                let pt = self.erase(&self.locals[local.index()].ty);
-                self.opt(init, Some(&pt));
+                if init.is_some() {
+                    let pt = self.erase(&self.locals[local.index()].ty);
+                    self.opt(init, Some(&pt));
+                }
             }
             StmtKind::Block(b) | StmtKind::PatternCatch { body: b, .. } => self.block(b),
             StmtKind::If {
@@ -601,8 +646,10 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             }
             StmtKind::Labeled { body, .. } => self.stmt(body),
             StmtKind::Return(e) => {
-                let ret = self.ret.clone();
-                self.opt(e, Some(&ret));
+                if e.is_some() {
+                    let ret = self.ret.clone();
+                    self.opt(e, Some(&ret));
+                }
             }
             StmtKind::Throw(e) => self.at_erased(e),
             StmtKind::Try(t) => {
