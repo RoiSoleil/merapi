@@ -28,6 +28,15 @@ pub enum Resolved {
     Error,
 }
 
+pub(crate) fn array_bounded_site(mut e: Expr) -> Expr {
+    if let Type::Captured(c) = &e.ty
+        && let upper @ Type::Array(_) = c.upper()
+    {
+        e.ty = upper.clone();
+    }
+    e
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum FieldProblemKind {
     UnresolvedName,
@@ -1363,6 +1372,7 @@ impl Attr<'_, '_> {
                 if e.is_error() {
                     return Resolved::Error;
                 }
+                let e = array_bounded_site(e);
                 match &e.ty {
                     Type::Array(_) if name == "length" && !self.site_type_accessible(&e.ty) => {
                         let args = ["length".to_string(), "Array".to_string()];

@@ -1611,6 +1611,24 @@ impl<'a, 'c> Attr<'a, 'c> {
                     Type::TypeVar(_) | Type::Captured(_) | Type::Intersection(_) => {
                         match self.types().erasure(&v.ty).class_id() {
                             Some(c) => (c, v.ty.clone(), Site::Value(v)),
+                            None if matches!(
+                                &v.ty,
+                                Type::Captured(c) if matches!(c.upper(), Type::Array(_))
+                            ) =>
+                            {
+                                if !self.syms().ecj
+                                    && name == "clone"
+                                    && mc.args().is_none_or(|a| a.args().next().is_none())
+                                {
+                                    let array = crate::resolve::array_bounded_site(v);
+                                    let clone = self.array_clone(array, pos);
+                                    return match clone.kind {
+                                        ExprKind::CheckCast(call) => *call,
+                                        _ => clone,
+                                    };
+                                }
+                                (self.syms().object, v.ty.clone(), Site::Value(v))
+                            }
                             None => return Expr::error(pos),
                         }
                     }

@@ -11,6 +11,7 @@ basic/anonymous-extends-type-annotations
 basic/anonymous-inner-qualified-owner
 basic/arith-int
 basic/arith-wide
+basic/array-bounded-capture-select
 basic/array-clone
 basic/array-ctor-ref-exact
 basic/arrays
