@@ -13146,3 +13146,97 @@ fn diamond_type_parameter_bounds_like_ecj() {
     };
     assert_eq!(lines, Vec::<String>::new());
 }
+
+fn ecj_output(source: &str, args: &[&str]) -> Option<String> {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return None;
+    };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("R.java"), source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args(["--mode=ecj", "-21", "-d", "none"])
+        .args(args)
+        .arg("R.java")
+        .output()
+        .unwrap();
+    let text = decode(&output.stdout) + &decode(&output.stderr);
+    Some(normalize_paths(text, work.path()))
+}
+
+#[test]
+fn binary_member_types_follow_inner_class_indexes_like_ecj() {
+    let lib = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/errors/bad-class-file-supertype-cycle-erroneous/lib"
+    );
+    let Some(text) = ecj_output(
+        "class R implements pc.A.I {\n    pc.A.I f;\n    pc.A a;\n    Object o = new pc.A.I() {};\n}\nclass S extends pc.A { I i; S.I k; }\n",
+        &["-cp", lib],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        "----------\n\
+1. ERROR in R.java (at line 1)\n\
+\tclass R implements pc.A.I {\n\
+\t                   ^^^^^^\n\
+pc.A.I cannot be resolved to a type\n\
+----------\n\
+2. ERROR in R.java (at line 2)\n\
+\tpc.A.I f;\n\
+\t^^^^^^\n\
+pc.A.I cannot be resolved to a type\n\
+----------\n\
+3. ERROR in R.java (at line 4)\n\
+\tObject o = new pc.A.I() {};\n\
+\t               ^^^^^^\n\
+pc.A.I cannot be resolved to a type\n\
+----------\n\
+4. ERROR in R.java (at line 6)\n\
+\tclass S extends pc.A { I i; S.I k; }\n\
+\t                       ^\n\
+I cannot be resolved to a type\n\
+----------\n\
+5. ERROR in R.java (at line 6)\n\
+\tclass S extends pc.A { I i; S.I k; }\n\
+\t                            ^^^\n\
+S.I cannot be resolved to a type\n\
+----------\n\
+5 problems (5 errors)\n"
+    );
+}
+
+#[test]
+fn missing_member_type_imports_name_the_resolved_prefix_like_ecj() {
+    let Some(text) = ecj_output(
+        "import java.util.Map.Nope;\nimport java.util.Map.Nope.Deeper;\nimport static java.util.Map.Nope.f;\nimport java.util.Map.Entry;\nclass R { Entry<String, String> e; }\n",
+        &[],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        "----------\n\
+1. ERROR in R.java (at line 1)\n\
+\timport java.util.Map.Nope;\n\
+\t       ^^^^^^^^^^^^^^^^^^\n\
+The import java.util.Map.Nope cannot be resolved\n\
+----------\n\
+2. ERROR in R.java (at line 2)\n\
+\timport java.util.Map.Nope.Deeper;\n\
+\t       ^^^^^^^^^^^^^^^^^^\n\
+The import java.util.Map.Nope cannot be resolved\n\
+----------\n\
+3. ERROR in R.java (at line 3)\n\
+\timport static java.util.Map.Nope.f;\n\
+\t              ^^^^^^^^^^^^^^^^^^\n\
+The import java.util.Map.Nope cannot be resolved\n\
+----------\n\
+3 problems (3 errors)\n"
+    );
+}

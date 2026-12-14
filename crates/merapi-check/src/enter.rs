@@ -2603,12 +2603,27 @@ impl Sources {
             let found = match dotted(class_segments) {
                 Ok(c) => Some(c),
                 Err(Some((owner, j))) => {
+                    let (shown, at) = if self.options.ecj.active {
+                        let end = name
+                            .syntax()
+                            .descendants_with_tokens()
+                            .filter_map(|e| e.into_token())
+                            .filter(|t| t.kind() == IDENT)
+                            .nth(j)
+                            .map_or(import_end, |t| t.text_range().end());
+                        (
+                            texts[..=j].join("."),
+                            span(fid, name.syntax().text_range().start(), end),
+                        )
+                    } else {
+                        (texts.join("."), span(fid, dot_pos(j - 1), import_end))
+                    };
                     scope.diagnostics.push(
                         Diagnostic::error(messages::IMPORT_CANT_RESOLVE)
                             .arg(texts[j].clone())
                             .arg(self.location(model, owner))
-                            .arg(texts.join("."))
-                            .at(span(fid, dot_pos(j - 1), import_end)),
+                            .arg(shown)
+                            .at(at),
                     );
                     continue;
                 }

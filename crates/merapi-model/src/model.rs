@@ -82,6 +82,7 @@ pub struct ModelOptions {
     pub multi_release: Option<u32>,
     pub member_annotations: bool,
     pub unnamed_reads_module_path: bool,
+    pub member_types_by_index: bool,
 }
 
 struct ModuleEntry {
@@ -251,6 +252,7 @@ pub struct Model {
     fail_complete: Vec<String>,
     member_annotations: bool,
     unnamed_reads_module_path: bool,
+    member_types_by_index: bool,
     pub(crate) classfile_notes:
         parking_lot::Mutex<Vec<(ClassId, PathBuf, crate::classfile_lint::ClassfileNotes)>>,
     preview_classfiles: parking_lot::Mutex<Vec<(PathBuf, u16)>>,
@@ -495,6 +497,7 @@ impl Model {
             fail_complete: Vec::new(),
             member_annotations: options.member_annotations,
             unnamed_reads_module_path: options.unnamed_reads_module_path,
+            member_types_by_index: options.member_types_by_index,
             classfile_notes: parking_lot::Mutex::new(Vec::new()),
             preview_classfiles: parking_lot::Mutex::new(Vec::new()),
             recovered_modules: parking_lot::Mutex::new(FxHashSet::default()),
@@ -637,6 +640,10 @@ impl Model {
 
     pub(crate) fn collect_member_annotations(&self) -> bool {
         self.member_annotations
+    }
+
+    pub(crate) fn member_types_by_index(&self) -> bool {
+        self.member_types_by_index
     }
 
     pub fn completion_fails(&self, class: ClassId) -> bool {

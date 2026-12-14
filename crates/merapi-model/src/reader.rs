@@ -536,6 +536,7 @@ fn read_class_inner(
 ) -> std::result::Result<(ClassInfo, Option<ClassfileNotes>), String> {
     let name = model.class_name(class);
     let collect_annotations = model.collect_member_annotations();
+    let by_index = model.member_types_by_index();
     let cf = match ClassFile::parse(bytes) {
         Ok(cf) => cf,
         Err(e) => {
@@ -666,6 +667,10 @@ fn read_class_inner(
                             Some((outer.map(sym).transpose()?, inner_name, entry.access_flags));
                     } else if let Some(outer) = outer
                         && sym(outer)? == name
+                        && (!by_index
+                            || (entry.outer_class == cf.this_class
+                                && entry.inner_name != 0
+                                && !cp.utf8(entry.inner_name).map_err(fmt_err)?.is_empty()))
                     {
                         member_classes.push(reader.class_ref_sym(inner));
                         member_names.push(if entry.inner_name == 0 {
