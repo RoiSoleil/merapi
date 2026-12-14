@@ -39,6 +39,7 @@ fn compile(source: &str, major_version: u16) -> Option<Vec<Vec<u8>>> {
             find: 0,
             warn_on_access: false,
             string_concat_inline: false,
+            save_parameter_names: false,
             module_version: None,
         },
     );

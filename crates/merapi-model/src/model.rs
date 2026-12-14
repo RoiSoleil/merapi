@@ -3189,22 +3189,126 @@ impl Model {
         self.class_entry(class).name
     }
 
-    pub(crate) fn class_file_signature(&self, class: ClassId) -> Option<String> {
+    fn class_file_bytes(&self, class: ClassId) -> Option<Vec<u8>> {
         let name = self.class_name(class);
-        let bytes = match self.source(class) {
-            ClassSource::ClassPath(i) => {
-                self.class_path[*i as usize].read(name.as_str()).ok()??
-            }
+        match self.source(class) {
+            ClassSource::ClassPath(i) => self.class_path[*i as usize].read(name.as_str()).ok()?,
             ClassSource::Platform => {
                 let module = self.module_entry(self.class_entry(class).module).name;
-                self.platform
-                    .as_ref()?
-                    .class(module.as_str(), name.as_str())
-                    .ok()??
-                    .into_owned()
+                Some(
+                    self.platform
+                        .as_ref()?
+                        .class(module.as_str(), name.as_str())
+                        .ok()??
+                        .into_owned(),
+                )
             }
-            _ => return None,
+            ClassSource::Bytes(b) => Some(b.to_vec()),
+            _ => None,
+        }
+    }
+
+    pub fn class_file_parameter_names(
+        &self,
+        class: ClassId,
+        method: &MethodInfo,
+    ) -> Vec<(Symbol, bool)> {
+        let mut mp: Vec<(Option<Symbol>, u16)> = Vec::new();
+        let mut lvt: FxHashMap<u16, Symbol> = FxHashMap::default();
+        let mut desc_width = 0usize;
+        if let Ok(desc) = merapi_classfile::MethodDescriptor::parse(method.descriptor.as_str()) {
+            desc_width = desc
+                .parameters
+                .iter()
+                .map(|p| {
+                    let wide = p.dimensions == 0
+                        && matches!(
+                            p.element,
+                            merapi_classfile::ElementType::Base(
+                                merapi_classfile::BaseType::Long
+                                    | merapi_classfile::BaseType::Double
+                            )
+                        );
+                    if wide { 2 } else { 1 }
+                })
+                .sum();
+        }
+        if let Some(bytes) = self.class_file_bytes(class)
+            && let Ok(cf) = merapi_classfile::ClassFile::parse(&bytes)
+        {
+            let cp = &cf.constant_pool;
+            let found = cf.methods.iter().find(|m| {
+                m.name(cp)
+                    .is_ok_and(|n| n.as_bytes() == method.name.as_str().as_bytes())
+                    && m.descriptor(cp)
+                        .is_ok_and(|d| d.as_bytes() == method.descriptor.as_str().as_bytes())
+            });
+            for raw in found.iter().flat_map(|m| m.attributes.iter()) {
+                match raw.decode(cp) {
+                    Ok(merapi_classfile::Attribute::MethodParameters(table)) => {
+                        mp = table
+                            .iter()
+                            .filter(|p| p.access_flags & 0x9000 == 0)
+                            .map(|p| {
+                                let name = (p.name != 0)
+                                    .then(|| cp.utf8(p.name).ok())
+                                    .flatten()
+                                    .map(|n| Symbol::intern(&n.to_str_lossy()));
+                                (name, p.access_flags)
+                            })
+                            .collect();
+                    }
+                    Ok(merapi_classfile::Attribute::Code(code)) => {
+                        for raw in code.attributes.iter() {
+                            if let Ok(merapi_classfile::Attribute::LocalVariableTable(t)) =
+                                raw.decode(cp)
+                            {
+                                for e in t.iter().filter(|e| e.start_pc == 0) {
+                                    if let Ok(n) = cp.utf8(e.name) {
+                                        lvt.insert(e.index, Symbol::intern(&n.to_str_lossy()));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let width = |t: &crate::types::Type| match t {
+            crate::types::Type::Primitive(
+                crate::types::PrimitiveType::Long | crate::types::PrimitiveType::Double,
+            ) => 2,
+            _ => 1,
         };
+        let params_width: usize = method.params.iter().map(width).sum();
+        let mut lvt_index = usize::from(!method.flags.contains(crate::Flags::STATIC))
+            + desc_width.saturating_sub(params_width);
+        let mut out: Vec<(Symbol, bool)> = Vec::new();
+        for (k, t) in method.params.iter().enumerate() {
+            let flags = mp.get(k).map_or(0, |p| p.1);
+            let name = mp
+                .get(k)
+                .and_then(|p| p.0)
+                .or_else(|| lvt.get(&(lvt_index as u16)).copied())
+                .unwrap_or_else(|| {
+                    let mut prefix = String::from("arg");
+                    loop {
+                        let candidate = Symbol::intern(&format!("{prefix}{}", out.len()));
+                        if !out.iter().any(|(n, _)| *n == candidate) {
+                            break candidate;
+                        }
+                        prefix.push('$');
+                    }
+                });
+            out.push((name, flags & 0x0010 != 0));
+            lvt_index += width(t);
+        }
+        out
+    }
+
+    pub(crate) fn class_file_signature(&self, class: ClassId) -> Option<String> {
+        let bytes = self.class_file_bytes(class)?;
         let cf = merapi_classfile::ClassFile::parse(&bytes).ok()?;
         let cp = &cf.constant_pool;
         cf.attributes

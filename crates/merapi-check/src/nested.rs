@@ -236,38 +236,61 @@ pub fn anon_constructor(
         .unwrap_or_else(|| minfo.throws.clone());
     let anon = cx.sources.classes()[cx.index].anon_info();
     let enum_anon = minfo.flags.contains(Flags::PRIVATE);
-    let super_params: Vec<merapi_model::ParameterInfo> = if enum_anon {
-        Vec::new()
-    } else if let Some(ctor) = anon.as_ref().and_then(|a| a.super_ctor) {
-        cx.model
-            .complete(ctor.owner)
-            .ok()
-            .and_then(|info| {
-                info.methods
-                    .iter()
-                    .find(|m| m.name == ctor.name && m.descriptor == ctor.descriptor)
-            })
-            .map(|m| m.parameters.to_vec())
-            .unwrap_or_default()
+    let super_params: Vec<(Symbol, bool)> = anon
+        .as_ref()
+        .and_then(|a| a.super_ctor)
+        .and_then(|ctor| {
+            let info = cx.model.complete(ctor.owner).ok()?;
+            let m = info
+                .methods
+                .iter()
+                .find(|m| m.name == ctor.name && m.descriptor == ctor.descriptor)?;
+            if matches!(
+                cx.model.source(ctor.owner),
+                merapi_model::ClassSource::Source(_)
+            ) {
+                Some(
+                    m.parameters
+                        .iter()
+                        .enumerate()
+                        .map(|(j, p)| {
+                            (
+                                p.name.unwrap_or_else(|| Symbol::intern(&format!("arg{j}"))),
+                                p.flags.contains(Flags::FINAL),
+                            )
+                        })
+                        .collect(),
+                )
+            } else if cx.sources.options.save_parameter_names {
+                Some(cx.model.class_file_parameter_names(ctor.owner, m))
+            } else {
+                Some(
+                    (0..m.params.len())
+                        .map(|j| (Symbol::intern(&format!("arg{j}")), false))
+                        .collect(),
+                )
+            }
+        })
+        .unwrap_or_default();
+    let skip = if enum_anon {
+        2
     } else {
-        Vec::new()
+        usize::from(anon.as_ref().is_some_and(|a| a.super_outer.is_some()))
     };
-    let skip = usize::from(anon.as_ref().is_some_and(|a| a.super_outer.is_some()));
     let mut attr = Attr::new(cx, false);
     attr.in_ctor = true;
     attr.ret = Some(Type::Void);
     let mut params = Vec::new();
     for (i, ty) in ctor_params.iter().enumerate() {
-        let copied = if enum_anon {
-            None
-        } else {
-            i.checked_sub(skip).and_then(|j| super_params.get(j))
+        let copied = i.checked_sub(skip).and_then(|j| super_params.get(j));
+        let name = match (copied, enum_anon, i) {
+            (Some((name, _)), _, _) => *name,
+            (None, true, 0) => Symbol::intern("$enum$name"),
+            (None, true, 1) => Symbol::intern("$enum$ordinal"),
+            _ => Symbol::intern(&format!("x{i}")),
         };
-        let name = copied
-            .and_then(|p| p.name)
-            .unwrap_or_else(|| Symbol::intern(&format!("x{i}")));
-        let is_final = copied.is_some_and(|p| p.flags.contains(Flags::FINAL));
-        params.push(attr.declare_local(
+        let is_final = copied.is_some_and(|p| p.1);
+        let id = attr.declare_local(
             name,
             ty.clone(),
             pos,
@@ -278,7 +301,14 @@ pub fn anon_constructor(
                 has_init: true,
                 kind: VarKind::Param,
             },
-        ));
+        );
+        if enum_anon
+            && i < 2
+            && let Some(l) = attr.locals.get_mut(id.index())
+        {
+            l.synthetic = true;
+        }
+        params.push(id);
     }
     let mut stmts = Vec::new();
     if let (Some(anon), Some(sup)) = (&anon, cx.info.superclass_id())
@@ -328,7 +358,13 @@ pub fn anon_constructor(
     }
     let param_flags = if enum_anon {
         let mut f = vec![Flags::SYNTHETIC.0 as u16, Flags::SYNTHETIC.0 as u16];
-        f.extend(std::iter::repeat_n(0u16, params.len().saturating_sub(2)));
+        f.extend(params.iter().skip(2).map(|p| {
+            if attr.locals[p.index()].is_final {
+                Flags::FINAL.0 as u16
+            } else {
+                0
+            }
+        }));
         f
     } else {
         Vec::new()

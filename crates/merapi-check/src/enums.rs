@@ -351,12 +351,23 @@ impl Attr<'_, '_> {
                 };
                 let mut ctor_params = vec![string.clone(), int.clone()];
                 ctor_params.extend(param_types.iter().cloned());
+                let varargs = self
+                    .model()
+                    .complete(method.owner)
+                    .ok()
+                    .and_then(|info| {
+                        info.methods
+                            .iter()
+                            .find(|m| m.name == method.name && m.descriptor == method.descriptor)
+                            .map(|m| m.flags.contains(Flags::VARARGS))
+                    })
+                    .unwrap_or(false);
                 let info = AnonInfo {
                     superclass: Some(this_ty.clone()),
                     interfaces: Vec::new(),
                     ctor_params,
                     ctor_throws: thrown.to_vec(),
-                    varargs: false,
+                    varargs,
                     super_outer: None,
                     super_ctor: Some(method),
                     super_has_outer: false,

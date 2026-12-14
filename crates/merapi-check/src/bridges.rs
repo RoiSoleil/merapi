@@ -682,15 +682,15 @@ pub fn bridges(
         .map(|(m, imp)| {
             let impl_desc = imp.descriptor;
             let impl_owner = imp.owner;
+            let impl_params = impl_parameters(model, sources, imp);
             let mut locals = Vec::new();
             let mut params = Vec::new();
             for (i, p) in m.params.iter().enumerate() {
                 params.push(LocalId(locals.len() as u32));
-                let name = m
-                    .param_names
+                let name = impl_params
                     .get(i)
-                    .copied()
-                    .flatten()
+                    .and_then(|p| p.0)
+                    .or_else(|| m.param_names.get(i).copied().flatten())
                     .unwrap_or_else(|| Symbol::intern(&format!("x{i}")));
                 locals.push(LocalVar {
                     name,
@@ -774,7 +774,13 @@ pub fn bridges(
                 throws: m.throws.clone(),
                 signature: None,
                 frame: 0,
-                param_flags: vec![merapi_model::Flags::SYNTHETIC.0 as u16; param_count],
+                param_flags: (0..param_count)
+                    .map(|i| {
+                        let fin = impl_params.get(i).is_some_and(|p| p.1);
+                        (merapi_model::Flags::SYNTHETIC.0 | if fin { Flags::FINAL.0 } else { 0 })
+                            as u16
+                    })
+                    .collect(),
                 param_names: Vec::new(),
                 param_annos: Vec::new(),
             };
@@ -792,6 +798,41 @@ struct Translation<'a> {
     flowed: Vec<bool>,
     desugared: Vec<bool>,
     order: FxHashMap<ClassId, u32>,
+}
+
+fn impl_parameters(
+    model: &Model,
+    sources: &crate::enter::Sources,
+    imp: &M,
+) -> Vec<(Option<Symbol>, bool)> {
+    let Ok(info) = model.complete(imp.owner) else {
+        return Vec::new();
+    };
+    let Some(minfo) = info
+        .methods
+        .iter()
+        .find(|m| m.name == imp.name && m.descriptor == imp.descriptor)
+    else {
+        return Vec::new();
+    };
+    if matches!(
+        model.source(imp.owner),
+        merapi_model::ClassSource::Source(_)
+    ) {
+        minfo
+            .parameters
+            .iter()
+            .map(|p| (p.name, p.flags.contains(Flags::FINAL)))
+            .collect()
+    } else if sources.options.save_parameter_names {
+        model
+            .class_file_parameter_names(imp.owner, minfo)
+            .into_iter()
+            .map(|(n, f)| (Some(n), f))
+            .collect()
+    } else {
+        Vec::new()
+    }
 }
 
 fn translation_order(model: &Model, sources: &crate::enter::Sources) -> FxHashMap<ClassId, u32> {

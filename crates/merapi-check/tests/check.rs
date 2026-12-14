@@ -46,6 +46,7 @@ fn check(source: &str) -> Option<(Vec<ClassUnit>, Vec<Diagnostic>)> {
             find: 0,
             warn_on_access: false,
             string_concat_inline: false,
+            save_parameter_names: false,
             module_version: None,
         },
     );
@@ -101,6 +102,7 @@ fn check_inferred(source: &str) -> Option<Vec<Diagnostic>> {
             find: 0,
             warn_on_access: false,
             string_concat_inline: false,
+            save_parameter_names: false,
             module_version: None,
         },
     );
@@ -377,6 +379,7 @@ fn cyclic_supertype_annotation_applicability_skips_erroneous_targets() {
                 find: 0,
                 warn_on_access: false,
                 string_concat_inline: false,
+                save_parameter_names: false,
                 module_version: None,
             },
         );
@@ -461,6 +464,7 @@ fn cyclic_type_variables_on_annotation_and_enum() {
                 find: 0,
                 warn_on_access: false,
                 string_concat_inline: false,
+                save_parameter_names: false,
                 module_version: None,
             },
         );
@@ -591,6 +595,7 @@ fn deeply_nested_code_is_discovered_on_small_worker_stacks() {
                 find: 0,
                 warn_on_access: false,
                 string_concat_inline: false,
+                save_parameter_names: false,
                 module_version: None,
             },
         )

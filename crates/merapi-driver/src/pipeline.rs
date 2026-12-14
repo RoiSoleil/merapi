@@ -1661,6 +1661,7 @@ pub fn compile(
                     .iter()
                     .any(|f| f == "-XDexhaustivityMaxBaseChecks=0"),
                 string_concat_inline: options.string_concat_inline,
+                save_parameter_names: found || options.flags.iter().any(|f| f == "-parameters"),
                 module_version: options
                     .module_version
                     .as_deref()

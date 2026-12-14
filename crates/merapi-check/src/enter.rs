@@ -261,6 +261,7 @@ pub struct CheckOptions {
     pub find: u8,
     pub warn_on_access: bool,
     pub string_concat_inline: bool,
+    pub save_parameter_names: bool,
     pub module_version: Option<Symbol>,
 }
 
