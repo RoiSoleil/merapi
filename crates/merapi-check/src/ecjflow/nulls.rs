@@ -531,6 +531,75 @@ impl<'a> Nulls<'a> {
         found
     }
 
+    fn var_declared_tag(&self, v: TypeVarId) -> u8 {
+        let mut tag = 0u8;
+        match self.model.type_var_info(v).map(|i| i.owner) {
+            Some(TypeVarOwner::Class(c)) => {
+                let Ok(info) = self.model.complete(c) else {
+                    return 0;
+                };
+                let Some(index) = info.type_params.iter().position(|p| *p == v) else {
+                    return 0;
+                };
+                match self.env.units.get(&c) {
+                    Some(u) => {
+                        for tc in &u.annotations.class_types {
+                            if tc.target == TypeTarget::ClassTypeParameter(index as u8)
+                                && tc.path.is_empty()
+                            {
+                                tag |= self.anno_tag(tc.anno.ty) & MASK;
+                            }
+                        }
+                    }
+                    None => {
+                        for e in info.type_annos.iter().flat_map(|t| t.class.iter()) {
+                            if e.target == 0x00 && e.index as usize == index && e.path.is_empty() {
+                                tag |= self.desc_tag(e.ty.as_str()).0 & MASK;
+                            }
+                        }
+                    }
+                }
+            }
+            Some(TypeVarOwner::Method(m)) => {
+                let Some(minfo) = self.model.method(m) else {
+                    return 0;
+                };
+                let Some(index) = minfo.type_params.iter().position(|p| *p == v) else {
+                    return 0;
+                };
+                match self.env.units.get(&m.class) {
+                    Some(u) => {
+                        for ma in u.annotations.members.iter().filter(|ma| {
+                            !ma.field && ma.name == minfo.name && ma.descriptor == minfo.descriptor
+                        }) {
+                            for tc in &ma.types {
+                                if tc.target == TypeTarget::MethodTypeParameter(index as u8)
+                                    && tc.path.is_empty()
+                                {
+                                    tag |= self.anno_tag(tc.anno.ty) & MASK;
+                                }
+                            }
+                        }
+                    }
+                    None => {
+                        let info = self.model.complete(m.class).ok();
+                        let entries = info
+                            .as_ref()
+                            .and_then(|i| i.type_annos.as_ref())
+                            .and_then(|t| t.methods.get(m.index as usize));
+                        for e in entries.iter().flat_map(|e| e.iter()) {
+                            if e.target == 0x01 && e.index as usize == index && e.path.is_empty() {
+                                tag |= self.desc_tag(e.ty.as_str()).0 & MASK;
+                            }
+                        }
+                    }
+                }
+            }
+            None => {}
+        }
+        if tag == MASK { 0 } else { tag }
+    }
+
     fn var_default_tag(&self, v: TypeVarId) -> u8 {
         if !self.type_use {
             return 0;
@@ -546,7 +615,10 @@ impl<'a> Nulls<'a> {
             },
             None => 0,
         };
-        let tag = if bits & LOC_TYPE_PARAMETER != 0 {
+        let declared = self.var_declared_tag(v);
+        let tag = if declared != 0 {
+            declared
+        } else if bits & LOC_TYPE_PARAMETER != 0 {
             NONNULL
         } else {
             0
@@ -1472,7 +1544,10 @@ impl<'a> Nulls<'a> {
                     return s;
                 };
                 s.push_str(info.name.as_str());
-                if let Some(b) = &info.class_bound {
+                let class_bound = info.class_bound.as_ref().filter(
+                    |b| !matches!(b, Type::Class(ct) if ct.class == self.model.object_class()),
+                );
+                if let Some(b) = class_bound {
                     s.push_str(" extends ");
                     s.push_str(&self.render_annotated(&self.from_type(b), short));
                     for i in info.interface_bounds.iter() {
