@@ -14014,3 +14014,40 @@ The enum E already defines the method values() implicitly
 "#,
     );
 }
+
+#[test]
+fn final_type_parameter_bounds_warn_like_ecj() {
+    ecj_exact(
+        "class T<A extends String> {
+	<U extends Integer> void m() {}
+	<V extends Comparable<V>> void n() {}
+	enum E { X }
+	record R() {}
+	<W extends E, Y extends R> void o() {}
+}
+",
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class T<A extends String> {
+	                  ^^^^^^
+The type parameter A should not be bounded by the final type String. Final types cannot be further extended
+----------
+2. WARNING in T.java (at line 2)
+	<U extends Integer> void m() {}
+	           ^^^^^^^
+The type parameter U should not be bounded by the final type Integer. Final types cannot be further extended
+----------
+3. WARNING in T.java (at line 6)
+	<W extends E, Y extends R> void o() {}
+	           ^
+The type parameter W should not be bounded by the final type T.E. Final types cannot be further extended
+----------
+4. WARNING in T.java (at line 6)
+	<W extends E, Y extends R> void o() {}
+	                        ^
+The type parameter Y should not be bounded by the final type T.R. Final types cannot be further extended
+----------
+4 problems (4 warnings)
+"#,
+    );
+}

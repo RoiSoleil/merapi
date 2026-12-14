@@ -212,6 +212,10 @@ pub const METHOD_REDUCES_VISIBILITY: MessageKey = ecj(
     "W4589",
     "Cannot reduce the visibility of the inherited method from {0}",
 );
+pub const FINAL_BOUND_FOR_TYPE_VARIABLE: MessageKey = ecj(
+    "W4592",
+    "The type parameter {0} should not be bounded by the final type {1}. Final types cannot be further extended",
+);
 pub const ENUM_SPECIAL_METHOD: MessageKey = ecj(
     "W4593",
     "The enum {2} already defines the method {0}({1}) implicitly",

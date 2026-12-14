@@ -5810,6 +5810,31 @@ impl Sources {
                     );
                     continue;
                 }
+                if j == 0
+                    && self.options.ecj.active
+                    && let Type::Class(c) = &ty
+                    && let (false, is_final) = self.source_flags(scope.model, c.class)
+                    && (is_final
+                        || self
+                            .class_index(c.class)
+                            .is_some_and(|i| self.classes()[i].node.kind == RECORD_DECL))
+                {
+                    self.ecj_warn(
+                        Diagnostic::warning(crate::ecj_messages::FINAL_BOUND_FOR_TYPE_VARIABLE)
+                            .arg(vars[start + i].name.as_str())
+                            .arg({
+                                let mut shown = scope.ecj_short_class_name(c.class);
+                                if !c.args.is_empty() {
+                                    let types = Types::new(scope.model, &self.syms);
+                                    let args: Vec<String> =
+                                        c.args.iter().map(|a| types.display(a)).collect();
+                                    shown = format!("{shown}<{}>", args.join(","));
+                                }
+                                shown
+                            })
+                            .at(Span::new(file, crate::unused::trimmed_range(b.syntax()))),
+                    );
+                }
                 if j == 0 {
                     match &ty {
                         Type::TypeVar(_) => {
