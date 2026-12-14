@@ -7016,6 +7016,17 @@ impl TypeScope<'_> {
         if top(here) == top(c) {
             return None;
         }
+        if self.sources.options.ecj.active {
+            return Some(
+                Diagnostic::error(messages::ECJ_TYPE_NOT_VISIBLE)
+                    .arg(Self::qualified_type_name(ct))
+                    .at(span(
+                        self.file_id(),
+                        crate::attr::start(ct.syntax()),
+                        Self::class_type_name_end(ct),
+                    )),
+            );
+        }
         let types = crate::types::Types::new(self.model, &self.sources.syms);
         let shown = |x: ClassId| types.class_display(x);
         Some(

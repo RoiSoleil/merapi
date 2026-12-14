@@ -1385,18 +1385,23 @@ impl<'a> Attr<'a, '_> {
                 .iter()
                 .find_map(|t| self.inaccessible_member_class(t))
             {
-                let env_node = node
-                    .parent()
-                    .filter(|p| p.kind() == ARG_LIST)
-                    .and_then(|p| p.parent())
-                    .unwrap_or_else(|| node.clone());
-                let at = self.span_at(crate::attr::pref(&env_node), &env_node);
-                let key = Self::access_error_key(flags);
-                let shown = [
-                    self.types().class_symbol(c),
-                    self.types().class_symbol(owner),
-                ];
-                self.error(key, at, &shown);
+                if self.syms().ecj {
+                    let shown = self.model().class_name(c).as_str().replace('/', ".");
+                    self.error(messages::ECJ_TYPE_NOT_VISIBLE, anon_at, &[shown]);
+                } else {
+                    let env_node = node
+                        .parent()
+                        .filter(|p| p.kind() == ARG_LIST)
+                        .and_then(|p| p.parent())
+                        .unwrap_or_else(|| node.clone());
+                    let at = self.span_at(crate::attr::pref(&env_node), &env_node);
+                    let key = Self::access_error_key(flags);
+                    let shown = [
+                        self.types().class_symbol(c),
+                        self.types().class_symbol(owner),
+                    ];
+                    self.error(key, at, &shown);
+                }
             }
             if sup_info.is_interface() {
                 info.superclass = Some(self.syms().object_type());

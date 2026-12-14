@@ -682,6 +682,83 @@ fn protected_member_type_via_type_variable_in_declaration_like_ecj() {
 }
 
 #[test]
+fn private_member_type_in_qualified_name_like_ecj() {
+    let files = [
+        (
+            "A.java",
+            "class A { private static class Hidden {} private class HiddenNS {} public static class Mid { private static class Deep {} private class DeepNS {} Deep deepOk; DeepNS deepNsOk; } Hidden ok; HiddenNS okNs; }",
+        ),
+        (
+            "B.java",
+            "class B { A.Hidden a; A.HiddenNS b; A.Mid.Deep c; A.Mid.DeepNS d; }",
+        ),
+        (
+            "C.java",
+            "class C<T extends A> { T.Hidden a; T.HiddenNS b; }",
+        ),
+    ];
+    let Some(lines) = ecj_problems(&files, &["--release", "21"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "The type A.Hidden is not visible",
+            "The type A.HiddenNS is not visible",
+            "The type A.Mid.Deep is not visible",
+            "The type A.Mid.DeepNS is not visible",
+            "The type T.Hidden is not visible",
+            "The type T.HiddenNS is not visible",
+        ]
+    );
+}
+
+#[test]
+fn inaccessible_member_type_inferred_for_diamond_anonymous_like_ecj() {
+    let files = [
+        (
+            "A.java",
+            "package p; public class A { private static class Hidden {} protected static class Prot {} static class Pkg {} public Hidden getHidden() { return null; } public Prot getProt() { return null; } public Pkg getPkg() { return null; } }",
+        ),
+        (
+            "B.java",
+            "class Sup<T> { Sup(T t) {} } class B { Object a = new Sup<>(new p.A().getHidden()) {}; Object b = new Sup<>(new p.A().getProt()) {}; Object c = new Sup<>(new p.A().getPkg()) {}; }",
+        ),
+    ];
+    let Some(lines) = ecj_problems(&files, &["--release", "21"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "The type p.A$Hidden is not visible",
+            "The type p.A$Prot is not visible",
+            "The type p.A$Pkg is not visible",
+        ]
+    );
+    let files = [
+        (
+            "A.java",
+            "class A { private class HiddenNS {} public static class Mid { private static class Deep {} public Deep get() { return null; } } public HiddenNS getNs() { return null; } }",
+        ),
+        (
+            "B.java",
+            "class Sup<T> { Sup(T t) {} } class B { Object a = new Sup<>(new A().getNs()) {}; Object b = new Sup<>(new A.Mid().get()) {}; }",
+        ),
+    ];
+    let Some(lines) = ecj_problems(&files, &["--release", "21"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "The type A$HiddenNS is not visible",
+            "The type A$Mid$Deep is not visible",
+        ]
+    );
+}
+
+#[test]
 fn qualified_member_missing_bound_does_not_tag_method_reference() {
     let source = "import java.util.List;
 interface F { Object m(String s); }
