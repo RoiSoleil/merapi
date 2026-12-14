@@ -139,6 +139,16 @@ impl Model {
     }
 
     pub fn superclass_chain(&self, class: ClassId) -> Result<Vec<ClassId>> {
+        let cached = self.superclass_chains.read().get(&class).cloned();
+        if let Some(found) = cached {
+            if self.completion_reads_tracked() {
+                self.complete(class)?;
+                for &c in found.iter() {
+                    self.complete(c)?;
+                }
+            }
+            return Ok(found.iter().copied().collect());
+        }
         let mut out = Vec::new();
         let mut current = self.superclass(class)?;
         while let Some(c) = current {
@@ -148,6 +158,9 @@ impl Model {
             out.push(c);
             current = self.superclass(c)?;
         }
+        self.superclass_chains
+            .write()
+            .insert(class, Arc::from(out.as_slice()));
         Ok(out)
     }
 
@@ -156,9 +169,23 @@ impl Model {
     }
 
     fn self_and_supertypes_tracked(&self, class: ClassId) -> Result<(Vec<ClassId>, bool)> {
+        let cached = self.supertype_closures.read().get(&class).cloned();
+        if let Some(found) = cached {
+            if self.completion_reads_tracked() {
+                for &c in found.iter() {
+                    let _ = self.complete(c);
+                }
+            }
+            return Ok((found.iter().copied().collect(), true));
+        }
         self.complete(class)?;
         let mut out = vec![class];
         let (_, complete_ok) = self.close_supertypes_tracked(&mut out, None);
+        if complete_ok {
+            self.supertype_closures
+                .write()
+                .insert(class, Arc::from(out.as_slice()));
+        }
         Ok((out, complete_ok))
     }
 

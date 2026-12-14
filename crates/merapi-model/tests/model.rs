@@ -1509,13 +1509,22 @@ fn model_cache_hits_record_newer_class_file_reads() {
         &["q/Outer", "q/N"],
     );
     let first = 1 << 4 | 2;
-    let ops: [(&str, &str, &str, CacheOp); 3] = [
+    let ops: [(&str, &str, &str, CacheOp); 6] = [
         ("formals", "q/Outer$In", "Outer", &|m, c| drop(m.formals(c))),
         ("declared_type", "q/Outer$In", "Outer", &|m, c| {
             drop(m.declared_type(c))
         }),
         ("methods_named", "q/Y", "N", &|m, c| {
             drop(m.methods_named(c, "nm"))
+        }),
+        ("superclass_chain", "q/Y", "N", &|m, c| {
+            drop(m.superclass_chain(c))
+        }),
+        ("self_and_supertypes", "q/Y", "N", &|m, c| {
+            drop(m.self_and_supertypes(c))
+        }),
+        ("is_subclass", "q/Y", "N", &|m, c| {
+            drop(m.is_subclass(c, m.object_class()))
         }),
     ];
     for (name, class, newer, op) in ops {
