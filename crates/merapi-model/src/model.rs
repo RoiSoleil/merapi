@@ -3516,6 +3516,15 @@ impl Model {
     #[inline]
     fn completed(&self, class: ClassId) -> Option<&ClassInfo> {
         let entry = self.class_entry(class);
+        self.completed_entry(class, entry)
+    }
+
+    #[inline]
+    fn completed_entry<'a>(
+        &'a self,
+        class: ClassId,
+        entry: &'a ClassEntry,
+    ) -> Option<&'a ClassInfo> {
         if self.classfile_lint.load(Ordering::Relaxed) != 0 {
             self.note_first_read(entry);
         }
@@ -3543,7 +3552,7 @@ impl Model {
         let entry = self.class_entry(class);
         if let Some(f) = entry.formals.get() {
             if self.completion_reads_tracked() {
-                self.replay_outer_reads(class);
+                self.replay_outer_reads(class, entry);
             }
             return f.clone();
         }
@@ -3562,22 +3571,28 @@ impl Model {
 
     #[cold]
     #[inline(never)]
-    fn replay_outer_reads(&self, class: ClassId) {
-        let mut current = class;
+    fn replay_outer_reads(&self, class: ClassId, entry: &ClassEntry) {
+        let mut class = class;
+        let mut entry = entry;
+        let Some(mut info) = self.completed_entry(class, entry) else {
+            return;
+        };
         for _ in 0..=256 {
-            let Some(info) = self.completed(current) else {
-                return;
-            };
             let crate::Nesting::Member { outer } = info.nesting else {
                 return;
             };
             if info.flags.contains(Flags::STATIC) || info.is_interface() {
                 return;
             }
-            match self.completed(outer) {
-                Some(outer_info) if !outer_info.is_interface() => current = outer,
-                _ => return,
+            class = outer;
+            entry = self.class_entry(class);
+            let Some(outer_info) = self.completed_entry(class, entry) else {
+                return;
+            };
+            if outer_info.is_interface() {
+                return;
             }
+            info = outer_info;
         }
     }
 
@@ -3613,7 +3628,7 @@ impl Model {
         let entry = self.class_entry(class);
         if let Some(t) = entry.declared.get() {
             if self.completion_reads_tracked() {
-                self.replay_outer_reads(class);
+                self.replay_outer_reads(class, entry);
             }
             return t.clone();
         }
