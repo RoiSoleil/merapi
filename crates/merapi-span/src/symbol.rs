@@ -3,15 +3,27 @@ use std::hash::BuildHasher;
 use std::num::NonZeroU32;
 use std::ptr;
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicUsize, Ordering};
 
 use parking_lot::Mutex;
 use rustc_hash::FxBuildHasher;
 
 const SHARDS: usize = 64;
-const FIRST_BUCKET: u32 = 5;
-const BUCKETS: usize = 28;
 const INITIAL_CAPACITY: usize = 32;
+const PAGE_SHIFT: u32 = 10;
+const PAGE_SIZE: usize = 1 << PAGE_SHIFT;
+const PAGE_MASK: usize = PAGE_SIZE - 1;
+const PAGE_COUNT: usize = 8192;
+const MAX_SYMBOLS: usize = PAGE_SIZE * PAGE_COUNT;
+
+struct TextSlot {
+    ptr: AtomicPtr<u8>,
+    len: AtomicUsize,
+}
+
+struct TextPage {
+    slots: [TextSlot; PAGE_SIZE],
+}
 
 struct Entry {
     hash: u64,
@@ -39,7 +51,7 @@ struct Shard {
 
 struct Interner {
     shards: Box<[Shard]>,
-    buckets: [AtomicPtr<AtomicPtr<Entry>>; BUCKETS],
+    pages: [AtomicPtr<TextPage>; PAGE_COUNT],
     next: AtomicU32,
     grow: Mutex<()>,
 }
@@ -51,21 +63,10 @@ static INTERNER: LazyLock<Interner> = LazyLock::new(|| Interner {
             count: Mutex::new(0),
         })
         .collect(),
-    buckets: std::array::from_fn(|_| AtomicPtr::new(ptr::null_mut())),
+    pages: std::array::from_fn(|_| AtomicPtr::new(ptr::null_mut())),
     next: AtomicU32::new(0),
     grow: Mutex::new(()),
 });
-
-fn locate(index: u32) -> (usize, usize) {
-    let shifted = u64::from(index) + (1 << FIRST_BUCKET);
-    let bucket = 63 - shifted.leading_zeros() - FIRST_BUCKET;
-    let offset = shifted - (1u64 << (bucket + FIRST_BUCKET));
-    (bucket as usize, offset as usize)
-}
-
-fn bucket_len(bucket: usize) -> usize {
-    1usize << (bucket as u32 + FIRST_BUCKET)
-}
 
 unsafe fn find<'a>(table: &'a Table, hash: u64, text: &str) -> Option<&'a Entry> {
     let mask = table.slots.len() - 1;
@@ -101,22 +102,30 @@ unsafe fn insert_into(table: &Table, entry: *mut Entry) {
 }
 
 impl Interner {
-    fn bucket(&self, bucket: usize) -> *mut AtomicPtr<Entry> {
-        let ptr = self.buckets[bucket].load(Ordering::Acquire);
-        if !ptr.is_null() {
-            return ptr;
+    fn page(&self, page_index: usize) -> *mut TextPage {
+        let page = self.pages[page_index].load(Ordering::Acquire);
+        if !page.is_null() {
+            return page;
         }
+        self.alloc_page(page_index)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn alloc_page(&self, page_index: usize) -> *mut TextPage {
         let _guard = self.grow.lock();
-        let ptr = self.buckets[bucket].load(Ordering::Acquire);
-        if !ptr.is_null() {
-            return ptr;
+        let page = self.pages[page_index].load(Ordering::Acquire);
+        if !page.is_null() {
+            return page;
         }
-        let slots: Box<[AtomicPtr<Entry>]> = (0..bucket_len(bucket))
-            .map(|_| AtomicPtr::new(ptr::null_mut()))
-            .collect();
-        let ptr = Box::leak(slots).as_mut_ptr();
-        self.buckets[bucket].store(ptr, Ordering::Release);
-        ptr
+        let page = Box::into_raw(Box::new(TextPage {
+            slots: std::array::from_fn(|_| TextSlot {
+                ptr: AtomicPtr::new(ptr::null_mut()),
+                len: AtomicUsize::new(0),
+            }),
+        }));
+        self.pages[page_index].store(page, Ordering::Release);
+        page
     }
 
     #[inline]
@@ -157,12 +166,17 @@ impl Interner {
             table = new;
         }
         let index = self.next.fetch_add(1, Ordering::Relaxed);
+        let index_usize = index as usize;
+        if index_usize >= MAX_SYMBOLS {
+            panic!("symbol table overflow");
+        }
         let text: &'static str = Box::leak(text.to_owned().into_boxed_str());
         let symbol = Symbol(NonZeroU32::new(index + 1).expect("symbol table overflow"));
         let entry = Box::into_raw(Box::new(Entry { hash, text, symbol }));
-        let (bucket, offset) = locate(index);
-        let slots = self.bucket(bucket);
-        unsafe { (*slots.add(offset)).store(entry, Ordering::Release) };
+        let page = self.page(index_usize >> PAGE_SHIFT);
+        let slot = unsafe { &(*page).slots[index_usize & PAGE_MASK] };
+        slot.len.store(text.len(), Ordering::Relaxed);
+        slot.ptr.store(text.as_ptr() as *mut u8, Ordering::Release);
         unsafe { insert_into(&*table, entry) };
         *count += 1;
         symbol
@@ -170,10 +184,12 @@ impl Interner {
 
     #[inline]
     fn resolve(&self, symbol: Symbol) -> &'static str {
-        let (bucket, offset) = locate(symbol.0.get() - 1);
-        let slots = self.buckets[bucket].load(Ordering::Acquire);
-        let entry = unsafe { (*slots.add(offset)).load(Ordering::Acquire) };
-        unsafe { (*entry).text }
+        let index = (symbol.0.get() - 1) as usize;
+        let page = self.pages[(index >> PAGE_SHIFT) & (PAGE_COUNT - 1)].load(Ordering::Acquire);
+        let slot = unsafe { &(*page).slots[index & PAGE_MASK] };
+        let ptr = slot.ptr.load(Ordering::Acquire);
+        let len = slot.len.load(Ordering::Relaxed);
+        unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len)) }
     }
 }
 
@@ -212,7 +228,7 @@ impl From<&str> for Symbol {
 
 #[cfg(test)]
 mod tests {
-    use super::{Symbol, locate};
+    use super::Symbol;
 
     #[test]
     fn interning_is_stable() {
@@ -260,14 +276,5 @@ mod tests {
             assert_eq!(sym.as_str(), s);
             assert_eq!(Symbol::intern(s), *sym);
         }
-    }
-
-    #[test]
-    fn locate_covers_buckets() {
-        assert_eq!(locate(0), (0, 0));
-        assert_eq!(locate(31), (0, 31));
-        assert_eq!(locate(32), (1, 0));
-        assert_eq!(locate(95), (1, 63));
-        assert_eq!(locate(96), (2, 0));
     }
 }
