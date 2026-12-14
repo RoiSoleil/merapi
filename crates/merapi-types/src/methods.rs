@@ -161,6 +161,7 @@ impl Types<'_> {
                 }
                 if let Type::Class(c) = site
                     && c.outer.is_none()
+                    && owner != self.syms.object
                 {
                     if c.class == owner {
                         if c.args.is_empty() {

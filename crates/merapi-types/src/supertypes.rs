@@ -582,4 +582,22 @@ mod tests {
             vec![long]
         );
     }
+
+    #[test]
+    fn member_subst_erases_synthetic_object() {
+        let model = Model::new(ModelOptions::default()).unwrap();
+        let object = model
+            .define_class(
+                ModuleId::UNNAMED,
+                "java/lang/Object",
+                ClassSource::Source(Arc::new(Variadic { count: 1 })),
+            )
+            .unwrap();
+        let types = Types::new(&model);
+        let site = Type::parameterized(object, vec![Type::Primitive(PrimitiveType::Int)], None);
+        assert!(matches!(
+            types.member_subst(&site, object),
+            crate::methods::MemberSubst::Erase
+        ));
+    }
 }
