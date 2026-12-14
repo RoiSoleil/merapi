@@ -15143,3 +15143,158 @@ The component accessor method y() of record class U should be tagged with @Overr
 "#,
     );
 }
+
+#[test]
+fn diamond_in_type_positions_like_ecj() {
+    let sub = (
+        "Sub.java",
+        "class Sub { static class Inner<X> {} static class Plain {} }\ninterface II<X> {}\n",
+    );
+    let syntax = "Syntax error on token \"<\", ? expected after this token";
+    let incorrect = "Incorrect number of arguments for type Sub.Inner<X>; it cannot be parameterized with arguments <>";
+    let not_generic =
+        "The type Sub.Plain is not generic; it cannot be parameterized with arguments <>";
+    for (src, expected) in [
+        ("class C { Sub.Inner<> f; }\n", &[incorrect][..]),
+        ("class C { Sub.Plain<> f; }\n", &[not_generic][..]),
+        (
+            "class C { java.util.List<> f; }\n",
+            &[
+                "Incorrect number of arguments for type List<E>; it cannot be parameterized with arguments <>",
+            ][..],
+        ),
+        (
+            "class C { void m() { Sub.Inner<> x; } }\n",
+            &[incorrect][..],
+        ),
+        (
+            "class C { Sub.Inner<> m() { return null; } }\n",
+            &[incorrect][..],
+        ),
+        ("class C { void m(Sub.Inner<> p) {} }\n", &[incorrect][..]),
+        ("class C { C(Sub.Inner<> p) {} }\n", &[incorrect][..]),
+        ("class C extends Sub.Inner<> {}\n", &[incorrect][..]),
+        (
+            "class C extends java.util.ArrayList<> {}\n",
+            &[
+                "Incorrect number of arguments for type ArrayList<E>; it cannot be parameterized with arguments <>",
+            ][..],
+        ),
+        (
+            "class C implements II<> {}\n",
+            &[
+                "Incorrect number of arguments for type II<X>; it cannot be parameterized with arguments <>",
+            ][..],
+        ),
+        (
+            "class C implements java.util.List<> {}\n",
+            &[
+                "Incorrect number of arguments for type List<E>; it cannot be parameterized with arguments <>",
+            ][..],
+        ),
+        (
+            "interface C extends II<> {}\n",
+            &[
+                "Incorrect number of arguments for type II<X>; it cannot be parameterized with arguments <>",
+            ][..],
+        ),
+        (
+            "class C { java.util.List<Sub.Inner<>> f; }\n",
+            &[syntax][..],
+        ),
+        (
+            "class C { java.util.List<Sub.Inner<> > f; }\n",
+            &[incorrect][..],
+        ),
+        (
+            "class C { java.util.List<java.util.List<Sub.Inner<>>> f; }\n",
+            &[syntax][..],
+        ),
+        (
+            "class C { java.util.List<java.util.List<Sub.Inner<> > > f; }\n",
+            &[incorrect][..],
+        ),
+        (
+            "class C { java.util.List<? extends Sub.Inner<>> f; }\n",
+            &[syntax][..],
+        ),
+        (
+            "class C { java.util.List<? extends Sub.Inner<> > f; }\n",
+            &[incorrect][..],
+        ),
+        (
+            "class C { java.util.List<? super Sub.Inner<> > f; }\n",
+            &[incorrect][..],
+        ),
+        ("class C { Sub.Inner<>[] f; }\n", &[incorrect][..]),
+        (
+            "class C { java.util.List<Sub.Inner<>[]> f; }\n",
+            &[incorrect][..],
+        ),
+        (
+            "class C { java.util.Map<String, Sub.Inner<>> f; }\n",
+            &[syntax][..],
+        ),
+        (
+            "class C { java.util.Map<String, Sub.Inner<> > f; }\n",
+            &[incorrect][..],
+        ),
+        (
+            "@java.lang.annotation.Target({java.lang.annotation.ElementType.TYPE_USE, java.lang.annotation.ElementType.FIELD}) @interface TA {}\nclass C { @TA Sub.Inner<> f; }\n",
+            &[incorrect][..],
+        ),
+        (
+            "@java.lang.annotation.Target({java.lang.annotation.ElementType.TYPE_USE, java.lang.annotation.ElementType.FIELD}) @interface TA {}\nclass C { Sub.@TA Inner<> f; }\n",
+            &[incorrect][..],
+        ),
+        (
+            "class Outer<X> { class Inner<Y> {} }\nclass C { Outer<String>.Inner<> f; }\n",
+            &[
+                "Incorrect number of arguments for type Outer<String>.Inner; it cannot be parameterized with arguments <>",
+            ][..],
+        ),
+        (
+            "class Outer<X> { class Inner<Y> {} Inner<> f; }\n",
+            &[
+                "Incorrect number of arguments for type Outer<X>.Inner<Y>; it cannot be parameterized with arguments <>",
+            ][..],
+        ),
+        (
+            "class C<T> { T<> f; }\n",
+            &["The type T is not generic; it cannot be parameterized with arguments <>"][..],
+        ),
+        ("record C(Sub.Inner<> f) {}\n", &[incorrect][..]),
+        (
+            "class C { void m() throws Sub.Inner<> {} }\n",
+            &[incorrect][..],
+        ),
+        (
+            "class C { boolean m(Object o) { return o instanceof Sub.Inner<>; } }\n",
+            &[incorrect][..],
+        ),
+        (
+            "class C { Sub.Inner<> a; Sub.Inner<> b; }\n",
+            &[incorrect, incorrect][..],
+        ),
+        (
+            "class C { Missing<> f; }\n",
+            &["Missing cannot be resolved to a type"][..],
+        ),
+    ] {
+        let Some(lines) = ecj_problems(&[sub, ("C.java", src)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines.as_slice(), expected, "{src}");
+    }
+    for src in [
+        "class C { Sub.Inner<String> f = new Sub.Inner<>(); }\n",
+        "class C { Object o = new Sub.Inner<>() {}; }\n",
+        "class Outer<X> { class Inner<Y> {} }\nclass C { Object m(Outer<String> o) { return o.new Inner<>(); } }\n",
+        "class C { Sub.Inner<String> f; <U> U pick(U u) { return u; } Object m() { return this.<Sub.Inner<String>>pick(f); } }\n",
+    ] {
+        let Some(lines) = ecj_problems(&[sub, ("C.java", src)], &["--release", "21"]) else {
+            return;
+        };
+        assert_eq!(lines, Vec::<String>::new(), "{src}");
+    }
+}

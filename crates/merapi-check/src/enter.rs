@@ -5989,54 +5989,6 @@ impl Sources {
             }
             for (j, b) in bounds.iter().enumerate() {
                 let ty = scope.resolve_type(b, diagnostics);
-                if self.options.ecj.active {
-                    let mut diamond_diags = 0;
-                    for node in b.syntax().descendants() {
-                        if node.kind() != CLASS_TYPE {
-                            continue;
-                        }
-                        let Some(ct) = ast::ClassType::cast(node) else {
-                            continue;
-                        };
-                        if !ct.type_arguments().is_some_and(|args| args.is_diamond()) {
-                            continue;
-                        }
-                        let mut sink = Vec::new();
-                        let resolved =
-                            scope.resolve_type(&ast::Type::ClassType(ct.clone()), &mut sink);
-                        let Some(class) = resolved.class_id() else {
-                            continue;
-                        };
-                        let formals = scope.param_count(class);
-                        let name = if let Some(index) = self.class_index(class) {
-                            let mut name = scope.ecj_short_class_name(class);
-                            if formals != 0 {
-                                let vars: Vec<_> = self
-                                    .class_vars(index)
-                                    .iter()
-                                    .map(|(n, _)| n.as_str())
-                                    .collect();
-                                name.push_str(&format!("<{}>", vars.join(",")));
-                            }
-                            name
-                        } else {
-                            crate::unused::Short(scope.model).short_class(class)
-                        };
-                        let error = if formals == 0 {
-                            Diagnostic::error(messages::TYPE_DOESNT_TAKE_PARAMS)
-                        } else {
-                            Diagnostic::error(messages::WRONG_NUMBER_TYPE_ARGS)
-                                .arg(formals.to_string())
-                        };
-                        diagnostics
-                            .push(error.arg(name).arg("").at(scope.supertype_name_span(&ct)));
-                        diamond_diags += 1;
-                    }
-                    if diamond_diags > 0 {
-                        bound_diagnosed = true;
-                        continue;
-                    }
-                }
                 if matches!(ty, Type::Error) {
                     bound_diagnosed = true;
                     if j == 0 {
@@ -9929,6 +9881,131 @@ impl TypeScope<'_> {
         }
     }
 
+    fn ecj_diamond_exempt(ct: &ast::ClassType) -> bool {
+        if ct.syntax().parent().is_some_and(|p| p.kind() == CLASS_TYPE) {
+            return false;
+        }
+        ct.syntax()
+            .ancestors()
+            .skip(1)
+            .find(|a| a.kind() != CLASS_TYPE)
+            .is_some_and(|a| a.kind() == NEW_EXPR)
+    }
+
+    fn ecj_diamond_outer(&self, ty: &Type) -> String {
+        let types = Types::new(self.model, &self.sources.syms);
+        match ty {
+            Type::Class(c) => {
+                let mut out = match &c.outer {
+                    Some(o) => format!(
+                        "{}.{}",
+                        self.ecj_diamond_outer(o),
+                        types.simple_name(c.class)
+                    ),
+                    None => types.simple_name(c.class),
+                };
+                if !c.args.is_empty() {
+                    out.push('<');
+                    out.push_str(
+                        &c.args
+                            .iter()
+                            .map(|a| self.ecj_diamond_outer(a))
+                            .collect::<Vec<_>>()
+                            .join(","),
+                    );
+                    out.push('>');
+                }
+                out
+            }
+            Type::TypeVar(v) => self
+                .vars
+                .iter()
+                .rev()
+                .find(|(_, id, _)| id == v)
+                .map(|(n, _, _)| n.as_str().to_string())
+                .or_else(|| {
+                    self.sources
+                        .class_index(v.class)
+                        .and_then(|i| self.sources.class_vars(i).get(v.index as usize))
+                        .map(|(n, _)| n.as_str().to_string())
+                })
+                .or_else(|| {
+                    self.model
+                        .type_var_info(*v)
+                        .map(|info| info.name.to_string())
+                })
+                .unwrap_or_else(|| "?".to_string()),
+            Type::Array(e) => format!("{}[]", self.ecj_diamond_outer(e)),
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Unbounded => "?".to_string(),
+                Wildcard::Extends(b) => format!("? extends {}", self.ecj_diamond_outer(b)),
+                Wildcard::Super(b) => format!("? super {}", self.ecj_diamond_outer(b)),
+            },
+            Type::Primitive(p) => p.keyword().to_string(),
+            Type::Void => "void".to_string(),
+            other => types.display(other),
+        }
+    }
+
+    fn ecj_diamond_diag(
+        &self,
+        ct: &ast::ClassType,
+        class: ClassId,
+        outer: &Option<Type>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        let formals = self.param_count(class);
+        let types = Types::new(self.model, &self.sources.syms);
+        let vars: Vec<String> = if let Some(index) = self.sources.class_index(class) {
+            self.sources
+                .class_vars(index)
+                .iter()
+                .map(|(n, _)| n.as_str().to_string())
+                .collect()
+        } else {
+            self.model
+                .complete(class)
+                .map(|info| {
+                    info.type_params
+                        .iter()
+                        .filter_map(|v| self.model.type_var_info(*v))
+                        .map(|info| info.name.to_string())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let name = if let Some(outer) = outer {
+            let mut name = format!(
+                "{}.{}",
+                self.ecj_diamond_outer(outer),
+                types.simple_name(class)
+            );
+            if ct.qualifier().is_none() && formals != 0 {
+                name.push_str(&format!("<{}>", vars.join(",")));
+            }
+            name
+        } else if self.sources.class_index(class).is_some() {
+            let mut name = self.ecj_short_class_name(class);
+            if formals != 0 {
+                name.push_str(&format!("<{}>", vars.join(",")));
+            }
+            name
+        } else {
+            crate::unused::Short(self.model).short_class(class)
+        };
+        let error = if formals == 0 {
+            Diagnostic::error(messages::TYPE_DOESNT_TAKE_PARAMS)
+                .arg(name)
+                .arg("")
+        } else {
+            Diagnostic::error(messages::WRONG_NUMBER_TYPE_ARGS)
+                .arg(formals.to_string())
+                .arg(name)
+                .arg("")
+        };
+        diagnostics.push(error.at(self.supertype_name_span(ct)));
+    }
+
     fn resolve_generic_class_inner(
         &self,
         ct: &ast::ClassType,
@@ -10018,14 +10095,19 @@ impl TypeScope<'_> {
                             return (Type::Error, false);
                         }
                         if let Some(args) = ct.type_arguments() {
+                            let at = if args.is_diamond() {
+                                token_span(self.file_id(), &tok)
+                            } else {
+                                node_span(
+                                    self.file_id(),
+                                    args.syntax().text_range().start(),
+                                    ct.syntax(),
+                                )
+                            };
                             diagnostics.push(
                                 Diagnostic::error(messages::TYPE_DOESNT_TAKE_PARAMS)
                                     .arg(name)
-                                    .at(node_span(
-                                        self.file_id(),
-                                        args.syntax().text_range().start(),
-                                        ct.syntax(),
-                                    )),
+                                    .at(at),
                             );
                             return (Type::Error, false);
                         }
@@ -10384,6 +10466,15 @@ impl TypeScope<'_> {
             };
         };
         if args.is_diamond() {
+            if self.sources.options.ecj.active
+                && !bad
+                && !missing
+                && !self.is_unresolved_class(class)
+                && !Self::ecj_diamond_exempt(ct)
+            {
+                self.ecj_diamond_diag(ct, class, &outer, diagnostics);
+                return (Type::Error, false);
+            }
             return (Type::class(class), true);
         }
         let Some(actuals) = (if self.lenient_type_args_active() {
@@ -10404,6 +10495,14 @@ impl TypeScope<'_> {
         }
         let formals = self.param_count(class);
         if actuals.len() != formals {
+            if self.sources.options.ecj.active
+                && args
+                    .syntax()
+                    .children()
+                    .any(|c| c.kind() == merapi_syntax::SyntaxKind::ERROR)
+            {
+                return (Type::Error, false);
+            }
             let at = node_span(
                 self.file_id(),
                 args.syntax().text_range().start(),

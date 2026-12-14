@@ -573,3 +573,59 @@ fn missing_enclosing_instance_writes_a_problem_method() {
         )
     );
 }
+
+#[test]
+fn diamond_signature_members_are_dropped_from_problem_stubs() {
+    let sub = "class Sub { static class Inner<X> {} }\n";
+    let incorrect = "Incorrect number of arguments for type Sub.Inner<X>; it cannot be parameterized with arguments <>";
+    let field_case = "class C { Sub.Inner<> f; int y; void ok() {} }\n";
+    let Some(run) = compile_case(&[("Sub.java", sub), ("C.java", field_case)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    assert_eq!(
+        run.classes.keys().collect::<Vec<_>>(),
+        ["C.class", "Sub$Inner.class", "Sub.class"]
+    );
+    let (fields, methods) = members(&run.classes["C.class"]);
+    assert_eq!(fields, [("y".to_string(), "I".to_string())]);
+    assert_eq!(
+        method(&methods, "<init>").3.as_deref(),
+        Some(format!("Unresolved compilation problem: \n\t{incorrect}\n").as_str())
+    );
+    assert_eq!(method(&methods, "ok").1, "()V");
+    assert_eq!(method(&methods, "ok").3.as_deref(), Some(EMPTY_PROBLEM));
+
+    let method_case = "class C { Sub.Inner<> m(Sub.Inner<> p) { return p; } void ok() {} }\n";
+    let Some(run) = compile_case(&[("Sub.java", sub), ("C.java", method_case)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    let (_, methods) = members(&run.classes["C.class"]);
+    assert!(methods.iter().all(|m| m.0 != "m"), "{methods:?}");
+    assert_eq!(method(&methods, "ok").1, "()V");
+
+    let ctor_case = "class C { C(Sub.Inner<> p) {} }\n";
+    let Some(run) = compile_case(&[("Sub.java", sub), ("C.java", ctor_case)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    let (_, methods) = members(&run.classes["C.class"]);
+    assert!(methods.is_empty(), "{methods:?}");
+
+    let fused_case = "class C { java.util.List<Sub.Inner<>> f; int y; }\n";
+    let Some(run) = compile_case(&[("Sub.java", sub), ("C.java", fused_case)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    let (fields, _) = members(&run.classes["C.class"]);
+    assert_eq!(fields, [("y".to_string(), "I".to_string())]);
+
+    let iface_case = "interface C { Sub.Inner<> m(Sub.Inner<> p); }\n";
+    let Some(run) = compile_case(&[("Sub.java", sub), ("C.java", iface_case)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    let (_, methods) = members(&run.classes["C.class"]);
+    assert!(methods.is_empty(), "{methods:?}");
+}

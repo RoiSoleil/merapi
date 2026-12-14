@@ -240,13 +240,46 @@ struct MethodSyntax {
     params: Vec<String>,
     throws: Vec<String>,
     bounds: FxHashMap<String, String>,
+    diamond: bool,
+}
+
+fn signature_diamond(node: &SyntaxNode) -> bool {
+    let mut tys: Vec<ast::Type> = Vec::new();
+    let mut params: Vec<ast::Parameter> = Vec::new();
+    match node.kind() {
+        METHOD_DECL => {
+            if let Some(m) = ast::MethodDecl::cast(node.clone()) {
+                if let Some(t) = m.return_type() {
+                    tys.push(t);
+                }
+                if let Some(list) = m.parameters() {
+                    params.extend(list.params());
+                }
+            }
+        }
+        CONSTRUCTOR_DECL => {
+            if let Some(m) = ast::ConstructorDecl::cast(node.clone())
+                && let Some(list) = m.parameters()
+            {
+                params.extend(list.params());
+            }
+        }
+        _ => {}
+    }
+    tys.extend(params.iter().filter_map(|p| p.ty()));
+    if tys.iter().any(bound_has_diamond) {
+        return true;
+    }
+    let error_diamond = |n: &SyntaxNode| n.kind() == ERROR && n.text().to_string().contains("<>");
+    node.children().any(|c| error_diamond(&c))
 }
 
 fn bound_has_diamond(ty: &ast::Type) -> bool {
     ty.syntax().descendants().any(|node| {
-        node.kind() == CLASS_TYPE
-            && ast::ClassType::cast(node)
-                .is_some_and(|ct| ct.type_arguments().is_some_and(|args| args.is_diamond()))
+        (node.kind() == CLASS_TYPE
+            && ast::ClassType::cast(node.clone())
+                .is_some_and(|ct| ct.type_arguments().is_some_and(|args| args.is_diamond())))
+            || (node.kind() == ERROR && node.text().to_string().contains("<>"))
     })
 }
 
@@ -289,7 +322,12 @@ fn method_syntax(node: &SyntaxNode) -> MethodSyntax {
                     .unwrap_or_default(),
                 m.as_ref()
                     .and_then(|m| m.throws_clause())
-                    .map(|c| c.types().map(|t| t.syntax().text().to_string()).collect())
+                    .map(|c| {
+                        c.types()
+                            .filter(|t| !bound_has_diamond(t))
+                            .map(|t| t.syntax().text().to_string())
+                            .collect()
+                    })
                     .unwrap_or_default(),
                 m.as_ref()
                     .and_then(|m| m.type_parameters())
@@ -314,7 +352,12 @@ fn method_syntax(node: &SyntaxNode) -> MethodSyntax {
                     .unwrap_or_default(),
                 m.as_ref()
                     .and_then(|m| m.throws_clause())
-                    .map(|c| c.types().map(|t| t.syntax().text().to_string()).collect())
+                    .map(|c| {
+                        c.types()
+                            .filter(|t| !bound_has_diamond(t))
+                            .map(|t| t.syntax().text().to_string())
+                            .collect()
+                    })
                     .unwrap_or_default(),
                 m.as_ref()
                     .and_then(|m| m.type_parameters())
@@ -341,6 +384,7 @@ fn method_syntax(node: &SyntaxNode) -> MethodSyntax {
         params,
         throws,
         bounds: bounds.unwrap_or_default(),
+        diamond: signature_diamond(node),
     }
 }
 
@@ -1022,7 +1066,7 @@ fn join_descriptor(params: &[String], ret: &str) -> String {
     format!("({}){ret}", params.concat())
 }
 
-fn field_syntax(decl: &SyntaxNode) -> FxHashMap<TextSize, (String, usize)> {
+fn field_syntax(decl: &SyntaxNode) -> FxHashMap<TextSize, (String, usize, bool)> {
     let mut out = FxHashMap::default();
     for node in decl.descendants() {
         let direct = node
@@ -1039,12 +1083,31 @@ fn field_syntax(decl: &SyntaxNode) -> FxHashMap<TextSize, (String, usize)> {
                     continue;
                 };
                 let Some(ty) = field.ty() else {
+                    let error_child = field
+                        .syntax()
+                        .children()
+                        .find(|c| c.kind() == ERROR && c.text().to_string().contains("<>"));
+                    if let Some(error_child) = error_child {
+                        let text = error_child.text().to_string();
+                        for declarator in field.declarators() {
+                            if let Some(name) = declarator.name() {
+                                out.insert(
+                                    name.text_range().start(),
+                                    (text.clone(), declarator.dims(), true),
+                                );
+                            }
+                        }
+                    }
                     continue;
                 };
                 let text = ty.syntax().text().to_string();
+                let diamond = bound_has_diamond(&ty);
                 for declarator in field.declarators() {
                     if let Some(name) = declarator.name() {
-                        out.insert(name.text_range().start(), (text.clone(), declarator.dims()));
+                        out.insert(
+                            name.text_range().start(),
+                            (text.clone(), declarator.dims(), diamond),
+                        );
                     }
                 }
             }
@@ -1053,9 +1116,10 @@ fn field_syntax(decl: &SyntaxNode) -> FxHashMap<TextSize, (String, usize)> {
                     continue;
                 };
                 if let (Some(ty), Some(name)) = (component.ty(), component.name()) {
+                    let diamond = bound_has_diamond(&ty);
                     out.insert(
                         name.text_range().start(),
-                        (ty.syntax().text().to_string(), 0),
+                        (ty.syntax().text().to_string(), 0, diamond),
                     );
                 }
             }
@@ -1167,6 +1231,10 @@ fn patch_method_descriptor(
                 let Some(ty) = &slot_tys[i] else {
                     continue;
                 };
+                if text.is_empty() && matches!(ty, &Type::Error) {
+                    params.truncate(i);
+                    break;
+                }
                 if needs_patch(model, imports, package, ty, &bounds)
                     && let Some(seg) = slot_erasure(model, imports, package, ty, text, 0, &bounds)
                 {
@@ -1495,8 +1563,8 @@ pub fn stub_units(
         let fields_by_pos = field_syntax(&decl);
         let mut kept_fields: Vec<crate::ir::FieldUnit> = Vec::new();
         for mut f in std::mem::take(&mut unit.fields) {
-            if let Some((text, dims)) = fields_by_pos.get(&f.pos) {
-                if qualified_member_missing(model, &imports, &package, text) {
+            if let Some((text, dims, diamond)) = fields_by_pos.get(&f.pos) {
+                if *diamond || qualified_member_missing(model, &imports, &package, text) {
                     continue;
                 }
                 if needs_patch(model, &imports, &package, &f.ty, &class_bounds)
@@ -1516,6 +1584,10 @@ pub fn stub_units(
             let ms = &nodes[ni];
             patch_method_descriptor(model, &imports, &package, m, ms, &class_bounds);
         }
+        let methods_before = unit.methods.len();
+        unit.methods
+            .retain(|m| node_by_pos.get(&m.pos).is_none_or(|&ni| !nodes[ni].diamond));
+        let diamond_method_dropped = unit.methods.len() != methods_before;
         if type_tainted_unit {
             unit.initializers.clear();
             unit.uses_assert = false;
@@ -1590,6 +1662,9 @@ pub fn stub_units(
                     m.body = Some(problem_body(syms, problem_string(&msgs), pos));
                     kept.push(m);
                 }
+            }
+            if is_iface && diamond_method_dropped && kept.iter().skip(1).all(|m| m.body.is_none()) {
+                kept.remove(0);
             }
             unit.methods = kept;
         } else {

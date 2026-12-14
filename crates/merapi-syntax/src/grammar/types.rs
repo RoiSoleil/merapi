@@ -17,9 +17,26 @@ pub(crate) fn type_annotations(p: &mut Parser<'_>) -> bool {
     any
 }
 
+fn fused_diamond_error(error: &crate::SyntaxError) -> bool {
+    error.key == messages::EXPECTED_AFTER_THIS_TOKEN
+        && error.args.len() == 2
+        && error.args[0] == "<"
+        && error.args[1] == "?"
+}
+
 pub(crate) fn parse_type(p: &mut Parser<'_>) -> Option<CompletedMarker> {
+    let err_start = p.errors.len();
     let restricted = restricted_here(p);
-    let ty = parse_type_unchecked(p);
+    let mut ty = parse_type_unchecked(p);
+    if p.ecj
+        && let Some(ty) = &mut ty
+        && p.errors[err_start..]
+            .iter()
+            .any(|(_, error)| fused_diamond_error(error))
+    {
+        ty.change_kind(p, ERROR);
+    }
+    let ty = ty;
     if ty.is_some() {
         let restricted = match (restricted, &ty) {
             (Some((name, release, range)), Some(ty)) if p.ecj && ty.kind() == ARRAY_TYPE => Some((
@@ -163,19 +180,27 @@ fn unannotated_type_in(p: &mut Parser<'_>, m: Marker) -> Option<CompletedMarker>
 
 pub(crate) fn class_type_rest(p: &mut Parser<'_>, m: Marker, diamond: bool) -> CompletedMarker {
     p.bump_any();
+    let mut fused = false;
     if p.at(LT) {
-        type_arguments_impl(p, false, diamond);
+        fused = type_arguments_impl(p, false, diamond).kind() == ERROR;
     }
     let mut cm = m.complete(p, CLASS_TYPE);
+    if fused {
+        cm.change_kind(p, ERROR);
+    }
     while p.at(DOT) && matches!(p.nth(1), IDENT | UNDERSCORE | AT) {
         let m = cm.precede(p);
         p.bump(DOT);
         type_annotations(p);
         ident_or_error(p);
+        fused = false;
         if p.at(LT) {
-            type_arguments_impl(p, false, diamond);
+            fused = type_arguments_impl(p, false, diamond).kind() == ERROR;
         }
         cm = m.complete(p, CLASS_TYPE);
+        if fused {
+            cm.change_kind(p, ERROR);
+        }
     }
     cm
 }
@@ -250,6 +275,21 @@ fn type_arguments_impl(p: &mut Parser<'_>, allow_void: bool, diamond: bool) -> C
         p.bump(GT);
         return m.complete(p, TYPE_ARGUMENTS);
     }
+    if !diamond && p.ecj && p.at(GT) {
+        let lt = p.prev_range();
+        let joined = p.nth_at(1, GT) && p.is_joint(0);
+        p.bump(GT);
+        let mut cm = m.complete(p, TYPE_ARGUMENTS);
+        if joined {
+            p.push_error_force_args(
+                lt,
+                messages::EXPECTED_AFTER_THIS_TOKEN,
+                vec!["<".into(), "?".into()],
+            );
+            cm.change_kind(p, ERROR);
+        }
+        return cm;
+    }
     loop {
         type_argument(p, allow_void);
         if !p.eat(COMMA) {
@@ -311,54 +351,12 @@ pub(crate) fn type_parameters(p: &mut Parser<'_>) {
 
 fn type_bound(p: &mut Parser<'_>) -> bool {
     let err_start = p.errors.len();
-    let Some(mut ty) = parse_type(p) else {
-        return false;
-    };
-    if !p.ecj {
+    if parse_type(p).is_none() || !p.ecj {
         return false;
     }
-    let end = p.position();
-    let mut decisions = Vec::new();
-    for i in err_start..p.errors.len() {
-        let (gt_index, error) = &p.errors[i];
-        if error.key != messages::ILLEGAL_START_OF_TYPE || *gt_index == 0 {
-            continue;
-        }
-        let gt_index = *gt_index as usize;
-        if gt_index >= end {
-            continue;
-        }
-        let lt_back = end - gt_index + 1;
-        if p.nth_prev(lt_back) != LT {
-            continue;
-        }
-        let close = error.range;
-        let joined = if gt_index + 1 < end {
-            let next_back = end - gt_index - 1;
-            p.nth_prev(next_back) == GT && p.nth_prev_range(next_back).start() == close.end()
-        } else {
-            p.at(GT) && p.current_range().start() == close.end()
-        };
-        decisions.push((i, joined, p.nth_prev_range(lt_back)));
-    }
-    let mut remove = Vec::new();
-    let mut transformed = false;
-    for (i, joined, open) in decisions {
-        if joined {
-            let (_, error) = &mut p.errors[i];
-            error.key = messages::EXPECTED_AFTER_THIS_TOKEN;
-            error.args = vec!["<".into(), "?".into()];
-            error.range = open;
-            ty.change_kind(p, ERROR);
-            transformed = true;
-        } else {
-            remove.push(i);
-        }
-    }
-    for i in remove.into_iter().rev() {
-        p.errors.remove(i);
-    }
-    transformed
+    p.errors[err_start..]
+        .iter()
+        .any(|(_, error)| fused_diamond_error(error))
 }
 
 fn type_parameter(p: &mut Parser<'_>) {
@@ -390,6 +388,7 @@ fn type_parameter(p: &mut Parser<'_>) {
 
 pub(crate) fn qualident_list(p: &mut Parser<'_>, allow_annotations: bool) {
     loop {
+        let err_start = p.errors.len();
         let entry_start = p.current_range().start();
         let m = p.start();
         if allow_annotations {
@@ -415,6 +414,13 @@ pub(crate) fn qualident_list(p: &mut Parser<'_>, allow_annotations: bool) {
                 type_arguments(p, false);
             }
             cm = m.complete(p, CLASS_TYPE);
+        }
+        if p.ecj
+            && p.errors[err_start..]
+                .iter()
+                .any(|(_, error)| fused_diamond_error(error))
+        {
+            cm.change_kind(p, ERROR);
         }
         if p.ecj
             && let Some((name, release)) = last_restricted

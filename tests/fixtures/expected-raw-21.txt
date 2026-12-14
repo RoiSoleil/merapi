@@ -684,6 +684,7 @@ errors/diamond-anonymous-inaccessible-argument
 errors/diamond-enclosing-type
 errors/diamond-source-class-throws-var
 errors/diamond-type-parameter-bound
+errors/diamond-type-positions
 errors/does-not-override-erroneous-params
 errors/duplicate-class
 errors/duplicate-local-classes
