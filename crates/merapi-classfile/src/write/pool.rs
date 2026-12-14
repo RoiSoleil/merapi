@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
 use crate::constant::tag;
+use crate::descriptor::descriptor_slots;
 use crate::mutf8::{encode_mutf8, encode_mutf8_utf16};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -198,6 +199,7 @@ pub struct ConstantPoolBuilder {
     bootstrap: Vec<(u16, Vec<u16>)>,
     bootstrap_map: HashMap<(u16, Vec<u16>), u16, FxBuild>,
     names: Vec<(&'static str, u16)>,
+    member_slots: Vec<Option<Option<(u16, u8)>>>,
     overflow: bool,
     too_long: bool,
 }
@@ -225,6 +227,7 @@ impl ConstantPoolBuilder {
             bootstrap: Vec::new(),
             bootstrap_map: HashMap::default(),
             names: Vec::new(),
+            member_slots: Vec::new(),
             overflow: false,
             too_long: false,
         }
@@ -472,6 +475,26 @@ impl ConstantPoolBuilder {
             PoolEntry::NameAndType(n, d) => Some((self.utf8_at(*n)?, self.utf8_at(*d)?)),
             _ => None,
         }
+    }
+
+    pub(crate) fn member_slots(&mut self, index: u16) -> Option<(u16, u8)> {
+        if (index as usize) >= self.entries.len() {
+            return None;
+        }
+        let i = index as usize;
+        if let Some(cell) = self.member_slots.get(i)
+            && let Some(slots) = *cell
+        {
+            return slots;
+        }
+        let slots = self
+            .member_at(index)
+            .and_then(|(_, _, d)| descriptor_slots(d));
+        if self.member_slots.len() <= i {
+            self.member_slots.resize(i + 1, None);
+        }
+        self.member_slots[i] = Some(slots);
+        slots
     }
 
     pub fn member_at(&self, index: u16) -> Option<(&[u8], &[u8], &[u8])> {

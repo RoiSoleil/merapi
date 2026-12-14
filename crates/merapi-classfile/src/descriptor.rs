@@ -218,6 +218,99 @@ impl fmt::Display for MethodDescriptor<'_> {
 }
 
 pub(crate) fn descriptor_slots(desc: &[u8]) -> Option<(u16, u8)> {
+    match ascii_descriptor_slots(desc) {
+        Ok(v) => v,
+        Err(()) => non_ascii_descriptor_slots(desc),
+    }
+}
+
+fn ascii_descriptor_slots(b: &[u8]) -> std::result::Result<Option<(u16, u8)>, ()> {
+    if b.first() != Some(&b'(') {
+        let Some((size, end)) = ascii_field_slots(b, 0)? else {
+            return Ok(None);
+        };
+        return Ok((end == b.len()).then_some((0, size)));
+    }
+    let mut i = 1;
+    let mut slots = 0usize;
+    loop {
+        match b.get(i) {
+            Some(b')') => break,
+            Some(_) => {
+                let Some((size, end)) = ascii_field_slots(b, i)? else {
+                    return Ok(None);
+                };
+                slots += size as usize;
+                if slots > 255 {
+                    return Ok(None);
+                }
+                i = end;
+            }
+            None => return Ok(None),
+        }
+    }
+    i += 1;
+    let ret = if b.get(i) == Some(&b'V') {
+        i += 1;
+        0
+    } else {
+        let Some((size, end)) = ascii_field_slots(b, i)? else {
+            return Ok(None);
+        };
+        i = end;
+        size
+    };
+    Ok((i == b.len()).then_some((slots as u16, ret)))
+}
+
+fn ascii_field_slots(b: &[u8], at: usize) -> std::result::Result<Option<(u8, usize)>, ()> {
+    let mut i = at;
+    while b.get(i) == Some(&b'[') {
+        i += 1;
+    }
+    let dims = i - at;
+    if dims > 255 {
+        return Ok(None);
+    }
+    let Some(&c) = b.get(i) else {
+        return Ok(None);
+    };
+    if c == b'L' {
+        let start = i + 1;
+        let mut semi = start;
+        let mut segment_empty = true;
+        loop {
+            let Some(&x) = b.get(semi) else {
+                return Ok(None);
+            };
+            match x {
+                b';' => break,
+                b'/' => {
+                    if segment_empty {
+                        return Ok(None);
+                    }
+                    segment_empty = true;
+                }
+                b'.' | b'[' | 0 => return Ok(None),
+                0x80.. => return Err(()),
+                _ => segment_empty = false,
+            }
+            semi += 1;
+        }
+        if segment_empty {
+            return Ok(None);
+        }
+        return Ok(Some((1, semi + 1)));
+    }
+    let size = match c {
+        b'J' | b'D' => 2,
+        b'B' | b'C' | b'F' | b'I' | b'S' | b'Z' => 1,
+        _ => return Ok(None),
+    };
+    Ok(Some((if dims == 0 { size } else { 1 }, i + 1)))
+}
+
+fn non_ascii_descriptor_slots(desc: &[u8]) -> Option<(u16, u8)> {
     let s = crate::mutf8::JavaStr::from_bytes(desc).to_str()?;
     let b = s.as_bytes();
     if b.first() != Some(&b'(') {

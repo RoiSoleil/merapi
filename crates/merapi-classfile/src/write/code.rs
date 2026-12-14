@@ -640,7 +640,7 @@ impl CodeBuilder {
         Ok(out)
     }
 
-    fn stack_delta(insn: &Insn, pool: &ConstantPoolBuilder) -> Result<(u16, u16), WriteError> {
+    fn stack_delta(insn: &Insn, pool: &mut ConstantPoolBuilder) -> Result<(u16, u16), WriteError> {
         let bad = |i: u16| WriteError::BadConstant(i);
         Ok(match insn {
             Insn::Constant { opcode, index } => match opcode {
@@ -651,8 +651,7 @@ impl CodeBuilder {
                 | Opcode::Invokevirtual
                 | Opcode::Invokespecial
                 | Opcode::Invokestatic => {
-                    let (_, _, d) = pool.member_at(*index).ok_or(bad(*index))?;
-                    let (args, ret) = descriptor_slots(d).ok_or(bad(*index))?;
+                    let (args, ret) = pool.member_slots(*index).ok_or(bad(*index))?;
                     let ret = ret as u16;
                     match opcode {
                         Opcode::Getstatic => (0, ret),
@@ -669,8 +668,7 @@ impl CodeBuilder {
                 }
             },
             Insn::InvokeInterface { index, .. } | Insn::InvokeDynamic(index) => {
-                let (_, _, d) = pool.member_at(*index).ok_or(bad(*index))?;
-                let (args, ret) = descriptor_slots(d).ok_or(bad(*index))?;
+                let (args, ret) = pool.member_slots(*index).ok_or(bad(*index))?;
                 let recv = u16::from(matches!(insn, Insn::InvokeInterface { .. }));
                 (args + recv, ret as u16)
             }
@@ -699,7 +697,7 @@ impl CodeBuilder {
         v
     }
 
-    fn compute_max_stack(&self, pool: &ConstantPoolBuilder) -> Result<u16, WriteError> {
+    fn compute_max_stack(&self, pool: &mut ConstantPoolBuilder) -> Result<u16, WriteError> {
         let n = self.items.len();
         let label_item = self.label_items();
         let target = |l: &Label| -> Result<usize, WriteError> {
@@ -797,10 +795,14 @@ impl CodeBuilder {
             match a {
                 CodeAttr::LocalVariableTable(vars) => {
                     for v in vars {
-                        let size = pool
-                            .utf8_at(v.descriptor)
-                            .and_then(descriptor_slots)
-                            .map_or(1, |s| s.1 as u32);
+                        let size = match pool.utf8_at(v.descriptor) {
+                            Some([b'J' | b'D']) => 2,
+                            Some([b'(', ..]) => {
+                                descriptor_slots(pool.utf8_at(v.descriptor).unwrap_or_default())
+                                    .map_or(1, |s| s.1 as u32)
+                            }
+                            _ => 1,
+                        };
                         max = max.max(v.index as u32 + size);
                     }
                 }
