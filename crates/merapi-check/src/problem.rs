@@ -95,6 +95,13 @@ fn context(root: &SyntaxNode, problem: &Problem) -> Ctx {
             None => Ctx::File,
         };
     }
+    if problem.key == messages::DUPLICATE_NESTED_TYPE {
+        return match crate::unused::duplicate_type_context(root, pos) {
+            Some(n) if class_kind(n.kind()) => Ctx::Type(n.text_range()),
+            Some(n) => Ctx::Method(n.text_range()),
+            None => Ctx::None,
+        };
+    }
     if problem.key == messages::ALREADY_DEFINED_METHOD || problem.key == messages::DUPLICATE_CLASS {
         return Ctx::None;
     }

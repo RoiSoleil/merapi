@@ -1980,10 +1980,10 @@ pub fn compile(
                 }))
                 .filter(|d| d.severity == merapi_diag::Severity::Error && !ecj_flow_error(d))
                 .filter_map(|d| {
-                    d.primary.as_ref().map(|l| {
+                    merapi_check::unused::tag_position(&sources_db, d).map(|(file, pos)| {
                         (
-                            l.span.file,
-                            l.span.range.start(),
+                            file,
+                            pos,
                             d.key == merapi_check::messages::TRY_RESOURCE_MAY_NOT_BE_ASSIGNED
                                 || d.key == merapi_check::messages::CANT_ASSIGN_FINAL,
                         )
@@ -2014,11 +2014,7 @@ pub fn compile(
                         && !merapi_check::unused::is_lambda_missing_return(&sources_db, d)
                         && (fatal_optional || ecj_mandatory(d))
                 })
-                .filter_map(|d| {
-                    d.primary
-                        .as_ref()
-                        .map(|l| (l.span.file, l.span.range.start()))
-                })
+                .filter_map(|d| merapi_check::unused::tag_position(&sources_db, d))
                 .chain(restricted_errors.iter().copied());
             let mut tainted = merapi_check::unused::Tainted::new(
                 &sources_db,

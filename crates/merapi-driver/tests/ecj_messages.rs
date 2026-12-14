@@ -13417,3 +13417,24 @@ fn inherited_method_checks_like_ecj() {
         assert_eq!(lines.as_slice(), *expected, "{name}");
     }
 }
+
+#[test]
+fn duplicate_local_and_anonymous_members_like_ecj() {
+    let Some(lines) = ecj_problems(
+        &[(
+            "A.java",
+            "class A {\n  void m() {\n    class L {\n      class B {}\n      interface B {}\n    }\n    Object o = new Object() {\n      class C {}\n      enum C {}\n    };\n  }\n  Runnable r = new Runnable() {\n    public void run() {}\n    class D {}\n    class D {}\n  };\n}\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "Duplicate nested type B",
+            "Duplicate nested type C",
+            "Duplicate nested type D",
+        ]
+    );
+}

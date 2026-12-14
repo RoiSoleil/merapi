@@ -256,6 +256,14 @@ pub const ALREADY_DEFINED_METHOD: MessageKey = MessageKey {
     raw: "compiler.err.already.defined: {0:kind}, {1}, {2:kind}, {3}",
 };
 
+pub const DUPLICATE_NESTED_TYPE: MessageKey = MessageKey {
+    code: "M2054",
+    merapi: "{0} `{1}` is already defined in {2} `{3}`",
+    javac: "{0} {1} is already defined in {2} {3}",
+    ecj: "Duplicate nested type {1}",
+    raw: "compiler.err.already.defined: {0:kind}, {1}, {2:kind}, {3}",
+};
+
 pub const DUPLICATE_CLASS: MessageKey = MessageKey {
     code: "M2022",
     merapi: "class `{0}` is defined more than once",

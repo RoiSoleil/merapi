@@ -739,34 +739,48 @@ impl<'a> Attr<'a, '_> {
             return;
         };
         let begin = node.text_range().start();
-        let mut previous = false;
+        let mut previous = None;
         let mut current = node.clone();
         while let Some(parent) = current.parent() {
             if matches!(parent.kind(), CLASS_BODY | ENUM_BODY | COMPILATION_UNIT) {
                 break;
             }
-            previous = parent.children().any(|c| {
-                c.text_range().end() <= begin
-                    && crate::enter::class_decl_kind(c.kind())
-                    && name_of(&c).as_deref() == Some(name.as_str())
-            });
-            if previous {
+            previous = parent
+                .children()
+                .find(|c| {
+                    c.text_range().end() <= begin
+                        && crate::enter::class_decl_kind(c.kind())
+                        && name_of(c).as_deref() == Some(name.as_str())
+                })
+                .map(|c| c.kind());
+            if previous.is_some() {
                 break;
             }
             current = parent;
         }
-        if !previous {
+        let Some(previous) = previous else {
             return;
-        }
+        };
         let pos = ast::TypeDecl::cast(node.clone())
             .map(|d| crate::enter::decl_keyword_pos(&d))
             .unwrap_or(begin);
-        let at = self.span_at(pos, node);
+        let at = match ast::TypeDecl::cast(node.clone())
+            .and_then(|d| crate::enter::decl_name(&d))
+            .filter(|_| self.cx.sources.options.ecj.active)
+        {
+            Some(t) => Span::new(self.cx.file, t.text_range()),
+            None => self.span_at(pos, node),
+        };
         let (kind, owner) = self.owner_desc.clone();
         self.error(
-            messages::ALREADY_DEFINED_METHOD,
+            messages::DUPLICATE_NESTED_TYPE,
             at,
-            &["class".to_string(), name, kind.to_string(), owner],
+            &[
+                crate::enter::type_kind_name(previous).to_string(),
+                name,
+                kind.to_string(),
+                owner,
+            ],
         );
     }
 

@@ -1058,6 +1058,7 @@ pub(crate) fn ecj_ctor_replacement(is_enum: bool, raw: Flags) -> bool {
 struct Pending {
     internal: String,
     span: Span,
+    name_span: Span,
     duplicate: bool,
     diag_at: usize,
 }
@@ -1069,7 +1070,7 @@ struct Discover<'a> {
     classes: Vec<SourceClass>,
     pending: Vec<Pending>,
     base: usize,
-    seen: FxHashMap<(ModuleId, Symbol), ()>,
+    seen: FxHashMap<(ModuleId, Symbol), &'static str>,
     module: ModuleId,
     counters: FxHashMap<(Symbol, Symbol), u32>,
     diagnostics: &'a mut Vec<Diagnostic>,
@@ -1078,6 +1079,16 @@ struct Discover<'a> {
     late_super: bool,
     source: u32,
     args_first: bool,
+    ecj: bool,
+}
+
+pub(crate) fn type_kind_name(kind: merapi_syntax::SyntaxKind) -> &'static str {
+    match kind {
+        INTERFACE_DECL => "interface",
+        ENUM_DECL => "enum",
+        RECORD_DECL => "record",
+        _ => "class",
+    }
 }
 
 fn guarded<R>(f: impl FnOnce() -> R) -> R {
@@ -1113,6 +1124,39 @@ pub fn implicitly_static(kind: merapi_syntax::SyntaxKind) -> bool {
 }
 
 impl Discover<'_> {
+    fn javac_full_name(&self, k: usize) -> String {
+        let class = &self.classes[k];
+        match class.kind {
+            NestKind::Local => class.simple_name.to_string(),
+            NestKind::Anonymous => String::new(),
+            NestKind::Member => {
+                let prefix = class
+                    .outer
+                    .and_then(|o| o.checked_sub(self.base))
+                    .filter(|&o| o < k)
+                    .map(|o| self.javac_full_name(o))
+                    .unwrap_or_default();
+                if prefix.is_empty() {
+                    class.simple_name.to_string()
+                } else {
+                    format!("{prefix}.{}", class.simple_name)
+                }
+            }
+            NestKind::Top => self.pending[k].internal.replace('/', "."),
+        }
+    }
+
+    fn javac_symbol_name(&self, k: usize) -> String {
+        if self.classes[k].kind == NestKind::Anonymous {
+            format!(
+                "compiler.misc.anonymous.class: {}",
+                self.pending[k].internal.replace('/', ".")
+            )
+        } else {
+            self.javac_full_name(k)
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn class(
         &mut self,
@@ -1228,7 +1272,15 @@ impl Discover<'_> {
             );
         let index = self.base + self.classes.len();
         let key = Symbol::intern(&internal);
-        let duplicate = self.seen.insert((self.module, key), ()).is_some();
+        let kind_name = type_kind_name(node.kind());
+        let existing = match self.seen.entry((self.module, key)) {
+            std::collections::hash_map::Entry::Occupied(e) => Some(*e.get()),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                e.insert(kind_name);
+                None
+            }
+        };
+        let duplicate = existing.is_some();
         self.classes.push(SourceClass {
             id: self.object,
             file: self.file_index,
@@ -1251,18 +1303,43 @@ impl Discover<'_> {
             class_vars: OnceLock::new(),
             syntax_path: OnceLock::new(),
         });
+        let name_span = decl
+            .as_ref()
+            .and_then(decl_name)
+            .filter(|_| self.ecj)
+            .map_or(decl_span, |t| Span::new(self.file, t.text_range()));
         self.pending.push(Pending {
             internal: internal.clone(),
             span: decl_span,
+            name_span,
             duplicate,
             diag_at: self.diagnostics.len(),
         });
-        if duplicate {
-            self.diagnostics.push(
-                Diagnostic::error(messages::DUPLICATE_CLASS)
-                    .arg(internal.replace(['/', '$'], "."))
-                    .at(decl_span),
-            );
+        if let Some(existing) = existing {
+            let outer = outer
+                .filter(|_| kind == NestKind::Member)
+                .and_then(|o| o.checked_sub(self.base))
+                .filter(|&o| o < self.classes.len() && o < self.pending.len());
+            let d = match outer {
+                Some(o) => {
+                    let current = self.classes.len() - 1;
+                    Diagnostic::error(messages::DUPLICATE_NESTED_TYPE)
+                        .arg(existing)
+                        .arg(if self.ecj {
+                            simple.clone()
+                        } else {
+                            self.javac_symbol_name(current)
+                        })
+                        .arg(type_kind_name(self.classes[o].node.kind))
+                        .arg(self.javac_symbol_name(o))
+                }
+                None => Diagnostic::error(messages::DUPLICATE_CLASS).arg(if self.ecj {
+                    simple.clone()
+                } else {
+                    internal.replace(['/', '$'], ".")
+                }),
+            };
+            self.diagnostics.push(d.at(name_span));
         }
         let body = if matches!(node.kind(), CLASS_BODY | COMPILATION_UNIT) {
             Some(node.clone())
@@ -1531,7 +1608,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
     }
     let discover_file = |file_index: usize,
                          unit: &ParsedFile,
-                         seen: FxHashMap<(ModuleId, Symbol), ()>|
+                         seen: FxHashMap<(ModuleId, Symbol), &'static str>|
      -> FileEnter {
         let root = ast::CompilationUnit::cast_root(SyntaxNode::new_root(unit.green.clone()));
         let package = package_of(&root);
@@ -1553,6 +1630,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             late_super: false,
             source: options.source,
             args_first: !options.ecj.active,
+            ecj: options.ecj.active,
         };
         let is_package_info = unit
             .path
@@ -1757,7 +1835,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             .iter()
             .any(|p| seen_global.contains(&(unit.module, Symbol::intern(&p.internal))))
         {
-            let seen = seen_global.iter().map(|&key| (key, ())).collect();
+            let seen = seen_global.iter().map(|&key| (key, "class")).collect();
             result = discover_file(file_index, &unit, seen);
         }
         let FileEnter {
@@ -1781,8 +1859,12 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             dup_diags.push((
                 p.diag_at,
                 Diagnostic::error(messages::DUPLICATE_CLASS)
-                    .arg(p.internal.replace(['/', '$'], "."))
-                    .at(p.span),
+                    .arg(if options.ecj.active {
+                        classes_local[local_i].simple_name.to_string()
+                    } else {
+                        p.internal.replace(['/', '$'], ".")
+                    })
+                    .at(p.name_span),
             ));
         }
         diagnostics.extend(local_diags);

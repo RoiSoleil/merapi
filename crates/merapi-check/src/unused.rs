@@ -182,6 +182,55 @@ fn lambda_tags(lambda: &SyntaxNode, context: &SyntaxNode) -> SyntaxNode {
     }
 }
 
+pub(crate) fn duplicate_type_context(root: &SyntaxNode, pos: TextSize) -> Option<SyntaxNode> {
+    if pos >= root.text_range().end() {
+        return None;
+    }
+    use merapi_syntax::SyntaxKind::*;
+    let token = root.token_at_offset(pos).right_biased()?;
+    let mut ancestors = token.parent_ancestors();
+    ancestors.find(|n| crate::enter::class_decl_kind(n.kind()))?;
+    let mut immediate = None;
+    let mut outermost = None;
+    let mut initializer = false;
+    for n in ancestors {
+        if matches!(
+            n.kind(),
+            METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL
+        ) {
+            initializer = false;
+            outermost = Some(n.clone());
+        } else if matches!(n.kind(), FIELD_DECL | INITIALIZER | ENUM_CONSTANT) {
+            initializer = true;
+        } else if crate::enter::is_class_level(&n) {
+            if initializer {
+                initializer = false;
+                outermost = Some(n.clone());
+            }
+        } else {
+            continue;
+        }
+        if immediate.is_none() && context_node(&n) {
+            immediate = Some(n);
+        }
+    }
+    outermost.or(immediate)
+}
+
+pub fn tag_position(sources: &Sources, d: &Diagnostic) -> Option<(FileId, TextSize)> {
+    let label = d.primary.as_ref()?;
+    let (file, pos) = (label.span.file, label.span.range.start());
+    if d.key != messages::DUPLICATE_NESTED_TYPE {
+        return Some((file, pos));
+    }
+    let data = sources.files.iter().find(|f| f.file == file)?;
+    let root = SyntaxNode::new_root(data.green.clone());
+    Some((
+        file,
+        duplicate_type_context(&root, pos).map_or(pos, |n| n.text_range().start()),
+    ))
+}
+
 fn error_tagged_range(root: &SyntaxNode, pos: TextSize) -> Option<TextRange> {
     if pos > root.text_range().end() {
         return None;
