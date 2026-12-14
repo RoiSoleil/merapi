@@ -239,6 +239,7 @@ pub struct Model {
     object: OnceLock<ClassId>,
     source_dirs: Vec<Arc<Directory>>,
     prefer_source: bool,
+    known_file_names: FxHashSet<String>,
     requested_sources: parking_lot::Mutex<Vec<(Symbol, PathBuf)>>,
     classfile_lint: std::sync::atomic::AtomicU8,
     read_phase: std::sync::atomic::AtomicU64,
@@ -485,6 +486,7 @@ impl Model {
             object: OnceLock::new(),
             source_dirs: Vec::new(),
             prefer_source: false,
+            known_file_names: FxHashSet::default(),
             requested_sources: parking_lot::Mutex::new(Vec::new()),
             classfile_lint: std::sync::atomic::AtomicU8::new(0),
             read_phase: std::sync::atomic::AtomicU64::new(0),
@@ -560,6 +562,42 @@ impl Model {
                 .collect(),
         };
         self.prefer_source = prefer_source;
+    }
+
+    pub fn set_known_file_names(&mut self, files: &[PathBuf]) {
+        let dirs: Vec<String> = self
+            .class_path
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Directory(d) => std::fs::canonicalize(d.path()).ok(),
+                Entry::Jar(_) => None,
+            })
+            .map(|p| {
+                let mut dir = p.to_string_lossy().replace('\\', "/");
+                if !dir.ends_with('/') {
+                    dir.push('/');
+                }
+                dir
+            })
+            .collect();
+        for file in files {
+            let Ok(path) = std::fs::canonicalize(file) else {
+                continue;
+            };
+            let mut name = path.to_string_lossy().replace('\\', "/");
+            if let Some(dot) = name.rfind('.') {
+                name.truncate(dot);
+            }
+            let known = match dirs
+                .iter()
+                .filter(|d| name.starts_with(d.as_str()))
+                .max_by_key(|d| d.len())
+            {
+                Some(dir) => name[dir.len()..].to_string(),
+                None => name,
+            };
+            self.known_file_names.insert(known);
+        }
     }
 
     pub fn requested_sources(&self) -> Vec<(Symbol, PathBuf)> {
@@ -3206,6 +3244,9 @@ impl Model {
     fn locate_name(&self, module_id: ModuleId, name: Symbol) -> (ClassSource, Option<PathBuf>) {
         let name = name.as_str();
         let module = self.module_entry(module_id);
+        if module.kind == ModuleKind::Unnamed && self.known_file_names.contains(name) {
+            return (ClassSource::Missing, None);
+        }
         if let Some(i) = module
             .patch
             .iter()

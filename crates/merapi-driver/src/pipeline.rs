@@ -1431,6 +1431,9 @@ pub fn compile(
             options.flags.iter().any(|f| f == "-Xprefer:source"),
         );
         model.set_fail_complete(options.fail_complete.clone());
+        if options.mode == merapi_diag::Mode::Ecj {
+            model.set_known_file_names(&options.sources);
+        }
         let model = std::sync::Arc::new(model);
         let classfile_lint = reporter
             .lint

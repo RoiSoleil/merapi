@@ -13438,3 +13438,28 @@ fn duplicate_local_and_anonymous_members_like_ecj() {
         ]
     );
 }
+
+#[test]
+fn duplicate_types_like_ecj() {
+    let Some(lines) = ecj_problems(
+        &[
+            (
+                "N.java",
+                "public interface N {\n  interface M { }\n  class M { }\n  default void f() { class L {} class L {} }\n}\nclass O { }\ninterface O { }\n",
+            ),
+            ("T.java", "class A { T t; }\n"),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "Duplicate nested type M",
+            "Duplicate nested type L",
+            "The type O is already defined",
+            "T cannot be resolved to a type",
+        ]
+    );
+}
