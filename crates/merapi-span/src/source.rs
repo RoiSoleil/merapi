@@ -107,6 +107,14 @@ impl SourceFile {
 fn compute_line_starts(text: &str) -> Vec<TextSize> {
     let bytes = text.as_bytes();
     let mut starts = vec![TextSize::from(0)];
+    if !text.contains('\r') {
+        let mut i = 0;
+        while let Some(off) = text[i..].find('\n') {
+            i += off + 1;
+            starts.push(TextSize::from(i as u32));
+        }
+        return starts;
+    }
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {

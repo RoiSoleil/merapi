@@ -2801,11 +2801,9 @@ impl Model {
     fn output_package(&self, module: ModuleId, package: Symbol) -> bool {
         let entry = self.module_entry(module);
         entry.kind == ModuleKind::Source
-            && entry.entry.is_some_and(|e| {
-                !self.class_path[e as usize]
-                    .classes(package.as_str())
-                    .is_empty()
-            })
+            && entry
+                .entry
+                .is_some_and(|e| self.class_path[e as usize].has_classes(package.as_str()))
     }
 
     pub fn package_classes(&self, package: PackageId) -> &[Symbol] {
@@ -3269,6 +3267,12 @@ impl Model {
             if at < entry.first_read.load(Ordering::Relaxed) {
                 entry.first_read.fetch_min(at, Ordering::Relaxed);
             }
+        }
+        if let Some(done) = entry.info_cell().get() {
+            if self.has_newer.load(Ordering::Acquire) {
+                self.record_read(class, entry);
+            }
+            return done.as_ref().map_err(Clone::clone);
         }
         let result = self.complete_entry(class, entry);
         if self.has_newer.load(Ordering::Acquire) {

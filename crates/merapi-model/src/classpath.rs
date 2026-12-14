@@ -185,6 +185,15 @@ impl Directory {
         self.package(package).is_some()
     }
 
+    pub(crate) fn has_classes(&self, package: &str) -> bool {
+        self.package(package).is_some_and(|listing| {
+            listing
+                .files
+                .iter()
+                .any(|name| name.strip_suffix(".class").is_some_and(is_listed_class))
+        })
+    }
+
     pub(crate) fn classes(&self, package: &str, suffix: &str) -> Vec<String> {
         let Some(listing) = self.package(package) else {
             return Vec::new();
@@ -407,6 +416,16 @@ impl Entry {
                 .packages
                 .keys()
                 .any(|p| p.as_ref() == package || p.starts_with(&prefix)),
+        }
+    }
+
+    pub(crate) fn has_classes(&self, package: &str) -> bool {
+        match self {
+            Entry::Directory(dir) => dir.has_classes(package),
+            Entry::Jar(jar) => jar
+                .packages
+                .get(package)
+                .is_some_and(|classes| !classes.is_empty()),
         }
     }
 
