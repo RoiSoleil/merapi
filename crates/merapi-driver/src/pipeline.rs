@@ -1096,6 +1096,22 @@ pub fn compile(
             .is_enabled(merapi_check::lint::category_bit("dangling-doc-comments"));
     let mut lint_cache: FxHashMap<FileId, (Vec<Diagnostic>, Vec<Diagnostic>)> =
         FxHashMap::default();
+    macro_rules! restart_with_host {
+        () => {{
+            reporter.times.mark("probe");
+            reporter.buffer = None;
+            files.truncate(roots);
+            explicit = roots;
+            enter_phase.clear();
+            last_all_enter = true;
+            known = None;
+            implicit_diagnostics.clear();
+            requested_classes.clear();
+            discovery = None;
+            run_host = true;
+            continue;
+        }};
+    }
     loop {
         if std::mem::take(&mut run_host) {
             if merapi_jvm::is_embedded() && !merapi_jvm::attached() {
@@ -1293,10 +1309,7 @@ pub fn compile(
         reporter.times.mark("parse");
         if probe.as_mut().is_some_and(|p| p.settled()) {
             probe = None;
-            reporter.times.mark("probe");
-            reporter.buffer = None;
-            run_host = true;
-            continue;
+            restart_with_host!();
         }
         if syntax_errors
             && options.ecj.is_none()
@@ -1940,20 +1953,7 @@ pub fn compile(
                     }
                     reporter.times.mark("probe");
                 }
-                None => {
-                    reporter.times.mark("probe");
-                    reporter.buffer = None;
-                    files.truncate(roots);
-                    explicit = roots;
-                    enter_phase.clear();
-                    last_all_enter = true;
-                    known = None;
-                    implicit_diagnostics.clear();
-                    requested_classes.clear();
-                    discovery = None;
-                    run_host = true;
-                    continue;
-                }
+                None => restart_with_host!(),
             }
         }
         reporter.emit(&implicit_diagnostics[emitted_implicit..]);

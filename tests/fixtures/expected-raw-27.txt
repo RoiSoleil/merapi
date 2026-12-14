@@ -1235,6 +1235,7 @@ processing/probe-init
 processing/probe-no-annotations
 processing/probe-package-info
 processing/probe-star
+processing/probe-star-sourcepath
 processing/probe-unclaimed-lint
 processing/proc-none
 processing/proc-only
