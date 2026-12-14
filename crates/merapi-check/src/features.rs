@@ -230,8 +230,23 @@ fn kind_of(raw: rowan::SyntaxKind) -> merapi_syntax::SyntaxKind {
     merapi_syntax::SyntaxKind::from_raw(raw.0)
 }
 
-fn has_token(g: &rowan::GreenNodeData, pred: impl Fn(merapi_syntax::SyntaxKind) -> bool) -> bool {
-    g.children().any(|c| pred(kind_of(c.kind())))
+#[inline]
+fn has_token(g: &rowan::GreenNodeData, kind: merapi_syntax::SyntaxKind) -> bool {
+    let kind = kind as u16;
+    g.children().any(|c| c.kind().0 == kind)
+}
+
+#[inline]
+fn has_token2(
+    g: &rowan::GreenNodeData,
+    a: merapi_syntax::SyntaxKind,
+    b: merapi_syntax::SyntaxKind,
+) -> bool {
+    let (a, b) = (a as u16, b as u16);
+    g.children().any(|c| {
+        let kind = c.kind().0;
+        kind == a || kind == b
+    })
 }
 
 impl Scan {
@@ -437,6 +452,12 @@ impl Scan {
         if self.lang.ecj {
             return None;
         }
+        if !matches!(
+            name.as_bytes().first(),
+            Some(b'v' | b'y' | b'r' | b's' | b'p')
+        ) {
+            return None;
+        }
         let later = messages::RESTRICTED_TYPE_NOT_ALLOWED_LATER;
         let preview = messages::RESTRICTED_TYPE_NOT_ALLOWED_PREVIEW;
         match name {
@@ -488,18 +509,15 @@ impl Scan {
         n
     }
 
-    fn token_wanted(&self, kind: merapi_syntax::SyntaxKind) -> bool {
-        match kind {
-            TEXT_BLOCK => self.want_text_block,
-            UNDERSCORE => self.want_underscore,
-            _ => false,
-        }
+    fn token_wanted(&self, kind: u16) -> bool {
+        (kind == TEXT_BLOCK as u16 && self.want_text_block)
+            || (kind == UNDERSCORE as u16 && self.want_underscore)
     }
 
     fn node_wanted(&self, g: &rowan::GreenNodeData, kind: merapi_syntax::SyntaxKind) -> bool {
         match kind {
             SWITCH_EXPR => self.check_switch_expr,
-            IMPORT_DECL => self.check_module_import && has_token(g, |k| k == MODULE_KW),
+            IMPORT_DECL => self.check_module_import && has_token(g, MODULE_KW),
             TYPE_PATTERN if self.lang.ecj => {
                 self.check_pattern_matching && self.ancestor(1) == Some(INSTANCEOF_EXPR)
             }
@@ -511,13 +529,16 @@ impl Scan {
                 self.check_record_patterns
                     || g.children().any(|c| {
                         c.as_node().is_some_and(|n| {
-                            let k = kind_of(n.kind());
-                            (k == MODIFIERS && n.children().next().is_some())
-                                || (k != PATTERN_LIST && k != MODIFIERS && {
+                            let k = n.kind().0;
+                            let modifiers = MODIFIERS as u16;
+                            let pattern_list = PATTERN_LIST as u16;
+                            (k == modifiers && n.children().next().is_some())
+                                || (k != pattern_list && k != modifiers && {
+                                    let annotation = ANNOTATION as u16;
                                     let mut stack: Vec<&rowan::GreenNodeData> = vec![*n];
                                     let mut found = false;
                                     while let Some(x) = stack.pop() {
-                                        if kind_of(x.kind()) == ANNOTATION {
+                                        if x.kind().0 == annotation {
                                             found = true;
                                             break;
                                         }
@@ -532,7 +553,13 @@ impl Scan {
             METHOD_CALL => g
                 .children()
                 .filter_map(|c| c.into_token())
-                .find(|t| matches!(kind_of(t.kind()), IDENT | UNDERSCORE | THIS_KW | SUPER_KW))
+                .find(|t| {
+                    let k = t.kind().0;
+                    k == IDENT as u16
+                        || k == UNDERSCORE as u16
+                        || k == THIS_KW as u16
+                        || k == SUPER_KW as u16
+                })
                 .is_some_and(|t| t.text() == "yield"),
             CASE_PATTERN => self.check_pattern_switch,
             RECORD_DECL => {
@@ -541,32 +568,32 @@ impl Scan {
                         && self.source < 17
                         && g.children()
                             .filter_map(|c| c.into_token())
-                            .find(|t| kind_of(t.kind()) == IDENT)
+                            .find(|t| t.kind().0 == IDENT as u16)
                             .is_some_and(|t| self.unrestricted(t.text()).is_some()))
             }
             MODIFIERS => {
-                (self.check_sealed && has_token(g, |k| matches!(k, SEALED_KW | NON_SEALED_KW)))
-                    || (self.check_value_classes && has_token(g, |k| k == VALUE_KW))
+                (self.check_sealed && has_token2(g, SEALED_KW, NON_SEALED_KW))
+                    || (self.check_value_classes && has_token(g, VALUE_KW))
                     || (self.check_private_interface
                         && self.ancestor(1) == Some(METHOD_DECL)
                         && self.ancestor(3) == Some(INTERFACE_DECL)
-                        && has_token(g, |k| k == PRIVATE_KW))
+                        && has_token(g, PRIVATE_KW))
             }
             PERMITS_CLAUSE => self.check_sealed,
-            ARRAY_CREATION_EXPR => has_token(g, |k| k == TYPE_ARGUMENTS),
-            RESOURCE => self.check_var_try && !has_token(g, |k| k == VARIABLE_DECLARATOR),
+            ARRAY_CREATION_EXPR => has_token(g, TYPE_ARGUMENTS),
+            RESOURCE => self.check_var_try && !has_token(g, VARIABLE_DECLARATOR),
             PARAMETER => {
                 (self.source >= 10
                     && self.check_var_lambda
                     && self.ancestor(2) == Some(LAMBDA_EXPR))
-                    || has_token(g, |k| k == ELLIPSIS)
+                    || has_token(g, ELLIPSIS)
             }
             ENUM_DECL if self.rejects_local_enum() => true,
             CLASS_TYPE if self.lang.ecj => {
                 self.source < 10
                     && {
                         let mut children = g.children();
-                        matches!(children.next(), Some(rowan::NodeOrToken::Token(t)) if kind_of(t.kind()) == IDENT && t.text() == "var")
+                        matches!(children.next(), Some(rowan::NodeOrToken::Token(t)) if t.kind().0 == IDENT as u16 && t.text() == "var")
                             && children.next().is_none()
                     }
             }
@@ -575,7 +602,7 @@ impl Scan {
                     return false;
                 }
                 let mut children = g.children();
-                let single = matches!(children.next(), Some(rowan::NodeOrToken::Token(t)) if kind_of(t.kind()) == IDENT && self.unrestricted(t.text()).is_some())
+                let single = matches!(children.next(), Some(rowan::NodeOrToken::Token(t)) if t.kind().0 == IDENT as u16 && self.unrestricted(t.text()).is_some())
                     && children.next().is_none();
                 single
                     && !matches!(
@@ -589,7 +616,7 @@ impl Scan {
                         && self.ancestor(2) == Some(PATTERN_LIST)
                         && g.children().any(|c| {
                             c.as_token()
-                                .is_some_and(|t| kind_of(t.kind()) == IDENT && t.text() == "var")
+                                .is_some_and(|t| t.kind().0 == IDENT as u16 && t.text() == "var")
                         }))
             }
             CLASS_DECL | INTERFACE_DECL | ENUM_DECL | ANNOTATION_TYPE_DECL | TYPE_PARAMETER => {
@@ -597,7 +624,7 @@ impl Scan {
                     && self.source < 17
                     && g.children()
                         .filter_map(|c| c.into_token())
-                        .find(|t| kind_of(t.kind()) == IDENT)
+                        .find(|t| t.kind().0 == IDENT as u16)
                         .is_some_and(|t| self.unrestricted(t.text()).is_some())
             }
             _ => false,
@@ -628,17 +655,17 @@ impl Scan {
             }
             LOCAL_VAR_DECL => {
                 let mut ty = g.children().find_map(|c| c.into_node());
-                while let Some(t) = ty.filter(|t| kind_of(t.kind()) == ARRAY_TYPE) {
+                while let Some(t) = ty.filter(|t| t.kind().0 == ARRAY_TYPE as u16) {
                     ty = t.children().find_map(|c| c.into_node());
                 }
                 let declarators = g
                     .children()
                     .filter_map(|c| c.into_node())
-                    .filter(|c| kind_of(c.kind()) == VARIABLE_DECLARATOR)
+                    .filter(|c| c.kind().0 == VARIABLE_DECLARATOR as u16)
                     .count();
                 if declarators != 1
                     || !ty.is_some_and(|t| {
-                        kind_of(t.kind()) == CLASS_TYPE && t.children().count() == 1 && is_value(t)
+                        t.kind().0 == CLASS_TYPE as u16 && t.children().count() == 1 && is_value(t)
                     })
                 {
                     return;
@@ -663,9 +690,13 @@ impl Scan {
 
     fn walk(&mut self, g: &rowan::GreenNodeData, index: usize) {
         let kind = kind_of(g.kind());
+        let depth = self.stack.len();
         self.stack.push((kind, index));
-        self.reds.push(None);
-        let depth = self.reds.len() - 1;
+        if depth == self.reds.len() {
+            self.reds.push(None);
+        } else if self.reds[depth].is_some() {
+            self.reds[depth] = None;
+        }
         if self.node_wanted(g, kind) {
             let n = self.red(depth);
             self.check(&n);
@@ -679,7 +710,7 @@ impl Scan {
             match child {
                 rowan::NodeOrToken::Node(c) => {
                     self.walk(c, j);
-                    if rule && kind_of(c.kind()) == SWITCH_LABEL {
+                    if rule && c.kind().0 == SWITCH_LABEL as u16 {
                         let n = self.red(depth);
                         if let Some(arrow) = child_token(&n, ARROW) {
                             self.report(Feature::SwitchRules, arrow.text_range().start());
@@ -687,8 +718,8 @@ impl Scan {
                     }
                 }
                 rowan::NodeOrToken::Token(t) => {
-                    let tk = kind_of(t.kind());
-                    if (label && tk == COMMA) || self.token_wanted(tk) {
+                    let tk = t.kind().0;
+                    if (label && tk == COMMA as u16) || self.token_wanted(tk) {
                         let n = self.red(depth);
                         if let Some(t) =
                             n.children_with_tokens().nth(j).and_then(|e| e.into_token())
@@ -700,7 +731,6 @@ impl Scan {
             }
         }
         self.stack.pop();
-        self.reds.pop();
     }
 
     fn check(&mut self, n: &SyntaxNode) {
@@ -1349,7 +1379,7 @@ pub fn source_diagnostics(file: FileId, root: &SyntaxNode, lang: Lang) -> Vec<Di
                 }
             }
             rowan::NodeOrToken::Token(t) => {
-                if scan.token_wanted(kind_of(t.kind()))
+                if scan.token_wanted(t.kind().0)
                     && let Some(t) = root
                         .children_with_tokens()
                         .nth(i)
