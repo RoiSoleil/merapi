@@ -24,7 +24,7 @@ impl<N: AstNode> Iterator for AstChildren<N> {
 }
 
 fn child<N: AstNode>(node: &SyntaxNode) -> Option<N> {
-    node.children().find_map(N::cast)
+    node.first_child_by_kind(&N::can_cast).and_then(N::cast)
 }
 
 fn children<N: AstNode>(node: &SyntaxNode) -> AstChildren<N> {
@@ -83,15 +83,11 @@ fn is_operator(kind: SyntaxKind) -> bool {
 }
 
 fn token(node: &SyntaxNode, kind: SyntaxKind) -> Option<SyntaxToken> {
-    node.children_with_tokens()
-        .filter_map(|e| e.into_token())
-        .find(|t| t.kind() == kind)
+    first_token_of(node, |k| k == kind)
 }
 
 fn first_token_of(node: &SyntaxNode, pred: impl Fn(SyntaxKind) -> bool) -> Option<SyntaxToken> {
-    node.children_with_tokens()
-        .filter_map(|e| e.into_token())
-        .find(|t| pred(t.kind()))
+    node.first_child_or_token_by_kind(&pred)?.into_token()
 }
 
 fn name_token(node: &SyntaxNode) -> Option<SyntaxToken> {
