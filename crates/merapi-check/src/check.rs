@@ -1445,6 +1445,21 @@ impl ClassCx<'_> {
                 {
                     continue;
                 }
+                if ecj
+                    && self
+                        .info
+                        .methods
+                        .iter()
+                        .position(|m| std::ptr::eq(m, imp.info))
+                        .is_some_and(|i| {
+                            matches!(
+                                self.header.methods.get(i),
+                                Some(crate::enter::MethodSource::Declared { .. })
+                            )
+                        })
+                {
+                    continue;
+                }
                 let pos = if imp.owner == origin {
                     self.info
                         .methods
@@ -2360,7 +2375,6 @@ impl ClassCx<'_> {
         pos: TextSize,
         m: &Meth<'_>,
         sub: &mut SubSig<'_>,
-        member: &ast::Member,
     ) {
         let mt = sub.mt;
         let members = self.clash_members(mt);
@@ -2385,11 +2399,7 @@ impl ClassCx<'_> {
         let sym = m.id();
         let needed: Vec<bool> = if is_static {
             (0..n)
-                .map(|a| {
-                    keys[a] == key
-                        && (!self.is_interface_class(cands[a].0.class)
-                            || self.sources.options.ecj.active)
-                })
+                .map(|a| keys[a] == key && !self.is_interface_class(cands[a].0.class))
                 .collect()
         } else {
             let paired: Vec<bool> = (0..n)
@@ -2428,11 +2438,6 @@ impl ClassCx<'_> {
             .map(|a| !needed[a] || sub.get(cands[a].0, cands[a].1))
             .collect();
         let at = Span::new(self.file, TextRange::empty(pos));
-        let ecj = self.sources.options.ecj.active;
-        let raw_owner = |owner: ClassId| {
-            mt.as_super(&mt.declared_type(self.class), owner)
-                .is_some_and(|t| mt.is_raw(&t))
-        };
         if is_static {
             for (a, &(s, sinfo)) in cands.iter().enumerate() {
                 if !needed[a] || subsig[a] {
@@ -2457,16 +2462,8 @@ impl ClassCx<'_> {
                         (
                             self.method_desc(m),
                             self.method_desc(&other),
-                            if ecj {
-                                self.ecj_owner_name(m.owner)
-                            } else {
-                                self.owner_name(m.owner)
-                            },
-                            if ecj && !raw_owner(s.class) {
-                                self.ecj_owner_name(s.class)
-                            } else {
-                                self.owner_name(s.class)
-                            },
+                            self.owner_name(m.owner),
+                            self.owner_name(s.class),
                             crate::attr::Attr::new(self, false).where_clause(&shown),
                         )
                     });
@@ -2477,11 +2474,7 @@ impl ClassCx<'_> {
                         .arg(other_desc)
                         .arg(owner2)
                         .arg(where_clause)
-                        .at(if ecj {
-                            self.ecj_header_span(member)
-                        } else {
-                            at
-                        }),
+                        .at(at),
                 );
                 return;
             }
@@ -2491,51 +2484,9 @@ impl ClassCx<'_> {
             if !needed[a] || (m1 != sym && !(subsig[a] && mt.is_overridable_in(m1, self.class))) {
                 continue;
             }
-            for (b, &(m2, info2)) in cands.iter().enumerate() {
+            for (b, &(m2, _)) in cands.iter().enumerate() {
                 if b == a || keys[b] != keys[a] || subsig[b] {
                     continue;
-                }
-                if ecj && m1 == sym && m2.class != self.class && info2.flags.contains(Flags::STATIC)
-                {
-                    let other = Meth {
-                        owner: m2.class,
-                        index: m2.index as usize,
-                        info: info2,
-                    };
-                    let shown: Vec<Type> = [m.info, info2]
-                        .into_iter()
-                        .flat_map(|i| {
-                            i.type_params
-                                .iter()
-                                .map(|v| Type::TypeVar(*v))
-                                .chain(i.params.iter().cloned())
-                        })
-                        .collect();
-                    let (sym_desc, other_desc, owner1, owner2, where_clause) =
-                        self.types.with_distinct_type_vars(&shown, || {
-                            (
-                                self.method_desc(m),
-                                self.method_desc(&other),
-                                self.ecj_owner_name(m.owner),
-                                if raw_owner(m2.class) {
-                                    self.owner_name(m2.class)
-                                } else {
-                                    self.ecj_owner_name(m2.class)
-                                },
-                                crate::attr::Attr::new(self, false).where_clause(&shown),
-                            )
-                        });
-                    out.push(
-                        Diagnostic::error(messages::NAME_CLASH_SAME_ERASURE_NO_HIDE)
-                            .arg(sym_desc)
-                            .arg(owner1)
-                            .arg(other_desc)
-                            .arg(owner2)
-                            .arg(where_clause)
-                            .at(self.ecj_header_span(member)),
-                    );
-                    self.clashed.borrow_mut().push(m.index);
-                    return;
                 }
                 let name = m.info.name.as_str();
                 let d = if m1 == sym {
@@ -2557,27 +2508,15 @@ impl ClassCx<'_> {
                 };
                 let site = mt.declared_type(self.class);
                 let p1 = mt.method_type(&site, m1).params.clone();
-                let p2 = if ecj && m1 == sym && !raw_owner(m2.class) {
-                    info2.params.clone()
-                } else {
-                    mt.method_type(&site, m2).params.clone()
-                };
+                let p2 = mt.method_type(&site, m2).params.clone();
                 let shown: Vec<Type> = p1.iter().chain(p2.iter()).cloned().collect();
                 let (s1, s2, o1, o2, where_clause) =
                     self.types.with_distinct_type_vars(&shown, || {
                         (
                             self.types.display_list(&p1),
                             self.types.display_list(&p2),
-                            if ecj && m1 == sym {
-                                self.ecj_owner_name(m1.class)
-                            } else {
-                                self.owner_name(m1.class)
-                            },
-                            if ecj && m1 == sym && !raw_owner(m2.class) {
-                                self.ecj_owner_name(m2.class)
-                            } else {
-                                self.owner_name(m2.class)
-                            },
+                            self.owner_name(m1.class),
+                            self.owner_name(m2.class),
                             crate::attr::Attr::new(self, false).where_clause(&shown),
                         )
                     });
@@ -2589,11 +2528,7 @@ impl ClassCx<'_> {
                         .arg(s2)
                         .arg(o2)
                         .arg(where_clause)
-                        .at(if ecj && m1 == sym {
-                            self.ecj_header_span(member)
-                        } else {
-                            at
-                        }),
+                        .at(at),
                 );
                 self.clashed.borrow_mut().push(m.index);
                 return;
@@ -2640,8 +2575,30 @@ impl ClassCx<'_> {
             );
         }
         let mut sub = self.types.mt.map(|mt| SubSig::new(mt, &m));
-        if let Some(sub) = &mut sub {
-            self.check_clashes(&mut out, pos, &m, sub, member);
+        let ecj_plan = if self.sources.options.ecj.active {
+            self.ecj_current_plan(index)
+        } else {
+            None
+        };
+        if let Some((clashes, checked)) = ecj_plan {
+            out.extend(clashes.iter().cloned());
+            for c in checked {
+                if !c.overridden
+                    && let Some(info) = self.model.method(c.id)
+                {
+                    let other = Meth {
+                        owner: c.id.class,
+                        index: c.id.index as usize,
+                        info,
+                    };
+                    self.check_override_pair(&mut out, pos, &m, &other, Some(&c.decl));
+                }
+                out.extend(c.bridge.iter().cloned());
+            }
+        } else if let Some(sub) = &mut sub
+            && !self.sources.options.ecj.active
+        {
+            self.check_clashes(&mut out, pos, &m, sub);
         }
         let accessor = self.info.flags.contains(Flags::RECORD)
             && minfo.params.is_empty()
@@ -2650,7 +2607,12 @@ impl ClassCx<'_> {
                 .record_components
                 .iter()
                 .any(|rc| rc.name == minfo.name);
-        for site in self.sites_for_override() {
+        let sites = if self.sources.options.ecj.active {
+            Vec::new()
+        } else {
+            self.sites_for_override()
+        };
+        for site in sites {
             let Ok(sinfo) = self.model.complete(site) else {
                 continue;
             };

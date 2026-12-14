@@ -61,6 +61,7 @@ pub struct ClassCx<'a> {
     pub(crate) clash_members:
         std::cell::OnceCell<Vec<(Symbol, merapi_model::MethodId, &'a merapi_model::MethodInfo)>>,
     pub(crate) clashed: std::cell::RefCell<Vec<usize>>,
+    pub(crate) ecj_plan: std::cell::OnceCell<crate::ecj_verify::CurrentPlans>,
     pub(crate) reifiable_reported: std::cell::Cell<bool>,
     pub final_assigns: std::cell::RefCell<Vec<(crate::ir::LocalId, TextSize, TextSize)>>,
     pub(crate) implementation_cache: std::cell::RefCell<
@@ -2342,6 +2343,7 @@ impl<'a> ClassCx<'a> {
             pattern_flips: std::cell::OnceCell::new(),
             field_positions: std::cell::OnceCell::new(),
             clash_members: Default::default(),
+            ecj_plan: Default::default(),
             clashed: Default::default(),
             reifiable_reported: Default::default(),
             final_assigns: Default::default(),

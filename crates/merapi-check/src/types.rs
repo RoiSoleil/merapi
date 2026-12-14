@@ -270,6 +270,9 @@ impl Types<'_> {
     }
 
     pub fn with_distinct_type_vars<R>(&self, tys: &[Type], f: impl FnOnce() -> R) -> R {
+        if self.syms.ecj {
+            return f();
+        }
         let mut vars = Vec::new();
         for t in tys {
             self.collect_type_vars(t, &mut vars);

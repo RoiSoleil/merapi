@@ -77,6 +77,15 @@ pub(crate) struct EcjCache {
     collide: parking_lot::RwLock<FxHashMap<ClassId, bool>>,
 }
 
+pub(crate) struct Checked {
+    pub id: MethodId,
+    pub decl: Type,
+    pub overridden: bool,
+    pub bridge: Option<Diagnostic>,
+}
+
+pub(crate) type CurrentPlans = FxHashMap<usize, (Vec<Diagnostic>, Vec<Checked>)>;
+
 struct Verifier<'c, 'a> {
     cx: &'c ClassCx<'a>,
     mt: &'a merapi_types::Types<'a>,
@@ -100,6 +109,37 @@ impl<'a> ClassCx<'a> {
         v.is_abstract = v.class_is_abstract(self.class);
         v.verify();
         v.out
+    }
+
+    pub(crate) fn ecj_current_plan(
+        &self,
+        index: usize,
+    ) -> Option<&(Vec<Diagnostic>, Vec<Checked>)> {
+        self.ecj_plan
+            .get_or_init(|| {
+                let at = self
+                    .sources
+                    .class_node(self.index)
+                    .and_then(|n| crate::check::ecj_type_name_range(&n))
+                    .map_or_else(
+                        || {
+                            Span::new(
+                                self.file,
+                                TextRange::empty(self.sources.class_pos(self.index)),
+                            )
+                        },
+                        |r| Span::new(self.file, r),
+                    );
+                match self.ecj_verifier(Reporting {
+                    at,
+                    shown: String::new(),
+                    constant: None,
+                }) {
+                    Some(mut v) => v.current_plans(),
+                    None => FxHashMap::default(),
+                }
+            })
+            .get(&index)
     }
 
     fn ecj_verifier<'c>(&'c self, rep: Reporting) -> Option<Verifier<'c, 'a>> {
@@ -592,8 +632,7 @@ impl Verifier<'_, '_> {
 
     fn find_original_inherited(&self, one: &Mb, inherited: &Mb) -> Option<Mb> {
         let orig = self.original(inherited);
-        let site = self.mt.declared_type(one.id.class);
-        let sup = self.mt.as_super(&site, orig.id.class)?;
+        let sup = self.super_type_originating_from(&one.decl, orig.id.class)?;
         if sup == orig.decl {
             return Some(orig);
         }
@@ -775,6 +814,340 @@ impl Verifier<'_, '_> {
         };
         let orig = self.find_original_inherited(&method, inherited);
         self.is_param_subsig(&method, orig.as_ref().unwrap_or(inherited))
+    }
+
+    fn current_plans(&mut self) -> CurrentPlans {
+        let mut plans = CurrentPlans::default();
+        let table = self.compute_inherited();
+        self.out.clear();
+        for (name, inherited) in table {
+            let current = self.current_methods(name);
+            if current.is_empty() {
+                continue;
+            }
+            let concrete_first = inherited.first().is_some_and(|m| !Self::abstract_(m));
+            let inherited: Vec<Mb> = inherited
+                .iter()
+                .filter(|m| concrete_first || !Self::abstract_(m))
+                .chain(
+                    inherited
+                        .iter()
+                        .filter(|m| !concrete_first && Self::abstract_(m)),
+                )
+                .cloned()
+                .collect();
+            let mut found = vec![false; inherited.len()];
+            let mut bridges: Vec<(Vec<Type>, Type)> = Vec::new();
+            for cm in &current {
+                let mut clashes = Vec::new();
+                let mut matching: Vec<Mb> = Vec::new();
+                let mut non_matching: Vec<Mb> = Vec::new();
+                for (j, im) in inherited.iter().enumerate() {
+                    let Some(sub) = self.compute_substitute(im, cm) else {
+                        continue;
+                    };
+                    if !found[j] && self.is_subst_param_subsig(cm, &sub) {
+                        found[j] = true;
+                        matching.push(sub);
+                    } else {
+                        if let Some(d) = self.check_for_name_clash(cm, &sub) {
+                            clashes.push(d);
+                        }
+                        if inherited.len() > 1 {
+                            non_matching.push(sub);
+                        }
+                    }
+                }
+                let skip = self.overridden_inherited(&matching);
+                let mut checked = Vec::new();
+                for (m, overridden) in matching.iter().zip(skip).rev() {
+                    let conflict = !overridden
+                        && (Self::static_(cm) != Self::static_(m)
+                            || (!self.return_types_compatible(cm, m)
+                                && !self.unsafe_return_override(cm, m)));
+                    let bridge = if conflict || Self::static_(m) || m.flags.contains(Flags::FINAL) {
+                        None
+                    } else {
+                        self.bridge_name_clash(cm, m, &non_matching, &current, &mut bridges)
+                    };
+                    checked.push(Checked {
+                        id: m.id,
+                        decl: m.decl.clone(),
+                        overridden,
+                        bridge,
+                    });
+                }
+                plans.insert(cm.id.index as usize, (clashes, checked));
+            }
+        }
+        plans
+    }
+
+    fn bridge_name_clash(
+        &self,
+        current: &Mb,
+        inherited: &Mb,
+        non_matching: &[Mb],
+        namesakes: &[Mb],
+        bridges: &mut Vec<(Vec<Type>, Type)>,
+    ) -> Option<Diagnostic> {
+        let original = self.original(inherited);
+        let ret = self.mt.erasure(&original.sig.ret);
+        if ret == self.mt.erasure(&current.sig.ret) && self.erasures_equal(&original, current) {
+            return None;
+        }
+        let params: Vec<Type> = original
+            .sig
+            .params
+            .iter()
+            .map(|p| self.mt.erasure(p))
+            .collect();
+        if bridges.iter().any(|(p, r)| *p == params && *r == ret) {
+            return None;
+        }
+        bridges.push((params, ret.clone()));
+        for other in non_matching {
+            if let Some(d) = self.inherited_name_clash(&original, &self.original(other)) {
+                return Some(d);
+            }
+        }
+        for cm in namesakes.iter().rev() {
+            if self.erasures_equal(cm, &original) && self.mt.erasure(&cm.sig.ret) == ret {
+                let shown = if self.is_raw(&inherited.decl) {
+                    inherited.clone()
+                } else {
+                    original
+                };
+                return Some(self.clash_diagnostic(cm, &shown, false));
+            }
+        }
+        None
+    }
+
+    fn inherited_name_clash(&self, a: &Mb, b: &Mb) -> Option<Diagnostic> {
+        if !self.erasures_equal(a, b) {
+            return None;
+        }
+        if a.id.class != b.id.class
+            && (self
+                .super_type_originating_from(&a.decl, b.id.class)
+                .is_some()
+                || self
+                    .super_type_originating_from(&b.decl, a.id.class)
+                    .is_some())
+        {
+            return None;
+        }
+        Some(
+            Diagnostic::error(em::INHERITED_NAME_CLASH)
+                .arg(a.name.to_string())
+                .arg(self.params_str(a, &a.sig.params))
+                .arg(self.type_str(&a.decl))
+                .arg(self.params_str(b, &b.sig.params))
+                .arg(self.type_str(&b.decl))
+                .at(self.rep.at),
+        )
+    }
+
+    fn overridden_inherited(&self, methods: &[Mb]) -> Vec<bool> {
+        let n = methods.len();
+        let mut skip = vec![false; n];
+        if n < 2 {
+            return skip;
+        }
+        let mut i = 0;
+        let first = methods[0].id.class;
+        if !self.is_iface(first) {
+            i = 1;
+            while methods[i].id.class == first {
+                i += 1;
+                if i == n {
+                    return skip;
+                }
+            }
+            if !self.is_iface(methods[i].id.class) {
+                if self.package_of(first) != self.package_of(methods[i].id.class)
+                    && Self::package_private(&methods[i])
+                {
+                    return skip;
+                }
+                loop {
+                    skip[i] = true;
+                    i += 1;
+                    if i == n {
+                        return skip;
+                    }
+                    if self.is_iface(methods[i].id.class) {
+                        break;
+                    }
+                }
+            }
+        }
+        'next: while i < n {
+            if skip[i] {
+                i += 1;
+                continue;
+            }
+            let a = methods[i].id.class;
+            for j in i + 1..n {
+                if skip[j] {
+                    continue;
+                }
+                let b = methods[j].id.class;
+                if a == b {
+                    continue;
+                }
+                if self.implements_interface(a, b, true) {
+                    skip[j] = true;
+                } else if self.implements_interface(b, a, true) {
+                    skip[i] = true;
+                    i += 1;
+                    continue 'next;
+                }
+            }
+            i += 1;
+        }
+        skip
+    }
+
+    fn clash_diagnostic(&self, current: &Mb, inherited: &Mb, hidden: bool) -> Diagnostic {
+        let at = self.ecj_method_span(current.id.index as usize);
+        let current_params = self.params_str(current, &current.sig.params);
+        let inherited_params = self.params_str(inherited, &inherited.sig.params);
+        let name = current.name.to_string();
+        if hidden {
+            Diagnostic::error(crate::messages::NAME_CLASH_SAME_ERASURE_NO_HIDE)
+                .arg(format!("{name}({current_params})"))
+                .arg(self.short_type(&current.decl))
+                .arg(format!("{name}({inherited_params})"))
+                .arg(self.short_type(&inherited.decl))
+                .arg(String::new())
+                .at(at)
+        } else {
+            Diagnostic::error(crate::messages::NAME_CLASH_SAME_ERASURE_NO_OVERRIDE)
+                .arg(name.clone())
+                .arg(current_params)
+                .arg(self.short_type(&current.decl))
+                .arg(name)
+                .arg(inherited_params)
+                .arg(self.short_type(&inherited.decl))
+                .arg(String::new())
+                .at(at)
+        }
+    }
+
+    fn check_for_name_clash(&self, current: &Mb, inherited: &Mb) -> Option<Diagnostic> {
+        if Self::static_(inherited) || Self::static_(current) {
+            let original = self.original(inherited);
+            if !self.erasures_equal(current, &original) {
+                return None;
+            }
+            let shown = if self.is_raw(&inherited.decl) {
+                inherited.clone()
+            } else {
+                original
+            };
+            return Some(self.clash_diagnostic(current, &shown, true));
+        }
+        if let Some(d) = self.detect_name_clash(current, inherited, false) {
+            return Some(d);
+        }
+        let (cp, ip) = (&current.sig.params, &inherited.sig.params);
+        if cp.len() != ip.len() {
+            return None;
+        }
+        for (c, i) in cp.iter().zip(ip.iter()) {
+            if c != i && (c.is_primitive() != i.is_primitive() || !self.compatible(i, c)) {
+                return None;
+            }
+        }
+        let (mut superclass, mut visit) = self.ecj_supers(&inherited.decl);
+        let mut seen = Vec::new();
+        while let Some(t) = superclass {
+            let Some(c) = t.class_id() else {
+                break;
+            };
+            if seen.contains(&c) {
+                break;
+            }
+            seen.push(c);
+            if let Some(d) = self.bridge_clash(current, &t, c) {
+                return Some(d);
+            }
+            let (sup, ifaces) = self.ecj_supers(&t);
+            for i in ifaces {
+                if !visit.contains(&i) {
+                    visit.push(i);
+                }
+            }
+            superclass = sup;
+        }
+        let mut k = 0;
+        while k < visit.len() {
+            let t = visit[k].clone();
+            if let Some(c) = t.class_id() {
+                if let Some(d) = self.bridge_clash(current, &t, c) {
+                    return Some(d);
+                }
+                for i in self.ecj_supers(&t).1 {
+                    if !visit.contains(&i) {
+                        visit.push(i);
+                    }
+                }
+            }
+            k += 1;
+        }
+        None
+    }
+
+    fn bridge_clash(&self, current: &Mb, t: &Type, c: ClassId) -> Option<Diagnostic> {
+        for id in self.methods_of(c).iter().copied() {
+            let Some(m) = self.make(t, id) else {
+                continue;
+            };
+            if m.name != current.name {
+                continue;
+            }
+            if let Some(sub) = self.compute_substitute(&m, current)
+                && !self.is_subst_param_subsig(current, &sub)
+                && let Some(d) = self.detect_name_clash(current, &sub, true)
+            {
+                return Some(d);
+            }
+        }
+        None
+    }
+
+    fn detect_name_clash(
+        &self,
+        current: &Mb,
+        inherited: &Mb,
+        synthetic: bool,
+    ) -> Option<Diagnostic> {
+        let original = self.original(inherited);
+        if !self.erasures_equal(current, &original) {
+            return None;
+        }
+        let mut checked = inherited.clone();
+        if !synthetic {
+            let namesakes = self.current_methods(inherited.name);
+            if namesakes.len() > 1
+                && let Some(o) = namesakes
+                    .into_iter()
+                    .find(|cm| !self.same(cm, current) && self.does_override(cm, inherited))
+            {
+                checked = o;
+            }
+        }
+        if !self.erasures_equal(current, &self.original(&checked)) {
+            return None;
+        }
+        let shown = if self.is_raw(&inherited.decl) {
+            inherited.clone()
+        } else {
+            original
+        };
+        Some(self.clash_diagnostic(current, &shown, false))
     }
 
     fn ecj_original(&self, t: &Type) -> bool {
