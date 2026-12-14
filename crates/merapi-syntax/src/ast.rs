@@ -82,6 +82,19 @@ fn is_operator(kind: SyntaxKind) -> bool {
     kind.is_punct() || kind == INSTANCEOF_KW
 }
 
+pub fn has_modifier(node: &SyntaxNode, kind: SyntaxKind) -> bool {
+    if !(kind.is_reserved_keyword() || kind.is_contextual_keyword()) {
+        return false;
+    }
+    let green = node.green();
+    green.children().any(|c| {
+        c.as_node().is_some_and(|n| {
+            SyntaxKind::from_raw(n.kind().0) == MODIFIERS
+                && n.children().any(|t| t.kind().0 == kind as u16)
+        })
+    })
+}
+
 fn token(node: &SyntaxNode, kind: SyntaxKind) -> Option<SyntaxToken> {
     first_token_of(node, |k| k == kind)
 }

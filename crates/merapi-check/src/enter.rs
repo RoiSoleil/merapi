@@ -6323,84 +6323,77 @@ impl Sources {
             return None;
         }
         visited.push(owner);
-        let supers: Vec<ClassId> = match self.class_index(owner) {
-            Some(i) => {
-                if immediate && let Some(c) = self.member_classes_named(i, name) {
-                    if visited.len() == 1 {
-                        return Some(c);
-                    }
-                    let mods = self
-                        .class_index(c)
-                        .and_then(|m| self.decl(m))
-                        .as_ref()
-                        .and_then(decl_modifiers);
-                    let has = |kw| mods.as_ref().is_some_and(|m| m.has(kw));
-                    let in_interface = matches!(
-                        self.decl(i),
-                        Some(
-                            ast::TypeDecl::InterfaceDecl(_) | ast::TypeDecl::AnnotationTypeDecl(_)
-                        )
-                    );
-                    let inherited = if has(PRIVATE_KW) {
-                        false
-                    } else if in_interface || has(PUBLIC_KW) || has(PROTECTED_KW) {
-                        true
-                    } else {
-                        self.package_member_inherited(model, visited[0], owner)
-                    };
-                    return inherited.then_some(c);
+        if let Some(i) = self.class_index(owner) {
+            if immediate && let Some(c) = self.member_classes_named(i, name) {
+                if visited.len() == 1 {
+                    return Some(c);
                 }
-                if self.entering(i) {
-                    return None;
-                }
-                let class = &self.classes()[i];
-                if class.supers.get().is_none()
-                    && IMPORTS.with(|s| s.borrow().contains(&self.supers_key(class.file)))
-                {
-                    return None;
-                }
-                let s = self.supers(model, i);
-                s.superclass
-                    .iter()
-                    .chain(s.interfaces.iter())
-                    .filter_map(Type::class_id)
-                    .collect()
-            }
-            None => {
-                let Ok(info) = model.complete(owner) else {
-                    return None;
+                let mods = self
+                    .class_index(c)
+                    .and_then(|m| self.decl(m))
+                    .as_ref()
+                    .and_then(decl_modifiers);
+                let has = |kw| mods.as_ref().is_some_and(|m| m.has(kw));
+                let in_interface = matches!(
+                    self.decl(i),
+                    Some(ast::TypeDecl::InterfaceDecl(_) | ast::TypeDecl::AnnotationTypeDecl(_))
+                );
+                let inherited = if has(PRIVATE_KW) {
+                    false
+                } else if in_interface || has(PUBLIC_KW) || has(PROTECTED_KW) {
+                    true
+                } else {
+                    self.package_member_inherited(model, visited[0], owner)
                 };
-                if immediate {
-                    let found = info
-                        .member_classes
-                        .iter()
-                        .zip(info.member_names.iter())
-                        .find(|(_, n)| **n == Some(name))
-                        .map(|(c, _)| *c);
-                    if let Some(c) = found
-                        && let Err(e) = model.complete(c)
-                        && e.detail.is_some()
-                    {
-                        return Some(c);
-                    }
-                    if let Some(c) = found
-                        && let Ok(ci) = model.complete(c)
-                        && matches!(ci.nesting, Nesting::Member { outer } if outer == owner)
-                    {
-                        let f = ci.flags;
-                        let accessible = visited.len() == 1
-                            || f.intersects(Flags(Flags::PUBLIC.0 | Flags::PROTECTED.0))
-                            || (!f.contains(Flags::PRIVATE)
-                                && self.package_member_inherited(model, visited[0], owner));
-                        return accessible.then_some(c);
-                    }
-                }
-                info.supertype_ids().collect()
+                return inherited.then_some(c);
             }
+            if self.entering(i) {
+                return None;
+            }
+            let class = &self.classes()[i];
+            if class.supers.get().is_none()
+                && IMPORTS.with(|s| s.borrow().contains(&self.supers_key(class.file)))
+            {
+                return None;
+            }
+            let s = self.supers(model, i);
+            return s
+                .superclass
+                .iter()
+                .chain(s.interfaces.iter())
+                .filter_map(Type::class_id)
+                .find_map(|sup| self.member_type_in(model, sup, name, visited, true));
+        }
+        let Ok(info) = model.complete(owner) else {
+            return None;
         };
-        supers
-            .into_iter()
-            .find_map(|s| self.member_type_in(model, s, name, visited, true))
+        if immediate {
+            let found = info
+                .member_classes
+                .iter()
+                .zip(info.member_names.iter())
+                .find(|(_, n)| **n == Some(name))
+                .map(|(c, _)| *c);
+            if let Some(c) = found
+                && let Err(e) = model.complete(c)
+                && e.detail.is_some()
+            {
+                return Some(c);
+            }
+            if let Some(c) = found
+                && let Ok(ci) = model.complete(c)
+                && matches!(ci.nesting, Nesting::Member { outer } if outer == owner)
+            {
+                let f = ci.flags;
+                let accessible = visited.len() == 1
+                    || f.intersects(Flags(Flags::PUBLIC.0 | Flags::PROTECTED.0))
+                    || (!f.contains(Flags::PRIVATE)
+                        && self.package_member_inherited(model, visited[0], owner));
+                return accessible.then_some(c);
+            }
+        }
+        info.supertype_ids()
+            .find_map(|sup| self.member_type_in(model, sup, name, visited, true))
     }
 
     fn method_type_var(
@@ -6643,7 +6636,9 @@ impl TypeScope<'_> {
                     }
                 }
                 METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL => {
-                    let tps = anc.children().find_map(ast::TypeParameters::cast);
+                    let tps = anc
+                        .first_child_by_kind(&ast::TypeParameters::can_cast)
+                        .and_then(ast::TypeParameters::cast);
                     if type_param_named(tps, name) {
                         if !crossed {
                             if let Some((_, v, _)) =
@@ -6661,10 +6656,7 @@ impl TypeScope<'_> {
                             return Lookup::TypeVar(v, false);
                         }
                     }
-                    let is_static = anc
-                        .children()
-                        .find_map(ast::Modifiers::cast)
-                        .is_some_and(|m| m.has(STATIC_KW));
+                    let is_static = ast::has_modifier(&anc, STATIC_KW);
                     if is_static {
                         static_only = true;
                         annotation_static = false;
@@ -6675,11 +6667,7 @@ impl TypeScope<'_> {
                         .parent()
                         .and_then(|b| b.parent())
                         .is_some_and(|c| matches!(c.kind(), INTERFACE_DECL | ANNOTATION_TYPE_DECL));
-                    let is_static = in_interface
-                        || anc
-                            .children()
-                            .find_map(ast::Modifiers::cast)
-                            .is_some_and(|m| m.has(STATIC_KW));
+                    let is_static = in_interface || ast::has_modifier(&anc, STATIC_KW);
                     if is_static {
                         static_only = true;
                         annotation_static = false;
@@ -7221,7 +7209,9 @@ impl TypeScope<'_> {
                     }
                 }
                 METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL => {
-                    let tps = anc.children().find_map(ast::TypeParameters::cast);
+                    let tps = anc
+                        .first_child_by_kind(&ast::TypeParameters::can_cast)
+                        .and_then(ast::TypeParameters::cast);
                     if type_param_named(tps, name) {
                         return true;
                     }
