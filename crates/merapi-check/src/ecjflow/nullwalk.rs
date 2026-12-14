@@ -84,6 +84,24 @@ impl<'a> Walker<'a> {
         Some(elem)
     }
 
+    pub(super) fn iterator_next_status(&self) -> Option<u32> {
+        let n = self.nulls?;
+        if n.type_use {
+            return None;
+        }
+        let iterator = n.model.find("java/util/Iterator")?;
+        let next = n.method(
+            iterator,
+            merapi_span::Symbol::intern("next"),
+            merapi_span::Symbol::intern("()Ljava/lang/Object;"),
+        )?;
+        match next.decl_tag & MASK {
+            NONNULL => Some(NON_NULL),
+            NULLABLE => Some(POTENTIALLY_NULL | POTENTIALLY_UNKNOWN),
+            _ => None,
+        }
+    }
+
     pub(super) fn type_use(&self) -> bool {
         self.nulls.is_some_and(|n| n.type_use)
     }

@@ -1426,8 +1426,12 @@ impl<'a> Walker<'a> {
                 && let Some(elem) = self.foreach_element_type(it.syntax())
                 && let Some(var) = self.decl_type(l).cloned()
             {
+                let iterable = !matches!(
+                    self.provided_type(&strip(it.syntax())).kind,
+                    super::nulls::NKind::Array(_)
+                );
                 let elem_status = match elem.tag & super::nulls::MASK {
-                    0 if super::nullwalk::is_free_var(&elem) => {
+                    0 if self.type_use() && super::nullwalk::is_free_var(&elem) => {
                         POTENTIALLY_NULL | POTENTIALLY_NON_NULL
                     }
                     0 => UNKNOWN,
@@ -1444,6 +1448,11 @@ impl<'a> Walker<'a> {
                     elem,
                     false,
                 );
+                let status = if iterable {
+                    self.iterator_next_status().unwrap_or(status)
+                } else {
+                    status
+                };
                 if var.is_reference() && !l.var.base {
                     action.mark_null_status(l.var, status);
                 }
