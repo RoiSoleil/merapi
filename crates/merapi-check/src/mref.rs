@@ -3419,7 +3419,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let cand = Cand {
             owner: method.class,
             name: minfo.name,
-            params: inst.params.to_vec(),
+            params: inst.params.iter().cloned().collect(),
             unerased_params: None,
             varargs: minfo.flags.contains(Flags::VARARGS),
             flags: minfo.flags,
@@ -3442,7 +3442,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             Phase::Box => 2,
             Phase::Varargs => 3,
         };
-        let param_types: Box<[Type]> = cand.params.clone().into();
+        let param_types: Box<[Type]> = cand.params.iter().cloned().collect();
         let args = self.convert_args(&cand, phase, args, pos);
         let receiver_class = receiver
             .as_ref()

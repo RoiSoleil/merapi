@@ -2241,7 +2241,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             );
         }
         let polymorphic = cand.flags.contains(Flags::SIGNATURE_POLYMORPHIC);
-        let mut param_types: Box<[Type]> = cand.params.clone().into();
+        let mut param_types: Box<[Type]> = cand.params.iter().cloned().collect();
         let args = if polymorphic {
             let (params, ret) = self.polymorphic_signature(&cand, &args, node);
             param_types = params.into();
@@ -3831,7 +3831,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let i = orig?;
             (i.ret.clone(), i.params.to_vec(), i.throws.to_vec())
         } else {
-            (cand.ret.clone(), cand.params.clone(), cand.thrown.to_vec())
+            (cand.ret.clone(), cand.params.to_vec(), cand.thrown.to_vec())
         };
         let walk_of = |this: &Self, ty: &Type, ast_ty: Option<&ast::Type>, thrown: bool| {
             let mut seen = HashSet::new();
@@ -3934,14 +3934,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         let display_params: Vec<Type> = if bound_mode {
             orig?.params.to_vec()
         } else {
-            cand.params.clone()
+            cand.params.to_vec()
         };
         let mut parts: Vec<String> = Vec::new();
         for (i, p) in display_params.iter().enumerate() {
             let vararg_last = cand.varargs && i + 1 == display_params.len();
             let mut shown = if vararg_last {
                 match p {
-                    Type::Array(e) => format!("{}...", self.types().display(e)),
+                    Type::Array(e) => format!("{}...", self.types().display(e.as_ref())),
                     _ => format!("{}...", self.types().display(p)),
                 }
             } else {
@@ -3958,7 +3958,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     .ecj_preserved_type(ast_ty);
                 shown = if vararg_last {
                     match &preserved {
-                        Type::Array(e) => format!("{}...", self.types().display(e)),
+                        Type::Array(e) => format!("{}...", self.types().display(e.as_ref())),
                         _ => format!("{}...", self.types().display(&preserved)),
                     }
                 } else {
@@ -4249,7 +4249,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let cand = crate::resolve::Cand {
             owner: method.class,
             name: info.name,
-            params: params.to_vec(),
+            params: params.into(),
             unerased_params: None,
             varargs,
             flags: info.flags,
@@ -5478,7 +5478,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 {
                     self.warn_unchecked_call(&cand, raw, at);
                 }
-                let param_types: Box<[Type]> = cand.params.clone().into();
+                let param_types: Box<[Type]> = cand.params.iter().cloned().collect();
                 if self.cx.sources.options.ecj.active
                     && let Some(ts) = targs
                     && let Some((inferred, param, bound)) = self.ecj_bound_mismatch(

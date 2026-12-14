@@ -747,7 +747,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let Some(info) = self.model().method(m) else {
                 continue;
             };
-            if info.type_params.is_empty() && cand.params.as_slice() == arg_tys.as_slice() {
+            if info.type_params.is_empty() && *cand.params == arg_tys {
                 return None;
             }
         }
@@ -762,10 +762,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             if info.type_params.is_empty() {
                 continue;
             }
-            let formals: &[Type] = cand
-                .unerased_params
-                .as_deref()
-                .unwrap_or(cand.params.as_slice());
+            let formals: &[Type] = cand.unerased_params.as_deref().unwrap_or(&cand.params);
             let mut occurs = std::collections::HashSet::new();
             for p in formals.iter() {
                 self.ecj_decl_scan_vars(p, &info.type_params, &mut occurs);
@@ -840,7 +837,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             && let Some(m) = i.method
             && let Some(mut cand) = cands.iter().find(|c| c.method == Some(m)).cloned()
         {
-            cand.params = i.method_type.params.to_vec();
+            cand.params = i.method_type.params.iter().cloned().collect();
             cand.ret = i.method_type.ret.clone();
             cand.thrown = i.method_type.throws.clone();
             cand.unchecked_infer = i.unchecked;
@@ -924,7 +921,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 };
                 match inst {
                     Ok(Instantiation::Done(i)) => {
-                        cand.params = i.method_type.params.to_vec();
+                        cand.params = i.method_type.params.iter().cloned().collect();
                         cand.ret = i.method_type.ret.clone();
                         cand.thrown = i.method_type.throws.clone();
                         cand.unchecked_infer = i.unchecked;
@@ -1312,7 +1309,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if let [(c, e)] = failing {
             let (_, declared) = self.method_desc(c);
-            let params = if ctor { c.params.clone() } else { declared };
+            let params: Vec<Type> = if ctor { c.params.to_vec() } else { declared };
             if let Some(detail) = Self::arg_detail(e)
                 && self.compressed_diamond(cargs, detail, &params, c.varargs)
             {

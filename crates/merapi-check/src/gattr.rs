@@ -88,7 +88,7 @@ impl Attr<'_, '_> {
                     m.params.to_vec(),
                 )
             })
-            .unwrap_or_else(|| (Vec::new(), cand.params.clone()))
+            .unwrap_or_else(|| (Vec::new(), cand.params.to_vec()))
     }
 
     pub fn method_desc(&self, cand: &Cand) -> (String, Vec<Type>) {

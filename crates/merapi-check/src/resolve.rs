@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use merapi_diag::MessageKey;
 use merapi_model::{
     ClassId, ConstValue, FieldId, FieldLookup, Flags, MethodId, MethodInfo, PrimitiveType, Type,
@@ -89,8 +91,8 @@ fn mentions_inference_state(t: &Type) -> bool {
 pub struct Cand {
     pub owner: ClassId,
     pub name: Symbol,
-    pub params: Vec<Type>,
-    pub unerased_params: Option<Vec<Type>>,
+    pub params: std::sync::Arc<[Type]>,
+    pub unerased_params: Option<std::sync::Arc<[Type]>>,
     pub varargs: bool,
     pub flags: Flags,
     pub ret: Type,
@@ -1643,8 +1645,8 @@ impl Attr<'_, '_> {
         Cand {
             owner,
             name: info.name,
-            params,
-            unerased_params,
+            params: params.into(),
+            unerased_params: unerased_params.map(Arc::from),
             varargs: info.is_varargs(),
             flags: info.flags,
             ret,
@@ -2224,7 +2226,7 @@ impl Attr<'_, '_> {
                 c.params.len() == args.len()
                     && args
                         .iter()
-                        .zip(&c.params)
+                        .zip(c.params.iter())
                         .all(|(a, p)| self.compatible(a, p, phase == 2))
             }
             _ => {
@@ -2251,7 +2253,7 @@ impl Attr<'_, '_> {
                 && m1
                     .params
                     .iter()
-                    .zip(&m2.params)
+                    .zip(m2.params.iter())
                     .all(|(a, b)| types.is_subtype(&lower(a.clone()), b));
         }
         let ok = (0..k).all(|i| types.is_subtype(&lower(m1.vararg_param(i)), &m2.vararg_param(i)));
@@ -2457,7 +2459,7 @@ impl Attr<'_, '_> {
                 c.params.len() == args.len()
                     && args
                         .iter()
-                        .zip(&c.params)
+                        .zip(c.params.iter())
                         .all(|(a, p)| self.erroneous_at(p) || self.compatible(a, p, phase == 2))
             }
             _ => {
@@ -2487,7 +2489,7 @@ impl Attr<'_, '_> {
             a.params.len() == b.params.len()
                 && a.params
                     .iter()
-                    .zip(&b.params)
+                    .zip(b.params.iter())
                     .all(|(x, y)| subtype_or_erroneous(x, y))
         } else {
             let ok = (0..k).all(|i| subtype_or_erroneous(&a.vararg_param(i), &b.vararg_param(i)));
@@ -2680,7 +2682,7 @@ impl Attr<'_, '_> {
         if args.len() != n {
             return "actual and formal argument lists differ in length".to_string();
         }
-        for (a, p) in args.iter().zip(&c.params) {
+        for (a, p) in args.iter().zip(c.params.iter()) {
             if !self.compatible(a, p, true) {
                 return format!(
                     "argument mismatch; {}",
@@ -2706,7 +2708,7 @@ impl Attr<'_, '_> {
         }
         let Some((a, p)) = args
             .iter()
-            .zip(&c.params)
+            .zip(c.params.iter())
             .find(|(a, p)| !self.compatible(a, p, true))
         else {
             return false;
@@ -2797,7 +2799,7 @@ impl Attr<'_, '_> {
             let c = &cands[0];
             let owner = c.owner;
             let owner_ty = self.types().this_type(owner);
-            let mut numbered_tys = c.params.clone();
+            let mut numbered_tys: Vec<Type> = c.params.to_vec();
             numbered_tys.push(owner_ty.clone());
             let (required, reason, owner_shown) = self.numbered(&numbered_tys, || {
                 let required = if ecj {
@@ -2966,7 +2968,7 @@ impl Attr<'_, '_> {
         if phase < 3 {
             return args
                 .into_iter()
-                .zip(&c.params)
+                .zip(c.params.iter())
                 .map(|(a, p)| self.coerce(a, p))
                 .collect();
         }
