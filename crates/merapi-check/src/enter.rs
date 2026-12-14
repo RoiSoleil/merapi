@@ -5745,6 +5745,18 @@ impl Sources {
         out
     }
 
+    fn inside_anonymous(&self, index: usize) -> bool {
+        let mut outer = self.classes()[index].outer;
+        while let Some(o) = outer {
+            let c = &self.classes()[o];
+            if c.kind == NestKind::Anonymous {
+                return true;
+            }
+            outer = c.outer;
+        }
+        false
+    }
+
     pub(crate) fn anon_claim(&self, index: usize) -> Option<AnonClaim> {
         self.anon_claims.lock().get(&index).cloned()
     }
@@ -5757,6 +5769,19 @@ impl Sources {
         let ecj = self.options.ecj.active;
         for index in 0..self.classes().len() {
             let class = &self.classes()[index];
+            if class.kind == NestKind::Local
+                && class.supported
+                && !ecj
+                && class.outer.is_some()
+                && !self.inside_anonymous(index)
+                && self
+                    .decl(index)
+                    .is_some_and(|d| !decl_base_types(&d).is_empty())
+            {
+                let _read = self.local_enter_unit(model, index);
+                let _ = self.supers(model, index);
+                continue;
+            }
             if class.kind != NestKind::Anonymous || !class.supported {
                 continue;
             }

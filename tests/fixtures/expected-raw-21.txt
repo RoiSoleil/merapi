@@ -393,6 +393,8 @@ errors/bad-class-file-annotation-on-demand
 errors/bad-class-file-anon-supertype-bad-version
 errors/bad-class-file-anon-supertype-cycle
 errors/bad-class-file-anon-supertype-cycle-lambda
+errors/bad-class-file-anon-supertype-cycle-local-first
+errors/bad-class-file-anon-supertype-cycle-local-first-files
 errors/bad-class-file-anon-supertype-cycle-nested-lambda
 errors/bad-class-file-anon-supertype-intermediate
 errors/bad-class-file-array
@@ -969,6 +971,7 @@ lints/classfile-mref-overload-unread
 lints/classfile-order-attribution
 lints/classfile-order-classes
 lints/classfile-order-lazy-constant
+lints/classfile-order-local-extends
 lints/classfile-order-package-info
 lints/classfile-param-annotations-interface
 lints/deprecation-method-type-var-shadow

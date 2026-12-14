@@ -374,6 +374,53 @@ class N { void h() { class L4 implements pc.A.I { } } }
 }
 
 #[test]
+fn anonymous_and_local_cycle_sites_across_files_ignore_thread_count() {
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    let lib = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/errors/bad-class-file-anon-supertype-cycle/lib");
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(
+        work.path().join("A1.java"),
+        "class A1 { void m() { class L implements pc.A.I {} } Object o = new pc.A.I() {}; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        work.path().join("B1.java"),
+        "class B1 { Object o = new pc.A.I() {}; void m() { class L implements pc.A.I {} } }\n",
+    )
+    .unwrap();
+    let mut outputs = Vec::new();
+    for jobs in ["1", "2", "8", "1", "2", "8"] {
+        let out = work.path().join(format!("out{jobs}"));
+        std::fs::create_dir_all(&out).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .args(["--mode=javac", "-XDrawDiagnostics"])
+            .arg(format!("--jobs={jobs}"))
+            .arg("-cp")
+            .arg(&lib)
+            .arg("-d")
+            .arg(&out)
+            .args(["A1.java", "B1.java"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        outputs.push(output);
+    }
+    let stderr = String::from_utf8_lossy(&outputs[0].stderr);
+    assert!(
+        stderr.starts_with("A1.java:1:46: compiler.err.cyclic.inheritance: pc.A.I\n"),
+        "{stderr}"
+    );
+    for output in &outputs[1..] {
+        assert_eq!(&outputs[0], output);
+    }
+}
+
+#[test]
 fn newer_param_class_file_order_is_stable_across_parallel_runs() {
     let Some(jdk) = jdk::latest() else {
         return;
