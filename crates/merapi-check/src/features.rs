@@ -210,10 +210,28 @@ struct Scan {
     want_text_block: bool,
     want_underscore: bool,
     check_value_names: bool,
+    check_switch_expr: bool,
+    check_module_import: bool,
+    check_records: bool,
+    check_record_patterns: bool,
+    check_pattern_matching: bool,
+    check_pattern_switch: bool,
+    check_sealed: bool,
+    check_value_classes: bool,
+    check_private_interface: bool,
+    check_var_try: bool,
+    check_var_lambda: bool,
+    check_string_templates: bool,
+    check_switch_rules: bool,
+    check_switch_label: bool,
 }
 
 fn kind_of(raw: rowan::SyntaxKind) -> merapi_syntax::SyntaxKind {
     merapi_syntax::SyntaxKind::from_raw(raw.0)
+}
+
+fn has_token(g: &rowan::GreenNodeData, pred: impl Fn(merapi_syntax::SyntaxKind) -> bool) -> bool {
+    g.children().any(|c| pred(kind_of(c.kind())))
 }
 
 impl Scan {
@@ -479,22 +497,18 @@ impl Scan {
     }
 
     fn node_wanted(&self, g: &rowan::GreenNodeData, kind: merapi_syntax::SyntaxKind) -> bool {
-        let has_token = |pred: &dyn Fn(merapi_syntax::SyntaxKind) -> bool| {
-            g.children().any(|c| pred(kind_of(c.kind())))
-        };
         match kind {
-            SWITCH_EXPR => !self.allows(Feature::SwitchExpressions),
-            IMPORT_DECL => !self.allows(Feature::ModuleImports),
+            SWITCH_EXPR => self.check_switch_expr,
+            IMPORT_DECL => self.check_module_import && has_token(g, |k| k == MODULE_KW),
             TYPE_PATTERN if self.lang.ecj => {
-                !self.allows(Feature::PatternMatchingInstanceof)
-                    && self.ancestor(1) == Some(INSTANCEOF_EXPR)
+                self.check_pattern_matching && self.ancestor(1) == Some(INSTANCEOF_EXPR)
             }
             TYPE_PATTERN => {
                 matches!(self.ancestor(1), Some(INSTANCEOF_EXPR | CASE_PATTERN))
-                    && (self.source >= 10 || !self.allows(Feature::PatternMatchingInstanceof))
+                    && (self.source >= 10 || self.check_pattern_matching)
             }
             RECORD_PATTERN => {
-                !self.allows(Feature::RecordPatterns)
+                self.check_record_patterns
                     || g.children().any(|c| {
                         c.as_node().is_some_and(|n| {
                             let k = kind_of(n.kind());
@@ -514,42 +528,38 @@ impl Scan {
                         })
                     })
             }
-            STRING_TEMPLATE => {
-                !self.allows(Feature::StringTemplates) || !self.allows(Feature::TextBlocks)
-            }
+            STRING_TEMPLATE => self.check_string_templates || self.want_text_block,
             METHOD_CALL => g
                 .children()
                 .filter_map(|c| c.into_token())
                 .find(|t| matches!(kind_of(t.kind()), IDENT | UNDERSCORE | THIS_KW | SUPER_KW))
                 .is_some_and(|t| t.text() == "yield"),
-            CASE_PATTERN => !self.allows(Feature::PatternSwitch),
+            CASE_PATTERN => self.check_pattern_switch,
             RECORD_DECL => {
-                !self.allows(Feature::Records)
-                    || g.children()
-                        .filter_map(|c| c.into_token())
-                        .find(|t| kind_of(t.kind()) == IDENT)
-                        .is_some_and(|t| self.unrestricted(t.text()).is_some())
+                self.check_records
+                    || (!self.lang.ecj
+                        && self.source < 17
+                        && g.children()
+                            .filter_map(|c| c.into_token())
+                            .find(|t| kind_of(t.kind()) == IDENT)
+                            .is_some_and(|t| self.unrestricted(t.text()).is_some()))
             }
             MODIFIERS => {
-                (!self.allows(Feature::SealedClasses)
-                    && has_token(&|k| matches!(k, SEALED_KW | NON_SEALED_KW)))
-                    || (!self.allows(Feature::ValueClasses) && has_token(&|k| k == VALUE_KW))
-                    || (!self.allows(Feature::PrivateInterfaceMethods)
+                (self.check_sealed && has_token(g, |k| matches!(k, SEALED_KW | NON_SEALED_KW)))
+                    || (self.check_value_classes && has_token(g, |k| k == VALUE_KW))
+                    || (self.check_private_interface
                         && self.ancestor(1) == Some(METHOD_DECL)
                         && self.ancestor(3) == Some(INTERFACE_DECL)
-                        && has_token(&|k| k == PRIVATE_KW))
+                        && has_token(g, |k| k == PRIVATE_KW))
             }
-            PERMITS_CLAUSE => !self.allows(Feature::SealedClasses),
-            ARRAY_CREATION_EXPR => has_token(&|k| k == TYPE_ARGUMENTS),
-            RESOURCE => {
-                !self.allows(Feature::VarInTryWithResources)
-                    && !has_token(&|k| k == VARIABLE_DECLARATOR)
-            }
+            PERMITS_CLAUSE => self.check_sealed,
+            ARRAY_CREATION_EXPR => has_token(g, |k| k == TYPE_ARGUMENTS),
+            RESOURCE => self.check_var_try && !has_token(g, |k| k == VARIABLE_DECLARATOR),
             PARAMETER => {
                 (self.source >= 10
-                    && !self.allows(Feature::VarSyntaxImplicitLambdas)
+                    && self.check_var_lambda
                     && self.ancestor(2) == Some(LAMBDA_EXPR))
-                    || has_token(&|k| k == ELLIPSIS)
+                    || has_token(g, |k| k == ELLIPSIS)
             }
             ENUM_DECL if self.rejects_local_enum() => true,
             CLASS_TYPE if self.lang.ecj => {
@@ -561,6 +571,9 @@ impl Scan {
                     }
             }
             CLASS_TYPE => {
+                if self.source >= 17 {
+                    return false;
+                }
                 let mut children = g.children();
                 let single = matches!(children.next(), Some(rowan::NodeOrToken::Token(t)) if kind_of(t.kind()) == IDENT && self.unrestricted(t.text()).is_some())
                     && children.next().is_none();
@@ -571,7 +584,7 @@ impl Scan {
                     )
                     && !(self.ancestor(1) == Some(TYPE_PATTERN)
                         && self.ancestor(2) == Some(INSTANCEOF_EXPR)
-                        && !self.allows(Feature::PatternMatchingInstanceof))
+                        && self.check_pattern_matching)
                     && !(self.ancestor(1) == Some(TYPE_PATTERN)
                         && self.ancestor(2) == Some(PATTERN_LIST)
                         && g.children().any(|c| {
@@ -579,11 +592,14 @@ impl Scan {
                                 .is_some_and(|t| kind_of(t.kind()) == IDENT && t.text() == "var")
                         }))
             }
-            CLASS_DECL | INTERFACE_DECL | ENUM_DECL | ANNOTATION_TYPE_DECL | TYPE_PARAMETER => g
-                .children()
-                .filter_map(|c| c.into_token())
-                .find(|t| kind_of(t.kind()) == IDENT)
-                .is_some_and(|t| self.unrestricted(t.text()).is_some()),
+            CLASS_DECL | INTERFACE_DECL | ENUM_DECL | ANNOTATION_TYPE_DECL | TYPE_PARAMETER => {
+                !self.lang.ecj
+                    && self.source < 17
+                    && g.children()
+                        .filter_map(|c| c.into_token())
+                        .find(|t| kind_of(t.kind()) == IDENT)
+                        .is_some_and(|t| self.unrestricted(t.text()).is_some())
+            }
             _ => false,
         }
     }
@@ -657,10 +673,8 @@ impl Scan {
         if self.check_value_names {
             self.value_type_name(g, kind, depth);
         }
-        let rule = kind == SWITCH_RULE && !self.allows(Feature::SwitchRules);
-        let label = kind == SWITCH_LABEL
-            && (!self.allows(Feature::SwitchMultipleCaseLabels)
-                || !self.allows(Feature::UnnamedVariables));
+        let rule = kind == SWITCH_RULE && self.check_switch_rules;
+        let label = kind == SWITCH_LABEL && self.check_switch_label;
         for (j, child) in g.children().enumerate() {
             match child {
                 rowan::NodeOrToken::Node(c) => {
@@ -1280,6 +1294,21 @@ pub fn source_diagnostics(file: FileId, root: &SyntaxNode, lang: Lang) -> Vec<Di
         want_text_block: lang.needs_check(Feature::TextBlocks),
         want_underscore,
         check_value_names: lang.javac >= 28 && !lang.value_classes() && !lang.ecj,
+        check_switch_expr: lang.needs_check(Feature::SwitchExpressions),
+        check_module_import: lang.needs_check(Feature::ModuleImports),
+        check_records: lang.needs_check(Feature::Records),
+        check_record_patterns: lang.needs_check(Feature::RecordPatterns),
+        check_pattern_matching: lang.needs_check(Feature::PatternMatchingInstanceof),
+        check_pattern_switch: lang.needs_check(Feature::PatternSwitch),
+        check_sealed: lang.needs_check(Feature::SealedClasses),
+        check_value_classes: lang.needs_check(Feature::ValueClasses),
+        check_private_interface: lang.needs_check(Feature::PrivateInterfaceMethods),
+        check_var_try: lang.needs_check(Feature::VarInTryWithResources),
+        check_var_lambda: lang.needs_check(Feature::VarSyntaxImplicitLambdas),
+        check_string_templates: lang.needs_check(Feature::StringTemplates),
+        check_switch_rules: lang.needs_check(Feature::SwitchRules),
+        check_switch_label: lang.needs_check(Feature::SwitchMultipleCaseLabels)
+            || lang.needs_check(Feature::UnnamedVariables),
     };
     let cu = ast::CompilationUnit::cast(root.clone());
     let implicit = cu
