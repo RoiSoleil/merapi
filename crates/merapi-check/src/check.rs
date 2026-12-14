@@ -1991,46 +1991,81 @@ impl ClassCx<'_> {
                     mt.is_inherited_in(id, self.class)
                 }
         };
-        let methods1 = self.method_ids(c1);
-        let methods2 = self.method_ids(c2);
-        let usable2: Vec<bool> = methods2.iter().map(|&(id2, s2)| usable(id2, s2)).collect();
-        let mut types2: Vec<Option<std::sync::Arc<MethodType>>> =
-            (0..methods2.len()).map(|_| None).collect();
-        let mut erased2s: Vec<Option<Vec<Type>>> = (0..methods2.len()).map(|_| None).collect();
-        for (id1, s1) in methods1 {
+        let Ok(info1) = self.model.complete(c1) else {
+            return false;
+        };
+        let Ok(info2) = self.model.complete(c2) else {
+            return false;
+        };
+        let mut usable2: Option<Vec<u8>> = None;
+        let mut types2: Option<Vec<Option<std::sync::Arc<MethodType>>>> = None;
+        let mut erased2s: Option<Vec<Option<Vec<Type>>>> = None;
+        for (i1, s1) in info1.methods.iter().enumerate() {
+            let id1 = MethodId {
+                class: c1,
+                index: i1 as u32,
+            };
             if !usable(id1, s1) {
                 continue;
             }
             let abs = Meth {
                 owner: c1,
-                index: id1.index as usize,
+                index: i1,
                 info: s1,
             };
-            if compound.is_none()
-                && let Some(imp) = self.implementation(&abs, self.class)
-                && !imp
-                    .info
-                    .flags
-                    .intersects(Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0))
-            {
-                continue;
-            }
+            let mut implemented = false;
+            let mut implement_checked = false;
             let mut st1 = None;
             let mut erased1: Option<Vec<Type>> = None;
-            for (i2, (id2, s2)) in methods2.iter().enumerate() {
-                if id1 == *id2 || s2.name != s1.name || !usable2[i2] {
+            for (i2, s2) in info2.methods.iter().enumerate() {
+                if s2.name != s1.name {
                     continue;
                 }
+                let id2 = MethodId {
+                    class: c2,
+                    index: i2 as u32,
+                };
+                if id1 == id2 {
+                    continue;
+                }
+                let usable2 = usable2.get_or_insert_with(|| vec![0; info2.methods.len()]);
+                let ok2 = match usable2[i2] {
+                    0 => {
+                        let r = usable(id2, s2);
+                        usable2[i2] = if r { 2 } else { 1 };
+                        r
+                    }
+                    1 => false,
+                    _ => true,
+                };
+                if !ok2 {
+                    continue;
+                }
+                if !implement_checked {
+                    implement_checked = true;
+                    if compound.is_none()
+                        && let Some(imp) = self.implementation(&abs, self.class)
+                        && !imp
+                            .info
+                            .flags
+                            .intersects(Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0))
+                    {
+                        implemented = true;
+                        break;
+                    }
+                }
+                let types2 = types2.get_or_insert_with(|| vec![None; info2.methods.len()]);
                 let st1 = &*st1.get_or_insert_with(|| mt.method_type(t1, id1));
-                let st2 = types2[i2].get_or_insert_with(|| mt.method_type(t2, *id2));
+                let st2 = types2[i2].get_or_insert_with(|| mt.method_type(t2, id2));
                 if !mt.override_equivalent(st1, st2) {
                     let erased1 = erased1.get_or_insert_with(|| {
                         s1.params.iter().map(|p| p.erasure(self.model)).collect()
                     });
+                    let erased2s = erased2s.get_or_insert_with(|| vec![None; info2.methods.len()]);
                     let erased2 = erased2s[i2].get_or_insert_with(|| {
                         s2.params.iter().map(|p| p.erasure(self.model)).collect()
                     });
-                    if erased1.as_slice() != erased2.as_slice() || common(id1, *id2, st1, st2) {
+                    if erased1.as_slice() != erased2.as_slice() || common(id1, id2, st1, st2) {
                         continue;
                     }
                     let p1 = mt
@@ -2038,7 +2073,7 @@ impl ClassCx<'_> {
                         .params
                         .clone();
                     let p2 = mt
-                        .method_type(if compound.is_some() { t2 } else { site }, *id2)
+                        .method_type(if compound.is_some() { t2 } else { site }, id2)
                         .params
                         .clone();
                     out.push(
@@ -2064,7 +2099,7 @@ impl ClassCx<'_> {
                     || (refs
                         && (mt.covariant_return_type(&rt1, &rt2, &mut Warner::new())
                             || mt.covariant_return_type(&rt2, &rt1, &mut Warner::new())))
-                    || common(id1, *id2, st1, st2);
+                    || common(id1, id2, st1, st2);
                 if compat {
                     continue;
                 }
@@ -2096,6 +2131,9 @@ impl ClassCx<'_> {
                 out.push(d.at(at));
                 return true;
             }
+            if implemented {
+                continue;
+            }
         }
         false
     }
@@ -2113,16 +2151,21 @@ impl ClassCx<'_> {
         let st2 = mt.method_type(site, id2);
         let mut closure = Vec::new();
         self.type_closure(mt, site, &[], &mut closure);
-        let name = self
-            .method_ids(id1.class)
-            .into_iter()
-            .find(|(id, _)| *id == id1)
-            .map(|(_, m)| m.name);
+        let Some(name) = self.model.method(id1).map(|m| m.name) else {
+            return false;
+        };
         for (c, _) in &closure {
-            for (id3, s3) in self.method_ids(*c) {
+            let Ok(info) = self.model.complete(*c) else {
+                continue;
+            };
+            for (index, s3) in info.methods.iter().enumerate() {
+                let id3 = MethodId {
+                    class: *c,
+                    index: index as u32,
+                };
                 if id3 == id1
                     || id3 == id2
-                    || Some(s3.name) != name
+                    || s3.name != name
                     || s3.is_constructor()
                     || s3
                         .flags
