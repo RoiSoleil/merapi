@@ -409,6 +409,7 @@ pub struct SourceClass {
     header: OnceLock<Header>,
     constants: OnceLock<Vec<OnceLock<Option<Const>>>>,
     class_vars: OnceLock<Vec<(Symbol, TypeVarId)>>,
+    syntax_path: OnceLock<Option<Vec<TextRange>>>,
 }
 
 #[derive(Default)]
@@ -1227,6 +1228,7 @@ impl Discover<'_> {
             header: OnceLock::new(),
             constants: OnceLock::new(),
             class_vars: OnceLock::new(),
+            syntax_path: OnceLock::new(),
         });
         self.pending.push(Pending {
             internal: internal.clone(),
@@ -1849,7 +1851,36 @@ impl Sources {
 
     pub fn class_node(&self, index: usize) -> Option<SyntaxNode> {
         let class = &self.classes()[index];
-        class.node.find(self.root(class.file).syntax())
+        let root = self.root(class.file).syntax().clone();
+        let path = class.syntax_path.get_or_init(|| {
+            let found = class.node.find(&root)?;
+            let mut ranges = Vec::new();
+            let mut current = found;
+            while current != root {
+                ranges.push(current.text_range());
+                current = current.parent()?;
+            }
+            ranges.reverse();
+            Some(ranges)
+        });
+        let path = path.as_ref()?;
+        let mut cursor = root.clone();
+        for range in path {
+            let Some(next) = cursor
+                .child_or_token_at_range(*range)
+                .and_then(|element| element.into_node())
+            else {
+                return class.node.find(&root);
+            };
+            if next.text_range() != *range {
+                return class.node.find(&root);
+            }
+            cursor = next;
+        }
+        if cursor.kind() != class.node.kind || cursor.text_range() != class.node.range {
+            return class.node.find(&root);
+        }
+        Some(cursor)
     }
 
     pub fn local_enter_unit(&self, model: &Model, index: usize) -> merapi_model::ReadUnit {
