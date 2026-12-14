@@ -182,12 +182,50 @@ fn mark_identity_vars(reader: &mut Reader<'_>, start: usize, end: usize, mask: u
     }
 }
 
+#[inline]
+fn plain_ascii(bytes: &[u8]) -> bool {
+    let (chunks, remainder) = bytes.as_chunks::<8>();
+    for chunk in chunks {
+        let word = u64::from_ne_bytes(*chunk);
+        if (word | word.wrapping_sub(0x0101_0101_0101_0101)) & 0x8080_8080_8080_8080 != 0 {
+            return false;
+        }
+    }
+    remainder.iter().all(|&b| b != 0 && b < 0x80)
+}
+
+#[inline]
 fn text<'a>(s: JavaStr<'a>) -> std::result::Result<Cow<'a, str>, String> {
+    let bytes = s.as_bytes();
+    if plain_ascii(bytes) {
+        return Ok(Cow::Borrowed(unsafe {
+            std::str::from_utf8_unchecked(bytes)
+        }));
+    }
+    text_slow(s)
+}
+
+#[cold]
+#[inline(never)]
+fn text_slow<'a>(s: JavaStr<'a>) -> std::result::Result<Cow<'a, str>, String> {
     s.to_str()
         .ok_or_else(|| format!("invalid modified UTF-8: {s:?}"))
 }
 
+#[inline]
 fn sym(s: JavaStr<'_>) -> std::result::Result<Symbol, String> {
+    let bytes = s.as_bytes();
+    if plain_ascii(bytes) {
+        return Ok(Symbol::intern(unsafe {
+            std::str::from_utf8_unchecked(bytes)
+        }));
+    }
+    sym_slow(s)
+}
+
+#[cold]
+#[inline(never)]
+fn sym_slow(s: JavaStr<'_>) -> std::result::Result<Symbol, String> {
     match s.as_ascii_str() {
         Some(a) => Ok(Symbol::intern(a)),
         None => text(s).map(|t| Symbol::intern(&t)),
