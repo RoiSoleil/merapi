@@ -2757,6 +2757,36 @@ impl Sources {
                 }
                 continue;
             }
+            if self.options.ecj.active
+                && class_segments >= 2
+                && !import.is_static()
+                && texts[class_segments - 1].contains('$')
+                && model
+                    .class_name(class)
+                    .as_str()
+                    .rsplit('/')
+                    .next()
+                    .is_some_and(|flat| flat == texts[class_segments - 1])
+                && model
+                    .complete(class)
+                    .is_ok_and(|i| !matches!(i.nesting, merapi_model::Nesting::TopLevel))
+            {
+                let end = name
+                    .syntax()
+                    .descendants_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .filter(|t| t.kind() == IDENT)
+                    .nth(class_segments - 1)
+                    .map_or(import_end, |t| t.text_range().end());
+                scope.diagnostics.push(
+                    Diagnostic::error(messages::IMPORT_CANT_RESOLVE)
+                        .arg(texts[class_segments - 1].clone())
+                        .arg(self.location(model, class))
+                        .arg(texts[..class_segments].join("."))
+                        .at(span(fid, name.syntax().text_range().start(), end)),
+                );
+                continue;
+            }
             if class_segments >= 2 && (self.options.ecj.active || !is_bad_class_file(model, class))
             {
                 let canonical = self.canonical_name(model, class);
@@ -7085,6 +7115,188 @@ impl TypeScope<'_> {
         Some(found)
     }
 
+    fn protected_type_accessible(&self, declaring: ClassId) -> bool {
+        let types = Types::new(self.model, &self.sources.syms);
+        let mut current = if self.header {
+            self.class
+                .and_then(|x| self.sources.outer_class(self.model, x))
+        } else {
+            self.class
+        };
+        for _ in 0..64 {
+            let Some(x) = current else { break };
+            let interface = match self.sources.class_index(x) {
+                Some(i) => self.sources.classes()[i].is_interface,
+                None => types.is_interface(x),
+            };
+            if !interface {
+                if types.is_subclass(x, declaring) {
+                    return true;
+                }
+                let mut stack = vec![x];
+                let mut seen: Vec<ClassId> = Vec::new();
+                while let Some(c0) = stack.pop() {
+                    if c0 == declaring {
+                        return true;
+                    }
+                    if seen.contains(&c0) {
+                        continue;
+                    }
+                    seen.push(c0);
+                    match self.sources.class_index(c0) {
+                        Some(i) => {
+                            let sup = self.sources.supers(self.model, i);
+                            if let Some(s) = sup.superclass.as_ref().and_then(|t| t.class_id()) {
+                                stack.push(s);
+                            }
+                            stack.extend(sup.interfaces.iter().filter_map(|t| t.class_id()));
+                        }
+                        None => {
+                            if let Ok(info) = self.model.complete(c0) {
+                                if let Some(s) = info.superclass_id() {
+                                    stack.push(s);
+                                }
+                                stack.extend(info.interfaces.iter().filter_map(|t| t.class_id()));
+                            }
+                        }
+                    }
+                }
+            }
+            current = self.sources.outer_class(self.model, x);
+        }
+        false
+    }
+
+    fn ecj_binary_type_name(&self, name: &str) -> bool {
+        if !name.contains('$') {
+            return false;
+        }
+        let scope = self.sources.scope(self.model, self.file_index);
+        if scope.single.contains_key(&Symbol::intern(name)) {
+            return false;
+        }
+        let nested = |package: &str| {
+            let internal = if package.is_empty() {
+                name.to_string()
+            } else {
+                format!("{}/{name}", package.replace('.', "/"))
+            };
+            self.sources
+                .find(self.model, self.file_index, &internal)
+                .is_some_and(|c| self.flat_name_package_member(c, name))
+        };
+        nested(self.sources.files[self.file_index].package.as_str())
+            || scope.on_demand.iter().any(|p| nested(p.as_str()))
+    }
+
+    fn flat_name_package_member(&self, c: ClassId, name: &str) -> bool {
+        let flat = self.model.class_name(c);
+        let simple = flat.as_str().rsplit('/').next().unwrap_or(flat.as_str());
+        simple == name
+            && self
+                .model
+                .complete(c)
+                .is_ok_and(|i| !matches!(i.nesting, merapi_model::Nesting::TopLevel))
+    }
+
+    fn flat_name_access_error(&self, c: ClassId, at: Span) -> Option<Diagnostic> {
+        let info = self.model.complete(c).ok()?;
+        let types = Types::new(self.model, &self.sources.syms);
+        let raw = self.sources.syms.raw;
+        let (owner_class, method) = match info.nesting {
+            merapi_model::Nesting::Member { outer } => (outer, None),
+            merapi_model::Nesting::Local { enclosing }
+            | merapi_model::Nesting::Anonymous { enclosing } => (
+                enclosing,
+                info.enclosing_method.as_ref().and_then(|m| m.method),
+            ),
+            merapi_model::Nesting::TopLevel => return None,
+        };
+        if self
+            .model
+            .complete(owner_class)
+            .is_err_and(|e| e.detail.is_none())
+        {
+            return None;
+        }
+        let top = |mut x: ClassId| {
+            for _ in 0..64 {
+                match self.sources.outer_class(self.model, x) {
+                    Some(o) => x = o,
+                    None => break,
+                }
+            }
+            x
+        };
+        let same_package = self.same_package_class(c);
+        let accessible = if info.flags.contains(Flags::PRIVATE) {
+            self.class.is_some_and(|here| top(here) == top(owner_class))
+        } else if info.flags.contains(Flags::PROTECTED) {
+            same_package || self.protected_type_accessible(owner_class)
+        } else {
+            info.flags.contains(Flags::PUBLIC) || same_package
+        };
+        if accessible {
+            return None;
+        }
+        let shown_class = |x: ClassId| {
+            if raw {
+                self.sources.canonical_name(self.model, x)
+            } else {
+                types.class_display(x)
+            }
+        };
+        let location = match method {
+            Some((mname, mdesc)) => {
+                let owner_info = self.model.complete(owner_class).ok()?;
+                let m = owner_info
+                    .methods
+                    .iter()
+                    .find(|m| m.name == mname && m.descriptor == mdesc)?;
+                let shown = if mname.as_str() == "<init>" {
+                    types.class_symbol(owner_class)
+                } else {
+                    mname.to_string()
+                };
+                let mut params = types.display_list(&m.params);
+                if m.is_varargs() && params.ends_with("[]") {
+                    params.truncate(params.len() - 2);
+                    params.push_str("...");
+                }
+                format!(
+                    "{}{shown}({params})",
+                    crate::check::type_params_prefix(&types, &m.type_params)
+                )
+            }
+            None => shown_class(owner_class),
+        };
+        let symbol = match info.nesting {
+            merapi_model::Nesting::Anonymous { .. } => {
+                let flat = info.name.as_str().replace('/', ".");
+                if raw {
+                    format!("compiler.misc.anonymous.class: {flat}")
+                } else if method.is_none() {
+                    format!("{}.", shown_class(owner_class))
+                } else {
+                    format!("<anonymous {flat}>")
+                }
+            }
+            merapi_model::Nesting::Local { .. } if method.is_some() => info.simple_name.to_string(),
+            merapi_model::Nesting::Local { .. } => {
+                format!("{}.{}", shown_class(owner_class), info.simple_name)
+            }
+            _ => shown_class(c),
+        };
+        let key = if info.flags.contains(Flags::PRIVATE) {
+            messages::PRIVATE_ACCESS
+        } else if info.flags.contains(Flags::PROTECTED) {
+            messages::PROTECTED_ACCESS
+        } else {
+            messages::CLASS_NOT_PUBLIC
+        };
+        Some(Diagnostic::error(key).arg(symbol).arg(location).at(at))
+    }
+
     fn member_type_access_error(
         &self,
         ct: &ast::ClassType,
@@ -7101,57 +7313,10 @@ impl TypeScope<'_> {
                 return None;
             }
             let declaring = self.sources.outer_class(self.model, c).unwrap_or(owner);
-            let types = Types::new(self.model, &self.sources.syms);
-            let mut current = if self.header {
-                self.class
-                    .and_then(|x| self.sources.outer_class(self.model, x))
-            } else {
-                self.class
-            };
-            for _ in 0..64 {
-                let Some(x) = current else { break };
-                let interface = match self.sources.class_index(x) {
-                    Some(i) => self.sources.classes()[i].is_interface,
-                    None => types.is_interface(x),
-                };
-                if !interface {
-                    if types.is_subclass(x, declaring) {
-                        return None;
-                    }
-                    let mut stack = vec![x];
-                    let mut seen: Vec<ClassId> = Vec::new();
-                    while let Some(c0) = stack.pop() {
-                        if c0 == declaring {
-                            return None;
-                        }
-                        if seen.contains(&c0) {
-                            continue;
-                        }
-                        seen.push(c0);
-                        match self.sources.class_index(c0) {
-                            Some(i) => {
-                                let sup = self.sources.supers(self.model, i);
-                                if let Some(s) = sup.superclass.as_ref().and_then(|t| t.class_id())
-                                {
-                                    stack.push(s);
-                                }
-                                stack.extend(sup.interfaces.iter().filter_map(|t| t.class_id()));
-                            }
-                            None => {
-                                if let Ok(info) = self.model.complete(c0) {
-                                    if let Some(s) = info.superclass_id() {
-                                        stack.push(s);
-                                    }
-                                    stack.extend(
-                                        info.interfaces.iter().filter_map(|t| t.class_id()),
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-                current = self.sources.outer_class(self.model, x);
+            if self.protected_type_accessible(declaring) {
+                return None;
             }
+            let types = Types::new(self.model, &self.sources.syms);
             if self.sources.options.ecj.active {
                 return Some(
                     Diagnostic::error(messages::ECJ_TYPE_NOT_VISIBLE)
@@ -8825,6 +8990,16 @@ impl TypeScope<'_> {
                         }
                         return (Type::Error, false);
                     }
+                    Lookup::Found(_)
+                        if self.sources.options.ecj.active && self.ecj_binary_type_name(&name) =>
+                    {
+                        diagnostics.push(
+                            Diagnostic::error(messages::ECJ_INTERNAL_TYPE_NAME)
+                                .arg(name)
+                                .at(token_span(self.file_id(), &tok)),
+                        );
+                        return (Type::Error, false);
+                    }
                     Lookup::Found(c) if STATIC_TYPE_ERROR.with(|e| e.get()) != Some(c) => c,
                     Lookup::Erroneous => return (Type::Error, false),
                     _ => match self.type_or_package(ct, diagnostics, false) {
@@ -9398,6 +9573,16 @@ impl TypeScope<'_> {
                     }
                     TypeOrPackage::Missing
                 }
+                Lookup::Found(_) | Lookup::NotFound
+                    if self.sources.options.ecj.active && self.ecj_binary_type_name(&name) =>
+                {
+                    diagnostics.push(
+                        Diagnostic::error(messages::ECJ_INTERNAL_TYPE_NAME)
+                            .arg(name)
+                            .at(token_span(file, &name_tok)),
+                    );
+                    TypeOrPackage::Missing
+                }
                 Lookup::Found(c) => TypeOrPackage::Type(c),
                 Lookup::Erroneous => TypeOrPackage::Missing,
                 Lookup::Ambiguous(..) | Lookup::NotFound if allow_package => {
@@ -9480,15 +9665,46 @@ impl TypeScope<'_> {
                                 !matches!(i.nesting, merapi_model::Nesting::TopLevel)
                             })
                         });
+                        if nested
+                            && !self.sources.options.ecj.active
+                            && let Some(c) = found
+                            && let Some(d) = self.flat_name_access_error(c, at)
+                        {
+                            diagnostics.push(d);
+                            return TypeOrPackage::Missing;
+                        }
                         if nested && self.sources.options.ecj.active {
+                            let at_name = span(
+                                file,
+                                q.syntax().text_range().start(),
+                                name_tok.text_range().end(),
+                            );
+                            let missing_outer = found
+                                .and_then(|c| self.model.complete(c).ok())
+                                .and_then(|i| match i.nesting {
+                                    merapi_model::Nesting::Local { enclosing }
+                                    | merapi_model::Nesting::Anonymous { enclosing } => {
+                                        Some(enclosing)
+                                    }
+                                    merapi_model::Nesting::TopLevel
+                                    | merapi_model::Nesting::Member { .. } => None,
+                                })
+                                .filter(|&o| {
+                                    self.model.complete(o).is_err_and(|e| e.detail.is_none())
+                                });
+                            if let Some(outer) = missing_outer {
+                                diagnostics.push(
+                                    Diagnostic::error(messages::ECJ_INDIRECT_CLASS_FILES)
+                                        .arg(
+                                            self.model.class_name(outer).as_str().replace('/', "."),
+                                        )
+                                        .at(at_name),
+                                );
+                            }
                             diagnostics.push(
                                 Diagnostic::error(messages::ECJ_INTERNAL_TYPE_NAME)
                                     .arg(format!("{p}.{name}"))
-                                    .at(span(
-                                        file,
-                                        q.syntax().text_range().start(),
-                                        name_tok.text_range().end(),
-                                    )),
+                                    .at(at_name),
                             );
                             return TypeOrPackage::Missing;
                         }

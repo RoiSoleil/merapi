@@ -626,6 +626,10 @@ errors/bad-class-file-use-condition
 errors/bad-class-file-use-field
 errors/bad-class-file-var-array
 errors/bad-operands
+errors/binary-name-local-access
+errors/binary-name-missing-outer
+errors/binary-name-nested-access
+errors/binary-name-protected-access
 errors/binding-scope-dead-break
 errors/boxed-case-constant
 errors/candidate-scope-order

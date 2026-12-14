@@ -3104,6 +3104,14 @@ pub const ECJ_TYPE_NOT_VISIBLE: MessageKey = MessageKey {
     raw: "compiler.err.not.def.public.cant.access: {0}",
 };
 
+pub const ECJ_INDIRECT_CLASS_FILES: MessageKey = MessageKey {
+    code: "M3092",
+    merapi: "The type {0} cannot be resolved. It is indirectly referenced from required .class files",
+    javac: "The type {0} cannot be resolved. It is indirectly referenced from required .class files",
+    ecj: "The type {0} cannot be resolved. It is indirectly referenced from required .class files",
+    raw: "",
+};
+
 pub const ECJ_INTERNAL_TYPE_NAME: MessageKey = MessageKey {
     code: "M3040",
     merapi: "nested type `{0}` cannot be referenced using its binary name",

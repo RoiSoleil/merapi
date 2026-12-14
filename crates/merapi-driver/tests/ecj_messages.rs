@@ -13240,3 +13240,118 @@ The import java.util.Map.Nope cannot be resolved\n\
 3 problems (3 errors)\n"
     );
 }
+
+#[test]
+fn nested_binary_names_are_rejected_like_ecj() {
+    let lib = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/errors/binary-name-nested-access/lib"
+    );
+    let Some(text) = ecj_output(
+        "package pc;\nclass R {\n    Outer$Pub a;\n    java.util.List<Outer$Pkg> b;\n    pc.Outer$Pub c;\n}\n",
+        &["-cp", lib],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        "----------\n\
+1. ERROR in R.java (at line 3)\n\
+\tOuter$Pub a;\n\
+\t^^^^^^^^^\n\
+The nested type Outer$Pub cannot be referenced using its binary name\n\
+----------\n\
+2. ERROR in R.java (at line 4)\n\
+\tjava.util.List<Outer$Pkg> b;\n\
+\t               ^^^^^^^^^\n\
+The nested type Outer$Pkg cannot be referenced using its binary name\n\
+----------\n\
+3. ERROR in R.java (at line 5)\n\
+\tpc.Outer$Pub c;\n\
+\t^^^^^^^^^^^^\n\
+The nested type pc.Outer$Pub cannot be referenced using its binary name\n\
+----------\n\
+3 problems (3 errors)\n"
+    );
+}
+
+#[test]
+fn missing_enclosing_class_of_local_binary_is_indirect_like_ecj() {
+    let lib = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/errors/bad-class-file-enclosing-class-missing/lib"
+    );
+    let Some(text) = ecj_output("class R extends pc.Host$1L {}\n", &["-cp", lib]) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        "----------\n\
+1. ERROR in R.java (at line 1)\n\
+\tclass R extends pc.Host$1L {}\n\
+\t                ^^^^^^^^^^\n\
+The type pc.Nope cannot be resolved. It is indirectly referenced from required .class files\n\
+----------\n\
+2. ERROR in R.java (at line 1)\n\
+\tclass R extends pc.Host$1L {}\n\
+\t                ^^^^^^^^^^\n\
+The nested type pc.Host$1L cannot be referenced using its binary name\n\
+----------\n\
+2 problems (2 errors)\n"
+    );
+}
+
+#[test]
+fn imported_nested_binary_names_follow_ecj_lookup_routes() {
+    let lib = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/errors/binary-name-nested-access/lib"
+    );
+    let Some(single) = ecj_output(
+        "package q;\nimport pc.Outer$Pub;\nclass R { Outer$Pub f; }\n",
+        &["-cp", lib],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        single,
+        "----------\n\
+1. ERROR in R.java (at line 2)\n\
+\timport pc.Outer$Pub;\n\
+\t       ^^^^^^^^^^^^\n\
+The import pc.Outer$Pub cannot be resolved\n\
+----------\n\
+2. ERROR in R.java (at line 3)\n\
+\tclass R { Outer$Pub f; }\n\
+\t          ^^^^^^^^^\n\
+Outer$Pub cannot be resolved to a type\n\
+----------\n\
+2 problems (2 errors)\n"
+    );
+    let Some(on_demand) = ecj_output(
+        "package q;\nimport pc.Outer$Pub;\nimport pc.*;\nclass R { Outer$Pub f; Outer$Pkg g; }\n",
+        &["-cp", lib],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        on_demand,
+        "----------\n\
+1. ERROR in R.java (at line 2)\n\
+\timport pc.Outer$Pub;\n\
+\t       ^^^^^^^^^^^^\n\
+The import pc.Outer$Pub cannot be resolved\n\
+----------\n\
+2. ERROR in R.java (at line 4)\n\
+\tclass R { Outer$Pub f; Outer$Pkg g; }\n\
+\t          ^^^^^^^^^\n\
+The nested type Outer$Pub cannot be referenced using its binary name\n\
+----------\n\
+3. ERROR in R.java (at line 4)\n\
+\tclass R { Outer$Pub f; Outer$Pkg g; }\n\
+\t                       ^^^^^^^^^\n\
+The nested type Outer$Pkg cannot be referenced using its binary name\n\
+----------\n\
+3 problems (3 errors)\n"
+    );
+}
