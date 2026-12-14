@@ -773,33 +773,10 @@ impl ClassCx<'_> {
     }
 
     fn ecj_header_span(&self, member: &ast::Member) -> Span {
-        let (name, body_start) = match member {
-            ast::Member::MethodDecl(d) => {
-                (d.name(), d.body().map(|b| b.syntax().text_range().start()))
-            }
-            ast::Member::ConstructorDecl(d) => {
-                (d.name(), d.body().map(|b| b.syntax().text_range().start()))
-            }
-            _ => (None, None),
-        };
-        let Some(name) = name else {
-            return Span::new(self.file, TextRange::empty(self.class_pos()));
-        };
-        let start = name.text_range().start();
-        let limit = body_start.unwrap_or_else(|| member.syntax().text_range().end());
-        let end = member
-            .syntax()
-            .descendants_with_tokens()
-            .filter_map(|e| e.into_token())
-            .filter(|t| {
-                t.text_range().start() < limit
-                    && !t.kind().is_trivia()
-                    && t.kind() != merapi_syntax::SyntaxKind::SEMICOLON
-            })
-            .map(|t| t.text_range().end())
-            .max()
-            .unwrap_or_else(|| name.text_range().end());
-        Span::new(self.file, TextRange::new(start, end))
+        match ecj_member_header_range(member) {
+            Some(range) => Span::new(self.file, range),
+            None => Span::new(self.file, TextRange::empty(self.class_pos())),
+        }
     }
 
     fn ecj_header_span_for(&self, index: usize, fallback: TextSize) -> Span {
@@ -3257,6 +3234,32 @@ pub(crate) fn array_dims(t: &Type) -> usize {
         t = c;
     }
     n
+}
+
+pub(crate) fn ecj_member_header_range(member: &ast::Member) -> Option<TextRange> {
+    let (name, body_start) = match member {
+        ast::Member::MethodDecl(d) => (d.name(), d.body().map(|b| b.syntax().text_range().start())),
+        ast::Member::ConstructorDecl(d) => {
+            (d.name(), d.body().map(|b| b.syntax().text_range().start()))
+        }
+        _ => (None, None),
+    };
+    let name = name?;
+    let start = name.text_range().start();
+    let limit = body_start.unwrap_or_else(|| member.syntax().text_range().end());
+    let end = member
+        .syntax()
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .filter(|t| {
+            t.text_range().start() < limit
+                && !t.kind().is_trivia()
+                && t.kind() != merapi_syntax::SyntaxKind::SEMICOLON
+        })
+        .map(|t| t.text_range().end())
+        .max()
+        .unwrap_or_else(|| name.text_range().end());
+    Some(TextRange::new(start, end))
 }
 
 pub(crate) fn ecj_type_name_range(n: &merapi_syntax::SyntaxNode) -> Option<TextRange> {

@@ -220,6 +220,12 @@ pub(crate) fn duplicate_type_context(root: &SyntaxNode, pos: TextSize) -> Option
 pub fn tag_position(sources: &Sources, d: &Diagnostic) -> Option<(FileId, TextSize)> {
     let label = d.primary.as_ref()?;
     let (file, pos) = (label.span.file, label.span.range.start());
+    if d.key == em::DUPLICATE_METHOD
+        || d.key == em::DUPLICATE_METHOD_ERASURE
+        || d.key == em::ENUM_SPECIAL_METHOD
+    {
+        return None;
+    }
     if d.key != messages::DUPLICATE_NESTED_TYPE {
         return Some((file, pos));
     }

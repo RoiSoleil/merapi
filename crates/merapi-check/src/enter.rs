@@ -4266,6 +4266,12 @@ impl Sources {
             }
         };
         let members = self.members(index);
+        let ecj_members = if self.options.ecj.active {
+            members.clone()
+        } else {
+            Vec::new()
+        };
+        let mut ecj_reported: Vec<usize> = Vec::new();
         let is_record = class.node.kind == RECORD_DECL;
         if self.is_sealed(index) {
             class_flags |= Flags::SEALED.0;
@@ -4788,24 +4794,15 @@ impl Sources {
                             self.duplicate_method(&lcx, &methods, name, &params, &mtype_params)
                         {
                             if self.options.ecj.active {
-                                diagnostics.push(
-                                    Diagnostic::error(messages::ALREADY_DEFINED_METHOD)
-                                        .arg("method")
-                                        .arg(local_sig(
-                                            &types,
-                                            &type_vars,
-                                            id,
-                                            &methods[dup].type_params,
-                                            name.as_str(),
-                                            &methods[dup].params,
-                                        ))
-                                        .arg(if class.is_interface {
-                                            "interface"
-                                        } else {
-                                            "class"
-                                        })
-                                        .arg(class.simple_name.as_str())
-                                        .at(token_span(file.file, &name_tok)),
+                                self.ecj_duplicate_method(
+                                    model,
+                                    index,
+                                    file.file,
+                                    &mut diagnostics,
+                                    &mut ecj_reported,
+                                    (&methods, &method_sources, &ecj_members, &types, &type_vars),
+                                    dup,
+                                    (member_index, name, &params, mflags & Flags::VARARGS.0 != 0),
                                 );
                                 type_vars.truncate(tv_mark);
                                 continue;
@@ -4973,24 +4970,20 @@ impl Sources {
                             self.duplicate_method(&lcx, &methods, name, &params, &ctype_params)
                         {
                             if self.options.ecj.active {
-                                diagnostics.push(
-                                    Diagnostic::error(messages::ALREADY_DEFINED_METHOD)
-                                        .arg("constructor")
-                                        .arg(local_sig(
-                                            &types,
-                                            &type_vars,
-                                            id,
-                                            &methods[dup].type_params,
-                                            class.simple_name.as_str(),
-                                            &methods[dup].params,
-                                        ))
-                                        .arg(if class.is_interface {
-                                            "interface"
-                                        } else {
-                                            "class"
-                                        })
-                                        .arg(class.simple_name.as_str())
-                                        .at(token_span(file.file, &name_tok)),
+                                self.ecj_duplicate_method(
+                                    model,
+                                    index,
+                                    file.file,
+                                    &mut diagnostics,
+                                    &mut ecj_reported,
+                                    (&methods, &method_sources, &ecj_members, &types, &type_vars),
+                                    dup,
+                                    (
+                                        member_index,
+                                        class.simple_name,
+                                        &params,
+                                        mflags & Flags::VARARGS.0 != 0,
+                                    ),
                                 );
                                 type_vars.truncate(tv_mark);
                                 continue;
@@ -5512,6 +5505,109 @@ impl Sources {
                 merapi_model::AnnotationMeta::default()
             },
         })
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn ecj_duplicate_method(
+        &self,
+        model: &Model,
+        index: usize,
+        file: FileId,
+        diagnostics: &mut Vec<Diagnostic>,
+        reported: &mut Vec<usize>,
+        (methods, method_sources, members, types, vars): (
+            &[MethodInfo],
+            &[MethodSource],
+            &[ast::Member],
+            &Types<'_>,
+            &[TypeVarInfo],
+        ),
+        dup: usize,
+        (member, name, params, varargs): (usize, Symbol, &[Type], bool),
+    ) {
+        let class = self.classes()[index].id;
+        let owner = self.ecj_short_readable(model, index, true);
+        let earlier = &methods[dup];
+        let key = if self.classes()[index].node.kind == ENUM_DECL
+            && matches!(name.as_str(), "values" | "valueOf")
+        {
+            crate::ecj_messages::ENUM_SPECIAL_METHOD
+        } else if *earlier.params == *params {
+            crate::ecj_messages::DUPLICATE_METHOD
+        } else {
+            crate::ecj_messages::DUPLICATE_METHOD_ERASURE
+        };
+        let shown = |ps: &[Type], varargs: bool| {
+            let mut shown: Vec<String> = ps
+                .iter()
+                .map(|p| ecj_local_display(types, vars, class, p))
+                .collect();
+            if varargs
+                && let Some(last) = shown.last_mut()
+                && let Some(element) = last.strip_suffix("[]")
+            {
+                *last = format!("{element}...");
+            }
+            shown.join(", ")
+        };
+        let mut report = |member: usize, ps: &[Type], varargs: bool| {
+            if let Some(range) = members
+                .get(member)
+                .and_then(crate::check::ecj_member_header_range)
+            {
+                diagnostics.push(
+                    Diagnostic::error(key)
+                        .arg(name.as_str())
+                        .arg(shown(ps, varargs))
+                        .arg(owner.clone())
+                        .at(Span::new(file, range)),
+                );
+            }
+        };
+        if !reported.contains(&dup) {
+            reported.push(dup);
+            if let Some(MethodSource::Declared { member }) = method_sources.get(dup) {
+                report(
+                    *member,
+                    &earlier.params,
+                    earlier.flags.contains(Flags::VARARGS),
+                );
+            }
+        }
+        report(member, params, varargs);
+    }
+
+    fn ecj_short_readable(&self, model: &Model, index: usize, generics: bool) -> String {
+        let class = &self.classes()[index];
+        if class.kind == NestKind::Anonymous {
+            let supers = self.supers(model, index);
+            let base = supers
+                .interfaces
+                .first()
+                .or(supers.superclass.as_ref())
+                .map(|t| Types::new(model, &self.syms).display(t))
+                .unwrap_or_default();
+            return format!("new {base}(){{}}");
+        }
+        let mut name = match (class.kind, class.outer) {
+            (NestKind::Member, Some(o)) => format!(
+                "{}.{}",
+                self.ecj_short_readable(model, o, generics && class.has_outer_this),
+                class.simple_name
+            ),
+            _ => class.simple_name.to_string(),
+        };
+        if generics && let Some(tps) = self.decl_type_params(index) {
+            let names: Vec<String> = tps
+                .params()
+                .filter_map(|p| p.name())
+                .map(|t| ast::token_name(&t).to_string())
+                .collect();
+            if !names.is_empty() {
+                name = format!("{name}<{}>", names.join(","));
+            }
+        }
+        name
     }
 
     fn duplicate_method(
@@ -6687,6 +6783,34 @@ fn local_display(types: &Types<'_>, vars: &[TypeVarInfo], class: ClassId, t: &Ty
             .unwrap_or_default(),
         Type::Array(c) => format!("{}[]", local_display(types, vars, class, c)),
         other => types.display(other),
+    }
+}
+
+fn ecj_local_display(types: &Types<'_>, vars: &[TypeVarInfo], class: ClassId, t: &Type) -> String {
+    match t {
+        Type::Class(c) if !c.args.is_empty() => {
+            let args: Vec<String> = c
+                .args
+                .iter()
+                .map(|a| ecj_local_display(types, vars, class, a))
+                .collect();
+            format!(
+                "{}<{}>",
+                types.display(&Type::class(c.class)),
+                args.join(",")
+            )
+        }
+        Type::Wildcard(w) => match &**w {
+            merapi_model::Wildcard::Extends(b) => {
+                format!("? extends {}", ecj_local_display(types, vars, class, b))
+            }
+            merapi_model::Wildcard::Super(b) => {
+                format!("? super {}", ecj_local_display(types, vars, class, b))
+            }
+            _ => "?".to_string(),
+        },
+        Type::Array(c) => format!("{}[]", ecj_local_display(types, vars, class, c)),
+        other => local_display(types, vars, class, other),
     }
 }
 

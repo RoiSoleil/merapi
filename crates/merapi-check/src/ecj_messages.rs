@@ -212,6 +212,15 @@ pub const METHOD_REDUCES_VISIBILITY: MessageKey = ecj(
     "W4589",
     "Cannot reduce the visibility of the inherited method from {0}",
 );
+pub const ENUM_SPECIAL_METHOD: MessageKey = ecj(
+    "W4593",
+    "The enum {2} already defines the method {0}({1}) implicitly",
+);
+pub const DUPLICATE_METHOD: MessageKey = ecj("W4590", "Duplicate method {0}({1}) in type {2}");
+pub const DUPLICATE_METHOD_ERASURE: MessageKey = ecj(
+    "W4591",
+    "Erasure of method {0}({1}) is the same as another method in type {2}",
+);
 pub const INHERITED_INCOMPATIBLE_RETURN_TYPE: MessageKey = ecj(
     "W4549",
     "The return types are incompatible for the inherited methods {0}",

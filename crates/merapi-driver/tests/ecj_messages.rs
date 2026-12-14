@@ -13894,3 +13894,123 @@ The method foo(int, int) is ambiguous for the type T
 "#,
     );
 }
+
+#[test]
+fn duplicate_methods_like_ecj() {
+    ecj_exact(
+        "import java.util.List;
+class T<A, B> {
+	T() {}
+	T() throws Exception {}
+	void f(int... a) throws Exception {}
+	void f(int[] a) {}
+	void f(int[] a, A b) {}
+	void g(List<A> l) {}
+	void g(List<B> l) {}
+	void g(List<String> l) {}
+	class In { void h() {} void h() {} }
+	static class SN<C> { void h() {} void h() {} }
+	void loc() { class L<D> { void h() {} int h() { return 0; } } new Object() { void q() {} void q() {} }; }
+}
+enum E { A; void values() {} }
+",
+        r#"----------
+1. ERROR in T.java (at line 3)
+	T() {}
+	^^^
+Duplicate method T() in type T<A,B>
+----------
+2. ERROR in T.java (at line 4)
+	T() throws Exception {}
+	^^^^^^^^^^^^^^^^^^^^
+Duplicate method T() in type T<A,B>
+----------
+3. ERROR in T.java (at line 5)
+	void f(int... a) throws Exception {}
+	     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Duplicate method f(int...) in type T<A,B>
+----------
+4. ERROR in T.java (at line 6)
+	void f(int[] a) {}
+	     ^^^^^^^^^^
+Duplicate method f(int[]) in type T<A,B>
+----------
+5. ERROR in T.java (at line 8)
+	void g(List<A> l) {}
+	     ^^^^^^^^^^^^
+Erasure of method g(List<A>) is the same as another method in type T<A,B>
+----------
+6. ERROR in T.java (at line 9)
+	void g(List<B> l) {}
+	     ^^^^^^^^^^^^
+Erasure of method g(List<B>) is the same as another method in type T<A,B>
+----------
+7. ERROR in T.java (at line 10)
+	void g(List<String> l) {}
+	     ^^^^^^^^^^^^^^^^^
+Erasure of method g(List<String>) is the same as another method in type T<A,B>
+----------
+8. ERROR in T.java (at line 11)
+	class In { void h() {} void h() {} }
+	                ^^^
+Duplicate method h() in type T<A,B>.In
+----------
+9. ERROR in T.java (at line 11)
+	class In { void h() {} void h() {} }
+	                            ^^^
+Duplicate method h() in type T<A,B>.In
+----------
+10. ERROR in T.java (at line 12)
+	static class SN<C> { void h() {} void h() {} }
+	                          ^^^
+Duplicate method h() in type T.SN<C>
+----------
+11. ERROR in T.java (at line 12)
+	static class SN<C> { void h() {} void h() {} }
+	                                      ^^^
+Duplicate method h() in type T.SN<C>
+----------
+12. WARNING in T.java (at line 13)
+	void loc() { class L<D> { void h() {} int h() { return 0; } } new Object() { void q() {} void q() {} }; }
+	                   ^
+The type L<D> is never used locally
+----------
+13. ERROR in T.java (at line 13)
+	void loc() { class L<D> { void h() {} int h() { return 0; } } new Object() { void q() {} void q() {} }; }
+	                               ^^^
+Duplicate method h() in type L<D>
+----------
+14. WARNING in T.java (at line 13)
+	void loc() { class L<D> { void h() {} int h() { return 0; } } new Object() { void q() {} void q() {} }; }
+	                               ^^^
+The method h() from the type L<D> is never used locally
+----------
+15. ERROR in T.java (at line 13)
+	void loc() { class L<D> { void h() {} int h() { return 0; } } new Object() { void q() {} void q() {} }; }
+	                                          ^^^
+Duplicate method h() in type L<D>
+----------
+16. ERROR in T.java (at line 13)
+	void loc() { class L<D> { void h() {} int h() { return 0; } } new Object() { void q() {} void q() {} }; }
+	                                                                                  ^^^
+Duplicate method q() in type new Object(){}
+----------
+17. WARNING in T.java (at line 13)
+	void loc() { class L<D> { void h() {} int h() { return 0; } } new Object() { void q() {} void q() {} }; }
+	                                                                                  ^^^
+The method q() from the type new Object(){} is never used locally
+----------
+18. ERROR in T.java (at line 13)
+	void loc() { class L<D> { void h() {} int h() { return 0; } } new Object() { void q() {} void q() {} }; }
+	                                                                                              ^^^
+Duplicate method q() in type new Object(){}
+----------
+19. ERROR in T.java (at line 15)
+	enum E { A; void values() {} }
+	                 ^^^^^^^^
+The enum E already defines the method values() implicitly
+----------
+19 problems (16 errors, 3 warnings)
+"#,
+    );
+}

@@ -102,7 +102,12 @@ fn context(root: &SyntaxNode, problem: &Problem) -> Ctx {
             None => Ctx::None,
         };
     }
-    if problem.key == messages::ALREADY_DEFINED_METHOD || problem.key == messages::DUPLICATE_CLASS {
+    if problem.key == messages::ALREADY_DEFINED_METHOD
+        || problem.key == messages::DUPLICATE_CLASS
+        || problem.key == crate::ecj_messages::DUPLICATE_METHOD
+        || problem.key == crate::ecj_messages::DUPLICATE_METHOD_ERASURE
+        || problem.key == crate::ecj_messages::ENUM_SPECIAL_METHOD
+    {
         return Ctx::None;
     }
     if problem.syntax && problem.message.contains("to complete ClassBody") {
