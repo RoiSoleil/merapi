@@ -816,6 +816,8 @@ impl Model {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     fn record_read(&self, class: ClassId, entry: &ClassEntry) {
         let flags = entry.newer.load(Ordering::Relaxed);
         if flags != 0 {
@@ -3344,20 +3346,35 @@ impl Model {
     #[inline]
     pub fn complete(&self, class: ClassId) -> Result<&ClassInfo> {
         let entry = self.class_entry(class);
-        if self.classfile_lint.load(Ordering::Relaxed) != 0
-            && SPECULATION.with(|s| s.get() == Speculation::Off)
-        {
-            let at = self.read_key();
-            if at < entry.first_read.load(Ordering::Relaxed) {
-                entry.first_read.fetch_min(at, Ordering::Relaxed);
-            }
+        if self.classfile_lint.load(Ordering::Relaxed) != 0 {
+            self.note_first_read(entry);
         }
         if let Some(done) = entry.info_cell().get() {
             if self.has_newer.load(Ordering::Acquire) {
                 self.record_read(class, entry);
             }
-            return done.as_ref().map_err(Clone::clone);
+            return match done {
+                Ok(info) => Ok(info),
+                Err(error) => Err(clone_error(error)),
+            };
         }
+        self.complete_miss(class, entry)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn note_first_read(&self, entry: &ClassEntry) {
+        if SPECULATION.with(|s| s.get() == Speculation::Off) {
+            let at = self.read_key();
+            if at < entry.first_read.load(Ordering::Relaxed) {
+                entry.first_read.fetch_min(at, Ordering::Relaxed);
+            }
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn complete_miss<'a>(&'a self, class: ClassId, entry: &'a ClassEntry) -> Result<&'a ClassInfo> {
         let result = self.complete_entry(class, entry);
         if self.has_newer.load(Ordering::Acquire) {
             self.record_read(class, entry);
@@ -3486,6 +3503,8 @@ impl Model {
         (t, cacheable)
     }
 
+    #[cold]
+    #[inline(never)]
     fn complete_entry<'a>(
         &'a self,
         class: ClassId,
@@ -3680,6 +3699,12 @@ impl TypeContext for Model {
     fn object_class(&self) -> ClassId {
         Model::object_class(self)
     }
+}
+
+#[cold]
+#[inline(never)]
+fn clone_error(error: &Error) -> Error {
+    error.clone()
 }
 
 fn entry_class_file(entry: &Entry, name: &str) -> PathBuf {
