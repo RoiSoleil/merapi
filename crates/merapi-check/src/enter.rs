@@ -6837,8 +6837,89 @@ impl TypeScope<'_> {
         at: Span,
     ) -> Option<Diagnostic> {
         let flags = self.sources.type_access_flags(self.model, c)?;
-        if flags.intersects(Flags::PUBLIC | Flags::PROTECTED) {
+        if flags.contains(Flags::PUBLIC) {
             return None;
+        }
+        if flags.contains(Flags::PROTECTED) {
+            if self.same_package_class(c) {
+                return None;
+            }
+            let declaring = self.sources.outer_class(self.model, c).unwrap_or(owner);
+            let types = Types::new(self.model, &self.sources.syms);
+            let mut current = if self.header {
+                self.class
+                    .and_then(|x| self.sources.outer_class(self.model, x))
+            } else {
+                self.class
+            };
+            for _ in 0..64 {
+                let Some(x) = current else { break };
+                let interface = match self.sources.class_index(x) {
+                    Some(i) => self.sources.classes()[i].is_interface,
+                    None => types.is_interface(x),
+                };
+                if !interface {
+                    if types.is_subclass(x, declaring) {
+                        return None;
+                    }
+                    let mut stack = vec![x];
+                    let mut seen: Vec<ClassId> = Vec::new();
+                    while let Some(c0) = stack.pop() {
+                        if c0 == declaring {
+                            return None;
+                        }
+                        if seen.contains(&c0) {
+                            continue;
+                        }
+                        seen.push(c0);
+                        match self.sources.class_index(c0) {
+                            Some(i) => {
+                                let sup = self.sources.supers(self.model, i);
+                                if let Some(s) = sup.superclass.as_ref().and_then(|t| t.class_id())
+                                {
+                                    stack.push(s);
+                                }
+                                stack.extend(sup.interfaces.iter().filter_map(|t| t.class_id()));
+                            }
+                            None => {
+                                if let Ok(info) = self.model.complete(c0) {
+                                    if let Some(s) = info.superclass_id() {
+                                        stack.push(s);
+                                    }
+                                    stack.extend(
+                                        info.interfaces.iter().filter_map(|t| t.class_id()),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                current = self.sources.outer_class(self.model, x);
+            }
+            if self.sources.options.ecj.active {
+                return Some(
+                    Diagnostic::error(messages::ECJ_TYPE_NOT_VISIBLE)
+                        .arg(Self::qualified_type_name(ct))
+                        .at(span(
+                            self.file_id(),
+                            crate::attr::start(ct.syntax()),
+                            Self::class_type_name_end(ct),
+                        )),
+                );
+            }
+            let shown = |class| {
+                if self.sources.syms.raw {
+                    self.sources.canonical_name(self.model, class)
+                } else {
+                    types.class_display(class)
+                }
+            };
+            return Some(
+                Diagnostic::error(messages::PROTECTED_ACCESS)
+                    .arg(shown(c))
+                    .arg(shown(declaring))
+                    .at(at),
+            );
         }
         if !flags.contains(Flags::PRIVATE) {
             if self.same_package_class(c) {
@@ -6885,10 +6966,7 @@ impl TypeScope<'_> {
             return None;
         }
         let types = crate::types::Types::new(self.model, &self.sources.syms);
-        let shown = |x: ClassId| match self.sources.class_index(x) {
-            Some(i) if !self.sources.syms.raw => self.sources.source_class_name(i),
-            _ => types.class_display(x),
-        };
+        let shown = |x: ClassId| types.class_display(x);
         Some(
             Diagnostic::error(messages::PRIVATE_ACCESS)
                 .arg(shown(c))
@@ -8490,11 +8568,9 @@ impl TypeScope<'_> {
                     };
                 };
                 match self.member_type_at(owner, &name, ct.syntax()) {
-                    Some(c) if via_type_var && !self.sources.has_outer_instance(self.model, c) => c,
                     Some(c) if is_bad_class_file(self.model, c) => c,
                     Some(c) => {
-                        if !via_type_var
-                            && let Some(dot) = first_token(ct.syntax(), DOT)
+                        if let Some(dot) = first_token(ct.syntax(), DOT)
                             && let Some(d) = self.member_type_access_error(
                                 ct,
                                 owner,
@@ -8519,8 +8595,8 @@ impl TypeScope<'_> {
                                 _ => qt,
                             };
                             explicit_outer = Some(qt);
-                        } else if (ct.type_arguments().is_none()
-                            || ct.annotations().next().is_none())
+                        } else if !via_type_var
+                            && (ct.type_arguments().is_none() || ct.annotations().next().is_none())
                             && !(self.sources.syms.ecj && q.type_arguments().is_none())
                         {
                             let types = Types::new(self.model, &self.sources.syms);

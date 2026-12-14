@@ -816,11 +816,13 @@ errors/patterns-attr
 errors/preview-api-ct-sym
 errors/primitive-patterns
 errors/private-access
+errors/private-member-type-display
 errors/private-member-type-qualified-access
 errors/private-member-via-type-variable
 errors/private-not-inherited
 errors/private-site-access
 errors/prologue-implicit-this
+errors/protected-member-type
 errors/public-class-name
 errors/qualified-super
 errors/qualified-super-errors

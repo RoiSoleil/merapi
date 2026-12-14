@@ -624,6 +624,34 @@ fn package_private_member_type_in_qualified_bound_like_ecj() {
 }
 
 #[test]
+fn protected_member_type_in_qualified_bound_like_ecj() {
+    let files = [
+        (
+            "Sub.java",
+            "package q; public class Sub { protected static class Inner<Y> {} protected class Member<Y> {} }",
+        ),
+        (
+            "QM.java",
+            "class QM<T extends q.Sub.Inner<T>> { q.Sub.Member<T> field; }",
+        ),
+        (
+            "Valid.java",
+            "class Valid extends q.Sub { q.Sub.Inner<String> a; Valid.Inner<String> b; q.Sub.Member<String> c; }",
+        ),
+    ];
+    let Some(lines) = ecj_problems(&files, &["--release", "21"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "The type q.Sub.Inner is not visible",
+            "The type q.Sub.Member is not visible",
+        ]
+    );
+}
+
+#[test]
 fn qualified_member_missing_bound_does_not_tag_method_reference() {
     let source = "import java.util.List;
 interface F { Object m(String s); }
