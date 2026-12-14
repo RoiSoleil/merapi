@@ -1488,17 +1488,21 @@ impl<'a> Nulls<'a> {
             return Some(nt.clone());
         }
         let info = self.model.complete(*class).ok()?;
-        let map: Vec<(TypeVarId, NType)> = if args.len() == info.type_params.len() {
+        let raw = args.len() != info.type_params.len();
+        let map: Vec<(TypeVarId, NType)> = if raw {
+            Vec::new()
+        } else {
             info.type_params
                 .iter()
                 .copied()
                 .zip(args.iter().cloned())
                 .collect()
-        } else {
-            Vec::new()
         };
         for t in info.superclass.iter().chain(info.interfaces.iter()) {
-            let sup = self.subst(&self.from_type(t), &map);
+            let mut sup = self.subst(&self.from_type(t), &map);
+            if raw && let NKind::Class { args, .. } = &mut sup.kind {
+                args.clear();
+            }
             if let Some(r) = self.as_super(&sup, target) {
                 return Some(r);
             }

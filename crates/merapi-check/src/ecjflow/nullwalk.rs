@@ -66,7 +66,13 @@ impl<'a> Walker<'a> {
                 let NKind::Class { args, .. } = sup.kind else {
                     return None;
                 };
-                let a = args.into_iter().next()?;
+                let Some(a) = args.into_iter().next() else {
+                    return Some(NType::plain(NKind::Class {
+                        class: n.model.object_class(),
+                        args: Vec::new(),
+                        outer: None,
+                    }));
+                };
                 match a.kind {
                     NKind::Wildcard(1, Some(b)) => {
                         let mut b = *b;
