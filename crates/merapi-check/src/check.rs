@@ -249,6 +249,73 @@ impl ClassCx<'_> {
         )
     }
 
+    fn ecj_check_against_inherited(
+        &self,
+        out: &mut Vec<Diagnostic>,
+        pos: TextSize,
+        m: &Meth<'_>,
+        other: &Meth<'_>,
+        site: Option<&Type>,
+    ) {
+        if m.owner != self.class {
+            return;
+        }
+        let at = self.ecj_header_span_for(m.index, pos);
+        let owner = self.ecj_inherited_owner_name(other, site);
+        let othrown = self.erased(&other.info.throws);
+        for t in self.erased(&m.info.throws).iter().rev() {
+            if matches!(t, Type::TypeVar(_))
+                || self.is_unchecked(t)
+                || othrown.iter().any(|o| self.types.is_subtype(t, o))
+            {
+                continue;
+            }
+            let Some(c) = t.class_id() else {
+                continue;
+            };
+            let shown = format!(
+                "{owner}.{}({})",
+                other.info.name,
+                self.ecj_inherited_params(other, site)
+            );
+            out.push(
+                Diagnostic::error(crate::ecj_messages::INCOMPATIBLE_EXCEPTION_IN_THROWS_CLAUSE)
+                    .arg(crate::unused::Short(self.model).simple(c))
+                    .arg(shown)
+                    .at(at),
+            );
+        }
+        if other.info.flags.contains(Flags::FINAL) {
+            out.push(
+                Diagnostic::error(crate::ecj_messages::FINAL_METHOD_CANNOT_BE_OVERRIDDEN)
+                    .arg(owner.clone())
+                    .at(at),
+            );
+        }
+        if protection(m.info.flags) > protection(other.info.flags) {
+            out.push(
+                Diagnostic::error(crate::ecj_messages::METHOD_REDUCES_VISIBILITY)
+                    .arg(owner)
+                    .at(at),
+            );
+        }
+    }
+
+    fn ecj_inherited_params(&self, other: &Meth<'_>, site: Option<&Type>) -> String {
+        let Some(mt) = self.types.mt else {
+            return self.types.display_list(&other.info.params);
+        };
+        let origin = site
+            .cloned()
+            .unwrap_or_else(|| mt.declared_type(self.class));
+        mt.method_type(&origin, other.id())
+            .params
+            .iter()
+            .map(|p| self.types.display(p))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     fn ecj_incompatible_return(
         &self,
         out: &mut Vec<Diagnostic>,
@@ -381,7 +448,10 @@ impl ClassCx<'_> {
             self.override_error(out, pos, messages::OVERRIDE_STATIC, frag, vec![]);
             return;
         }
-        if of.contains(Flags::FINAL) || (!mf.contains(Flags::STATIC) && of.contains(Flags::STATIC))
+        let ecj = self.sources.options.ecj.active;
+        if !ecj
+            && (of.contains(Flags::FINAL)
+                || (!mf.contains(Flags::STATIC) && of.contains(Flags::STATIC)))
         {
             let mut set = Vec::new();
             if of.contains(Flags::STATIC) {
@@ -394,7 +464,7 @@ impl ClassCx<'_> {
             self.override_error(out, pos, messages::OVERRIDE_METH, frag, vec![set.join(" ")]);
             return;
         }
-        if protection(mf) > protection(of) {
+        if !ecj && protection(mf) > protection(of) {
             let was = if of.contains(Flags::PUBLIC) {
                 "public"
             } else if of.contains(Flags::PROTECTED) {
@@ -471,8 +541,13 @@ impl ClassCx<'_> {
                     .at(at),
             );
         }
-        if !ok && self.sources.options.ecj.active {
-            self.ecj_incompatible_return(out, pos, m, other);
+        if ecj {
+            if !ok {
+                self.ecj_incompatible_return(out, pos, m, other);
+                return;
+            }
+            self.ecj_check_against_inherited(out, pos, m, other, site);
+            self.override_lints(out, pos, m, other);
             return;
         }
         if !ok {

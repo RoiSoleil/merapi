@@ -13804,3 +13804,73 @@ The member type A.SN.In.Inner<String> must be qualified with a parameterized typ
 "#,
     );
 }
+
+#[test]
+fn checks_against_inherited_methods_like_ecj() {
+    ecj_exact(
+        "import java.io.IOException;
+import java.util.List;
+class X { final void foo() {} public void bar() {} void baz() throws IOException {} }
+class XS extends X { @Override void foo() {} void bar() {} void baz() throws Exception, InterruptedException {} }
+class G<T> { final void g(T t) {} protected void h(List<T> l) {} void k() {} }
+class GS extends G<String> { void g(String s) {} void h(List<String> l) {} private void k() {} }
+interface I { void i() throws IOException; }
+class C implements I { void i() throws Exception {} }
+class F { static final void s() {} }
+class FS extends F { static void s() {} }
+",
+        r#"----------
+1. ERROR in T.java (at line 4)
+	class XS extends X { @Override void foo() {} void bar() {} void baz() throws Exception, InterruptedException {} }
+	                                    ^^^^^
+Cannot override the final method from X
+----------
+2. ERROR in T.java (at line 4)
+	class XS extends X { @Override void foo() {} void bar() {} void baz() throws Exception, InterruptedException {} }
+	                                                  ^^^^^
+Cannot reduce the visibility of the inherited method from X
+----------
+3. ERROR in T.java (at line 4)
+	class XS extends X { @Override void foo() {} void bar() {} void baz() throws Exception, InterruptedException {} }
+	                                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Exception InterruptedException is not compatible with throws clause in X.baz()
+----------
+4. ERROR in T.java (at line 4)
+	class XS extends X { @Override void foo() {} void bar() {} void baz() throws Exception, InterruptedException {} }
+	                                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Exception Exception is not compatible with throws clause in X.baz()
+----------
+5. ERROR in T.java (at line 6)
+	class GS extends G<String> { void g(String s) {} void h(List<String> l) {} private void k() {} }
+	                                  ^^^^^^^^^^^
+Cannot override the final method from G<String>
+----------
+6. ERROR in T.java (at line 6)
+	class GS extends G<String> { void g(String s) {} void h(List<String> l) {} private void k() {} }
+	                                                      ^^^^^^^^^^^^^^^^^
+Cannot reduce the visibility of the inherited method from G<String>
+----------
+7. ERROR in T.java (at line 6)
+	class GS extends G<String> { void g(String s) {} void h(List<String> l) {} private void k() {} }
+	                                                                                        ^^^
+Cannot reduce the visibility of the inherited method from G<String>
+----------
+8. ERROR in T.java (at line 8)
+	class C implements I { void i() throws Exception {} }
+	                            ^^^^^^^^^^^^^^^^^^^^
+Exception Exception is not compatible with throws clause in I.i()
+----------
+9. ERROR in T.java (at line 8)
+	class C implements I { void i() throws Exception {} }
+	                            ^^^^^^^^^^^^^^^^^^^^
+Cannot reduce the visibility of the inherited method from I
+----------
+10. ERROR in T.java (at line 10)
+	class FS extends F { static void s() {} }
+	                                 ^^^
+Cannot override the final method from F
+----------
+10 problems (10 errors)
+"#,
+    );
+}

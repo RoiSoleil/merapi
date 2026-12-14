@@ -202,6 +202,16 @@ pub const ILLEGAL_QUALIFIED_PARAMETERIZED_ALLOCATION: MessageKey = ecj(
     "W4586",
     "Cannot allocate the member type {0} using a parameterized compound name; use its simple name and an enclosing instance of type {1}",
 );
+pub const INCOMPATIBLE_EXCEPTION_IN_THROWS_CLAUSE: MessageKey = ecj(
+    "W4587",
+    "Exception {0} is not compatible with throws clause in {1}",
+);
+pub const FINAL_METHOD_CANNOT_BE_OVERRIDDEN: MessageKey =
+    ecj("W4588", "Cannot override the final method from {0}");
+pub const METHOD_REDUCES_VISIBILITY: MessageKey = ecj(
+    "W4589",
+    "Cannot reduce the visibility of the inherited method from {0}",
+);
 pub const INHERITED_INCOMPATIBLE_RETURN_TYPE: MessageKey = ecj(
     "W4549",
     "The return types are incompatible for the inherited methods {0}",
