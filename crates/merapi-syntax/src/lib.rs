@@ -12,7 +12,8 @@ use merapi_span::{FileId, Span, TextRange};
 
 pub use lexer::{LexError, Lexed, tokenize};
 pub use syntax_kind::{
-    JavaLanguage, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxNodeChildren, SyntaxToken,
+    JavaLanguage, KeywordMatch, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxNodeChildren,
+    SyntaxToken,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]

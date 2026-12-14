@@ -464,11 +464,12 @@ impl<'a> Lexer<'a> {
                     .collect(),
             )
         };
-        if let Some(kw) = SyntaxKind::from_keyword(&name) {
-            return kw;
-        }
-        if let Some(ckw) = SyntaxKind::from_contextual_keyword(&name) {
-            self.contextual = ckw;
+        match SyntaxKind::classify_keyword(&name) {
+            Some(crate::KeywordMatch::Reserved(kw)) => return kw,
+            Some(crate::KeywordMatch::Contextual(ckw)) => {
+                self.contextual = ckw;
+            }
+            None => {}
         }
         IDENT
     }
