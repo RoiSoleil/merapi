@@ -128,14 +128,23 @@ impl Sources {
     }
 
     fn local_children(&self, index: usize) -> Vec<usize> {
-        let mut children: Vec<_> = (0..self.classes().len())
-            .filter(|&i| {
-                let c = &self.classes()[i];
-                c.outer == Some(index)
-                    && matches!(c.kind, NestKind::Local | NestKind::Anonymous)
+        if self.classes().is_empty() {
+            return Vec::new();
+        }
+        let all = self.local_children.get_or_init(|| {
+            let classes = self.classes();
+            let mut out: Vec<Vec<usize>> = vec![Vec::new(); classes.len()];
+            for (i, c) in classes.iter().enumerate() {
+                if matches!(c.kind, NestKind::Local | NestKind::Anonymous)
                     && c.supported
-            })
-            .collect();
+                    && let Some(outer) = c.outer
+                {
+                    out[outer].push(i);
+                }
+            }
+            out
+        });
+        let mut children = all.get(index).cloned().unwrap_or_default();
         if children.len() > 1
             && !self.options.ecj.active
             && self.options.javac < crate::lambda_to_method::LOWER_BEFORE_LAMBDAS_SINCE
