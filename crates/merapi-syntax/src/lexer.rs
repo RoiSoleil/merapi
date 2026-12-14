@@ -697,24 +697,35 @@ impl<'a> Lexer<'a> {
         self.pos += 1;
         if self.accept(b'/') {
             let doc = self.is(b'/');
-            while !self.at_end() && !matches!(self.bytes[self.pos], b'\n' | b'\r') {
-                self.pos += 1;
+            let bytes = self.bytes;
+            let mut pos = self.pos;
+            while pos < bytes.len() {
+                let b = bytes[pos];
+                if b == b'\n' || b == b'\r' {
+                    break;
+                }
+                pos += 1;
             }
+            self.pos = pos;
             return if doc { DOC_LINE_COMMENT } else { LINE_COMMENT };
         }
         if self.accept(b'*') {
             let doc = self.accept(b'*');
             let empty = doc && self.is(b'/');
             if !empty {
-                while !self.at_end() {
-                    if self.accept(b'*') {
-                        if self.is(b'/') {
+                let bytes = self.bytes;
+                let mut pos = self.pos;
+                while pos < bytes.len() {
+                    if bytes[pos] == b'*' {
+                        pos += 1;
+                        if pos < bytes.len() && bytes[pos] == b'/' {
                             break;
                         }
                     } else {
-                        self.pos += 1;
+                        pos += 1;
                     }
                 }
+                self.pos = pos;
             }
             if !self.accept(b'/') {
                 self.error(start, start + 2, messages::UNCLOSED_COMMENT);
@@ -765,6 +776,10 @@ impl<'a> Lexer<'a> {
                 }
             }
         } else {
+            if self.bytes[self.pos] < 0x80 {
+                self.pos += 1;
+                return;
+            }
             let c = self.current_char();
             if !is_string && (c as u32) > 0xFFFF {
                 self.error(
@@ -814,16 +829,24 @@ impl<'a> Lexer<'a> {
         }
         self.pos += 1;
         while !self.at_end() {
-            if self.accept(b'"') {
+            let b = self.bytes[self.pos];
+            if b == b'"' {
+                self.pos += 1;
                 return STRING_LITERAL;
             }
-            if self.is_eoln() {
+            if b == b'\n' || b == b'\r' {
                 break;
             }
-            if self.embedded_start(start, false) {
-                return TEMPLATE_BEGIN;
+            if b == b'\\' {
+                if self.embedded_start(start, false) {
+                    return TEMPLATE_BEGIN;
+                }
+                self.scan_lit_char(start, true, false);
+            } else if b < 0x80 {
+                self.pos += 1;
+            } else {
+                self.scan_lit_char(start, true, false);
             }
-            self.scan_lit_char(start, true, false);
         }
         self.error(start, start + 1, messages::UNCLOSED_STR_LIT);
         STRING_LITERAL
