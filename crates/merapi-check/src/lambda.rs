@@ -353,7 +353,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .functional_class(&target)
                 .and_then(|c| mt.find_descriptor_symbol(c).ok())
         {
-            desc = mt.method_type(pt, m);
+            desc = (*mt.method_type(pt, m)).clone();
         }
         if self.ecj_invalid_descriptor(&target, mt, lambda) {
             return Err(self.not_functional(pt, &FunctionalError::NoSuitableInstance(pt.clone())));

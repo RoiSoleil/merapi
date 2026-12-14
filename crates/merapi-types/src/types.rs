@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use merapi_model::{
-    CapturedType, ClassId, ClassInfo, Flags, InferVar, Model, Nesting, PrimitiveType, Type,
-    TypeContext, TypeVarId, TypeVarInfo, Wildcard,
+    CapturedType, ClassId, ClassInfo, Flags, InferVar, MethodId, Model, Nesting, PrimitiveType,
+    Type, TypeContext, TypeVarId, TypeVarInfo, Wildcard,
 };
 use merapi_span::Symbol;
 use parking_lot::RwLock;
@@ -70,6 +70,9 @@ pub struct Types<'m> {
     pub(crate) rank_cache: RwLock<FxHashMap<ClassId, u32>>,
     pub(crate) names: RwLock<FxHashMap<ClassId, Arc<str>>>,
     pub(crate) descriptors: DescriptorCache,
+    pub(crate) declared_cache: RwLock<FxHashMap<MethodId, Arc<crate::methods::MethodType>>>,
+    pub(crate) method_type_cache:
+        RwLock<FxHashMap<(Type, MethodId), Arc<crate::methods::MethodType>>>,
     pub ecj: bool,
 }
 
@@ -111,6 +114,8 @@ impl<'m> Types<'m> {
             rank_cache: RwLock::new(FxHashMap::default()),
             names: RwLock::new(FxHashMap::default()),
             descriptors: DescriptorCache::default(),
+            declared_cache: RwLock::new(FxHashMap::default()),
+            method_type_cache: RwLock::new(FxHashMap::default()),
             ecj: false,
         }
     }

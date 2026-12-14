@@ -4024,7 +4024,7 @@ impl DeferredArg for MethodRefArg<'_, '_> {
             let site =
                 self.env
                     .site_capture(TextSize::from(self.pos()), CAPTURE_SITE, self.qual.ty());
-            let thrown = cx.types.method_type(&site, m).throws;
+            let thrown = cx.types.method_type(&site, m).throws.clone();
             self.ex_constraints(cx, &thrown, &desc);
             return Ok(());
         }

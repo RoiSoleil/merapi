@@ -158,12 +158,16 @@ impl Types<'_> {
                 if info.flags.contains(Flags::STATIC) || !self.is_sub_signature(desc, &mt) {
                     continue;
                 }
-                let erased = self.erase_method_type(&self.declared_method_type(m).unwrap_or(mt));
+                let erased = self.erase_method_type(
+                    &self
+                        .declared_method_type(m)
+                        .unwrap_or_else(|| (*mt).clone()),
+                );
                 let dup = out.iter().any(|&o| {
                     let oe = self.erase_method_type(
                         &self
                             .declared_method_type(o)
-                            .unwrap_or_else(|| self.method_type(&site, o)),
+                            .unwrap_or_else(|| (*self.method_type(&site, o)).clone()),
                     );
                     self.is_same_method_type(&oe, &erased)
                         || (o.class != m.class
@@ -211,7 +215,7 @@ impl Types<'_> {
                     return Err(FunctionalError::NoSuitableInstance(site.clone()));
                 }
                 let d = self.descriptor_over(origins[0], &origins, site)?;
-                let mut mt = self.method_type(site, d.method);
+                let mut mt = (*self.method_type(site, d.method)).clone();
                 if let Some(throws) = d.merged_throws {
                     mt.throws = throws.into_boxed_slice();
                 }
@@ -239,7 +243,7 @@ impl Types<'_> {
         if !self.well_formed_functional(&site) {
             return Err(FunctionalError::NoSuitableInstance(site));
         }
-        let mut mt = self.method_type(&site, d.method);
+        let mut mt = (*self.method_type(&site, d.method)).clone();
         if let Some(throws) = d.merged_throws {
             mt.throws = throws.into_boxed_slice();
         }

@@ -81,7 +81,7 @@ impl Attr<'_, '_> {
             return false;
         }
         let t1 = mt.method_type(site, m1);
-        let mut t2 = mt.method_type(site, m2);
+        let mut t2 = (*mt.method_type(site, m2)).clone();
         if t1.is_generic() && t2.is_generic() && mt.has_same_bounds(&t1, &t2) {
             t2 = mt.subst_method_type(&t2, &t2.tvar_types(), &t1.tvar_types());
         }

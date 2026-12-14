@@ -179,7 +179,7 @@ impl Verifier<'_, '_> {
             id,
             name: info.name,
             decl: decl.clone(),
-            sig: self.plain_sig(self.mt.method_type(decl, id)),
+            sig: self.plain_sig((*self.mt.method_type(decl, id)).clone()),
             flags: info.flags,
             generic: None,
         })

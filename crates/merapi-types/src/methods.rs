@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use merapi_model::{ClassId, Flags, MethodId, Type, TypeVarId};
 
 use crate::types::Types;
@@ -32,6 +34,16 @@ impl MethodType {
     }
 }
 
+fn cacheable_site(site: &Type) -> bool {
+    matches!(site, Type::Class(_))
+        && !crate::types::mentions(site, &mut |t| {
+            matches!(
+                t,
+                Type::Infer(_) | Type::Captured(_) | Type::Intersection(_)
+            )
+        })
+}
+
 impl Types<'_> {
     pub fn return_mentions_own_type_params(&self, m: MethodId) -> bool {
         let Some(info) = self.model.method(m) else {
@@ -46,14 +58,27 @@ impl Types<'_> {
     }
 
     pub fn declared_method_type(&self, m: MethodId) -> Option<MethodType> {
+        self.declared_cached(m).map(|arc| (*arc).clone())
+    }
+
+    fn declared_cached(&self, m: MethodId) -> Option<Arc<MethodType>> {
+        let cached = self.declared_cache.read().get(&m).cloned();
+        if let Some(found) = cached {
+            if self.model.completion_reads_tracked() {
+                let _ = self.model.complete(m.class);
+            }
+            return Some(found);
+        }
         let info = self.model.method(m)?;
-        Some(MethodType {
+        let arc = Arc::new(MethodType {
             tvars: info.type_params.clone(),
             bounds: None,
             params: info.params.clone(),
             ret: info.ret.clone(),
             throws: info.throws.clone(),
-        })
+        });
+        self.declared_cache.write().insert(m, arc.clone());
+        Some(arc)
     }
 
     pub fn method_flags(&self, m: MethodId) -> Flags {
@@ -77,19 +102,51 @@ impl Types<'_> {
         }
     }
 
-    pub fn method_type(&self, site: &Type, m: MethodId) -> MethodType {
-        let Some(mt) = self.declared_method_type(m) else {
-            return MethodType::new(Vec::new(), Type::Error, Vec::new());
+    pub fn method_type(&self, site: &Type, m: MethodId) -> Arc<MethodType> {
+        let failures = merapi_model::transient_failures();
+        let Some(mt) = self.declared_cached(m) else {
+            return Arc::new(MethodType::new(Vec::new(), Type::Error, Vec::new()));
         };
         if self.method_flags(m).contains(Flags::STATIC) {
             return mt;
         }
         match self.member_subst(site, m.class) {
             MemberSubst::None => mt,
-            MemberSubst::Erase => self.erase_method_type(&mt),
+            MemberSubst::Erase => self.substituted_cached(site, m, failures, |this| {
+                Arc::new(this.erase_method_type(&mt))
+            }),
             MemberSubst::Subst(from, to) if from == to => mt,
-            MemberSubst::Subst(from, to) => self.subst_method_type(&mt, &from, &to),
+            MemberSubst::Subst(from, to) => self.substituted_cached(site, m, failures, |this| {
+                Arc::new(this.subst_method_type(&mt, &from, &to))
+            }),
         }
+    }
+
+    fn substituted_cached(
+        &self,
+        site: &Type,
+        m: MethodId,
+        failures: u64,
+        compute: impl FnOnce(&Self) -> Arc<MethodType>,
+    ) -> Arc<MethodType> {
+        if self.model.completion_reads_tracked() {
+            return compute(self);
+        }
+        let cached = self
+            .method_type_cache
+            .read()
+            .get(&(site.clone(), m))
+            .cloned();
+        if let Some(found) = cached {
+            return found;
+        }
+        let arc = compute(self);
+        if merapi_model::transient_failures() == failures && cacheable_site(site) {
+            self.method_type_cache
+                .write()
+                .insert((site.clone(), m), arc.clone());
+        }
+        arc
     }
 
     pub(crate) fn member_subst(&self, site: &Type, owner: ClassId) -> MemberSubst {

@@ -84,7 +84,7 @@ impl<'t> SubSig<'t> {
             let site = mt.declared_type(sym.class);
             let ty = mt
                 .declared_method_type(sym)
-                .unwrap_or_else(|| mt.method_type(&site, sym));
+                .unwrap_or_else(|| (*mt.method_type(&site, sym)).clone());
             (site, ty)
         });
         let r = mt.is_sub_signature(sym_ty, &mt.method_type(site, c));
@@ -1677,7 +1677,7 @@ impl ClassCx<'_> {
         for (i, (_, _, m)) in members.iter().enumerate() {
             by_name.entry((m.name, m.params.len())).or_default().push(i);
         }
-        let mut member_types: Vec<Option<MethodType>> = vec![None; members.len()];
+        let mut member_types: Vec<Option<std::sync::Arc<MethodType>>> = vec![None; members.len()];
         let mut conflicts: Vec<(usize, usize)> = Vec::new();
         for (i, &(k1, id1, s1)) in members.iter().enumerate() {
             if k1 >= generic {
@@ -1690,7 +1690,8 @@ impl ClassCx<'_> {
                 continue;
             };
             let st1 = member_types[i].get_or_insert_with(|| mt.method_type(&chain[k1], id1));
-            if mt.declared_method_type(id1).is_some_and(|d| &d == st1) || !inherited_impl(id1, s1) {
+            if mt.declared_method_type(id1).is_some_and(|d| d == **st1) || !inherited_impl(id1, s1)
+            {
                 continue;
             }
             for &j in same {
@@ -1883,7 +1884,8 @@ impl ClassCx<'_> {
         let methods1 = self.method_ids(c1);
         let methods2 = self.method_ids(c2);
         let usable2: Vec<bool> = methods2.iter().map(|&(id2, s2)| usable(id2, s2)).collect();
-        let mut types2: Vec<Option<MethodType>> = (0..methods2.len()).map(|_| None).collect();
+        let mut types2: Vec<Option<std::sync::Arc<MethodType>>> =
+            (0..methods2.len()).map(|_| None).collect();
         let mut erased2s: Vec<Option<Vec<Type>>> = (0..methods2.len()).map(|_| None).collect();
         for (id1, s1) in methods1 {
             if !usable(id1, s1) {
@@ -1919,10 +1921,12 @@ impl ClassCx<'_> {
                     }
                     let p1 = mt
                         .method_type(if compound.is_some() { t1 } else { site }, id1)
-                        .params;
+                        .params
+                        .clone();
                     let p2 = mt
                         .method_type(if compound.is_some() { t2 } else { site }, *id2)
-                        .params;
+                        .params
+                        .clone();
                     out.push(
                         Diagnostic::error(messages::NAME_CLASH_SAME_ERASURE_NO_OVERRIDE)
                             .arg(s1.name.to_string())
@@ -2484,11 +2488,11 @@ impl ClassCx<'_> {
                         )
                 };
                 let site = mt.declared_type(self.class);
-                let p1 = mt.method_type(&site, m1).params;
+                let p1 = mt.method_type(&site, m1).params.clone();
                 let p2 = if ecj && m1 == sym && !raw_owner(m2.class) {
                     info2.params.clone()
                 } else {
-                    mt.method_type(&site, m2).params
+                    mt.method_type(&site, m2).params.clone()
                 };
                 let shown: Vec<Type> = p1.iter().chain(p2.iter()).cloned().collect();
                 let (s1, s2, o1, o2, where_clause) =
@@ -2750,7 +2754,7 @@ impl ClassCx<'_> {
         let otres = mt.subst(&oty.ret, &oty.tvar_types(), &mty.tvar_types());
         let mut warn = Warner::new();
         let ok = mt.return_type_substitutable_with(&mty, &oty, &otres, &mut warn);
-        (ok, warn.has_non_silent_unchecked(), mty.ret, otres)
+        (ok, warn.has_non_silent_unchecked(), mty.ret.clone(), otres)
     }
 
     fn return_substitutable(&self, m: &Meth<'_>, other: &Meth<'_>) -> bool {

@@ -665,3 +665,151 @@ fn simple_type_argument_inference() {
         .unwrap();
     assert_eq!(e.types.display_list(&got), "java.lang.String");
 }
+
+struct Nested {
+    member: bool,
+}
+
+static NESTED: std::sync::OnceLock<(
+    &'static merapi_types::Types<'static>,
+    merapi_model::ClassId,
+    merapi_model::ClassId,
+)> = std::sync::OnceLock::new();
+static PARTIAL: std::sync::OnceLock<Type> = std::sync::OnceLock::new();
+
+fn nested_site(
+    model: &merapi_model::Model,
+    outer: merapi_model::ClassId,
+    inner: merapi_model::ClassId,
+) -> Type {
+    let string = Type::class(model.find("java/lang/String").unwrap());
+    let integer = Type::class(model.find("java/lang/Integer").unwrap());
+    Type::parameterized(
+        inner,
+        vec![integer],
+        Some(Type::parameterized(outer, vec![string], None)),
+    )
+}
+
+impl merapi_model::SourceCompleter for Nested {
+    fn complete(
+        &self,
+        model: &merapi_model::Model,
+        class: merapi_model::ClassId,
+    ) -> merapi_model::Result<merapi_model::ClassInfo> {
+        let object = Type::class(model.object_class());
+        let var = merapi_model::TypeVarId { class, index: 0 };
+        let methods: Box<[merapi_model::MethodInfo]> = if self.member {
+            let (_, outer, _) = NESTED.get().unwrap();
+            let outer_var = merapi_model::TypeVarId {
+                class: *outer,
+                index: 0,
+            };
+            Box::new([merapi_model::MethodInfo {
+                name: merapi_span::Symbol::intern("get"),
+                descriptor: merapi_span::Symbol::intern("()Ljava/lang/Object;"),
+                flags: merapi_model::Flags::PUBLIC,
+                type_params: Box::new([]),
+                params: Box::new([]),
+                ret: Type::TypeVar(outer_var),
+                throws: Box::new([]),
+                parameters: Box::new([]),
+                generic_signature: true,
+                signature_throws: false,
+                identity_params: 0,
+                annotation_types: Box::new([]),
+                parameter_annotation_types: Box::new([]),
+                receiver_annotation_types: Box::new([]),
+            }])
+        } else {
+            let (types, outer, inner) = NESTED.get().unwrap();
+            let m = merapi_model::MethodId {
+                class: *inner,
+                index: 0,
+            };
+            let site = nested_site(model, *outer, *inner);
+            let _ = PARTIAL.set(types.method_type(&site, m).ret.clone());
+            Box::new([])
+        };
+        let nesting = match NESTED.get() {
+            Some((_, outer, _)) if self.member => merapi_model::Nesting::Member { outer: *outer },
+            _ => merapi_model::Nesting::TopLevel,
+        };
+        Ok(merapi_model::ClassInfo {
+            name: model.class_name(class),
+            module: model.class_module(class),
+            package: model.class_package(class),
+            major_version: 69,
+            minor_version: 0,
+            flags: merapi_model::Flags::PUBLIC,
+            simple_name: merapi_span::Symbol::intern(if self.member { "Inner" } else { "Outer" }),
+            nesting,
+            superclass: Some(object.clone()),
+            interfaces: Box::new([]),
+            type_params: Box::new([var]),
+            type_vars: Box::new([merapi_model::TypeVarInfo {
+                name: merapi_span::Symbol::intern(if self.member { "U" } else { "T" }),
+                owner: merapi_model::TypeVarOwner::Class(class),
+                class_bound: Some(object),
+                interface_bounds: Box::new([]),
+                requires_identity: false,
+                bound_diagnosed: false,
+            }]),
+            generic_signature: true,
+            fields: Box::new([]),
+            methods,
+            member_classes: Box::new([]),
+            member_names: Box::new([]),
+            enclosing_method: None,
+            nest_host: None,
+            nest_members: Box::new([]),
+            permitted_subclasses: Box::new([]),
+            record_components: Box::new([]),
+            source_file: Some(merapi_span::Symbol::intern("Outer.java")),
+            annotation_types: Box::new([]),
+            annotation_meta: Default::default(),
+        })
+    }
+}
+
+#[test]
+fn member_types_computed_while_the_outer_class_completes_are_not_cached() {
+    let Some(e) = env() else { return };
+    let model: &'static merapi_model::Model = Box::leak(Box::new(
+        merapi_model::Model::new(merapi_model::ModelOptions {
+            platform: Some(merapi_jimage::Platform::current(&e.jdk.home).unwrap()),
+            class_path: Vec::new(),
+            ..Default::default()
+        })
+        .unwrap(),
+    ));
+    let define = |name: &str, member: bool| {
+        model
+            .define_class(
+                merapi_model::ModuleId::UNNAMED,
+                name,
+                merapi_model::ClassSource::Source(std::sync::Arc::new(Nested { member })),
+            )
+            .unwrap()
+    };
+    let outer = define("q/Outer", false);
+    let inner = define("q/Outer$Inner", true);
+    let types: &'static merapi_types::Types<'static> =
+        Box::leak(Box::new(merapi_types::Types::new(model)));
+    NESTED.set((types, outer, inner)).ok().unwrap();
+    model.complete(outer).unwrap();
+    assert!(PARTIAL.get().is_some());
+    let m = merapi_model::MethodId {
+        class: inner,
+        index: 0,
+    };
+    let string = model.find("java/lang/String");
+    assert_ne!(PARTIAL.get().unwrap().class_id(), string);
+    assert_eq!(
+        types
+            .method_type(&nested_site(model, outer, inner), m)
+            .ret
+            .class_id(),
+        string
+    );
+}
