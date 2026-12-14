@@ -207,6 +207,9 @@ struct Scan {
     out: Vec<Diagnostic>,
     stack: Vec<(merapi_syntax::SyntaxKind, usize)>,
     reds: Vec<Option<SyntaxNode>>,
+    want_text_block: bool,
+    want_underscore: bool,
+    check_value_names: bool,
 }
 
 fn kind_of(raw: rowan::SyntaxKind) -> merapi_syntax::SyntaxKind {
@@ -469,12 +472,8 @@ impl Scan {
 
     fn token_wanted(&self, kind: merapi_syntax::SyntaxKind) -> bool {
         match kind {
-            TEXT_BLOCK => !self.allows(Feature::TextBlocks),
-            UNDERSCORE if self.lang.ecj => {
-                (self.source >= 9 && !self.allows(Feature::UnnamedVariables))
-                    || self.case_underscore_rejected()
-            }
-            UNDERSCORE => true,
+            TEXT_BLOCK => self.want_text_block,
+            UNDERSCORE => self.want_underscore,
             _ => false,
         }
     }
@@ -655,7 +654,7 @@ impl Scan {
             let n = self.red(depth);
             self.check(&n);
         }
-        if self.lang.javac >= 28 && !self.lang.value_classes() && !self.lang.ecj {
+        if self.check_value_names {
             self.value_type_name(g, kind, depth);
         }
         let rule = kind == SWITCH_RULE && !self.allows(Feature::SwitchRules);
@@ -1265,6 +1264,12 @@ fn first_token_pos(n: &SyntaxNode) -> TextSize {
 }
 
 pub fn source_diagnostics(file: FileId, root: &SyntaxNode, lang: Lang) -> Vec<Diagnostic> {
+    let want_underscore = if lang.ecj {
+        (lang.source >= 9 && lang.needs_check(Feature::UnnamedVariables))
+            || (lang.javac >= 28 && Feature::UnnamedVariables.allowed_in(lang.source))
+    } else {
+        true
+    };
     let mut scan = Scan {
         file,
         source: lang.source,
@@ -1272,6 +1277,9 @@ pub fn source_diagnostics(file: FileId, root: &SyntaxNode, lang: Lang) -> Vec<Di
         out: Vec::new(),
         stack: vec![(root.kind(), 0)],
         reds: vec![Some(root.clone())],
+        want_text_block: lang.needs_check(Feature::TextBlocks),
+        want_underscore,
+        check_value_names: lang.javac >= 28 && !lang.value_classes() && !lang.ecj,
     };
     let cu = ast::CompilationUnit::cast(root.clone());
     let implicit = cu
