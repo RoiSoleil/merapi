@@ -3383,6 +3383,34 @@ impl Model {
     }
 
     #[inline]
+    fn completed(&self, class: ClassId) -> Option<&ClassInfo> {
+        let entry = self.class_entry(class);
+        if self.classfile_lint.load(Ordering::Relaxed) != 0 {
+            self.note_first_read(entry);
+        }
+        if let Some(done) = entry.info_cell().get() {
+            if self.has_newer.load(Ordering::Acquire) {
+                self.record_read(class, entry);
+            }
+            return match done {
+                Ok(info) => Some(info),
+                Err(_) => None,
+            };
+        }
+        self.complete_miss_opt(class, entry)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn complete_miss_opt<'a>(
+        &'a self,
+        class: ClassId,
+        entry: &'a ClassEntry,
+    ) -> Option<&'a ClassInfo> {
+        self.complete_miss(class, entry).ok()
+    }
+
+    #[inline]
     pub fn formals(&self, class: ClassId) -> Arc<[Type]> {
         let entry = self.class_entry(class);
         if let Some(f) = entry.formals.get() {
@@ -3409,7 +3437,7 @@ impl Model {
     fn replay_outer_reads(&self, class: ClassId) {
         let mut current = class;
         for _ in 0..=256 {
-            let Ok(info) = self.complete(current) else {
+            let Some(info) = self.completed(current) else {
                 return;
             };
             let crate::Nesting::Member { outer } = info.nesting else {
@@ -3418,8 +3446,8 @@ impl Model {
             if info.flags.contains(Flags::STATIC) || info.is_interface() {
                 return;
             }
-            match self.complete(outer) {
-                Ok(outer_info) if !outer_info.is_interface() => current = outer,
+            match self.completed(outer) {
+                Some(outer_info) if !outer_info.is_interface() => current = outer,
                 _ => return,
             }
         }
@@ -3665,25 +3693,20 @@ impl Model {
 
     #[inline]
     pub fn field(&self, field: FieldId) -> Option<&FieldInfo> {
-        self.complete(field.class)
-            .ok()?
+        self.completed(field.class)?
             .fields
             .get(field.index as usize)
     }
 
     #[inline]
     pub fn method(&self, method: MethodId) -> Option<&MethodInfo> {
-        self.complete(method.class)
-            .ok()?
+        self.completed(method.class)?
             .methods
             .get(method.index as usize)
     }
 
     pub fn type_var_info(&self, var: TypeVarId) -> Option<&TypeVarInfo> {
-        self.complete(var.class)
-            .ok()?
-            .type_vars
-            .get(var.index as usize)
+        self.completed(var.class)?.type_vars.get(var.index as usize)
     }
 }
 
