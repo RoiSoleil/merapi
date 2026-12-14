@@ -12,6 +12,7 @@ use crate::ir::ClassUnit;
 pub const NONNULL: u8 = 1;
 pub const NULLABLE: u8 = 2;
 pub const MASK: u8 = 3;
+pub const IMPLICIT: u8 = 32;
 
 pub const LOC_PARAMETER: u32 = 8;
 pub const LOC_RETURN: u32 = 16;
@@ -272,13 +273,33 @@ impl<'a> Nulls<'a> {
         }
     }
 
+    fn type_args(&self, class: ClassId, args: &[Type]) -> Vec<NType> {
+        let mut out: Vec<NType> = args.iter().map(|a| self.from_type(a)).collect();
+        if self.type_use && out.iter().any(|a| matches!(a.kind, NKind::Wildcard(..))) {
+            let params = self
+                .model
+                .complete(class)
+                .map(|i| i.type_params.clone())
+                .unwrap_or_default();
+            for (a, p) in out.iter_mut().zip(params.iter()) {
+                if matches!(a.kind, NKind::Wildcard(..)) {
+                    let tag = self.var_default_tag(*p) & MASK;
+                    if tag != 0 {
+                        a.tag = tag | IMPLICIT;
+                    }
+                }
+            }
+        }
+        out
+    }
+
     pub fn from_type(&self, t: &Type) -> NType {
         let kind = match t {
             Type::Primitive(p) => NKind::Prim(p.keyword()),
             Type::Void => NKind::Void,
             Type::Class(ct) => NKind::Class {
                 class: ct.class,
-                args: ct.args.iter().map(|a| self.from_type(a)).collect(),
+                args: self.type_args(ct.class, &ct.args),
                 outer: ct
                     .outer
                     .as_ref()
@@ -339,9 +360,6 @@ impl<'a> Nulls<'a> {
             let rest = &path[steps.min(depth)..];
             match rest.first() {
                 None => {
-                    if matches!(nt.kind, NKind::Var(_)) && nt.anno.is_none() {
-                        nt.tag &= !MASK;
-                    }
                     nt.tag |= tag;
                     if nt.anno.is_none() {
                         nt.anno = anno;
@@ -360,6 +378,9 @@ impl<'a> Nulls<'a> {
         }
         match path.first() {
             None => {
+                if nt.tag & IMPLICIT != 0 || matches!(nt.kind, NKind::Var(_)) && nt.anno.is_none() {
+                    nt.tag &= !(MASK | IMPLICIT);
+                }
                 nt.tag |= tag;
                 if nt.anno.is_none() {
                     nt.anno = anno;
@@ -532,7 +553,16 @@ impl<'a> Nulls<'a> {
     }
 
     fn var_declared_tag(&self, v: TypeVarId) -> u8 {
+        self.var_annotation_tag(v, None)
+    }
+
+    fn var_annotation_tag(&self, v: TypeVarId, bound: Option<u8>) -> u8 {
         let mut tag = 0u8;
+        let (class_target, method_target) = match bound {
+            None => (0x00, 0x01),
+            Some(_) => (0x11, 0x12),
+        };
+        let sub = bound.unwrap_or(0);
         match self.model.type_var_info(v).map(|i| i.owner) {
             Some(TypeVarOwner::Class(c)) => {
                 let Ok(info) = self.model.complete(c) else {
@@ -541,19 +571,25 @@ impl<'a> Nulls<'a> {
                 let Some(index) = info.type_params.iter().position(|p| *p == v) else {
                     return 0;
                 };
+                let target = match bound {
+                    None => TypeTarget::ClassTypeParameter(index as u8),
+                    Some(b) => TypeTarget::ClassTypeParameterBound(index as u8, b),
+                };
                 match self.env.units.get(&c) {
                     Some(u) => {
                         for tc in &u.annotations.class_types {
-                            if tc.target == TypeTarget::ClassTypeParameter(index as u8)
-                                && tc.path.is_empty()
-                            {
+                            if tc.target == target && tc.path.is_empty() {
                                 tag |= self.anno_tag(tc.anno.ty) & MASK;
                             }
                         }
                     }
                     None => {
                         for e in info.type_annos.iter().flat_map(|t| t.class.iter()) {
-                            if e.target == 0x00 && e.index as usize == index && e.path.is_empty() {
+                            if e.target == class_target
+                                && e.index as usize == index
+                                && (bound.is_none() || e.sub == sub)
+                                && e.path.is_empty()
+                            {
                                 tag |= self.desc_tag(e.ty.as_str()).0 & MASK;
                             }
                         }
@@ -567,15 +603,17 @@ impl<'a> Nulls<'a> {
                 let Some(index) = minfo.type_params.iter().position(|p| *p == v) else {
                     return 0;
                 };
+                let target = match bound {
+                    None => TypeTarget::MethodTypeParameter(index as u8),
+                    Some(b) => TypeTarget::MethodTypeParameterBound(index as u8, b),
+                };
                 match self.env.units.get(&m.class) {
                     Some(u) => {
                         for ma in u.annotations.members.iter().filter(|ma| {
                             !ma.field && ma.name == minfo.name && ma.descriptor == minfo.descriptor
                         }) {
                             for tc in &ma.types {
-                                if tc.target == TypeTarget::MethodTypeParameter(index as u8)
-                                    && tc.path.is_empty()
-                                {
+                                if tc.target == target && tc.path.is_empty() {
                                     tag |= self.anno_tag(tc.anno.ty) & MASK;
                                 }
                             }
@@ -588,7 +626,11 @@ impl<'a> Nulls<'a> {
                             .and_then(|i| i.type_annos.as_ref())
                             .and_then(|t| t.methods.get(m.index as usize));
                         for e in entries.iter().flat_map(|e| e.iter()) {
-                            if e.target == 0x01 && e.index as usize == index && e.path.is_empty() {
+                            if e.target == method_target
+                                && e.index as usize == index
+                                && (bound.is_none() || e.sub == sub)
+                                && e.path.is_empty()
+                            {
                                 tag |= self.desc_tag(e.ty.as_str()).0 & MASK;
                             }
                         }
@@ -598,6 +640,37 @@ impl<'a> Nulls<'a> {
             None => {}
         }
         if tag == MASK { 0 } else { tag }
+    }
+
+    fn var_bound_non_null(&self, v: TypeVarId, bits: u32) -> bool {
+        let Some(info) = self.model.type_var_info(v) else {
+            return false;
+        };
+        let object = self.model.object_class();
+        let class_bound = info
+            .class_bound
+            .iter()
+            .map(|b| (0u8, b))
+            .filter(|(_, b)| !matches!(b, Type::Class(ct) if ct.class == object));
+        let interface_bounds = info
+            .interface_bounds
+            .iter()
+            .enumerate()
+            .map(|(j, b)| (j as u8 + 1, b));
+        for (sub, b) in class_bound.chain(interface_bounds) {
+            let mut tag = self.var_annotation_tag(v, Some(sub));
+            if tag == 0 {
+                tag = match b {
+                    Type::Class(_) if bits & LOC_TYPE_BOUND != 0 => NONNULL,
+                    Type::TypeVar(w) if *w != v => self.var_default_tag(*w) & MASK,
+                    _ => 0,
+                };
+            }
+            if tag == NONNULL {
+                return true;
+            }
+        }
+        false
     }
 
     fn var_default_tag(&self, v: TypeVarId) -> u8 {
@@ -615,11 +688,14 @@ impl<'a> Nulls<'a> {
             },
             None => 0,
         };
+        self.var_defaults.borrow_mut().insert(v, 0);
         let declared = self.var_declared_tag(v);
         let tag = if declared != 0 {
             declared
         } else if bits & LOC_TYPE_PARAMETER != 0 {
             NONNULL
+        } else if self.var_bound_non_null(v, bits) {
+            NONNULL | IMPLICIT
         } else {
             0
         };
@@ -1305,7 +1381,7 @@ impl<'a> Nulls<'a> {
             NKind::Var(v) => match map.iter().find(|(k, _)| k == v) {
                 Some((_, r)) => {
                     let mut r = r.clone();
-                    if nt.tag != 0 {
+                    if nt.tag != 0 && nt.tag & IMPLICIT == 0 {
                         r.tag = nt.tag;
                         r.anno = nt.anno;
                     }
@@ -1439,7 +1515,7 @@ impl<'a> Nulls<'a> {
 
     fn anno_name(&self, nt: &NType) -> String {
         let mut out = String::new();
-        if nt.tag & MASK == 0 {
+        if nt.tag & MASK == 0 || nt.tag & IMPLICIT != 0 {
             return out;
         }
         if self.type_use
@@ -1878,10 +1954,10 @@ fn valid_bits(tag: u8) -> u8 {
 
 fn wildcard_tag(t: &NType) -> u8 {
     let own = t.tag & MASK;
-    if own != 0 {
+    if own != 0 && t.tag & IMPLICIT == 0 {
         return own;
     }
-    match &t.kind {
+    let declared = match &t.kind {
         NKind::Wildcard(k, Some(b)) => {
             let bt = b.tag & MASK;
             match k {
@@ -1891,7 +1967,8 @@ fn wildcard_tag(t: &NType) -> u8 {
             }
         }
         _ => 0,
-    }
+    };
+    if declared != 0 { declared } else { own }
 }
 
 fn required_bits(t: &NType, mode: Mode) -> u8 {
