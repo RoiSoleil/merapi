@@ -1247,7 +1247,9 @@ impl<'s> GreenSink<'s> {
     }
 
     fn token(&mut self, kind: SyntaxKind, text: &'s str) {
-        if let Some(fixed) = kind.text()
+        if (kind as u16) >= ABSTRACT_KW as u16
+            && (kind as u16) <= USHREQ as u16
+            && let Some(fixed) = kind.text()
             && fixed.len() == text.len()
         {
             let slot = &mut self.fixed[kind as usize];
@@ -1335,25 +1337,36 @@ struct Builder<'a, 'b> {
 
 impl Builder<'_, '_> {
     fn eat_trivias(&mut self) {
-        while self.pos < self.lexed.len() && self.lexed.kind(self.pos).is_trivia() {
-            let kind = self.lexed.kind(self.pos);
-            let text = self.lexed.text(self.pos);
+        let lexed = self.lexed;
+        let mut pos = self.pos;
+        while pos < lexed.len() {
+            let kind = lexed.kind(pos);
+            if !kind.is_trivia() {
+                break;
+            }
+            let text = lexed.text(pos);
             self.inner.token(kind, text);
-            self.pos += 1;
+            pos += 1;
         }
+        self.pos = pos;
     }
 
     fn eat_n_trivias(&mut self, n: usize) {
+        let lexed = self.lexed;
+        let mut pos = self.pos;
         for _ in 0..n {
-            let kind = self.lexed.kind(self.pos);
-            let text = self.lexed.text(self.pos);
+            let kind = lexed.kind(pos);
+            let text = lexed.text(pos);
             self.inner.token(kind, text);
-            self.pos += 1;
+            pos += 1;
         }
+        self.pos = pos;
     }
 
     fn token(&mut self, kind: SyntaxKind, n_raw: usize) {
-        self.eat_trivias();
+        if self.pos < self.lexed.len() && self.lexed.kind(self.pos).is_trivia() {
+            self.eat_trivias();
+        }
         let start = self.lexed.text_start(self.pos);
         let end = self.lexed.text_start(self.pos + n_raw);
         let text = &self.lexed.as_str()[start..end];
@@ -1367,26 +1380,30 @@ impl Builder<'_, '_> {
             self.depth += 1;
             return;
         }
+        let lexed = self.lexed;
+        let pos = self.pos;
         let mut n_trivias = 0;
-        while self.pos + n_trivias < self.lexed.len()
-            && self.lexed.kind(self.pos + n_trivias).is_trivia()
-        {
+        while pos + n_trivias < lexed.len() && lexed.kind(pos + n_trivias).is_trivia() {
             n_trivias += 1;
         }
-        let n_attached = if attaches_comments(kind) {
-            n_attached_trivias(self.lexed, self.pos, n_trivias)
+        let n_attached = if n_trivias > 0 && attaches_comments(kind) {
+            n_attached_trivias(lexed, pos, n_trivias)
         } else {
             0
         };
-        self.eat_n_trivias(n_trivias - n_attached);
+        if n_trivias > n_attached {
+            self.eat_n_trivias(n_trivias - n_attached);
+        }
         self.inner.start_node(kind);
         self.depth += 1;
         self.max_depth = self.max_depth.max(self.depth);
-        self.eat_n_trivias(n_attached);
+        if n_attached > 0 {
+            self.eat_n_trivias(n_attached);
+        }
     }
 
     fn finish_node(&mut self) {
-        if self.depth == 1 {
+        if self.depth == 1 && self.pos < self.lexed.len() && self.lexed.kind(self.pos).is_trivia() {
             self.eat_trivias();
         }
         self.depth -= 1;
