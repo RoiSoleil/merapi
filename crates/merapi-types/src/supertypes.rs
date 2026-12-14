@@ -33,7 +33,7 @@ impl Types<'_> {
         if formals.is_empty() {
             return member.clone();
         }
-        if matches!(t, Type::Class(_)) && !crate::types::has_any_params(t) {
+        if raw_site(t) {
             return self.erasure(member);
         }
         if let Type::Class(c) = t
@@ -55,7 +55,7 @@ impl Types<'_> {
         if formals.is_empty() {
             return self.allparams(member);
         }
-        if matches!(t, Type::Class(_)) && !crate::types::has_any_params(t) {
+        if raw_site(t) {
             return match member {
                 Type::Class(_) => Vec::new(),
                 _ => self.allparams(&self.erasure(member)),
@@ -460,6 +460,10 @@ impl Types<'_> {
     }
 }
 
+fn raw_site(t: &Type) -> bool {
+    matches!(t, Type::Class(_)) && !crate::types::has_any_params(t)
+}
+
 fn all_params(t: &Type) -> Vec<Type> {
     match t {
         Type::Class(c) => {
@@ -485,6 +489,7 @@ mod tests {
 
     struct Variadic {
         count: usize,
+        superclass: Option<Type>,
     }
 
     impl SourceCompleter for Variadic {
@@ -515,7 +520,7 @@ mod tests {
                 flags: Flags::PUBLIC,
                 simple_name: Symbol::intern("C"),
                 nesting: Nesting::TopLevel,
-                superclass: None,
+                superclass: self.superclass.clone(),
                 interfaces: Box::new([]),
                 type_params: params.into_boxed_slice(),
                 type_vars: type_vars.into_boxed_slice(),
@@ -545,7 +550,10 @@ mod tests {
                 .define_class(
                     ModuleId::UNNAMED,
                     name,
-                    ClassSource::Source(Arc::new(Variadic { count })),
+                    ClassSource::Source(Arc::new(Variadic {
+                        count,
+                        superclass: None,
+                    })),
                 )
                 .unwrap()
         };
@@ -590,7 +598,10 @@ mod tests {
             .define_class(
                 ModuleId::UNNAMED,
                 "java/lang/Object",
-                ClassSource::Source(Arc::new(Variadic { count: 1 })),
+                ClassSource::Source(Arc::new(Variadic {
+                    count: 1,
+                    superclass: None,
+                })),
             )
             .unwrap();
         let types = Types::new(&model);
@@ -599,5 +610,46 @@ mod tests {
             types.member_subst(&site, object),
             crate::methods::MemberSubst::Erase
         ));
+    }
+
+    #[test]
+    fn member_subst_uses_ancestor_fast_path() {
+        let model = Model::new(ModelOptions::default()).unwrap();
+        let object = model.object_class();
+        let base = model
+            .define_class(
+                ModuleId::UNNAMED,
+                "q/Base",
+                ClassSource::Source(Arc::new(Variadic {
+                    count: 1,
+                    superclass: None,
+                })),
+            )
+            .unwrap();
+        let sub = model
+            .define_class(
+                ModuleId::UNNAMED,
+                "q/Sub",
+                ClassSource::Source(Arc::new(Variadic {
+                    count: 0,
+                    superclass: Some(Type::parameterized(base, vec![Type::class(object)], None)),
+                })),
+            )
+            .unwrap();
+        let types = Types::new(&model);
+        let subst = types.member_subst(&Type::class(sub), base);
+        match subst {
+            crate::methods::MemberSubst::Subst(from, to) => {
+                assert_eq!(
+                    &*from,
+                    &[Type::TypeVar(TypeVarId {
+                        class: base,
+                        index: 0
+                    })]
+                );
+                assert_eq!(to, vec![Type::class(object)]);
+            }
+            _ => panic!("expected ancestor substitution"),
+        }
     }
 }
