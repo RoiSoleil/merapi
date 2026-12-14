@@ -914,7 +914,7 @@ impl<'u> Assign<'u> {
             }
             StmtKind::Block(b) | StmtKind::PatternCatch { body: b, .. } => self.block(b),
             StmtKind::Empty => {}
-            StmtKind::LocalClass { refs } => self.capture_refs(refs),
+            StmtKind::LocalClass { refs, .. } => self.capture_refs(refs),
             StmtKind::If {
                 cond,
                 then,

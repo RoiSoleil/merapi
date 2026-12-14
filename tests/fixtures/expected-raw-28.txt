@@ -56,6 +56,7 @@ basic/dead-branch-lambda-captures
 basic/dead-branch-lambda-mixed
 basic/dead-branch-lambdas
 basic/dead-branch-outer-this
+basic/dead-branch-short-circuit
 basic/debug-vars
 basic/deep-expressions
 basic/default-beats-abstract-superclass-method

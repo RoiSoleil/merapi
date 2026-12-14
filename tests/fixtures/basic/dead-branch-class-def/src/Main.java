@@ -29,6 +29,16 @@ public class Main {
             }
             m(new Local());
         }
+        Object chosen = true ? null : new Object() {};
+        if (true) {
+            class Local {}
+            m(new Local());
+        } else {
+            class Unused {
+                class Nested {}
+            }
+        }
+        m(new Object() {});
         return "ok";
     }
 

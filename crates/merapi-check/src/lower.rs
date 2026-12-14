@@ -207,6 +207,7 @@ struct Rewriter<'a> {
     used: Vec<bool>,
     captured: Vec<Vec<CapturedVar>>,
     ctor_extra: Vec<Vec<Type>>,
+    pruned: FxHashSet<ClassId>,
     prune_dead: bool,
     guard_dead_classes: bool,
     lambdas_before_lower: bool,
@@ -230,7 +231,7 @@ fn patch_descriptor(desc: Symbol, extra: &[Type], model: &Model) -> Symbol {
     Symbol::intern(&out)
 }
 
-impl Rewriter<'_> {
+impl<'a> Rewriter<'a> {
     fn is_subclass(&self, a: ClassId, b: ClassId) -> bool {
         a == b
     }
@@ -239,7 +240,7 @@ impl Rewriter<'_> {
         Type::class(self.classes[c])
     }
 
-    fn class_defs(&self) -> ClassDefScan<'_> {
+    fn class_defs(&self) -> ClassDefScan<'a> {
         ClassDefScan {
             model: self.model,
             scan_lambdas: !self.lambdas_before_lower,
@@ -254,56 +255,52 @@ pub(crate) struct ClassDefScan<'a> {
 
 impl ClassDefScan<'_> {
     pub fn class_def_in_expr(&self, e: &Expr) -> bool {
+        self.any_expr(e, &mut |_| true)
+    }
+
+    pub fn class_def_in_stmt(&self, s: &Stmt) -> bool {
+        self.any_stmt(s, &mut |_| true)
+    }
+
+    fn any_expr(&self, e: &Expr, visit: &mut dyn FnMut(ClassId) -> bool) -> bool {
         match &e.kind {
             ExprKind::New { class, args, .. } => {
-                self.model
+                (self
+                    .model
                     .complete(*class)
                     .is_ok_and(|i| matches!(i.nesting, merapi_model::Nesting::Anonymous { .. }))
-                    || args.iter().any(|arg| self.class_def_in_expr(arg))
+                    && visit(*class))
+                    || args.iter().any(|arg| self.any_expr(arg, visit))
             }
             ExprKind::Lambda(l) => {
-                self.scan_lambdas && l.body.stmts.iter().any(|s| self.class_def_in_stmt(s))
+                self.scan_lambdas && l.body.stmts.iter().any(|s| self.any_stmt(s, visit))
             }
             ExprKind::Let { stmts, expr } => {
-                stmts.iter().any(|s| self.class_def_in_stmt(s)) || self.class_def_in_expr(expr)
+                stmts.iter().any(|s| self.any_stmt(s, visit)) || self.any_expr(expr, visit)
             }
             ExprKind::Switch(sw) => {
-                self.class_def_in_expr(&sw.selector)
+                self.any_expr(&sw.selector, visit)
                     || sw.cases.iter().any(|c| {
-                        c.guard.as_ref().is_some_and(|g| self.class_def_in_expr(g))
-                            || c.stmts.iter().any(|s| self.class_def_in_stmt(s))
+                        c.guard.as_ref().is_some_and(|g| self.any_expr(g, visit))
+                            || c.stmts.iter().any(|s| self.any_stmt(s, visit))
                     })
             }
             _ => {
-                let found = std::cell::Cell::new(false);
-                e.for_each_child(&mut |c| {
-                    if !found.get() && self.class_def_in_expr(c) {
-                        found.set(true);
-                    }
-                });
-                found.get()
+                let mut found = false;
+                e.for_each_child(&mut |c| found = found || self.any_expr(c, visit));
+                found
             }
         }
     }
 
-    pub fn class_def_in_stmt(&self, s: &Stmt) -> bool {
-        if matches!(s.kind, StmtKind::LocalClass { .. }) {
-            return true;
+    fn any_stmt(&self, s: &Stmt, visit: &mut dyn FnMut(ClassId) -> bool) -> bool {
+        if let StmtKind::LocalClass { class, .. } = s.kind {
+            return visit(class);
         }
-        let found = std::cell::Cell::new(false);
-        s.for_each_part(
-            &mut |e| {
-                if !found.get() && self.class_def_in_expr(e) {
-                    found.set(true);
-                }
-            },
-            &mut |st| {
-                if !found.get() && self.class_def_in_stmt(st) {
-                    found.set(true);
-                }
-            },
-        );
-        found.get()
+        s.parts().into_iter().any(|part| match part {
+            crate::walk::Part::Expr(e) => self.any_expr(e, visit),
+            crate::walk::Part::Stmt(s) => self.any_stmt(s, visit),
+        })
     }
 }
 
@@ -550,14 +547,52 @@ impl Rewriter<'_> {
         }
     }
 
-    fn branch_expr(&mut self, ctx: &Ctx<'_>, e: &mut Expr, dead: bool, guard_classes: bool) {
+    fn logical(
+        &mut self,
+        ctx: &Ctx<'_>,
+        lhs: &mut Expr,
+        rhs: &mut Expr,
+        short: bool,
+        constant: &mut Option<Const>,
+    ) {
+        self.expr(ctx, lhs);
+        let value = lhs.constant.as_ref().and_then(Const::as_bool);
+        self.branch_expr(ctx, rhs, value == Some(short), false);
+        if self.prune_dead
+            && let Some(value) = value
+        {
+            *constant = if value == short {
+                lhs.constant.clone()
+            } else {
+                rhs.constant.clone()
+            };
+        }
+    }
+
+    fn branch_expr(
+        &mut self,
+        ctx: &Ctx<'_>,
+        e: &mut Expr,
+        dead: bool,
+        guard_classes: bool,
+    ) -> bool {
         if !self.prune_dead
             || !dead
             || (guard_classes && self.guard_dead_classes && self.class_defs().class_def_in_expr(e))
         {
             self.expr(ctx, e);
-        } else if self.lambdas_before_lower {
-            self.dead_lambda_expr(ctx, e);
+            false
+        } else {
+            if !guard_classes || !self.guard_dead_classes {
+                self.class_defs().any_expr(e, &mut |class| {
+                    self.pruned.insert(class);
+                    false
+                });
+            }
+            if self.lambdas_before_lower {
+                self.dead_lambda_expr(ctx, e);
+            }
+            true
         }
     }
 
@@ -567,8 +602,16 @@ impl Rewriter<'_> {
             || (self.guard_dead_classes && self.class_defs().class_def_in_stmt(s))
         {
             self.stmt(ctx, s);
-        } else if self.lambdas_before_lower {
-            crate::walk::stmt_exprs_mut(s, &mut |e| self.dead_lambda_expr(ctx, e));
+        } else {
+            if !self.guard_dead_classes {
+                self.class_defs().any_stmt(s, &mut |class| {
+                    self.pruned.insert(class);
+                    false
+                });
+            }
+            if self.lambdas_before_lower {
+                crate::walk::stmt_exprs_mut(s, &mut |e| self.dead_lambda_expr(ctx, e));
+            }
         }
     }
 
@@ -873,16 +916,8 @@ impl Rewriter<'_> {
             | ExprKind::Unbox { expr: a, .. }
             | ExprKind::InstanceOf { expr: a, .. }
             | ExprKind::NullCheck(a) => self.expr(ctx, a),
-            ExprKind::CondAnd(a, b) => {
-                let branched = a.constant.as_ref().and_then(Const::as_bool);
-                self.expr(ctx, a);
-                self.branch_expr(ctx, b, branched == Some(false), false);
-            }
-            ExprKind::CondOr(a, b) => {
-                let branched = a.constant.as_ref().and_then(Const::as_bool);
-                self.expr(ctx, a);
-                self.branch_expr(ctx, b, branched == Some(true), false);
-            }
+            ExprKind::CondAnd(a, b) => self.logical(ctx, a, b, false, &mut e.constant),
+            ExprKind::CondOr(a, b) => self.logical(ctx, a, b, true, &mut e.constant),
             ExprKind::ArrayElement { array: a, index: b }
             | ExprKind::Binary { lhs: a, rhs: b, .. }
             | ExprKind::RefCompare { lhs: a, rhs: b, .. }
@@ -969,10 +1004,19 @@ impl Rewriter<'_> {
                 then,
                 otherwise,
             } => {
-                let branched = cond.constant.as_ref().and_then(Const::as_bool);
                 self.expr(ctx, cond);
-                self.branch_expr(ctx, then, branched == Some(false), true);
-                self.branch_expr(ctx, otherwise, branched == Some(true), true);
+                let branched = cond.constant.as_ref().and_then(Const::as_bool);
+                let skip_then = self.branch_expr(ctx, then, branched == Some(false), true);
+                let skip_else = self.branch_expr(ctx, otherwise, branched == Some(true), true);
+                if (skip_then || skip_else)
+                    && matches!(e.ty, Type::Primitive(PrimitiveType::Boolean))
+                {
+                    e.constant = if skip_then {
+                        otherwise.constant.clone()
+                    } else {
+                        then.constant.clone()
+                    };
+                }
             }
             ExprKind::Lambda(l) => {
                 self.in_lambda += 1;
@@ -1031,8 +1075,8 @@ impl Rewriter<'_> {
                 then,
                 otherwise,
             } => {
-                let branched = cond.constant.as_ref().and_then(Const::as_bool);
                 self.expr(ctx, cond);
+                let branched = cond.constant.as_ref().and_then(Const::as_bool);
                 self.branch_stmt(ctx, then, branched == Some(false));
                 if let Some(o) = otherwise {
                     self.branch_stmt(ctx, o, branched == Some(true));
@@ -1268,7 +1312,7 @@ fn serializable(model: &Model, class: ClassId) -> bool {
 
 pub fn lower_nest(
     model: &Model,
-    units: &mut [ClassUnit],
+    units: &mut Vec<ClassUnit>,
     major_version: u16,
     javac: u32,
     ecj: bool,
@@ -1393,6 +1437,7 @@ pub fn lower_nest(
         used: vec![false; units.len()],
         captured,
         ctor_extra: vec![Vec::new(); units.len()],
+        pruned: FxHashSet::default(),
         prune_dead: !ecj,
         guard_dead_classes: javac >= 22,
         lambdas_before_lower: !ecj && javac < crate::lambda_to_method::LOWER_BEFORE_LAMBDAS_SINCE,
@@ -1448,6 +1493,14 @@ pub fn lower_nest(
     }
     for c in 0..units.len() {
         let unit = &mut units[c];
+        if !rw.pruned.is_empty() {
+            if unit.nest.outer.is_some_and(|o| rw.pruned.contains(&o)) {
+                rw.pruned.insert(unit.class);
+            }
+            if rw.pruned.contains(&unit.class) {
+                continue;
+            }
+        }
         for (ii, init) in unit.initializers.iter_mut().enumerate() {
             let (frame, locals) = match init {
                 Initializer::Field { frame, locals, .. }
@@ -1845,6 +1898,13 @@ pub fn lower_nest(
             param_names: Vec::new(),
             param_annos: Vec::new(),
         });
+    }
+    if !rw.pruned.is_empty() {
+        units.retain(|unit| !rw.pruned.contains(&unit.class));
+        for unit in units {
+            unit.nest.nest_members.retain(|c| !rw.pruned.contains(c));
+            unit.nest.local_classes.retain(|c| !rw.pruned.contains(c));
+        }
     }
 }
 

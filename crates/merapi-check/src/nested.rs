@@ -128,14 +128,34 @@ impl Sources {
     }
 
     fn local_children(&self, index: usize) -> Vec<usize> {
-        (0..self.classes().len())
+        let mut children: Vec<_> = (0..self.classes().len())
             .filter(|&i| {
                 let c = &self.classes()[i];
                 c.outer == Some(index)
                     && matches!(c.kind, NestKind::Local | NestKind::Anonymous)
                     && c.supported
             })
-            .collect()
+            .collect();
+        if children.len() > 1
+            && !self.options.ecj.active
+            && self.options.javac < crate::lambda_to_method::LOWER_BEFORE_LAMBDAS_SINCE
+        {
+            let outer = self.classes()[index].node.range;
+            children.sort_by_cached_key(|&i| {
+                self.class_node(i)?
+                    .ancestors()
+                    .skip(1)
+                    .take_while(|a| a.text_range() != outer)
+                    .find(|a| a.kind() == LAMBDA_EXPR)
+                    .map(|a| {
+                        (
+                            std::cmp::Reverse(a.text_range().end()),
+                            a.text_range().start(),
+                        )
+                    })
+            });
+        }
+        children
     }
 
     fn list_nested(&self, index: usize, out: &mut Vec<ClassId>) {
@@ -674,7 +694,10 @@ impl<'a> Attr<'a, '_> {
         }
         self.check_unique_local_class(node);
         let refs = self.attribute_nested(index, None);
-        StmtKind::LocalClass { refs }
+        StmtKind::LocalClass {
+            class: self.cx.sources.classes()[index].id,
+            refs,
+        }
     }
 
     fn check_unique_local_class(&mut self, node: &SyntaxNode) {

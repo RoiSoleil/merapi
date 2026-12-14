@@ -495,6 +495,7 @@ pub enum StmtKind {
         error_ctor: MemberRef,
     },
     LocalClass {
+        class: ClassId,
         refs: Vec<CaptureRef>,
     },
     PatternCatch {

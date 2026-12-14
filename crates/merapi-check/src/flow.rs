@@ -133,7 +133,7 @@ fn expr_refers(e: &Expr, var: LocalId) -> bool {
 }
 
 fn stmt_refers(s: &Stmt, var: LocalId) -> bool {
-    if let StmtKind::LocalClass { refs } = &s.kind
+    if let StmtKind::LocalClass { refs, .. } = &s.kind
         && refs.iter().any(|r| r.local == var)
     {
         return true;

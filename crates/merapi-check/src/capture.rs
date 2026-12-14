@@ -399,7 +399,7 @@ impl Capture<'_, '_> {
 }
 
 fn stmt_refs(s: &Stmt, out: &mut Vec<CaptureRef>) {
-    if let StmtKind::LocalClass { refs } = &s.kind {
+    if let StmtKind::LocalClass { refs, .. } = &s.kind {
         out.extend(refs.iter().copied());
     }
     for part in s.parts() {
