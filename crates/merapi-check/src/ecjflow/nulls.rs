@@ -1957,11 +1957,20 @@ fn valid_bits(tag: u8) -> u8 {
 }
 
 fn wildcard_tag(t: &NType) -> u8 {
+    let declared = wildcard_declared_tag(t);
+    if declared != 0 {
+        declared
+    } else {
+        t.tag & MASK
+    }
+}
+
+fn wildcard_declared_tag(t: &NType) -> u8 {
     let own = t.tag & MASK;
     if own != 0 && t.tag & IMPLICIT == 0 {
         return own;
     }
-    let declared = match &t.kind {
+    match &t.kind {
         NKind::Wildcard(k, Some(b)) => {
             let bt = b.tag & MASK;
             match k {
@@ -1971,8 +1980,7 @@ fn wildcard_tag(t: &NType) -> u8 {
             }
         }
         _ => 0,
-    };
-    if declared != 0 { declared } else { own }
+    }
 }
 
 fn required_bits(t: &NType, mode: Mode) -> u8 {
@@ -2209,7 +2217,15 @@ pub fn analyse(
         let rb = required_bits(required, mode);
         if !(rb == NULLABLE && status != -1 && mode.required_nullable_matches_all()) {
             let pb = provided_bits(provided);
-            let s = severity_of(rb, pb, status, mode, required);
+            let mut s = severity_of(rb, pb, status, mode, required);
+            if s.is_any_mismatch()
+                && rb != 0
+                && matches!(required.kind, NKind::Wildcard(..))
+                && wildcard_declared_tag(required) == 0
+                && required.tag & MASK != 0
+            {
+                s = Severity::Ok;
+            }
             severity = severity.max(s);
             if severity == Severity::Unchecked
                 && let (NKind::Var(r), NKind::Var(p)) = (&required.kind, &provided.kind)
