@@ -223,6 +223,7 @@ pub struct Model {
     visible: RwLock<FxHashMap<(ModuleId, Symbol), PackageId>>,
     package_modules: RwLock<FxHashMap<Symbol, Arc<[ModuleId]>>>,
     output_owners: RwLock<FxHashMap<Symbol, Arc<[ModuleId]>>>,
+    output_modules: OnceLock<Box<[ModuleId]>>,
     hidden_packages: RwLock<FxHashMap<Symbol, bool>>,
     platform_packages: OnceLock<Box<[Symbol]>>,
     classes: AppendVec<ClassEntry>,
@@ -454,6 +455,7 @@ impl Model {
             visible: RwLock::new(FxHashMap::default()),
             package_modules: RwLock::new(FxHashMap::default()),
             output_owners: RwLock::new(FxHashMap::default()),
+            output_modules: OnceLock::new(),
             hidden_packages: RwLock::new(FxHashMap::default()),
             platform_packages: OnceLock::new(),
             classes: AppendVec::new(),
@@ -2784,8 +2786,17 @@ impl Model {
         if let Some(found) = self.output_owners.read().get(&package) {
             return found.clone();
         }
-        let owners: Arc<[ModuleId]> = self
-            .modules()
+        let output_modules = self.output_modules.get_or_init(|| {
+            self.modules()
+                .filter(|&m| {
+                    let entry = self.module_entry(m);
+                    entry.kind == ModuleKind::Source && entry.entry.is_some()
+                })
+                .collect()
+        });
+        let owners: Arc<[ModuleId]> = output_modules
+            .iter()
+            .copied()
             .filter(|&m| self.output_package(m, package))
             .collect();
         if owners.is_empty() {
