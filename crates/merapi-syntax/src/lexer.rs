@@ -180,6 +180,21 @@ struct TemplateFrame {
 
 const EOI: u8 = 0x1A;
 
+const ASCII_IDENT: [u8; 256] = {
+    let mut table = [0u8; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        table[i] = match i {
+            0x24 | 0x30..=0x39 | 0x41..=0x5A | 0x5F | 0x61..=0x7A => 1,
+            0x00..=0x08 | 0x0E..=0x1B | 0x7F => 2,
+            0x80..=0xFF => 3,
+            _ => 0,
+        };
+        i += 1;
+    }
+    table
+};
+
 impl<'a> Lexer<'a> {
     fn new(src: &'a str, templates: bool) -> Lexer<'a> {
         let estimate = src.len() / 4 + 16;
@@ -262,10 +277,15 @@ impl<'a> Lexer<'a> {
         let b = self.bytes[self.pos];
         match b {
             b' ' | b'\t' | 0x0C | b'\n' | b'\r' => {
-                self.pos += 1;
-                while matches!(self.peek(), b' ' | b'\t' | 0x0C | b'\n' | b'\r') && !self.at_end() {
-                    self.pos += 1;
+                let bytes = self.bytes;
+                let mut pos = self.pos + 1;
+                while pos < bytes.len() {
+                    match bytes[pos] {
+                        b' ' | b'\t' | 0x0C | b'\n' | b'\r' => pos += 1,
+                        _ => break,
+                    }
                 }
+                self.pos = pos;
                 WHITESPACE
             }
             b'a'..=b'z' | b'A'..=b'Z' | b'$' | b'_' => self.ident(start),
@@ -416,59 +436,60 @@ impl<'a> Lexer<'a> {
     }
 
     fn ident(&mut self, start: usize) -> SyntaxKind {
+        let bytes = self.bytes;
+        let mut pos = self.pos;
         let mut plain = true;
-        let first = self.current_char();
-        self.pos += first.len_utf8();
-        loop {
-            if self.at_end() {
-                break;
-            }
-            let b = self.bytes[self.pos];
-            if b.is_ascii_alphanumeric() || b == b'$' || b == b'_' {
-                self.pos += 1;
-                continue;
-            }
-            if b < 0x80 {
-                if b == EOI {
-                    if self.pos + 1 < self.bytes.len() {
-                        plain = false;
-                        self.pos += 1;
-                        continue;
-                    }
-                    break;
-                }
-                if unicode::is_identifier_ignorable(b as char) {
-                    plain = false;
-                    self.pos += 1;
-                    continue;
-                }
-                break;
-            }
-            let c = self.current_char();
-            if is_java_identifier_part(c) {
-                if unicode::is_identifier_ignorable(c) {
-                    plain = false;
-                }
-                self.pos += c.len_utf8();
-                continue;
-            }
-            break;
-        }
-        let raw = &self.src[start..self.pos];
-        let name: std::borrow::Cow<'_, str> = if plain {
-            std::borrow::Cow::Borrowed(raw)
+        let first = bytes[pos];
+        if first < 0x80 {
+            pos += 1;
         } else {
-            std::borrow::Cow::Owned(
-                raw.chars()
-                    .filter(|&c| c != EOI as char && !unicode::is_identifier_ignorable(c))
-                    .collect(),
-            )
-        };
+            pos += self.current_char().len_utf8();
+        }
+        while pos < bytes.len() {
+            let b = bytes[pos];
+            let class = ASCII_IDENT[b as usize];
+            if class == 1 {
+                pos += 1;
+                continue;
+            }
+            match class {
+                2 => {
+                    if b == EOI && pos + 1 == bytes.len() {
+                        break;
+                    }
+                    plain = false;
+                    pos += 1;
+                }
+                3 => {
+                    let c = self.src[pos..].chars().next().unwrap_or('\0');
+                    if !is_java_identifier_part(c) {
+                        break;
+                    }
+                    if unicode::is_identifier_ignorable(c) {
+                        plain = false;
+                    }
+                    pos += c.len_utf8();
+                }
+                _ => break,
+            }
+        }
+        self.pos = pos;
+        let raw = &self.src[start..pos];
+        if plain {
+            match SyntaxKind::classify_keyword(raw) {
+                Some(crate::KeywordMatch::Reserved(kw)) => return kw,
+                Some(crate::KeywordMatch::Contextual(ckw)) => self.contextual = ckw,
+                None => {}
+            }
+            return IDENT;
+        }
+        let name = raw
+            .chars()
+            .filter(|&c| c != EOI as char && !unicode::is_identifier_ignorable(c))
+            .collect::<String>();
         match SyntaxKind::classify_keyword(&name) {
             Some(crate::KeywordMatch::Reserved(kw)) => return kw,
-            Some(crate::KeywordMatch::Contextual(ckw)) => {
-                self.contextual = ckw;
-            }
+            Some(crate::KeywordMatch::Contextual(ckw)) => self.contextual = ckw,
             None => {}
         }
         IDENT
