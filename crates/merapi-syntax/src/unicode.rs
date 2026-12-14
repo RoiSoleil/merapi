@@ -84,15 +84,7 @@ impl Translated {
 }
 
 pub(crate) fn has_unicode_escape(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i + 1 < bytes.len() {
-        if bytes[i] == b'\\' && bytes[i + 1] == b'u' {
-            return true;
-        }
-        i += 1;
-    }
-    false
+    text.contains("\\u")
 }
 
 enum Unit {
@@ -204,7 +196,19 @@ pub(crate) fn translate(text: &str) -> Translated {
         pending_high: None,
     };
     let mut errors = Vec::new();
-    while let Some((start, unit)) = reader.next_unit() {
+    loop {
+        let rest = &text[reader.pos..];
+        let len = rest.find('\\').unwrap_or(rest.len());
+        if len != 0 {
+            out.flush_lone_high(reader.pos);
+            out.text.push_str(&rest[..len]);
+            reader.pos += len;
+            reader.was_backslash = false;
+            reader.was_unicode_escape = false;
+        }
+        let Some((start, unit)) = reader.next_unit() else {
+            break;
+        };
         match unit {
             Unit::Char(c) => {
                 out.flush_lone_high(start);
