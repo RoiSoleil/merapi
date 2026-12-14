@@ -4337,7 +4337,11 @@ impl Sources {
                     name,
                     descriptor: Symbol::intern(&this_ty.descriptor(&lcx)),
                     flags: Flags(
-                        Flags::PUBLIC.0 | Flags::STATIC.0 | Flags::FINAL.0 | Flags::ENUM.0,
+                        Flags::PUBLIC.0
+                            | Flags::STATIC.0
+                            | Flags::FINAL.0
+                            | Flags::ENUM.0
+                            | decl_deprecation(constant.syntax(), constant.modifiers().as_ref()),
                     ),
                     generic_signature: false,
                     ty: this_ty.clone(),

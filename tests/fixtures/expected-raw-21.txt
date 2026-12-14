@@ -999,6 +999,7 @@ lints/classfile-param-annotations-interface
 lints/classfile-todo-order
 lints/classfile-todo-order-reverse
 lints/classfile-todo-order-shared
+lints/deprecated-enum-constants
 lints/deprecation-method-type-var-shadow
 lints/deprecation-parameterized-qualifier
 lints/deprecation-qualifier-type-args

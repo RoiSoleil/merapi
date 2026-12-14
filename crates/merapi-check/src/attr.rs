@@ -2823,10 +2823,18 @@ pub fn attribute_with<'a>(
             let Some(finfo) = info.fields.get(ordinal) else {
                 continue;
             };
-            let pos = constant
-                .name()
-                .map(|t| t.text_range().start())
-                .unwrap_or_else(|| start(constant.syntax()));
+            let pos = start(constant.syntax());
+            {
+                let mut attr = Attr::new(&cx, true);
+                attr.suppress |= crate::lint::suppressions(constant.modifiers().as_ref());
+                let at = attr.span_at(pos, constant.syntax());
+                attr.lint_dep_ann(
+                    finfo.flags.contains(Flags::DEPRECATED),
+                    constant.modifiers().as_ref(),
+                    at,
+                );
+                diagnostics.extend(attr.diags);
+            }
             let mut attr = Attr::new(&cx, true);
             attr.in_ctor = true;
             attr.init_field = Some(Some(ordinal as u32));
