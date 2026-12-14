@@ -1900,9 +1900,37 @@ pub fn compile(
         if discovery.take().is_some() {
             continue;
         }
+        let mut recovered_clashes = crate::modules::recovered_module_clash_diagnostics(
+            options,
+            &model,
+            &clash_roots,
+            &clash_spanned,
+            lint_javac >= 26,
+        );
+        let bad_sources: Vec<Diagnostic> = requested_classes
+            .iter()
+            .filter(|(name, file)| {
+                let module = file_modules
+                    .get(file)
+                    .copied()
+                    .unwrap_or(merapi_model::ModuleId::UNNAMED);
+                name.as_str() != "module-info"
+                    && !model.find_class(module, name.as_str()).is_some_and(|c| {
+                        matches!(model.source(c), merapi_model::ClassSource::Source(_))
+                    })
+            })
+            .map(|(name, file)| {
+                Diagnostic::error(messages::BAD_SOURCE_FILE)
+                    .arg(name.as_str().rsplit('/').next().unwrap_or_default())
+                    .arg(merapi_diag::display_path(sources.get(*file).path()))
+                    .arg(name.as_str().replace('/', "."))
+            })
+            .collect();
         if let Some(pending) = probe.take() {
             held_newer.extend(newer_classfiles(&model, options));
             let mut quiet = reporter.buffer.as_ref().is_none_or(|b| b.is_empty())
+                && recovered_clashes.is_empty()
+                && bad_sources.is_empty()
                 && implicit_diagnostics.len() == emitted_implicit
                 && deferred_lints.is_empty()
                 && held_newer.is_empty()
@@ -1957,36 +1985,12 @@ pub fn compile(
             }
         }
         reporter.emit(&implicit_diagnostics[emitted_implicit..]);
-        let mut recovered_clashes = crate::modules::recovered_module_clash_diagnostics(
-            options,
-            &model,
-            &clash_roots,
-            &clash_spanned,
-            lint_javac >= 26,
-        );
         if let Some(buffer) = &mut reporter.buffer {
             crate::modules::insert_recovered_clashes(&model, buffer, &mut recovered_clashes);
         }
         reporter.flush();
         reporter.error_count();
-        for (name, file) in &requested_classes {
-            if name.as_str() == "module-info" {
-                continue;
-            }
-            let module = file_modules
-                .get(file)
-                .copied()
-                .unwrap_or(merapi_model::ModuleId::UNNAMED);
-            let defined = model
-                .find_class(module, name.as_str())
-                .is_some_and(|c| matches!(model.source(c), merapi_model::ClassSource::Source(_)));
-            if !defined {
-                reporter.emit(&[Diagnostic::error(messages::BAD_SOURCE_FILE)
-                    .arg(name.as_str().rsplit('/').next().unwrap_or_default())
-                    .arg(merapi_diag::display_path(sources.get(*file).path()))
-                    .arg(name.as_str().replace('/', "."))]);
-            }
-        }
+        reporter.emit(&bad_sources);
         let types = Types::with(&model, &sources_db.syms, Some(&mtypes));
         let mut todo = Vec::new();
         let mut attributed: Vec<_> = attributed.into_iter().flatten().collect();

@@ -1,0 +1,1 @@
+-processorpath {processors} -cp {processors} -processor org.merapi.testproc.TagProcessor -Atag.init -sourcepath lib

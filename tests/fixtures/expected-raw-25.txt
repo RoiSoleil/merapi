@@ -1211,6 +1211,7 @@ processing/no-processors-full
 processing/no-processors-only
 processing/no-processors-only-header
 processing/no-processors-only-syntax
+processing/probe-bad-source
 processing/probe-inherited-binary
 processing/probe-init
 processing/probe-no-annotations
