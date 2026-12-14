@@ -543,7 +543,12 @@ impl Modifiers {
     }
 
     pub fn has(&self, kind: SyntaxKind) -> bool {
-        self.keywords().any(|t| t.kind() == kind)
+        (kind.is_reserved_keyword() || kind.is_contextual_keyword())
+            && self
+                .syntax
+                .green()
+                .children()
+                .any(|c| c.kind().0 == kind as u16)
     }
 }
 
@@ -1622,9 +1627,7 @@ impl ClassLiteral {
 }
 
 fn operator(node: &SyntaxNode) -> Option<SyntaxToken> {
-    node.children_with_tokens()
-        .filter_map(|e| e.into_token())
-        .find(|t| t.kind().is_punct() || t.kind() == INSTANCEOF_KW)
+    first_token_of(node, is_operator)
 }
 
 impl PrefixExpr {

@@ -236,6 +236,27 @@ fn labels_loop(l: &ast::LabeledStmt) -> bool {
 }
 
 pub(crate) fn start(node: &SyntaxNode) -> TextSize {
+    let green = node.green();
+    let mut current = &*green;
+    let mut pos = node.text_range().start();
+    'descend: loop {
+        for child in current.children() {
+            match child {
+                rowan::NodeOrToken::Node(n) if n.children().len() != 0 => {
+                    current = n;
+                    continue 'descend;
+                }
+                rowan::NodeOrToken::Node(_) => {}
+                rowan::NodeOrToken::Token(t) => {
+                    if !SyntaxKind::from_raw(t.kind().0).is_trivia() {
+                        return pos;
+                    }
+                    pos += t.text_len();
+                }
+            }
+        }
+        break;
+    }
     node.descendants_with_tokens()
         .filter_map(|e| e.into_token())
         .find(|t| !t.kind().is_trivia())
@@ -247,9 +268,7 @@ pub(crate) fn token_of(
     node: &SyntaxNode,
     pred: impl Fn(SyntaxKind) -> bool,
 ) -> Option<SyntaxToken> {
-    node.children_with_tokens()
-        .filter_map(|e| e.into_token())
-        .find(|t| pred(t.kind()))
+    node.first_child_or_token_by_kind(&pred)?.into_token()
 }
 
 pub(crate) fn pref(node: &SyntaxNode) -> TextSize {
@@ -257,8 +276,7 @@ pub(crate) fn pref(node: &SyntaxNode) -> TextSize {
         FIELD_ACCESS => token_of(node, |k| k == DOT),
         METHOD_CALL => {
             return node
-                .children()
-                .find(|n| n.kind() == ARG_LIST)
+                .first_child_by_kind(&|k| k == ARG_LIST)
                 .map(|n| start(&n))
                 .unwrap_or_else(|| start(node));
         }
@@ -273,8 +291,7 @@ pub(crate) fn pref(node: &SyntaxNode) -> TextSize {
             matches!(k, STRING_LITERAL | TEXT_BLOCK | TEMPLATE_BEGIN)
         }),
         LOCAL_VAR_DECL => node
-            .children()
-            .find(|n| n.kind() == VARIABLE_DECLARATOR)
+            .first_child_by_kind(&|k| k == VARIABLE_DECLARATOR)
             .and_then(|d| token_of(&d, |k| matches!(k, IDENT | UNDERSCORE))),
         _ => None,
     };
