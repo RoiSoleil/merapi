@@ -824,6 +824,7 @@ errors/private-not-inherited
 errors/private-site-access
 errors/prologue-implicit-this
 errors/protected-member-type
+errors/protected-member-type-via-type-variable
 errors/public-class-name
 errors/qualified-super
 errors/qualified-super-errors

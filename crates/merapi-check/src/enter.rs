@@ -7532,6 +7532,95 @@ impl TypeScope<'_> {
         None
     }
 
+    fn type_var_name(&self, var: TypeVarId) -> Option<String> {
+        if let Some((name, _, _)) = self.vars.iter().rev().find(|(_, id, _)| *id == var) {
+            return Some(name.as_str().to_string());
+        }
+        let index = self.sources.class_index(var.class)?;
+        self.sources
+            .class_vars(index)
+            .iter()
+            .find(|(_, id)| *id == var)
+            .map(|(name, _)| name.as_str().to_string())
+    }
+
+    fn type_var_bound_unattributed(&self, var: TypeVarId, name: &str, node: &SyntaxNode) -> bool {
+        if self.header
+            && Some(var.class) == self.class
+            && node.ancestors().any(|a| {
+                matches!(
+                    a.kind(),
+                    EXTENDS_CLAUSE | IMPLEMENTS_CLAUSE | PERMITS_CLAUSE
+                )
+            })
+        {
+            return true;
+        }
+        let Some(use_param) = node.ancestors().find_map(ast::TypeParameter::cast) else {
+            return false;
+        };
+        if !use_param
+            .bounds()
+            .iter()
+            .any(|b| b.syntax().text_range().contains_range(node.text_range()))
+        {
+            return false;
+        }
+        let Some(use_params) = use_param
+            .syntax()
+            .parent()
+            .and_then(ast::TypeParameters::cast)
+        else {
+            return false;
+        };
+        let Some((var_param, _)) = self.ecj_type_param_decl(name, node) else {
+            return false;
+        };
+        if var_param.syntax().parent() != Some(use_params.syntax().clone()) {
+            return false;
+        }
+        let params: Vec<ast::TypeParameter> = use_params.params().collect();
+        let use_index = params.iter().position(|p| p.syntax() == use_param.syntax());
+        let var_index = params.iter().position(|p| p.syntax() == var_param.syntax());
+        matches!((use_index, var_index), (Some(u), Some(v)) if v >= u)
+    }
+
+    fn type_var_expanded_bounds(
+        &self,
+        var: TypeVarId,
+        name: &str,
+        node: &SyntaxNode,
+        seen: &mut Vec<TypeVarId>,
+        depth: u32,
+    ) -> Vec<Type> {
+        if depth > 16 || seen.contains(&var) {
+            return Vec::new();
+        }
+        seen.push(var);
+        if let Some(info) = self.model.type_var_info(var) {
+            let bounds: Vec<Type> = info.bounds().cloned().collect();
+            let mut out = Vec::new();
+            for bound in bounds {
+                match bound {
+                    Type::TypeVar(next) => {
+                        let next_name = self.type_var_name(next).unwrap_or_default();
+                        out.extend(self.type_var_expanded_bounds(
+                            next,
+                            &next_name,
+                            node,
+                            seen,
+                            depth + 1,
+                        ));
+                    }
+                    other => out.push(other),
+                }
+            }
+            return out;
+        }
+        self.ecj_type_var_bound_types(name, node, 0)
+            .unwrap_or_default()
+    }
+
     fn ecj_type_var_bound_types(
         &self,
         name: &str,
@@ -8555,9 +8644,16 @@ impl TypeScope<'_> {
                 };
                 let name = ast::token_name(&tok).to_string();
                 let via_type_var = matches!(qt, Type::TypeVar(_));
+                let qual_name = q
+                    .name()
+                    .map(|t| ast::token_name(&t).to_string())
+                    .or_else(|| match &qt {
+                        Type::TypeVar(v) => self.type_var_name(*v),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
                 if let Type::TypeVar(v) = &qt
-                    && self.header
-                    && Some(v.class) == self.class
+                    && self.type_var_bound_unattributed(*v, &qual_name, ct.syntax())
                 {
                     let at = match first_token(ct.syntax(), DOT) {
                         Some(d) => span(
@@ -8572,17 +8668,14 @@ impl TypeScope<'_> {
                 }
                 let qt = match &qt {
                     Type::TypeVar(v) => {
-                        let bounds: Vec<Type> = self
-                            .model
-                            .type_var_info(*v)
-                            .map(|i| {
-                                i.class_bound
-                                    .iter()
-                                    .chain(i.interface_bounds.iter())
-                                    .cloned()
-                                    .collect()
-                            })
-                            .unwrap_or_default();
+                        let mut seen = Vec::new();
+                        let bounds: Vec<Type> = self.type_var_expanded_bounds(
+                            *v,
+                            &qual_name,
+                            ct.syntax(),
+                            &mut seen,
+                            0,
+                        );
                         let found: Vec<ClassId> = bounds
                             .iter()
                             .filter_map(|b| b.class_id().and_then(|c| self.member_type(c, &name)))

@@ -652,6 +652,36 @@ fn protected_member_type_in_qualified_bound_like_ecj() {
 }
 
 #[test]
+fn protected_member_type_via_type_variable_in_declaration_like_ecj() {
+    let files = [
+        (
+            "Base.java",
+            "package p; public class Base { protected static class Prot {} protected class ProtNS {} public static class Open {} }",
+        ),
+        (
+            "Client.java",
+            "class Client<T extends p.Base> { T.Prot field; T.Prot m() { return null; } void n(T.Prot p) {} java.util.List<T.Prot> l; }\nclass Cross<T extends p.Base, U extends T> { U.Prot x; }\nclass CrossBound<T extends p.Base, U extends T.Prot> {}\nclass Outer { static class Inner<T extends p.Base> { <U extends T.Prot> void m() {} } }\nrecord Rec<T extends p.Base>(T.Prot x) {}\nclass Sub<T extends p.Base> extends p.Base { T.Prot ok; }\nclass Valid<T extends p.Base> { T.Open ok; }\n",
+        ),
+    ];
+    let Some(lines) = ecj_problems(&files, &["--release", "21"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "The type T.Prot is not visible",
+            "The type T.Prot is not visible",
+            "The type T.Prot is not visible",
+            "The type T.Prot is not visible",
+            "The type U.Prot is not visible",
+            "The type T.Prot is not visible",
+            "The type T.Prot is not visible",
+            "The type T.Prot is not visible",
+        ]
+    );
+}
+
+#[test]
 fn qualified_member_missing_bound_does_not_tag_method_reference() {
     let source = "import java.util.List;
 interface F { Object m(String s); }
