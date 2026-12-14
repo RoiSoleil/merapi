@@ -608,3 +608,76 @@ fn newer_class_files_behind_model_caches_ignore_thread_count() {
         }
     }
 }
+
+#[test]
+fn class_names_reused_as_member_names_ignore_thread_count() {
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let count = 40;
+    for variant in ["valid", "clash", "duplicate"] {
+        let dir = work.path().join(variant);
+        std::fs::create_dir_all(dir.join("p")).unwrap();
+        let mut files = Vec::new();
+        for i in 0..count {
+            let next = (i + 1) % count;
+            let prev = (i + count - 1) % count;
+            let mut text = format!(
+                "package p;\n\nclass C{i} {{\n    int C{next};\n    C{prev} C{prev}() {{ return null; }}\n    void C{next}(C{next} C{next}) {{ C{next}.C{i}(); }}\n    Object o = new Object() {{}};\n    Object m() {{ class C{next}L {{}} return new C{next}L(); }}\n    interface C{prev}I {{ void C{i}(); }}\n"
+            );
+            if variant == "clash" {
+                text.push_str(&format!(
+                    "    void clash(java.util.List<String> C{next}) {{}}\n    void clash(java.util.List<Integer> C{prev}) {{}}\n"
+                ));
+            }
+            text.push_str("}\n");
+            if variant == "duplicate" {
+                text.push_str(&format!("\nclass D{} {{}}\n", i % 5));
+            }
+            let path = dir.join(format!("p/C{i}.java"));
+            std::fs::write(&path, text).unwrap();
+            files.push(path);
+        }
+        let run = |jobs: &str, index: usize| {
+            let out = dir.join(format!("out-{jobs}-{index}"));
+            std::fs::create_dir_all(&out).unwrap();
+            let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+                .current_dir(&dir)
+                .env("JAVA_HOME", &jdk.home)
+                .args(["--mode=javac", "-XDrawDiagnostics"])
+                .arg(format!("--jobs={jobs}"))
+                .arg("-d")
+                .arg(&out)
+                .args(&files)
+                .output()
+                .unwrap();
+            let mut classes = BTreeMap::new();
+            read_tree(&out, &out, &mut classes);
+            std::fs::remove_dir_all(&out).unwrap();
+            (output, classes)
+        };
+        let (serial, serial_classes) = run("1", 0);
+        let stderr = String::from_utf8_lossy(&serial.stderr);
+        match variant {
+            "valid" => {
+                assert!(serial.status.success(), "{stderr}");
+                assert_eq!(
+                    serial_classes.len(),
+                    count * 4,
+                    "{:?}",
+                    serial_classes.keys()
+                );
+            }
+            "clash" => assert!(stderr.contains("clash(java.util.List"), "{stderr}"),
+            _ => assert!(stderr.contains("duplicate.class"), "{stderr}"),
+        }
+        for jobs in ["2", "8"] {
+            for index in 0..20 {
+                let (output, classes) = run(jobs, index);
+                assert_eq!(serial, output, "{jobs} run {index}");
+                assert!(serial_classes == classes, "{jobs} run {index}");
+            }
+        }
+    }
+}

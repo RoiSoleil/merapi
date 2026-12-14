@@ -1079,11 +1079,15 @@ struct Discover<'a> {
     args_first: bool,
 }
 
+fn guarded<R>(f: impl FnOnce() -> R) -> R {
+    stacker::maybe_grow(128 * 1024, 8 * 1024 * 1024, f)
+}
+
 fn declares_class(node: &rowan::GreenNodeData) -> bool {
     node.children().any(|child| match child {
         rowan::NodeOrToken::Node(n) => {
             let kind = merapi_syntax::SyntaxKind::from_raw(n.kind().0);
-            class_decl_kind(kind) || kind == CLASS_BODY || declares_class(n)
+            class_decl_kind(kind) || kind == CLASS_BODY || guarded(|| declares_class(n))
         }
         rowan::NodeOrToken::Token(_) => false,
     })
@@ -1276,7 +1280,7 @@ impl Discover<'_> {
                     .and_then(decl_modifiers)
                     .is_some_and(|m| m.has(VALUE_KW)));
         let saved_late = std::mem::replace(&mut self.late_super, late);
-        self.walk_members(&body, index, &internal, is_interface);
+        guarded(|| self.walk_members(&body, index, &internal, is_interface));
         self.late_super = saved_late;
         self.early = saved_early;
         index
@@ -1445,7 +1449,7 @@ impl Discover<'_> {
         member: Option<usize>,
         static_ctx: bool,
     ) {
-        {
+        guarded(|| {
             let child = child.clone();
             let kind = child.kind();
             if !class_decl_kind(kind) && !declares_class(&child.green()) {
@@ -1505,7 +1509,7 @@ impl Discover<'_> {
                 return;
             }
             self.code(&child, encl, encl_name, member, static_ctx);
-        }
+        })
     }
 }
 
@@ -1738,8 +1742,15 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             package,
         }
     };
-    for (file_index, unit) in units.into_iter().enumerate() {
-        let mut result = discover_file(file_index, &unit, FxHashMap::default());
+    let results: Vec<FileEnter> = {
+        use rayon::prelude::*;
+        units
+            .par_iter()
+            .enumerate()
+            .map(|(file_index, unit)| discover_file(file_index, unit, FxHashMap::default()))
+            .collect()
+    };
+    for ((file_index, unit), mut result) in units.into_iter().enumerate().zip(results) {
         if result
             .pending
             .iter()

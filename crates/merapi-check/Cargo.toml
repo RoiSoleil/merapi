@@ -16,6 +16,7 @@ parking_lot = "0.12.5"
 rayon = "1.10"
 rowan = "0.16.1"
 rustc-hash = "2.1.1"
+stacker = "0.1"
 
 [dev-dependencies]
 merapi-jimage = { path = "../merapi-jimage" }

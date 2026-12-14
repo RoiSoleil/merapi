@@ -340,6 +340,7 @@ dependencies = [
  "rayon",
  "rowan",
  "rustc-hash 2.1.3",
+ "stacker",
 ]
 
 [[package]]

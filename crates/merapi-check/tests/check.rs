@@ -543,3 +543,59 @@ fn case_null_is_accepted() {
     };
     assert!(diags.is_empty(), "{diags:?}");
 }
+
+#[test]
+fn deeply_nested_code_is_discovered_on_small_worker_stacks() {
+    let Some(model) = model() else {
+        return;
+    };
+    let depth = 6_000;
+    let nested = 500;
+    let members: String = (0..nested).map(|i| format!("class B{i} {{ ")).collect();
+    let source = format!(
+        "class A {{ Object o = {}new Object() {{}}{}; {members}{} }}\n",
+        "(".repeat(depth),
+        ")".repeat(depth),
+        "}".repeat(nested)
+    );
+    let sources = SourceMap::new();
+    let file = sources.add("A.java", source.as_str());
+    let parse = merapi_syntax::parse(&source);
+    assert!(parse.errors().is_empty(), "{:?}", parse.errors());
+    let (green, _, _) = parse.into_parts();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .stack_size(2 << 20)
+        .build()
+        .unwrap();
+    let entered = pool.install(|| {
+        merapi_check::enter(
+            &model,
+            vec![ParsedFile {
+                file,
+                path: "A.java".into(),
+                green,
+                module: merapi_model::ModuleId::UNNAMED,
+            }],
+            CheckOptions {
+                major_version: 69,
+                preview: false,
+                source: 27,
+                compact_diags: true,
+                raw_diags: false,
+                javac: 27,
+                lints: 0,
+                record_uses: false,
+                ecj: Default::default(),
+                exhaustive_details: true,
+                find: 0,
+                warn_on_access: false,
+                string_concat_inline: false,
+                module_version: None,
+            },
+        )
+    });
+    assert!(entered.diagnostics.is_empty(), "{:?}", entered.diagnostics);
+    assert_eq!(entered.sources.classes().len(), 2 + nested);
+    std::mem::forget(entered);
+}
