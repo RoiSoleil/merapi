@@ -299,6 +299,33 @@ impl ClassCx<'_> {
                     .at(at),
             );
         }
+        if other.info.flags.contains(Flags::SYNCHRONIZED)
+            && !m.info.flags.contains(Flags::SYNCHRONIZED)
+        {
+            out.push(
+                Diagnostic::warning(crate::ecj_messages::MISSING_SYNCHRONIZED_ON_INHERITED)
+                    .arg(self.ecj_owner_name(self.class))
+                    .arg(m.info.name.as_str())
+                    .arg(self.ecj_own_params(m))
+                    .at(at),
+            );
+        }
+    }
+
+    fn ecj_own_params(&self, m: &Meth<'_>) -> String {
+        let last = m.info.params.len().wrapping_sub(1);
+        m.info
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| match p {
+                Type::Array(e) if i == last && m.info.is_varargs() => {
+                    format!("{}...", self.types.display(e))
+                }
+                _ => self.types.display(p),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     fn ecj_inherited_params(&self, other: &Meth<'_>, site: Option<&Type>) -> String {

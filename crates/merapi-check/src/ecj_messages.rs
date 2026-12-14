@@ -216,6 +216,10 @@ pub const FINAL_BOUND_FOR_TYPE_VARIABLE: MessageKey = ecj(
     "W4592",
     "The type parameter {0} should not be bounded by the final type {1}. Final types cannot be further extended",
 );
+pub const MISSING_SYNCHRONIZED_ON_INHERITED: MessageKey = ecj(
+    "W4594",
+    "The method {0}.{1}({2}) is overriding a synchronized method without being synchronized",
+);
 pub const ENUM_SPECIAL_METHOD: MessageKey = ecj(
     "W4593",
     "The enum {2} already defines the method {0}({1}) implicitly",

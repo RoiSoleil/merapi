@@ -14171,3 +14171,30 @@ Illegal reference to super type Outer.J, cannot bypass the more specific direct 
 "#,
     );
 }
+
+#[test]
+fn unsynchronized_overrides_warn_like_ecj() {
+    ecj_exact_args(
+        "class S { synchronized void foo(int... a) {} synchronized void bar() {} }
+class U extends S {
+	void foo(int... a) {}
+	synchronized void bar() {}
+	Object o = new S() { void bar() {} };
+}
+",
+        &["-warn:+syncOverride"],
+        r#"----------
+1. WARNING in T.java (at line 3)
+	void foo(int... a) {}
+	     ^^^^^^^^^^^^^
+The method U.foo(int...) is overriding a synchronized method without being synchronized
+----------
+2. WARNING in T.java (at line 5)
+	Object o = new S() { void bar() {} };
+	                          ^^^^^
+The method new S(){}.bar() is overriding a synchronized method without being synchronized
+----------
+2 problems (2 warnings)
+"#,
+    );
+}
