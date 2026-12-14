@@ -13874,3 +13874,23 @@ Cannot override the final method from F
 "#,
     );
 }
+
+#[test]
+fn ambiguous_method_parameters_read_like_ecj() {
+    ecj_exact(
+        "class T {
+	void foo(int a, int b) {}
+	void foo(Number a, Number b) {}
+	void m() { foo(Integer.valueOf(1), 2); }
+}
+",
+        r#"----------
+1. ERROR in T.java (at line 4)
+	void m() { foo(Integer.valueOf(1), 2); }
+	           ^^^
+The method foo(int, int) is ambiguous for the type T
+----------
+1 problem (1 error)
+"#,
+    );
+}

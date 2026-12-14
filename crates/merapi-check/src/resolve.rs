@@ -2994,7 +2994,15 @@ impl Attr<'_, '_> {
             types.class_symbol(a.owner),
             second,
             types.class_symbol(b.owner),
-            types.display_list(&a.params),
+            if self.cx.sources.options.ecj.active {
+                a.params
+                    .iter()
+                    .map(|p| types.display(p))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            } else {
+                types.display_list(&a.params)
+            },
             types.where_clause(&shown_types),
         ];
         self.error(messages::REF_AMBIGUOUS, at, &args);
