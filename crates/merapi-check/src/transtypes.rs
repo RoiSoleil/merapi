@@ -212,6 +212,17 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             || self.types.is_subtype(s, t)
     }
 
+    fn needs_checkcast(&self, s: &Type, t: &Type) -> bool {
+        if !t.is_reference() || s.is_primitive() || matches!(s, Type::Error | Type::Void) {
+            return false;
+        }
+        let s = self.erase(s);
+        if s == *t || t.class_id() == Some(self.types.syms.object) {
+            return false;
+        }
+        matches!(t, Type::Array(_)) || matches!(s, Type::Null) || !self.types.is_subtype(&s, t)
+    }
+
     pub fn expr(&mut self, e: Expr, pt: Option<&Type>) -> Expr {
         let orig = e.ty.clone();
         let e = self.inner(e);
@@ -432,22 +443,12 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             ExprKind::CheckCast(inner) => {
                 let target = self.erase(&e.ty);
                 let v = boxed_take(inner);
-                let mut v = self.expr(v, Some(&target));
-                if let ExprKind::CheckCast(x) = &mut v.kind
-                    && v.ty == target
-                {
-                    v = boxed_take(x);
-                }
-                if target.is_reference()
-                    && self.assignable(&v.ty, &target)
-                    && !v.ty.is_primitive()
-                    && !matches!(v.kind, ExprKind::Null)
-                {
-                    let annos = std::mem::take(&mut e.annos);
-                    let mut v = v;
-                    v.annos.extend(annos);
-                    return v;
-                }
+                let v = if target.is_primitive() {
+                    self.expr(v, Some(&target))
+                } else {
+                    self.inner(v)
+                };
+                e.literal = !self.needs_checkcast(&v.ty, &target);
                 **inner = v;
                 e.ty = target;
             }

@@ -2701,21 +2701,29 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             }
             ExprKind::PatternTest { .. } => {}
             ExprKind::CheckCast(inner) => {
+                let at = self.code.new_label();
+                self.record_annos(e, at);
                 let before = self.code_annos.len();
                 self.gen_expr(inner);
-                let at = self.here();
-                let cast_at = at;
+                let noop = e.is_noop_cast() || e.ty.is_primitive();
+                if !noop {
+                    self.fresh.clear();
+                    self.flush_goto();
+                }
+                self.code.bind(at);
+                self.mark_bound(at);
                 for entry in &mut self.code_annos[before..] {
                     if entry.2 == 0x49
                         && let TargetInfo::TypeArgument { offset, .. } = &mut entry.3
                     {
-                        *offset = cast_at;
+                        *offset = at;
                     }
                 }
-                self.record_annos(e, at);
-                let c = self.class_ref(&e.ty);
-                let vt = self.vt(&e.ty);
-                self.op_const(Opcode::Checkcast, c, 1, Some(vt));
+                if !noop {
+                    let c = self.class_ref(&e.ty);
+                    let vt = self.vt(&e.ty);
+                    self.op_const(Opcode::Checkcast, c, 1, Some(vt));
+                }
             }
             ExprKind::Convert { expr, from, to } => {
                 self.gen_expr(expr);

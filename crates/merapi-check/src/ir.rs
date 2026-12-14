@@ -430,6 +430,10 @@ impl Expr {
     pub fn is_error(&self) -> bool {
         matches!(self.ty, Type::Error)
     }
+
+    pub fn is_noop_cast(&self) -> bool {
+        matches!(self.kind, ExprKind::CheckCast(_)) && self.literal
+    }
 }
 
 pub fn ref_exp_value(equal: bool, lhs: &Expr, rhs: &Expr) -> Option<bool> {

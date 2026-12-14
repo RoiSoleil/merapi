@@ -6213,14 +6213,25 @@ impl<'a, 'c> Attr<'a, 'c> {
                     v.kind,
                     ExprKind::NewArray { .. } | ExprKind::ArrayLiteral { .. }
                 );
-                if !creation && !matches!(v.kind, ExprKind::Null) && self.types().is_subtype(s, t) {
+                let constant = v.constant.is_some() && self.syms().is_string(t);
+                let functional = matches!(v.kind, ExprKind::Lambda(_) | ExprKind::MethodRef(_));
+                if !creation
+                    && !matches!(v.kind, ExprKind::Null)
+                    && (constant || functional)
+                    && self.types().is_subtype(s, t)
+                {
                     let mut v = v;
                     v.ty = target;
                     v.literal = false;
                     self.upcast_pos.insert(v.pos, pos);
-                    v.annos.extend(cast_annos.iter().cloned());
+                    if !constant {
+                        v.annos.extend(cast_annos.iter().cloned());
+                    }
                     v
                 } else {
+                    if !creation && self.types().is_subtype(s, t) {
+                        self.upcast_pos.insert(v.pos, pos);
+                    }
                     Expr::new(ExprKind::CheckCast(Box::new(v)), target, pos)
                 }
             }
@@ -6229,6 +6240,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 out.pos = pos;
                 if target.is_reference() {
                     out.ty = target;
+                }
+                if !cast_annos.is_empty() && out.constant.is_none() {
+                    let ty = out.ty.clone();
+                    out = Expr::new(ExprKind::CheckCast(Box::new(out)), ty, pos);
                 }
                 out
             }
