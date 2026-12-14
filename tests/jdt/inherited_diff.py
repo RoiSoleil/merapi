@@ -32,11 +32,13 @@ def method(kind, ret, sig, in_iface):
     return "public %s%s m(%s) %s" % (tparams, ret, params, body)
 
 
-def supertype(name, spec):
+def supertype(name, spec, parents=(), empty=False):
     iface, kind, ret, sig = spec
     tp = "<E>" if sig == "typevar" else ""
     if iface:
-        return "interface %s%s { %s }\n" % (name, tp, method(kind, ret, sig, True))
+        ext = (" extends " + ", ".join(parents)) if parents else ""
+        body = "" if empty else method(kind, ret, sig, True)
+        return "interface %s%s%s { %s }\n" % (name, tp, ext, body)
     abstract = "abstract " if kind == "abstract" else ""
     return "%sclass %s%s { %s }\n" % (abstract, name, tp, method(kind, ret, sig, False))
 
@@ -47,13 +49,24 @@ def use(name, spec, raw):
     return name
 
 
-def case_source(prefix, target, sup, ifaces, raws):
+def parent_use(name, child, parent, how):
+    if parent[3] != "typevar" or how == "raw":
+        return name
+    if child[3] == "typevar" and how == "var":
+        return name + "<E>"
+    return name + "<String>"
+
+
+def case_source(prefix, target, sup, ifaces, raws, hier=None):
     out = []
     if sup is not None:
         out.append(supertype(prefix + "S", sup))
-    for i, spec in enumerate(ifaces):
-        out.append(supertype(prefix + "I%d" % i, spec))
-    implements = ", ".join(use(prefix + "I%d" % i, s, raws[i]) for i, s in enumerate(ifaces))
+    parents, empties, order, listed = hier or ({}, set(), list(range(len(ifaces))), list(range(len(ifaces))))
+    for i in order:
+        spec = ifaces[i]
+        ps = [parent_use(prefix + "I%d" % j, spec, ifaces[j], how) for j, how in parents.get(i, ())]
+        out.append(supertype(prefix + "I%d" % i, spec, ps, i in empties))
+    implements = ", ".join(use(prefix + "I%d" % i, ifaces[i], raws[i]) for i in listed)
     extends = use(prefix + "S", sup, raws[-1]) if sup is not None else None
     t = prefix + "T"
     if target == "interface":
@@ -73,14 +86,37 @@ def case_source(prefix, target, sup, ifaces, raws):
     return "".join(out)
 
 
-def cases(rng, count):
-    iface_specs = [
+def hierarchy(hrng, ifaces):
+    n = len(ifaces)
+    rank = list(range(n))
+    hrng.shuffle(rank)
+    parents = {}
+    for i in range(n):
+        lower = [j for j in range(n) if rank[j] < rank[i]]
+        if lower and hrng.random() < 0.6:
+            k = 1 if len(lower) == 1 or hrng.random() < 0.7 else 2
+            parents[i] = [(j, hrng.choice(["var", "var", "string", "raw"])) for j in hrng.sample(lower, k)]
+    extended = {j for ps in parents.values() for j, _ in ps}
+    empties = {i for i in extended if hrng.random() < 0.2}
+    listed = [i for i in range(n) if i not in extended or hrng.random() < 0.3]
+    hrng.shuffle(listed)
+    order = list(range(n))
+    hrng.shuffle(order)
+    return parents, empties, order, listed
+
+
+def iface_specs():
+    return [
         (True, k, r, s)
         for k in IFACE_KINDS
         for r in RETURNS
         for s in SIGS
         if not (k == "static" and s == "typevar")
     ]
+
+
+def cases(rng, count):
+    ifspecs = iface_specs()
     class_specs = [
         (False, k, r, s)
         for k in CLASS_KINDS
@@ -93,13 +129,13 @@ def cases(rng, count):
     while len(out) < count:
         target = rng.choice(TARGETS)
         n = rng.choice([1, 2, 2, 3, 4]) if target in ("interface", "record", "enum") else rng.choice([1, 2, 2, 3])
-        ifaces = tuple(rng.choice(iface_specs) for _ in range(n))
+        ifaces = tuple(rng.choice(ifspecs) for _ in range(n))
         sup = None
         if target in ("class", "abstract class", "anonymous") and rng.random() < 0.6:
             sup = rng.choice(class_specs)
         if target in ("class", "abstract class", "anonymous") and sup is None and n == 1:
             n = 2
-            ifaces = ifaces + (rng.choice(iface_specs),)
+            ifaces = ifaces + (rng.choice(ifspecs),)
         raws = tuple(rng.random() < 0.2 for _ in range(n + 1))
         key = (target, sup, ifaces, raws)
         if key in seen:
@@ -146,14 +182,24 @@ def main():
     ap.add_argument("--mode", choices=["ecj", "javac", "both"], default="both")
     ap.add_argument("--out", default=None)
     ap.add_argument("--memory", default="4G")
+    ap.add_argument("--hierarchy", type=float, default=0.5)
+    ap.add_argument("--identity-hash", choices=["constant", "default"], default="constant")
     args = ap.parse_args()
     rng = random.Random(args.seed)
+    hrng = random.Random(args.seed * 7919 + 17)
     work = tempfile.mkdtemp(prefix="inherited-diff-")
     files = []
     sources = {}
     for i, (target, sup, ifaces, raws) in enumerate(cases(rng, args.count)):
         prefix = "C%04d" % i
-        src = case_source(prefix, target, sup, ifaces, raws)
+        hier = None
+        if hrng.random() < args.hierarchy:
+            if len(ifaces) == 2 and hrng.random() < 0.5:
+                ifaces = ifaces + (hrng.choice(iface_specs()),)
+                raws = raws[:-1] + (hrng.random() < 0.2,) + raws[-1:]
+            if len(ifaces) > 1:
+                hier = hierarchy(hrng, ifaces)
+        src = case_source(prefix, target, sup, ifaces, raws, hier)
         name = prefix + "T.java"
         with open(os.path.join(work, name), "w") as f:
             f.write(src)
@@ -177,7 +223,10 @@ def main():
         out = os.path.join(work, "classes")
         os.makedirs(out, exist_ok=True)
         common = ["--release", args.release, "-XDrawDiagnostics", "-nowarn", "-Xmaxerrs", "100000", "-d", out]
-        jv = parse_raw(run([javac] + common + files, work))
+        hashing = []
+        if args.identity_hash == "constant":
+            hashing = ["-J-XX:+UnlockExperimentalVMOptions", "-J-XX:hashCode=2"]
+        jv = parse_raw(run([javac] + hashing + common + files, work))
         mer = parse_raw(run(cap + [args.merapi, "--mode=javac"] + common + files, work))
         for name in files:
             a, b = jv.get(name, []), mer.get(name, [])
