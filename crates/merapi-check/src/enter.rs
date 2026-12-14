@@ -298,6 +298,7 @@ pub struct FileScope {
     pub erroneous: Vec<Symbol>,
     pub on_demand: Vec<Symbol>,
     pub static_single: Vec<(ClassId, Symbol)>,
+    pub static_by_name: FxHashMap<Symbol, Vec<ClassId>>,
     pub static_single_at: Vec<Span>,
     pub static_on_demand: Vec<ClassId>,
     pub star_order: Vec<(bool, usize)>,
@@ -2282,7 +2283,13 @@ impl Sources {
             && crate::features::Feature::StringTemplates.preview_in(self.options.javac)
             && let Some(template) = model.find("java/lang/StringTemplate")
         {
-            scope.static_single.push((template, Symbol::intern("STR")));
+            let str_name = Symbol::intern("STR");
+            scope.static_single.push((template, str_name));
+            scope
+                .static_by_name
+                .entry(str_name)
+                .or_default()
+                .push(template);
             scope
                 .static_single_at
                 .push(span(fid, TextSize::from(0), TextSize::from(0)));
@@ -2753,6 +2760,7 @@ impl Sources {
                 } else {
                     let member = Symbol::intern(&texts[texts.len() - 1]);
                     scope.static_single.push((class, member));
+                    scope.static_by_name.entry(member).or_default().push(class);
                     let start = import.syntax().text_range().start();
                     scope.static_single_at.push(span(fid, start, import_end));
                     if let Some(t) = self.find_member_type(model, class, member.as_str()) {
@@ -6343,7 +6351,7 @@ impl Sources {
     }
 
     pub fn find_member_type(&self, model: &Model, owner: ClassId, name: &str) -> Option<ClassId> {
-        let mut visited = Vec::new();
+        let mut visited = Vec::with_capacity(64);
         self.member_type_in(model, owner, Symbol::intern(name), &mut visited, true)
     }
 
@@ -6784,7 +6792,7 @@ impl TypeScope<'_> {
                                 self.model,
                                 class.id,
                                 sym,
-                                &mut Vec::new(),
+                                &mut Vec::with_capacity(64),
                                 false,
                             )
                         }
@@ -6839,9 +6847,13 @@ impl TypeScope<'_> {
         if self.sources.options.javac >= 27 && scope.erroneous.contains(&sym) {
             return Lookup::Erroneous;
         }
-        for (owner, n) in &scope.static_single {
-            if *n == sym
-                && let Some(c) = self.sources.find_member_type(self.model, *owner, name)
+        for &owner in scope
+            .static_by_name
+            .get(&sym)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+        {
+            if let Some(c) = self.sources.find_member_type(self.model, owner, name)
                 && self.sources.static_member_type(self.model, c)
                 && self.sources.import_accessible(
                     self.model,
@@ -6850,7 +6862,7 @@ impl TypeScope<'_> {
                     self.sources.files[self.file_index].module,
                 )
             {
-                used(crate::unused::ImportUse::Static(*owner, Some(sym)));
+                used(crate::unused::ImportUse::Static(owner, Some(sym)));
                 return Lookup::Found(c);
             }
         }
