@@ -1732,6 +1732,9 @@ pub fn compile(
             vec![false; count]
         };
         model.end_early_reads();
+        if options.ecj.is_none() {
+            sources_db.set_read_units(javac_read_units(&model, &sources_db, &skipped));
+        }
         for (i, &skip) in skipped.iter().enumerate() {
             let class = &sources_db.classes()[i];
             if class.kind != merapi_check::NestKind::Local || skip {
@@ -1758,7 +1761,7 @@ pub fn compile(
             }
             let read = merapi_model::ReadUnit::enter(
                 &model,
-                i,
+                sources_db.read_unit(i),
                 sources_db.files[sources_db.classes()[i].file].file,
             );
             let a = merapi_check::attribute(&model, Some(&mtypes), &sources_db, i);
@@ -2254,13 +2257,108 @@ pub fn compile(
             .into_iter()
             .zip(flows)
             .zip(ecj_warnings)
+            .map(Some)
             .collect();
-        if options.ecj.is_none() {
-            results.sort_by_key(|(((i, _), _), _)| {
-                sources_db.classes()[*i].node.kind != merapi_syntax::SyntaxKind::PACKAGE_DECL
-            });
-        }
-        for (((i, a), flow), ecj) in results {
+        let schedule = if options.ecj.is_none() {
+            let classes: Vec<usize> = results
+                .iter()
+                .map(|r| r.as_ref().map_or(usize::MAX, |(((i, _), _), _)| *i))
+                .collect();
+            javac_schedule(&model, &sources_db, &classes)
+        } else {
+            (0..results.len())
+                .flat_map(|k| [(k, true), (k, false)])
+                .collect()
+        };
+        let mut lowered: Vec<Vec<Diagnostic>> = vec![Vec::new(); results.len()];
+        for (k, attr_part) in schedule {
+            if !attr_part {
+                let Some((((i, a), flow), ecj)) = results[k].take() else {
+                    continue;
+                };
+                let lower = std::mem::take(&mut lowered[k]);
+                if (options.ecj.is_some() || !stop(CompileState::Flow, reporter.error_count()))
+                    && let Some((flow, warn)) = flow
+                {
+                    if let Some((_, tainted)) = &use_index {
+                        let kept: Vec<Diagnostic> = flow
+                            .into_iter()
+                            .filter(|d| {
+                                let eff = d.key
+                                    == merapi_check::messages::CANT_REF_NON_EFFECTIVELY_FINAL_VAR
+                                    || d.key
+                                        == merapi_check::messages::LOCAL_MUST_BE_EFFECTIVELY_FINAL
+                                    || d.key
+                                        == merapi_check::messages::RESOURCE_LOCAL_MUST_BE_EFFECTIVELY_FINAL;
+                                !tainted.flow_suppressed(d)
+                                    && d.primary.as_ref().is_none_or(|l| {
+                                        !tainted.covers_at(
+                                            &sources_db,
+                                            l.span.file,
+                                            l.span.range.start(),
+                                        ) || (eff
+                                            && tainted.exempt_at(
+                                                &sources_db,
+                                                l.span.file,
+                                                l.span.range.start(),
+                                            ))
+                                    })
+                            })
+                            .collect();
+                        reporter.emit(&merapi_check::ecj_spans::adjust(&sources_db, &kept));
+                    } else {
+                        reporter.emit(&flow);
+                    }
+                    if !stop(CompileState::Flow, reporter.error_count()) {
+                        let find: Vec<Diagnostic> = a
+                            .find
+                            .into_iter()
+                            .filter(|d| {
+                                d.primary.as_ref().is_none_or(|l| {
+                                    use_index.as_ref().is_none_or(|(_, tainted)| {
+                                        !tainted
+                                            .syntax_suppressed(l.span.file, l.span.range.start())
+                                    })
+                                })
+                            })
+                            .collect();
+                        reporter.emit(&find);
+                    }
+                    if jdk < 25 || !stop(CompileState::Warn, reporter.error_count()) {
+                        reporter.emit(&warn);
+                    }
+                }
+                if !stop(CompileState::TransTypes, reporter.error_count()) {
+                    reporter.emit(&lower);
+                }
+                reporter.emit(&ecj);
+                let push_todo = if options.ecj.is_some() {
+                    options.ecj.as_ref().is_some_and(|c| c.proceed_on_error)
+                        || !ecj_error_files
+                            .contains(&sources_db.files[sources_db.classes()[i].file].file)
+                } else {
+                    reporter.error_count() == 0
+                };
+                if push_todo && !stop(CompileState::TransTypes, 0) {
+                    for unit in a.units {
+                        if implicit_none && implicit.contains(&unit.file) {
+                            continue;
+                        }
+                        if unit.name.as_str().ends_with("/package-info")
+                            && !needs_package_info(&model, &unit, options.pkginfo)
+                        {
+                            continue;
+                        }
+                        todo.push(unit);
+                    }
+                }
+                continue;
+            }
+            let Some((((i, a), _), _)) = results[k].as_mut() else {
+                continue;
+            };
+            let i = *i;
+            let attributed_diagnostics = std::mem::take(&mut a.diagnostics);
             if !deferred_lints.is_empty()
                 && let Some(node) = sources_db.class_node(i)
             {
@@ -2281,12 +2379,13 @@ pub fn compile(
             }
             let (lower, diagnostics): (Vec<Diagnostic>, Vec<Diagnostic>) = if options.ecj.is_some()
             {
-                (Vec::new(), a.diagnostics)
+                (Vec::new(), attributed_diagnostics)
             } else {
-                a.diagnostics
+                attributed_diagnostics
                     .into_iter()
                     .partition(merapi_check::find::lower_phase_error)
             };
+            lowered[k] = lower;
             if let Some((_, tainted)) = &use_index {
                 let kept: Vec<Diagnostic> = diagnostics
                     .iter()
@@ -2310,7 +2409,7 @@ pub fn compile(
                 reporter.emit(&merge_classfile(
                     &diagnostics,
                     &mut early_classfile,
-                    i,
+                    sources_db.read_unit(i),
                     package_info,
                 ));
             } else {
@@ -2320,79 +2419,6 @@ pub fn compile(
                 let file = sources_db.files[sources_db.classes()[i].file].file;
                 reporter.attributed(file, node.text_range());
                 attributed_files.insert(file);
-            }
-            if (options.ecj.is_some() || !stop(CompileState::Flow, reporter.error_count()))
-                && let Some((flow, warn)) = flow
-            {
-                if let Some((_, tainted)) = &use_index {
-                    let kept: Vec<Diagnostic> = flow
-                        .into_iter()
-                        .filter(|d| {
-                            let eff = d.key
-                                == merapi_check::messages::CANT_REF_NON_EFFECTIVELY_FINAL_VAR
-                                || d.key == merapi_check::messages::LOCAL_MUST_BE_EFFECTIVELY_FINAL
-                                || d.key
-                                    == merapi_check::messages::RESOURCE_LOCAL_MUST_BE_EFFECTIVELY_FINAL;
-                            !tainted.flow_suppressed(d)
-                                && d.primary.as_ref().is_none_or(|l| {
-                                    !tainted.covers_at(
-                                        &sources_db,
-                                        l.span.file,
-                                        l.span.range.start(),
-                                    ) || (eff
-                                        && tainted.exempt_at(
-                                            &sources_db,
-                                            l.span.file,
-                                            l.span.range.start(),
-                                        ))
-                                })
-                        })
-                        .collect();
-                    reporter.emit(&merapi_check::ecj_spans::adjust(&sources_db, &kept));
-                } else {
-                    reporter.emit(&flow);
-                }
-                if !stop(CompileState::Flow, reporter.error_count()) {
-                    let find: Vec<Diagnostic> = a
-                        .find
-                        .into_iter()
-                        .filter(|d| {
-                            d.primary.as_ref().is_none_or(|l| {
-                                use_index.as_ref().is_none_or(|(_, tainted)| {
-                                    !tainted.syntax_suppressed(l.span.file, l.span.range.start())
-                                })
-                            })
-                        })
-                        .collect();
-                    reporter.emit(&find);
-                }
-                if jdk < 25 || !stop(CompileState::Warn, reporter.error_count()) {
-                    reporter.emit(&warn);
-                }
-            }
-            if !stop(CompileState::TransTypes, reporter.error_count()) {
-                reporter.emit(&lower);
-            }
-            reporter.emit(&ecj);
-            let push_todo = if options.ecj.is_some() {
-                options.ecj.as_ref().is_some_and(|c| c.proceed_on_error)
-                    || !ecj_error_files
-                        .contains(&sources_db.files[sources_db.classes()[i].file].file)
-            } else {
-                reporter.error_count() == 0
-            };
-            if push_todo && !stop(CompileState::TransTypes, 0) {
-                for unit in a.units {
-                    if implicit_none && implicit.contains(&unit.file) {
-                        continue;
-                    }
-                    if unit.name.as_str().ends_with("/package-info")
-                        && !needs_package_info(&model, &unit, options.pkginfo)
-                    {
-                        continue;
-                    }
-                    todo.push(unit);
-                }
             }
         }
         if ecj_unused_private && let Some((index, tainted)) = &use_index {
@@ -2895,6 +2921,137 @@ fn canonical_absolute(absolute: PathBuf) -> PathBuf {
     match std::fs::canonicalize(&absolute) {
         Ok(found) => strip_verbatim(found),
         Err(_) => lexical(&absolute),
+    }
+}
+
+fn javac_schedule(
+    model: &merapi_model::Model,
+    sources: &merapi_check::Sources,
+    classes: &[usize],
+) -> Vec<(usize, bool)> {
+    let pos: std::collections::HashMap<usize, usize> =
+        classes.iter().enumerate().map(|(k, &i)| (i, k)).collect();
+    let rank: std::collections::HashMap<usize, usize> =
+        merapi_check::javac_todo_order(model, sources)
+            .into_iter()
+            .enumerate()
+            .map(|(r, i)| (i, r))
+            .collect();
+    let mut envs: Vec<usize> = (0..classes.len()).collect();
+    envs.sort_by_key(|&k| {
+        let i = classes[k];
+        let package_info = sources
+            .classes()
+            .get(i)
+            .is_some_and(|c| c.node.kind == merapi_syntax::SyntaxKind::PACKAGE_DECL);
+        (!package_info, rank.get(&i).copied().unwrap_or(usize::MAX))
+    });
+    let mut schedule = Vec::with_capacity(classes.len() * 2);
+    let mut supers_done = vec![false; sources.classes().len()];
+    let mut attributed = vec![false; classes.len()];
+    for k in envs {
+        if let Some(&i) = classes.get(k)
+            && i < supers_done.len()
+        {
+            attrib_class_order(
+                model,
+                sources,
+                i,
+                &pos,
+                &mut supers_done,
+                &mut attributed,
+                &mut schedule,
+            );
+        }
+        if !attributed[k] {
+            attributed[k] = true;
+            schedule.push((k, true));
+        }
+        schedule.push((k, false));
+    }
+    schedule
+}
+
+fn javac_read_units(
+    model: &merapi_model::Model,
+    sources: &merapi_check::Sources,
+    skipped: &[bool],
+) -> Vec<u32> {
+    let count = sources.classes().len();
+    let tops: Vec<usize> = (0..count)
+        .filter(|&i| {
+            sources.classes()[i].outer.is_none() && !skipped.get(i).copied().unwrap_or(false)
+        })
+        .collect();
+    let mut rank = vec![u32::MAX; count];
+    let mut next = 0u32;
+    for (k, attr_part) in javac_schedule(model, sources, &tops) {
+        if attr_part
+            && let Some(&i) = tops.get(k)
+            && rank[i] == u32::MAX
+        {
+            rank[i] = next;
+            next += 1;
+        }
+    }
+    (0..count)
+        .map(|c| {
+            let mut top = c;
+            while let Some(outer) = sources.classes()[top].outer {
+                top = outer;
+            }
+            match rank[top] {
+                u32::MAX => u32::MAX - 1,
+                r => 2 * r + u32::from(c != top),
+            }
+        })
+        .collect()
+}
+
+fn attrib_class_order(
+    model: &merapi_model::Model,
+    sources: &merapi_check::Sources,
+    class: usize,
+    pos: &std::collections::HashMap<usize, usize>,
+    supers_done: &mut [bool],
+    attributed: &mut [bool],
+    schedule: &mut Vec<(usize, bool)>,
+) {
+    let entry = &sources.classes()[class];
+    if !supers_done[class] {
+        supers_done[class] = true;
+        let sup = model
+            .complete(entry.id)
+            .ok()
+            .and_then(|info| info.superclass_id())
+            .filter(|&s| matches!(model.source(s), merapi_model::ClassSource::Source(_)))
+            .and_then(|s| sources.class_index(s));
+        if let Some(sup) = sup {
+            attrib_class_order(model, sources, sup, pos, supers_done, attributed, schedule);
+        }
+        if entry.kind == merapi_check::NestKind::Member
+            && let Some(outer) = entry.outer
+        {
+            attrib_class_order(
+                model,
+                sources,
+                outer,
+                pos,
+                supers_done,
+                attributed,
+                schedule,
+            );
+        }
+    }
+    let mut top = class;
+    while let Some(outer) = sources.classes()[top].outer {
+        top = outer;
+    }
+    if let Some(&k) = pos.get(&top)
+        && !attributed[k]
+    {
+        attributed[k] = true;
+        schedule.push((k, true));
     }
 }
 

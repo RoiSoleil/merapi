@@ -388,6 +388,7 @@ errors/anon-init-twr-close
 errors/array-creation-with-type-arguments
 errors/array-dimension-limit
 errors/assign-non-variable
+errors/attribution-todo-order
 errors/bad-class-file-annotation
 errors/bad-class-file-annotation-on-demand
 errors/bad-class-file-anon-supertype-bad-version
@@ -616,6 +617,8 @@ errors/class-file-version-newer
 errors/class-file-version-newer-header-order
 errors/class-file-version-newer-order
 errors/class-file-version-newer-shared
+errors/class-file-version-newer-todo-order
+errors/class-file-version-newer-todo-order-reverse
 errors/class-file-version-newer-transitive
 errors/class-type-required
 errors/compact-cast-argument
@@ -984,6 +987,9 @@ lints/classfile-order-lazy-constant
 lints/classfile-order-local-extends
 lints/classfile-order-package-info
 lints/classfile-param-annotations-interface
+lints/classfile-todo-order
+lints/classfile-todo-order-reverse
+lints/classfile-todo-order-shared
 lints/deprecation-method-type-var-shadow
 lints/deprecation-parameterized-qualifier
 lints/deprecation-qualifier-type-args

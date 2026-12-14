@@ -439,6 +439,7 @@ pub struct Sources {
     by_id: OnceLock<FxHashMap<ClassId, usize>>,
     by_name: OnceLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
     cycles: OnceLock<crate::cycles::Cycles>,
+    read_units: OnceLock<Vec<u32>>,
     pub(crate) local_children: OnceLock<Vec<Vec<usize>>>,
     pub switch_maps: parking_lot::Mutex<FxHashMap<usize, crate::switchmap::SwitchMaps>>,
     pub uses: parking_lot::Mutex<FxHashSet<crate::unused::Use>>,
@@ -1822,6 +1823,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         by_id: OnceLock::new(),
         by_name: OnceLock::new(),
         cycles: OnceLock::new(),
+        read_units: OnceLock::new(),
         local_children: OnceLock::new(),
         switch_maps: parking_lot::Mutex::new(FxHashMap::default()),
         uses: parking_lot::Mutex::new(FxHashSet::default()),
@@ -2017,6 +2019,17 @@ impl Sources {
         result
     }
 
+    pub fn set_read_units(&self, units: Vec<u32>) {
+        let _ = self.read_units.set(units);
+    }
+
+    pub fn read_unit(&self, index: usize) -> usize {
+        self.read_units
+            .get()
+            .and_then(|u| u.get(index))
+            .map_or(index, |&u| u as usize)
+    }
+
     pub fn local_enter_unit(&self, model: &Model, index: usize) -> merapi_model::ReadUnit {
         let class = &self.classes()[index];
         let file = self.files[class.file].file;
@@ -2028,6 +2041,7 @@ impl Sources {
                 .unwrap_or(index);
             (unit, u32::from(node.text_range().start()))
         });
+        let unit = self.read_unit(unit);
         merapi_model::ReadUnit::enter_at(model, (((unit + 1) as u64) << 32) | u64::from(pos), file)
     }
 
