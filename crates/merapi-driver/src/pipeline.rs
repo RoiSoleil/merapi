@@ -440,6 +440,7 @@ pub fn in_own_pool<R: Send>(work: impl FnOnce() -> R + Send) -> R {
         return work();
     };
     let result = pool.install(work);
+    pool.broadcast(|_| merapi_check::clear_thread_caches());
     let kept = std::thread::available_parallelism().map_or(1, |n| n.get());
     if let Ok(mut idle) = IDLE_POOLS.lock()
         && idle.len() < kept

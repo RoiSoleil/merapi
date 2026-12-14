@@ -449,3 +449,120 @@ fn generated_packages_join_the_patched_module() {
     check(&actual);
     assert!(root.join("merapi-out/p/gen/Config.class").is_file());
 }
+
+const SHIFTING_PROCESSOR: &str = "package gen;\n\
+import java.io.Writer;\n\
+import java.util.Set;\n\
+import javax.annotation.processing.AbstractProcessor;\n\
+import javax.annotation.processing.RoundEnvironment;\n\
+import javax.annotation.processing.SupportedAnnotationTypes;\n\
+import javax.lang.model.SourceVersion;\n\
+import javax.lang.model.element.TypeElement;\n\
+@SupportedAnnotationTypes(\"*\")\n\
+public class Shift extends AbstractProcessor {\n\
+    private int round;\n\
+    @Override\n\
+    public SourceVersion getSupportedSourceVersion() {\n\
+        return SourceVersion.latestSupported();\n\
+    }\n\
+    @Override\n\
+    public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment env) {\n\
+        round++;\n\
+        String name = round == 1 ? \"AAA\" : round == 2 ? \"AAB\" : null;\n\
+        if (name == null) {\n\
+            return false;\n\
+        }\n\
+        try (Writer w = processingEnv.getFiler().createSourceFile(\"p.\" + name).openWriter()) {\n\
+            w.write(\"package p;\\npublic class \" + name + \" {\\n    Runnable r = () -> {};\\n    Object o = new Object() {};\\n    class In { Object p = new Object() {}; }\\n    int f() { class L {} return new L().hashCode(); }\\n}\\n\");\n\
+        } catch (java.io.IOException e) {\n\
+            throw new RuntimeException(e);\n\
+        }\n\
+        return false;\n\
+    }\n\
+}\n";
+
+fn class_bytes(dir: &Path, base: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            class_bytes(&path, base, out);
+        } else {
+            let name = path
+                .strip_prefix(base)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            out.push((name, std::fs::read(&path).unwrap()));
+        }
+    }
+}
+
+#[test]
+fn generated_sources_sorted_before_existing_ones_keep_their_classes() {
+    let Some((dir, _, jdk)) = setup() else {
+        return;
+    };
+    let root = dir.path();
+    let write = |relative: &str, text: &str| {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("proc/gen/Shift.java", SHIFTING_PROCESSOR);
+    let body = |name: &str, uses: &str| {
+        format!(
+            "package p;\npublic class {name} {{\n    Runnable r = () -> System.out.println(new {uses}());\n    Object o = new Object() {{ public String toString() {{ return \"{name}\"; }} }};\n    class In {{ Object p = new Object() {{}}; Runnable q = () -> {{}}; }}\n    int f() {{ class L {{ int g() {{ return 1; }} }} return new L().g() + new Object() {{}}.hashCode(); }}\n}}\n"
+        )
+    };
+    write("src/p/B.java", &body("B", "AAA"));
+    write("src/p/C.java", &body("C", "AAB"));
+    let status = Command::new(jdk.javac())
+        .current_dir(root)
+        .args(["-d", "proc-out", "proc/gen/Shift.java"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let args = |out: &str, generated: &str| -> Vec<String> {
+        [
+            "-d",
+            out,
+            "-s",
+            generated,
+            "-processorpath",
+            "proc-out",
+            "-processor",
+            "gen.Shift",
+            "src/p/B.java",
+            "src/p/C.java",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+    };
+    let expected = Command::new(jdk.javac())
+        .current_dir(root)
+        .args(args("javac-out", "javac-gen"))
+        .output()
+        .unwrap();
+    check(&expected);
+    let want = merapi_testkit::oracle::class_shapes(&jdk, &root.join("javac-out")).unwrap();
+    let mut serial: Option<Vec<(String, Vec<u8>)>> = None;
+    for jobs in ["--jobs=1", "--jobs=2", "--jobs=8"] {
+        let out = format!("merapi-out{jobs}");
+        let generated = format!("merapi-gen{jobs}");
+        let actual = merapi(root, &jdk, &["--mode=javac", jobs])
+            .args(args(&out, &generated))
+            .output()
+            .unwrap();
+        check(&actual);
+        let got = merapi_testkit::oracle::class_shapes(&jdk, &root.join(&out)).unwrap();
+        assert_eq!(want, got, "{jobs}");
+        let mut bytes = Vec::new();
+        class_bytes(&root.join(&out), &root.join(&out), &mut bytes);
+        bytes.sort();
+        match &serial {
+            None => serial = Some(bytes),
+            Some(first) => assert!(first == &bytes, "{jobs} differs from --jobs=1"),
+        }
+    }
+}

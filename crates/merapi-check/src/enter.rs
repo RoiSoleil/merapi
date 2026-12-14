@@ -18,8 +18,20 @@ use crate::ir::Const;
 use crate::messages;
 use crate::types::{Symtab, Types};
 
+static SOURCES_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn clear_thread_caches() {
+    CLASS_NODE_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        cache.0 = 0;
+        cache.1 = rustc_hash::FxHashMap::default();
+    });
+}
+
 thread_local! {
     static SUPERS: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static CLASS_NODE_CACHE: std::cell::RefCell<(u64, rustc_hash::FxHashMap<usize, SyntaxNode>)> =
+        std::cell::RefCell::new((0, rustc_hash::FxHashMap::default()));
     static IMPORTS: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
     static STATIC_TYPE_ERROR: std::cell::Cell<Option<ClassId>> = const { std::cell::Cell::new(None) };
     static PRESERVE_UNRESOLVED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
@@ -419,6 +431,7 @@ pub struct EcjIndirect {
 }
 
 pub struct Sources {
+    generation: u64,
     pub files: Vec<FileData>,
     classes: OnceLock<Vec<SourceClass>>,
     by_node: OnceLock<FxHashMap<(usize, TextSize, merapi_syntax::SyntaxKind), usize>>,
@@ -1711,6 +1724,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         });
     }
     let sources = Arc::new(Sources {
+        generation: SOURCES_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,
         files,
         classes: OnceLock::new(),
         by_node: OnceLock::new(),
@@ -1853,36 +1867,63 @@ impl Sources {
 
     pub fn class_node(&self, index: usize) -> Option<SyntaxNode> {
         let class = &self.classes()[index];
-        let root = self.root(class.file).syntax().clone();
-        let path = class.syntax_path.get_or_init(|| {
-            let found = class.node.find(&root)?;
-            let mut ranges = Vec::new();
-            let mut current = found;
-            while current != root {
-                ranges.push(current.text_range());
-                current = current.parent()?;
+        let cached = CLASS_NODE_CACHE.with(|cache| {
+            let cache = cache.borrow();
+            if cache.0 == self.generation {
+                cache.1.get(&index).cloned()
+            } else {
+                None
             }
-            ranges.reverse();
-            Some(ranges)
         });
-        let path = path.as_ref()?;
-        let mut cursor = root.clone();
-        for range in path {
-            let Some(next) = cursor
-                .child_or_token_at_range(*range)
-                .and_then(|element| element.into_node())
-            else {
-                return class.node.find(&root);
-            };
-            if next.text_range() != *range {
+        if let Some(node) = cached
+            && node.kind() == class.node.kind
+            && node.text_range() == class.node.range
+        {
+            return Some(node);
+        }
+        let result = (|| {
+            let root = self.root(class.file).syntax().clone();
+            let path = class.syntax_path.get_or_init(|| {
+                let found = class.node.find(&root)?;
+                let mut ranges = Vec::new();
+                let mut current = found;
+                while current != root {
+                    ranges.push(current.text_range());
+                    current = current.parent()?;
+                }
+                ranges.reverse();
+                Some(ranges)
+            });
+            let path = path.as_ref()?;
+            let mut cursor = root.clone();
+            for range in path {
+                let Some(next) = cursor
+                    .child_or_token_at_range(*range)
+                    .and_then(|element| element.into_node())
+                else {
+                    return class.node.find(&root);
+                };
+                if next.text_range() != *range {
+                    return class.node.find(&root);
+                }
+                cursor = next;
+            }
+            if cursor.kind() != class.node.kind || cursor.text_range() != class.node.range {
                 return class.node.find(&root);
             }
-            cursor = next;
+            Some(cursor)
+        })();
+        if let Some(node) = &result {
+            CLASS_NODE_CACHE.with(|cache| {
+                let mut cache = cache.borrow_mut();
+                if cache.0 != self.generation || cache.1.len() >= 4096 {
+                    cache.0 = self.generation;
+                    cache.1.clear();
+                }
+                cache.1.insert(index, node.clone());
+            });
         }
-        if cursor.kind() != class.node.kind || cursor.text_range() != class.node.range {
-            return class.node.find(&root);
-        }
-        Some(cursor)
+        result
     }
 
     pub fn local_enter_unit(&self, model: &Model, index: usize) -> merapi_model::ReadUnit {
