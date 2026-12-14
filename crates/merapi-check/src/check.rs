@@ -312,6 +312,76 @@ impl ClassCx<'_> {
         }
     }
 
+    fn ecj_override_kind(
+        &self,
+        m: &Meth<'_>,
+        checked: &[crate::ecj_verify::Checked],
+    ) -> (bool, bool) {
+        let mut overriding = false;
+        let mut implementing = false;
+        let mf = m.info.flags;
+        for c in checked.iter().filter(|c| !c.overridden) {
+            let Some(o) = self.model.method(c.id) else {
+                continue;
+            };
+            if o.flags.contains(Flags::STATIC) != mf.contains(Flags::STATIC) {
+                continue;
+            }
+            let object_default = mf.contains(Flags::DEFAULT)
+                && !o.flags.contains(Flags::FINAL)
+                && c.id.class == self.syms.object;
+            if o.flags.contains(Flags::ABSTRACT) {
+                implementing = true;
+                overriding |= !self.is_interface_class(c.id.class);
+            } else if (o.flags.contains(Flags::PUBLIC) || !self.info.is_interface())
+                && !object_default
+            {
+                if o.flags.contains(Flags::DEFAULT) {
+                    implementing = true;
+                } else {
+                    overriding = true;
+                }
+            }
+        }
+        (overriding, implementing)
+    }
+
+    fn ecj_missing_override(
+        &self,
+        out: &mut Vec<Diagnostic>,
+        pos: TextSize,
+        m: &Meth<'_>,
+        checked: Option<&[crate::ecj_verify::Checked]>,
+        annotated: bool,
+        accessor: bool,
+    ) {
+        if annotated {
+            return;
+        }
+        let key = if accessor {
+            crate::ecj_messages::RECORD_ACCESSOR_MISSING_OVERRIDE
+        } else {
+            let (overriding, implementing) =
+                checked.map_or((false, false), |c| self.ecj_override_kind(m, c));
+            let overriding = overriding && !m.info.flags.contains(Flags::STATIC);
+            let interface = self.sources.options.ecj.override_interface;
+            if !self.info.is_interface() && overriding {
+                crate::ecj_messages::MISSING_OVERRIDE_ANNOTATION
+            } else if interface && (implementing || (self.info.is_interface() && overriding)) {
+                crate::ecj_messages::MISSING_OVERRIDE_ANNOTATION_INTERFACE
+            } else {
+                return;
+            }
+        };
+        out.push(
+            Diagnostic::warning(key)
+                .arg(m.info.name.as_str())
+                .arg(self.ecj_own_params(m))
+                .arg(self.ecj_owner_name(self.class))
+                .at(self.ecj_header_span_for(m.index, pos)),
+        );
+    }
+
     fn ecj_own_params(&self, m: &Meth<'_>) -> String {
         let last = m.info.params.len().wrapping_sub(1);
         m.info
@@ -1086,7 +1156,7 @@ impl ClassCx<'_> {
                     .interfaces
                     .first()
                     .or(info.superclass.as_ref())
-                    .map(|t| self.types.display(t))
+                    .map(|t| self.ecj_short_type(t))
                     .unwrap_or_default();
                 format!("new {base}(){{}}")
             }
@@ -1135,6 +1205,20 @@ impl ClassCx<'_> {
             }
         }
         self.ecj_owner_name(other.owner)
+    }
+
+    fn ecj_short_type(&self, t: &Type) -> String {
+        let shown = self.types.display(t);
+        if let Some(c) = t.class_id()
+            && let Ok(info) = self.model.complete(c)
+            && let merapi_model::Nesting::Member { outer } = info.nesting
+            && info
+                .flags
+                .intersects(Flags(Flags::STATIC.0 | Flags::INTERFACE.0))
+        {
+            return format!("{}.{shown}", self.ecj_raw_name(outer));
+        }
+        shown
     }
 
     fn ecj_raw_name(&self, class: ClassId) -> String {
@@ -2750,6 +2834,16 @@ impl ClassCx<'_> {
                 .record_components
                 .iter()
                 .any(|rc| rc.name == minfo.name);
+        if self.sources.options.ecj.active {
+            self.ecj_missing_override(
+                &mut out,
+                pos,
+                &m,
+                ecj_plan.map(|(_, checked)| checked),
+                self.override_annotation(member).is_some(),
+                accessor,
+            );
+        }
         let sites = if self.sources.options.ecj.active {
             Vec::new()
         } else {

@@ -12,6 +12,15 @@ use super::{Config, DISABLED, ENABLED, ERROR, IGNORE, INFO, WARNING, problem_for
 type SuppressionTokens = Vec<(String, TextRange)>;
 type Suppressions = HashMap<FileId, Vec<(TextRange, SuppressionTokens)>>;
 
+fn severity_option(problem: &str) -> Option<&'static str> {
+    match problem {
+        "RecordAccessorMissingOverrideAnnotation" => {
+            Some("org.eclipse.jdt.core.compiler.problem.missingOverrideAnnotation")
+        }
+        _ => None,
+    }
+}
+
 pub struct EcjReport {
     config: Arc<Config>,
     buffered: Vec<Diagnostic>,
@@ -98,7 +107,7 @@ impl EcjReport {
             return Some(Severity::Error);
         }
         let problem = problem_for_template(d.key.ecj);
-        match problem.and_then(|p| p.option) {
+        match problem.and_then(|p| p.option.or_else(|| severity_option(p.name))) {
             Some(option) => match self.config.get(option) {
                 ERROR => Some(Severity::Error),
                 WARNING

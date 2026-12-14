@@ -220,6 +220,18 @@ pub const MISSING_SYNCHRONIZED_ON_INHERITED: MessageKey = ecj(
     "W4594",
     "The method {0}.{1}({2}) is overriding a synchronized method without being synchronized",
 );
+pub const MISSING_OVERRIDE_ANNOTATION: MessageKey = ecj(
+    "W4595",
+    "The method {0}({1}) of type {2} should be tagged with @Override since it actually overrides a superclass method",
+);
+pub const MISSING_OVERRIDE_ANNOTATION_INTERFACE: MessageKey = ecj(
+    "W4596",
+    "The method {0}({1}) of type {2} should be tagged with @Override since it actually overrides a superinterface method",
+);
+pub const RECORD_ACCESSOR_MISSING_OVERRIDE: MessageKey = ecj(
+    "W4597",
+    "The component accessor method {0}({1}) of record class {2} should be tagged with @Override",
+);
 pub const ENUM_SPECIAL_METHOD: MessageKey = ecj(
     "W4593",
     "The enum {2} already defines the method {0}({1}) implicitly",

@@ -275,6 +275,7 @@ pub struct EcjChecks {
     pub unlikely_collection: bool,
     pub unlikely_equals: bool,
     pub unlikely_strict: bool,
+    pub override_interface: bool,
 }
 
 impl CheckOptions {

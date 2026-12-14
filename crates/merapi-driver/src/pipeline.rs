@@ -1653,6 +1653,9 @@ pub fn compile(
                             unlikely_strict: c
                                 .get(&problem("unlikelyCollectionMethodArgumentTypeStrict"))
                                 == "enabled",
+                            override_interface: c.get(&problem(
+                                "missingOverrideAnnotationForInterfaceMethodImplementation",
+                            )) == "enabled",
                         }
                     })
                     .unwrap_or_default(),

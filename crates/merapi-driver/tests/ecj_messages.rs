@@ -14198,3 +14198,82 @@ The method new S(){}.bar() is overriding a synchronized method without being syn
 "#,
     );
 }
+
+#[test]
+fn missing_override_annotations_warn_like_ecj() {
+    ecj_exact_args(
+        "interface I { void a(); default void d() {} }
+interface J extends I { void a(); int hashCode(); }
+abstract class A { abstract void x(); void y() {} static void z() {} }
+class T extends A implements J {
+	public void a() {}
+	void x() {}
+	@Override void y() {}
+	static void z() {}
+	public void d() {}
+	enum En { K { void m() {} }; void m() {} }
+}
+record R(int x, String s) { public int x() { return x; } @Override public String s() { return s; } }
+",
+        &["-warn:+allOver-ann"],
+        r#"----------
+1. WARNING in T.java (at line 2)
+	interface J extends I { void a(); int hashCode(); }
+	                             ^^^
+The method a() of type J should be tagged with @Override since it actually overrides a superinterface method
+----------
+2. WARNING in T.java (at line 2)
+	interface J extends I { void a(); int hashCode(); }
+	                                      ^^^^^^^^^^
+The method hashCode() of type J should be tagged with @Override since it actually overrides a superinterface method
+----------
+3. WARNING in T.java (at line 5)
+	public void a() {}
+	            ^^^
+The method a() of type T should be tagged with @Override since it actually overrides a superinterface method
+----------
+4. WARNING in T.java (at line 6)
+	void x() {}
+	     ^^^
+The method x() of type T should be tagged with @Override since it actually overrides a superclass method
+----------
+5. WARNING in T.java (at line 9)
+	public void d() {}
+	            ^^^
+The method d() of type T should be tagged with @Override since it actually overrides a superinterface method
+----------
+6. WARNING in T.java (at line 10)
+	enum En { K { void m() {} }; void m() {} }
+	                   ^^^
+The method m() of type new T.En(){} should be tagged with @Override since it actually overrides a superclass method
+----------
+7. WARNING in T.java (at line 12)
+	record R(int x, String s) { public int x() { return x; } @Override public String s() { return s; } }
+	                                       ^^^
+The component accessor method x() of record class R should be tagged with @Override
+----------
+7 problems (7 warnings)
+"#,
+    );
+    ecj_exact_args(
+        "record T(int x) {
+	public int x() { return x; }
+	public String toString() { return \"\"; }
+}
+",
+        &["-err:+over-ann"],
+        r#"----------
+1. ERROR in T.java (at line 2)
+	public int x() { return x; }
+	           ^^^
+The component accessor method x() of record class T should be tagged with @Override
+----------
+2. ERROR in T.java (at line 3)
+	public String toString() { return ""; }
+	              ^^^^^^^^^^
+The method toString() of type T should be tagged with @Override since it actually overrides a superclass method
+----------
+2 problems (2 errors)
+"#,
+    );
+}
