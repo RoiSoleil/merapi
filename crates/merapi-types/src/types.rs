@@ -525,7 +525,7 @@ fn collect_allparams(t: &Type, out: &mut Vec<Type>) {
     }
 }
 
-fn has_any_params(t: &Type) -> bool {
+pub(crate) fn has_any_params(t: &Type) -> bool {
     match t {
         Type::Class(c) => !c.args.is_empty() || c.outer.as_ref().is_some_and(has_any_params),
         _ => false,

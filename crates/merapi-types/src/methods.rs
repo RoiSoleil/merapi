@@ -115,7 +115,6 @@ impl Types<'_> {
             MemberSubst::Erase => self.substituted_cached(site, m, failures, |this| {
                 Arc::new(this.erase_method_type(&mt))
             }),
-            MemberSubst::Subst(from, to) if from == to => mt,
             MemberSubst::Subst(from, to) => self.substituted_cached(site, m, failures, |this| {
                 Arc::new(this.subst_method_type(&mt, &from, &to))
             }),
@@ -160,6 +159,18 @@ impl Types<'_> {
                 if formals.is_empty() {
                     return MemberSubst::None;
                 }
+                if let Type::Class(c) = site
+                    && c.class == owner
+                    && c.outer.is_none()
+                {
+                    if c.args.is_empty() {
+                        return MemberSubst::Erase;
+                    }
+                    if formals.as_ref() == &*c.args {
+                        return MemberSubst::None;
+                    }
+                    return MemberSubst::Subst(formals, c.args.to_vec());
+                }
                 let Some(base) = self.as_outer_super(site, owner) else {
                     return MemberSubst::None;
                 };
@@ -171,8 +182,10 @@ impl Types<'_> {
                 let params = self.allparams(&base);
                 if params.is_empty() {
                     MemberSubst::Erase
+                } else if formals.as_ref() == params.as_slice() {
+                    MemberSubst::None
                 } else {
-                    MemberSubst::Subst(formals.to_vec(), params)
+                    MemberSubst::Subst(formals, params)
                 }
             }
             _ => MemberSubst::None,
@@ -492,5 +505,5 @@ impl Types<'_> {
 pub(crate) enum MemberSubst {
     None,
     Erase,
-    Subst(Vec<Type>, Vec<Type>),
+    Subst(Arc<[Type]>, Vec<Type>),
 }

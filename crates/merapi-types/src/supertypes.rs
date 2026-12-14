@@ -29,12 +29,17 @@ impl Types<'_> {
     }
 
     fn instantiate_member(&self, t: &Type, class: ClassId, member: &Type) -> Type {
-        if self.is_raw(t) {
-            return self.erasure(member);
-        }
         let formals = self.formals(class);
         if formals.is_empty() {
             return member.clone();
+        }
+        if matches!(t, Type::Class(_)) && !crate::types::has_any_params(t) {
+            return self.erasure(member);
+        }
+        if let Type::Class(c) = t
+            && c.outer.is_none()
+        {
+            return self.subst(member, &formals, &c.args);
         }
         let actuals = self.allparams(&self.class_bound(t));
         self.subst(member, &formals, &actuals)
