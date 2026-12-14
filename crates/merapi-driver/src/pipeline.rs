@@ -2160,8 +2160,12 @@ pub fn compile(
         let ecj_warnings: Vec<Vec<Diagnostic>> = ecj_warnings
             .into_iter()
             .zip(dead_code)
-            .map(|(mut w, (d, _))| {
+            .map(|(w, (d, _))| {
+                let (locals, mut w): (Vec<Diagnostic>, Vec<Diagnostic>) = w
+                    .into_iter()
+                    .partition(|x| x.key == merapi_check::ecj_messages::UNUSED_LOCAL);
                 w.extend(d);
+                w.extend(locals);
                 w
             })
             .collect();
