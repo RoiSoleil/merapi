@@ -1062,14 +1062,14 @@ impl ClassCx<'_> {
         origin: ClassId,
         check_result: bool,
     ) -> Option<Meth<'m>> {
-        for c in self.superclass_chain(origin) {
-            let Ok(info) = self.model.complete(c) else {
-                continue;
-            };
+        let mut current = Some(origin);
+        while let Some(c) = current {
+            let info = self.model.complete(c).ok()?;
             let mut best = None;
             for (index, m) in info.methods.iter().enumerate() {
-                if m.flags
-                    .intersects(Flags(Flags::SYNTHETIC.0 | Flags::BRIDGE.0))
+                if m.name != abs.info.name
+                    || m.flags
+                        .intersects(Flags(Flags::SYNTHETIC.0 | Flags::BRIDGE.0))
                 {
                     continue;
                 }
@@ -1089,6 +1089,7 @@ impl ClassCx<'_> {
             if best.is_some() {
                 return best;
             }
+            current = info.superclass_id();
         }
         None
     }
