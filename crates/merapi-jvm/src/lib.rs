@@ -748,6 +748,7 @@ pub struct Probe {
     answer: Option<Sender<Vec<String>>>,
     receiver: std::sync::mpsc::Receiver<Result<ProbeOutcome, JvmError>>,
     settled: Option<Result<ProbeOutcome, JvmError>>,
+    joined: bool,
 }
 
 impl Probe {
@@ -770,10 +771,20 @@ impl Probe {
 
     pub fn wait(mut self) -> Result<ProbeOutcome, JvmError> {
         self.answer = None;
-        if let Some(outcome) = self.settled.take() {
-            return outcome;
+        self.joined = true;
+        match self.settled.take() {
+            Some(outcome) => outcome,
+            None => self.receiver.recv().unwrap_or_else(|_| Err(stopped())),
         }
-        self.receiver.recv().unwrap_or_else(|_| Err(stopped()))
+    }
+}
+
+impl Drop for Probe {
+    fn drop(&mut self) {
+        self.answer = None;
+        if !self.joined && self.settled.is_none() {
+            let _ = self.receiver.recv();
+        }
     }
 }
 
@@ -837,6 +848,7 @@ pub fn spawn_probe(config: &VmConfig, request: HostRequest) -> Probe {
         answer: Some(answer),
         receiver,
         settled: None,
+        joined: false,
     };
     if embedded {
         match ATTACH.with(|slot| slot.borrow().clone()) {
