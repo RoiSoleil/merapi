@@ -541,7 +541,7 @@ pub const CANT_RESOLVE_STATIC_IMPORT: MessageKey = MessageKey {
     merapi: "cannot find static member `{0}` in {1}",
     javac: "cannot find symbol\n  symbol:   static {0}\n  location: {1}",
     ecj: "The import {2} cannot be resolved",
-    raw: "compiler.err.cant.resolve.location: kindname.static, {0}, , , {1:loc}",
+    raw: "compiler.err.cant.resolve.location: kindname.static, {0}, null, null, {1:loc}",
 };
 
 pub const IMPORT_CANT_RESOLVE: MessageKey = MessageKey {

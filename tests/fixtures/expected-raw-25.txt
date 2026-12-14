@@ -941,6 +941,8 @@ errors/source-target-conflict
 errors/static-class-from-parameterized-qualifier
 errors/static-context-ctor
 errors/static-import-ambiguous
+errors/static-import-member-of
+errors/static-import-single-checks
 errors/static-member-of-inner-param-qualifier
 errors/static-member-of-param-qualifier
 errors/static-ondemand-field-ambiguous
