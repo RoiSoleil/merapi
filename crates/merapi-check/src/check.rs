@@ -2001,6 +2001,9 @@ impl ClassCx<'_> {
         let mut types2: Option<Vec<Option<std::sync::Arc<MethodType>>>> = None;
         let mut erased2s: Option<Vec<Option<Vec<Type>>>> = None;
         for (i1, s1) in info1.methods.iter().enumerate() {
+            if !info2.methods.iter().any(|s2| s2.name == s1.name) {
+                continue;
+            }
             let id1 = MethodId {
                 class: c1,
                 index: i1 as u32,
