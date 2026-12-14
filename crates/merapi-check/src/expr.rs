@@ -1196,6 +1196,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 {
                     self.early_field_select(recv.syntax(), c);
                 }
+                let mark = self.diags.len();
                 let resolved =
                     self.resolve_select(site, &name, node, recv.syntax(), allow_type, allow_pkg);
                 if matches!(resolved, Resolved::Type(_)) {
@@ -1206,10 +1207,20 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                 }
                 if let (Some((i, s)), Resolved::Value(_)) = (&iface_super, &resolved) {
-                    let dot = token_of(s.syntax(), |k| k == DOT)
-                        .map(|t| t.text_range().start())
-                        .unwrap_or_else(|| start(s.syntax()));
-                    let at = self.span_at(dot, s.syntax());
+                    let at = if self.syms().ecj {
+                        if self.diags[mark..]
+                            .iter()
+                            .all(|d| d.severity != merapi_diag::Severity::Error)
+                        {
+                            self.diags.truncate(mark);
+                        }
+                        self.span_of(s.syntax())
+                    } else {
+                        let dot = token_of(s.syntax(), |k| k == DOT)
+                            .map(|t| t.text_range().start())
+                            .unwrap_or_else(|| start(s.syntax()));
+                        self.span_at(dot, s.syntax())
+                    };
                     let shown = self.types().class_symbol(*i);
                     self.error(messages::NOT_ENCL_CLASS, at, &[shown]);
                     return Resolved::Error;
@@ -1272,6 +1283,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         let at = self.span_at(dot, s.syntax());
         let shown = self.types().class_symbol(c);
         let super_arg = ["super".to_string()];
+        if self.syms().ecj && self.types().is_interface(c) {
+            return self.ecj_interface_super(c, s);
+        }
         if !self.types().is_interface(c) {
             if c == self.cx.class {
                 if self.is_static {
@@ -1324,8 +1338,54 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             return Some(QualifiedSuper::Interface(c, iface));
         }
+        let at = if self.syms().ecj {
+            self.span_of(s.syntax())
+        } else {
+            at
+        };
         self.error(messages::NOT_ENCL_CLASS, at, &[shown]);
         None
+    }
+
+    fn ecj_interface_super(&mut self, c: ClassId, s: &ast::SuperExpr) -> Option<QualifiedSuper> {
+        let at = self.span_of(s.syntax());
+        let mut current = None;
+        let mut bypassed = None;
+        for t in self.cx.info.interfaces.clone() {
+            let Some(i) = t.class_id() else { continue };
+            if i == c {
+                current = Some(t);
+            } else if self.types().is_subclass(i, c) {
+                bypassed = Some(i);
+            }
+        }
+        if let Some(b) = bypassed {
+            let shown = crate::unused::Short(self.model()).short_class(c);
+            let direct = self.model().class_name(b).as_str().replace('/', ".");
+            self.error(
+                messages::ILLEGAL_DEFAULT_SUPER_CALL_REDUNDANT,
+                at,
+                &[shown, direct],
+            );
+            return None;
+        }
+        let Some(iface) = current else {
+            let shown = self.types().class_symbol(c);
+            self.error(messages::NOT_ENCL_CLASS, at, &[shown]);
+            return None;
+        };
+        if self.in_prologue && !self.early_super_select(s.syntax()) {
+            self.error(
+                messages::CANT_REF_BEFORE_CTOR_CALLED,
+                at,
+                &["super".to_string()],
+            );
+            return None;
+        }
+        if self.is_static {
+            self.error(messages::NON_STATIC_THIS, at, &["super".to_string()]);
+        }
+        Some(QualifiedSuper::Interface(c, iface))
     }
 
     fn overriding_default_elsewhere(&self, qualifier: ClassId, sym: MethodId) -> Option<ClassId> {
@@ -2376,7 +2436,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             Site::Value(v) => v,
             Site::Type | Site::Implicit | Site::Super => {
                 let explicit = matches!(site, Site::Type) || via_static_import;
-                if explicit || self.is_static {
+                let ecj_iface_super = self.syms().ecj
+                    && matches!(site, Site::Super)
+                    && outer_super.is_none()
+                    && self.types().is_interface(site_class);
+                if explicit || (self.is_static && !ecj_iface_super) {
                     let params = self.types().display_list(&cand.params);
                     let owner = self.types().class_symbol(site_class);
                     self.error(messages::NON_STATIC_METHOD, at, &[name, params, owner]);

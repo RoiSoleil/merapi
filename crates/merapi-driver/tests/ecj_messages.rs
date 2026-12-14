@@ -13701,3 +13701,69 @@ The method none() is undefined for the type T<V>
 "#,
     );
 }
+
+#[test]
+fn qualified_interface_super_reads_like_ecj() {
+    ecj_exact(
+        "interface T5 { int f = 0; default int def() { return 1; } }
+interface T7 { int g = 0; }
+interface T8 extends T7 { }
+class S { static int h = 2; }
+class X5 extends S implements T5, T8 {
+	static int i = T5.super.f;
+	static void m() { T5.super.def(); T5.super.nope(); }
+	int g1 = T5.super.def() + T8.super.g;
+	int g2 = S.super.h + T7.super.g;
+	void n() { T5.super.f = 3; }
+}
+",
+        r#"----------
+1. ERROR in T.java (at line 6)
+	static int i = T5.super.f;
+	               ^^^^^^^^
+Cannot use super in a static context
+----------
+2. ERROR in T.java (at line 6)
+	static int i = T5.super.f;
+	               ^^^^^^^^
+No enclosing instance of the type T5 is accessible in scope
+----------
+3. ERROR in T.java (at line 7)
+	static void m() { T5.super.def(); T5.super.nope(); }
+	                  ^^^^^^^^
+Cannot use super in a static context
+----------
+4. ERROR in T.java (at line 7)
+	static void m() { T5.super.def(); T5.super.nope(); }
+	                                  ^^^^^^^^
+Cannot use super in a static context
+----------
+5. ERROR in T.java (at line 7)
+	static void m() { T5.super.def(); T5.super.nope(); }
+	                                           ^^^^
+The method nope() is undefined for the type T5
+----------
+6. ERROR in T.java (at line 8)
+	int g1 = T5.super.def() + T8.super.g;
+	                          ^^^^^^^^
+No enclosing instance of the type T8 is accessible in scope
+----------
+7. ERROR in T.java (at line 9)
+	int g2 = S.super.h + T7.super.g;
+	         ^^^^^^^
+No enclosing instance of the type S is accessible in scope
+----------
+8. ERROR in T.java (at line 9)
+	int g2 = S.super.h + T7.super.g;
+	                     ^^^^^^^^
+Illegal reference to super type T7, cannot bypass the more specific direct super type T8
+----------
+9. ERROR in T.java (at line 10)
+	void n() { T5.super.f = 3; }
+	           ^^^^^^^^
+No enclosing instance of the type T5 is accessible in scope
+----------
+9 problems (9 errors)
+"#,
+    );
+}
