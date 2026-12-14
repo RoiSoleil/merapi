@@ -281,12 +281,33 @@ impl ConstantPoolBuilder {
         index
     }
 
+    fn push_new(&mut self, entry: PoolEntry, hash: u64) -> u16 {
+        if let PoolEntry::Utf8(b) = &entry
+            && b.len() > 0xFFFF
+        {
+            self.too_long = true;
+            return 0;
+        }
+        let size = if entry.is_wide() { 2 } else { 1 };
+        if self.entries.len() + size > 0xFFFF {
+            self.overflow = true;
+            return 0;
+        }
+        let index = self.entries.len() as u16;
+        self.entries.push(Some(entry));
+        if size == 2 {
+            self.entries.push(None);
+        }
+        self.index.insert(&self.entries, hash, index);
+        index
+    }
+
     pub fn add(&mut self, entry: PoolEntry) -> u16 {
         let hash = hash_entry(&entry);
         if let Some(i) = self.index.find(&self.entries, hash, |e| *e == entry) {
             return i;
         }
-        self.push(entry)
+        self.push_new(entry, hash)
     }
 
     pub fn push_unshared(&mut self, entry: PoolEntry) -> u16 {
@@ -302,10 +323,11 @@ impl ConstantPoolBuilder {
     }
 
     pub fn utf8(&mut self, s: &str) -> u16 {
-        if !s.bytes().any(|b| b == 0 || b >= 0xF0) {
-            return self.utf8_bytes(s.as_bytes());
+        let bytes = s.as_bytes();
+        if bytes.is_ascii() && !bytes.contains(&0) {
+            return self.utf8_bytes(bytes);
         }
-        let mut b = Vec::with_capacity(s.len());
+        let mut b = Vec::with_capacity(bytes.len());
         encode_mutf8(s, &mut b);
         self.utf8_bytes(&b)
     }
@@ -330,7 +352,7 @@ impl ConstantPoolBuilder {
         );
         match found {
             Some(i) => i,
-            None => self.push(PoolEntry::Utf8(mutf8.into())),
+            None => self.push_new(PoolEntry::Utf8(mutf8.into()), hash),
         }
     }
 
