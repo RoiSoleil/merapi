@@ -205,8 +205,7 @@ struct Scan {
     source: u32,
     lang: Lang,
     out: Vec<Diagnostic>,
-    kinds: Vec<merapi_syntax::SyntaxKind>,
-    index: Vec<usize>,
+    stack: Vec<(merapi_syntax::SyntaxKind, usize)>,
     reds: Vec<Option<SyntaxNode>>,
 }
 
@@ -448,7 +447,10 @@ impl Scan {
     }
 
     fn ancestor(&self, up: usize) -> Option<merapi_syntax::SyntaxKind> {
-        self.kinds.len().checked_sub(1 + up).map(|i| self.kinds[i])
+        self.stack
+            .len()
+            .checked_sub(1 + up)
+            .map(|i| self.stack[i].0)
     }
 
     fn red(&mut self, depth: usize) -> SyntaxNode {
@@ -458,7 +460,7 @@ impl Scan {
         let parent = self.red(depth - 1);
         let n = parent
             .children_with_tokens()
-            .nth(self.index[depth])
+            .nth(self.stack[depth].1)
             .and_then(|e| e.into_node())
             .expect("the green child is a node");
         self.reds[depth] = Some(n.clone());
@@ -646,8 +648,7 @@ impl Scan {
 
     fn walk(&mut self, g: &rowan::GreenNodeData, index: usize) {
         let kind = kind_of(g.kind());
-        self.kinds.push(kind);
-        self.index.push(index);
+        self.stack.push((kind, index));
         self.reds.push(None);
         let depth = self.reds.len() - 1;
         if self.node_wanted(g, kind) {
@@ -685,8 +686,7 @@ impl Scan {
                 }
             }
         }
-        self.kinds.pop();
-        self.index.pop();
+        self.stack.pop();
         self.reds.pop();
     }
 
@@ -1270,8 +1270,7 @@ pub fn source_diagnostics(file: FileId, root: &SyntaxNode, lang: Lang) -> Vec<Di
         source: lang.source,
         lang,
         out: Vec::new(),
-        kinds: vec![root.kind()],
-        index: vec![0],
+        stack: vec![(root.kind(), 0)],
         reds: vec![Some(root.clone())],
     };
     let cu = ast::CompilationUnit::cast(root.clone());
