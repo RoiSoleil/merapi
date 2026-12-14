@@ -1211,6 +1211,12 @@ processing/no-processors-full
 processing/no-processors-only
 processing/no-processors-only-header
 processing/no-processors-only-syntax
+processing/probe-inherited-binary
+processing/probe-init
+processing/probe-no-annotations
+processing/probe-package-info
+processing/probe-star
+processing/probe-unclaimed-lint
 processing/proc-none
 processing/proc-only
 processing/processor-error

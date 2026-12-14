@@ -127,6 +127,8 @@ public final class Host {
 
     private static native void early(Object[] partial);
 
+    private static native String[] present();
+
     private static native void err(byte[] bytes);
 
     static final class ErrForwarder extends java.io.OutputStream {
@@ -178,6 +180,214 @@ public final class Host {
             rewritten.toArray(new String[0]),
             failures.toArray(new String[0])
         };
+    }
+
+    private static java.lang.reflect.Method method(Class<?> type, String name, Class<?>... parameters)
+            throws NoSuchMethodException {
+        for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+            try {
+                java.lang.reflect.Method m = c.getDeclaredMethod(name, parameters);
+                m.setAccessible(true);
+                return m;
+            } catch (NoSuchMethodException e) {
+                continue;
+            }
+        }
+        throw new NoSuchMethodException(type.getName() + "." + name);
+    }
+
+    private static Object invoke(Object target, String name, Class<?>[] parameters, Object... args)
+            throws ReflectiveOperationException {
+        try {
+            return method(target.getClass(), name, parameters).invoke(target, args);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            if (e.getCause() instanceof RuntimeException r) {
+                throw r;
+            }
+            if (e.getCause() instanceof Error r) {
+                throw r;
+            }
+            throw e;
+        }
+    }
+
+    private static Object member(Object target, Class<?> owner, String name) throws ReflectiveOperationException {
+        java.lang.reflect.Field field = owner.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(target);
+    }
+
+    private static boolean errors(Collector collector) {
+        for (int i = 0; i < collector.fields.size(); i += 9) {
+            if (collector.fields.get(i).equals(Diagnostic.Kind.ERROR.name())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static List<Object> instantiate(com.sun.tools.javac.util.Context context)
+            throws ReflectiveOperationException {
+        com.sun.tools.javac.processing.JavacProcessingEnvironment env =
+                com.sun.tools.javac.processing.JavacProcessingEnvironment.instance(context);
+        Object discovered = member(env, env.getClass(), "discoveredProcs");
+        java.util.Iterator<?> states = (java.util.Iterator<?>) invoke(discovered, "iterator", new Class<?>[0]);
+        List<Object> out = new ArrayList<>();
+        while (states.hasNext()) {
+            out.add(states.next());
+        }
+        return out;
+    }
+
+    private static boolean supported(List<Object> states, String key) throws ReflectiveOperationException {
+        for (Object state : states) {
+            if ((Boolean) invoke(state, "annotationSupported", new Class<?>[] {String.class}, key)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String decide(com.sun.tools.javac.util.Context context,
+            com.sun.tools.javac.main.JavaCompiler javac, List<Object> states, String[] present)
+            throws ReflectiveOperationException {
+        com.sun.tools.javac.processing.JavacProcessingEnvironment env =
+                com.sun.tools.javac.processing.JavacProcessingEnvironment.instance(context);
+        com.sun.tools.javac.code.Symtab syms = com.sun.tools.javac.code.Symtab.instance(context);
+        com.sun.tools.javac.util.Names names = com.sun.tools.javac.util.Names.instance(context);
+        boolean modules = com.sun.tools.javac.code.Source.Feature.MODULES
+                .allowedInSource(com.sun.tools.javac.code.Source.instance(context));
+        int count = Integer.parseInt(present[0]);
+        List<String> keys = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            keys.add((modules ? present[1 + 2 * i] + "/" : "") + present[2 + 2 * i]);
+        }
+        for (String key : keys) {
+            if (supported(states, key)) {
+                return "run";
+            }
+        }
+        if (com.sun.tools.javac.util.Log.instance(context).nerrors > 0) {
+            return "run";
+        }
+        Object handler = member(javac, com.sun.tools.javac.main.JavaCompiler.class, "deferredDiagnosticHandler");
+        if (handler == null) {
+            return "run";
+        }
+        for (Object d : (Iterable<?>) invoke(handler, "getDiagnostics", new Class<?>[0])) {
+            if (((Diagnostic<?>) d).getKind() == Diagnostic.Kind.ERROR) {
+                return "run";
+            }
+        }
+        Object filer = env.getFiler();
+        if (!((java.util.Collection<?>) member(filer, filer.getClass(), "fileObjectHistory")).isEmpty()) {
+            return "run";
+        }
+        for (int i = 1 + 2 * count; i < present.length; i++) {
+            String entry = present[i];
+            com.sun.tools.javac.util.Name name = names.fromString(entry.substring(2));
+            Iterable<?> found = entry.startsWith("C:") ? syms.getClassesForName(name) : syms.getPackagesForName(name);
+            if (found.iterator().hasNext()) {
+                return "run";
+            }
+        }
+        Set<javax.lang.model.element.TypeElement> annotations = new java.util.LinkedHashSet<>();
+        for (int i = 0; i < count; i++) {
+            String module = present[1 + 2 * i];
+            String qualified = present[2 + 2 * i];
+            com.sun.tools.javac.code.Symbol.ModuleSymbol owner = !modules ? syms.noModule
+                    : module.isEmpty() ? syms.unnamedModule : syms.enterModule(names.fromString(module));
+            int dot = qualified.lastIndexOf('.');
+            com.sun.tools.javac.code.Symbol.PackageSymbol pkg =
+                    syms.enterPackage(owner, names.fromString(qualified.substring(0, dot)));
+            annotations.add(new com.sun.tools.javac.code.Symbol.ClassSymbol(0,
+                    names.fromString(qualified.substring(dot + 1)), pkg));
+        }
+        com.sun.tools.javac.util.List<Object> nil = com.sun.tools.javac.util.List.nil();
+        invoke(env, "discoverAndRunProcs", new Class<?>[] {Set.class, com.sun.tools.javac.util.List.class,
+            com.sun.tools.javac.util.List.class, com.sun.tools.javac.util.List.class}, annotations, nil, nil, nil);
+        try {
+            invoke(javac, "reportDeferredDiagnosticAndClearHandler", new Class<?>[0]);
+        } catch (NoSuchMethodException e) {
+            invoke(handler, "reportDeferredDiagnostics", new Class<?>[0]);
+            com.sun.tools.javac.util.Log.instance(context)
+                    .popDiagnosticHandler((com.sun.tools.javac.util.Log.DiagnosticHandler) handler);
+            java.lang.reflect.Field field = com.sun.tools.javac.main.JavaCompiler.class
+                    .getDeclaredField("deferredDiagnosticHandler");
+            field.setAccessible(true);
+            field.set(javac, null);
+        }
+        invoke(filer, "warnIfUnclosedFiles", new Class<?>[0]);
+        invoke(env, "warnIfUnmatchedOptions", new Class<?>[0]);
+        env.close();
+        return "skip";
+    }
+
+    public static Object[] probe(String[] options, String[] files, boolean capture) {
+        JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+        Collector collector = new Collector();
+        StringWriter out = new StringWriter();
+        ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+        ByteArrayOutputStream stderr = new ByteArrayOutputStream();
+        if (compiler == null) {
+            return result("run", collector.fields, null, List.of(), List.of(), "", "");
+        }
+        PrintStream savedOut = System.out;
+        PrintStream savedErr = System.err;
+        if (capture) {
+            System.setOut(new PrintStream(stdout, true));
+            System.setErr(new PrintStream(stderr, true));
+        }
+        StandardJavaFileManager standard = null;
+        com.sun.tools.javac.main.JavaCompiler javac = null;
+        String status = "run";
+        try {
+            standard = compiler.getStandardFileManager(collector, null, null);
+            Iterable<? extends JavaFileObject> units = standard.getJavaFileObjects(files);
+            JavaCompiler.CompilationTask task = compiler.getTask(out, standard, collector, Arrays.asList(options),
+                    null, units);
+            if (task instanceof JavacTaskImpl impl) {
+                collector.context = impl.getContext();
+                impl.addTaskListener(collector);
+                method(JavacTaskImpl.class, "prepareCompiler", boolean.class).invoke(impl, true);
+                javac = com.sun.tools.javac.main.JavaCompiler.instance(impl.getContext());
+                boolean processing = (Boolean) member(javac, com.sun.tools.javac.main.JavaCompiler.class,
+                        "processAnnotations");
+                List<Object> states = processing ? instantiate(impl.getContext()) : null;
+                String[] present = states != null && !supported(states, "") ? present() : null;
+                if (present != null) {
+                    status = decide(impl.getContext(), javac, states, present);
+                }
+            }
+        } catch (Throwable e) {
+            status = "run";
+        } finally {
+            if (javac != null) {
+                try {
+                    javac.close();
+                } catch (Throwable e) {
+                    status = "run";
+                }
+            }
+            if (standard != null) {
+                try {
+                    standard.close();
+                } catch (Throwable e) {
+                    status = "run";
+                }
+            }
+            System.out.flush();
+            System.err.flush();
+            if (capture) {
+                System.setOut(savedOut);
+                System.setErr(savedErr);
+            }
+        }
+        if (stdout.size() > 0 || stderr.size() > 0 || errors(collector)) {
+            status = "run";
+        }
+        return result(status.equals("skip") ? "ok" : "run", collector.fields, null, List.of(), List.of(),
+                out.toString(), "");
     }
 
     public static Object[] process(String[] options, String[] files, String[] classNames, boolean capture,

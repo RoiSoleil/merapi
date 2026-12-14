@@ -566,3 +566,129 @@ fn generated_sources_sorted_before_existing_ones_keep_their_classes() {
         }
     }
 }
+
+#[test]
+fn probe_matches_javac_at_each_annotation_position() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    let cases: &[(&str, bool, &str)] = &[
+        ("class", true, "@Tag public class A {}"),
+        ("field", true, "public class A { @Tag int f; }"),
+        ("method", true, "public class A { @Tag void m() {} }"),
+        ("constructor", true, "public class A { @Tag A() {} }"),
+        (
+            "parameter",
+            true,
+            "public class A { void m(@Tag int x) {} }",
+        ),
+        (
+            "constructor-parameter",
+            true,
+            "public class A { A(@Tag int x) {} }",
+        ),
+        ("class-type-parameter", true, "public class A<@Tag T> {}"),
+        (
+            "method-type-parameter",
+            true,
+            "public class A { <@Tag T> void m() {} }",
+        ),
+        ("enum-constant", true, "public enum A { @Tag X }"),
+        ("record-component", true, "public record A(@Tag int x) {}"),
+        (
+            "nested-member",
+            true,
+            "public class A { static class B { class C { @Tag void m() {} } } }",
+        ),
+        (
+            "interface-method",
+            true,
+            "public interface A { @Tag default void m() {} }",
+        ),
+        (
+            "annotation-element",
+            true,
+            "public @interface A { @Tag int v() default 0; }",
+        ),
+        (
+            "second-top-level",
+            true,
+            "public class A {} @Tag class B {}",
+        ),
+        (
+            "inherited",
+            true,
+            "public class A extends org.merapi.testproc.Base {}",
+        ),
+        (
+            "nested-inherited",
+            true,
+            "public class A { static class B extends org.merapi.testproc.Base {} }",
+        ),
+        (
+            "bodies",
+            false,
+            "public class A { Runnable r = () -> { @Tag int x = 0; }; \
+             Object o = new Object() { @Tag void m() {} }; void m() { @Tag class L {} } }",
+        ),
+        (
+            "type-use",
+            false,
+            "public class A { @org.merapi.testproc.TypeTag String f; \
+             java.util.List<@org.merapi.testproc.TypeTag String> l; }",
+        ),
+        ("none", false, "public class A {}"),
+    ];
+    let root = dir.path();
+    let run = |name: &str, present: bool, body: &str| {
+        let src = root.join(name).join("p");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(
+            src.join("A.java"),
+            format!("package p;\nimport org.merapi.testproc.Tag;\n{body}\n"),
+        )
+        .unwrap();
+        let args = |out: &str| -> Vec<String> {
+            vec![
+                "-d".into(),
+                format!("{name}/{out}"),
+                "-processorpath".into(),
+                processors.display().to_string(),
+                "-cp".into(),
+                processors.display().to_string(),
+                "-processor".into(),
+                "org.merapi.testproc.TagProcessor".into(),
+                "-Atag.init".into(),
+                format!("{name}/p/A.java"),
+            ]
+        };
+        let expected = Command::new(jdk.javac())
+            .current_dir(root)
+            .args(args("javac-out"))
+            .output()
+            .unwrap();
+        let actual = merapi(root, &jdk, &["--mode=javac", "--times"])
+            .args(args("merapi-out"))
+            .output()
+            .unwrap();
+        let stderr = text(&actual.stderr);
+        let (times, rest): (Vec<&str>, Vec<&str>) = stderr
+            .lines()
+            .partition(|l| l.starts_with("[merapi times]"));
+        assert_eq!(
+            text(&expected.stderr),
+            rest.iter().map(|l| format!("{l}\n")).collect::<String>(),
+            "{name}"
+        );
+        assert_eq!(expected.status.code(), actual.status.code(), "{name}");
+        let skipped = times.iter().any(|t| !t.contains(" processing "));
+        assert_eq!(skipped, !present, "{name}: {times:?}");
+    };
+    for chunk in cases.chunks(4) {
+        std::thread::scope(|scope| {
+            for &(name, present, body) in chunk {
+                scope.spawn(move || run(name, present, body));
+            }
+        });
+    }
+}

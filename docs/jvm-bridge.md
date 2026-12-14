@@ -112,9 +112,9 @@ manifest `Class-Path`); `-processor`, `--processor-module-path`, `-Xprint`, clas
 `-Xplugin` always start it. With no processor javac does not process (`atLeastOneProcessor`), so
 Merapi compiles natively, and with `-proc:only` prints javac's
 `proc.proc-only.requested.no.procs` warning. Maven's compiler plug-in passes `-proc:full` on
-every compilation, which is why this matters. Attribution does not start before the rounds end:
-processors can generate types the sources use and edit trees, so only parsing overlaps with the
-host.
+every compilation, which is why this matters. When the host runs, attribution does not start
+before the rounds end: processors can generate types the sources use and edit trees, so only
+parsing overlaps with the host.
 
 Processing follows the default of the JDK Merapi runs on, as a drop-in `javac` must. With JDK 23
 and later it is enabled exactly when javac enables it
@@ -149,6 +149,43 @@ and the Merapi-only options removed, so the rest is javac's own logic:
   manager) are added to Merapi's source list and compiled natively with the others; class files
   and resources written by processors are already in `-d`, and the class output directory is
   then also searched for types, as javac finds them as entered symbols.
+
+### Compilations no processor claims
+
+Javac calls a processor only when one of its supported annotation types is present on the root
+elements (`JavacProcessingEnvironment.discoverAndRunProcs`, with the set computed by
+`ComputeAnnotationSet`), or when it supports `*`. Most modules of a multi-module build have none
+of these annotations, so when processors are found Merapi first starts a probe instead of the
+host, on the JVM thread, while it parses, enters and attributes natively:
+
+- The probe prepares javac like the host (`JavacTaskImpl.prepareCompiler`, which runs
+  `JavaCompiler.initProcessAnnotations`) and instantiates every processor through javac's own
+  `DiscoveredProcessors` iterator, as `discoverAndRunProcs` does when nothing claims the
+  annotations: `init`, the source version check and the option lints are javac's. A processor
+  supporting `*` would be called whatever the sources hold, so the probe answers "run" at once.
+- Otherwise Merapi computes the annotations present natively, in `ComputeAnnotationSet`'s order:
+  root classes with the `@Inherited` annotations of their superclasses
+  (`ClassSymbol.getAnnotationMirrors`, class files included), type parameters, record
+  components, member classes, fields, methods and their type parameters and parameters, then
+  annotated `package-info` files; not local or anonymous classes, nor type annotations. The
+  probe matches the keys (`module/name`, as `unmatchedAnnotations`) with
+  `ProcessorState.annotationSupported`.
+- When no processor matches, the probe runs javac's `discoverAndRunProcs` itself on the same
+  annotation set, then `JavacFiler.warnIfUnclosedFiles` and `warnIfUnmatchedOptions`, so the
+  `proc.annotations.without.processors` lint, the unrecognized `-A` warning and the processors'
+  `init` messages are javac's, and the host is skipped.
+- Anything else runs the host as before, after a restart of the native pipeline: a match, an
+  error, any front-end diagnostic other than the lint warnings javac reports after processing,
+  a `module-info` root, annotations in the unnamed package, missing binary superclasses, output
+  written by `init` (Filer or standard streams), or `-Werror` with a probe warning. `-Xprint`,
+  `-XprintRounds`, `-XprintProcessorInfo`, `-verbose`, `-XD` options, plug-ins, class names,
+  `-proc:only` and the ECJ mode keep the host.
+
+Divergence: javac instantiates processors after parsing and entering the sources, the probe
+before. The probe runs the host when `init` touched a root class or package, and in-process
+(Maven) a processor that both prints from `init` and is then called prints twice.
+
+`--times` shows `probe` for this step, and `processing` when the host runs.
 
 ## 5. Lombok and other tree-editing processors
 

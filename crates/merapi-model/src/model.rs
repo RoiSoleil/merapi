@@ -3423,6 +3423,28 @@ impl Model {
         out
     }
 
+    pub fn class_file_annotation_types(&self, class: ClassId) -> Option<Vec<Symbol>> {
+        let bytes = self.class_file_bytes(class)?;
+        let cf = merapi_classfile::ClassFile::parse(&bytes).ok()?;
+        let cp = &cf.constant_pool;
+        let mut out = Vec::new();
+        for raw in cf.attributes.iter() {
+            match raw.decode(cp).ok()? {
+                merapi_classfile::Attribute::RuntimeVisibleAnnotations(list)
+                | merapi_classfile::Attribute::RuntimeInvisibleAnnotations(list) => {
+                    for a in list.iter() {
+                        let a = a.ok()?;
+                        let descriptor = cp.utf8(a.type_index).ok()?.to_str_lossy().to_string();
+                        let name = descriptor.strip_prefix('L')?.strip_suffix(';')?;
+                        out.push(Symbol::intern(name));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Some(out)
+    }
+
     pub(crate) fn class_file_signature(&self, class: ClassId) -> Option<String> {
         let bytes = self.class_file_bytes(class)?;
         let cf = merapi_classfile::ClassFile::parse(&bytes).ok()?;

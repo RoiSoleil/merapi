@@ -1066,97 +1066,21 @@ pub fn compile(
     }
     let enter_only = requested && !host && options.proc_mode_is("only");
     let mut generated_files: Vec<PathBuf> = Vec::new();
-    if host {
-        if merapi_jvm::is_embedded() && !merapi_jvm::attached() {
-            return ExitCode::Delegate;
-        }
-        let Some(home) = java_home.as_deref() else {
-            reporter.emit(&[Diagnostic::error(messages::NO_JDK)]);
-            return reporter.finish();
-        };
+    let mut probe = None;
+    if host
+        && crate::processing::probe_eligible(options)
+        && !(merapi_jvm::is_embedded() && !merapi_jvm::attached())
+        && let Some(home) = java_home.as_deref()
+    {
         let paths: Vec<PathBuf> = files
             .iter()
             .map(|&f| sources.get(f).path().to_path_buf())
             .collect();
-        let pending = crate::processing::start(options, home, &paths);
-        let parsed = largest_first(
-            &files,
-            |file| sources.get(*file).text().len(),
-            |&file| parse_file(sources, file, lang),
-        );
-        for (file, unit, diagnostics) in parsed {
-            parsed_cache.insert(file, (unit, diagnostics));
-        }
-        reporter.times.mark("parse");
-        let mut known = crate::processing::Files::new(sources, &files, charset);
-        match crate::processing::finish(options, home, pending, &mut known, &mut reporter) {
-            crate::processing::Outcome::Stop(code) => return code,
-            crate::processing::Outcome::Fallback(path, reason) => {
-                return crate::processing::javac_compile(
-                    options,
-                    home,
-                    &paths,
-                    (path, reason),
-                    &mut known,
-                    &mut reporter,
-                );
-            }
-            crate::processing::Outcome::Continue {
-                sources: generated,
-                classes,
-                rewritten,
-                report,
-                late,
-            } => {
-                generated_classes = classes;
-                for path in generated {
-                    if let Some(id) = known.load(&path)
-                        && !files.contains(&id)
-                    {
-                        files.push(id);
-                        generated_files.push(canonical(&path));
-                    }
-                }
-                for (path, text) in rewritten {
-                    let Some(original) = known.load(&path) else {
-                        continue;
-                    };
-                    let path = sources.get(original).path().to_path_buf();
-                    let id = sources.add(path.clone(), text);
-                    reporter.rewritten.insert(id, original);
-                    let (_, unit, diagnostics) = parse_file(sources, id, lang);
-                    if diagnostics
-                        .iter()
-                        .any(|d| d.severity == merapi_diag::Severity::Error)
-                    {
-                        let reason = "the re-emitted text does not parse".to_string();
-                        return crate::processing::javac_compile(
-                            options,
-                            home,
-                            &paths,
-                            (path, reason),
-                            &mut known,
-                            &mut reporter,
-                        );
-                    }
-                    parsed_cache.insert(id, (unit, diagnostics));
-                    match files.iter_mut().find(|f| **f == original) {
-                        Some(slot) => *slot = id,
-                        None => {
-                            implicit_rewritten.insert(canonical(&path), id);
-                        }
-                    }
-                }
-                crate::processing::emit_report(report, &mut reporter);
-                reporter.times.mark("processing");
-                if let Some(pending) = late {
-                    let files = known.clone();
-                    reporter.late = Some(Box::new(move || crate::processing::late(pending, files)));
-                }
-            }
-        }
+        probe = Some(crate::processing::start_probe(options, home, &paths));
     }
-    let explicit = files.len();
+    let mut run_host = host && probe.is_none();
+    let roots = files.len();
+    let mut explicit = files.len();
     let mut enter_phase: FxHashSet<FileId> = FxHashSet::default();
     let mut last_all_enter = true;
     let mut known: Option<FxHashMap<PathBuf, Option<FileId>>> = None;
@@ -1173,6 +1097,103 @@ pub fn compile(
     let mut lint_cache: FxHashMap<FileId, (Vec<Diagnostic>, Vec<Diagnostic>)> =
         FxHashMap::default();
     loop {
+        if std::mem::take(&mut run_host) {
+            if merapi_jvm::is_embedded() && !merapi_jvm::attached() {
+                return ExitCode::Delegate;
+            }
+            let Some(home) = java_home.as_deref() else {
+                reporter.emit(&[Diagnostic::error(messages::NO_JDK)]);
+                return reporter.finish();
+            };
+            let paths: Vec<PathBuf> = files
+                .iter()
+                .map(|&f| sources.get(f).path().to_path_buf())
+                .collect();
+            let pending = crate::processing::start(options, home, &paths);
+            let unparsed: Vec<FileId> = files
+                .iter()
+                .copied()
+                .filter(|f| !parsed_cache.contains_key(f))
+                .collect();
+            let parsed = largest_first(
+                &unparsed,
+                |file| sources.get(*file).text().len(),
+                |&file| parse_file(sources, file, lang),
+            );
+            for (file, unit, diagnostics) in parsed {
+                parsed_cache.insert(file, (unit, diagnostics));
+            }
+            reporter.times.mark("parse");
+            let mut known = crate::processing::Files::new(sources, &files, charset);
+            match crate::processing::finish(options, home, pending, &mut known, &mut reporter) {
+                crate::processing::Outcome::Stop(code) => return code,
+                crate::processing::Outcome::Fallback(path, reason) => {
+                    return crate::processing::javac_compile(
+                        options,
+                        home,
+                        &paths,
+                        (path, reason),
+                        &mut known,
+                        &mut reporter,
+                    );
+                }
+                crate::processing::Outcome::Continue {
+                    sources: generated,
+                    classes,
+                    rewritten,
+                    report,
+                    late,
+                } => {
+                    generated_classes = classes;
+                    for path in generated {
+                        if let Some(id) = known.load(&path)
+                            && !files.contains(&id)
+                        {
+                            files.push(id);
+                            generated_files.push(canonical(&path));
+                        }
+                    }
+                    for (path, text) in rewritten {
+                        let Some(original) = known.load(&path) else {
+                            continue;
+                        };
+                        let path = sources.get(original).path().to_path_buf();
+                        let id = sources.add(path.clone(), text);
+                        reporter.rewritten.insert(id, original);
+                        let (_, unit, diagnostics) = parse_file(sources, id, lang);
+                        if diagnostics
+                            .iter()
+                            .any(|d| d.severity == merapi_diag::Severity::Error)
+                        {
+                            let reason = "the re-emitted text does not parse".to_string();
+                            return crate::processing::javac_compile(
+                                options,
+                                home,
+                                &paths,
+                                (path, reason),
+                                &mut known,
+                                &mut reporter,
+                            );
+                        }
+                        parsed_cache.insert(id, (unit, diagnostics));
+                        match files.iter_mut().find(|f| **f == original) {
+                            Some(slot) => *slot = id,
+                            None => {
+                                implicit_rewritten.insert(canonical(&path), id);
+                            }
+                        }
+                    }
+                    crate::processing::emit_report(report, &mut reporter);
+                    reporter.times.mark("processing");
+                    if let Some(pending) = late {
+                        let files = known.clone();
+                        reporter.late =
+                            Some(Box::new(move || crate::processing::late(pending, files)));
+                    }
+                }
+            }
+            explicit = files.len();
+        }
         reporter.buffer = Some(Vec::new());
         reporter.emit(&implicit_diagnostics);
         let emitted_implicit = implicit_diagnostics.len();
@@ -1270,6 +1291,13 @@ pub fn compile(
             });
         }
         reporter.times.mark("parse");
+        if probe.as_mut().is_some_and(|p| p.settled()) {
+            probe = None;
+            reporter.times.mark("probe");
+            reporter.buffer = None;
+            run_host = true;
+            continue;
+        }
         if syntax_errors
             && options.ecj.is_none()
             && options.should_stop.should_stop(CompileState::Enter, true)
@@ -1858,6 +1886,75 @@ pub fn compile(
         }
         if discovery.take().is_some() {
             continue;
+        }
+        if let Some(pending) = probe.take() {
+            held_newer.extend(newer_classfiles(&model, options));
+            let mut quiet = reporter.buffer.as_ref().is_none_or(|b| b.is_empty())
+                && implicit_diagnostics.len() == emitted_implicit
+                && deferred_lints.is_empty()
+                && held_newer.is_empty()
+                && attributed.iter().flatten().all(|(_, a)| {
+                    a.diagnostics
+                        .iter()
+                        .chain(&a.annotate_diagnostics)
+                        .chain(&a.validate_diagnostics)
+                        .chain(&a.signature_diagnostics)
+                        .chain(&a.receiver_diagnostics)
+                        .chain(&a.find)
+                        .all(crate::processing::after_processing)
+                });
+            if quiet && classfile_notes {
+                let lint_options = merapi_model::ClassfileLintOptions {
+                    javac: lint_javac,
+                    lint: classfile_lint,
+                    save_parameter_names: true,
+                };
+                quiet = model
+                    .classfile_findings(lint_options, &mut Default::default())
+                    .is_empty();
+            }
+            let present = if quiet {
+                let units: std::collections::HashMap<
+                    merapi_model::ClassId,
+                    &merapi_check::ir::ClassUnit,
+                > = attributed
+                    .iter()
+                    .flatten()
+                    .flat_map(|(_, a)| a.units.iter().map(|u| (u.class, u)))
+                    .collect();
+                crate::present::compute(
+                    &model,
+                    &sources_db,
+                    &units,
+                    &files[..roots],
+                    source_level >= 9,
+                )
+            } else {
+                None
+            };
+            let mut host_files = crate::processing::Files::new(sources, &files, charset);
+            match crate::processing::probe_report(options, pending, present, &mut host_files) {
+                Some(report) => {
+                    if let Some(buffer) = &mut reporter.buffer {
+                        crate::processing::report_front(report, buffer);
+                    }
+                    reporter.times.mark("probe");
+                }
+                None => {
+                    reporter.times.mark("probe");
+                    reporter.buffer = None;
+                    files.truncate(roots);
+                    explicit = roots;
+                    enter_phase.clear();
+                    last_all_enter = true;
+                    known = None;
+                    implicit_diagnostics.clear();
+                    requested_classes.clear();
+                    discovery = None;
+                    run_host = true;
+                    continue;
+                }
+            }
         }
         reporter.emit(&implicit_diagnostics[emitted_implicit..]);
         let mut recovered_clashes = crate::modules::recovered_module_clash_diagnostics(

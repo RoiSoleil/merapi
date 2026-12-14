@@ -573,7 +573,108 @@ fn convert(d: &HostDiagnostic, files: &mut Files<'_>) -> Diagnostic {
     diagnostic
 }
 
-pub(crate) fn start(options: &Options, java_home: &Path, paths: &[PathBuf]) -> merapi_jvm::Pending {
+fn probe_flag(flag: &str) -> bool {
+    matches!(
+        flag,
+        "-Xprint" | "-XprintRounds" | "-XprintProcessorInfo" | "-verbose" | "-proc:only"
+    ) || flag.starts_with("-XD")
+}
+
+pub(crate) fn probe_eligible(options: &Options) -> bool {
+    options.ecj.is_none()
+        && options.mode != merapi_diag::Mode::Ecj
+        && options.plugins.is_empty()
+        && options.class_names.is_empty()
+        && !options.proc_mode_is("only")
+        && !options.host_options().iter().any(|f| probe_flag(f))
+}
+
+fn werror(options: &Options) -> bool {
+    options
+        .host_options()
+        .iter()
+        .any(|f| f == "-Werror" || f.starts_with("-Werror:"))
+}
+
+fn vm_config(options: &Options, java_home: &Path, sources: usize) -> VmConfig {
+    VmConfig {
+        java_home: java_home.to_path_buf(),
+        options: vm_options(options, java_home, sources),
+        dump_archive: dump_archive(java_home),
+    }
+}
+
+pub(crate) fn start_probe(
+    options: &Options,
+    java_home: &Path,
+    paths: &[PathBuf],
+) -> merapi_jvm::Probe {
+    let config = vm_config(options, java_home, paths.len());
+    merapi_jvm::spawn_probe(&config, request(options, paths))
+}
+
+const AFTER_PROCESSING_LINTS: &[&str] = &[
+    "cast",
+    "deprecation",
+    "divzero",
+    "empty",
+    "fallthrough",
+    "finally",
+    "lossy-conversions",
+    "overloads",
+    "overrides",
+    "rawtypes",
+    "removal",
+    "serial",
+    "static",
+    "this-escape",
+    "try",
+    "unchecked",
+    "varargs",
+];
+
+pub(crate) fn after_processing(d: &Diagnostic) -> bool {
+    d.severity == Severity::Warning && d.lint.is_some_and(|l| AFTER_PROCESSING_LINTS.contains(&l))
+}
+
+pub(crate) fn probe_report(
+    options: &Options,
+    mut probe: merapi_jvm::Probe,
+    present: Option<Vec<String>>,
+    files: &mut Files<'_>,
+) -> Option<Report> {
+    let Some(present) = present else {
+        let _ = probe.wait();
+        return None;
+    };
+    probe.answer(present);
+    let Ok(merapi_jvm::ProbeOutcome::Skip(result)) = probe.wait() else {
+        return None;
+    };
+    if result.status != HostStatus::Ok || !result.output.is_empty() || !result.stdout.is_empty() {
+        return None;
+    }
+    let diagnostics: Vec<Diagnostic> = result
+        .diagnostics
+        .iter()
+        .filter(|d| kept(d, false, true))
+        .map(|d| convert(d, files))
+        .collect();
+    if werror(options) && diagnostics.iter().any(|d| d.severity == Severity::Warning) {
+        return None;
+    }
+    Some(Report {
+        stdout: String::new(),
+        output: String::new(),
+        diagnostics,
+    })
+}
+
+pub(crate) fn report_front(report: Report, buffer: &mut Vec<Diagnostic>) {
+    buffer.splice(0..0, report.diagnostics);
+}
+
+fn request(options: &Options, paths: &[PathBuf]) -> HostRequest {
     let mut host_options = options.host_options();
     if options.plugins.is_empty() || options.proc_mode_is("only") {
         host_options.push("-proc:only".into());
@@ -585,17 +686,16 @@ pub(crate) fn start(options: &Options, java_home: &Path, paths: &[PathBuf]) -> m
     }
     host_options.push("-implicit:none".into());
     host_options.extend(["-Xmaxerrs", "2147483647", "-Xmaxwarns", "2147483647"].map(String::from));
-    let config = VmConfig {
-        java_home: java_home.to_path_buf(),
-        options: vm_options(options, java_home, paths.len()),
-        dump_archive: dump_archive(java_home),
-    };
-    let request = HostRequest {
+    HostRequest {
         options: host_options,
         files: paths.iter().map(|p| p.display().to_string()).collect(),
         class_names: options.class_names.clone(),
-    };
-    merapi_jvm::spawn_process(&config, request)
+    }
+}
+
+pub(crate) fn start(options: &Options, java_home: &Path, paths: &[PathBuf]) -> merapi_jvm::Pending {
+    let config = vm_config(options, java_home, paths.len());
+    merapi_jvm::spawn_process(&config, request(options, paths))
 }
 
 pub(crate) fn finish(
