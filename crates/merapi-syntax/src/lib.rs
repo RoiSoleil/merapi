@@ -148,7 +148,6 @@ pub fn parse_with(text: &str, options: ParseOptions) -> Parse {
         grammar::compilation_unit(&mut p);
         (std::mem::take(&mut p.events), std::mem::take(&mut p.errors))
     };
-    let (green, depth) = parser::build_tree(&lexed, events);
     let lex_errors = lexed.take_errors();
     let mut ordered: Vec<(u32, u8, SyntaxError)> = lex_errors
         .into_iter()
@@ -177,6 +176,8 @@ pub fn parse_with(text: &str, options: ParseOptions) -> Parse {
             )
         })
         .collect();
+    drop(input);
+    let (green, depth) = parser::build_tree(&lexed, events);
     ordered.extend(parse_errors.into_iter().map(|(order, e)| (order, 1, e)));
     ordered.sort_by_key(|(order, source, _)| (*order, *source));
     let errors = ordered.into_iter().map(|(_, _, e)| e).collect();

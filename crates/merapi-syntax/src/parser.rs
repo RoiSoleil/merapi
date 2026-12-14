@@ -47,8 +47,9 @@ pub(crate) struct Input {
 impl Input {
     pub(crate) fn new(lexed: &Lexed<'_>) -> Input {
         let n = lexed.len();
-        let mut tokens: Vec<(SyntaxKind, SyntaxKind, bool)> = Vec::with_capacity(n / 2 + 1);
-        let mut raw = Vec::with_capacity(n / 2 + 1);
+        let capacity = n * 3 / 4 + 16;
+        let mut tokens: Vec<(SyntaxKind, SyntaxKind, bool)> = Vec::with_capacity(capacity);
+        let mut raw = Vec::with_capacity(capacity);
         let mut prev_raw: Option<usize> = None;
         for i in 0..n {
             let kind = lexed.kind(i);
@@ -1229,7 +1230,8 @@ struct GreenSink<'s> {
     children: Vec<GreenElement>,
     tokens: FxHashMap<(SyntaxKind, &'s str), rowan::GreenToken>,
     leaves: FxHashMap<(SyntaxKind, [usize; 3]), rowan::GreenNode>,
-    fixed: Vec<Option<rowan::GreenToken>>,
+    fixed: [Option<rowan::GreenToken>; SyntaxKind::__LAST as usize],
+    fixed_len: [u8; SyntaxKind::__LAST as usize],
 }
 
 type FxHashMap<K, V> =
@@ -1242,22 +1244,30 @@ impl<'s> GreenSink<'s> {
             children: Vec::with_capacity(256),
             tokens: FxHashMap::with_capacity_and_hasher(capacity, Default::default()),
             leaves: FxHashMap::with_capacity_and_hasher(capacity / 2, Default::default()),
-            fixed: vec![None; SyntaxKind::__LAST as usize],
+            fixed: std::array::from_fn(|_| None),
+            fixed_len: [0; SyntaxKind::__LAST as usize],
         }
     }
 
     fn token(&mut self, kind: SyntaxKind, text: &'s str) {
-        if (kind as u16) >= ABSTRACT_KW as u16
-            && (kind as u16) <= USHREQ as u16
-            && let Some(fixed) = kind.text()
-            && fixed.len() == text.len()
-        {
-            let slot = &mut self.fixed[kind as usize];
-            let token = slot
-                .get_or_insert_with(|| rowan::GreenToken::new(kind.into(), text))
-                .clone();
-            self.children.push(rowan::NodeOrToken::Token(token));
-            return;
+        if (kind as u16) >= ABSTRACT_KW as u16 && (kind as u16) <= USHREQ as u16 {
+            let idx = kind as usize;
+            let len = self.fixed_len[idx];
+            if len != 0 {
+                if len as usize == text.len() {
+                    let token = self.fixed[idx].as_ref().unwrap().clone();
+                    self.children.push(rowan::NodeOrToken::Token(token));
+                    return;
+                }
+            } else if let Some(fixed) = kind.text()
+                && fixed.len() == text.len()
+            {
+                let token = rowan::GreenToken::new(kind.into(), text);
+                self.fixed_len[idx] = text.len() as u8;
+                self.fixed[idx] = Some(token.clone());
+                self.children.push(rowan::NodeOrToken::Token(token));
+                return;
+            }
         }
         let token = if text.len() <= INTERNED_TOKEN_LEN {
             self.tokens
