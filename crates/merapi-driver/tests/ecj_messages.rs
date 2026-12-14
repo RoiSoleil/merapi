@@ -13767,3 +13767,40 @@ No enclosing instance of the type T5 is accessible in scope
 "#,
     );
 }
+
+#[test]
+fn member_type_arguments_missing_on_first_token_like_ecj() {
+    ecj_exact(
+        "class A<V> {
+	public class Nested {
+		public class In<U> {
+			public class Inner<W> {}
+		}
+		public <X> void create() {
+			new In.Inner<X>();
+			Nested.In.Inner<X> w;
+		}
+	}
+	static class SN { class In<U> { class Inner<W> {} } void m() { In.Inner<String> z; } }
+}
+",
+        r#"----------
+1. ERROR in T.java (at line 7)
+	new In.Inner<X>();
+	    ^^
+The member type A<V>.Nested.In must be parameterized, since it is qualified with a parameterized type
+----------
+2. ERROR in T.java (at line 8)
+	Nested.In.Inner<X> w;
+	^^^^^^^^^
+The member type A<V>.Nested.In must be parameterized, since it is qualified with a parameterized type
+----------
+3. ERROR in T.java (at line 11)
+	static class SN { class In<U> { class Inner<W> {} } void m() { In.Inner<String> z; } }
+	                                                               ^^^^^^^^
+The member type A.SN.In.Inner<String> must be qualified with a parameterized type, since it is not static
+----------
+3 problems (3 errors)
+"#,
+    );
+}

@@ -1375,15 +1375,66 @@ impl Attr<'_, '_> {
         )
     }
 
-    fn ecj_member_args_missing(&self, ct: &ast::ClassType) -> bool {
-        let Some((ast::Type::ClassType(q), Type::Class(qc))) = self.parameterized_qualifier(ct)
-        else {
-            return false;
-        };
-        (q.type_arguments().is_none()
-            && !self.types().type_params(qc.class).is_empty()
-            && self.qualifier_parameterized(&q))
-            || self.ecj_member_args_missing(&q)
+    fn ecj_missing_args_link(&self, ct: &ast::ClassType) -> Option<(ast::ClassType, Type)> {
+        let mut links = vec![ct.clone()];
+        while let Some(q) = links.last().and_then(|l| l.qualifier()) {
+            links.push(q);
+        }
+        links.reverse();
+        if links.iter().all(|l| l.type_arguments().is_none()) {
+            return None;
+        }
+        let sources = self.cx.sources;
+        let mut prev: Option<(ClassId, Type)> = None;
+        let mut param = false;
+        let mut raw = false;
+        for link in links {
+            let ty = self
+                .scope
+                .resolve_type(&ast::Type::ClassType(link.clone()), &mut Vec::new());
+            let Type::Class(lc) = &ty else {
+                if prev.is_some() {
+                    return None;
+                }
+                continue;
+            };
+            let class = lc.class;
+            let inner = sources.has_outer_instance(self.model(), class);
+            let outer = sources.outer_class(self.model(), class);
+            let qualifying = match &prev {
+                None => outer
+                    .filter(|&o| inner && self.ecj_converts_parameterized(o))
+                    .map(|o| self.types().this_type(o)),
+                Some((p, qt)) if outer == Some(*p) && param => Some(qt.clone()),
+                _ => None,
+            };
+            let qualified_raw = matches!(&prev, Some((p, _)) if outer == Some(*p) && raw);
+            let generic = !self.types().type_params(class).is_empty();
+            if link.type_arguments().is_some() {
+                param = true;
+                raw = false;
+            } else if generic {
+                if inner && let Some(q) = qualifying {
+                    return Some((link, q));
+                }
+                param = false;
+                raw = true;
+            } else {
+                param = inner && (qualifying.is_some() || qualified_raw);
+                raw = false;
+            }
+            prev = Some((class, ty));
+        }
+        None
+    }
+
+    fn ecj_converts_parameterized(&self, class: ClassId) -> bool {
+        let sources = self.cx.sources;
+        !self.types().type_params(class).is_empty()
+            || (sources.has_outer_instance(self.model(), class)
+                && sources
+                    .outer_class(self.model(), class)
+                    .is_some_and(|o| self.ecj_converts_parameterized(o)))
     }
 
     fn qualifier_parameterized(&self, ct: &ast::ClassType) -> bool {
@@ -1422,50 +1473,52 @@ impl Attr<'_, '_> {
                     }
                 }
                 let own_generic = !self.types().type_params(c.class).is_empty();
-                match ct.type_arguments() {
-                    None if own_generic && self.qualifier_parameterized(ct) => {
-                        let dot = ct
-                            .syntax()
-                            .children_with_tokens()
-                            .filter_map(|e| e.into_token())
-                            .find(|t| t.kind() == merapi_syntax::SyntaxKind::DOT)
-                            .map_or_else(|| start(ct.syntax()), |t| t.text_range().start());
-                        if self.syms().ecj {
-                            let mut top = ct.syntax().clone();
-                            while let Some(p) = top
-                                .parent()
-                                .filter(|p| p.kind() == merapi_syntax::SyntaxKind::CLASS_TYPE)
-                            {
-                                top = p;
-                            }
-                            let end = ct
-                                .name()
-                                .map_or(ct.syntax().text_range().end(), |n| n.text_range().end());
-                            let range = merapi_span::TextRange::new(start(&top), end);
-                            let member = match self.parameterized_qualifier(ct) {
-                                Some((_, qt)) => format!(
-                                    "{}.{}",
-                                    self.display(&qt),
-                                    crate::unused::Short(self.model()).simple(c.class)
-                                ),
-                                None => self.display(ty),
-                            };
-                            self.error(
-                                messages::IMPROPERLY_FORMED_TYPE_PARAM_MISSING,
-                                Span::new(self.cx.file, range),
-                                &[member],
-                            );
-                            return;
-                        }
-                        let at = self.span_at(dot, ct.syntax());
-                        self.error(messages::IMPROPERLY_FORMED_TYPE_PARAM_MISSING, at, &[]);
+                if self.syms().ecj {
+                    let top = ct
+                        .syntax()
+                        .parent()
+                        .is_none_or(|p| p.kind() != merapi_syntax::SyntaxKind::CLASS_TYPE);
+                    if top && let Some((link, qualifying)) = self.ecj_missing_args_link(ct) {
+                        let end = link
+                            .name()
+                            .map_or(link.syntax().text_range().end(), |n| n.text_range().end());
+                        let range = merapi_span::TextRange::new(start(ct.syntax()), end);
+                        let class = match self
+                            .scope
+                            .resolve_type(&ast::Type::ClassType(link.clone()), &mut Vec::new())
+                        {
+                            Type::Class(lc) => lc.class,
+                            _ => c.class,
+                        };
+                        let member = format!(
+                            "{}.{}",
+                            self.display(&qualifying),
+                            crate::unused::Short(self.model()).simple(class)
+                        );
+                        self.error(
+                            messages::IMPROPERLY_FORMED_TYPE_PARAM_MISSING,
+                            Span::new(self.cx.file, range),
+                            &[member],
+                        );
                         return;
                     }
-                    _ => {}
+                } else if ct.type_arguments().is_none()
+                    && own_generic
+                    && self.qualifier_parameterized(ct)
+                {
+                    let dot = ct
+                        .syntax()
+                        .children_with_tokens()
+                        .filter_map(|e| e.into_token())
+                        .find(|t| t.kind() == merapi_syntax::SyntaxKind::DOT)
+                        .map_or_else(|| start(ct.syntax()), |t| t.text_range().start());
+                    let at = self.span_at(dot, ct.syntax());
+                    self.error(messages::IMPROPERLY_FORMED_TYPE_PARAM_MISSING, at, &[]);
+                    return;
                 }
                 let inner_raw = ct.type_arguments().filter(|_| {
                     !self.qualified_by_type_var(ct)
-                        && !(self.syms().ecj && self.ecj_member_args_missing(ct))
+                        && !(self.syms().ecj && self.ecj_missing_args_link(ct).is_some())
                         && (matches!(&c.outer, Some(Type::Class(o))
                             if o.args.is_empty()
                                 && !self.types().type_params(o.class).is_empty())
