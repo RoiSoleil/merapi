@@ -52,6 +52,7 @@ basic/ctor-explicit-type-args-anon
 basic/ctor-ref-type-qualifier
 basic/cyclic-check-inherited-member
 basic/dead-branch-class-def
+basic/dead-branch-lambda-body-captures
 basic/dead-branch-lambda-captures
 basic/dead-branch-lambda-mixed
 basic/dead-branch-lambdas

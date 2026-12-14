@@ -53,8 +53,10 @@ fn java_hash(s: &str) -> i32 {
     h
 }
 
-pub(crate) struct Captures {
+pub(crate) struct Captures<'m> {
     before_lower: bool,
+    prune_dead: bool,
+    class_defs: crate::lower::ClassDefScan<'m>,
     first: u32,
     last: u32,
     extra: Vec<LocalId>,
@@ -62,10 +64,15 @@ pub(crate) struct Captures {
     pub this: bool,
 }
 
-impl Captures {
-    pub(crate) fn of(l: &Lambda, before_lower: bool) -> Captures {
+impl<'m> Captures<'m> {
+    pub(crate) fn of(l: &Lambda, prune_dead: bool, model: &'m merapi_model::Model) -> Captures<'m> {
         let mut c = Captures {
-            before_lower,
+            before_lower: !prune_dead,
+            prune_dead,
+            class_defs: crate::lower::ClassDefScan {
+                model,
+                scan_lambdas: true,
+            },
             first: l.locals.0,
             last: l.locals.1,
             extra: l.extra.clone(),
@@ -96,11 +103,75 @@ impl Captures {
                     self.stmt(s);
                 }
             }
+            ExprKind::CondAnd(a, b) => {
+                self.expr(a);
+                let branched = a.constant.as_ref().and_then(Const::as_bool);
+                if !self.prune_dead || branched != Some(false) {
+                    self.expr(b);
+                }
+            }
+            ExprKind::CondOr(a, b) => {
+                self.expr(a);
+                let branched = a.constant.as_ref().and_then(Const::as_bool);
+                if !self.prune_dead || branched != Some(true) {
+                    self.expr(b);
+                }
+            }
+            ExprKind::Conditional {
+                cond,
+                then,
+                otherwise,
+            } => {
+                self.expr(cond);
+                let branched = cond.constant.as_ref().and_then(Const::as_bool);
+                if !self.prune_dead
+                    || branched != Some(false)
+                    || self.class_defs.class_def_in_expr(then)
+                {
+                    self.expr(then);
+                }
+                if !self.prune_dead
+                    || branched != Some(true)
+                    || self.class_defs.class_def_in_expr(otherwise)
+                {
+                    self.expr(otherwise);
+                }
+            }
+            ExprKind::Switch(sw) if self.prune_dead => {
+                self.expr(&sw.selector);
+                for c in &sw.cases {
+                    if let Some(g) = &c.guard {
+                        self.expr(g);
+                    }
+                    for st in &c.stmts {
+                        self.stmt(st);
+                    }
+                }
+            }
             _ => e.for_each_child(&mut |c| self.expr(c)),
         }
     }
 
     fn stmt(&mut self, s: &Stmt) {
+        if self.prune_dead
+            && let StmtKind::If {
+                cond,
+                then,
+                otherwise,
+            } = &s.kind
+        {
+            self.expr(cond);
+            let branched = cond.constant.as_ref().and_then(Const::as_bool);
+            if branched != Some(false) || self.class_defs.class_def_in_stmt(then) {
+                self.stmt(then);
+            }
+            if let Some(otherwise) = otherwise
+                && (branched != Some(true) || self.class_defs.class_def_in_stmt(otherwise))
+            {
+                self.stmt(otherwise);
+            }
+            return;
+        }
         for part in s.parts() {
             match part {
                 Part::Expr(e) => self.expr(e),
@@ -314,6 +385,17 @@ impl<'t, 'a> Lowering<'t, 'a> {
                     self.expr(otherwise, cx);
                 }
             }
+            ExprKind::Switch(sw) if self.prune_dead => {
+                self.expr(&mut sw.selector, cx);
+                for c in sw.cases.iter_mut() {
+                    if let Some(g) = &mut c.guard {
+                        self.expr(g, cx);
+                    }
+                    for st in c.stmts.iter_mut() {
+                        self.stmt(st, cx);
+                    }
+                }
+            }
             _ => e.for_each_child_mut(&mut |c| self.expr(c, cx)),
         }
     }
@@ -362,7 +444,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
     }
 
     fn lambda(&mut self, mut l: Lambda, pos: TextSize, cx: &mut Ctx<'_>) -> Expr {
-        let caps = Captures::of(&l, !self.prune_dead);
+        let caps = Captures::of(&l, self.prune_dead, self.model());
         let captured = caps.locals;
         let this = caps.this;
         let post_order = self.javac < POST_ORDER_NAMES_BEFORE;
