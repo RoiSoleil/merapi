@@ -997,6 +997,7 @@ lints/classfile-order-attribution
 lints/classfile-order-classes
 lints/classfile-order-lazy-constant
 lints/classfile-order-local-extends
+lints/classfile-order-local-extends-error
 lints/classfile-order-package-info
 lints/classfile-param-annotations-interface
 lints/classfile-todo-order

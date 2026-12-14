@@ -1032,6 +1032,7 @@ lints/classfile-order-enter-classes
 lints/classfile-order-imports
 lints/classfile-order-lazy-constant
 lints/classfile-order-local-extends
+lints/classfile-order-local-extends-error
 lints/classfile-order-package-info
 lints/classfile-order-shared-imports
 lints/classfile-param-annotations

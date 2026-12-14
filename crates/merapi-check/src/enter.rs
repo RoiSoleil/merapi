@@ -2191,7 +2191,7 @@ impl Sources {
                 .skip(1)
                 .find_map(|anc| self.class_at(class.file, &anc).filter(|&u| u != index))
                 .unwrap_or(index);
-            (unit, u32::from(node.text_range().start()))
+            (unit, u32::from(node.text_range().start()).saturating_sub(1))
         });
         let unit = self.read_unit(unit);
         merapi_model::ReadUnit::enter_at(model, (((unit + 1) as u64) << 32) | u64::from(pos), file)
