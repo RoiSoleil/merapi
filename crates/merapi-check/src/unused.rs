@@ -1663,7 +1663,7 @@ impl Short<'_> {
         }
     }
 
-    fn simple(&self, class: ClassId) -> String {
+    pub(crate) fn simple(&self, class: ClassId) -> String {
         if let Ok(info) = self.0.complete(class) {
             return info.simple_name.to_string();
         }

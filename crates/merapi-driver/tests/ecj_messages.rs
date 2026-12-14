@@ -13484,3 +13484,24 @@ fn annotation_members_cannot_override_like_ecj() {
         ]
     );
 }
+
+#[test]
+fn member_type_arguments_missing_like_ecj() {
+    let Some(lines) = ecj_problems(
+        &[(
+            "X.java",
+            "public class X<T> {\n  public class A<U> {\n    public class B<V> { }\n  }\n  void m() {\n    X<String>.A.B<String> bs;\n    X.A.B<String> b2;\n    X<String>.A b3;\n  }\n}\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "The member type X<String>.A must be parameterized, since it is qualified with a parameterized type",
+            "The member type X.A.B<String> must be qualified with a parameterized type, since it is not static",
+            "The member type X<String>.A must be parameterized, since it is qualified with a parameterized type",
+        ]
+    );
+}

@@ -1375,6 +1375,17 @@ impl Attr<'_, '_> {
         )
     }
 
+    fn ecj_member_args_missing(&self, ct: &ast::ClassType) -> bool {
+        let Some((ast::Type::ClassType(q), Type::Class(qc))) = self.parameterized_qualifier(ct)
+        else {
+            return false;
+        };
+        (q.type_arguments().is_none()
+            && !self.types().type_params(qc.class).is_empty()
+            && q.qualifier().is_some_and(|p| p.type_arguments().is_some()))
+            || self.ecj_member_args_missing(&q)
+    }
+
     fn validate_type_in(&mut self, node: &ast::Type, ty: &Type, check_raw: bool, is_outer: bool) {
         match (node, ty) {
             (ast::Type::ArrayType(a), Type::Array(c)) => {
@@ -1403,6 +1414,33 @@ impl Attr<'_, '_> {
                             .filter_map(|e| e.into_token())
                             .find(|t| t.kind() == merapi_syntax::SyntaxKind::DOT)
                             .map_or_else(|| start(ct.syntax()), |t| t.text_range().start());
+                        if self.syms().ecj {
+                            let mut top = ct.syntax().clone();
+                            while let Some(p) = top
+                                .parent()
+                                .filter(|p| p.kind() == merapi_syntax::SyntaxKind::CLASS_TYPE)
+                            {
+                                top = p;
+                            }
+                            let end = ct
+                                .name()
+                                .map_or(ct.syntax().text_range().end(), |n| n.text_range().end());
+                            let range = merapi_span::TextRange::new(start(&top), end);
+                            let member = match self.parameterized_qualifier(ct) {
+                                Some((_, qt)) => format!(
+                                    "{}.{}",
+                                    self.display(&qt),
+                                    crate::unused::Short(self.model()).simple(c.class)
+                                ),
+                                None => self.display(ty),
+                            };
+                            self.error(
+                                messages::IMPROPERLY_FORMED_TYPE_PARAM_MISSING,
+                                Span::new(self.cx.file, range),
+                                &[member],
+                            );
+                            return;
+                        }
                         let at = self.span_at(dot, ct.syntax());
                         self.error(messages::IMPROPERLY_FORMED_TYPE_PARAM_MISSING, at, &[]);
                         return;
@@ -1411,6 +1449,7 @@ impl Attr<'_, '_> {
                 }
                 let inner_raw = ct.type_arguments().filter(|_| {
                     !self.qualified_by_type_var(ct)
+                        && !(self.syms().ecj && self.ecj_member_args_missing(ct))
                         && (matches!(&c.outer, Some(Type::Class(o))
                             if o.args.is_empty()
                                 && !self.types().type_params(o.class).is_empty())
