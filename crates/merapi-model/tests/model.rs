@@ -919,6 +919,7 @@ impl merapi_model::SourceCompleter for Fixed {
             record_components: Box::new([]),
             source_file: Some("Src.java".into()),
             annotation_types: Box::new([]),
+            type_annos: None,
             annotation_meta: Default::default(),
         })
     }

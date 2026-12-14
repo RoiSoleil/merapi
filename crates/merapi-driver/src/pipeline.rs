@@ -1409,6 +1409,9 @@ pub fn compile(
             modules: module_options,
             multi_release: Some(levels.target),
             member_annotations: options.ecj.is_some(),
+            type_annotations: options.ecj.as_ref().is_some_and(|c| {
+                c.get("org.eclipse.jdt.core.compiler.annotation.nullanalysis") == "enabled"
+            }),
             unnamed_reads_module_path: options.ecj.is_some() && source_level >= 9,
             ecj_class_reader: options.ecj.is_some(),
         }) {

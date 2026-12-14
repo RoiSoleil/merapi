@@ -157,6 +157,33 @@ pub struct ClassInfo {
     pub source_file: Option<Symbol>,
     pub annotation_meta: AnnotationMeta,
     pub annotation_types: Box<[Symbol]>,
+    pub type_annos: Option<Box<TypeAnnos>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypeAnnoEntry {
+    pub target: u8,
+    pub index: u8,
+    pub sub: u8,
+    pub path: Box<[(u8, u8)]>,
+    pub ty: Symbol,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnnoSummary {
+    pub ty: Symbol,
+    pub value: Option<Box<[Symbol]>>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TypeAnnos {
+    pub class: Box<[TypeAnnoEntry]>,
+    pub class_annos: Box<[AnnoSummary]>,
+    pub fields: Box<[Box<[TypeAnnoEntry]>]>,
+    pub field_annos: Box<[Box<[AnnoSummary]>]>,
+    pub methods: Box<[Box<[TypeAnnoEntry]>]>,
+    pub method_annos: Box<[Box<[AnnoSummary]>]>,
+    pub method_defaults: Box<[Option<Box<[Symbol]>>]>,
 }
 
 impl ClassInfo {

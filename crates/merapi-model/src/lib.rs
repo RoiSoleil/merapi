@@ -26,8 +26,9 @@ pub use modules::{
     SourceModule, automatic_name, parse_add_exports, parse_add_reads, read_module_info,
 };
 pub use symbols::{
-    AnnotationMeta, ClassInfo, ConstValue, EnclosingMethodInfo, ExportsInfo, FieldInfo, MethodInfo,
-    ModuleInfo, Nesting, ParameterInfo, ProvidesInfo, RecordComponentInfo, RequiresInfo, Retention,
+    AnnoSummary, AnnotationMeta, ClassInfo, ConstValue, EnclosingMethodInfo, ExportsInfo,
+    FieldInfo, MethodInfo, ModuleInfo, Nesting, ParameterInfo, ProvidesInfo, RecordComponentInfo,
+    RequiresInfo, Retention, TypeAnnoEntry, TypeAnnos,
 };
 pub use types::{
     CapturedType, ClassType, InferVar, IntersectionType, PrimitiveType, Type, TypeContext,

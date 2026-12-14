@@ -768,6 +768,7 @@ impl merapi_model::SourceCompleter for Nested {
             source_file: Some(merapi_span::Symbol::intern("Outer.java")),
             annotation_types: Box::new([]),
             annotation_meta: Default::default(),
+            type_annos: None,
         })
     }
 }

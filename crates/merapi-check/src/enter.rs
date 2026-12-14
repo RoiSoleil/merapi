@@ -5141,6 +5141,7 @@ impl Sources {
                 .file_name()
                 .map(|n| Symbol::intern(&n.to_string_lossy())),
             annotation_types: Box::new([]),
+            type_annos: None,
             annotation_meta: if class_flags & Flags::ANNOTATION.0 != 0 {
                 self.annotation_meta(&scope, mods.as_ref())
             } else {

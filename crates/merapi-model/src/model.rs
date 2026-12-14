@@ -81,6 +81,7 @@ pub struct ModelOptions {
     pub modules: ModuleOptions,
     pub multi_release: Option<u32>,
     pub member_annotations: bool,
+    pub type_annotations: bool,
     pub unnamed_reads_module_path: bool,
     pub ecj_class_reader: bool,
 }
@@ -251,6 +252,7 @@ pub struct Model {
     track_reads: std::sync::atomic::AtomicBool,
     fail_complete: Vec<String>,
     member_annotations: bool,
+    type_annotations: bool,
     unnamed_reads_module_path: bool,
     ecj_class_reader: bool,
     pub(crate) classfile_notes:
@@ -496,6 +498,7 @@ impl Model {
             track_reads: std::sync::atomic::AtomicBool::new(false),
             fail_complete: Vec::new(),
             member_annotations: options.member_annotations,
+            type_annotations: options.type_annotations,
             unnamed_reads_module_path: options.unnamed_reads_module_path,
             ecj_class_reader: options.ecj_class_reader,
             classfile_notes: parking_lot::Mutex::new(Vec::new()),
@@ -644,6 +647,10 @@ impl Model {
 
     pub(crate) fn ecj_class_reader(&self) -> bool {
         self.ecj_class_reader
+    }
+
+    pub(crate) fn collect_type_annotations(&self) -> bool {
+        self.type_annotations
     }
 
     pub fn completion_fails(&self, class: ClassId) -> bool {

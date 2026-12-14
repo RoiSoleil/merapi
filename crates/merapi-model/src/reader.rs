@@ -43,6 +43,95 @@ fn annotation_type_list(
     Ok(out)
 }
 
+fn type_anno_entries(
+    cp: &ConstantPool<'_>,
+    annotations: &TypeAnnotations<'_>,
+    out: &mut Vec<crate::symbols::TypeAnnoEntry>,
+) -> std::result::Result<(), String> {
+    for ta in annotations.iter() {
+        let ta = ta.map_err(fmt_err)?;
+        let (index, sub) = match ta.target_info {
+            TargetInfo::TypeParameter { index } => (index, 0),
+            TargetInfo::Supertype { index } => (index as u8, (index >> 8) as u8),
+            TargetInfo::TypeParameterBound {
+                type_parameter,
+                bound,
+            } => (type_parameter, bound),
+            TargetInfo::FormalParameter { index } => (index, 0),
+            TargetInfo::Throws { type_index } => (type_index as u8, 0),
+            TargetInfo::Empty => (0, 0),
+            _ => continue,
+        };
+        let path: Vec<(u8, u8)> = ta
+            .target_path
+            .iter()
+            .map(|e| (e.kind, e.argument_index))
+            .collect();
+        out.push(crate::symbols::TypeAnnoEntry {
+            target: ta.target_type,
+            index,
+            sub,
+            path: path.into_boxed_slice(),
+            ty: sym(cp.utf8(ta.annotation.type_index).map_err(fmt_err)?)?,
+        });
+    }
+    Ok(())
+}
+
+fn element_names(
+    cp: &ConstantPool<'_>,
+    value: merapi_classfile::ElementValue<'_>,
+) -> std::result::Result<Vec<Symbol>, String> {
+    let mut names = Vec::new();
+    let mut push = |v: &merapi_classfile::ElementValue<'_>| -> std::result::Result<(), String> {
+        match v {
+            merapi_classfile::ElementValue::Enum { const_name, .. } => {
+                names.push(sym(cp.utf8(*const_name).map_err(fmt_err)?)?);
+            }
+            merapi_classfile::ElementValue::Const { tag: b'Z', index } => {
+                let on =
+                    matches!(cp.get(*index), Ok(merapi_classfile::Constant::Integer(i)) if i != 0);
+                names.push(Symbol::intern(if on { "true" } else { "false" }));
+            }
+            _ => {}
+        }
+        Ok(())
+    };
+    match value {
+        merapi_classfile::ElementValue::Array(values) => {
+            for v in values.iter() {
+                push(&v.map_err(fmt_err)?)?;
+            }
+        }
+        v => push(&v)?,
+    }
+    Ok(names)
+}
+
+fn anno_summaries(
+    cp: &ConstantPool<'_>,
+    annotations: &Annotations<'_>,
+    out: &mut Vec<crate::symbols::AnnoSummary>,
+) -> std::result::Result<(), String> {
+    for a in annotations.iter() {
+        let a = a.map_err(fmt_err)?;
+        let mut value = None;
+        for pair in a.elements.iter() {
+            let pair = pair.map_err(fmt_err)?;
+            if sym(cp.utf8(pair.name_index).map_err(fmt_err)?)?.as_str() != "value" {
+                continue;
+            }
+            let names = element_names(cp, pair.value)?;
+            value = Some(names.into_boxed_slice());
+        }
+        out.push(crate::symbols::AnnoSummary {
+            ty: sym(cp.utf8(a.type_index).map_err(fmt_err)?)?,
+            value,
+        });
+    }
+    Ok(())
+}
+
 fn requires_identity(
     cp: &ConstantPool<'_>,
     annotations: &Annotations<'_>,
@@ -624,6 +713,14 @@ fn read_class_inner(
     };
     let mut annotation_meta = AnnotationMeta::default();
     let mut class_annotation_types: Vec<Symbol> = Vec::new();
+    let collect_types = model.collect_type_annotations();
+    let mut class_type_annos: Vec<crate::symbols::TypeAnnoEntry> = Vec::new();
+    let mut class_anno_summaries: Vec<crate::symbols::AnnoSummary> = Vec::new();
+    let mut field_type_annos: Vec<Box<[crate::symbols::TypeAnnoEntry]>> = Vec::new();
+    let mut field_anno_summaries: Vec<Box<[crate::symbols::AnnoSummary]>> = Vec::new();
+    let mut method_type_annos: Vec<Box<[crate::symbols::TypeAnnoEntry]>> = Vec::new();
+    let mut method_anno_summaries: Vec<Box<[crate::symbols::AnnoSummary]>> = Vec::new();
+    let mut method_defaults: Vec<Option<Box<[Symbol]>>> = Vec::new();
     let mut class_identity = 0u64;
     for raw in cf.attributes.iter() {
         let attribute = match raw.decode(cp) {
@@ -713,11 +810,17 @@ fn read_class_inner(
             Attribute::RuntimeVisibleTypeAnnotations(a)
             | Attribute::RuntimeInvisibleTypeAnnotations(a) => {
                 identity_type_params(cp, &a, 0x00, &mut class_identity)?;
+                if collect_types {
+                    type_anno_entries(cp, &a, &mut class_type_annos)?;
+                }
             }
             Attribute::RuntimeVisibleAnnotations(a) | Attribute::RuntimeInvisibleAnnotations(a)
                 if collect_annotations =>
             {
                 class_annotation_types.extend(annotation_type_list(cp, &a)?);
+                if collect_types {
+                    anno_summaries(cp, &a, &mut class_anno_summaries)?;
+                }
             }
             _ => {}
         }
@@ -883,6 +986,8 @@ fn read_class_inner(
         let mut fsig = None;
         let mut const_index = None;
         let mut field_annotation_types: Vec<Symbol> = Vec::new();
+        let mut field_annos: Vec<crate::symbols::TypeAnnoEntry> = Vec::new();
+        let mut field_summaries: Vec<crate::symbols::AnnoSummary> = Vec::new();
         for raw in f.attributes.iter() {
             let attribute = match raw.decode(cp) {
                 Ok(a) => a,
@@ -909,9 +1014,22 @@ fn read_class_inner(
                     if collect_annotations =>
                 {
                     field_annotation_types.extend(annotation_type_list(cp, &a)?);
+                    if collect_types {
+                        anno_summaries(cp, &a, &mut field_summaries)?;
+                    }
+                }
+                Attribute::RuntimeVisibleTypeAnnotations(a)
+                | Attribute::RuntimeInvisibleTypeAnnotations(a)
+                    if collect_types =>
+                {
+                    type_anno_entries(cp, &a, &mut field_annos)?;
                 }
                 _ => {}
             }
+        }
+        if collect_types {
+            field_type_annos.push(field_annos.into_boxed_slice());
+            field_anno_summaries.push(field_summaries.into_boxed_slice());
         }
         fflags |= extra.0;
         let ty = match fsig {
@@ -982,6 +1100,9 @@ fn read_class_inner(
         let mut method_annotation_types: Vec<Symbol> = Vec::new();
         let mut merged_parameter_annotation_types: Vec<Vec<Symbol>> = Vec::new();
         let mut receiver_annotation_types: Vec<Symbol> = Vec::new();
+        let mut method_annos: Vec<crate::symbols::TypeAnnoEntry> = Vec::new();
+        let mut method_summaries: Vec<crate::symbols::AnnoSummary> = Vec::new();
+        let mut method_default = None;
         if let Some(c) = collector.as_mut() {
             c.begin_method(mname, mdesc, m.access_flags);
         }
@@ -1011,12 +1132,20 @@ fn read_class_inner(
                         exceptions.push(Type::class(reader.class_ref(&n)));
                     }
                 }
-                Attribute::AnnotationDefault(_) => mflags |= Flags::ANNOTATION_DEFAULT,
+                Attribute::AnnotationDefault(v) => {
+                    mflags |= Flags::ANNOTATION_DEFAULT;
+                    if collect_types {
+                        method_default = Some(element_names(cp, v)?.into_boxed_slice());
+                    }
+                }
                 Attribute::RuntimeVisibleAnnotations(a)
                 | Attribute::RuntimeInvisibleAnnotations(a)
                     if collect_annotations =>
                 {
                     method_annotation_types.extend(annotation_type_list(cp, &a)?);
+                    if collect_types {
+                        anno_summaries(cp, &a, &mut method_summaries)?;
+                    }
                 }
                 Attribute::RuntimeVisibleParameterAnnotations(table)
                 | Attribute::RuntimeInvisibleParameterAnnotations(table) => {
@@ -1040,6 +1169,9 @@ fn read_class_inner(
                 Attribute::RuntimeVisibleTypeAnnotations(a)
                 | Attribute::RuntimeInvisibleTypeAnnotations(a) => {
                     identity_type_params(cp, &a, 0x01, &mut identity_vars)?;
+                    if collect_types {
+                        type_anno_entries(cp, &a, &mut method_annos)?;
+                    }
                     if collect_annotations {
                         for ta in a.iter() {
                             let ta = ta.map_err(fmt_err)?;
@@ -1188,6 +1320,11 @@ fn read_class_inner(
                 mflags |= Flags::REQUIRES_IDENTITY;
             }
         }
+        if collect_types {
+            method_type_annos.push(method_annos.into_boxed_slice());
+            method_anno_summaries.push(method_summaries.into_boxed_slice());
+            method_defaults.push(method_default);
+        }
         methods.push(MethodInfo {
             name: mname,
             descriptor: mdesc,
@@ -1260,6 +1397,17 @@ fn read_class_inner(
         source_file,
         annotation_meta,
         annotation_types: class_annotation_types.into_boxed_slice(),
+        type_annos: collect_types.then(|| {
+            Box::new(crate::symbols::TypeAnnos {
+                class: class_type_annos.into_boxed_slice(),
+                class_annos: class_anno_summaries.into_boxed_slice(),
+                fields: field_type_annos.into_boxed_slice(),
+                field_annos: field_anno_summaries.into_boxed_slice(),
+                methods: method_type_annos.into_boxed_slice(),
+                method_annos: method_anno_summaries.into_boxed_slice(),
+                method_defaults: method_defaults.into_boxed_slice(),
+            })
+        }),
     };
     Ok((info, collector.and_then(|c| c.finish(cp))))
 }
