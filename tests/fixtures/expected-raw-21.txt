@@ -379,6 +379,7 @@ errors/ambiguous-static-import-field
 errors/annotated-type-qualifier
 errors/annotation-decl-modifier-position
 errors/annotation-element-modifiers
+errors/annotation-header-location
 errors/annotation-locals
 errors/annotation-targets
 errors/anon-init-exceptions
@@ -387,6 +388,8 @@ errors/anon-init-twr-close
 errors/array-creation-with-type-arguments
 errors/array-dimension-limit
 errors/assign-non-variable
+errors/bad-class-file-annotation
+errors/bad-class-file-annotation-on-demand
 errors/bad-class-file-anon-supertype-bad-version
 errors/bad-class-file-anon-supertype-cycle
 errors/bad-class-file-anon-supertype-intermediate

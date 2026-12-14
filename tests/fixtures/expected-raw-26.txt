@@ -381,6 +381,7 @@ errors/ambiguous-static-import-field
 errors/annotated-type-qualifier
 errors/annotation-decl-modifier-position
 errors/annotation-element-modifiers
+errors/annotation-header-location
 errors/annotation-locals
 errors/annotation-targets
 errors/anon-init-exceptions
@@ -390,6 +391,8 @@ errors/anonymous-reads-blank-final-before-init
 errors/array-creation-with-type-arguments
 errors/array-dimension-limit
 errors/assign-non-variable
+errors/bad-class-file-annotation
+errors/bad-class-file-annotation-on-demand
 errors/bad-class-file-anon-supertype-bad-version
 errors/bad-class-file-anon-supertype-cycle
 errors/bad-class-file-anon-supertype-intermediate
@@ -402,6 +405,7 @@ errors/bad-class-file-enclosing-method
 errors/bad-class-file-enclosing-owner
 errors/bad-class-file-generic-method
 errors/bad-class-file-import
+errors/bad-class-file-import-member
 errors/bad-class-file-import-order
 errors/bad-class-file-local-owner
 errors/bad-class-file-mref

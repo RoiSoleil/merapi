@@ -376,6 +376,13 @@ impl Attr<'_, '_> {
             }
         }
         if let Some(c) = self.scope.resolve_dotted(&segments, a.syntax()) {
+            if !ecj
+                && crate::enter::is_bad_class_file(self.model(), c)
+                && let Some(d) = self.bad_annotation_class(a, c, &segments, &tokens, &name)
+            {
+                self.diags.push(d);
+                return None;
+            }
             return Some(c);
         }
         let first = tokens.first()?;
@@ -393,12 +400,8 @@ impl Attr<'_, '_> {
         }
         if segments.len() == 1 {
             let at = node_span(file, first.text_range().start(), name.syntax());
-            let location = self.location();
-            self.error(
-                messages::CANT_RESOLVE_TYPE,
-                at,
-                &[segments[0].clone(), location],
-            );
+            let (key, args) = self.cant_resolve_annotation(a, &segments[0]);
+            self.error(key, at, &args);
         } else if self.cx.sources.options.ecj.active {
             let ranges: Vec<TextRange> = tokens.iter().map(|t| t.text_range()).collect();
             if let Some((shown, at)) =
@@ -421,6 +424,97 @@ impl Attr<'_, '_> {
             self.error(messages::PACKAGE_DOES_NOT_EXIST, at, &[prefix]);
         }
         None
+    }
+
+    fn bad_annotation_class(
+        &self,
+        a: &ast::Annotation,
+        c: ClassId,
+        segments: &[String],
+        tokens: &[merapi_syntax::SyntaxToken],
+        name: &ast::Name,
+    ) -> Option<Diagnostic> {
+        let file = self.cx.file;
+        let model = self.model();
+        if segments.len() > 1 {
+            let dot = name
+                .syntax()
+                .children_with_tokens()
+                .filter_map(|e| e.into_token())
+                .filter(|t| t.kind() == DOT)
+                .last()?;
+            let at = node_span(file, dot.text_range().start(), name.syntax());
+            let sources = self.cx.sources;
+            return crate::enter::bad_member_class_file(
+                model,
+                c,
+                at,
+                messages::CANT_RESOLVE_TYPE,
+                |outer| sources.location(model, outer),
+            );
+        }
+        let at = node_span(file, tokens.first()?.text_range().start(), name.syntax());
+        let simple = Symbol::intern(&segments[0]);
+        let single = self
+            .cx
+            .sources
+            .scope(model, self.cx.scope.file_index)
+            .single
+            .get(&simple)
+            == Some(&c);
+        if single {
+            return crate::enter::bad_class_file(model, c, at);
+        }
+        let mut d = crate::enter::bad_class_file(model, c, at)?;
+        let (key, args) = self.cant_resolve_annotation(a, &segments[0]);
+        let fallback = args
+            .into_iter()
+            .fold(Diagnostic::error(key), |f, arg| f.arg(arg));
+        d.fallback = vec![fallback.at(at)];
+        Some(d)
+    }
+
+    fn cant_resolve_annotation(
+        &self,
+        a: &ast::Annotation,
+        simple: &str,
+    ) -> (merapi_diag::MessageKey, Vec<String>) {
+        match self.header_annotation_outer(a) {
+            Some(None) => (
+                messages::CANT_RESOLVE_TYPE_NO_LOCATION,
+                vec![simple.to_string()],
+            ),
+            Some(Some(outer)) => (
+                messages::CANT_RESOLVE_TYPE,
+                vec![simple.to_string(), self.types().location(outer)],
+            ),
+            None => (
+                messages::CANT_RESOLVE_TYPE,
+                vec![simple.to_string(), self.location()],
+            ),
+        }
+    }
+
+    fn header_annotation_outer(&self, a: &ast::Annotation) -> Option<Option<ClassId>> {
+        if self.cx.sources.options.ecj.active {
+            return None;
+        }
+        let parent = a.syntax().parent()?;
+        let decl = if parent.kind() == MODIFIERS {
+            parent.parent()?
+        } else if ast::TypeParameter::cast(parent.clone()).is_some() {
+            parent.parent()?.parent()?
+        } else {
+            parent
+        };
+        ast::TypeDecl::cast(decl.clone())?;
+        let sources = self.cx.sources;
+        let index = sources.class_at(self.cx.scope.file_index, &decl)?;
+        Some(
+            sources.classes()[index]
+                .outer
+                .map(|o| sources.classes()[o].id),
+        )
     }
 
     fn is_annotation_type(&self, c: ClassId) -> bool {

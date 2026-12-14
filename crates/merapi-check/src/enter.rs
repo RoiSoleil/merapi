@@ -2742,7 +2742,7 @@ impl Sources {
                 }
                 continue;
             }
-            if class_segments >= 2 {
+            if class_segments >= 2 && (self.options.ecj.active || !is_bad_class_file(model, class)) {
                 let canonical = self.canonical_name(model, class);
                 if canonical != texts[..class_segments].join(".") {
                     scope.diagnostics.push(
