@@ -64,6 +64,7 @@ impl Types<'_> {
         if let (Type::Class(c), Type::Class(g)) = (t, member)
             && c.outer.is_none()
             && g.outer.is_none()
+            && formals.len() == c.args.len()
         {
             let mut out = Vec::with_capacity(g.args.len());
             for arg in g.args.iter() {
@@ -467,5 +468,118 @@ fn all_params(t: &Type) -> Vec<Type> {
             out
         }
         _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use merapi_model::{
+        ClassId, ClassInfo, ClassSource, Flags, Model, ModelOptions, ModuleId, Nesting,
+        PrimitiveType, SourceCompleter, Type, TypeVarId, TypeVarInfo, TypeVarOwner,
+    };
+    use merapi_span::Symbol;
+
+    use crate::types::Types;
+
+    struct Variadic {
+        count: usize,
+    }
+
+    impl SourceCompleter for Variadic {
+        fn complete(&self, model: &Model, class: ClassId) -> merapi_model::Result<ClassInfo> {
+            let params: Vec<TypeVarId> = (0..self.count)
+                .map(|i| TypeVarId {
+                    class,
+                    index: i as u32,
+                })
+                .collect();
+            let type_vars: Vec<TypeVarInfo> = params
+                .iter()
+                .map(|_| TypeVarInfo {
+                    name: Symbol::intern("T"),
+                    owner: TypeVarOwner::Class(class),
+                    class_bound: None,
+                    interface_bounds: Box::new([]),
+                    requires_identity: false,
+                    bound_diagnosed: false,
+                })
+                .collect();
+            Ok(ClassInfo {
+                name: model.class_name(class),
+                module: model.class_module(class),
+                package: model.class_package(class),
+                major_version: 69,
+                minor_version: 0,
+                flags: Flags::PUBLIC,
+                simple_name: Symbol::intern("C"),
+                nesting: Nesting::TopLevel,
+                superclass: None,
+                interfaces: Box::new([]),
+                type_params: params.into_boxed_slice(),
+                type_vars: type_vars.into_boxed_slice(),
+                generic_signature: true,
+                fields: Box::new([]),
+                methods: Box::new([]),
+                member_classes: Box::new([]),
+                member_names: Box::new([]),
+                enclosing_method: None,
+                nest_host: None,
+                nest_members: Box::new([]),
+                permitted_subclasses: Box::new([]),
+                record_components: Box::new([]),
+                source_file: None,
+                annotation_meta: Default::default(),
+                annotation_types: Box::new([]),
+                type_annos: None,
+            })
+        }
+    }
+
+    #[test]
+    fn instantiated_member_params_aligns_mismatched_arities() {
+        let model = Model::new(ModelOptions::default()).unwrap();
+        let define = |name: &str, count: usize| {
+            model
+                .define_class(
+                    ModuleId::UNNAMED,
+                    name,
+                    ClassSource::Source(Arc::new(Variadic { count })),
+                )
+                .unwrap()
+        };
+        let two = define("q/Two", 2);
+        let one = define("q/One", 1);
+        let base = define("q/Base", 1);
+        let types = Types::new(&model);
+        let int = Type::Primitive(PrimitiveType::Int);
+        let long = Type::Primitive(PrimitiveType::Long);
+        let site_two = Type::parameterized(two, vec![int.clone()], None);
+        let member_two = Type::parameterized(
+            base,
+            vec![Type::TypeVar(TypeVarId {
+                class: two,
+                index: 1,
+            })],
+            None,
+        );
+        assert_eq!(
+            types.instantiated_member_params(&site_two, two, &member_two),
+            vec![int.clone()]
+        );
+        let site_one = Type::parameterized(one, vec![int.clone(), long.clone()], None);
+        let member_one = Type::parameterized(
+            base,
+            vec![Type::TypeVar(TypeVarId {
+                class: one,
+                index: 0,
+            })],
+            None,
+        );
+        assert_eq!(
+            types.instantiated_member_params(&site_one, one, &member_one),
+            vec![long]
+        );
     }
 }
