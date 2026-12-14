@@ -199,7 +199,7 @@ pub struct ConstantPoolBuilder {
     bootstrap: Vec<(u16, Vec<u16>)>,
     bootstrap_map: HashMap<(u16, Vec<u16>), u16, FxBuild>,
     names: Vec<(&'static str, u16)>,
-    member_slots: Vec<Option<Option<(u16, u8)>>>,
+    member_slots: Vec<Option<(u16, u8)>>,
     overflow: bool,
     too_long: bool,
 }
@@ -324,7 +324,11 @@ impl ConstantPoolBuilder {
 
     pub fn utf8(&mut self, s: &str) -> u16 {
         let bytes = s.as_bytes();
-        if bytes.is_ascii() && !bytes.contains(&0) {
+        if bytes.is_ascii() {
+            if !bytes.contains(&0) {
+                return self.utf8_bytes(bytes);
+            }
+        } else if !bytes.iter().any(|&b| b == 0 || b >= 0xF0) {
             return self.utf8_bytes(bytes);
         }
         let mut b = Vec::with_capacity(bytes.len());
@@ -507,16 +511,16 @@ impl ConstantPoolBuilder {
         if let Some(cell) = self.member_slots.get(i)
             && let Some(slots) = *cell
         {
-            return slots;
+            return Some(slots);
         }
         let slots = self
             .member_at(index)
-            .and_then(|(_, _, d)| descriptor_slots(d));
+            .and_then(|(_, _, d)| descriptor_slots(d))?;
         if self.member_slots.len() <= i {
             self.member_slots.resize(i + 1, None);
         }
         self.member_slots[i] = Some(slots);
-        slots
+        Some(slots)
     }
 
     pub fn member_at(&self, index: u16) -> Option<(&[u8], &[u8], &[u8])> {
@@ -594,5 +598,19 @@ mod tests {
         let mut q = ConstantPoolBuilder::new();
         q.string(&"\0".repeat(40_000));
         assert!(q.has_too_long_utf8());
+    }
+
+    #[test]
+    fn member_slots_caches_only_resolved_members() {
+        let mut p = ConstantPoolBuilder::new();
+        let class = p.class("C");
+        assert_eq!(p.utf8("m"), 3);
+        assert_eq!(p.utf8("()V"), 4);
+        let nt = (p.len() + 1) as u16;
+        let member = p.add(PoolEntry::Methodref(class, nt));
+        assert_eq!(member, 5);
+        assert_eq!(p.member_slots(member), None);
+        assert_eq!(p.name_and_type("m", "()V"), nt);
+        assert_eq!(p.member_slots(member), Some((0, 0)));
     }
 }
