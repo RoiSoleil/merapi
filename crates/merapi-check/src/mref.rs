@@ -3344,6 +3344,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 expression: true,
                 can_complete_normally: true,
                 from_method_ref: true,
+                implicit_params: false,
                 locals: (first, last_local),
                 extra: Vec::new(),
             })),

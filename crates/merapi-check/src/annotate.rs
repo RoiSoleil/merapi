@@ -1307,9 +1307,10 @@ impl Attr<'_, '_> {
         ty: Option<&ast::Type>,
         kind: DeclKind,
         name: &str,
-    ) -> Vec<PathAnno> {
+    ) -> Vec<Compound> {
+        let mut decl = Vec::new();
         if mods.is_some_and(|m| m.annotations().next().is_some()) {
-            let _ = self.annotate(mods, kind, name);
+            decl = self.annotate(mods, kind, name).decl;
             let moved = VALIDATION.with(|v| std::mem::take(&mut *v.borrow_mut()));
             self.diags.extend(moved);
         }
@@ -1324,7 +1325,7 @@ impl Attr<'_, '_> {
             self.no_static_fallback = saved;
             self.defer_type_annotation_diags(mark);
         }
-        out
+        decl
     }
 
     pub(crate) fn collect_type_annos(

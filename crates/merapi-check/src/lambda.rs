@@ -834,6 +834,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let ty = param_types.get(i).cloned().unwrap_or(Type::Error);
             let mut param_annos = Vec::new();
             let mut param_preceding_len = 0usize;
+            let mut decl_annos = Vec::new();
             if !speculative {
                 let var = p.ty().is_none_or(|t| {
                     matches!(&t, ast::Type::ClassType(c) if c.qualifier().is_none()
@@ -841,7 +842,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 });
                 let shown = ast::token_name(&tok).to_string();
                 let explicit = if var { None } else { p.ty() };
-                self.body_annotations(
+                decl_annos = self.body_annotations(
                     p.modifiers().as_ref(),
                     explicit.as_ref(),
                     if var && p.ty().is_some() {
@@ -939,6 +940,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 scope.retain(|&x| x != id);
             }
             self.locals[id.index()].annos = param_annos;
+            self.locals[id.index()].decl_annos = decl_annos;
             params.push(id);
             preceding_lens.push(param_preceding_len);
         }
@@ -1428,6 +1430,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 expression: body.expression,
                 can_complete_normally: body.can_complete,
                 from_method_ref: false,
+                implicit_params: is_implicit(l),
                 locals: (first_local, last_local),
                 extra: Vec::new(),
             })),

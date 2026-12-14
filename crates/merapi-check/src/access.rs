@@ -556,6 +556,7 @@ impl Rewrite<'_> {
             is_final: false,
             kind: VarKind::Local,
             annos: Vec::new(),
+            decl_annos: Vec::new(),
         });
         Expr::new(ExprKind::Local(id), ty, pos)
     }
@@ -1039,6 +1040,7 @@ fn accessor_body(model: &Model, a: &Accessor, pos: TextSize) -> MethodUnit {
             is_final: false,
             kind: VarKind::Param,
             annos: Vec::new(),
+            decl_annos: Vec::new(),
         })
         .collect();
     let local = |i: usize| Expr::new(ExprKind::Local(LocalId(i as u32)), params[i].clone(), pos);

@@ -275,6 +275,7 @@ impl Sources {
                     is_final: false,
                     kind: VarKind::CatchParam,
                     annos: Vec::new(),
+                    decl_annos: Vec::new(),
                 });
                 ids += 1;
                 stmts.push(Stmt {

@@ -913,6 +913,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             is_final,
             kind: VarKind::Binding,
             annos: Vec::new(),
+            decl_annos: Vec::new(),
         });
         self.info.push(LocalInfo {
             is_final,

@@ -223,6 +223,7 @@ impl<'a, 't> Tp<'a, 't> {
             is_final: false,
             kind,
             annos: Vec::new(),
+            decl_annos: Vec::new(),
         });
         id
     }

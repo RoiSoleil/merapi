@@ -35,6 +35,7 @@ pub struct LocalVar {
     pub is_final: bool,
     pub kind: VarKind,
     pub annos: Vec<crate::annotate::PathAnno>,
+    pub decl_annos: Vec<crate::annotate::Compound>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -347,6 +348,7 @@ pub struct Lambda {
     pub expression: bool,
     pub can_complete_normally: bool,
     pub from_method_ref: bool,
+    pub implicit_params: bool,
     pub locals: (u32, u32),
     pub extra: Vec<LocalId>,
 }

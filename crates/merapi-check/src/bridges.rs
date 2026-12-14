@@ -700,6 +700,7 @@ pub fn bridges(
                     is_final: false,
                     kind: VarKind::Param,
                     annos: Vec::new(),
+                    decl_annos: Vec::new(),
                 });
             }
             let via_super = impl_owner != class;

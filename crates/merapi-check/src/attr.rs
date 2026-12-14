@@ -511,6 +511,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             is_final: info.is_final,
             kind: info.kind,
             annos: Vec::new(),
+            decl_annos: Vec::new(),
         });
         self.info.push(info);
         if !unnamed && let Some(scope) = self.scopes.last_mut() {
@@ -529,6 +530,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             is_final: false,
             kind: VarKind::Local,
             annos: Vec::new(),
+            decl_annos: Vec::new(),
         });
         self.info.push(LocalInfo {
             is_final: false,
@@ -1701,6 +1703,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let is_final = decl.modifiers().is_some_and(|m| m.has(FINAL_KW));
         let ty_node = decl.ty();
         let is_var_decl = matches!(&ty_node, Some(ast::Type::ClassType(c)) if self.is_var_type(c));
+        let mut decl_annos = Vec::new();
         if !self.speculative {
             let name = decl
                 .declarators()
@@ -1710,7 +1713,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .unwrap_or_default();
             let kind = crate::annotate::DeclKind::Local { var: is_var_decl };
             let ty = if is_var_decl { None } else { ty_node.as_ref() };
-            self.body_annotations(decl.modifiers().as_ref(), ty, kind, &name);
+            decl_annos = self.body_annotations(decl.modifiers().as_ref(), ty, kind, &name);
         }
         let diag_mark = self.diags.len();
         let base = match (&ty_node, is_var_decl) {
@@ -1781,6 +1784,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.defer_type_annotation_diags(mark);
                 }
                 self.locals[local.index()].annos = annos;
+                self.locals[local.index()].decl_annos = decl_annos.clone();
                 let init = init_node.as_ref().map(|e| self.initializer(e, &ty));
                 if is_final && (ty.is_primitive() || self.syms().is_string(&ty)) {
                     self.info[local.index()].constant =
