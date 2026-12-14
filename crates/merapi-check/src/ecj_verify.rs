@@ -874,6 +874,23 @@ impl Verifier<'_, '_> {
                         }
                     }
                 }
+                if self.cx.info.flags.contains(Flags::ANNOTATION)
+                    && let Some(last) = matching.last()
+                {
+                    clashes.push(
+                        Diagnostic::error(crate::messages::INTF_ANNOTATION_MEMBER_CLASH)
+                            .arg(format!(
+                                "{}.{}({})",
+                                self.short_type(&last.decl),
+                                last.name,
+                                self.params_str(last, &last.sig.params)
+                            ))
+                            .arg(self.short_type(&cm.decl))
+                            .at(self.ecj_method_span(cm.id.index as usize)),
+                    );
+                    plans.push((cm.id.index as usize, clashes, Vec::new()));
+                    continue;
+                }
                 let skip = self.overridden_inherited(&matching);
                 let mut checked = Vec::new();
                 for (m, overridden) in matching.iter().zip(skip).rev() {

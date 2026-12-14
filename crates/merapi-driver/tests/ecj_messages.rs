@@ -13463,3 +13463,24 @@ fn duplicate_types_like_ecj() {
         ]
     );
 }
+
+#[test]
+fn annotation_members_cannot_override_like_ecj() {
+    let Some(lines) = ecj_problems(
+        &[(
+            "A.java",
+            "@interface A { int hashCode(); String toString(); Class<?> annotationType(); boolean equals(); }\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "The annotation type A cannot override the method Annotation.hashCode()",
+            "The annotation type A cannot override the method Annotation.toString()",
+            "The annotation type A cannot override the method Annotation.annotationType()",
+        ]
+    );
+}

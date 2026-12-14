@@ -3057,7 +3057,7 @@ fn check_annotation_decl(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, d: &ast::Ann
             );
         }
         let has_params = md.parameters().is_some_and(|l| l.params().next().is_some());
-        if !has_params {
+        if !has_params && !cx.sources.options.ecj.active {
             let annotation = cx.model.find("java/lang/annotation/Annotation");
             for owner in annotation.into_iter().chain([cx.syms.object]) {
                 let clash = cx
