@@ -2342,6 +2342,18 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.convert_args(&cand, phase, args, pos)
         };
         let super_call = matches!(site, Site::Super);
+        if super_call
+            && self.cx.sources.options.ecj.super_invocation
+            && self.lambda.is_none()
+            && let crate::attr::OwnerDesc::Method {
+                name: owner,
+                params,
+            } = self.owner
+            && owner.as_str() == name
+            && *params == *cand.params
+        {
+            self.ecj_super_invocation = true;
+        }
         if super_call && cand.flags.contains(Flags::ABSTRACT) {
             let desc = format!("{}({})", name, self.types().display_list(&cand.params));
             let owner = self.types().class_symbol(cand.owner);

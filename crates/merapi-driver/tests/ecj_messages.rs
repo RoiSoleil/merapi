@@ -14379,3 +14379,85 @@ The method n() of type new E(){} must override or implement a supertype method
 "#,
     );
 }
+
+#[test]
+fn overrides_without_super_invocation_warn_like_ecj() {
+    ecj_exact_args(
+        "class Y<E> { <U extends E> U foo() { return null; } void bar(int... a) {} static void st() {} void baz(E e) {} void q(java.util.List<String> l) {} void r() {} void s() {} }
+class T<V> extends Y<V> {
+	@Override <W extends V> W foo() { return null; }
+	@Override void bar(int... a) { super.bar(a); }
+	@Override void baz(V e) { Runnable r = () -> super.baz(e); }
+	@Override void q(java.util.List l) { super.q(l); }
+	@Override void r() { new Object() { void r() { T.super.r(); } }; }
+	@Override void s() { T.super.s(); }
+}
+abstract class Z extends Y<String> { abstract void r(); }
+",
+        &["-warn:+super"],
+        r#"----------
+1. WARNING in T.java (at line 3)
+	@Override <W extends V> W foo() { return null; }
+	                          ^^^^^
+The method T<V>.foo() is overriding a method without making a super invocation
+----------
+2. WARNING in T.java (at line 5)
+	@Override void baz(V e) { Runnable r = () -> super.baz(e); }
+	               ^^^^^^^^
+The method T<V>.baz(V) is overriding a method without making a super invocation
+----------
+3. WARNING in T.java (at line 5)
+	@Override void baz(V e) { Runnable r = () -> super.baz(e); }
+	                                   ^
+The value of the local variable r is not used
+----------
+4. WARNING in T.java (at line 6)
+	@Override void q(java.util.List l) { super.q(l); }
+	               ^^^^^^^^^^^^^^^^^^^
+The method T<V>.q(List) is overriding a method without making a super invocation
+----------
+5. WARNING in T.java (at line 6)
+	@Override void q(java.util.List l) { super.q(l); }
+	                 ^^^^^^^^^^^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+6. WARNING in T.java (at line 6)
+	@Override void q(java.util.List l) { super.q(l); }
+	                                             ^
+Type safety: The expression of type List needs unchecked conversion to conform to List<String>
+----------
+7. WARNING in T.java (at line 7)
+	@Override void r() { new Object() { void r() { T.super.r(); } }; }
+	               ^^^
+The method T<V>.r() is overriding a method without making a super invocation
+----------
+8. WARNING in T.java (at line 7)
+	@Override void r() { new Object() { void r() { T.super.r(); } }; }
+	                                         ^^^
+The method r() from the type new Object(){} is never used locally
+----------
+9. WARNING in T.java (at line 10)
+	abstract class Z extends Y<String> { abstract void r(); }
+	                                                   ^^^
+The method Z.r() is overriding a method without making a super invocation
+----------
+9 problems (9 warnings)
+"#,
+    );
+}
+
+#[test]
+fn static_methods_and_record_accessors_do_not_miss_super_invocations() {
+    ecj_exact_args(
+        "class Y { static void st() {} }
+class T extends Y {
+	static void st() {}
+}
+record R(int x) {
+	public int x() { return x; }
+}
+",
+        &["-warn:+super"],
+        "",
+    );
+}

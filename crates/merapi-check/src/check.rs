@@ -387,6 +387,42 @@ impl ClassCx<'_> {
         );
     }
 
+    pub(crate) fn ecj_missing_super_invocation(&self, index: usize) -> Option<Diagnostic> {
+        let minfo = self.info.methods.get(index)?;
+        if minfo.is_constructor() || minfo.flags.contains(Flags::STATIC) {
+            return None;
+        }
+        let m = Meth {
+            owner: self.class,
+            index,
+            info: minfo,
+        };
+        let (overriding, implementing) = self
+            .ecj_current_plan(index)
+            .map_or((false, false), |(_, checked)| {
+                self.ecj_override_kind(&m, checked)
+            });
+        if implementing || !overriding {
+            return None;
+        }
+        let params = minfo
+            .params
+            .iter()
+            .map(|p| self.types.display(p))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let pos = self.method_pos(index).unwrap_or_else(|| self.class_pos());
+        Some(
+            Diagnostic::warning(crate::ecj_messages::OVERRIDING_WITHOUT_SUPER_INVOCATION)
+                .arg(format!(
+                    "{}.{}({params})",
+                    self.ecj_owner_name(self.class),
+                    minfo.name
+                ))
+                .at(self.ecj_header_span_for(index, pos)),
+        )
+    }
+
     fn ecj_own_params(&self, m: &Meth<'_>) -> String {
         let last = m.info.params.len().wrapping_sub(1);
         m.info

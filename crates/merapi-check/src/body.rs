@@ -557,6 +557,13 @@ pub fn method_with<'a>(
         .map(|c| c.text_range().end())
         .max()
         .unwrap_or(pos);
+    if cx.sources.options.ecj.super_invocation
+        && !attr.ecj_super_invocation
+        && let Some(index) = index
+        && let Some(d) = cx.ecj_missing_super_invocation(index)
+    {
+        attr.diags.push(d);
+    }
     let unit = MethodUnit {
         name: minfo.name,
         descriptor: minfo.descriptor,

@@ -1656,6 +1656,8 @@ pub fn compile(
                             override_interface: c.get(&problem(
                                 "missingOverrideAnnotationForInterfaceMethodImplementation",
                             )) == "enabled",
+                            super_invocation: c
+                                .enabled(&problem("overridingMethodWithoutSuperInvocation")),
                         }
                     })
                     .unwrap_or_default(),

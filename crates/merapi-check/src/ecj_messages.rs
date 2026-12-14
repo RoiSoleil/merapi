@@ -232,6 +232,10 @@ pub const METHOD_MUST_OVERRIDE_OR_IMPLEMENT: MessageKey = ecj(
     "W4598",
     "The method {0}({1}) of type {2} must override or implement a supertype method",
 );
+pub const OVERRIDING_WITHOUT_SUPER_INVOCATION: MessageKey = ecj(
+    "W4599",
+    "The method {0} is overriding a method without making a super invocation",
+);
 pub const RECORD_ACCESSOR_MISSING_OVERRIDE: MessageKey = ecj(
     "W4597",
     "The component accessor method {0}({1}) of record class {2} should be tagged with @Override",
