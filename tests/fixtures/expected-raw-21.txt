@@ -664,6 +664,7 @@ errors/early-field-assign-prologue-release21
 errors/early-indirect-outer-capture
 errors/early-qualified-this-assign
 errors/early-qualified-this-assign-release21
+errors/encl-class-required-member-name
 errors/enclosing-class-non-denotable
 errors/enum-constant-body-position
 errors/enum-label-qualified
@@ -714,6 +715,7 @@ errors/import-clashes
 errors/import-inherited-member-other-file
 errors/import-inherited-member-same-file
 errors/import-unqualified-name
+errors/improperly-formed-deep-param-missing
 errors/improperly-formed-types
 errors/inaccessible-inherited-field
 errors/inaccessible-receiver-members

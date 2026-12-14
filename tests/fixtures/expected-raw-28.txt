@@ -396,6 +396,7 @@ errors/annotation-targets
 errors/anon-init-exceptions
 errors/anon-init-lambda-inference
 errors/anon-init-twr-close
+errors/anon-inner-without-enclosing
 errors/anonymous-reads-blank-final-before-init
 errors/array-creation-with-type-arguments
 errors/array-dimension-limit
@@ -684,6 +685,7 @@ errors/early-qualified-this-assign
 errors/early-qualified-this-assign-release21
 errors/early-reference-messages
 errors/early-super-field-javac28
+errors/encl-class-required-member-name
 errors/enclosing-class-non-denotable
 errors/enum-constant-body-position
 errors/enum-label-qualified
@@ -735,6 +737,7 @@ errors/import-clashes
 errors/import-inherited-member-other-file
 errors/import-inherited-member-same-file
 errors/import-unqualified-name
+errors/improperly-formed-deep-param-missing
 errors/improperly-formed-types
 errors/inaccessible-inherited-field
 errors/inaccessible-receiver-members

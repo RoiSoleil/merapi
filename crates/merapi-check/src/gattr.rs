@@ -1382,8 +1382,26 @@ impl Attr<'_, '_> {
         };
         (q.type_arguments().is_none()
             && !self.types().type_params(qc.class).is_empty()
-            && q.qualifier().is_some_and(|p| p.type_arguments().is_some()))
+            && self.qualifier_parameterized(&q))
             || self.ecj_member_args_missing(&q)
+    }
+
+    fn qualifier_parameterized(&self, ct: &ast::ClassType) -> bool {
+        self.parameterized_qualifier(ct)
+            .is_some_and(|(_, qt)| self.all_params_nonempty(&qt))
+    }
+
+    fn all_params_nonempty(&self, t: &Type) -> bool {
+        let Type::Class(c) = t else {
+            return false;
+        };
+        if c.args.is_empty() && !self.types().type_params(c.class).is_empty() {
+            return false;
+        }
+        !c.args.is_empty()
+            || c.outer
+                .as_ref()
+                .is_some_and(|o| self.all_params_nonempty(o))
     }
 
     fn validate_type_in(&mut self, node: &ast::Type, ty: &Type, check_raw: bool, is_outer: bool) {
@@ -1405,9 +1423,7 @@ impl Attr<'_, '_> {
                 }
                 let own_generic = !self.types().type_params(c.class).is_empty();
                 match ct.type_arguments() {
-                    None if own_generic
-                        && ct.qualifier().is_some_and(|q| q.type_arguments().is_some()) =>
-                    {
+                    None if own_generic && self.qualifier_parameterized(ct) => {
                         let dot = ct
                             .syntax()
                             .children_with_tokens()

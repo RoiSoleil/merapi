@@ -821,6 +821,33 @@ impl<'a> Attr<'a, '_> {
         at: Option<Span>,
         pos: TextSize,
     ) -> Option<Expr> {
+        let mark = self.diags.len();
+        let outer = self.outer_instance_of_class(class, ctor_call, at, pos);
+        if outer.is_none() {
+            self.encl_class_required_names(mark, class);
+        }
+        outer
+    }
+
+    fn encl_class_required_names(&mut self, mark: usize, member: ClassId) {
+        if self.syms().ecj {
+            return;
+        }
+        let shown = self.types().class_display(member);
+        for d in &mut self.diags[mark..] {
+            if d.key == messages::ENCL_CLASS_REQUIRED {
+                d.args = vec![shown.clone()];
+            }
+        }
+    }
+
+    fn outer_instance_of_class(
+        &mut self,
+        class: ClassId,
+        ctor_call: bool,
+        at: Option<Span>,
+        pos: TextSize,
+    ) -> Option<Expr> {
         let sources = self.cx.sources;
         if let Some(i) = sources.class_index(class)
             && sources.classes()[i].early
@@ -918,6 +945,15 @@ impl<'a> Attr<'a, '_> {
     }
 
     fn anon_super_outer_missing(&mut self, sup: ClassId, at: Span, pos: TextSize) -> bool {
+        let mark = self.diags.len();
+        let missing = self.anon_super_outer_missing_in(sup, at, pos);
+        if missing {
+            self.encl_class_required_names(mark, sup);
+        }
+        missing
+    }
+
+    fn anon_super_outer_missing_in(&mut self, sup: ClassId, at: Span, pos: TextSize) -> bool {
         let sources = self.cx.sources;
         let local = sources
             .class_index(sup)
