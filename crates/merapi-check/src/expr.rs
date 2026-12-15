@@ -7412,8 +7412,24 @@ impl<'a, 'c> Attr<'a, 'c> {
                     )
                 } else if lhs.ty.is_reference() && rhs.ty.is_reference() {
                     if !self.types().is_castable(&lhs.ty, &rhs.ty) {
-                        let at = self.span_at(pos, node);
-                        let args = [self.display(&lhs.ty), self.display(&rhs.ty)];
+                        let at = if self.cx.sources.options.ecj.active {
+                            let mut outer = node.clone();
+                            while let Some(p) = outer.parent().filter(|p| p.kind() == PAREN_EXPR) {
+                                outer = p;
+                            }
+                            self.span_at(start(&outer), &outer)
+                        } else {
+                            self.span_at(pos, node)
+                        };
+                        let args = match ast::BinaryExpr::cast(node.clone())
+                            .and_then(|b| Some((b.lhs()?, b.rhs()?)))
+                        {
+                            Some((l, r)) if self.cx.sources.options.ecj.active => [
+                                self.ecj_found_display(&lhs.ty, l.syntax()),
+                                self.ecj_found_display(&rhs.ty, r.syntax()),
+                            ],
+                            _ => [self.display(&lhs.ty), self.display(&rhs.ty)],
+                        };
                         self.error(messages::INCOMPARABLE_TYPES, at, &args);
                         return Expr::error(pos);
                     }

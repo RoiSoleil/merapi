@@ -176,6 +176,17 @@ fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> O
         let ret = token.parent_ancestors().find(|n| n.kind() == RETURN_STMT)?;
         return Some(trimmed_range(&ret));
     }
+    if key == messages::INCOMPARABLE_TYPES
+        && root
+            .token_at_offset(range.start())
+            .right_biased()
+            .is_some_and(|t| {
+                t.parent_ancestors()
+                    .any(|n| ast::Expr::can_cast(n.kind()) && trimmed_range(&n) == range)
+            })
+    {
+        return Some(range);
+    }
     if key == messages::INCOMPATIBLE_TYPES
         || key == messages::POSSIBLE_LOSS
         || key == messages::UNCHECKED_ASSIGN

@@ -16483,3 +16483,38 @@ The body of a compact constructor must not contain a return statement
 "#,
     );
 }
+
+#[test]
+fn incompatible_operand_types_read_like_ecj() {
+    ecj_exact(
+        r#"interface I {}
+public class T {
+	<U> boolean m(Class<U> clazz, T t, boolean z) {
+		boolean b = I.class == T.class || T.class == I.class;
+		boolean c = z == (T.class == I.class);
+		boolean d = t.getClass() == clazz;
+		boolean e = clazz == t.getClass();
+		return b;
+	}
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 4)
+	boolean b = I.class == T.class || T.class == I.class;
+	            ^^^^^^^^^^^^^^^^^^
+Incompatible operand types Class<I> and Class<T>
+----------
+2. ERROR in T.java (at line 4)
+	boolean b = I.class == T.class || T.class == I.class;
+	                                  ^^^^^^^^^^^^^^^^^^
+Incompatible operand types Class<T> and Class<I>
+----------
+3. ERROR in T.java (at line 5)
+	boolean c = z == (T.class == I.class);
+	                 ^^^^^^^^^^^^^^^^^^^^
+Incompatible operand types Class<T> and Class<I>
+----------
+3 problems (3 errors)
+"#,
+    );
+}
