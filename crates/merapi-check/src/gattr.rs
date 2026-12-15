@@ -22,6 +22,16 @@ impl Attr<'_, '_> {
     }
 
     pub fn warn_unchecked_assign(&mut self, at: Span, found: &Type, req: &Type) {
+        if self.cx.sources.options.ecj.active {
+            let mut captures = 0u32;
+            let mut seen = Vec::new();
+            let args = [
+                self.ecj_captured_type_into(found, &mut captures, &mut seen),
+                self.ecj_captured_type_into(req, &mut captures, &mut seen),
+            ];
+            self.warn_where("unchecked", messages::UNCHECKED_ASSIGN, at, &args, "");
+            return;
+        }
         let mentioned = [found.clone(), req.clone()];
         let (found, req, where_) = self.numbered(&mentioned, || {
             (

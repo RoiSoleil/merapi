@@ -16147,3 +16147,57 @@ The constructor T.S<Integer>(capture#1-of ? extends Number, int) is undefined
 "#,
     );
 }
+
+#[test]
+fn unchecked_conversions_show_captures_like_ecj() {
+    ecj_exact(
+        r#"import java.util.*;
+class T {
+	<U extends Class> void bar2(List<? extends U> let) {
+		Class<Object> c = let.get(0);
+	}
+	void bar3(List<? extends Class> lec) {
+		Class<Object> c = lec.get(0);
+	}
+}
+"#,
+        r#"----------
+1. WARNING in T.java (at line 3)
+	<U extends Class> void bar2(List<? extends U> let) {
+	           ^^^^^
+Class is a raw type. References to generic type Class<T> should be parameterized
+----------
+2. WARNING in T.java (at line 3)
+	<U extends Class> void bar2(List<? extends U> let) {
+	           ^^^^^
+The type parameter U should not be bounded by the final type Class. Final types cannot be further extended
+----------
+3. WARNING in T.java (at line 4)
+	Class<Object> c = let.get(0);
+	              ^
+The value of the local variable c is not used
+----------
+4. WARNING in T.java (at line 4)
+	Class<Object> c = let.get(0);
+	                  ^^^^^^^^^^
+Type safety: The expression of type capture#1-of ? extends U needs unchecked conversion to conform to Class<Object>
+----------
+5. WARNING in T.java (at line 6)
+	void bar3(List<? extends Class> lec) {
+	                         ^^^^^
+Class is a raw type. References to generic type Class<T> should be parameterized
+----------
+6. WARNING in T.java (at line 7)
+	Class<Object> c = lec.get(0);
+	              ^
+The value of the local variable c is not used
+----------
+7. WARNING in T.java (at line 7)
+	Class<Object> c = lec.get(0);
+	                  ^^^^^^^^^^
+Type safety: The expression of type capture#2-of ? extends Class needs unchecked conversion to conform to Class<Object>
+----------
+7 problems (7 warnings)
+"#,
+    );
+}
