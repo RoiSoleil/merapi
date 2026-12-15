@@ -156,34 +156,36 @@ Javac calls a processor only when one of its supported annotation types is prese
 elements (`JavacProcessingEnvironment.discoverAndRunProcs`, with the set computed by
 `ComputeAnnotationSet`), or when it supports `*`. Most modules of a multi-module build have none
 of these annotations, so when processors are found Merapi first starts a probe instead of the
-host, on the JVM thread, while it parses, enters and attributes natively:
+host, on the JVM thread, while it parses natively:
 
-- The probe prepares javac like the host (`JavacTaskImpl.prepareCompiler`, which runs
-  `JavaCompiler.initProcessAnnotations`) and instantiates every processor through javac's own
-  `DiscoveredProcessors` iterator, as `discoverAndRunProcs` does when nothing claims the
-  annotations: `init`, the source version check and the option lints are javac's. A processor
-  supporting `*` would be called whatever the sources hold, so the probe answers "run" at once.
-- Otherwise Merapi computes the annotations present natively, in `ComputeAnnotationSet`'s order:
-  root classes with the `@Inherited` annotations of their superclasses
-  (`ClassSymbol.getAnnotationMirrors`, class files included), type parameters, record
-  components, member classes, fields, methods and their type parameters and parameters, then
-  annotated `package-info` files; not local or anonymous classes, nor type annotations. The
-  probe matches the keys (`module/name`, as `unmatchedAnnotations`) with
+- The probe creates javac's task like the host but instantiates no processor. It finds the
+  processor classes as `JavacProcessingEnvironment.initProcessorIterator` does (the `-processor`
+  names through the processor class loader, otherwise the `Processor` services of the processor
+  path through `ServiceLoader.stream()`, which loads the classes without creating them) and reads
+  their supported types where `AbstractProcessor.getSupportedAnnotationTypes` does, from their
+  own `@SupportedAnnotationTypes`, turned into patterns as `importStringToPattern` does. A
+  processor that overrides `getSupportedAnnotationTypes`, is not an `AbstractProcessor`, comes
+  from a named module or supports `*`, a module-prefixed type below source 9, `-Xprint`,
+  `--processor-module-path` or a platform with its own processors make the probe continue as the
+  host at once.
+- After parsing, Merapi sends the annotation names written on the root declarations, resolved
+  through the imports, the package and `java.lang`. When one matches a supported type (except,
+  on members and parameters, annotations of the class path whose only target is `TYPE_USE`), the probe continues as the
+  host in the same javac task, so javac creates and initializes the processors once, in its
+  own order, and the host overlaps the native parsing as without a probe.
+- Otherwise Merapi enters and attributes natively and computes the annotations present, in
+  `ComputeAnnotationSet`'s order: root classes with the `@Inherited` annotations of their
+  superclasses (`ClassSymbol.getAnnotationMirrors`, class files included), type parameters,
+  record components, member classes, fields, methods and their type parameters and parameters,
+  then annotated `package-info` files; not local or anonymous classes, nor type annotations. The
+  probe matches the keys (`module/name`, as `unmatchedAnnotations`) with the same patterns as
   `ProcessorState.annotationSupported`.
-- When no processor matches, the probe runs javac's `discoverAndRunProcs` itself on the same
-  annotation set, then `JavacFiler.warnIfUnclosedFiles` and `warnIfUnmatchedOptions`, so the
-  `proc.annotations.without.processors` lint, the unrecognized `-A` warning and the processors'
-  `init` messages are javac's, and the host is skipped.
-- Anything else runs the host as before, after a restart of the native pipeline: a match, an
-  error, any front-end diagnostic other than the lint warnings javac reports after processing,
-  a `module-info` root, annotations in the unnamed package, missing binary superclasses, output
-  written by `init` (Filer or standard streams), or `-Werror` with a probe warning. `-Xprint`,
+- A match continues as the host, after a restart of the native pipeline, and so does any
+  front-end diagnostic other than the lint warnings javac reports after processing, a
+  `module-info` root, annotations in the unnamed package or missing binary superclasses.
   `-XprintRounds`, `-XprintProcessorInfo`, `-verbose`, `-XD` options, plug-ins, class names,
-  `-proc:only` and the ECJ mode keep the host.
-
-Divergence: javac instantiates processors after parsing and entering the sources, the probe
-before. The probe runs the host when `init` touched a root class or package, and in-process
-(Maven) a processor that both prints from `init` and is then called prints twice.
+  `-proc:only` and the ECJ mode keep the host without a probe.
+- When no processor matches, the host still runs.
 
 `--times` shows `probe` for this step, and `processing` when the host runs.
 

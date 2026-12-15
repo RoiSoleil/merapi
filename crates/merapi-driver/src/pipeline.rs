@@ -1079,6 +1079,7 @@ pub fn compile(
         probe = Some(crate::processing::start_probe(options, home, &paths));
     }
     let mut run_host = host && probe.is_none();
+    let mut host_pending: Option<merapi_jvm::Pending> = None;
     let roots = files.len();
     let mut explicit = files.len();
     let mut enter_phase: FxHashSet<FileId> = FxHashSet::default();
@@ -1125,7 +1126,9 @@ pub fn compile(
                 .iter()
                 .map(|&f| sources.get(f).path().to_path_buf())
                 .collect();
-            let pending = crate::processing::start(options, home, &paths);
+            let pending = host_pending
+                .take()
+                .unwrap_or_else(|| crate::processing::start(options, home, &paths));
             let unparsed: Vec<FileId> = files
                 .iter()
                 .copied()
@@ -1307,8 +1310,12 @@ pub fn compile(
             });
         }
         reporter.times.mark("parse");
-        if probe.as_mut().is_some_and(|p| p.settled()) {
+        if let Some(pending) = probe
+            .as_mut()
+            .and_then(|p| p.mentions(|| crate::present::mentions(&units[..roots])))
+        {
             probe = None;
+            host_pending = Some(pending);
             restart_with_host!();
         }
         if syntax_errors
@@ -1974,14 +1981,15 @@ pub fn compile(
                 None
             };
             let mut host_files = crate::processing::Files::new(sources, &files, charset);
-            match crate::processing::probe_report(options, pending, present, &mut host_files) {
-                Some(report) => {
-                    if let Some(buffer) = &mut reporter.buffer {
-                        crate::processing::report_front(report, buffer);
-                    }
+            match crate::processing::probe_decide(pending, present, &mut host_files) {
+                crate::processing::Decision::Skip(report) => {
+                    crate::processing::report_front(report, &mut reporter);
                     reporter.times.mark("probe");
                 }
-                None => restart_with_host!(),
+                crate::processing::Decision::Host(pending) => {
+                    host_pending = Some(pending);
+                    restart_with_host!()
+                }
             }
         }
         reporter.emit(&implicit_diagnostics[emitted_implicit..]);

@@ -228,3 +228,132 @@ pub(crate) fn compute(
     out.extend(guard);
     Some(out)
 }
+
+const DECLARATIONS: &[SyntaxKind] = &[
+    SyntaxKind::PACKAGE_DECL,
+    SyntaxKind::MODIFIERS,
+    SyntaxKind::CLASS_DECL,
+    SyntaxKind::INTERFACE_DECL,
+    SyntaxKind::ENUM_DECL,
+    SyntaxKind::RECORD_DECL,
+    SyntaxKind::ANNOTATION_TYPE_DECL,
+    SyntaxKind::CLASS_BODY,
+    SyntaxKind::ENUM_BODY,
+    SyntaxKind::ENUM_CONSTANT,
+    SyntaxKind::RECORD_HEADER,
+    SyntaxKind::RECORD_COMPONENT,
+    SyntaxKind::FIELD_DECL,
+    SyntaxKind::METHOD_DECL,
+    SyntaxKind::CONSTRUCTOR_DECL,
+    SyntaxKind::COMPACT_CONSTRUCTOR_DECL,
+    SyntaxKind::PARAMETER_LIST,
+    SyntaxKind::PARAMETER,
+    SyntaxKind::TYPE_PARAMETERS,
+    SyntaxKind::TYPE_PARAMETER,
+];
+
+fn file_mentions(unit: &merapi_check::ParsedFile) -> Vec<String> {
+    use merapi_syntax::ast::AstNode;
+    let root = merapi_syntax::SyntaxNode::new_root(unit.green.clone());
+    let tree = merapi_syntax::ast::CompilationUnit::cast_root(root);
+    let package = tree.package().and_then(|p| p.name()).map(|n| n.text());
+    let mut single = Vec::new();
+    let mut demand = Vec::new();
+    for import in tree.imports() {
+        if import.is_static() || import.is_module() {
+            continue;
+        }
+        let Some(name) = import.name() else {
+            continue;
+        };
+        if import.is_on_demand() {
+            demand.push(name.text());
+        } else {
+            single.push(name.text());
+        }
+    }
+    let mut out = Vec::new();
+    let mut stack = vec![(
+        &*unit.green,
+        SyntaxKind::COMPILATION_UNIT,
+        SyntaxKind::COMPILATION_UNIT,
+    )];
+    while let Some((node, kind, owner)) = stack.pop() {
+        for child in node.children() {
+            let Some(child) = child.into_node() else {
+                continue;
+            };
+            let child_kind = SyntaxKind::from_raw(child.kind().0);
+            if child_kind != SyntaxKind::ANNOTATION {
+                if DECLARATIONS.contains(&child_kind)
+                    && !(kind == SyntaxKind::ENUM_CONSTANT && child_kind == SyntaxKind::CLASS_BODY)
+                {
+                    stack.push((child, child_kind, kind));
+                }
+                continue;
+            }
+            if !matches!(
+                kind,
+                SyntaxKind::MODIFIERS
+                    | SyntaxKind::TYPE_PARAMETER
+                    | SyntaxKind::ENUM_CONSTANT
+                    | SyntaxKind::PACKAGE_DECL
+            ) {
+                continue;
+            }
+            let Some(name) = merapi_syntax::ast::Annotation::cast(
+                merapi_syntax::SyntaxNode::new_root(child.to_owned()),
+            )
+            .and_then(|a| a.name()) else {
+                continue;
+            };
+            let certain = kind == SyntaxKind::TYPE_PARAMETER
+                || kind == SyntaxKind::MODIFIERS
+                    && matches!(
+                        owner,
+                        SyntaxKind::CLASS_DECL
+                            | SyntaxKind::INTERFACE_DECL
+                            | SyntaxKind::ENUM_DECL
+                            | SyntaxKind::RECORD_DECL
+                            | SyntaxKind::ANNOTATION_TYPE_DECL
+                    );
+            let mark = if certain { "+" } else { "" };
+            let text = name.text();
+            let (first, rest) = match text.split_once('.') {
+                Some((first, rest)) => (first, Some(rest)),
+                None => (text.as_str(), None),
+            };
+            let mut add = |prefix: &str| {
+                let head = if prefix.is_empty() {
+                    first.to_string()
+                } else {
+                    format!("{prefix}.{first}")
+                };
+                out.push(match rest {
+                    Some(rest) => format!("{mark}{head}.{rest}"),
+                    None => format!("{mark}{head}"),
+                });
+            };
+            add("");
+            add(package.as_deref().unwrap_or_default());
+            add("java.lang");
+            for import in &single {
+                if let Some(prefix) = import.strip_suffix(first)
+                    && let Some(prefix) = prefix.strip_suffix('.')
+                {
+                    add(prefix);
+                }
+            }
+            for import in &demand {
+                add(import);
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn mentions(units: &[merapi_check::ParsedFile]) -> Vec<String> {
+    use rayon::prelude::*;
+    let all: HashSet<String> = units.par_iter().flat_map_iter(file_mentions).collect();
+    all.into_iter().collect()
+}

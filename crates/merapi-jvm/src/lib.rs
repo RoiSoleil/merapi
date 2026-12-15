@@ -81,6 +81,7 @@ pub enum HostStatus {
     Uncaught,
     Abnormal,
     Unavailable,
+    Skip,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -503,6 +504,7 @@ fn run_process(
     loader: &GlobalRef,
     request: &HostRequest,
     capture: bool,
+    probe: bool,
 ) -> jni::errors::Result<HostResult> {
     let dir = WORKING_DIR.read().ok().and_then(|d| d.clone());
     if let Some(dir) = dir
@@ -518,9 +520,23 @@ fn run_process(
     native_debug_log("run_process load_class Host done");
     let options = string_array(env, &request.options)?;
     let files = string_array(env, &request.files)?;
-    let names = string_array(env, &request.class_names)?;
-    let result = env
-        .call_static_method(
+    let capture_flag = JValue::Bool(u8::from(capture));
+    let forward_flag = JValue::Bool(u8::from(capture && forwarding()));
+    let result = if probe {
+        env.call_static_method(
+            host,
+            "probe",
+            "([Ljava/lang/String;[Ljava/lang/String;ZZ)[Ljava/lang/Object;",
+            &[
+                JValue::Object(&options),
+                JValue::Object(&files),
+                capture_flag,
+                forward_flag,
+            ],
+        )?
+    } else {
+        let names = string_array(env, &request.class_names)?;
+        env.call_static_method(
             host,
             "process",
             "([Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;ZZ)[Ljava/lang/Object;",
@@ -528,11 +544,12 @@ fn run_process(
                 JValue::Object(&options),
                 JValue::Object(&files),
                 JValue::Object(&names),
-                JValue::Bool(u8::from(capture)),
-                JValue::Bool(u8::from(capture && forwarding())),
+                capture_flag,
+                forward_flag,
             ],
         )?
-        .l()?;
+    }
+    .l()?;
     native_debug_log("run_process Host.process done");
     decode(env, JObjectArray::from(result))
 }
@@ -551,6 +568,7 @@ fn decode(env: &mut JNIEnv, result: JObjectArray) -> jni::errors::Result<HostRes
         "syserr" => HostStatus::SysErr,
         "uncaught" => HostStatus::Uncaught,
         "unavailable" => HostStatus::Unavailable,
+        "skip" => HostStatus::Skip,
         _ => HostStatus::Abnormal,
     };
     let fields = read_strings(env, next())?;
@@ -714,6 +732,11 @@ fn register_callbacks(env: &mut JNIEnv, loader: &GlobalRef) -> jni::errors::Resu
                 fn_ptr: err_callback as *mut c_void,
             },
             jni::NativeMethod {
+                name: "verdict".into(),
+                sig: "(Z)V".into(),
+                fn_ptr: verdict_callback as *mut c_void,
+            },
+            jni::NativeMethod {
                 name: "present".into(),
                 sig: "()[Ljava/lang/String;".into(),
                 fn_ptr: present_callback as *mut c_void,
@@ -726,145 +749,111 @@ fn register_callbacks(env: &mut JNIEnv, loader: &GlobalRef) -> jni::errors::Resu
 
 thread_local! {
     static PRESENT: std::cell::RefCell<Option<std::sync::mpsc::Receiver<Vec<String>>>> = const { std::cell::RefCell::new(None) };
+    static VERDICT: std::cell::RefCell<Option<Sender<bool>>> = const { std::cell::RefCell::new(None) };
 }
 
 extern "system" fn present_callback<'l>(
     mut env: JNIEnv<'l>,
     _class: JClass<'l>,
 ) -> sys::jobjectArray {
-    let answer = PRESENT.with(|slot| slot.borrow_mut().take().and_then(|r| r.recv().ok()));
+    let answer = PRESENT.with(|slot| slot.borrow().as_ref().and_then(|r| r.recv().ok()));
     match answer.map(|items| string_array(&mut env, &items)) {
         Some(Ok(array)) => array.into_raw(),
         _ => std::ptr::null_mut(),
     }
 }
 
+extern "system" fn verdict_callback<'l>(_env: JNIEnv<'l>, _class: JClass<'l>, host: sys::jboolean) {
+    VERDICT.with(|slot| {
+        if let Some(sender) = slot.borrow().as_ref() {
+            let _ = sender.send(host != 0);
+        }
+    });
+}
+
 pub enum ProbeOutcome {
     Skip(HostResult),
-    Run,
+    Host(Pending),
 }
 
 pub struct Probe {
     answer: Option<Sender<Vec<String>>>,
-    receiver: std::sync::mpsc::Receiver<Result<ProbeOutcome, JvmError>>,
-    settled: Option<Result<ProbeOutcome, JvmError>>,
-    joined: bool,
+    verdict: std::sync::mpsc::Receiver<bool>,
+    pending: Option<Pending>,
+    mentioned: bool,
 }
 
 impl Probe {
-    pub fn answer(&mut self, present: Vec<String>) {
+    pub fn mentions(&mut self, mentions: impl FnOnce() -> Vec<String>) -> Option<Pending> {
+        if std::mem::replace(&mut self.mentioned, true) {
+            return None;
+        }
+        if let Some(sender) = &self.answer {
+            let _ = sender.send(mentions());
+        }
+        match self.verdict.recv() {
+            Ok(false) => None,
+            _ => self.pending.take(),
+        }
+    }
+
+    pub fn decide(mut self, present: Option<Vec<String>>) -> ProbeOutcome {
+        if let Some(pending) = self.mentions(Vec::new) {
+            return ProbeOutcome::Host(pending);
+        }
         if let Some(sender) = self.answer.take() {
-            let _ = sender.send(present);
+            let _ = sender.send(present.unwrap_or_default());
         }
-    }
-
-    pub fn settled(&mut self) -> bool {
-        if self.settled.is_none() {
-            self.settled = match self.receiver.try_recv() {
-                Ok(outcome) => Some(outcome),
-                Err(std::sync::mpsc::TryRecvError::Empty) => None,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Err(stopped())),
+        let pending = self.pending.take().expect("the probe still holds its job");
+        if self.verdict.recv().is_ok() {
+            return ProbeOutcome::Host(pending);
+        }
+        let mut messages = Vec::new();
+        for message in pending.receiver.iter() {
+            let done = matches!(message, Message::Done(_));
+            messages.push(message);
+            if done {
+                break;
+            }
+        }
+        if let [Message::Done(Ok(result))] = messages.as_slice()
+            && result.status == HostStatus::Skip
+        {
+            let Some(Message::Done(Ok(result))) = messages.pop() else {
+                unreachable!()
             };
+            return ProbeOutcome::Skip(result);
         }
-        self.settled.is_some()
-    }
-
-    pub fn wait(mut self) -> Result<ProbeOutcome, JvmError> {
-        self.answer = None;
-        self.joined = true;
-        match self.settled.take() {
-            Some(outcome) => outcome,
-            None => self.receiver.recv().unwrap_or_else(|_| Err(stopped())),
+        let (sender, receiver) = channel();
+        for message in messages {
+            let _ = sender.send(message);
         }
+        ProbeOutcome::Host(Pending {
+            receiver,
+            early: false,
+        })
     }
 }
 
 impl Drop for Probe {
     fn drop(&mut self) {
         self.answer = None;
-        if !self.joined && self.settled.is_none() {
-            let _ = self.receiver.recv();
+        if let Some(pending) = self.pending.take() {
+            let _ = pending.wait();
         }
     }
-}
-
-fn run_probe(
-    env: &mut JNIEnv,
-    loader: &GlobalRef,
-    request: &HostRequest,
-    capture: bool,
-) -> jni::errors::Result<ProbeOutcome> {
-    let host = load_class(env, loader, "org.merapi.bridge.Host")?;
-    let options = string_array(env, &request.options)?;
-    let files = string_array(env, &request.files)?;
-    let result = env
-        .call_static_method(
-            host,
-            "probe",
-            "([Ljava/lang/String;[Ljava/lang/String;Z)[Ljava/lang/Object;",
-            &[
-                JValue::Object(&options),
-                JValue::Object(&files),
-                JValue::Bool(u8::from(capture)),
-            ],
-        )?
-        .l()?;
-    let result = JObjectArray::from(result);
-    let status = env.get_object_array_element(&result, 0)?;
-    if read_string(env, status)? != "ok" {
-        return Ok(ProbeOutcome::Run);
-    }
-    decode(env, result).map(ProbeOutcome::Skip)
 }
 
 pub fn spawn_probe(config: &VmConfig, request: HostRequest) -> Probe {
-    let (reply, receiver) = channel();
     let (answer, present) = channel::<Vec<String>>();
-    let embedded = EMBEDDED.load(std::sync::atomic::Ordering::Relaxed);
-    let job: Job = Box::new(move |state| {
-        PRESENT.with(|slot| *slot.borrow_mut() = Some(present));
-        let result = state.and_then(|(env, loader)| {
-            if WORKING_DIR
-                .read()
-                .ok()
-                .and_then(|d| d.clone())
-                .is_some_and(|d| rehome(env, &d).is_err())
-            {
-                if env.exception_check().unwrap_or(false) {
-                    let _ = env.exception_clear();
-                }
-                return Ok(ProbeOutcome::Run);
-            }
-            env.with_local_frame(64, |env| {
-                Ok::<_, jni::errors::Error>(run_probe(env, loader, &request, !embedded))
-            })
-            .map_err(|e| JvmError::Java(e.to_string()))
-            .and_then(|r| r.map_err(|e| java_error(env, e)))
-        });
-        PRESENT.with(|slot| *slot.borrow_mut() = None);
-        let _ = reply.send(result);
-    });
-    let probe = Probe {
+    let (verdict, verdicts) = channel::<bool>();
+    let pending = spawn(config, request, Some((present, verdict)));
+    Probe {
         answer: Some(answer),
-        receiver,
-        settled: None,
-        joined: false,
-    };
-    if embedded {
-        match ATTACH.with(|slot| slot.borrow().clone()) {
-            Some(attach) if bridge_available() => spawn_attached(attach, job),
-            Some(_) => job(Err(JvmError::Attach(JvmError::NoBridge.to_string()))),
-            None => job(Err(JvmError::Embedded)),
-        }
-        return probe;
+        verdict: verdicts,
+        pending: Some(pending),
+        mentioned: false,
     }
-    let host = host(config);
-    if host.config != *config {
-        job(Err(JvmError::Reconfigured));
-    } else {
-        let _ = host.jobs.lock().unwrap().send(job);
-    }
-    probe
 }
 
 pub struct Pending {
@@ -989,17 +978,30 @@ fn spawn_attached(attach: Attach, job: Job) {
 }
 
 pub fn spawn_process(config: &VmConfig, request: HostRequest) -> Pending {
+    spawn(config, request, None)
+}
+
+type ProbeChannels = (std::sync::mpsc::Receiver<Vec<String>>, Sender<bool>);
+
+fn spawn(config: &VmConfig, request: HostRequest, probe: Option<ProbeChannels>) -> Pending {
     let (reply, receiver) = channel();
     let embedded = EMBEDDED.load(std::sync::atomic::Ordering::Relaxed);
     let job: Job = Box::new(move |state| {
         EARLY.with(|slot| *slot.borrow_mut() = Some(reply.clone()));
+        let probing = probe.is_some();
+        if let Some((present, verdict)) = probe {
+            PRESENT.with(|slot| *slot.borrow_mut() = Some(present));
+            VERDICT.with(|slot| *slot.borrow_mut() = Some(verdict));
+        }
         let result = state.and_then(|(env, loader)| {
             env.with_local_frame(64, |env| {
-                Ok::<_, jni::errors::Error>(run_process(env, loader, &request, !embedded))
+                Ok::<_, jni::errors::Error>(run_process(env, loader, &request, !embedded, probing))
             })
             .map_err(|e| JvmError::Java(e.to_string()))
             .and_then(|r| r.map_err(|e| java_error(env, e)))
         });
+        PRESENT.with(|slot| *slot.borrow_mut() = None);
+        VERDICT.with(|slot| *slot.borrow_mut() = None);
         EARLY.with(|slot| *slot.borrow_mut() = None);
         let _ = reply.send(Message::Done(result));
     });
