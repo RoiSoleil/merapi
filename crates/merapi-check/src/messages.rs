@@ -3890,3 +3890,11 @@ pub const ECJ_COMPACT_CONSTRUCTOR_CALL: MessageKey = MessageKey {
     ecj: "The body of a compact constructor must not contain an explicit constructor call",
     raw: "compiler.err.invalid.canonical.constructor.in.record",
 };
+
+pub const ECJ_COMPACT_FINAL_FIELD_ASSIGNMENT: MessageKey = MessageKey {
+    code: "M3103",
+    merapi: "a compact constructor cannot assign the final field `{0}`",
+    javac: "cannot assign a value to final variable {0}",
+    ecj: "Illegal explicit assignment of a final field {0} in compact constructor",
+    raw: "compiler.err.cant.assign.val.to.var: final, {0}",
+};

@@ -908,7 +908,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     && !self.early_field_select(node, self.cx.class)
                 {
                     if self.ecj_ctor_call_ref(node) {
-                        let at = self.span_of(node);
+                        let at = self.span_at(start(node), node);
                         self.error(messages::ECJ_THIS_SUPER_IN_CTOR_CALL, at, &[]);
                     } else {
                         let at = self.this_at(node);
@@ -7101,6 +7101,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                         && self.in_ctor
                         && !self.in_compact
                         && is_static == self.is_static;
+                    if self.in_compact
+                        && self.cx.sources.options.ecj.active
+                        && node.kind() == FIELD_ACCESS
+                    {
+                        let at = self.span_at(start(node), node);
+                        self.error(
+                            messages::ECJ_COMPACT_FINAL_FIELD_ASSIGNMENT,
+                            at,
+                            &[field.name.to_string()],
+                        );
+                        return None;
+                    }
                     if has_init || !assignable {
                         let kind = if is_static { "static final" } else { "final" };
                         let owner = self.types().class_symbol(id.class);

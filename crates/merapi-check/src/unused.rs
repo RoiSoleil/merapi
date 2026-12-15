@@ -679,6 +679,7 @@ impl Tainted {
             messages::TRY_WITH_RESOURCES_EXPR_EFFECTIVELY_FINAL_VAR,
             messages::CANT_ASSIGN_FINAL,
             messages::CANT_ASSIGN_FINAL_FIELD,
+            messages::ECJ_COMPACT_FINAL_FIELD_ASSIGNMENT,
             lint_messages::FINALLY_CANNOT_COMPLETE,
         ];
         KEYS.contains(&d.key)

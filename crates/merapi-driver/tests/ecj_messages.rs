@@ -16271,3 +16271,29 @@ The body of a canonical constructor must not contain an explicit constructor cal
 "#,
     );
 }
+
+#[test]
+fn final_field_assignments_in_compact_constructors_read_like_ecj() {
+    ecj_exact(
+        r#"record T(int a, String b) {
+	T {
+		this.a = 1;
+		this.b = "";
+	}
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 3)
+	this.a = 1;
+	^^^^^^
+Illegal explicit assignment of a final field a in compact constructor
+----------
+2. ERROR in T.java (at line 4)
+	this.b = "";
+	^^^^^^
+Illegal explicit assignment of a final field b in compact constructor
+----------
+2 problems (2 errors)
+"#,
+    );
+}
