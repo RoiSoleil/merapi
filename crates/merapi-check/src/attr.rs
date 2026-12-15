@@ -1392,11 +1392,22 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let value = self.expr(&e);
                 if ecj
                     && value.is_error()
-                    && !self.diags[mark.min(self.diags.len())..].iter().any(|d| {
-                        d.key == messages::ECJ_METHOD_NOT_VISIBLE
-                            || d.key == messages::NON_STATIC_METHOD
-                            || d.key == messages::BOUND_MISMATCH_METHOD
-                    })
+                    && !{
+                        let outer = match crate::lambda::strip_parens(&e) {
+                            ast::Expr::MethodCall(mc) => mc.name().map(|n| n.text_range()),
+                            _ => None,
+                        };
+                        self.diags[mark.min(self.diags.len())..].iter().any(|d| {
+                            (d.key == messages::ECJ_METHOD_NOT_VISIBLE
+                                || d.key == messages::NON_STATIC_METHOD
+                                || d.key == messages::BOUND_MISMATCH_METHOD)
+                                && outer.is_some_and(|r| {
+                                    d.primary
+                                        .as_ref()
+                                        .is_some_and(|l| l.span.range.start() == r.start())
+                                })
+                        })
+                    }
                 {
                     return StmtKind::Return(None);
                 }

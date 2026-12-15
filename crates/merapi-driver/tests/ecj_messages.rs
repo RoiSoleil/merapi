@@ -17253,3 +17253,101 @@ public class B<E> implements A {
         ["The type p.A is not visible", "The type p.A is not visible"]
     );
 }
+
+#[test]
+fn qualified_and_annotated_component_types_print_like_ecj() {
+    ecj_exact(
+        r#"import java.lang.annotation.*;
+@Target(ElementType.TYPE_USE) @interface Ann {}
+record T(java.util.List<Foo> a, @Ann Map<String, Foo> b, java.util.List<? extends Foo> c, @Ann java.util.List<Foo> d) {
+	public Object a() { return null; }
+	public Object b() { return null; }
+	public Object c() { return null; }
+	public Object d() { return null; }
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 3)
+	record T(java.util.List<Foo> a, @Ann Map<String, Foo> b, java.util.List<? extends Foo> c, @Ann java.util.List<Foo> d) {
+	                        ^^^
+Foo cannot be resolved to a type
+----------
+2. ERROR in T.java (at line 3)
+	record T(java.util.List<Foo> a, @Ann Map<String, Foo> b, java.util.List<? extends Foo> c, @Ann java.util.List<Foo> d) {
+	                                     ^^^
+Map cannot be resolved to a type
+----------
+3. ERROR in T.java (at line 3)
+	record T(java.util.List<Foo> a, @Ann Map<String, Foo> b, java.util.List<? extends Foo> c, @Ann java.util.List<Foo> d) {
+	                                                 ^^^
+Foo cannot be resolved to a type
+----------
+4. ERROR in T.java (at line 3)
+	record T(java.util.List<Foo> a, @Ann Map<String, Foo> b, java.util.List<? extends Foo> c, @Ann java.util.List<Foo> d) {
+	                                                                                  ^^^
+Foo cannot be resolved to a type
+----------
+5. ERROR in T.java (at line 3)
+	record T(java.util.List<Foo> a, @Ann Map<String, Foo> b, java.util.List<? extends Foo> c, @Ann java.util.List<Foo> d) {
+	                                                                                                              ^^^
+Foo cannot be resolved to a type
+----------
+6. ERROR in T.java (at line 4)
+	public Object a() { return null; }
+	       ^^^^^^
+Illegal return type of accessor; should be the same as the declared type List<Foo> of the record component
+----------
+7. ERROR in T.java (at line 5)
+	public Object b() { return null; }
+	       ^^^^^^
+Illegal return type of accessor; should be the same as the declared type Map of the record component
+----------
+8. ERROR in T.java (at line 6)
+	public Object c() { return null; }
+	       ^^^^^^
+Illegal return type of accessor; should be the same as the declared type List<? extends Foo> of the record component
+----------
+9. ERROR in T.java (at line 7)
+	public Object d() { return null; }
+	       ^^^^^^
+Illegal return type of accessor; should be the same as the declared type List<Foo> of the record component
+----------
+9 problems (9 errors)
+"#,
+    );
+}
+
+#[test]
+fn void_returns_decide_on_the_outermost_call_like_ecj() {
+    ecj_exact(
+        r#"class A { private int p() { return 0; } }
+class T {
+	void m(A a) { return undefinedVar + a.p(); }
+	void n(A a) { return (a.p()); }
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 3)
+	void m(A a) { return undefinedVar + a.p(); }
+	                     ^^^^^^^^^^^^
+undefinedVar cannot be resolved to a variable
+----------
+2. ERROR in T.java (at line 3)
+	void m(A a) { return undefinedVar + a.p(); }
+	                                      ^
+The method p() from the type A is not visible
+----------
+3. ERROR in T.java (at line 4)
+	void n(A a) { return (a.p()); }
+	              ^^^^^^^^^^^^^^^
+Void methods cannot return a value
+----------
+4. ERROR in T.java (at line 4)
+	void n(A a) { return (a.p()); }
+	                        ^
+The method p() from the type A is not visible
+----------
+4 problems (4 errors)
+"#,
+    );
+}

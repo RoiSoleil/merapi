@@ -781,15 +781,36 @@ fn ecj_component_type_text(
         })
         .and_then(|c| c.ty())
         .map(|t| {
-            let text = t.syntax().text().to_string();
-            let base = text
-                .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
-                .find(|s| !s.is_empty())
-                .unwrap_or("");
-            let base_found = matches!(
-                cx.scope.lookup_type(base, t.syntax()),
-                crate::enter::Lookup::Found(_) | crate::enter::Lookup::TypeVar(..)
-            );
+            let tokens: Vec<_> = t
+                .syntax()
+                .descendants_with_tokens()
+                .filter_map(|e| e.into_token())
+                .filter(|tok| {
+                    !tok.parent_ancestors()
+                        .any(|a| a.kind() == merapi_syntax::SyntaxKind::ANNOTATION)
+                })
+                .collect();
+            let text: String = tokens.iter().map(|tok| tok.text().to_string()).collect();
+            let segments: Vec<String> = tokens
+                .iter()
+                .take_while(|tok| {
+                    !matches!(
+                        tok.kind(),
+                        merapi_syntax::SyntaxKind::LT | merapi_syntax::SyntaxKind::L_BRACK
+                    )
+                })
+                .filter(|tok| tok.kind() == merapi_syntax::SyntaxKind::IDENT)
+                .map(|tok| tok.text().to_string())
+                .collect();
+            let base_found = segments.first().is_some_and(|first| {
+                matches!(
+                    cx.scope.lookup_type(first, t.syntax()),
+                    crate::enter::Lookup::Found(_) | crate::enter::Lookup::TypeVar(..)
+                )
+            }) || cx
+                .sources
+                .find(cx.model, cx.scope.file_index, &segments.join("/"))
+                .is_some();
             let mut depth = 0u32;
             let mut out = String::new();
             for ch in text
@@ -810,7 +831,11 @@ fn ecj_component_type_text(
                     .replace(&format!(" {sep}"), sep)
                     .replace(&format!("{sep} "), sep);
             }
-            out
+            let qualified = segments.join(".");
+            match (base_found, segments.last(), out.strip_prefix(&qualified)) {
+                (true, Some(last), Some(rest)) if segments.len() > 1 => format!("{last}{rest}"),
+                _ => out,
+            }
         })
         .unwrap_or_default()
 }
