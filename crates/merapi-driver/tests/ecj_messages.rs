@@ -13407,7 +13407,7 @@ fn inherited_method_checks_like_ecj() {
         };
         let lines: Vec<String> = lines
             .into_iter()
-            .map(|l| match (l.find(" in "), l.rfind('/')) {
+            .map(|l| match (l.find(" in "), l.rfind(['/', '\\'])) {
                 (Some(i), Some(j)) if l.contains(". WARNING in ") && j > i => {
                     format!("{}{}", &l[..i + 4], &l[j + 1..])
                 }
