@@ -839,3 +839,35 @@ fn ecj_component_type_text(
         })
         .unwrap_or_default()
 }
+
+pub const OBJECT_NO_ARG_METHODS: [&str; 8] = [
+    "clone",
+    "finalize",
+    "getClass",
+    "hashCode",
+    "notify",
+    "notifyAll",
+    "toString",
+    "wait",
+];
+
+pub fn illegal_component_names(
+    cx: &ClassCx<'_>,
+    decl: &merapi_syntax::SyntaxNode,
+) -> Vec<Diagnostic> {
+    let Some(header) = ast::RecordDecl::cast(decl.clone()).and_then(|r| r.header()) else {
+        return Vec::new();
+    };
+    let record = cx.types.simple_name(cx.class);
+    header
+        .components()
+        .filter_map(|c| c.name())
+        .filter(|n| OBJECT_NO_ARG_METHODS.contains(&n.text()))
+        .map(|n| {
+            Diagnostic::error(messages::ILLEGAL_RECORD_COMPONENT_NAME)
+                .arg(n.text().to_string())
+                .arg(record.clone())
+                .at(Span::new(cx.file, n.text_range()))
+        })
+        .collect()
+}

@@ -5650,7 +5650,9 @@ impl Sources {
             }
             let components = r.components.clone();
             for (i, (name, ty, _)) in components.iter().enumerate() {
-                if has(&methods, name.as_str(), 0) {
+                if has(&methods, name.as_str(), 0)
+                    || crate::records::OBJECT_NO_ARG_METHODS.contains(&name.as_str())
+                {
                     continue;
                 }
                 methods.push(MethodInfo {

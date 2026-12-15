@@ -1028,6 +1028,7 @@ errors/record-equals-erasure-clash-position
 errors/record-errors
 errors/record-generic-equals-erasure-clash
 errors/record-generic-members
+errors/record-illegal-component-names
 errors/record-missing-header
 errors/record-non-canonical-ctor
 errors/record-pattern-modifiers

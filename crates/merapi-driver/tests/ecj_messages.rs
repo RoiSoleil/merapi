@@ -17351,3 +17351,55 @@ The method p() from the type A is not visible
 "#,
     );
 }
+
+#[test]
+fn illegal_record_component_names_read_like_ecj() {
+    ecj_exact(
+        r#"record T(int a, int finalize, int hashCode, int toString, int getClass, int clone, int notify, int notifyAll, int wait) {}
+record U(String s, Object equals) {}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 1)
+	record T(int a, int finalize, int hashCode, int toString, int getClass, int clone, int notify, int notifyAll, int wait) {}
+	                    ^^^^^^^^
+Illegal component name finalize in record T;
+----------
+2. ERROR in T.java (at line 1)
+	record T(int a, int finalize, int hashCode, int toString, int getClass, int clone, int notify, int notifyAll, int wait) {}
+	                                  ^^^^^^^^
+Illegal component name hashCode in record T;
+----------
+3. ERROR in T.java (at line 1)
+	record T(int a, int finalize, int hashCode, int toString, int getClass, int clone, int notify, int notifyAll, int wait) {}
+	                                                ^^^^^^^^
+Illegal component name toString in record T;
+----------
+4. ERROR in T.java (at line 1)
+	record T(int a, int finalize, int hashCode, int toString, int getClass, int clone, int notify, int notifyAll, int wait) {}
+	                                                              ^^^^^^^^
+Illegal component name getClass in record T;
+----------
+5. ERROR in T.java (at line 1)
+	record T(int a, int finalize, int hashCode, int toString, int getClass, int clone, int notify, int notifyAll, int wait) {}
+	                                                                            ^^^^^
+Illegal component name clone in record T;
+----------
+6. ERROR in T.java (at line 1)
+	record T(int a, int finalize, int hashCode, int toString, int getClass, int clone, int notify, int notifyAll, int wait) {}
+	                                                                                       ^^^^^^
+Illegal component name notify in record T;
+----------
+7. ERROR in T.java (at line 1)
+	record T(int a, int finalize, int hashCode, int toString, int getClass, int clone, int notify, int notifyAll, int wait) {}
+	                                                                                                   ^^^^^^^^^
+Illegal component name notifyAll in record T;
+----------
+8. ERROR in T.java (at line 1)
+	record T(int a, int finalize, int hashCode, int toString, int getClass, int clone, int notify, int notifyAll, int wait) {}
+	                                                                                                                  ^^^^
+Illegal component name wait in record T;
+----------
+8 problems (8 errors)
+"#,
+    );
+}

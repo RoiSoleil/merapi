@@ -3811,6 +3811,14 @@ pub const ILLEGAL_MODIFIER_COMBINATION_FOR_PRIVATE_INTERFACE_METHOD: MessageKey 
     raw: "",
 };
 
+pub const ILLEGAL_RECORD_COMPONENT_NAME: MessageKey = MessageKey {
+    code: "M3118",
+    merapi: "illegal record component name `{0}`",
+    javac: "illegal record component name {0}",
+    ecj: "Illegal component name {0} in record {1};",
+    raw: "compiler.err.illegal.record.component.name: {0}",
+};
+
 pub const ECJ_SAFE_VARARGS_RECORD_COMPONENT: MessageKey = MessageKey {
     code: "M3117",
     merapi: "@SafeVarargs cannot be applied to record component `{0}` without an explicit accessor method",

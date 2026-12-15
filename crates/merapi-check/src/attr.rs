@@ -2972,6 +2972,9 @@ pub fn attribute_with<'a>(
     };
     let mut enum_constants = Vec::new();
     fields.extend(crate::records::component_fields(&cx));
+    if header.record.is_some() {
+        diagnostics.extend(crate::records::illegal_component_names(&cx, &class_node));
+    }
     if let Some(i) = header
         .methods
         .iter()
