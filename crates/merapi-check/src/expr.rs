@@ -7104,6 +7104,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     if self.in_compact
                         && self.cx.sources.options.ecj.active
                         && node.kind() == FIELD_ACCESS
+                        && !ecj_name_reference(node)
                     {
                         let at = self.span_at(start(node), node);
                         self.error(
@@ -7147,6 +7148,19 @@ impl<'a, 'c> Attr<'a, 'c> {
                     && let Some((id, flags)) = self.field_flags(field)
                     && flags.contains(Flags::FINAL)
                 {
+                    if self.in_compact
+                        && self.cx.sources.options.ecj.active
+                        && node.kind() == FIELD_ACCESS
+                        && !ecj_name_reference(node)
+                    {
+                        let at = self.span_at(start(node), node);
+                        self.error(
+                            messages::ECJ_COMPACT_FINAL_FIELD_ASSIGNMENT,
+                            at,
+                            &[field.name.to_string()],
+                        );
+                        return None;
+                    }
                     let owner = self.types().class_symbol(id.class);
                     self.error(
                         messages::CANT_ASSIGN_FINAL_FIELD,
@@ -8174,4 +8188,18 @@ fn in_ctor_call_args(node: &merapi_syntax::SyntaxNode) -> bool {
         }
     }
     false
+}
+
+fn ecj_name_reference(node: &SyntaxNode) -> bool {
+    let mut cur = node.clone();
+    loop {
+        match cur.kind() {
+            NAME_EXPR => return true,
+            FIELD_ACCESS => match ast::FieldAccess::cast(cur.clone()).and_then(|f| f.receiver()) {
+                Some(r) => cur = r.syntax().clone(),
+                None => return false,
+            },
+            _ => return false,
+        }
+    }
 }

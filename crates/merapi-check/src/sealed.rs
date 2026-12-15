@@ -436,6 +436,25 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
             flagged = true;
         }
     }
+    if ecj && is_record_decl && class.kind == NestKind::Member {
+        let declared =
+            crate::enter::modifier_flags(decl.as_ref().and_then(decl_modifiers).as_ref());
+        let access = declared.0 & (Flags::PUBLIC.0 | Flags::PROTECTED.0 | Flags::PRIVATE.0);
+        let outer_interface = matches!(
+            class.outer.and_then(|o| sources.decl(o)),
+            Some(ast::TypeDecl::InterfaceDecl(_)) | Some(ast::TypeDecl::AnnotationTypeDecl(_))
+        );
+        let key = if outer_interface {
+            (access & (Flags::PROTECTED.0 | Flags::PRIVATE.0) != 0)
+                .then_some(messages::ECJ_INTERFACE_MEMBER_TYPE_VISIBILITY)
+        } else {
+            (access.count_ones() > 1).then_some(messages::ECJ_MEMBER_TYPE_VISIBILITY_COMBINATION)
+        };
+        if let Some(key) = key {
+            out.push(Diagnostic::error(key).arg(sub_simple.clone()).at(at_name));
+            flagged = true;
+        }
+    }
     if ecj && (sealed || non_sealed) {
         if !is_annotation_decl {
             let explicit_final = decl

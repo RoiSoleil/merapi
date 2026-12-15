@@ -16553,3 +16553,143 @@ public class B implements A {
         ]
     );
 }
+
+#[test]
+fn annotation_method_bodies_stay_errors_in_ecj_mode() {
+    let Some(lines) = ecj_problems(
+        &[(
+            "A.java",
+            "@interface A { int x() { return 1; } }
+",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert!(!lines.is_empty());
+}
+
+#[test]
+fn compact_constructor_final_field_assignments_read_like_ecj() {
+    ecj_exact(
+        r#"record T(int a) {
+	static final int S = 1;
+	static T k() { return null; }
+	T {
+		T o = k();
+		o.a = 1;
+		o.S = 2;
+		(o).a = 3;
+		k().a = 4;
+		T.S = 5;
+		T.k().S = 6;
+		System.out = null;
+		this.a = 7;
+		(this).a = 8;
+		T.this.a = 9;
+	}
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 6)
+	o.a = 1;
+	  ^
+The final field T.a cannot be assigned
+----------
+2. WARNING in T.java (at line 7)
+	o.S = 2;
+	  ^
+The static field T.S should be accessed in a static way
+----------
+3. ERROR in T.java (at line 7)
+	o.S = 2;
+	  ^
+The final field T.S cannot be assigned
+----------
+4. ERROR in T.java (at line 8)
+	(o).a = 3;
+	^^^^^
+Illegal explicit assignment of a final field a in compact constructor
+----------
+5. ERROR in T.java (at line 9)
+	k().a = 4;
+	^^^^^
+Illegal explicit assignment of a final field a in compact constructor
+----------
+6. ERROR in T.java (at line 10)
+	T.S = 5;
+	  ^
+The final field T.S cannot be assigned
+----------
+7. ERROR in T.java (at line 11)
+	T.k().S = 6;
+	^^^^^^^
+Illegal explicit assignment of a final field S in compact constructor
+----------
+8. WARNING in T.java (at line 11)
+	T.k().S = 6;
+	      ^
+The static field T.S should be accessed in a static way
+----------
+9. ERROR in T.java (at line 12)
+	System.out = null;
+	       ^^^
+The final field System.out cannot be assigned
+----------
+10. ERROR in T.java (at line 13)
+	this.a = 7;
+	^^^^^^
+Illegal explicit assignment of a final field a in compact constructor
+----------
+11. ERROR in T.java (at line 14)
+	(this).a = 8;
+	^^^^^^^^
+Illegal explicit assignment of a final field a in compact constructor
+----------
+12. ERROR in T.java (at line 15)
+	T.this.a = 9;
+	^^^^^^^^
+Illegal explicit assignment of a final field a in compact constructor
+----------
+12 problems (10 errors, 2 warnings)
+"#,
+    );
+}
+
+#[test]
+fn member_record_visibility_combinations_read_like_ecj() {
+    ecj_exact(
+        r#"class T {
+	public private record R(int a) {}
+	protected private record S(int a) {}
+}
+interface J {
+	private record R(int a) {}
+	protected record S(int a) {}
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 2)
+	public private record R(int a) {}
+	                      ^
+The member type R can only set one of public / protected / private
+----------
+2. ERROR in T.java (at line 3)
+	protected private record S(int a) {}
+	                         ^
+The member type S can only set one of public / protected / private
+----------
+3. ERROR in T.java (at line 6)
+	private record R(int a) {}
+	               ^
+The interface member type R can only be public
+----------
+4. ERROR in T.java (at line 7)
+	protected record S(int a) {}
+	                 ^
+The interface member type S can only be public
+----------
+4 problems (4 errors)
+"#,
+    );
+}

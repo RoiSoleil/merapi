@@ -3499,6 +3499,22 @@ pub const INACCESSIBLE_VARARGS_TYPE: MessageKey = MessageKey {
     raw: "compiler.err.prob.found.req: (compiler.misc.inaccessible.varargs.type: {0}, kindname.class, {1})",
 };
 
+pub const ECJ_INTERFACE_MEMBER_TYPE_VISIBILITY: MessageKey = MessageKey {
+    code: "M3114",
+    merapi: "the interface member type `{0}` can only be public",
+    javac: "illegal combination of modifiers: public and {1}",
+    ecj: "The interface member type {0} can only be public",
+    raw: "compiler.err.mod.not.allowed.here: {1}",
+};
+
+pub const ECJ_MEMBER_TYPE_VISIBILITY_COMBINATION: MessageKey = MessageKey {
+    code: "M3115",
+    merapi: "the member type `{0}` can only set one of public, protected or private",
+    javac: "illegal combination of modifiers: {1} and {2}",
+    ecj: "The member type {0} can only set one of public / protected / private",
+    raw: "compiler.err.illegal.combination.of.modifiers: {1}, {2}",
+};
+
 pub const ECJ_VARARGS_ELEMENT_NOT_VISIBLE: MessageKey = MessageKey {
     code: "M3112",
     merapi: "`{0}({1})` of `{2}` cannot be applied: its varargs element type `{3}` is not accessible here",

@@ -3045,7 +3045,10 @@ impl ClassCx<'_> {
                     );
                 }
             }
-            Some(_) if self.sources.options.ecj.active && self.info.is_interface() => {}
+            Some(_)
+                if self.sources.options.ecj.active
+                    && self.info.is_interface()
+                    && !self.info.flags.contains(Flags::ANNOTATION) => {}
             Some(body) => {
                 let abstract_only = f.contains(Flags::ABSTRACT)
                     && !f.intersects(Flags(Flags::DEFAULT.0 | Flags::PRIVATE.0));
