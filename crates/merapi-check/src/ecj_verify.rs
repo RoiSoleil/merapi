@@ -2370,30 +2370,7 @@ impl Verifier<'_, '_> {
                 .unwrap_or_default();
             return format!("new {base}(){{}}");
         }
-        let base = self.type_str(t);
-        if let Some(c) = t.class_id()
-            && let Ok(info) = self.cx.model.complete(c)
-            && let merapi_model::Nesting::Member { outer } = info.nesting
-            && info
-                .flags
-                .intersects(Flags(Flags::STATIC.0 | Flags::INTERFACE.0))
-        {
-            return format!("{}.{}", self.owner_display(outer), base);
-        }
-        base
-    }
-
-    fn owner_display(&self, c: ClassId) -> String {
-        let base = self.cx.types.class_display(c);
-        if let Ok(info) = self.cx.model.complete(c)
-            && let merapi_model::Nesting::Member { outer } = info.nesting
-            && info
-                .flags
-                .intersects(Flags(Flags::STATIC.0 | Flags::INTERFACE.0))
-        {
-            return format!("{}.{}", self.owner_display(outer), base);
-        }
-        base
+        self.type_str(t)
     }
 
     fn type_str(&self, t: &Type) -> String {

@@ -1234,21 +1234,6 @@ impl ClassCx<'_> {
                     .unwrap_or_default();
                 format!("new {base}(){{}}")
             }
-            Ok(info)
-                if matches!(info.nesting, merapi_model::Nesting::Member { .. })
-                    && info
-                        .flags
-                        .intersects(Flags(Flags::STATIC.0 | Flags::INTERFACE.0)) =>
-            {
-                let merapi_model::Nesting::Member { outer } = info.nesting else {
-                    return String::new();
-                };
-                format!(
-                    "{}.{}",
-                    self.ecj_raw_name(outer),
-                    self.types.display(&self.types.this_type(class))
-                )
-            }
             _ => self.types.display(&self.types.this_type(class)),
         }
     }
@@ -1282,17 +1267,7 @@ impl ClassCx<'_> {
     }
 
     fn ecj_short_type(&self, t: &Type) -> String {
-        let shown = self.types.display(t);
-        if let Some(c) = t.class_id()
-            && let Ok(info) = self.model.complete(c)
-            && let merapi_model::Nesting::Member { outer } = info.nesting
-            && info
-                .flags
-                .intersects(Flags(Flags::STATIC.0 | Flags::INTERFACE.0))
-        {
-            return format!("{}.{shown}", self.ecj_raw_name(outer));
-        }
-        shown
+        self.types.display(t)
     }
 
     fn ecj_raw_name(&self, class: ClassId) -> String {

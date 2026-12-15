@@ -979,7 +979,7 @@ impl<'a> Types<'a> {
                 format!("<anonymous {}>", info.name.as_str().replace('/', "."))
             }
             merapi_model::Nesting::Member { outer }
-                if !info.flags.intersects(Flags::STATIC | Flags::INTERFACE) =>
+                if self.syms.ecj || !info.flags.intersects(Flags::STATIC | Flags::INTERFACE) =>
             {
                 format!("{}.{}", self.plain_class_display(outer), info.simple_name)
             }

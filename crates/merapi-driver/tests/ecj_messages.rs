@@ -17569,3 +17569,44 @@ List is a raw type. References to generic type List<E> should be parameterized
 "#,
     );
 }
+
+#[test]
+fn static_member_types_are_qualified_like_ecj() {
+    ecj_exact(
+        r#"class T {
+    static class Box<E> {}
+    static class Plain {}
+    interface I {}
+    void m(Box<String> b, Plain p, I i) {
+        Integer x = b;
+        Integer y = p;
+        Integer z = i;
+        boolean c = b == p;
+    }
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 6)
+	Integer x = b;
+	            ^
+Type mismatch: cannot convert from T.Box<String> to Integer
+----------
+2. ERROR in T.java (at line 7)
+	Integer y = p;
+	            ^
+Type mismatch: cannot convert from T.Plain to Integer
+----------
+3. ERROR in T.java (at line 8)
+	Integer z = i;
+	            ^
+Type mismatch: cannot convert from T.I to Integer
+----------
+4. ERROR in T.java (at line 9)
+	boolean c = b == p;
+	            ^^^^^^
+Incompatible operand types T.Box<String> and T.Plain
+----------
+4 problems (4 errors)
+"#,
+    );
+}
