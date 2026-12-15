@@ -1871,6 +1871,10 @@ impl Collect<'_> {
     }
 
     fn ntype(&self, e: &Expr) -> NType {
+        self.ntype_with(e, false)
+    }
+
+    fn ntype_with(&self, e: &Expr, inference: bool) -> NType {
         let Some(n) = self.nulls else {
             return NType::other();
         };
@@ -1908,17 +1912,18 @@ impl Collect<'_> {
                     _ => self.null_bits,
                 };
                 n.apply_defaults(&mut nt, bits, 0);
-                if n.type_use
-                    && matches!(e.kind, ExprKind::New { .. })
-                    && nt.tag & super::nulls::MASK == 0
-                {
-                    nt.tag = NONNULL;
+                if n.type_use && matches!(e.kind, ExprKind::New { .. }) {
+                    if inference {
+                        nt.tag &= !NONNULL;
+                    } else if nt.tag & super::nulls::MASK == 0 {
+                        nt.tag = NONNULL;
+                    }
                 }
                 nt
             }
             ExprKind::CheckCast(inner) => {
                 if e.annos.is_empty() && inner.pos == e.pos {
-                    return self.ntype(inner);
+                    return self.ntype_with(inner, inference);
                 }
                 let mut nt = n.from_type(&e.ty);
                 for (c, path, _, _) in &e.annos {
@@ -1934,12 +1939,12 @@ impl Collect<'_> {
             ExprKind::Conditional {
                 then, otherwise, ..
             } => {
-                let a = self.ntype(then);
-                let b = self.ntype(otherwise);
+                let a = self.ntype_with(then, inference);
+                let b = self.ntype_with(otherwise, inference);
                 if a == b { a } else { n.from_type(&e.ty) }
             }
             ExprKind::Assign { target, .. } => self.ntype(target),
-            ExprKind::Let { expr, .. } => self.ntype(expr),
+            ExprKind::Let { expr, .. } => self.ntype_with(expr, inference),
             ExprKind::Lambda(_) | ExprKind::MethodRef(_) => NType::other(),
             ExprKind::ClassLit(_) => {
                 let mut nt = n.from_type(&e.ty);
@@ -2003,12 +2008,7 @@ impl Collect<'_> {
             let mut bindings: Vec<Binding> = Vec::new();
             for (p, a) in mn.params.iter().zip(args.iter()) {
                 let p = n.subst(p, &map);
-                let mut provided = self.ntype(a);
-                if matches!(a.kind, ExprKind::New { .. })
-                    && !a.annos.iter().any(|(_, path, _, _)| path.is_empty())
-                {
-                    provided.tag &= !NONNULL;
-                }
+                let provided = self.ntype_with(a, true);
                 unify(&p, &provided, &mn.type_params, false, &mut bindings);
             }
             map.extend(resolve_bindings(bindings));

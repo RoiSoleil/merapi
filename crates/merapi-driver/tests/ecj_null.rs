@@ -935,11 +935,15 @@ fn member_supertypes_take_the_outer_type_arguments() {
 }
 
 const REVIEW_CASES: &str = r#"import java.util.*;
+import java.lang.annotation.*;
 import org.eclipse.jdt.annotation.*;
+@Target(ElementType.TYPE_USE) @interface Foo {}
 class K<T> {
 	static <X> List<X> wrap(X x) { return new ArrayList<>(); }
-	void m(List<@Nullable ? extends String @NonNull []> w, ArrayList<T> x) {
+	void m(List<@Nullable ? extends String @NonNull []> w, ArrayList<T> x, boolean b) {
 		List<@Nullable Object> l = wrap(new Object());
+		List<@Nullable Object> f = wrap(new @Foo Object());
+		List<@Nullable Object> c = wrap(b ? new Object() : new Object());
 		ArrayList<@NonNull T> e = x;
 	}
 }
