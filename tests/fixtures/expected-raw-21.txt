@@ -1100,6 +1100,7 @@ lints/rawtypes-explicit-lambda-params
 lints/rawtypes-inherited-member-types
 lints/record-component-deprecation
 lints/record-ctor-signature-order
+lints/record-varargs-heap-pollution
 lints/requires-automatic
 lints/restricted-method-refs
 lints/serial-kinds

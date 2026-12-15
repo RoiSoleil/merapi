@@ -264,6 +264,16 @@ pub fn method_with<'a>(
             }
             attr.check_varargs_decl(minfo, c.parameters(), c.modifiers());
         }
+        ast::Member::CompactConstructorDecl(c) => {
+            if let Some(header) = c
+                .syntax()
+                .ancestors()
+                .find_map(ast::RecordDecl::cast)
+                .and_then(|r| r.header())
+            {
+                attr.check_record_varargs(minfo, &header, true);
+            }
+        }
         _ => {}
     }
     attr.signature_types = false;

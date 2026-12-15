@@ -17403,3 +17403,44 @@ Illegal component name wait in record T;
 "#,
     );
 }
+
+#[test]
+fn compact_constructor_heap_pollution_reads_like_ecj() {
+    ecj_exact(
+        r#"import java.util.List;
+
+class T {
+    record A<E>(String s, E... args) {
+        A {
+        }
+    }
+
+    record B<E>(@SafeVarargs E... args) {
+        B {
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    record C<E>(E... args) {}
+}
+"#,
+        r#"----------
+1. WARNING in T.java (at line 4)
+	record A<E>(String s, E... args) {
+	                           ^^^^
+Type safety: Potential heap pollution via varargs parameter args
+----------
+2. WARNING in T.java (at line 9)
+	record B<E>(@SafeVarargs E... args) {
+	                              ^^^^
+Type safety: Potential heap pollution via varargs parameter args
+----------
+3. ERROR in T.java (at line 9)
+	record B<E>(@SafeVarargs E... args) {
+	                              ^^^^
+@SafeVarargs annotation cannot be applied to record component without explicit accessor method args
+----------
+3 problems (1 error, 2 warnings)
+"#,
+    );
+}

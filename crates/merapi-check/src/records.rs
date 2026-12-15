@@ -4,7 +4,6 @@ use merapi_span::{Span, Symbol, TextSize};
 
 use crate::attr::{Attr, ClassCx, LocalInfo};
 use crate::enter::{CanonicalKind, MethodSource};
-use crate::generics::TypeOps;
 use crate::ir::*;
 use crate::messages;
 use merapi_syntax::ast::{self, AstNode};
@@ -133,23 +132,8 @@ pub fn implicit_canonical(
             pos,
         });
     }
-    if cx.sources.options.ecj.active
-        && minfo.is_varargs()
-        && let Some(Type::Array(elem)) = minfo.params.last()
-        && !attr.types().is_reifiable(elem)
-        && let Some(comp) = ast::RecordDecl::cast(decl.clone())
-            .and_then(|r| r.header())
-            .and_then(|h| h.components().last())
-        && let Some(name) = comp.name()
-    {
-        let at = Span::new(cx.file, name.text_range());
-        let shown = attr.display(elem);
-        attr.warn(
-            "unchecked",
-            messages::UNCHECKED_VARARGS_NON_REIFIABLE,
-            at,
-            &[shown, name.text().to_string()],
-        );
+    if let Some(header) = ast::RecordDecl::cast(decl.clone()).and_then(|r| r.header()) {
+        attr.check_record_varargs(minfo, &header, false);
     }
     let assigns = attr.component_assignments(&params, pos);
     if cx.sources.options.value_classes() {

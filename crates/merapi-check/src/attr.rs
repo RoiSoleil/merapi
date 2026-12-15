@@ -2984,12 +2984,11 @@ pub fn attribute_with<'a>(
         diagnostics.extend(d);
         methods.push(unit);
     }
-    if sources.options.ecj.active {
-        diagnostics.extend(crate::records::ecj_safe_varargs_components(
-            &cx,
-            &class_node,
-        ));
-    }
+    let ecj_safe_varargs = if sources.options.ecj.active {
+        crate::records::ecj_safe_varargs_components(&cx, &class_node)
+    } else {
+        Vec::new()
+    };
     if is_enum {
         methods.push(crate::enums::values_method(&cx, decl_pos));
         methods.push(crate::enums::value_of_method(&cx, decl_pos));
@@ -3465,6 +3464,7 @@ pub fn attribute_with<'a>(
         diagnostics.append(&mut receivers);
         diagnostics.extend(tail);
     }
+    diagnostics.extend(ecj_safe_varargs);
     if local {
         annotate_diagnostics.append(&mut validate_diagnostics);
         annotate_diagnostics.append(&mut diagnostics);

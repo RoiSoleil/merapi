@@ -492,6 +492,78 @@ impl Attr<'_, '_> {
         }
     }
 
+    pub fn check_record_varargs(
+        &mut self,
+        minfo: &merapi_model::MethodInfo,
+        header: &ast::RecordHeader,
+        compact: bool,
+    ) {
+        use merapi_syntax::SyntaxKind;
+        if !minfo.is_varargs() {
+            return;
+        }
+        let Some(Type::Array(elem)) = minfo.params.last() else {
+            return;
+        };
+        if self.types().is_reifiable(elem) {
+            return;
+        }
+        let Some(last) = header.components().last() else {
+            return;
+        };
+        let Some(name) = last.name() else {
+            return;
+        };
+        let at = if self.syms().ecj {
+            name.text_range()
+        } else if !compact {
+            let Some(record) = header
+                .syntax()
+                .parent()
+                .and_then(|d| crate::enter::first_token(&d, SyntaxKind::RECORD_KW))
+            else {
+                return;
+            };
+            merapi_span::TextRange::empty(record.text_range().start())
+        } else if self.cx.sources.options.javac < 27 {
+            let Some(first) = header.components().next() else {
+                return;
+            };
+            merapi_span::TextRange::empty(crate::unused::trimmed_range(first.syntax()).start())
+        } else {
+            let after_type = last.ty().map(|t| t.syntax().text_range().end());
+            let Some(start) = last
+                .syntax()
+                .children_with_tokens()
+                .filter(|e| !e.kind().is_trivia())
+                .find(|e| after_type.is_some_and(|end| e.text_range().start() >= end))
+                .map(|e| e.text_range().start())
+            else {
+                return;
+            };
+            merapi_span::TextRange::empty(start)
+        };
+        let at = Span::new(self.cx.file, at);
+        let elem = (**elem).clone();
+        let shown = if self.syms().ecj {
+            self.display(&elem)
+        } else {
+            self.numbered(std::slice::from_ref(&elem), || {
+                format!(
+                    "{}{}",
+                    self.display(&elem),
+                    self.where_clause(std::slice::from_ref(&elem))
+                )
+            })
+        };
+        self.warn(
+            "unchecked",
+            messages::UNCHECKED_VARARGS_NON_REIFIABLE,
+            at,
+            &[shown, ast::token_name(&name).to_string()],
+        );
+    }
+
     pub fn check_varargs_decl(
         &mut self,
         minfo: &merapi_model::MethodInfo,
