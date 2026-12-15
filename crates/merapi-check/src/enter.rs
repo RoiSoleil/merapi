@@ -5504,7 +5504,18 @@ impl Sources {
                         m.is_constructor()
                             && matches!(method_sources[i], MethodSource::Declared { .. })
                             && m.params.len() == component_types.len()
-                            && m.params.iter().zip(&component_types).all(|(a, b)| a == b)
+                            && m.params.iter().zip(&component_types).all(|(a, b)| {
+                                if self.options.ecj.active {
+                                    let lcx = LocalCx {
+                                        model,
+                                        class: id,
+                                        vars: &type_vars,
+                                    };
+                                    a.erasure(&lcx) == b.erasure(&lcx)
+                                } else {
+                                    a == b
+                                }
+                            })
                     })
                     .map(|i| (i, CanonicalKind::Explicit));
             }

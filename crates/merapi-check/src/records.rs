@@ -364,6 +364,34 @@ fn access_rank(flags: Flags) -> u8 {
     }
 }
 
+fn ecj_readable(cx: &ClassCx<'_>, ty: &Type) -> String {
+    match ty {
+        Type::Primitive(p) => p.keyword().to_string(),
+        Type::Array(c) => format!("{}[]", ecj_readable(cx, c)),
+        Type::Class(c) => {
+            let mut out = match &c.outer {
+                Some(o) => format!("{}.{}", ecj_readable(cx, o), cx.types.simple_name(c.class)),
+                None => cx
+                    .model
+                    .class_name(c.class)
+                    .as_str()
+                    .replace(['/', '$'], "."),
+            };
+            if !c.args.is_empty() {
+                let args: Vec<String> = c.args.iter().map(|a| ecj_readable(cx, a)).collect();
+                out.push_str(&format!("<{}>", args.join(",")));
+            }
+            out
+        }
+        Type::Wildcard(w) => match &**w {
+            merapi_model::Wildcard::Unbounded => "?".to_string(),
+            merapi_model::Wildcard::Extends(b) => format!("? extends {}", ecj_readable(cx, b)),
+            merapi_model::Wildcard::Super(b) => format!("? super {}", ecj_readable(cx, b)),
+        },
+        _ => cx.types.display(ty),
+    }
+}
+
 pub fn check_member(cx: &ClassCx<'_>, index: usize, member: &ast::Member) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let Some(record) = &cx.header.record else {
@@ -387,6 +415,56 @@ pub fn check_member(cx: &ClassCx<'_>, index: usize, member: &ast::Member) -> Vec
         } else {
             "canonical"
         };
+        if cx.sources.options.ecj.active
+            && let ast::Member::ConstructorDecl(c) = member
+        {
+            let params: Vec<ast::Parameter> = c
+                .parameters()
+                .map(|l| l.params().collect())
+                .unwrap_or_default();
+            let component_varargs = match cx.sources.decl(cx.index) {
+                Some(ast::TypeDecl::RecordDecl(d)) => d
+                    .header()
+                    .and_then(|h| h.components().last())
+                    .is_some_and(|c| c.is_varargs()),
+                _ => false,
+            };
+            let erasure_error = |out: &mut Vec<Diagnostic>, i: usize| {
+                if let (Some(p), Some(ty)) = (params.get(i), minfo.params.get(i))
+                    && let Some(node) = p.ty()
+                {
+                    let node = ast::AstNode::syntax(&node);
+                    let mut range = node.text_range();
+                    if let Some(lt) = node
+                        .descendants_with_tokens()
+                        .filter_map(|e| e.into_token())
+                        .find(|t| t.kind() == merapi_syntax::SyntaxKind::LT)
+                    {
+                        range = merapi_span::TextRange::new(range.start(), lt.text_range().start());
+                    }
+                    if let Some(dots) = ast::AstNode::syntax(p)
+                        .children_with_tokens()
+                        .filter_map(|e| e.into_token())
+                        .find(|t| t.kind() == merapi_syntax::SyntaxKind::ELLIPSIS)
+                    {
+                        range = merapi_span::TextRange::new(range.start(), dots.text_range().end());
+                    }
+                    out.push(
+                        Diagnostic::error(messages::ECJ_CANONICAL_CONSTRUCTOR_ERASURE)
+                            .arg(ecj_readable(cx, ty))
+                            .at(Span::new(cx.file, range)),
+                    );
+                }
+            };
+            if minfo.flags.contains(Flags::VARARGS) != component_varargs && !params.is_empty() {
+                erasure_error(&mut out, params.len() - 1);
+            }
+            for (i, (p, (_, c, _))) in minfo.params.iter().zip(&record.components).enumerate() {
+                if p != c {
+                    erasure_error(&mut out, i);
+                }
+            }
+        }
         if access_rank(minfo.flags) < access_rank(cx.info.flags) && cx.sources.options.ecj.active {
             let range = crate::check::ecj_member_header_range(member).unwrap_or(tok.text_range());
             out.push(
@@ -512,6 +590,22 @@ pub fn check_member(cx: &ClassCx<'_>, index: usize, member: &ast::Member) -> Vec
                 .then_some(messages::FIRST_STATEMENT_MUST_BE_CALL_TO_ANOTHER_CONSTRUCTOR)
         };
         if let Some(key) = key {
+            let at = if cx.sources.options.ecj.active {
+                let super_call = |s: &ast::Stmt| match s {
+                    ast::Stmt::ExprStmt(es) => matches!(
+                        es.expr(),
+                        Some(ast::Expr::MethodCall(mc)) if mc.is_constructor_invocation()
+                    ),
+                    _ => false,
+                };
+                match stmts.iter().find(|s| super_call(s)) {
+                    Some(s) => Span::new(cx.file, ast::AstNode::syntax(s).text_range()),
+                    None => crate::check::ecj_member_header_range(member)
+                        .map_or(at, |r| Span::new(cx.file, r)),
+                }
+            } else {
+                at
+            };
             out.push(
                 Diagnostic::error(key)
                     .arg(cx.types.display(&Type::class(cx.class)))

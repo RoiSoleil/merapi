@@ -16334,3 +16334,90 @@ Floating-point expressions are always strictly evaluated from source level 17. K
 "#,
     );
 }
+
+#[test]
+fn canonical_constructor_signatures_are_matched_by_erasure_like_ecj() {
+    ecj_exact(
+        r#"import java.util.*;
+class T {
+	record Entry<T>(int value, Entry<T> entry) {
+		Entry(int value, Entry entry) {
+			this.value = value;
+			this.entry = entry;
+		}
+	}
+	record V(int... a) {
+		V(int[] a) {
+			this.a = a;
+		}
+	}
+	record W(int[] a) {
+		W(int... a) {
+			this.a = a;
+		}
+	}
+	record L(List<String> l) {
+		L(List<Integer> l) {
+			this.l = null;
+		}
+	}
+}
+record N(int i) {
+	public N() {
+		this.i = 10;
+	}
+	N(String s) {
+		super();
+	}
+}
+"#,
+        r#"----------
+1. WARNING in T.java (at line 3)
+	record Entry<T>(int value, Entry<T> entry) {
+	             ^
+The type parameter T is hiding the type T
+----------
+2. WARNING in T.java (at line 4)
+	Entry(int value, Entry entry) {
+	                 ^^^^^
+T.Entry is a raw type. References to generic type T.Entry<T> should be parameterized
+----------
+3. ERROR in T.java (at line 4)
+	Entry(int value, Entry entry) {
+	                 ^^^^^
+Type or arity incompatibility in argument T.Entry of canonical constructor in record class
+----------
+4. WARNING in T.java (at line 6)
+	this.entry = entry;
+	             ^^^^^
+Type safety: The expression of type T.Entry needs unchecked conversion to conform to T.Entry<T>
+----------
+5. ERROR in T.java (at line 10)
+	V(int[] a) {
+	  ^^^^^
+Type or arity incompatibility in argument int[] of canonical constructor in record class
+----------
+6. ERROR in T.java (at line 15)
+	W(int... a) {
+	  ^^^^^^
+Type or arity incompatibility in argument int[] of canonical constructor in record class
+----------
+7. ERROR in T.java (at line 20)
+	L(List<Integer> l) {
+	  ^^^^
+Type or arity incompatibility in argument java.util.List<java.lang.Integer> of canonical constructor in record class
+----------
+8. ERROR in T.java (at line 26)
+	public N() {
+	       ^^^
+A non-canonical constructor must invoke another constructor of the same class
+----------
+9. ERROR in T.java (at line 30)
+	super();
+	^^^^^^^^
+A non-canonical constructor must invoke another constructor of the same class
+----------
+9 problems (6 errors, 3 warnings)
+"#,
+    );
+}

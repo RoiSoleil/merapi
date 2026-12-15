@@ -3898,3 +3898,11 @@ pub const ECJ_COMPACT_FINAL_FIELD_ASSIGNMENT: MessageKey = MessageKey {
     ecj: "Illegal explicit assignment of a final field {0} in compact constructor",
     raw: "compiler.err.cant.assign.val.to.var: final, {0}",
 };
+
+pub const ECJ_CANONICAL_CONSTRUCTOR_ERASURE: MessageKey = MessageKey {
+    code: "M3104",
+    merapi: "parameter type `{0}` of the canonical constructor does not match its record component",
+    javac: "invalid canonical constructor in record\n  (type and arity must match that of the corresponding record component)",
+    ecj: "Type or arity incompatibility in argument {0} of canonical constructor in record class",
+    raw: "compiler.err.invalid.canonical.constructor.in.record",
+};
