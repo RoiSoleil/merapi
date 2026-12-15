@@ -205,6 +205,10 @@ entering the sources, the probe before, since entering them in javac would cost 
 skip saves. When `init` looks up a root class or package, writes with the Filer, reports an
 error, writes to javac's output, or warns under `-Werror`, the probe falls back to a fresh host,
 which initializes the processors a second time; the output of the first `init` is dropped.
+Side effects of the first `init` that outlive it stay: a handler it adds to the root logger,
+for example, is added again by the second `init`, so each record is printed twice. A stream it
+keeps writes, once the probe is over, to the stream javac's process would have had: the real
+standard error, or the standard output of the current call.
 
 `--times` shows `probe` for this step, and `processing` when the host runs.
 

@@ -489,6 +489,8 @@ public final class Host {
         }
     }
 
+    private static volatile PrintStream capturing;
+
     static final class Routed extends java.io.OutputStream {
         final PrintStream original;
         final Thread owner = Thread.currentThread();
@@ -496,10 +498,12 @@ public final class Host {
         final boolean out;
         final PrintStream stream;
         volatile boolean restored;
+        final PrintStream root;
 
-        Routed(boolean out) {
+        Routed(boolean out, PrintStream root) {
             this.out = out;
             this.original = out ? System.out : System.err;
+            this.root = root == null ? original : root;
             this.stream = new PrintStream(this, true, original.charset());
             if (out) {
                 System.setOut(stream);
@@ -513,7 +517,7 @@ public final class Host {
             if (!restored && Thread.currentThread() == owner) {
                 buffer.write(b);
             } else {
-                original.write(b);
+                target().write(b);
             }
         }
 
@@ -522,13 +526,21 @@ public final class Host {
             if (!restored && Thread.currentThread() == owner) {
                 buffer.write(b, off, len);
             } else {
-                original.write(b, off, len);
+                target().write(b, off, len);
             }
         }
 
         @Override
         public void flush() {
-            original.flush();
+            target().flush();
+        }
+
+        private PrintStream target() {
+            if (!restored || !out) {
+                return original;
+            }
+            PrintStream live = capturing;
+            return live != null ? live : root;
         }
 
         void restore() {
@@ -699,8 +711,10 @@ public final class Host {
         StandardJavaFileManager standard = null;
         PrintStream savedOut = System.out;
         ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+        PrintStream outer = capturing;
         if (capture) {
             System.setOut(new PrintStream(stdout, true));
+            capturing = System.out;
         }
         PrintStream savedErr = System.err;
         if (forwardErr) {
@@ -750,7 +764,7 @@ public final class Host {
             if (present == DROPPED) {
                 status = "dropped";
             } else if (present != null) {
-                routed = new Routed[] {new Routed(true), new Routed(false)};
+                routed = new Routed[] {new Routed(true, capture ? savedOut : null), new Routed(false, null)};
                 try {
                     status = task instanceof JavacTaskImpl impl && skip(impl, present) ? "skip" : "fallback";
                 } finally {
@@ -817,6 +831,7 @@ public final class Host {
             System.out.flush();
             if (capture) {
                 System.setOut(savedOut);
+                capturing = outer;
             }
             if (forwardErr) {
                 System.err.flush();
