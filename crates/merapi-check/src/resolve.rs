@@ -210,7 +210,7 @@ pub fn first_unimplemented(cx: &ClassCx<'_>) -> Option<(String, ClassId)> {
                 "{}{}({})",
                 crate::check::type_params_prefix(&cx.types, &m.type_params),
                 m.name,
-                cx.types.display_list(&shown)
+                unimplemented_params(cx, id, &shown)
             ),
             s,
         ));
@@ -220,7 +220,7 @@ pub fn first_unimplemented(cx: &ClassCx<'_>) -> Option<(String, ClassId)> {
         let Ok(info) = model.complete(s) else {
             continue;
         };
-        for m in info.methods.iter() {
+        for (index, m) in info.methods.iter().enumerate() {
             if !m.flags.contains(Flags::ABSTRACT)
                 || m.flags.contains(Flags::STATIC)
                 || crate::check::is_unentered_synthetic(m)
@@ -259,12 +259,69 @@ pub fn first_unimplemented(cx: &ClassCx<'_>) -> Option<(String, ClassId)> {
                     .iter()
                     .map(|p| cx.types.member_type(&cx.this_type, s, p))
                     .collect();
-                let desc = format!("{}({})", m.name, cx.types.display_list(&shown));
+                let id = MethodId {
+                    class: s,
+                    index: index as u32,
+                };
+                let desc = format!("{}({})", m.name, unimplemented_params(cx, id, &shown));
                 return Some((desc, s));
             }
         }
     }
     None
+}
+
+fn unimplemented_params(cx: &ClassCx<'_>, id: MethodId, shown: &[Type]) -> String {
+    if cx.sources.options.ecj.active || !shown.iter().any(|t| matches!(t, Type::Error)) {
+        return cx.types.display_list(shown);
+    }
+    let names = erroneous_param_names(cx, id).unwrap_or_default();
+    shown
+        .iter()
+        .enumerate()
+        .map(|(i, t)| match (t, names.get(i).cloned().flatten()) {
+            (Type::Error, Some(name)) => name,
+            _ => cx.types.display(t),
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn erroneous_param_names(cx: &ClassCx<'_>, id: MethodId) -> Option<Vec<Option<String>>> {
+    let info = cx.model.complete(id.class).ok()?;
+    let m = info.methods.get(id.index as usize)?;
+    let ordinal = info.methods[..id.index as usize]
+        .iter()
+        .filter(|o| o.name == m.name && o.params.len() == m.params.len())
+        .count();
+    let decl = cx.sources.class_node(cx.sources.class_index(id.class)?)?;
+    let method = decl
+        .descendants()
+        .filter_map(ast::MethodDecl::cast)
+        .filter(|d| d.syntax().ancestors().skip(1).take(2).any(|a| a == decl))
+        .filter(|d| {
+            d.name()
+                .is_some_and(|n| ast::token_name(&n) == m.name.as_str())
+                && d.parameters()
+                    .is_some_and(|p| p.params().count() == m.params.len())
+        })
+        .nth(ordinal)?;
+    Some(
+        method
+            .parameters()?
+            .params()
+            .map(|p| match p.ty() {
+                Some(ast::Type::ClassType(ct))
+                    if p.dims() == 0
+                        && !p.is_varargs()
+                        && (cx.sources.options.javac >= 22 || ct.type_arguments().is_none()) =>
+                {
+                    ct.name().map(|n| ast::token_name(&n).to_string())
+                }
+                _ => None,
+            })
+            .collect(),
+    )
 }
 
 impl Attr<'_, '_> {

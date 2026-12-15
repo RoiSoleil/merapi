@@ -4927,6 +4927,7 @@ impl Sources {
                         {
                             mflags |= Flags::STRICT.0;
                         }
+                        let ret_mark = diagnostics.len();
                         let mut ret = match m.return_type() {
                             Some(t) => scope.resolve_type(&t, &mut diagnostics),
                             None => Type::Error,
@@ -4934,8 +4935,12 @@ impl Sources {
                         for _ in 0..m.extra_dims() {
                             ret = Type::array(ret);
                         }
+                        let ret_end = diagnostics.len();
                         let (params, parameters, varargs) =
                             self.parameters(scope, m.parameters(), &mut diagnostics);
+                        if !self.options.ecj.active && ret_end > ret_mark {
+                            diagnostics[ret_mark..].rotate_left(ret_end - ret_mark);
+                        }
                         if varargs {
                             mflags |= Flags::VARARGS.0;
                         }
