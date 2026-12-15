@@ -3906,3 +3906,59 @@ pub const ECJ_CANONICAL_CONSTRUCTOR_ERASURE: MessageKey = MessageKey {
     ecj: "Type or arity incompatibility in argument {0} of canonical constructor in record class",
     raw: "compiler.err.invalid.canonical.constructor.in.record",
 };
+
+pub const ECJ_CANONICAL_CONSTRUCTOR_THROWS: MessageKey = MessageKey {
+    code: "M3105",
+    merapi: "the canonical constructor of `{0}` cannot declare a throws clause",
+    javac: "invalid canonical constructor in record {0}\n  (throws clause not allowed for canonical constructor)",
+    ecj: "Throws clause not allowed for canonical constructor {0}",
+    raw: "compiler.err.invalid.canonical.constructor.in.record",
+};
+
+pub const ECJ_COMPACT_CONSTRUCTOR_RETURN: MessageKey = MessageKey {
+    code: "M3106",
+    merapi: "a compact constructor cannot contain a return statement",
+    javac: "invalid compact constructor in record\n  (compact constructor must not have return statements)",
+    ecj: "The body of a compact constructor must not contain a return statement",
+    raw: "compiler.err.invalid.canonical.constructor.in.record",
+};
+
+pub const ECJ_ACCESSOR_RETURN_TYPE: MessageKey = MessageKey {
+    code: "M3107",
+    merapi: "the accessor return type must be `{0}`",
+    javac: "invalid accessor method in record\n  (return type of accessor method must match the type of record component)",
+    ecj: "Illegal return type of accessor; should be the same as the declared type {0} of the record component",
+    raw: "compiler.err.invalid.accessor.method.in.record",
+};
+
+pub const ECJ_ACCESSOR_GENERIC: MessageKey = MessageKey {
+    code: "M3108",
+    merapi: "an accessor method cannot be generic",
+    javac: "invalid accessor method in record\n  (accessor method must not be generic)",
+    ecj: "The accessor method must not be generic",
+    raw: "compiler.err.invalid.accessor.method.in.record",
+};
+
+pub const ECJ_ACCESSOR_NOT_PUBLIC: MessageKey = MessageKey {
+    code: "M3109",
+    merapi: "an accessor method must be public",
+    javac: "invalid accessor method in record\n  (accessor method must be public)",
+    ecj: "The accessor method must be declared public",
+    raw: "compiler.err.invalid.accessor.method.in.record",
+};
+
+pub const ECJ_ACCESSOR_STATIC: MessageKey = MessageKey {
+    code: "M3110",
+    merapi: "an accessor method cannot be static",
+    javac: "invalid accessor method in record\n  (accessor method must not be static)",
+    ecj: "The accessor method must not be static",
+    raw: "compiler.err.invalid.accessor.method.in.record",
+};
+
+pub const ECJ_ACCESSOR_THROWS: MessageKey = MessageKey {
+    code: "M3111",
+    merapi: "an accessor method cannot declare a throws clause",
+    javac: "invalid accessor method in record\n  (throws clause not allowed for accessor method)",
+    ecj: "Throws clause not allowed for explicitly declared accessor method",
+    raw: "compiler.err.invalid.accessor.method.in.record",
+};

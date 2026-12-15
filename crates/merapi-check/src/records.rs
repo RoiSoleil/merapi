@@ -485,6 +485,20 @@ pub fn check_member(cx: &ClassCx<'_>, index: usize, member: &ast::Member) -> Vec
             );
             return out;
         }
+        if cx.sources.options.ecj.active
+            && let ast::Member::ConstructorDecl(c) = member
+            && let Some(throws) = c.throws_clause()
+        {
+            let range = merapi_span::TextRange::new(
+                tok.text_range().start(),
+                ast::AstNode::syntax(&throws).text_range().end(),
+            );
+            out.push(
+                Diagnostic::error(messages::ECJ_CANONICAL_CONSTRUCTOR_THROWS)
+                    .arg(record_name.clone())
+                    .at(Span::new(cx.file, range)),
+            );
+        }
         let body = match member {
             ast::Member::ConstructorDecl(c) => c.body(),
             ast::Member::CompactConstructorDecl(c) => c.body(),
@@ -614,9 +628,53 @@ pub fn check_member(cx: &ClassCx<'_>, index: usize, member: &ast::Member) -> Vec
         }
         return out;
     }
+    if cx.sources.options.ecj.active
+        && let ast::Member::MethodDecl(m) = member
+        && minfo.params.is_empty()
+        && let Some((_, ty, _)) = record.components.iter().find(|(n, _, _)| *n == minfo.name)
+    {
+        let header = crate::check::ecj_member_header_range(member).unwrap_or(tok.text_range());
+        let end = m.throws_clause().map_or(header.end(), |t| {
+            ast::AstNode::syntax(&t).text_range().end()
+        });
+        let header = Span::new(
+            cx.file,
+            merapi_span::TextRange::new(tok.text_range().start(), end),
+        );
+        if minfo.ret != *ty
+            && let Some(ret) = m.return_type()
+        {
+            let node = ast::AstNode::syntax(&ret);
+            let mut range = node.text_range();
+            if let Some(lt) = node
+                .descendants_with_tokens()
+                .filter_map(|e| e.into_token())
+                .find(|t| t.kind() == merapi_syntax::SyntaxKind::LT)
+            {
+                range = merapi_span::TextRange::new(range.start(), lt.text_range().start());
+            }
+            out.push(
+                Diagnostic::error(messages::ECJ_ACCESSOR_RETURN_TYPE)
+                    .arg(cx.types.display(ty))
+                    .at(Span::new(cx.file, range)),
+            );
+        }
+        if m.type_parameters().is_some() {
+            out.push(Diagnostic::error(messages::ECJ_ACCESSOR_GENERIC).at(header));
+        }
+        if !minfo.flags.contains(Flags::PUBLIC) {
+            out.push(Diagnostic::error(messages::ECJ_ACCESSOR_NOT_PUBLIC).at(header));
+        }
+        if minfo.flags.contains(Flags::STATIC) {
+            out.push(Diagnostic::error(messages::ECJ_ACCESSOR_STATIC).at(header));
+        }
+        if m.throws_clause().is_some() {
+            out.push(Diagnostic::error(messages::ECJ_ACCESSOR_THROWS).at(header));
+        }
+        return out;
+    }
     if let ast::Member::MethodDecl(_) = member
         && minfo.params.is_empty()
-        && (!minfo.flags.contains(Flags::STATIC) || !cx.sources.options.ecj.active)
         && let Some((_, ty, _)) = record.components.iter().find(|(n, _, _)| *n == minfo.name)
     {
         let detail = if !minfo.flags.contains(Flags::PUBLIC) {

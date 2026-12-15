@@ -1371,6 +1371,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let ret = self.ret.clone();
         let at = self.span_at(start(node), node);
+        if self.compact_at.is_some() && self.cx.sources.options.ecj.active {
+            self.diags
+                .push(Diagnostic::error(messages::ECJ_COMPACT_CONSTRUCTOR_RETURN).at(at));
+            return StmtKind::Return(None);
+        }
         if let Some(compact) = self.compact_at {
             self.diags.push(
                 Diagnostic::error(messages::INVALID_CANONICAL_CONSTRUCTOR_IN_RECORD)

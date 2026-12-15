@@ -16421,3 +16421,65 @@ A non-canonical constructor must invoke another constructor of the same class
 "#,
     );
 }
+
+#[test]
+fn accessor_and_canonical_constructor_restrictions_read_like_ecj() {
+    ecj_exact(
+        r#"record T(int a, int b, int c, int d, int e) {
+	int a() { return a; }
+	public long b() { return b; }
+	public <U> int c() { return c; }
+	public static int d() { return 0; }
+	public int e() throws Exception { return e; }
+}
+record P(int x) {
+	public P(int x) throws Exception {
+		this.x = x;
+	}
+}
+record Q(int y) {
+	Q {
+		if (y < 0) return;
+	}
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 2)
+	int a() { return a; }
+	    ^^^
+The accessor method must be declared public
+----------
+2. ERROR in T.java (at line 3)
+	public long b() { return b; }
+	       ^^^^
+Illegal return type of accessor; should be the same as the declared type int of the record component
+----------
+3. ERROR in T.java (at line 4)
+	public <U> int c() { return c; }
+	               ^^^
+The accessor method must not be generic
+----------
+4. ERROR in T.java (at line 5)
+	public static int d() { return 0; }
+	                  ^^^
+The accessor method must not be static
+----------
+5. ERROR in T.java (at line 6)
+	public int e() throws Exception { return e; }
+	           ^^^^^^^^^^^^^^^^^^^^
+Throws clause not allowed for explicitly declared accessor method
+----------
+6. ERROR in T.java (at line 9)
+	public P(int x) throws Exception {
+	       ^^^^^^^^^^^^^^^^^^^^^^^^^
+Throws clause not allowed for canonical constructor P
+----------
+7. ERROR in T.java (at line 15)
+	if (y < 0) return;
+	           ^^^^^^^
+The body of a compact constructor must not contain a return statement
+----------
+7 problems (7 errors)
+"#,
+    );
+}
