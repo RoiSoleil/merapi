@@ -3791,3 +3791,27 @@ pub const ECJ_EARLY_CONSTRUCTION_EXPR: MessageKey = MessageKey {
     ecj: "Cannot use '{0}' in an early construction context",
     raw: "compiler.err.cant.ref.before.ctor.called: {0}",
 };
+
+pub const ECJ_METHOD_NOT_VISIBLE: MessageKey = MessageKey {
+    code: "M3096",
+    merapi: "method `{1}({2})` of `{0}` is not visible",
+    javac: "{1}({2}) is not visible in {0}",
+    ecj: "The method {1}({2}) from the type {0} is not visible",
+    raw: "compiler.err.report.access: {1}({2}), private, {0}",
+};
+
+pub const ECJ_FIELD_NOT_VISIBLE: MessageKey = MessageKey {
+    code: "M3097",
+    merapi: "field `{0}.{1}` is not visible",
+    javac: "{1} is not visible in {0}",
+    ecj: "The field {0}.{1} is not visible",
+    raw: "compiler.err.report.access: {1}, private, {0}",
+};
+
+pub const ECJ_CONSTRUCTOR_NOT_VISIBLE: MessageKey = MessageKey {
+    code: "M3098",
+    merapi: "constructor `{0}({1})` is not visible",
+    javac: "{0}({1}) is not visible",
+    ecj: "The constructor {0}({1}) is not visible",
+    raw: "compiler.err.report.access: {0}({1}), private, {0}",
+};

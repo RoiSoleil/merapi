@@ -123,6 +123,7 @@ pub struct Cand {
 pub struct HiddenCands {
     pub flags: Flags,
     pub cands: Vec<Cand>,
+    pub ecj_first: Option<Cand>,
 }
 
 impl Cand {
@@ -635,6 +636,19 @@ impl Attr<'_, '_> {
             } else {
                 Self::access_error_key(flags)
             };
+            if self.cx.sources.options.ecj.active && key != messages::NOT_DEF_ACCESS_CLASS_INTF {
+                let shown = match &receiver {
+                    Some(r) => self.ecj_owner_display(&r.ty, field.class),
+                    None if explicit_type => self.ecj_short_type(&Type::class(field.class)),
+                    None => self.ecj_owner_display(&self.cx.this_type.clone(), field.class),
+                };
+                self.error(
+                    messages::ECJ_FIELD_NOT_VISIBLE,
+                    name_at,
+                    &[shown, name.to_string()],
+                );
+                return Expr::error(pos);
+            }
             let owner = self.types().class_symbol(field.class);
             self.error(key, at, &[name.to_string(), owner]);
             return Expr::error(pos);
@@ -1823,6 +1837,7 @@ impl Attr<'_, '_> {
         let model = self.model();
         let mut out: Vec<Cand> = Vec::new();
         let mut hidden_flags: Option<Flags> = None;
+        let mut ecj_first: Option<Cand> = None;
         let mut diag: Vec<Cand> = Vec::new();
         let mut out_diag: Vec<usize> = Vec::new();
         let mut diag_active = false;
@@ -2009,6 +2024,11 @@ impl Attr<'_, '_> {
                     diag_active = true;
                 }
                 hidden_flags = hidden_flags.or(Some(info.flags));
+                if ecj_first.is_none() && self.cx.sources.options.ecj.active {
+                    let mut cand = self.member_cand(site_ty, id.class, info, targs);
+                    cand.method = Some(id);
+                    ecj_first = Some(cand);
+                }
                 if diag_active {
                     let mut cand = self.member_cand(site_ty, id.class, info, targs);
                     cand.method = Some(id);
@@ -2029,7 +2049,11 @@ impl Attr<'_, '_> {
             out.push(cand);
         }
         self.merge_intersection_thrown(site_ty, site, name, &mut out);
-        let hidden = hidden_flags.map(|flags| HiddenCands { flags, cands: diag });
+        let hidden = hidden_flags.map(|flags| HiddenCands {
+            flags,
+            cands: diag,
+            ecj_first,
+        });
         (out, hidden)
     }
 
@@ -2179,6 +2203,7 @@ impl Attr<'_, '_> {
         let model = self.model();
         let mut out = Vec::new();
         let mut hidden_flags: Option<Flags> = None;
+        let mut ecj_first: Option<Cand> = None;
         let mut diag: Vec<Cand> = Vec::new();
         let mut diag_active = false;
         for id in model.declared_methods(class, "<init>").unwrap_or_default() {
@@ -2195,6 +2220,11 @@ impl Attr<'_, '_> {
                     diag_active = true;
                 }
                 hidden_flags = hidden_flags.or(Some(info.flags));
+                if ecj_first.is_none() && self.cx.sources.options.ecj.active {
+                    let mut cand = self.member_cand(site_ty, class, info, targs);
+                    cand.method = Some(id);
+                    ecj_first = Some(cand);
+                }
                 if diag_active {
                     let mut cand = self.member_cand(site_ty, class, info, targs);
                     cand.method = Some(id);
@@ -2210,7 +2240,11 @@ impl Attr<'_, '_> {
             }
             out.push(cand);
         }
-        let hidden = hidden_flags.map(|flags| HiddenCands { flags, cands: diag });
+        let hidden = hidden_flags.map(|flags| HiddenCands {
+            flags,
+            cands: diag,
+            ecj_first,
+        });
         (out, hidden)
     }
 
@@ -2246,6 +2280,21 @@ impl Attr<'_, '_> {
             (Type::Void, _) => false,
             (s, t) => self.types().is_subtype_unchecked(s, t) != Conversion::No,
         }
+    }
+
+    pub(crate) fn ecj_hidden_applies(
+        &self,
+        hidden: Option<&HiddenCands>,
+        cands: &[Cand],
+        args: &[Expr],
+    ) -> Option<Cand> {
+        let first = hidden?.ecj_first.as_ref()?;
+        if (1..=3).any(|p| cands.iter().any(|c| self.applicable(c, args, p))) {
+            return None;
+        }
+        (1..=3)
+            .any(|p| self.applicable(first, args, p))
+            .then(|| first.clone())
     }
 
     fn applicable(&self, c: &Cand, args: &[Expr], phase: u8) -> bool {
@@ -2888,6 +2937,22 @@ impl Attr<'_, '_> {
                     required,
                     args_text,
                     reason,
+                ],
+            );
+            return;
+        }
+        if ecj && ctor {
+            self.error(
+                messages::CANT_APPLY_CTOR,
+                at,
+                &[
+                    shown,
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    args_text,
+                    String::new(),
                 ],
             );
             return;

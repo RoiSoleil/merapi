@@ -7,8 +7,8 @@ use merapi_model::{
 };
 use merapi_span::{Span, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::{self, *};
-use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode, LiteralValue};
+use merapi_syntax::{SyntaxNode, SyntaxToken};
 
 use crate::attr::{Attr, pref, start, token_of};
 use crate::constfold;
@@ -1364,6 +1364,36 @@ impl<'a, 'c> Attr<'a, 'c> {
         None
     }
 
+    fn ecj_method_not_visible(
+        &mut self,
+        cand: &crate::resolve::Cand,
+        receiver: Option<&Type>,
+        name: &str,
+        name_tok: &SyntaxToken,
+    ) {
+        let declaring = cand.method.map(|m| m.class).unwrap_or(cand.owner);
+        let shown = match receiver {
+            Some(ty) => self.ecj_owner_display(ty, declaring),
+            None => self.ecj_short_type(&Type::class(declaring)),
+        };
+        let params = self.ecj_orig_params(cand);
+        if let Some(m) = cand.method
+            && cand.flags.contains(Flags::PRIVATE)
+        {
+            self.cx.sources.record_use(
+                crate::unused::Used::Method(m),
+                self.cx.file,
+                name_tok.text_range().start(),
+            );
+        }
+        let at = Span::new(self.cx.file, name_tok.text_range());
+        self.error(
+            messages::ECJ_METHOD_NOT_VISIBLE,
+            at,
+            &[shown, name.to_string(), params],
+        );
+    }
+
     fn ecj_early_super(&mut self, node: &SyntaxNode) -> bool {
         if !self.in_prologue
             || !self.cx.sources.options.ecj.active
@@ -1852,6 +1882,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         hidden = Some(crate::resolve::HiddenCands {
                             flags: h.flags,
                             cands: Vec::new(),
+                            ecj_first: None,
                         });
                     }
                     for mut f in found {
@@ -1885,6 +1916,19 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             return Expr::error(pos);
         }
+        if self.cx.sources.options.ecj.active
+            && !cands.is_empty()
+            && !cargs.has_poly()
+            && let Some(cand) = self.ecj_hidden_applies(hidden.as_ref(), &cands, &cargs.exprs)
+        {
+            let receiver = match &site {
+                Site::Value(v) => Some(v.ty.clone()),
+                Site::Type => None,
+                _ => Some(site_ty.clone()),
+            };
+            self.ecj_method_not_visible(&cand, receiver.as_ref(), &name, &name_tok);
+            return Expr::error(pos);
+        }
         if cands.is_empty() {
             if let Some(hidden) = &hidden
                 && let Some(class) = self.bad_param_access(
@@ -1911,6 +1955,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                     _ => Self::access_error_key(flags),
                 };
+                if self.cx.sources.options.ecj.active
+                    && key != messages::NOT_DEF_ACCESS_CLASS_INTF
+                    && let Some(cand) = hidden.ecj_first.as_ref().or(hidden.cands.first())
+                {
+                    let receiver = match &site {
+                        Site::Value(v) => Some(v.ty.clone()),
+                        Site::Type => None,
+                        _ => Some(site_ty.clone()),
+                    };
+                    self.ecj_method_not_visible(cand, receiver.as_ref(), &name, &name_tok);
+                    return Expr::error(pos);
+                }
                 self.error(key, at, &[desc, owner]);
             } else {
                 if crate::enter::mentions_unresolved_class(self.model(), &site_ty)
@@ -2650,7 +2706,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         let node = mc.syntax();
         let pos = pref(node);
         let is_this = mc.name().is_some_and(|t| t.kind() == THIS_KW);
-        let at = self.span_at(start(node), node);
+        let at = match node.parent().filter(|p| p.kind() == EXPR_STMT) {
+            Some(stmt) if self.cx.sources.options.ecj.active => self.span_at(start(node), &stmt),
+            _ => self.span_at(start(node), node),
+        };
         let prologue = std::mem::replace(&mut self.in_prologue, true);
         let cargs = self.call_args(mc.args());
         let site = if is_this {
@@ -5461,6 +5520,19 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .map(|h| h.cands.as_slice())
                 .unwrap_or(&cands)
         };
+        if self.cx.sources.options.ecj.active && !cargs.has_poly() {
+            let shown = if cands.is_empty() {
+                hidden.as_ref().and_then(|h| h.ecj_first.clone())
+            } else {
+                self.ecj_hidden_applies(hidden.as_ref(), &cands, &cargs.exprs)
+            };
+            if let Some(cand) = shown {
+                let owner = self.ecj_short_type(site_ty);
+                let params = self.ecj_orig_params(&cand);
+                self.error(messages::ECJ_CONSTRUCTOR_NOT_VISIBLE, at, &[owner, params]);
+                return (Expr::error(pos), Type::Error);
+            }
+        }
         if cands.is_empty() {
             if let Some(hidden) = &hidden
                 && let Some(class) = self.bad_param_access(

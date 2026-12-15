@@ -14647,3 +14647,141 @@ Cannot refer to an instance method while explicitly invoking a constructor
 "#,
     );
 }
+
+#[test]
+fn invisible_members_read_like_ecj() {
+    ecj_exact(
+        r#"import java.util.List;
+class A<E> {
+	private A(int i) {}
+	A() {}
+	private int f;
+	private static int sf;
+	private void p(E e, List<? extends E> l) {}
+	private static void sp() {}
+	class In { private In() {} }
+}
+class T<X extends A<String>, Y> {
+	void m(A<String> a, X x, Object o, Y y) {
+		a.p(null, null);
+		x.p("", null);
+		o.clone();
+		y.clone();
+		int i = a.f + x.f + A.sf;
+		A.sp();
+		new A<String>(1);
+		new A<String>() {};
+		a.new In();
+		o.finalize();
+	}
+}
+class S extends A<String> {
+	S() { super(1); }
+	void q() { int k = f; }
+}
+class B { B() {} private B(int i) {} B(String s, int i) {} }
+class C extends B {
+	C() { super(1); }
+	C(int x) { this(1, 2); }
+}
+"#,
+        r#"----------
+1. WARNING in T.java (at line 3)
+	private A(int i) {}
+	        ^^^^^^^^
+The constructor A<E>(int) is never used locally
+----------
+2. WARNING in T.java (at line 5)
+	private int f;
+	            ^
+The value of the field A<E>.f is not used
+----------
+3. WARNING in T.java (at line 6)
+	private static int sf;
+	                   ^^
+The value of the field A<E>.sf is not used
+----------
+4. ERROR in T.java (at line 13)
+	a.p(null, null);
+	  ^
+The method p(E, List<? extends E>) from the type A<String> is not visible
+----------
+5. ERROR in T.java (at line 14)
+	x.p("", null);
+	  ^
+The method p(E, List<? extends E>) from the type A<String> is not visible
+----------
+6. ERROR in T.java (at line 15)
+	o.clone();
+	  ^^^^^
+The method clone() from the type Object is not visible
+----------
+7. ERROR in T.java (at line 16)
+	y.clone();
+	  ^^^^^
+The method clone() from the type Object is not visible
+----------
+8. ERROR in T.java (at line 17)
+	int i = a.f + x.f + A.sf;
+	          ^
+The field A<String>.f is not visible
+----------
+9. ERROR in T.java (at line 17)
+	int i = a.f + x.f + A.sf;
+	                ^
+The field A<String>.f is not visible
+----------
+10. ERROR in T.java (at line 17)
+	int i = a.f + x.f + A.sf;
+	                      ^^
+The field A.sf is not visible
+----------
+11. ERROR in T.java (at line 18)
+	A.sp();
+	  ^^
+The method sp() from the type A is not visible
+----------
+12. ERROR in T.java (at line 19)
+	new A<String>(1);
+	^^^^^^^^^^^^^^^^
+The constructor A<String>(int) is not visible
+----------
+13. ERROR in T.java (at line 21)
+	a.new In();
+	^^^^^^^^^^
+The constructor A<String>.In() is not visible
+----------
+14. ERROR in T.java (at line 22)
+	o.finalize();
+	  ^^^^^^^^
+The method finalize() from the type Object is not visible
+----------
+15. ERROR in T.java (at line 26)
+	S() { super(1); }
+	      ^^^^^^^^^
+The constructor A<String>(int) is not visible
+----------
+16. ERROR in T.java (at line 27)
+	void q() { int k = f; }
+	                   ^
+The field A<String>.f is not visible
+----------
+17. WARNING in T.java (at line 29)
+	class B { B() {} private B(int i) {} B(String s, int i) {} }
+	                         ^^^^^^^^
+The constructor B(int) is never used locally
+----------
+18. ERROR in T.java (at line 31)
+	C() { super(1); }
+	      ^^^^^^^^^
+The constructor B(int) is not visible
+----------
+19. ERROR in T.java (at line 32)
+	C(int x) { this(1, 2); }
+	           ^^^^^^^^^^^
+The constructor C(int, int) is undefined
+----------
+19 problems (15 errors, 4 warnings)
+"#,
+    );
+}
