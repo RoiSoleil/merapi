@@ -16201,3 +16201,29 @@ Type safety: The expression of type capture#2-of ? extends Class needs unchecked
 "#,
     );
 }
+
+#[test]
+fn canonical_constructors_less_visible_than_the_record_read_like_ecj() {
+    ecj_exact(
+        r#"public record T() {
+	protected T() {}
+	record P(int x) {
+		private P {}
+	}
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 2)
+	protected T() {}
+	          ^^^
+Cannot reduce the visibility of a canonical constructor T from that of the record
+----------
+2. ERROR in T.java (at line 4)
+	private P {}
+	        ^
+Cannot reduce the visibility of a canonical constructor P from that of the record
+----------
+2 problems (2 errors)
+"#,
+    );
+}

@@ -3866,3 +3866,11 @@ pub const ECJ_DESCRIPTOR_NOT_VISIBLE: MessageKey = MessageKey {
     ecj: "The type {0} from the descriptor computed for the target context is not visible here.  ",
     raw: "",
 };
+
+pub const ECJ_CANONICAL_CONSTRUCTOR_VISIBILITY_REDUCED: MessageKey = MessageKey {
+    code: "M3100",
+    merapi: "the canonical constructor `{0}` is less visible than its record",
+    javac: "invalid canonical constructor in record {0}\n  (attempting to assign stronger access privileges)",
+    ecj: "Cannot reduce the visibility of a canonical constructor {0} from that of the record",
+    raw: "compiler.err.invalid.canonical.constructor.in.record: {0}",
+};

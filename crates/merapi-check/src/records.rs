@@ -1,6 +1,6 @@
 use merapi_diag::Diagnostic;
 use merapi_model::{Flags, PrimitiveType, Type};
-use merapi_span::{Symbol, TextSize};
+use merapi_span::{Span, Symbol, TextSize};
 
 use crate::attr::{Attr, ClassCx, LocalInfo};
 use crate::enter::{CanonicalKind, MethodSource};
@@ -387,7 +387,14 @@ pub fn check_member(cx: &ClassCx<'_>, index: usize, member: &ast::Member) -> Vec
         } else {
             "canonical"
         };
-        if access_rank(minfo.flags) < access_rank(cx.info.flags) {
+        if access_rank(minfo.flags) < access_rank(cx.info.flags) && cx.sources.options.ecj.active {
+            let range = crate::check::ecj_member_header_range(member).unwrap_or(tok.text_range());
+            out.push(
+                Diagnostic::error(messages::ECJ_CANONICAL_CONSTRUCTOR_VISIBILITY_REDUCED)
+                    .arg(record_name.clone())
+                    .at(Span::new(cx.file, range)),
+            );
+        } else if access_rank(minfo.flags) < access_rank(cx.info.flags) {
             out.push(
                 Diagnostic::error(messages::INVALID_CANONICAL_CONSTRUCTOR_IN_RECORD)
                     .arg(word)
