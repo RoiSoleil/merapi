@@ -14897,3 +14897,102 @@ Type mismatch: cannot convert from List<capture#3-of ? extends Number> to List<I
 "#,
     );
 }
+
+
+#[test]
+fn enum_constants_in_initializers_are_named_like_ecj() {
+    ecj_exact(
+        r#"enum X {
+	BLEU,
+	BLANC,
+	ROUGE;
+	{
+		X x = BLEU.BLANC;
+		X x2 = BLEU;
+	}
+	X dummy = BLEU;
+	X() {
+		X x = BLEU.BLANC;
+		X x2 = BLEU;
+	}
+}
+enum Y {
+	A() {
+		final Y a = A;
+		final Y a2 = B.A;
+		void foo() {}
+	},
+	B;
+	void foo() {}
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 6)
+	X x = BLEU.BLANC;
+	      ^^^^
+Cannot refer to the static enum field X.BLEU within an initializer
+----------
+2. ERROR in T.java (at line 6)
+	X x = BLEU.BLANC;
+	           ^^^^^
+Cannot refer to the static enum field X.BLANC within an initializer
+----------
+3. WARNING in T.java (at line 6)
+	X x = BLEU.BLANC;
+	           ^^^^^
+The static field X.BLANC should be accessed in a static way
+----------
+4. ERROR in T.java (at line 7)
+	X x2 = BLEU;
+	       ^^^^
+Cannot refer to the static enum field X.BLEU within an initializer
+----------
+5. ERROR in T.java (at line 9)
+	X dummy = BLEU;
+	          ^^^^
+Cannot refer to the static enum field X.BLEU within an initializer
+----------
+6. ERROR in T.java (at line 11)
+	X x = BLEU.BLANC;
+	      ^^^^
+Cannot refer to the static enum field X.BLEU within an initializer
+----------
+7. ERROR in T.java (at line 11)
+	X x = BLEU.BLANC;
+	           ^^^^^
+Cannot refer to the static enum field X.BLANC within an initializer
+----------
+8. WARNING in T.java (at line 11)
+	X x = BLEU.BLANC;
+	           ^^^^^
+The static field X.BLANC should be accessed in a static way
+----------
+9. ERROR in T.java (at line 12)
+	X x2 = BLEU;
+	       ^^^^
+Cannot refer to the static enum field X.BLEU within an initializer
+----------
+10. ERROR in T.java (at line 17)
+	final Y a = A;
+	            ^
+Cannot refer to the static enum field Y.A within an initializer
+----------
+11. ERROR in T.java (at line 18)
+	final Y a2 = B.A;
+	             ^
+Cannot refer to the static enum field Y.B within an initializer
+----------
+12. ERROR in T.java (at line 18)
+	final Y a2 = B.A;
+	               ^
+Cannot refer to the static enum field Y.A within an initializer
+----------
+13. WARNING in T.java (at line 18)
+	final Y a2 = B.A;
+	               ^
+The static field Y.A should be accessed in a static way
+----------
+13 problems (10 errors, 3 warnings)
+"#,
+    );
+}

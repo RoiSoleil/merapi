@@ -876,7 +876,16 @@ impl Attr<'_, '_> {
             && !self.is_static
             && (f.class == self.cx.class || self.types().is_subclass(self.cx.class, f.class))
         {
-            self.error(messages::ILLEGAL_ENUM_STATIC_REF, at, &[]);
+            if self.cx.sources.options.ecj.active {
+                let args = [
+                    self.ecj_short_type(&Type::class(f.class)),
+                    info.name.to_string(),
+                ];
+                let at = Span::new(self.cx.file, tok.text_range());
+                self.error(messages::ILLEGAL_ENUM_STATIC_REF, at, &args);
+            } else {
+                self.error(messages::ILLEGAL_ENUM_STATIC_REF, at, &[]);
+            }
         }
     }
 
@@ -1422,6 +1431,13 @@ impl Attr<'_, '_> {
                                 .is_some_and(|i| i.flags.contains(Flags::STATIC));
                             let site_ok = self.site_type_accessible(&e.ty);
                             let ecj = self.cx.sources.options.ecj.active;
+                            if ecj
+                                && model
+                                    .field(f)
+                                    .is_some_and(|i| i.flags.contains(Flags::ENUM))
+                            {
+                                self.check_field_init(f, false, false, tok, pos, at);
+                            }
                             if is_static
                                 && ecj
                                 && !model.field(f).is_some_and(|i| i.missing_type_problem)
