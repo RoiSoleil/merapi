@@ -10,7 +10,7 @@ repository.workspace = true
 merapi-diag = { version = "0.1.0", path = "../merapi-diag" }
 merapi-span = { version = "0.1.0", path = "../merapi-span" }
 rowan = "0.16.1"
-rustc-hash = "1.1"
+rustc-hash = "2.1.4"
 stacker = "0.1"
 unicode-general-category = "1.1.0"
 

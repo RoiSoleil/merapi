@@ -350,7 +350,7 @@ dependencies = [
  "parking_lot",
  "rayon",
  "rowan",
- "rustc-hash 2.1.3",
+ "rustc-hash 2.1.4",
  "stacker",
 ]
 
@@ -374,7 +374,7 @@ dependencies = [
  "merapi-span",
  "merapi-syntax",
  "merapi-testkit",
- "rustc-hash 2.1.3",
+ "rustc-hash 2.1.4",
 ]
 
 [[package]]
@@ -413,7 +413,7 @@ dependencies = [
  "flate2",
  "memmap2",
  "merapi-testkit",
- "rustc-hash 2.1.3",
+ "rustc-hash 2.1.4",
  "tempfile",
 ]
 
@@ -451,7 +451,7 @@ dependencies = [
  "merapi-testkit",
  "parking_lot",
  "rayon",
- "rustc-hash 2.1.3",
+ "rustc-hash 2.1.4",
  "tempfile",
  "zip",
 ]
@@ -461,7 +461,7 @@ name = "merapi-span"
 version = "0.1.0"
 dependencies = [
  "parking_lot",
- "rustc-hash 2.1.3",
+ "rustc-hash 2.1.4",
  "text-size",
 ]
 
@@ -472,7 +472,7 @@ dependencies = [
  "merapi-diag",
  "merapi-span",
  "rowan",
- "rustc-hash 1.1.0",
+ "rustc-hash 2.1.4",
  "stacker",
  "unicode-general-category",
 ]
@@ -495,7 +495,7 @@ dependencies = [
  "merapi-span",
  "merapi-testkit",
  "parking_lot",
- "rustc-hash 2.1.3",
+ "rustc-hash 2.1.4",
  "tempfile",
 ]
 
@@ -645,9 +645,9 @@ checksum = "08d43f7aa6b08d49f382cde6a7982047c3426db949b1424bc4b7ec9ae12c6ce2"
 
 [[package]]
 name = "rustc-hash"
-version = "2.1.3"
+version = "2.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b1e7f9a428571be2dc5bc0505c13fb6bf936822b894ec87abf8a08a4e51742d"
+checksum = "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
 
 [[package]]
 name = "rustix"
