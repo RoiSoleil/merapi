@@ -14461,3 +14461,27 @@ record R(int x) {
         "",
     );
 }
+
+#[test]
+fn array_type_expected_covers_the_array_reference_like_ecj() {
+    ecj_exact(
+        "class T {
+	int f(Object o) { return o.toString()[0]; }
+	int g(Object o) { return o[0]; }
+}
+",
+        r#"----------
+1. ERROR in T.java (at line 2)
+	int f(Object o) { return o.toString()[0]; }
+	                         ^^^^^^^^^^^^^^^
+The type of the expression must be an array type but it resolved to String
+----------
+2. ERROR in T.java (at line 3)
+	int g(Object o) { return o[0]; }
+	                         ^^^^
+The type of the expression must be an array type but it resolved to Object
+----------
+2 problems (2 errors)
+"#,
+    );
+}

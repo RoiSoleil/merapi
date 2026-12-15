@@ -6060,7 +6060,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             Type::Array(c) => (**c).clone(),
             Type::Error => return Expr::error(pos),
             other => {
-                let at = self.span_at(pos, node);
+                let at = if self.cx.sources.options.ecj.active {
+                    Span::new(
+                        self.cx.file,
+                        TextRange::new(start(node), node.text_range().end()),
+                    )
+                } else {
+                    self.span_at(pos, node)
+                };
                 let shown = self.display(other);
                 self.error(messages::ARRAY_REQUIRED, at, &[shown]);
                 return Expr::error(pos);
