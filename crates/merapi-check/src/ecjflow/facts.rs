@@ -1908,6 +1908,12 @@ impl Collect<'_> {
                     _ => self.null_bits,
                 };
                 n.apply_defaults(&mut nt, bits, 0);
+                if n.type_use
+                    && matches!(e.kind, ExprKind::New { .. })
+                    && nt.tag & super::nulls::MASK == 0
+                {
+                    nt.tag = NONNULL;
+                }
                 nt
             }
             ExprKind::CheckCast(inner) => {

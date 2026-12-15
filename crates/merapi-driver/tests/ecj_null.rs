@@ -837,6 +837,43 @@ fn array_allocations_without_initializer_take_no_contents_default() {
     );
 }
 
+const ALLOCATION_SUPERTYPES: &str = r#"import java.util.*;
+import org.eclipse.jdt.annotation.*;
+@NonNullByDefault
+class S {
+	void t(List<@NonNull Number> l) {}
+	void u(AbstractList<@Nullable Number> y) {
+		t(new ArrayList<@Nullable Number>());
+		List<@NonNull Number> b = y;
+	}
+}
+"#;
+
+#[test]
+fn allocations_are_non_null_and_mismatches_name_the_supertype() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "S", ALLOCATION_SUPERTYPES),
+        [
+            "\tvoid t(List<@NonNull Number> l) {}",
+            "\t            ^^^^^^^^^^^^^^^",
+            "The nullness annotation is redundant with a default that applies to this location",
+            "\tt(new ArrayList<@Nullable Number>());",
+            "\t  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+            "Null type mismatch (type annotations): required '@NonNull List<@NonNull Number>' but this expression has type '@NonNull ArrayList<@Nullable Number>', corresponding supertype is 'List<@Nullable Number>'",
+            "\tList<@NonNull Number> b = y;",
+            "\t     ^^^^^^^^^^^^^^^",
+            "The nullness annotation is redundant with a default that applies to this location",
+            "\tList<@NonNull Number> b = y;",
+            "\t                          ^",
+            "Null type mismatch (type annotations): required 'List<@NonNull Number>' but this expression has type '@NonNull AbstractList<@Nullable Number>', corresponding supertype is 'List<@Nullable Number>'",
+        ]
+    );
+}
+
 const FIELD_REACH: &str = r#"import org.eclipse.jdt.annotation.*;
 public class B {
 	final Object zf;

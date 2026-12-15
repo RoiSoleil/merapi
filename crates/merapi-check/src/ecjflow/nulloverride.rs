@@ -412,7 +412,6 @@ impl Verifier<'_, '_> {
         };
         let declaring = n.render_plain(&sup_nt, true);
         let type_use = n.type_use;
-        let reach = |a: TypeVarId, b: TypeVarId| n.var_reaches(a, b);
         'ret: {
             if !effective.ret.is_reference() {
                 break 'ret;
@@ -446,7 +445,7 @@ impl Verifier<'_, '_> {
                         0,
                         Mode::OverrideReturn,
                         false,
-                        &reach,
+                        Some(n),
                         &[],
                     )
                     .is_any_mismatch());
@@ -556,7 +555,7 @@ impl Verifier<'_, '_> {
                 }
             }
             if type_use
-                && nulls::analyse(cur_eff, inh, 0, Mode::Override, false, &reach, &[])
+                && nulls::analyse(cur_eff, inh, 0, Mode::Override, false, Some(n), &[])
                     .is_any_mismatch()
             {
                 let start = param.anno_start.unwrap_or(param.type_range.start());
@@ -688,7 +687,6 @@ impl Verifier<'_, '_> {
     ) {
         let n = self.n;
         let type_use = n.type_use;
-        let reach = |a: TypeVarId, b: TypeVarId| n.var_reaches(a, b);
         if current.ret.is_reference() {
             let (inh_bits, cur_bits) = if type_use {
                 (nullness(n, &inh.ret), nullness(n, &current.ret))
@@ -703,7 +701,7 @@ impl Verifier<'_, '_> {
                         0,
                         Mode::OverrideReturn,
                         false,
-                        &reach,
+                        Some(n),
                         &[],
                     )
                     .is_any_mismatch())
@@ -771,7 +769,7 @@ impl Verifier<'_, '_> {
                     0,
                     Mode::Override,
                     false,
-                    &reach,
+                    Some(n),
                     &[],
                 )
                 .is_any_mismatch()

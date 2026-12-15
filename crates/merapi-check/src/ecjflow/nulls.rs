@@ -2751,7 +2751,7 @@ pub fn analyse(
     status: i32,
     mode: Mode,
     local_flow: bool,
-    reach: &dyn Fn(TypeVarId, TypeVarId) -> bool,
+    cx: Option<&Nulls<'_>>,
     zero_dims: &[bool],
 ) -> Matching {
     use super::info::NULL;
@@ -2770,6 +2770,7 @@ pub fn analyse(
     let mut severity = Severity::Ok;
     let mut ok = Matching::ok();
     let mut at_detail = false;
+    let mut super_hint: Option<NType> = None;
     if let NKind::Array(_) = &required.kind {
         let req_dims = dim_tags(required);
         if req_dims.iter().any(|t| *t != 0) {
@@ -2849,7 +2850,7 @@ pub fn analyse(
             severity = severity.max(s);
             if severity == Severity::Unchecked
                 && let (NKind::Var(r), NKind::Var(p)) = (&required.kind, &provided.kind)
-                && reach(*p, *r)
+                && cx.map_or(p == r, |n| n.var_reaches(*p, *r))
             {
                 severity = Severity::Ok;
             }
@@ -2863,26 +2864,56 @@ pub fn analyse(
             && let (
                 NKind::Class {
                     class: rc,
-                    args: ra,
                     outer: ro,
+                    ..
                 },
                 NKind::Class {
                     class: pc,
-                    args: pa,
                     outer: po,
+                    ..
                 },
             ) = (&required.kind, &provided.kind)
         {
-            if rc == pc && !ra.is_empty() && ra.len() == pa.len() {
+            let projected = if rc == pc {
+                None
+            } else {
+                cx.and_then(|n| n.as_super(provided, *rc))
+            };
+            let lifted = if rc == pc || projected.is_some() {
+                None
+            } else {
+                cx.and_then(|n| n.as_super(required, *pc))
+            };
+            if projected.is_some() {
+                super_hint = projected.clone();
+            }
+            let req_check = lifted.as_ref().unwrap_or(required);
+            let prov_check = projected.as_ref().unwrap_or(provided);
+            if let (
+                NKind::Class {
+                    class: rc2,
+                    args: ra,
+                    ..
+                },
+                NKind::Class {
+                    class: pc2,
+                    args: pa,
+                    ..
+                },
+            ) = (&req_check.kind, &prov_check.kind)
+                && rc2 == pc2
+                && !ra.is_empty()
+                && ra.len() == pa.len()
+            {
                 for (r, p) in ra.iter().zip(pa) {
-                    let m = analyse(r, p, -1, mode.to_detail(), true, reach, &[]);
+                    let m = analyse(r, p, -1, mode.to_detail(), true, cx, &[]);
                     severity = severity.max(m.severity);
                     if severity == Severity::Mismatch {
                         return Matching {
                             severity,
                             at_detail: true,
                             null_status: status,
-                            super_hint: None,
+                            super_hint,
                             warn: false,
                         };
                     } else if severity != Severity::Ok {
@@ -2891,7 +2922,7 @@ pub fn analyse(
                 }
             }
             if let (Some(r), Some(p)) = (ro, po) {
-                let m = analyse(r, p, -1, mode, true, reach, &[]);
+                let m = analyse(r, p, -1, mode, true, cx, &[]);
                 severity = severity.max(m.severity);
             }
         }
@@ -2903,7 +2934,7 @@ pub fn analyse(
         severity,
         at_detail,
         null_status: status,
-        super_hint: None,
+        super_hint,
         warn: false,
     }
 }

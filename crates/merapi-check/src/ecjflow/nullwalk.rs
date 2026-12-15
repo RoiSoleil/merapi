@@ -207,17 +207,11 @@ impl<'a> Walker<'a> {
                 status,
                 mode,
                 local_flow,
-                &|a, b| n.var_reaches(a, b),
+                Some(n),
                 &zero_dims,
             ),
             None => nulls::analyse(
-                required,
-                provided,
-                status,
-                mode,
-                local_flow,
-                &|a, b| a == b,
-                &zero_dims,
+                required, provided, status, mode, local_flow, None, &zero_dims,
             ),
         }
     }
@@ -1008,6 +1002,22 @@ impl<'a> Walker<'a> {
             let r = self.short_annotated(required);
             let nl = n.nullable_name.clone();
             self.report(em::NULLITY_POTENTIALLY_NULL, &[&r, &nl], range);
+            return;
+        }
+        if let Some(hint) = &m.super_hint
+            && matches!(&required.kind, NKind::Class { args, .. } if !args.is_empty())
+        {
+            let key = if m.is_annotated_to_unannotated() {
+                em::NULLITY_TO_UNANNOTATED_SUPER
+            } else if m.is_unchecked() {
+                em::NULLITY_UNCHECKED_SUPER
+            } else {
+                em::NULLITY_TYPE_MISMATCH_SUPER
+            };
+            let r = self.render(required);
+            let p = self.render(provided);
+            let h = self.render(hint);
+            self.report(key, &[&r, &p, &h], range);
             return;
         }
         let key = if m.is_annotated_to_unannotated() {

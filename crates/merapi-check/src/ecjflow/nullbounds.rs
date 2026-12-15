@@ -520,7 +520,6 @@ impl Bounds<'_, '_> {
     }
 
     fn bound_severity(&self, v: TypeVarId, arg: &NType, map: &[(TypeVarId, NType)]) -> Severity {
-        let reach = |a: TypeVarId, b: TypeVarId| self.n.var_reaches(a, b);
         let required = NType {
             tag: self.n.var_tag(v),
             anno: None,
@@ -547,13 +546,29 @@ impl Bounds<'_, '_> {
                 },
                 _ => arg.clone(),
             };
-            let m = nulls::analyse(&req, &prov, -1, Mode::BoundSuperCheck, true, &reach, &[]);
+            let m = nulls::analyse(
+                &req,
+                &prov,
+                -1,
+                Mode::BoundSuperCheck,
+                true,
+                Some(self.n),
+                &[],
+            );
             severity = severity.max(m.severity);
             if severity == Severity::Mismatch {
                 return severity;
             }
         }
-        let m = nulls::analyse(&required, arg, -1, Mode::BoundCheck, true, &reach, &[]);
+        let m = nulls::analyse(
+            &required,
+            arg,
+            -1,
+            Mode::BoundCheck,
+            true,
+            Some(self.n),
+            &[],
+        );
         severity.max(m.severity)
     }
 
