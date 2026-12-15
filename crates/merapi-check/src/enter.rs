@@ -472,6 +472,7 @@ pub struct EcjIndirect {
 }
 
 pub type EcjTypeRefs = FxHashMap<FileId, FxHashMap<TextSize, (TextSize, Type)>>;
+pub type EcjConcreteInherited = FxHashMap<ClassId, Vec<(MethodId, Type, Vec<(MethodId, Type)>)>>;
 pub type EcjCallTypeArgs =
     FxHashMap<FileId, FxHashMap<TextSize, (ClassId, Symbol, Symbol, Vec<Type>)>>;
 
@@ -494,6 +495,7 @@ pub struct Sources {
     pub ecj_indirect: parking_lot::Mutex<EcjIndirect>,
     pub ecj_type_refs: parking_lot::Mutex<EcjTypeRefs>,
     pub ecj_call_targs: parking_lot::Mutex<EcjCallTypeArgs>,
+    pub ecj_concrete_inherited: parking_lot::Mutex<EcjConcreteInherited>,
     pub assertion_holders: parking_lot::Mutex<FxHashMap<usize, crate::assertions::AssertionHolder>>,
     pub module_infos:
         parking_lot::Mutex<FxHashMap<ModuleId, Option<std::sync::Arc<merapi_model::ModuleInfo>>>>,
@@ -2033,6 +2035,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         ecj_indirect: parking_lot::Mutex::new(EcjIndirect::default()),
         ecj_type_refs: parking_lot::Mutex::new(FxHashMap::default()),
         ecj_call_targs: parking_lot::Mutex::new(FxHashMap::default()),
+        ecj_concrete_inherited: parking_lot::Mutex::new(FxHashMap::default()),
         assertion_holders: parking_lot::Mutex::new(FxHashMap::default()),
         module_infos: parking_lot::Mutex::new(FxHashMap::default()),
         bridges: crate::bridges::BridgeCache::default(),

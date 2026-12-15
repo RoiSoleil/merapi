@@ -384,3 +384,44 @@ fn overriding_methods_keep_the_inherited_null_contract() {
         ]
     );
 }
+
+const INHERITED_IMPLEMENTATIONS: &str = r#"import org.eclipse.jdt.annotation.*;
+class A {
+	public boolean m1(Object obj) { return this == obj; }
+	public @Nullable String m2() { return null; }
+	public void m3(String s) {}
+}
+interface I {
+	public boolean m1(@Nullable Object obj);
+	public @NonNull String m2();
+	public void m3(@NonNull String s);
+}
+public class Y {
+	I f() {
+		class Z extends A implements I { }
+		return new Z();
+	}
+}
+"#;
+
+#[test]
+fn inherited_implementations_keep_the_interface_null_contract() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "Y", INHERITED_IMPLEMENTATIONS),
+        [
+            "\tclass Z extends A implements I { }",
+            "\t                ^",
+            "Parameter 1 of method m3(String) lacks a @NonNull annotation as specified in type I",
+            "\tclass Z extends A implements I { }",
+            "\t                ^",
+            "The method @Nullable String m2() from A cannot implement the corresponding method from I due to incompatible nullness constraints",
+            "\tclass Z extends A implements I { }",
+            "\t                ^",
+            "The method m1(Object) from A cannot implement the corresponding method from I due to incompatible nullness constraints",
+        ]
+    );
+}

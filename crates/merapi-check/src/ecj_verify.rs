@@ -2488,6 +2488,17 @@ impl Verifier<'_, '_> {
     }
 
     fn check_concrete_inherited(&mut self, concrete: &Mb, abstracts: &[Mb]) {
+        if self.cx.sources.options.ecj.null_types {
+            let mut map = self.cx.sources.ecj_concrete_inherited.lock();
+            let list = map.entry(self.cx.class).or_default();
+            if !list.iter().any(|(id, _, _)| *id == concrete.id) {
+                list.push((
+                    concrete.id,
+                    concrete.decl.clone(),
+                    abstracts.iter().map(|a| (a.id, a.decl.clone())).collect(),
+                ));
+            }
+        }
         if Self::static_(concrete) {
             let d = Diagnostic::error(em::STATIC_INHERITED_METHOD_CONFLICTS)
                 .arg(self.readable(concrete))

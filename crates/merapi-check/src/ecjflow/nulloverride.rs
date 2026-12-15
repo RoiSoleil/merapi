@@ -74,6 +74,24 @@ pub(super) fn check_unit(
         let decl = method_decl(n, sources, file_index, &decl);
         v.check_method(unit.class, mu.name, mu.descriptor, &decl);
     }
+    let concrete = sources
+        .ecj_concrete_inherited
+        .lock()
+        .get(&unit.class)
+        .cloned()
+        .unwrap_or_default();
+    if !concrete.is_empty() {
+        let at = node
+            .children()
+            .find(|c| c.kind() == EXTENDS_CLAUSE)
+            .and_then(|e| e.children().find(|c| is_type(c.kind())))
+            .map(|t| type_location(&t))
+            .or_else(|| crate::check::ecj_type_name_range(&node))
+            .unwrap_or_else(|| TextRange::empty(node.text_range().start()));
+        for (id, decl, abstracts) in concrete {
+            v.check_concrete(id, &decl, &abstracts, at);
+        }
+    }
     v.out
 }
 
@@ -126,6 +144,17 @@ fn method_decl(n: &Nulls<'_>, sources: &Sources, file_index: usize, node: &Synta
         ret,
         nullable_start,
         params,
+    }
+}
+
+fn nullness(n: &Nulls<'_>, nt: &NType) -> u8 {
+    let tag = nt.tag & MASK;
+    if tag != 0 {
+        return tag;
+    }
+    match nt.kind {
+        NKind::Var(v) if n.type_use => n.var_tag(v) & NONNULL,
+        _ => 0,
     }
 }
 
@@ -244,17 +273,6 @@ impl Verifier<'_, '_> {
         })
     }
 
-    fn nullness(&self, nt: &NType) -> u8 {
-        let tag = nt.tag & MASK;
-        if tag != 0 {
-            return tag;
-        }
-        match nt.kind {
-            NKind::Var(v) if self.n.type_use => self.n.var_tag(v) & NONNULL,
-            _ => 0,
-        }
-    }
-
     fn check_method(
         &mut self,
         c: ClassId,
@@ -367,12 +385,12 @@ impl Verifier<'_, '_> {
                 break 'ret;
             };
             let inh_bits = if type_use {
-                self.nullness(&inh_ret)
+                nullness(n, &inh_ret)
             } else {
                 inherited.decl_tag & MASK
             };
             let mut cur_bits = if type_use {
-                self.nullness(&explicit.ret)
+                nullness(n, &explicit.ret)
             } else {
                 explicit.decl_tag & MASK
             };
@@ -433,12 +451,12 @@ impl Verifier<'_, '_> {
                 continue;
             }
             let inh_nn = if type_use {
-                self.nullness(inh)
+                nullness(n, inh)
             } else {
                 inherited.param_decl_tags.get(i).copied().unwrap_or(0) & MASK
             };
             let mut cur_nn = if type_use {
-                explicit.params.get(i).map_or(0, |p| self.nullness(p))
+                explicit.params.get(i).map_or(0, |p| nullness(n, p))
             } else {
                 explicit.param_decl_tags.get(i).copied().unwrap_or(0) & MASK
             };
@@ -500,6 +518,230 @@ impl Verifier<'_, '_> {
                 );
             }
         }
+    }
+
+    fn substituted(&self, id: MethodId, decl: &merapi_model::Type) -> Option<(NType, MethodNulls)> {
+        let n = self.n;
+        let info = n.model.method(id)?;
+        let m = n.method(id.class, info.name, info.descriptor)?;
+        let owner = n.from_type(decl);
+        let params = n.class_params(id.class);
+        let map: Vec<(TypeVarId, NType)> = match &owner.kind {
+            NKind::Class { args, .. } if args.len() == params.len() => {
+                params.into_iter().zip(args.iter().cloned()).collect()
+            }
+            _ => Vec::new(),
+        };
+        let out = MethodNulls {
+            params: m.params.iter().map(|p| n.subst(p, &map)).collect(),
+            ret: n.subst(&m.ret, &map),
+            varargs: m.varargs,
+            decl_tag: m.decl_tag,
+            param_decl_tags: m.param_decl_tags.clone(),
+            owner: m.owner,
+            type_params: m.type_params.clone(),
+        };
+        Some((owner, out))
+    }
+
+    fn check_concrete(
+        &mut self,
+        id: MethodId,
+        decl: &merapi_model::Type,
+        abstracts: &[(MethodId, merapi_model::Type)],
+        at: TextRange,
+    ) {
+        let n = self.n;
+        let Some(info) = n.model.method(id) else {
+            return;
+        };
+        if info.is_constructor()
+            || info.flags.contains(Flags::STATIC)
+            || id.class == n.model.object_class()
+        {
+            return;
+        }
+        let Some((owner, current)) = self.substituted(id, decl) else {
+            return;
+        };
+        let inherited: Vec<Option<(NType, MethodNulls)>> = abstracts
+            .iter()
+            .map(|(a, d)| {
+                n.model
+                    .method(*a)
+                    .filter(|m| !m.flags.contains(Flags::STATIC))
+                    .and_then(|_| self.substituted(*a, d))
+            })
+            .collect();
+        for (k, entry) in inherited.iter().enumerate() {
+            let Some((sup, inh)) = entry else {
+                continue;
+            };
+            self.check_concrete_against(
+                info.name.as_str(),
+                &owner,
+                &current,
+                sup,
+                inh,
+                &inherited,
+                k,
+                at,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn check_concrete_against(
+        &mut self,
+        name: &str,
+        owner: &NType,
+        current: &MethodNulls,
+        sup: &NType,
+        inh: &MethodNulls,
+        all: &[Option<(NType, MethodNulls)>],
+        k: usize,
+        at: TextRange,
+    ) {
+        let n = self.n;
+        let type_use = n.type_use;
+        let reach = |a: TypeVarId, b: TypeVarId| n.var_reaches(a, b);
+        if current.ret.is_reference() {
+            let (inh_bits, cur_bits) = if type_use {
+                (nullness(n, &inh.ret), nullness(n, &current.ret))
+            } else {
+                (inh.decl_tag & MASK, current.decl_tag & MASK)
+            };
+            if (inh_bits & NONNULL != 0 && cur_bits != NONNULL)
+                || (type_use
+                    && nulls::analyse(
+                        &inh.ret,
+                        &current.ret,
+                        0,
+                        Mode::OverrideReturn,
+                        false,
+                        &reach,
+                        &[],
+                    )
+                    .is_any_mismatch())
+            {
+                self.cannot_implement(name, owner, current, sup, type_use, at);
+                return;
+            }
+        }
+        let param_bits = |m: &MethodNulls, i: usize| -> u8 {
+            if type_use {
+                m.params.get(i).map_or(0, |p| nullness(n, p))
+            } else {
+                m.param_decl_tags.get(i).copied().unwrap_or(0) & MASK
+            }
+        };
+        for i in 0..current.params.len() {
+            if !current.params[i].is_reference() {
+                continue;
+            }
+            let (inh_nn, cur_nn) = (param_bits(inh, i), param_bits(current, i));
+            if inh_nn != NONNULL && cur_nn == NONNULL {
+                self.cannot_implement(name, owner, current, sup, false, at);
+                continue;
+            }
+            if cur_nn == 0 {
+                if inh_nn == NULLABLE {
+                    self.cannot_implement(name, owner, current, sup, false, at);
+                    continue;
+                }
+                if inh_nn == NONNULL {
+                    let sup_class = match &sup.kind {
+                        NKind::Class { class, .. } => Some(*class),
+                        _ => None,
+                    };
+                    let merged = all.iter().enumerate().any(|(j, e)| {
+                        j != k
+                            && e.as_ref().is_some_and(|(s, m)| {
+                                let same = match &s.kind {
+                                    NKind::Class { class, .. } => Some(*class) == sup_class,
+                                    _ => false,
+                                };
+                                same && param_bits(m, i) != NONNULL
+                            })
+                    });
+                    if !merged {
+                        let shown = self.method_name(name, &current.params, current.varargs);
+                        self.report(
+                            em::INHERITED_PARAMETER_LACKING_NON_NULL_ANNOTATION,
+                            at,
+                            vec![
+                                (i + 1).to_string(),
+                                shown,
+                                n.render_plain(sup, true),
+                                n.nonnull_name.clone(),
+                            ],
+                        );
+                    }
+                    continue;
+                }
+            }
+            if type_use
+                && nulls::analyse(
+                    &current.params[i],
+                    &inh.params[i],
+                    0,
+                    Mode::Override,
+                    false,
+                    &reach,
+                    &[],
+                )
+                .is_any_mismatch()
+            {
+                self.cannot_implement(name, owner, current, sup, false, at);
+            }
+        }
+    }
+
+    fn cannot_implement(
+        &mut self,
+        name: &str,
+        owner: &NType,
+        current: &MethodNulls,
+        sup: &NType,
+        show_return: bool,
+        at: TextRange,
+    ) {
+        let n = self.n;
+        let ret = if show_return {
+            format!("{} ", n.render(&current.ret, true))
+        } else {
+            String::new()
+        };
+        let last = current.params.len().saturating_sub(1);
+        let params: Vec<String> = current
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let shown = |t: &NType| {
+                    if n.type_use {
+                        n.render(t, true)
+                    } else {
+                        n.render_plain(t, true)
+                    }
+                };
+                match &p.kind {
+                    NKind::Array(e) if current.varargs && i == last => format!("{}...", shown(e)),
+                    _ => shown(p),
+                }
+            })
+            .collect();
+        self.report(
+            em::CANNOT_IMPLEMENT_INCOMPATIBLE_NULLNESS,
+            at,
+            vec![
+                ret,
+                name.to_string(),
+                params.join(", "),
+                n.render_plain(owner, true),
+                n.render_plain(sup, true),
+            ],
+        );
     }
 
     fn method_name(&self, name: &str, params: &[NType], varargs: bool) -> String {

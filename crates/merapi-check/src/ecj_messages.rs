@@ -537,6 +537,16 @@ pub const ILLEGAL_PARAMETER_NULLITY_REDEFINITION: MessageKey = ecj(
     "Illegal redefinition of parameter {0}, inherited method from {1} declares this parameter as '{2}' (mismatching null constraints)",
 );
 
+pub const CANNOT_IMPLEMENT_INCOMPATIBLE_NULLNESS: MessageKey = ecj(
+    "W4634",
+    "The method {0}{1}({2}) from {3} cannot implement the corresponding method from {4} due to incompatible nullness constraints",
+);
+
+pub const INHERITED_PARAMETER_LACKING_NON_NULL_ANNOTATION: MessageKey = ecj(
+    "W4635",
+    "Parameter {0} of method {1} lacks a @{3} annotation as specified in type {2}",
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
