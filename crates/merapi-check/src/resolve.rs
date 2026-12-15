@@ -2282,6 +2282,95 @@ impl Attr<'_, '_> {
         }
     }
 
+    pub(crate) fn ecj_expr_captures(e: &Expr) -> bool {
+        matches!(
+            e.kind,
+            ExprKind::Local(_)
+                | ExprKind::Field { .. }
+                | ExprKind::StaticField { .. }
+                | ExprKind::Invoke { .. }
+                | ExprKind::ArrayElement { .. }
+                | ExprKind::CheckCast(_)
+        )
+    }
+
+    pub(crate) fn ecj_inapplicable_texts(
+        &self,
+        owner: ClassId,
+        params: &[Type],
+        varargs: bool,
+        args: &[Expr],
+    ) -> (String, String, String) {
+        let site = self
+            .ecj_site
+            .clone()
+            .unwrap_or_else(|| self.types().this_type(owner));
+        let site = self.ecj_direct_capture(&site);
+        let owner_ty = self
+            .types()
+            .as_super(&site, owner)
+            .unwrap_or_else(|| Type::class(owner));
+        let mut captures = 0u32;
+        let mut seen = Vec::new();
+        let owner_shown = self.ecj_render_type_into(&owner_ty, &mut captures, &mut seen);
+        let mut required: Vec<String> = params
+            .iter()
+            .map(|p| self.ecj_render_type_into(p, &mut captures, &mut seen))
+            .collect();
+        if varargs
+            && let Some(last) = required.last_mut()
+            && let Some(base) = last.strip_suffix("[]")
+        {
+            *last = format!("{base}...");
+        }
+        let found: Vec<String> = args
+            .iter()
+            .map(|a| {
+                let ty = if Self::ecj_expr_captures(a) {
+                    self.ecj_direct_capture(&a.ty)
+                } else {
+                    a.ty.clone()
+                };
+                let mut seen = Vec::new();
+                self.ecj_render_type_into(&ty, &mut captures, &mut seen)
+            })
+            .collect();
+        (owner_shown, required.join(", "), found.join(", "))
+    }
+
+    pub(crate) fn ecj_best_guess(cands: &[&Cand], args: &[Type]) -> usize {
+        let mut best_matches: i64 = -1;
+        let mut best = 0usize;
+        for (i, c) in cands.iter().enumerate() {
+            let params = &c.params;
+            let mut matches = 0i64;
+            for (a, arg) in args.iter().enumerate() {
+                let from = a.saturating_sub(1);
+                if (from..params.len().min(a + 1)).any(|p| params[p] == *arg) {
+                    matches += 1;
+                }
+            }
+            if matches < best_matches {
+                continue;
+            }
+            if matches == best_matches {
+                let diff = |len: usize| {
+                    if len < args.len() {
+                        2 * (args.len() - len)
+                    } else {
+                        len - args.len()
+                    }
+                };
+                if diff(params.len()) >= diff(cands[best].params.len()) {
+                    continue;
+                }
+            }
+            best_matches = matches;
+            best = i;
+        }
+        best
+    }
+
     pub(crate) fn ecj_hidden_applies(
         &self,
         hidden: Option<&HiddenCands>,
@@ -2870,6 +2959,28 @@ impl Attr<'_, '_> {
         } else {
             &filtered[..]
         };
+        if ecj && !ctor && cands.len() > 1 {
+            let refs: Vec<&Cand> = cands.iter().collect();
+            let arg_tys: Vec<Type> = args.iter().map(|a| a.ty.clone()).collect();
+            let c = &cands[Self::ecj_best_guess(&refs, &arg_tys)];
+            let kind = self.types().kind_name(c.owner).to_string();
+            let (owner_shown, required, found) =
+                self.ecj_inapplicable_texts(c.owner, &c.params, c.varargs, args);
+            self.error(
+                messages::CANT_APPLY_METHOD,
+                at,
+                &[
+                    shown,
+                    String::new(),
+                    kind,
+                    owner_shown,
+                    required,
+                    found,
+                    String::new(),
+                ],
+            );
+            return;
+        }
         let all: Vec<usize> = (0..cands.len()).collect();
         let listed: Vec<Cand> = scope_order(cands, &all)
             .into_iter()
@@ -2926,6 +3037,24 @@ impl Attr<'_, '_> {
             } else {
                 messages::CANT_APPLY_METHOD
             };
+            if ecj && !ctor {
+                let (owner_shown, required, found) =
+                    self.ecj_inapplicable_texts(owner, &c.params, c.varargs, args);
+                self.error(
+                    key,
+                    at,
+                    &[
+                        shown,
+                        String::new(),
+                        kind,
+                        owner_shown,
+                        required,
+                        found,
+                        reason,
+                    ],
+                );
+                return;
+            }
             self.error(
                 key,
                 at,

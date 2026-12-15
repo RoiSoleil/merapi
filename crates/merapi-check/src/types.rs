@@ -575,6 +575,11 @@ impl<'a> Types<'a> {
             }
             Type::Wildcard(w) => match &**w {
                 merapi_model::Wildcard::Unbounded => out.push('?'),
+                merapi_model::Wildcard::Extends(b)
+                    if self.syms.ecj && b.class_id() == Some(self.syms.object) =>
+                {
+                    out.push('?')
+                }
                 merapi_model::Wildcard::Extends(b) => {
                     out.push_str("? extends ");
                     self.write_display(b, out);
@@ -786,6 +791,11 @@ impl<'a> Types<'a> {
             }
             Type::Wildcard(w) => match &**w {
                 merapi_model::Wildcard::Unbounded => out.push('?'),
+                merapi_model::Wildcard::Extends(b)
+                    if self.syms.ecj && b.class_id() == Some(self.syms.object) =>
+                {
+                    out.push('?')
+                }
                 merapi_model::Wildcard::Extends(b) => {
                     out.push_str("? extends ");
                     self.write_display_source(b, out);

@@ -14836,3 +14836,64 @@ The method foo(String) is ambiguous for the type X<String>
 "#,
     );
 }
+
+
+#[test]
+fn inapplicable_calls_and_mismatches_show_captures_like_ecj() {
+    ecj_exact(
+        r#"import java.util.*;
+class T {
+	void foo(int i) {}
+	void foo(String s) {}
+	void foo(String s, int i) {}
+	void m(List<? super Exception> l, ArrayList<? extends Integer> a, Map<String, Class<?>> c) {
+		foo(1.0);
+		foo(1, "");
+		l.add(new Object());
+		a.add(1);
+		Map<String, Class<?>> d = new HashMap<String, Class>();
+		List<? extends Number> n = null;
+		List<Integer> e = n;
+	}
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 7)
+	foo(1.0);
+	^^^
+The method foo(int) in the type T is not applicable for the arguments (double)
+----------
+2. ERROR in T.java (at line 8)
+	foo(1, "");
+	^^^
+The method foo(String, int) in the type T is not applicable for the arguments (int, String)
+----------
+3. ERROR in T.java (at line 9)
+	l.add(new Object());
+	  ^^^
+The method add(capture#1-of ? super Exception) in the type List<capture#1-of ? super Exception> is not applicable for the arguments (Object)
+----------
+4. ERROR in T.java (at line 10)
+	a.add(1);
+	  ^^^
+The method add(int, capture#2-of ? extends Integer) in the type ArrayList<capture#2-of ? extends Integer> is not applicable for the arguments (int)
+----------
+5. ERROR in T.java (at line 11)
+	Map<String, Class<?>> d = new HashMap<String, Class>();
+	                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Type mismatch: cannot convert from HashMap<String,Class> to Map<String,Class<?>>
+----------
+6. WARNING in T.java (at line 11)
+	Map<String, Class<?>> d = new HashMap<String, Class>();
+	                                              ^^^^^
+Class is a raw type. References to generic type Class<T> should be parameterized
+----------
+7. ERROR in T.java (at line 13)
+	List<Integer> e = n;
+	                  ^
+Type mismatch: cannot convert from List<capture#3-of ? extends Number> to List<Integer>
+----------
+7 problems (6 errors, 1 warning)
+"#,
+    );
+}

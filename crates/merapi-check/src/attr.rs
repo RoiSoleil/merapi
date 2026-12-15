@@ -2196,10 +2196,44 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    pub(crate) fn ecj_found_display(&self, ty: &Type, node: &SyntaxNode) -> String {
+        if !self.cx.sources.options.ecj.active {
+            return self.display(ty);
+        }
+        let capturing = match ast::Expr::cast(node.clone()) {
+            Some(e) => matches!(
+                crate::lambda::strip_parens(&e),
+                ast::Expr::NameExpr(_) | ast::Expr::FieldAccess(_) | ast::Expr::MethodCall(_)
+            ),
+            None => false,
+        };
+        let captured = if capturing {
+            self.ecj_direct_capture(ty)
+        } else {
+            ty.clone()
+        };
+        if mentions_captured(&captured) {
+            self.ecj_captured_type(&captured)
+        } else {
+            self.display(ty)
+        }
+    }
+
     pub fn assign_convert(&mut self, e: Expr, target: &Type, node: &SyntaxNode) -> Expr {
         if let Some(key) = self.conversion_error(&e, target) {
             let at = self.span_of(node);
-            let args = [self.display(&e.ty), self.display(target)];
+            let required = if self.cx.sources.options.ecj.active && mentions_captured(target) {
+                let anchor = node
+                    .parent()
+                    .and_then(ast::AssignExpr::cast)
+                    .and_then(|a| a.lhs())
+                    .map(|l| crate::unused::trimmed_range(l.syntax()).start())
+                    .unwrap_or_else(|| pref(node));
+                crate::ecj_spans::anchor_captures(&self.ecj_captured_type(target), anchor)
+            } else {
+                self.display(target)
+            };
+            let args = [self.ecj_found_display(&e.ty, node), required];
             self.error(key, at, &args);
             return Expr::new(e.kind, Type::Error, e.pos);
         }

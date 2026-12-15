@@ -1349,6 +1349,30 @@ impl<'a, 'c> Attr<'a, 'c> {
             } else {
                 messages::CANT_APPLY_METHOD
             };
+            if self.cx.sources.options.ecj.active
+                && !ctor
+                && cargs
+                    .types
+                    .iter()
+                    .all(|t| matches!(t, ArgType::Standalone(_)))
+            {
+                let (owner_shown, required, found) =
+                    self.ecj_inapplicable_texts(c.owner, &params, c.varargs, &cargs.exprs);
+                self.error(
+                    key,
+                    at,
+                    &[
+                        shown,
+                        String::new(),
+                        owner_kind,
+                        owner_shown,
+                        required,
+                        found,
+                        reason,
+                    ],
+                );
+                return;
+            }
             let found = if cargs.types.is_empty() {
                 "no arguments".to_string()
             } else {
@@ -1365,6 +1389,36 @@ impl<'a, 'c> Attr<'a, 'c> {
                     required,
                     found,
                     reason,
+                ],
+            );
+            return;
+        }
+        if self.cx.sources.options.ecj.active
+            && !ctor
+            && failing.len() > 1
+            && cargs
+                .types
+                .iter()
+                .all(|t| matches!(t, ArgType::Standalone(_)))
+        {
+            let refs: Vec<&Cand> = failing.iter().map(|(c, _)| c).collect();
+            let arg_tys: Vec<Type> = cargs.exprs.iter().map(|a| a.ty.clone()).collect();
+            let c = refs[Self::ecj_best_guess(&refs, &arg_tys)];
+            let (_, declared) = self.method_desc(c);
+            let owner_kind = self.types().kind_name(c.owner).to_string();
+            let (owner_shown, required, found) =
+                self.ecj_inapplicable_texts(c.owner, &declared, c.varargs, &cargs.exprs);
+            self.error(
+                messages::CANT_APPLY_METHOD,
+                at,
+                &[
+                    shown,
+                    String::new(),
+                    owner_kind,
+                    owner_shown,
+                    required,
+                    found,
+                    String::new(),
                 ],
             );
             return;

@@ -293,7 +293,24 @@ pub fn restricted_feature(name: &str) -> Option<u32> {
     }
 }
 
-fn capture_ordinals(arg: &str, base: u32) -> String {
+pub(crate) fn anchor_captures(text: &str, anchor: TextSize) -> String {
+    let mark = crate::expr::CAPTURE_ORD;
+    let mut out = String::with_capacity(text.len());
+    let mut open = false;
+    for ch in text.chars() {
+        if ch == mark && open {
+            out.push('@');
+            out.push_str(&u32::from(anchor).to_string());
+        }
+        if ch == mark {
+            open = !open;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn capture_ordinals(arg: &str, base: u32, base_at: impl Fn(u32) -> u32) -> String {
     let mark = crate::expr::CAPTURE_ORD;
     let mut out = String::with_capacity(arg.len());
     let mut rest = arg;
@@ -304,7 +321,15 @@ fn capture_ordinals(arg: &str, base: u32) -> String {
             out.push_str(&rest[at..]);
             return out;
         };
-        if let Ok(ordinal) = after[..end].parse::<u32>() {
+        let text = &after[..end];
+        let (ordinal, base) = match text.split_once('@') {
+            Some((n, at)) => (
+                n.parse::<u32>(),
+                at.parse::<u32>().map(&base_at).unwrap_or(base),
+            ),
+            None => (text.parse::<u32>(), base),
+        };
+        if let Ok(ordinal) = ordinal {
             out.push_str(&(base + ordinal - 1).to_string());
         } else {
             out.push_str(&rest[at..at + mark.len_utf8() + end + mark.len_utf8()]);
@@ -400,7 +425,8 @@ pub fn adjust(sources: &Sources, diagnostics: &[Diagnostic]) -> Vec<Diagnostic> 
                     .unwrap_or(start);
                 let base = sources.ecj_capture_base(file_index, u32::from(anchor));
                 for arg in &mut d.args {
-                    *arg = capture_ordinals(arg, base);
+                    *arg =
+                        capture_ordinals(arg, base, |at| sources.ecj_capture_base(file_index, at));
                 }
             }
             let root = SyntaxNode::new_root(file.green.clone());

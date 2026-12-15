@@ -3320,7 +3320,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             .collect()
     }
 
-    fn ecj_render_type_into(
+    pub(crate) fn ecj_render_type_into(
         &self,
         t: &Type,
         captures: &mut u32,
@@ -3416,7 +3416,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             .join(", ")
     }
 
-    fn ecj_captured_type_into(
+    pub(crate) fn ecj_captured_type_into(
         &self,
         t: &Type,
         captures: &mut u32,
