@@ -2445,6 +2445,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if targs.is_some() {
             self.identity_type_args(cand.method, mc.type_arguments(), targs.as_deref());
+            if let (Some(ts), Some(m), Some(list)) = (&targs, cand.method, mc.type_arguments()) {
+                self.record_call_type_args(&list, m.class, m, ts);
+            }
         }
         {
             let owner = cand.method.map(|m| m.class).unwrap_or(cand.owner);
@@ -5418,6 +5421,48 @@ impl<'a, 'c> Attr<'a, 'c> {
             .join(", ")
     }
 
+    fn record_call_type_args(
+        &mut self,
+        list: &ast::TypeArguments,
+        class: ClassId,
+        method: merapi_model::MethodId,
+        types: &[Type],
+    ) {
+        if !self.cx.sources.options.ecj.null_types || self.speculative {
+            return;
+        }
+        let Some(info) = self.model().method(method) else {
+            return;
+        };
+        let entry = (class, info.name, info.descriptor, types.to_vec());
+        self.cx
+            .sources
+            .ecj_call_targs
+            .lock()
+            .entry(self.cx.file)
+            .or_default()
+            .insert(start(list.syntax()), entry);
+    }
+
+    fn record_call_type_args_by_ref(
+        &mut self,
+        list: &ast::TypeArguments,
+        method: &crate::ir::MemberRef,
+        types: &[Type],
+    ) {
+        if self.speculative {
+            return;
+        }
+        let entry = (method.owner, method.name, method.descriptor, types.to_vec());
+        self.cx
+            .sources
+            .ecj_call_targs
+            .lock()
+            .entry(self.cx.file)
+            .or_default()
+            .insert(start(list.syntax()), entry);
+    }
+
     pub(crate) fn ctor_type_args(
         &mut self,
         node: &SyntaxNode,
@@ -6007,6 +6052,14 @@ impl<'a, 'c> Attr<'a, 'c> {
 
         if matches!(call.kind, ExprKind::Error) && !call.is_error() {
             return call;
+        }
+        if let (ExprKind::Invoke { method, .. }, Some(ts), Some(list)) = (
+            &call.kind,
+            &targs,
+            node.children().find_map(ast::TypeArguments::cast),
+        ) && self.cx.sources.options.ecj.null_types
+        {
+            self.record_call_type_args_by_ref(&list, method, ts);
         }
         let mut e = match call.kind {
             ExprKind::Invoke {

@@ -306,8 +306,11 @@ public class B {
     C<? super @Nullable Integer> d;
     N<@NonNull String> ok;
 
+    static <@Nullable U> void g() {}
+
     void m() {
         Object o = new L<@NonNull Integer>();
+        B.<@NonNull String>g();
     }
 }
 "#;
@@ -336,6 +339,9 @@ fn type_arguments_are_checked_against_null_constraints() {
             "\tObject o = new L<@NonNull Integer>();",
             "\t                 ^^^^^^^^^^^^^^^^",
             "Null constraint mismatch: The type '@NonNull Integer' is not a valid substitute for the type parameter '@Nullable T'",
+            "\tB.<@NonNull String>g();",
+            "\t   ^^^^^^^^^^^^^^^",
+            "Null constraint mismatch: The type '@NonNull String' is not a valid substitute for the type parameter '@Nullable U'",
         ]
     );
 }

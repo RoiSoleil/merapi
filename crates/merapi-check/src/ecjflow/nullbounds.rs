@@ -95,6 +95,24 @@ pub(super) fn check_file(
         n.apply_nested_defaults(&mut nt, bits);
         b.check(&node, &nt);
     }
+    let calls: Vec<_> = match sources.ecj_call_targs.lock().get(&file) {
+        Some(m) => m.iter().map(|(s, v)| (*s, v.clone())).collect(),
+        None => Vec::new(),
+    };
+    for (start, (class, name, desc, types)) in calls {
+        if !root.text_range().contains(start) {
+            continue;
+        }
+        let Some(list) = root
+            .token_at_offset(start)
+            .right_biased()
+            .and_then(|t| t.parent())
+            .filter(|p| p.kind() == TYPE_ARGUMENTS && p.text_range().start() == start)
+        else {
+            continue;
+        };
+        b.check_call(&list, class, name, desc, &types);
+    }
     b.out
 }
 
@@ -318,6 +336,66 @@ impl Bounds<'_, '_> {
         }
     }
 
+    fn check_call(
+        &mut self,
+        list: &SyntaxNode,
+        class: ClassId,
+        name: merapi_span::Symbol,
+        desc: merapi_span::Symbol,
+        types: &[merapi_model::Type],
+    ) {
+        let Ok(info) = self.n.model.complete(class) else {
+            return;
+        };
+        let Some(m) = info
+            .methods
+            .iter()
+            .find(|m| m.name == name && m.descriptor == desc)
+        else {
+            return;
+        };
+        let params = m.type_params.to_vec();
+        let nodes = type_children(list);
+        if nodes.len() != types.len() || params.len() != types.len() {
+            return;
+        }
+        let bits = self.site_default(list);
+        let args: Vec<NType> = nodes
+            .iter()
+            .zip(types)
+            .map(|(node, t)| {
+                let mut nt = self.n.from_type(t);
+                self.annotate(&mut nt, node);
+                self.n
+                    .apply_defaults(&mut nt, bits, nulls::LOC_TYPE_ARGUMENT);
+                nt
+            })
+            .collect();
+        let map: Vec<(TypeVarId, NType)> =
+            params.iter().copied().zip(args.iter().cloned()).collect();
+        for i in 0..args.len() {
+            if self.var_has_null_annotations(params[i])
+                && self
+                    .bound_severity(params[i], &args[i], &map)
+                    .is_any_mismatch()
+            {
+                self.report(&nodes[i], params[i], &args[i]);
+            }
+            self.check(&nodes[i], &args[i]);
+        }
+    }
+
+    fn var_has_null_annotations(&self, v: TypeVarId) -> bool {
+        if self.n.var_tag(v) & MASK != 0 {
+            return true;
+        }
+        let (class_bound, interfaces) = self.n.var_bounds(v);
+        class_bound
+            .iter()
+            .chain(interfaces.iter())
+            .any(Self::explicit_annotations)
+    }
+
     fn outer_map(&self, outer: Option<&NType>, map: &mut Vec<(TypeVarId, NType)>) {
         let Some(o) = outer else {
             return;
@@ -396,6 +474,11 @@ impl Bounds<'_, '_> {
     }
 
     fn null_bound_check(&self, v: TypeVarId, arg: &NType, map: &[(TypeVarId, NType)]) -> bool {
+        let severity = self.bound_severity(v, arg, map);
+        severity.is_any_mismatch() && severity != Severity::UncheckedToUnannotated
+    }
+
+    fn bound_severity(&self, v: TypeVarId, arg: &NType, map: &[(TypeVarId, NType)]) -> Severity {
         let reach = |a: TypeVarId, b: TypeVarId| self.n.var_reaches(a, b);
         let required = NType {
             tag: self.n.var_tag(v),
@@ -406,7 +489,7 @@ impl Bounds<'_, '_> {
             && *w == v
             && arg.tag & MASK == required.tag & MASK
         {
-            return false;
+            return Severity::Ok;
         }
         let mut severity = Severity::Ok;
         let (class_bound, interfaces) = self.n.var_bounds(v);
@@ -426,12 +509,11 @@ impl Bounds<'_, '_> {
             let m = nulls::analyse(&req, &prov, -1, Mode::BoundSuperCheck, true, &reach, &[]);
             severity = severity.max(m.severity);
             if severity == Severity::Mismatch {
-                return true;
+                return severity;
             }
         }
         let m = nulls::analyse(&required, arg, -1, Mode::BoundCheck, true, &reach, &[]);
-        severity = severity.max(m.severity);
-        severity.is_any_mismatch() && severity != Severity::UncheckedToUnannotated
+        severity.max(m.severity)
     }
 
     fn location(node: &SyntaxNode) -> TextRange {
