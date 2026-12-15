@@ -436,7 +436,78 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
             flagged = true;
         }
     }
-    if ecj && is_record_decl && class.kind == NestKind::Member {
+    if ecj
+        && !is_record_decl
+        && matches!(class.kind, NestKind::Member | NestKind::Top)
+        && !(is_enum_decl && (sealed || non_sealed))
+    {
+        let declared =
+            crate::enter::modifier_flags(decl.as_ref().and_then(decl_modifiers).as_ref());
+        let member = class.kind == NestKind::Member;
+        let nested = Flags::PRIVATE.0 | Flags::PROTECTED.0 | Flags::STATIC.0;
+        let (expected, key) = match decl {
+            Some(ast::TypeDecl::InterfaceDecl(_)) if member => (
+                Flags::PUBLIC.0 | Flags::ABSTRACT.0 | Flags::STRICT.0 | nested,
+                messages::ECJ_ILLEGAL_MODIFIER_FOR_MEMBER_INTERFACE,
+            ),
+            Some(ast::TypeDecl::InterfaceDecl(_)) => (
+                Flags::PUBLIC.0 | Flags::ABSTRACT.0 | Flags::STRICT.0,
+                messages::ECJ_ILLEGAL_MODIFIER_FOR_INTERFACE,
+            ),
+            Some(ast::TypeDecl::AnnotationTypeDecl(_)) if member => (
+                Flags::PUBLIC.0 | Flags::ABSTRACT.0 | Flags::STRICT.0 | nested,
+                messages::ECJ_ILLEGAL_MODIFIER_FOR_MEMBER_ANNOTATION_TYPE,
+            ),
+            Some(ast::TypeDecl::AnnotationTypeDecl(_)) => (
+                Flags::PUBLIC.0 | Flags::ABSTRACT.0 | Flags::STRICT.0,
+                messages::ECJ_ILLEGAL_MODIFIER_FOR_ANNOTATION_TYPE,
+            ),
+            Some(ast::TypeDecl::EnumDecl(_)) if member => (
+                Flags::PUBLIC.0 | Flags::STRICT.0 | nested,
+                messages::ILLEGAL_MODIFIER_FOR_MEMBER_ENUM,
+            ),
+            Some(ast::TypeDecl::EnumDecl(_)) => (
+                Flags::PUBLIC.0 | Flags::STRICT.0,
+                messages::ILLEGAL_MODIFIER_FOR_ENUM,
+            ),
+            _ if member => (
+                Flags::PUBLIC.0 | Flags::ABSTRACT.0 | Flags::FINAL.0 | Flags::STRICT.0 | nested,
+                messages::ECJ_ILLEGAL_MODIFIER_FOR_MEMBER_CLASS,
+            ),
+            _ => (
+                Flags::PUBLIC.0 | Flags::ABSTRACT.0 | Flags::FINAL.0 | Flags::STRICT.0,
+                messages::ECJ_ILLEGAL_MODIFIER_FOR_CLASS,
+            ),
+        };
+        let modifiers = Flags::PUBLIC.0
+            | Flags::PRIVATE.0
+            | Flags::PROTECTED.0
+            | Flags::STATIC.0
+            | Flags::FINAL.0
+            | Flags::SYNCHRONIZED.0
+            | Flags::VOLATILE.0
+            | Flags::TRANSIENT.0
+            | Flags::NATIVE.0
+            | Flags::ABSTRACT.0
+            | Flags::STRICT.0;
+        if declared.0 & modifiers & !expected != 0 {
+            out.push(Diagnostic::error(key).arg(sub_simple.clone()).at(at_name));
+            flagged = true;
+        }
+    }
+    if ecj
+        && matches!(decl, Some(ast::TypeDecl::ClassDecl(_)))
+        && crate::enter::modifier_flags(decl.as_ref().and_then(decl_modifiers).as_ref())
+            .contains(Flags(Flags::ABSTRACT.0 | Flags::FINAL.0))
+    {
+        out.push(
+            Diagnostic::error(messages::ECJ_FINAL_ABSTRACT_CLASS)
+                .arg(sub_simple.clone())
+                .at(at_name),
+        );
+        flagged = true;
+    }
+    if ecj && class.kind == NestKind::Member {
         let declared =
             crate::enter::modifier_flags(decl.as_ref().and_then(decl_modifiers).as_ref());
         let access = declared.0 & (Flags::PUBLIC.0 | Flags::PROTECTED.0 | Flags::PRIVATE.0);

@@ -3523,6 +3523,62 @@ pub const ECJ_MEMBER_TYPE_VISIBILITY_COMBINATION: MessageKey = MessageKey {
     raw: "compiler.err.illegal.combination.of.modifiers: {1}, {2}",
 };
 
+pub const ECJ_ILLEGAL_MODIFIER_FOR_CLASS: MessageKey = MessageKey {
+    code: "M3120",
+    merapi: "Illegal modifier for the class {0}; only public, abstract & final are permitted",
+    javac: "Illegal modifier for the class {0}; only public, abstract & final are permitted",
+    ecj: "Illegal modifier for the class {0}; only public, abstract & final are permitted",
+    raw: "",
+};
+
+pub const ECJ_ILLEGAL_MODIFIER_FOR_INTERFACE: MessageKey = MessageKey {
+    code: "M3121",
+    merapi: "Illegal modifier for the interface {0}; only public & abstract are permitted",
+    javac: "Illegal modifier for the interface {0}; only public & abstract are permitted",
+    ecj: "Illegal modifier for the interface {0}; only public & abstract are permitted",
+    raw: "",
+};
+
+pub const ECJ_ILLEGAL_MODIFIER_FOR_MEMBER_CLASS: MessageKey = MessageKey {
+    code: "M3122",
+    merapi: "Illegal modifier for the member class {0}; only public, protected, private, abstract, static & final are permitted",
+    javac: "Illegal modifier for the member class {0}; only public, protected, private, abstract, static & final are permitted",
+    ecj: "Illegal modifier for the member class {0}; only public, protected, private, abstract, static & final are permitted",
+    raw: "",
+};
+
+pub const ECJ_ILLEGAL_MODIFIER_FOR_MEMBER_INTERFACE: MessageKey = MessageKey {
+    code: "M3123",
+    merapi: "Illegal modifier for the member interface {0}; only public, protected, private, abstract & static are permitted",
+    javac: "Illegal modifier for the member interface {0}; only public, protected, private, abstract & static are permitted",
+    ecj: "Illegal modifier for the member interface {0}; only public, protected, private, abstract & static are permitted",
+    raw: "",
+};
+
+pub const ECJ_ILLEGAL_MODIFIER_FOR_ANNOTATION_TYPE: MessageKey = MessageKey {
+    code: "M3124",
+    merapi: "Illegal modifier for the annotation type {0}; only public & abstract are permitted",
+    javac: "Illegal modifier for the annotation type {0}; only public & abstract are permitted",
+    ecj: "Illegal modifier for the annotation type {0}; only public & abstract are permitted",
+    raw: "",
+};
+
+pub const ECJ_ILLEGAL_MODIFIER_FOR_MEMBER_ANNOTATION_TYPE: MessageKey = MessageKey {
+    code: "M3125",
+    merapi: "Illegal modifier for the member annotation type {0}; only public, protected, private, abstract & static are permitted",
+    javac: "Illegal modifier for the member annotation type {0}; only public, protected, private, abstract & static are permitted",
+    ecj: "Illegal modifier for the member annotation type {0}; only public, protected, private, abstract & static are permitted",
+    raw: "",
+};
+
+pub const ECJ_FINAL_ABSTRACT_CLASS: MessageKey = MessageKey {
+    code: "M3119",
+    merapi: "the class `{0}` can be either abstract or final, not both",
+    javac: "illegal combination of modifiers: abstract and final",
+    ecj: "The class {0} can be either abstract or final, not both",
+    raw: "compiler.err.illegal.combination.of.modifiers: abstract, final",
+};
+
 pub const ECJ_VARARGS_ELEMENT_NOT_VISIBLE: MessageKey = MessageKey {
     code: "M3112",
     merapi: "`{0}({1})` of `{2}` cannot be applied: its varargs element type `{3}` is not accessible here",

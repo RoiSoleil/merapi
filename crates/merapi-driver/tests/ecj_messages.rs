@@ -17444,3 +17444,82 @@ Type safety: Potential heap pollution via varargs parameter args
 "#,
     );
 }
+
+#[test]
+fn type_modifier_errors_read_like_ecj() {
+    ecj_exact(
+        r#"class T {
+    public private class A {}
+    protected private interface B {}
+    public protected enum C { X }
+    private public @interface D {}
+    public private static final class E {}
+    public private abstract final class F {}
+}
+interface J {
+    private class A {}
+    protected interface B {}
+    private enum C { X }
+    protected @interface D {}
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 2)
+	public private class A {}
+	                     ^
+The member type A can only set one of public / protected / private
+----------
+2. ERROR in T.java (at line 3)
+	protected private interface B {}
+	                            ^
+The member type B can only set one of public / protected / private
+----------
+3. ERROR in T.java (at line 4)
+	public protected enum C { X }
+	                      ^
+The member type C can only set one of public / protected / private
+----------
+4. ERROR in T.java (at line 5)
+	private public @interface D {}
+	                          ^
+The member type D can only set one of public / protected / private
+----------
+5. ERROR in T.java (at line 6)
+	public private static final class E {}
+	                                  ^
+The member type E can only set one of public / protected / private
+----------
+6. ERROR in T.java (at line 7)
+	public private abstract final class F {}
+	                                    ^
+The class F can be either abstract or final, not both
+----------
+7. ERROR in T.java (at line 7)
+	public private abstract final class F {}
+	                                    ^
+The member type F can only set one of public / protected / private
+----------
+8. ERROR in T.java (at line 10)
+	private class A {}
+	              ^
+The interface member type A can only be public
+----------
+9. ERROR in T.java (at line 11)
+	protected interface B {}
+	                    ^
+The interface member type B can only be public
+----------
+10. ERROR in T.java (at line 12)
+	private enum C { X }
+	             ^
+The interface member type C can only be public
+----------
+11. ERROR in T.java (at line 13)
+	protected @interface D {}
+	                     ^
+The interface member type D can only be public
+----------
+11 problems (11 errors)
+"#,
+    );
+}
