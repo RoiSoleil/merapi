@@ -1613,6 +1613,13 @@ impl Attr<'_, '_> {
                                 field_name_at,
                                 false,
                             );
+                            if !ecj && !model.field(f).is_some_and(|i| i.missing_type_problem) {
+                                let constant = fe.constant.is_some()
+                                    || model
+                                        .field(f)
+                                        .is_some_and(|i| self.field_constant(f, &i.ty).is_some());
+                                self.check_field_init(f, constant, false, tok, pos, at);
+                            }
                             if is_static && !site_ok && !ecj {
                                 self.lint_static_select("variable", f.class, at);
                             }

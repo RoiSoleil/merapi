@@ -715,6 +715,7 @@ errors/enum-constant-body-position
 errors/enum-label-qualified
 errors/enum-label-qualified-release17
 errors/enum-static-ref-in-lambda
+errors/enum-static-ref-qualified
 errors/equivalent-duplicate-methods
 errors/erased-cast-to-inaccessible-class
 errors/erroneous-superclass
