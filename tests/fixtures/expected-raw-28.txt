@@ -772,6 +772,7 @@ errors/header-errors
 errors/illegal-forward-and-enum-static-ref
 errors/implicit-class-errors
 errors/implicit-super
+errors/import-checks-after-first-class-members
 errors/import-clashes
 errors/import-inherited-member-other-file
 errors/import-inherited-member-same-file

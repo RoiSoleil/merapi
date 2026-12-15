@@ -6589,6 +6589,7 @@ impl Sources {
         }
         let mut out = Vec::new();
         let mut import_slots = Vec::new();
+        let mut finished_imports = Vec::new();
         let mut file_diags: Vec<Vec<Diagnostic>> = Vec::with_capacity(self.files.len());
         for file in 0..self.files.len() {
             let _read = merapi_model::ReadUnit::enter_phase(model, 1, first_class(file));
@@ -6610,10 +6611,12 @@ impl Sources {
             });
         }
         let mut emit_imports = |file: usize, out: &mut Vec<Diagnostic>| {
-            if !import_slots.iter().any(|&(_, f)| f == file) {
-                out.extend(std::mem::take(&mut file_diags[file]));
-                import_slots.push((out.len(), file));
+            if import_slots.iter().any(|&(_, f)| f == file) {
+                return None;
             }
+            out.extend(std::mem::take(&mut file_diags[file]));
+            import_slots.push((out.len(), file));
+            Some(import_slots.len() - 1)
         };
         let cycle_pending: Vec<Diagnostic> = if self.options.ecj.active {
             Vec::new()
@@ -6638,7 +6641,7 @@ impl Sources {
             if !eager(&self.classes()[index]) || self.inside_local(index) {
                 continue;
             }
-            emit_imports(self.classes()[index].file, &mut out);
+            let first_of_file = emit_imports(self.classes()[index].file, &mut out);
             let _read = merapi_model::ReadUnit::enter_phase(model, 4, index);
             for d in self.supers(model, index).diagnostics.iter().cloned() {
                 if !cycle_remaining.is_empty()
@@ -6657,12 +6660,18 @@ impl Sources {
             if let Some(header) = self.header(model, index) {
                 out.extend(self.header_diagnostics(model, header));
             }
+            if let Some(slot) = first_of_file {
+                finished_imports.push((slot, out.len()));
+            }
         }
         if cycle_next < cycle_pending.len() {
             out.extend(cycle_pending[cycle_next..].iter().cloned());
         }
         for file in 0..self.files.len() {
             emit_imports(file, &mut out);
+        }
+        for (slot, at) in finished_imports {
+            import_slots[slot].0 = at;
         }
         for (slot, file) in import_slots.into_iter().rev() {
             let _read = merapi_model::ReadUnit::enter_phase(model, 1, first_class(file));
