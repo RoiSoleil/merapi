@@ -599,7 +599,7 @@ pub fn check_member(cx: &ClassCx<'_>, index: usize, member: &ast::Member) -> Vec
             .body()
             .map(|b| b.statements().collect())
             .unwrap_or_default();
-        let key = if cx.sources.options.javac >= 22 {
+        let key = if cx.sources.options.javac >= 22 || cx.sources.options.ecj.active {
             (!stmts.iter().any(this_call))
                 .then_some(messages::NON_CANONICAL_CONSTRUCTOR_INVOKE_ANOTHER_CONSTRUCTOR)
         } else {
