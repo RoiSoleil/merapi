@@ -1075,29 +1075,10 @@ pub(crate) fn ecj_method_replacement(iface: bool, element: bool, raw: Flags) -> 
     if element {
         return false;
     }
-    let mut f = raw.0;
-    if iface && f & Flags::PRIVATE.0 == 0 {
-        f |= Flags::PUBLIC.0;
-        if f & (Flags::STATIC.0 | Flags::DEFAULT.0) == 0 {
-            f |= Flags::ABSTRACT.0;
-        }
-    }
     if iface {
-        if f & Flags::ABSTRACT.0 == 0 {
-            return false;
-        }
-        let illegal = f
-            & (Flags::FINAL.0
-                | Flags::SYNCHRONIZED.0
-                | Flags::NATIVE.0
-                | Flags::TRANSIENT.0
-                | Flags::VOLATILE.0
-                | Flags::PROTECTED.0)
-            != 0;
-        let combo = f & (Flags::STRICT.0 | Flags::DEFAULT.0 | Flags::STATIC.0) != 0;
-        let private_bad = f & Flags::PRIVATE.0 != 0;
-        return illegal || combo || private_bad;
+        return true;
     }
+    let f = raw.0;
     let abstract_bad = f & Flags::ABSTRACT.0 != 0
         && (f
             & (Flags::PRIVATE.0

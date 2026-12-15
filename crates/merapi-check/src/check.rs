@@ -974,24 +974,59 @@ impl ClassCx<'_> {
         let at = self.ecj_header_span(member);
         let selector = minfo.name.to_string();
         if self.info.is_interface() {
-            if !f.contains(Flags::ABSTRACT) || self.info.flags.contains(Flags::ANNOTATION) {
+            if self.info.flags.contains(Flags::ANNOTATION) {
                 return;
             }
-            if f.contains(Flags::STRICT) {
+            let java9 = self.sources.options.source >= 9;
+            let private = java9 && declared.contains(Flags::PRIVATE);
+            let default = f.contains(Flags::DEFAULT);
+            let static_ = f.contains(Flags::STATIC);
+            if let ast::Member::MethodDecl(d) = member
+                && d.body().is_some()
+                && !(private || default || static_)
+            {
+                out.push(Diagnostic::error(messages::INTF_METH_CANT_HAVE_BODY).at(at));
+            }
+            let abstract_ = f.contains(Flags::ABSTRACT);
+            if abstract_ && f.contains(Flags::STRICT) {
                 out.push(
                     Diagnostic::error(messages::ILLEGAL_STRICTFP_FOR_ABSTRACT_INTERFACE_METHOD)
                         .arg(&selector)
                         .at(at),
                 );
             }
-            if f.intersects(Flags(Flags::STATIC.0 | Flags::DEFAULT.0)) {
+            if (default && static_) || (abstract_ && (default || static_)) {
                 out.push(
                     Diagnostic::error(messages::ILLEGAL_MODIFIER_COMBINATION_FOR_INTERFACE_METHOD)
                         .arg(&selector)
                         .at(at),
                 );
             }
-            if f.contains(Flags::PRIVATE) {
+            let mut expected = Flags::PUBLIC.0
+                | Flags::ABSTRACT.0
+                | Flags::STRICT.0
+                | Flags::DEFAULT.0
+                | Flags::STATIC.0;
+            if java9 {
+                expected |= Flags::PRIVATE.0;
+            }
+            let real = (declared.0 | (f.0 & (Flags::PUBLIC.0 | Flags::ABSTRACT.0)))
+                & (Flags::PUBLIC.0
+                    | Flags::PRIVATE.0
+                    | Flags::PROTECTED.0
+                    | Flags::STATIC.0
+                    | Flags::FINAL.0
+                    | Flags::SYNCHRONIZED.0
+                    | Flags::VOLATILE.0
+                    | Flags::TRANSIENT.0
+                    | Flags::NATIVE.0
+                    | Flags::ABSTRACT.0
+                    | Flags::STRICT.0
+                    | Flags::DEFAULT.0);
+            if private
+                && real & !expected == 0
+                && (default || real & !(Flags::PRIVATE.0 | Flags::STATIC.0 | Flags::STRICT.0) != 0)
+            {
                 out.push(
                     Diagnostic::error(
                         messages::ILLEGAL_MODIFIER_COMBINATION_FOR_PRIVATE_INTERFACE_METHOD,
@@ -1000,14 +1035,7 @@ impl ClassCx<'_> {
                     .at(at),
                 );
             }
-            if declared.intersects(Flags(
-                Flags::FINAL.0
-                    | Flags::SYNCHRONIZED.0
-                    | Flags::NATIVE.0
-                    | Flags::TRANSIENT.0
-                    | Flags::VOLATILE.0
-                    | Flags::PROTECTED.0,
-            )) {
+            if real & !expected != 0 {
                 out.push(
                     Diagnostic::error(messages::ILLEGAL_MODIFIER_FOR_INTERFACE_METHOD)
                         .arg(&selector)
@@ -3017,6 +3045,7 @@ impl ClassCx<'_> {
                     );
                 }
             }
+            Some(_) if self.sources.options.ecj.active && self.info.is_interface() => {}
             Some(body) => {
                 let abstract_only = f.contains(Flags::ABSTRACT)
                     && !f.intersects(Flags(Flags::DEFAULT.0 | Flags::PRIVATE.0));

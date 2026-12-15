@@ -16038,3 +16038,68 @@ The type A.Hidden from the descriptor computed for the target context is not vis
 "#
     );
 }
+
+#[test]
+fn interface_method_modifiers_are_checked_like_ecj() {
+    ecj_exact(
+        r#"interface T {
+	native void foo3() {}
+	default native void foo4() {}
+	static default void foo5() {}
+	synchronized void f() {}
+	private default void g() {}
+	public protected void h();
+	abstract default void k() {}
+	void varargs(String... s);
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 2)
+	native void foo3() {}
+	            ^^^^^^
+Abstract methods do not specify a body
+----------
+2. ERROR in T.java (at line 2)
+	native void foo3() {}
+	            ^^^^^^
+Illegal modifier for the interface method foo3; only public, private, abstract, default, static and strictfp are permitted
+----------
+3. ERROR in T.java (at line 3)
+	default native void foo4() {}
+	                    ^^^^^^
+Illegal modifier for the interface method foo4; only public, private, abstract, default, static and strictfp are permitted
+----------
+4. ERROR in T.java (at line 4)
+	static default void foo5() {}
+	                    ^^^^^^
+Illegal combination of modifiers for the interface method foo5; only one of abstract, default, or static permitted
+----------
+5. ERROR in T.java (at line 5)
+	synchronized void f() {}
+	                  ^^^
+Abstract methods do not specify a body
+----------
+6. ERROR in T.java (at line 5)
+	synchronized void f() {}
+	                  ^^^
+Illegal modifier for the interface method f; only public, private, abstract, default, static and strictfp are permitted
+----------
+7. ERROR in T.java (at line 6)
+	private default void g() {}
+	                     ^^^
+Illegal combination of modifiers for the private interface method g; additionally only one of static and strictfp is permitted
+----------
+8. ERROR in T.java (at line 7)
+	public protected void h();
+	                      ^^^
+Illegal modifier for the interface method h; only public, private, abstract, default, static and strictfp are permitted
+----------
+9. ERROR in T.java (at line 8)
+	abstract default void k() {}
+	                      ^^^
+Illegal combination of modifiers for the interface method k; only one of abstract, default, or static permitted
+----------
+9 problems (9 errors)
+"#,
+    );
+}
