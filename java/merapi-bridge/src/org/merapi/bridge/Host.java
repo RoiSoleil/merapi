@@ -291,6 +291,28 @@ public final class Host {
         }
     }
 
+    private static java.util.regex.Pattern pattern(boolean modules, String type) {
+        String module;
+        String name;
+        int slash = type.indexOf('/');
+        if (slash == -1) {
+            module = modules ? ".*/" : "";
+            name = type;
+        } else {
+            String moduleName = type.substring(0, slash);
+            if (!javax.lang.model.SourceVersion.isName(moduleName)) {
+                return null;
+            }
+            module = java.util.regex.Pattern.quote(moduleName + "/");
+            name = type.substring(slash + 1);
+        }
+        if (!com.sun.tools.javac.util.MatchingUtils.isValidImportString(name)) {
+            return null;
+        }
+        return java.util.regex.Pattern.compile(
+                module + com.sun.tools.javac.util.MatchingUtils.validImportStringToPatternString(name));
+    }
+
     private static boolean typeUseOnly(ClassLoader loader, String name) {
         try {
             Class<?> type = Class.forName(name, false, loader);
@@ -338,6 +360,32 @@ public final class Host {
         }
     }
 
+    private static boolean matches(List<String> types, boolean modules, String[] present) {
+        List<java.util.regex.Pattern> patterns = new ArrayList<>();
+        for (String type : types) {
+            java.util.regex.Pattern pattern = pattern(modules, type);
+            if (pattern != null) {
+                patterns.add(pattern);
+            }
+        }
+        int count = Integer.parseInt(present[0]);
+        List<String> keys = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            keys.add((modules ? present[1 + 2 * i] + "/" : "") + present[2 + 2 * i]);
+        }
+        if (keys.isEmpty()) {
+            keys.add("");
+        }
+        for (String key : keys) {
+            for (java.util.regex.Pattern pattern : patterns) {
+                if (pattern.matcher(key).matches()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static String[] decision(com.sun.tools.javac.util.Context context, StandardJavaFileManager fm) {
         List<String> types;
         boolean modules;
@@ -363,7 +411,119 @@ public final class Host {
             return null;
         }
         verdict(false);
-        return present() == null ? DROPPED : null;
+        String[] present = present();
+        if (present == null) {
+            return DROPPED;
+        }
+        if (present.length == 0 || matches(types, modules, present)) {
+            return null;
+        }
+        return present;
+    }
+
+    private static boolean deferredErrors(Object handler) throws ReflectiveOperationException {
+        for (Object d : (Iterable<?>) invoke(handler, "getDiagnostics", new Class<?>[0])) {
+            if (((Diagnostic<?>) d).getKind() == Diagnostic.Kind.ERROR) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean skip(JavacTaskImpl impl, String[] present) {
+        com.sun.tools.javac.util.Context context = impl.getContext();
+        try {
+            method(JavacTaskImpl.class, "prepareCompiler", boolean.class).invoke(impl, true);
+        } catch (Throwable e) {
+            return false;
+        }
+        com.sun.tools.javac.main.JavaCompiler javac = com.sun.tools.javac.main.JavaCompiler.instance(context);
+        boolean skipped;
+        try {
+            skipped = emulate(context, javac, present);
+        } catch (Throwable e) {
+            skipped = false;
+        }
+        try {
+            javac.close();
+        } catch (Throwable e) {
+            skipped = false;
+        }
+        return skipped;
+    }
+
+    private static boolean emulate(com.sun.tools.javac.util.Context context,
+            com.sun.tools.javac.main.JavaCompiler javac, String[] present) throws ReflectiveOperationException {
+        com.sun.tools.javac.util.Log log = com.sun.tools.javac.util.Log.instance(context);
+        Object handler = member(javac, com.sun.tools.javac.main.JavaCompiler.class, "deferredDiagnosticHandler");
+        if (!(Boolean) member(javac, com.sun.tools.javac.main.JavaCompiler.class, "processAnnotations")
+                || log.nerrors > 0 || handler == null || deferredErrors(handler)) {
+            return false;
+        }
+        com.sun.tools.javac.processing.JavacProcessingEnvironment env =
+                com.sun.tools.javac.processing.JavacProcessingEnvironment.instance(context);
+        com.sun.tools.javac.code.Symtab syms = com.sun.tools.javac.code.Symtab.instance(context);
+        com.sun.tools.javac.util.Names names = com.sun.tools.javac.util.Names.instance(context);
+        boolean modules = com.sun.tools.javac.code.Source.Feature.MODULES
+                .allowedInSource(com.sun.tools.javac.code.Source.instance(context));
+        int count = Integer.parseInt(present[0]);
+        Set<javax.lang.model.element.TypeElement> annotations = new java.util.LinkedHashSet<>();
+        for (int i = 0; i < count; i++) {
+            String module = present[1 + 2 * i];
+            String qualified = present[2 + 2 * i];
+            com.sun.tools.javac.code.Symbol.ModuleSymbol owner = !modules ? syms.noModule
+                    : module.isEmpty() ? syms.unnamedModule : syms.enterModule(names.fromString(module));
+            int dot = qualified.lastIndexOf('.');
+            com.sun.tools.javac.code.Symbol.PackageSymbol pkg = new com.sun.tools.javac.code.Symbol.PackageSymbol(
+                    names.fromString(qualified.substring(0, dot)), syms.rootPackage);
+            pkg.modle = owner;
+            annotations.add(new com.sun.tools.javac.code.Symbol.ClassSymbol(0,
+                    names.fromString(qualified.substring(dot + 1)), pkg));
+        }
+        com.sun.tools.javac.util.List<Object> nil = com.sun.tools.javac.util.List.nil();
+        invoke(env, "discoverAndRunProcs", new Class<?>[] {Set.class, com.sun.tools.javac.util.List.class,
+            com.sun.tools.javac.util.List.class, com.sun.tools.javac.util.List.class}, annotations, nil, nil, nil);
+        if (log.nerrors > 0 || deferredErrors(handler)) {
+            return false;
+        }
+        Object filer = env.getFiler();
+        if (!((java.util.Collection<?>) member(filer, filer.getClass(), "fileObjectHistory")).isEmpty()) {
+            return false;
+        }
+        for (int i = 1 + 2 * count; i < present.length; i++) {
+            String entry = present[i];
+            com.sun.tools.javac.util.Name name = names.fromString(entry.substring(2));
+            Iterable<?> found = entry.startsWith("C:") ? syms.getClassesForName(name)
+                    : syms.getPackagesForName(name);
+            if (found.iterator().hasNext()) {
+                return false;
+            }
+        }
+        try {
+            invoke(javac, "reportDeferredDiagnosticAndClearHandler", new Class<?>[0]);
+        } catch (NoSuchMethodException e) {
+            invoke(handler, "reportDeferredDiagnostics", new Class<?>[0]);
+            log.popDiagnosticHandler((com.sun.tools.javac.util.Log.DiagnosticHandler) handler);
+            java.lang.reflect.Field field = com.sun.tools.javac.main.JavaCompiler.class
+                    .getDeclaredField("deferredDiagnosticHandler");
+            field.setAccessible(true);
+            field.set(javac, null);
+        }
+        invoke(filer, "warnIfUnclosedFiles", new Class<?>[0]);
+        invoke(env, "warnIfUnmatchedOptions", new Class<?>[0]);
+        env.close();
+        return true;
+    }
+
+    private static boolean werror(String[] options, Collector collector) {
+        boolean werror = Arrays.stream(options).anyMatch(o -> o.equals("-Werror") || o.startsWith("-Werror:"));
+        for (int i = 0; werror && i < collector.fields.size(); i += 9) {
+            String kind = collector.fields.get(i);
+            if (kind.equals(Diagnostic.Kind.WARNING.name()) || kind.equals(Diagnostic.Kind.MANDATORY_WARNING.name())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static Object[] probe(String[] options, String[] files, boolean capture, boolean forwardErr) {
@@ -443,6 +603,8 @@ public final class Host {
                     : null;
             if (present == DROPPED) {
                 status = "dropped";
+            } else if (present != null) {
+                status = task instanceof JavacTaskImpl impl && skip(impl, present) ? "skip" : "fallback";
             } else {
                 if (probe) {
                     verdict(true);
@@ -516,7 +678,15 @@ public final class Host {
                 }
             }
         }
-        if (status.equals("dropped")) {
+        if (status.equals("skip") && (errors(collector) || out.getBuffer().length() > 0
+                || werror(options, collector))) {
+            status = "fallback";
+        }
+        if (status.equals("fallback")) {
+            verdict(true);
+            return process(options, files, classNames, capture, forwardErr, false);
+        }
+        if (status.equals("skip") || status.equals("dropped")) {
             return result(status, collector.fields, null, List.of(), List.of(), "", stdout.toString());
         }
         if (sent[0]) {

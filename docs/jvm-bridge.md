@@ -185,7 +185,17 @@ host, on the JVM thread, while it parses natively:
   `module-info` root, annotations in the unnamed package or missing binary superclasses.
   `-XprintRounds`, `-XprintProcessorInfo`, `-verbose`, `-XD` options, plug-ins, class names,
   `-proc:only` and the ECJ mode keep the host without a probe.
-- When no processor matches, the host still runs.
+- When no processor matches, the probe runs javac's `discoverAndRunProcs` itself on the same
+  annotation set, which creates and initializes every processor as javac does when nothing is
+  claimed, then `JavacFiler.warnIfUnclosedFiles` and `warnIfUnmatchedOptions`, so the
+  `proc.annotations.without.processors` lint, the unrecognized `-A` warning and the processors'
+  `init` messages are javac's, and the host is skipped.
+
+Divergence, in the skipped case only: javac initializes the processors after parsing and
+entering the sources, the probe before, since entering them in javac would cost most of what the
+skip saves. When `init` looked up a root class or package, wrote with the Filer, reported an
+error, wrote to javac's output, or warned under `-Werror`, the probe falls back to a fresh host,
+which initializes the processors a second time.
 
 `--times` shows `probe` for this step, and `processing` when the host runs.
 
