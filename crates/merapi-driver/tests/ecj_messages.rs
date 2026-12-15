@@ -14837,7 +14837,6 @@ The method foo(String) is ambiguous for the type X<String>
     );
 }
 
-
 #[test]
 fn inapplicable_calls_and_mismatches_show_captures_like_ecj() {
     ecj_exact(
@@ -14897,7 +14896,6 @@ Type mismatch: cannot convert from List<capture#3-of ? extends Number> to List<I
 "#,
     );
 }
-
 
 #[test]
 fn enum_constants_in_initializers_are_named_like_ecj() {
@@ -14997,7 +14995,6 @@ The static field Y.A should be accessed in a static way
     );
 }
 
-
 #[test]
 fn every_strictfp_keyword_is_reported_like_ecj() {
     ecj_exact(
@@ -15053,6 +15050,62 @@ Floating-point expressions are always strictly evaluated from source level 17. K
 The type L is never used locally
 ----------
 8 problems (8 warnings)
+"#,
+    );
+}
+
+#[test]
+fn override_checks_follow_ecj_edge_cases() {
+    ecj_exact(
+        "class A { void m(Object o) {} }
+class T extends A {
+	@Override void m(Missing x) {}
+}
+",
+        r#"----------
+1. ERROR in T.java (at line 3)
+	@Override void m(Missing x) {}
+	                 ^^^^^^^
+Missing cannot be resolved to a type
+----------
+1 problem (1 error)
+"#,
+    );
+    ecj_exact_args(
+        "class Y<E> {
+	void baz(E e) {}
+	<U> void m(U u) {}
+}
+class T<V> extends Y<V> {
+	@Override void baz(V e) { super.baz(e); }
+	@Override <U> void m(U u) { super.m(u); }
+}
+",
+        &["-warn:+super"],
+        "",
+    );
+    ecj_exact_args(
+        "record T(int x) {
+	@SuppressWarnings(\"all\")
+	public int x() { return x; }
+}
+record U(int y) {
+	public int y() { return y; }
+}
+",
+        &["-warn:+over-ann"],
+        r#"----------
+1. WARNING in T.java (at line 3)
+	public int x() { return x; }
+	           ^^^
+The component accessor method x() of record class T should be tagged with @Override
+----------
+2. WARNING in T.java (at line 6)
+	public int y() { return y; }
+	           ^^^
+The component accessor method y() of record class U should be tagged with @Override
+----------
+2 problems (2 warnings)
 "#,
     );
 }
