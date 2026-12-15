@@ -575,6 +575,31 @@ pub const UNINITIALIZED_FREE_TYPE_VARIABLE_FIELD_HINT_MISSING_DEFAULT: MessageKe
     "The field {0} may not have been initialized, whereas its type '{1}' is a free type variable that may represent a '@{2}' type. Note that a problem regarding missing 'default:' on 'switch' has been suppressed, which is perhaps related to this problem",
 );
 
+pub const REDUNDANT_NULL_DEFAULT_ANNOTATION_PACKAGE: MessageKey = ecj(
+    "W4642",
+    "Nullness default is redundant with a default specified for the enclosing package {0}",
+);
+
+pub const REDUNDANT_NULL_DEFAULT_ANNOTATION_TYPE: MessageKey = ecj(
+    "W4643",
+    "Nullness default is redundant with a default specified for the enclosing type {0}",
+);
+
+pub const REDUNDANT_NULL_DEFAULT_ANNOTATION_METHOD: MessageKey = ecj(
+    "W4644",
+    "Nullness default is redundant with a default specified for the enclosing method {0}",
+);
+
+pub const REDUNDANT_NULL_DEFAULT_ANNOTATION_LOCAL: MessageKey = ecj(
+    "W4645",
+    "Nullness default is redundant with a default specified for the variable {0}",
+);
+
+pub const REDUNDANT_NULL_DEFAULT_ANNOTATION_FIELD: MessageKey = ecj(
+    "W4646",
+    "Nullness default is redundant with a default specified for the field {0}",
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

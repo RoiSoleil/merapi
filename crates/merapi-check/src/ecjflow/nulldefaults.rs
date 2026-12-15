@@ -1,0 +1,353 @@
+use merapi_diag::{Diagnostic, MessageKey};
+use merapi_model::{ClassId, Flags};
+use merapi_span::{FileId, Span, Symbol, TextRange};
+use merapi_syntax::SyntaxKind::*;
+use merapi_syntax::SyntaxNode;
+
+use super::nulls::Nulls;
+use crate::ecj_messages as em;
+use crate::enter::Sources;
+use crate::ir::{ClassUnit, Initializer, LocalVar, MethodKind};
+
+enum Target {
+    Type(ClassId),
+    Method(ClassId, Symbol, Symbol),
+    Field(Symbol),
+    Local(Symbol),
+    Package(ClassId),
+}
+
+struct Checker<'a, 'b> {
+    n: &'b Nulls<'a>,
+    sources: &'b Sources,
+    file_index: usize,
+    file: FileId,
+    out: Vec<Diagnostic>,
+}
+
+pub(super) fn check_unit(n: &Nulls<'_>, sources: &Sources, unit: &ClassUnit) -> Vec<Diagnostic> {
+    let Some(index) = sources.class_index(unit.class) else {
+        return Vec::new();
+    };
+    let Some(node) = sources.class_node(index) else {
+        return Vec::new();
+    };
+    let mut c = Checker {
+        n,
+        sources,
+        file_index: sources.classes()[index].file,
+        file: unit.file,
+        out: Vec::new(),
+    };
+    if let Some(bits) = n.class_default_own(unit.class) {
+        c.check(&node, bits, &node);
+    }
+    let root = node.ancestors().last().unwrap_or_else(|| node.clone());
+    for mu in &unit.methods {
+        if mu.flags.intersects(Flags::SYNTHETIC | Flags::BRIDGE)
+            || matches!(
+                mu.kind,
+                MethodKind::Constructor {
+                    generated: true,
+                    ..
+                }
+            )
+        {
+            continue;
+        }
+        let Some(decl) = root
+            .token_at_offset(mu.pos)
+            .right_biased()
+            .and_then(|t| t.parent())
+            .filter(|p| matches!(p.kind(), METHOD_DECL | CONSTRUCTOR_DECL))
+        else {
+            continue;
+        };
+        if let Some(bits) = n.method_default_own(unit.class, mu.name, mu.descriptor) {
+            c.check(&decl, bits, &decl);
+        }
+        let params = decl
+            .children()
+            .find(|p| p.kind() == PARAMETER_LIST)
+            .into_iter()
+            .flat_map(|l| l.children().filter(|p| p.kind() == PARAMETER))
+            .filter(|p| !p.children_with_tokens().any(|e| e.kind() == THIS_KW));
+        for (i, p) in params.enumerate() {
+            if let Some(bits) = n.param_default_own(unit.class, mu.name, mu.descriptor, i) {
+                c.check(&p, bits, &p);
+            }
+        }
+    }
+    let body = if matches!(node.kind(), CLASS_BODY | ENUM_BODY) {
+        Some(node.clone())
+    } else {
+        node.children()
+            .find(|b| matches!(b.kind(), CLASS_BODY | ENUM_BODY))
+    };
+    if let Some(body) = body {
+        for f in body.children().filter(|f| f.kind() == FIELD_DECL) {
+            if let Some(name) = declarator_name(&f)
+                && let Some(bits) = n.field_default(unit.class, name)
+            {
+                c.check(&f, bits, &f);
+            }
+        }
+        let mut locals = Vec::new();
+        collect_locals(&c, &body, &mut locals);
+        for l in locals {
+            if let Some(var) = c.local(unit, &l, l.text_range())
+                && let Some(bits) = n.local_default(&var.decl_annos)
+            {
+                c.check(&l, bits, &l);
+            }
+        }
+    }
+    c.out
+}
+
+fn collect_locals(c: &Checker<'_, '_>, node: &SyntaxNode, out: &mut Vec<SyntaxNode>) {
+    for child in node.children() {
+        if c.sources.class_at(c.file_index, &child).is_some() {
+            continue;
+        }
+        if child.kind() == LOCAL_VAR_DECL {
+            out.push(child.clone());
+        }
+        collect_locals(c, &child, out);
+    }
+}
+
+fn declarator_name(node: &SyntaxNode) -> Option<Symbol> {
+    declarator_name_at(node, node.text_range())
+}
+
+fn declarator_name_at(node: &SyntaxNode, at: TextRange) -> Option<Symbol> {
+    let mut declarators = node
+        .children()
+        .filter(|d| d.kind() == VARIABLE_DECLARATOR)
+        .peekable();
+    let first = declarators.peek().cloned();
+    declarators
+        .find(|d| d.text_range().contains_range(at))
+        .or(first)?
+        .children_with_tokens()
+        .filter_map(|e| e.into_token())
+        .find(|t| t.kind() == IDENT)
+        .map(|t| Symbol::intern(t.text()))
+}
+
+impl Checker<'_, '_> {
+    fn class_of(&self, node: &SyntaxNode) -> Option<ClassId> {
+        node.ancestors()
+            .find_map(|a| self.sources.class_at(self.file_index, &a))
+            .map(|i| self.sources.classes()[i].id)
+    }
+
+    fn local(&self, unit: &ClassUnit, decl: &SyntaxNode, at: TextRange) -> Option<LocalVar> {
+        let name = declarator_name_at(decl, at)?;
+        let range = decl.text_range();
+        let inits = unit.initializers.iter().flat_map(|i| match i {
+            Initializer::Field { locals, .. } | Initializer::Block { locals, .. } => locals.iter(),
+        });
+        unit.methods
+            .iter()
+            .flat_map(|m| m.locals.iter())
+            .chain(inits)
+            .find(|l| l.name == name && range.contains(l.pos))
+            .cloned()
+    }
+
+    fn method_of(&self, decl: &SyntaxNode) -> Option<(ClassId, Symbol, Symbol)> {
+        let class = self.class_of(decl)?;
+        let unit = self.n.env.units.get(&class)?;
+        let range = decl.text_range();
+        unit.methods
+            .iter()
+            .filter(|m| {
+                !matches!(
+                    m.kind,
+                    MethodKind::Constructor {
+                        generated: true,
+                        ..
+                    }
+                )
+            })
+            .find(|m| {
+                range.contains(m.pos)
+                    && decl
+                        .children_with_tokens()
+                        .filter_map(|e| e.into_token())
+                        .any(|t| t.text_range().start() == m.pos)
+            })
+            .map(|m| (class, m.name, m.descriptor))
+    }
+
+    fn enclosing(&self, from: &SyntaxNode) -> Option<(u32, Target)> {
+        let mut last_class = self.class_of(from);
+        for a in from.ancestors().skip(1) {
+            if let Some(i) = self.sources.class_at(self.file_index, &a) {
+                let id = self.sources.classes()[i].id;
+                last_class = Some(id);
+                if let Some(b) = self.n.class_default_own(id) {
+                    return Some((b, Target::Type(id)));
+                }
+                continue;
+            }
+            match a.kind() {
+                LOCAL_VAR_DECL => {
+                    let class = self.class_of(&a)?;
+                    let unit = self.n.env.units.get(&class)?;
+                    if let Some(var) = self.local(unit, &a, from.text_range())
+                        && let Some(b) = self.n.local_default(&var.decl_annos)
+                    {
+                        return Some((b, Target::Local(var.name)));
+                    }
+                }
+                FIELD_DECL => {
+                    let class = self.class_of(&a)?;
+                    let name = declarator_name_at(&a, from.text_range())?;
+                    if let Some(b) = self.n.field_default(class, name) {
+                        return Some((b, Target::Field(name)));
+                    }
+                }
+                METHOD_DECL | CONSTRUCTOR_DECL => {
+                    if let Some((class, name, desc)) = self.method_of(&a)
+                        && let Some(b) = self.n.method_default_own(class, name, desc)
+                    {
+                        return Some((b, Target::Method(class, name, desc)));
+                    }
+                }
+                COMPILATION_UNIT => {
+                    let class = last_class?;
+                    let b = self.n.package_default(class);
+                    return (b != 0).then_some((b, Target::Package(class)));
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    fn check(&mut self, decl: &SyntaxNode, bits: u32, from: &SyntaxNode) {
+        let Some((enclosing, target)) = self.enclosing(from) else {
+            return;
+        };
+        if enclosing != bits {
+            return;
+        }
+        let Some(range) = self.annotation_range(decl) else {
+            return;
+        };
+        let (key, arg): (MessageKey, String) = match target {
+            Target::Type(c) => (
+                em::REDUNDANT_NULL_DEFAULT_ANNOTATION_TYPE,
+                self.type_name(c, true),
+            ),
+            Target::Method(c, name, desc) => (
+                em::REDUNDANT_NULL_DEFAULT_ANNOTATION_METHOD,
+                self.method_name(c, name, desc, !self.own_method(decl, c, name, desc)),
+            ),
+            Target::Field(name) => (
+                em::REDUNDANT_NULL_DEFAULT_ANNOTATION_FIELD,
+                name.as_str().to_string(),
+            ),
+            Target::Local(name) => (
+                em::REDUNDANT_NULL_DEFAULT_ANNOTATION_LOCAL,
+                name.as_str().to_string(),
+            ),
+            Target::Package(c) => (
+                em::REDUNDANT_NULL_DEFAULT_ANNOTATION_PACKAGE,
+                self.n
+                    .model
+                    .package_name(self.n.model.class_package(c))
+                    .as_str()
+                    .replace('/', "."),
+            ),
+        };
+        self.out.push(
+            Diagnostic::warning(key)
+                .arg(arg)
+                .at(Span::new(self.file, range)),
+        );
+    }
+
+    fn type_name(&self, c: ClassId, generics: bool) -> String {
+        let model = self.n.model;
+        let Ok(info) = model.complete(c) else {
+            return self.n.short_class_name(c);
+        };
+        let mut name = match info.nesting {
+            merapi_model::Nesting::Member { outer } => format!(
+                "{}.{}",
+                self.type_name(outer, generics && !info.flags.contains(Flags::STATIC)),
+                info.simple_name.as_str()
+            ),
+            _ => info.simple_name.as_str().to_string(),
+        };
+        if generics && !info.type_params.is_empty() {
+            let vars: Vec<String> = info
+                .type_params
+                .iter()
+                .filter_map(|v| model.type_var_info(*v).map(|i| i.name.as_str().to_string()))
+                .collect();
+            name = format!("{name}<{}>", vars.join(","));
+        }
+        name
+    }
+
+    fn own_method(&self, decl: &SyntaxNode, c: ClassId, name: Symbol, desc: Symbol) -> bool {
+        decl.kind() == PARAMETER
+            && decl
+                .ancestors()
+                .find(|a| matches!(a.kind(), METHOD_DECL | CONSTRUCTOR_DECL))
+                .and_then(|m| self.method_of(&m))
+                == Some((c, name, desc))
+    }
+
+    fn method_name(&self, c: ClassId, name: Symbol, desc: Symbol, resolved: bool) -> String {
+        let n = self.n;
+        let head = if name.as_str() == "<init>" {
+            n.short_class_name(c)
+        } else {
+            name.as_str().to_string()
+        };
+        if !resolved {
+            return format!("{head}()");
+        }
+        let Ok(info) = n.model.complete(c) else {
+            return format!("{head}()");
+        };
+        let Some(m) = info
+            .methods
+            .iter()
+            .find(|m| m.name == name && m.descriptor == desc)
+        else {
+            return format!("{head}()");
+        };
+        let params: Vec<String> = m
+            .params
+            .iter()
+            .map(|t| n.render_plain(&n.from_type(t), true))
+            .collect();
+        format!("{head}({})", params.join(", "))
+    }
+
+    fn annotation_range(&self, decl: &SyntaxNode) -> Option<TextRange> {
+        let modifiers = decl.children().find(|c| c.kind() == MODIFIERS)?;
+        let a = modifiers
+            .children()
+            .filter(|c| c.kind() == ANNOTATION)
+            .filter(|a| self.is_nnbd(a))
+            .last()?;
+        let name = a.children().find(|c| c.kind() == NAME)?;
+        Some(TextRange::new(
+            a.text_range().start(),
+            name.text_range().end(),
+        ))
+    }
+
+    fn is_nnbd(&self, a: &SyntaxNode) -> bool {
+        super::nullbounds::annotation_class(self.n, self.sources, self.file_index, a)
+            .is_some_and(|c| self.n.is_nnbd(c))
+    }
+}

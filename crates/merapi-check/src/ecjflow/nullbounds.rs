@@ -142,6 +142,17 @@ pub(super) fn annotation_tag(
     file_index: usize,
     a: &SyntaxNode,
 ) -> Option<(u8, ClassId)> {
+    let class = annotation_class(n, sources, file_index, a)?;
+    let tag = n.anno_tag(class) & MASK;
+    (tag != 0).then_some((tag, class))
+}
+
+pub(super) fn annotation_class(
+    n: &Nulls<'_>,
+    sources: &Sources,
+    file_index: usize,
+    a: &SyntaxNode,
+) -> Option<ClassId> {
     let name = a.children().find(|c| c.kind() == NAME)?;
     let segments: Vec<String> = name
         .descendants_with_tokens()
@@ -153,16 +164,14 @@ pub(super) fn annotation_tag(
         .ancestors()
         .find_map(|x| sources.class_at(file_index, &x))?;
     let scope = sources.type_scope(n.model, index);
-    let class = if segments.len() == 1 {
+    if segments.len() == 1 {
         match scope.lookup_type_in_scope(&segments[0], a) {
             Lookup::Found(c) => Some(c),
             _ => None,
         }
     } else {
         scope.resolve_dotted(&segments, a)
-    }?;
-    let tag = n.anno_tag(class) & MASK;
-    (tag != 0).then_some((tag, class))
+    }
 }
 
 pub(super) fn type_location(node: &SyntaxNode) -> TextRange {

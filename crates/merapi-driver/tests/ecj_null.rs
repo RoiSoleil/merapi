@@ -663,3 +663,58 @@ fn uninitialized_non_null_fields_are_reported_like_ecj() {
         ]
     );
 }
+
+const REDUNDANT_DEFAULTS: &str = r#"import org.eclipse.jdt.annotation.*;
+@NonNullByDefault
+public class Y {
+	@NonNullByDefault class Inner {}
+	@NonNullByDefault void foo(@NonNullByDefault Object o) {
+		@NonNullByDefault Object l = new Object() { @NonNullByDefault Object g = ""; };
+		l.hashCode();
+	}
+	@NonNullByDefault({DefaultLocation.PARAMETER}) Object f = new Object() { @NonNullByDefault({DefaultLocation.PARAMETER}) void k(int a) {} };
+}
+class Z {
+	@NonNullByDefault void bar(String s) {
+		class Bork {
+			@NonNullByDefault void jubar() {}
+		}
+	}
+}
+"#;
+
+#[test]
+fn redundant_null_defaults_name_the_enclosing_default() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let foo = "\t@NonNullByDefault void foo(@NonNullByDefault Object o) {";
+    let l = "\t@NonNullByDefault Object l = new Object() { @NonNullByDefault Object g = \"\"; };";
+    assert_eq!(
+        type_use_problems(&jdk, "Y", REDUNDANT_DEFAULTS),
+        [
+            "\t@NonNullByDefault class Inner {}",
+            "\t^^^^^^^^^^^^^^^^^",
+            "Nullness default is redundant with a default specified for the enclosing type Y",
+            foo,
+            "\t^^^^^^^^^^^^^^^^^",
+            "Nullness default is redundant with a default specified for the enclosing type Y",
+            foo,
+            "\t                           ^^^^^^^^^^^^^^^^^",
+            "Nullness default is redundant with a default specified for the enclosing method foo()",
+            l,
+            "\t^^^^^^^^^^^^^^^^^",
+            "Nullness default is redundant with a default specified for the enclosing method foo(Object)",
+            l,
+            "\t                                            ^^^^^^^^^^^^^^^^^",
+            "Nullness default is redundant with a default specified for the variable l",
+            "\t@NonNullByDefault({DefaultLocation.PARAMETER}) Object f = new Object() { @NonNullByDefault({DefaultLocation.PARAMETER}) void k(int a) {} };",
+            "\t                                                                         ^^^^^^^^^^^^^^^^^",
+            "Nullness default is redundant with a default specified for the field f",
+            "\t@NonNullByDefault void jubar() {}",
+            "\t^^^^^^^^^^^^^^^^^",
+            "Nullness default is redundant with a default specified for the enclosing method bar(String)",
+        ]
+    );
+}

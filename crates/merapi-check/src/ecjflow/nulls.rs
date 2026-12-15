@@ -490,6 +490,7 @@ impl<'a> Nulls<'a> {
     }
 
     fn default_from_compounds(&self, annos: &[Compound]) -> Option<u32> {
+        let mut bits = None;
         for a in annos {
             if self.anno_tag(a.ty) != TAG_NNBD {
                 continue;
@@ -499,12 +500,13 @@ impl<'a> Nulls<'a> {
                 .iter()
                 .find(|(n, _)| n.as_str() == "value")
                 .map(|(_, v)| v);
-            return Some(match value {
+            let b = match value {
                 Some(v) => avalue_bits(v),
                 None => self.declared_default_bits(a.ty),
-            });
+            };
+            bits = Some(bits.unwrap_or(0) | b);
         }
-        None
+        bits
     }
 
     fn default_from_summaries(&self, annos: &[merapi_model::AnnoSummary]) -> Option<u32> {
@@ -934,15 +936,7 @@ impl<'a> Nulls<'a> {
         if let Some(b) = self.class_defaults.borrow().get(&c) {
             return *b;
         }
-        let own = match self.env.units.get(&c) {
-            Some(u) => self.default_from_compounds(&u.annotations.class),
-            None => self
-                .model
-                .complete(c)
-                .ok()
-                .and_then(|i| i.type_annos.as_ref())
-                .and_then(|t| self.default_from_summaries(&t.class_annos)),
-        };
+        let own = self.class_default_own(c);
         let bits = match own {
             Some(b) => b,
             None => match self.enclosing_default(c) {
@@ -952,6 +946,22 @@ impl<'a> Nulls<'a> {
         };
         self.class_defaults.borrow_mut().insert(c, bits);
         bits
+    }
+
+    pub(super) fn class_default_own(&self, c: ClassId) -> Option<u32> {
+        match self.env.units.get(&c) {
+            Some(u) => self.default_from_compounds(&u.annotations.class),
+            None => self
+                .model
+                .complete(c)
+                .ok()
+                .and_then(|i| i.type_annos.as_ref())
+                .and_then(|t| self.default_from_summaries(&t.class_annos)),
+        }
+    }
+
+    pub(super) fn is_nnbd(&self, c: ClassId) -> bool {
+        self.anno_tag(c) == TAG_NNBD
     }
 
     fn declaration_default(&self, c: ClassId, enclosing: ClassId) -> Option<u32> {
@@ -1010,7 +1020,7 @@ impl<'a> Nulls<'a> {
         }
     }
 
-    fn package_default(&self, c: ClassId) -> u32 {
+    pub(super) fn package_default(&self, c: ClassId) -> u32 {
         let pkg = self.model.package_name(self.model.class_package(c));
         let name = if pkg.as_str().is_empty() {
             "package-info".to_string()
@@ -1037,7 +1047,7 @@ impl<'a> Nulls<'a> {
         }
     }
 
-    fn method_default_own(&self, c: ClassId, name: Symbol, desc: Symbol) -> Option<u32> {
+    pub(super) fn method_default_own(&self, c: ClassId, name: Symbol, desc: Symbol) -> Option<u32> {
         match self.env.units.get(&c) {
             Some(u) => {
                 let ma = u
@@ -1059,7 +1069,13 @@ impl<'a> Nulls<'a> {
         }
     }
 
-    fn param_default_own(&self, c: ClassId, name: Symbol, desc: Symbol, i: usize) -> Option<u32> {
+    pub(super) fn param_default_own(
+        &self,
+        c: ClassId,
+        name: Symbol,
+        desc: Symbol,
+        i: usize,
+    ) -> Option<u32> {
         match self.env.units.get(&c) {
             Some(u) => {
                 let ma = u
