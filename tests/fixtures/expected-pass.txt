@@ -243,6 +243,7 @@ basic/nested-member
 basic/nested-release8
 basic/nested-review
 basic/no-debug
+basic/null-equality-value-context
 basic/null-pointer
 basic/objects
 basic/observable-parent-release8

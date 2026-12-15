@@ -568,19 +568,49 @@ impl Rewriter<'_> {
         rhs: &mut Expr,
         short: bool,
         constant: &mut Option<Const>,
-    ) {
+    ) -> Option<Expr> {
         self.expr(ctx, lhs);
-        let value = lhs.constant.as_ref().and_then(Const::as_bool);
+        let null_value = self.null_exp_value(lhs);
+        let value = lhs
+            .constant
+            .as_ref()
+            .and_then(Const::as_bool)
+            .or(null_value);
         self.branch_expr(ctx, rhs, value == Some(short), false);
-        if self.prune_dead
-            && let Some(value) = value
-        {
-            *constant = if value == short {
-                lhs.constant.clone()
-            } else {
-                rhs.constant.clone()
-            };
+        let value = value.filter(|_| self.prune_dead)?;
+        if null_value.is_some() && !(self.lambdas_before_lower && self.in_lambda > 0) {
+            let live = if value == short { lhs } else { rhs };
+            return Some(std::mem::replace(
+                live,
+                Expr::new(ExprKind::Null, Type::Null, live.pos),
+            ));
         }
+        if let Some(v) = null_value {
+            lhs.constant = Some(Const::Int(v as i32));
+        }
+        *constant = if value == short {
+            lhs.constant.clone()
+        } else {
+            rhs.constant.clone()
+        };
+        None
+    }
+
+    fn null_exp_value(&self, e: &Expr) -> Option<bool> {
+        if !self.prune_dead || e.constant.is_some() {
+            return None;
+        }
+        match &e.kind {
+            ExprKind::RefCompare { equal, lhs, rhs } => crate::ir::ref_exp_value(*equal, lhs, rhs),
+            _ => None,
+        }
+    }
+
+    fn branch_cond(&self, cond: &mut Expr) -> Option<bool> {
+        if let Some(value) = self.null_exp_value(cond) {
+            cond.constant = Some(Const::Int(value as i32));
+        }
+        cond.constant.as_ref().and_then(Const::as_bool)
     }
 
     fn branch_expr(
@@ -936,16 +966,19 @@ impl Rewriter<'_> {
             | ExprKind::Unbox { expr: a, .. }
             | ExprKind::InstanceOf { expr: a, .. }
             | ExprKind::NullCheck(a) => self.expr(ctx, a),
-            ExprKind::CondAnd(a, b) => self.logical(ctx, a, b, false, &mut e.constant),
-            ExprKind::CondOr(a, b) => self.logical(ctx, a, b, true, &mut e.constant),
-            ExprKind::RefCompare { equal, lhs, rhs } => {
+            ExprKind::CondAnd(a, b) => {
+                if let Some(result) = self.logical(ctx, a, b, false, &mut e.constant) {
+                    *e = result;
+                }
+            }
+            ExprKind::CondOr(a, b) => {
+                if let Some(result) = self.logical(ctx, a, b, true, &mut e.constant) {
+                    *e = result;
+                }
+            }
+            ExprKind::RefCompare { lhs, rhs, .. } => {
                 self.expr(ctx, lhs);
                 self.expr(ctx, rhs);
-                if self.prune_dead
-                    && let Some(v) = crate::ir::ref_exp_value(*equal, lhs, rhs)
-                {
-                    e.constant = Some(Const::Int(v as i32));
-                }
             }
             ExprKind::ArrayElement { array: a, index: b }
             | ExprKind::Binary { lhs: a, rhs: b, .. }
@@ -1033,7 +1066,7 @@ impl Rewriter<'_> {
                 otherwise,
             } => {
                 self.expr(ctx, cond);
-                let branched = cond.constant.as_ref().and_then(Const::as_bool);
+                let branched = self.branch_cond(cond);
                 let skip_then = self.branch_expr(ctx, then, branched == Some(false), true);
                 let skip_else = self.branch_expr(ctx, otherwise, branched == Some(true), true);
                 if (skip_then || skip_else)
@@ -1104,7 +1137,7 @@ impl Rewriter<'_> {
                 otherwise,
             } => {
                 self.expr(ctx, cond);
-                let branched = cond.constant.as_ref().and_then(Const::as_bool);
+                let branched = self.branch_cond(cond);
                 self.branch_stmt(ctx, then, branched == Some(false));
                 if let Some(o) = otherwise {
                     self.branch_stmt(ctx, o, branched == Some(true));
