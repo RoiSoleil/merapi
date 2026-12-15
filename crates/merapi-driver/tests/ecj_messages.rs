@@ -17610,3 +17610,107 @@ Incompatible operand types T.Box<String> and T.Plain
 "#,
     );
 }
+
+#[test]
+fn record_component_types_keep_member_qualifiers_like_ecj() {
+    ecj_exact(
+        r#"import java.util.Map;
+class T {
+    record A(Map.Entry<Foo, String> e) {
+        public Map.Entry<Foo, String> e() { return null; }
+    }
+    record B(java.util.Map.Entry<Foo, String> e) {
+        public java.util.Map.Entry<Foo, String> e() { return null; }
+    }
+    record C(int clone) {}
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 3)
+	record A(Map.Entry<Foo, String> e) {
+	                   ^^^
+Foo cannot be resolved to a type
+----------
+2. ERROR in T.java (at line 4)
+	public Map.Entry<Foo, String> e() { return null; }
+	       ^^^^^^^^^
+Illegal return type of accessor; should be the same as the declared type Map.Entry<Foo,String> of the record component
+----------
+3. ERROR in T.java (at line 4)
+	public Map.Entry<Foo, String> e() { return null; }
+	                 ^^^
+Foo cannot be resolved to a type
+----------
+4. ERROR in T.java (at line 6)
+	record B(java.util.Map.Entry<Foo, String> e) {
+	                             ^^^
+Foo cannot be resolved to a type
+----------
+5. ERROR in T.java (at line 7)
+	public java.util.Map.Entry<Foo, String> e() { return null; }
+	       ^^^^^^^^^^^^^^^^^^^
+Illegal return type of accessor; should be the same as the declared type Map.Entry<Foo,String> of the record component
+----------
+6. ERROR in T.java (at line 7)
+	public java.util.Map.Entry<Foo, String> e() { return null; }
+	                           ^^^
+Foo cannot be resolved to a type
+----------
+7. ERROR in T.java (at line 9)
+	record C(int clone) {}
+	             ^^^^^
+Illegal component name clone in record C;
+----------
+7 problems (7 errors)
+"#,
+    );
+}
+
+#[test]
+fn static_member_types_in_inner_classes_read_like_ecj() {
+    ecj_exact_release(
+        r#"class T {
+    class I {
+        static class S {}
+    }
+}
+"#,
+        "11",
+        &[],
+        r#"----------
+1. ERROR in T.java (at line 3)
+	static class S {}
+	             ^
+The member type S cannot be declared static; static types can only be declared in static or top level types
+----------
+1 problem (1 error)
+"#,
+    );
+}
+
+#[test]
+fn compact_constructor_safevarargs_reads_like_ecj() {
+    ecj_exact(
+        r#"class T {
+    record R<E>(E... args) {
+        @SafeVarargs
+        R {
+        }
+    }
+
+    record S(String... args) {
+        @SafeVarargs
+        S {
+        }
+    }
+
+    record U<E>(E... args) {
+        @java.lang.SafeVarargs
+        public U {
+        }
+    }
+}
+"#,
+        r#""#,
+    );
+}

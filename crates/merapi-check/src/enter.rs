@@ -936,6 +936,18 @@ pub fn strictfp_warnings(
         .collect()
 }
 
+const ECJ_TYPE_MODIFIERS: u32 = Flags::PUBLIC.0
+    | Flags::PROTECTED.0
+    | Flags::PRIVATE.0
+    | Flags::STATIC.0
+    | Flags::FINAL.0
+    | Flags::SYNCHRONIZED.0
+    | Flags::VOLATILE.0
+    | Flags::TRANSIENT.0
+    | Flags::NATIVE.0
+    | Flags::ABSTRACT.0
+    | Flags::STRICT.0;
+
 pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnostic> {
     let access = Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0;
     let f = flags.0;
@@ -1287,6 +1299,22 @@ impl Discover<'_> {
             if !self.ecj {
                 self.diagnostics
                     .extend(check_flags(target, Flags(checked), decl_span));
+            } else if node.kind() != RECORD_DECL {
+                let explicit_static = flags.contains(Flags::STATIC);
+                let rest = checked & !ECJ_TYPE_MODIFIERS;
+                if in_inner
+                    && explicit_static
+                    && node.kind() == CLASS_DECL
+                    && let Some(name) = decl.as_ref().and_then(decl_name)
+                {
+                    self.diagnostics.push(
+                        Diagnostic::error(messages::ECJ_ILLEGAL_STATIC_MEMBER_TYPE)
+                            .arg(ast::token_name(&name).to_string())
+                            .at(Span::new(self.file, name.text_range())),
+                    );
+                }
+                self.diagnostics
+                    .extend(check_flags(target, Flags(rest), decl_span));
             }
         }
         if kind == NestKind::Local
@@ -1851,6 +1879,12 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                 discover
                     .diagnostics
                     .extend(check_flags(target, checked, decl_span));
+            } else if !matches!(decl, ast::TypeDecl::RecordDecl(_)) {
+                discover.diagnostics.extend(check_flags(
+                    target,
+                    Flags(checked.0 & !ECJ_TYPE_MODIFIERS),
+                    decl_span,
+                ));
             }
             if flags.contains(Flags::PUBLIC) {
                 let stem = unit

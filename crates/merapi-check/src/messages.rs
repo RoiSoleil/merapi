@@ -3539,6 +3539,14 @@ pub const ECJ_ILLEGAL_MODIFIER_FOR_INTERFACE: MessageKey = MessageKey {
     raw: "",
 };
 
+pub const ECJ_ILLEGAL_STATIC_MEMBER_TYPE: MessageKey = MessageKey {
+    code: "M3126",
+    merapi: "The member type {0} cannot be declared static; static types can only be declared in static or top level types",
+    javac: "The member type {0} cannot be declared static; static types can only be declared in static or top level types",
+    ecj: "The member type {0} cannot be declared static; static types can only be declared in static or top level types",
+    raw: "",
+};
+
 pub const ECJ_ILLEGAL_MODIFIER_FOR_MEMBER_CLASS: MessageKey = MessageKey {
     code: "M3122",
     merapi: "Illegal modifier for the member class {0}; only public, protected, private, abstract, static & final are permitted",
