@@ -1364,6 +1364,11 @@ impl<'a> Attr<'a, '_> {
             Ok(i) => i,
             Err(_) => return Expr::error(pos),
         };
+        if let Some(outer) = self.cx.sources.javac_missing_outer(model, sup) {
+            let at = self.span_at(start(ct.syntax()), ct.syntax());
+            self.diags
+                .push(crate::enter::missing_outer_access(model, outer, at));
+        }
         if qualifier.is_some()
             && sup_info.is_interface()
             && !self.syms().ecj

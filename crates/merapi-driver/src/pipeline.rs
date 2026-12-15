@@ -2388,19 +2388,14 @@ pub fn compile(
                             reporter.error_count() > 0,
                         ) {
                             missing_enclosing.push(outer);
-                            let name = model.class_name(outer).as_str().replace('/', ".");
-                            reporter.emit(&[Diagnostic::error(
-                                merapi_check::messages::CANT_ACCESS_COMPLETION_FAILURE,
-                            )
-                            .arg(name.rsplit('.').next().unwrap_or_default().to_string())
-                            .arg("")
-                            .arg(format!("class file for {name} not found"))
-                            .arg(name.clone())
-                            .arg(format!("(compiler.misc.class.file.not.found: {name})"))
-                            .at(merapi_span::Span::new(
-                                unit.file,
-                                merapi_span::TextRange::empty(at.unwrap_or(unit.decl_pos)),
-                            ))]);
+                            reporter.emit(&[merapi_check::missing_outer_access(
+                                &model,
+                                outer,
+                                merapi_span::Span::new(
+                                    unit.file,
+                                    merapi_span::TextRange::empty(at.unwrap_or(unit.decl_pos)),
+                                ),
+                            )]);
                         }
                     }
                     todo.extend(units);

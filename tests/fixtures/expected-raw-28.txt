@@ -615,6 +615,7 @@ errors/binary-flat-name-missing-dollar-outer
 errors/binary-flat-name-missing-outer
 errors/binary-flat-name-missing-outer-code
 errors/binary-flat-name-missing-outer-field
+errors/binary-flat-name-missing-outer-supertype
 errors/binary-name-local-access
 errors/binary-name-missing-outer
 errors/binary-name-nested-access

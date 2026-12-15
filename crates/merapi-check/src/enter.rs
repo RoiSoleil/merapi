@@ -3357,6 +3357,22 @@ impl Sources {
             || model.package_prefix_exists(module, path)
     }
 
+    pub fn javac_missing_outer(&self, model: &Model, c: ClassId) -> Option<ClassId> {
+        if self.options.ecj.active || self.class_index(c).is_some() {
+            return None;
+        }
+        if !matches!(model.source(c), merapi_model::ClassSource::ClassPath(_)) {
+            return None;
+        }
+        let merapi_model::Nesting::Member { outer } = model.complete(c).ok()?.nesting else {
+            return None;
+        };
+        if model.exists(outer) || self.class_index(outer).is_some() {
+            return None;
+        }
+        Some(outer)
+    }
+
     pub fn site_location(&self, model: &Model, class: ClassId) -> String {
         let Some(i) = self.class_index(class) else {
             return self.location(model, class);
@@ -3944,7 +3960,6 @@ impl Sources {
                     }
                     return false;
                 };
-                let (is_iface, is_final) = self.source_flags(model, id);
                 let pos = if self.options.ecj.active {
                     node.text_range().start()
                 } else {
@@ -3954,6 +3969,15 @@ impl Sources {
                         .last()
                         .map_or_else(|| node.text_range().start(), |t| t.text_range().start())
                 };
+                if let Some(outer) = self.javac_missing_outer(model, id) {
+                    d.push(missing_outer_access(
+                        model,
+                        outer,
+                        node_span(file.file, pos, node),
+                    ));
+                    return true;
+                }
+                let (is_iface, is_final) = self.source_flags(model, id);
                 let cycle_ref = self.options.ecj.active
                     && self.cycles.get().is_some_and(|cycles| {
                         cycles
@@ -10993,6 +11017,17 @@ pub fn is_erroneous_class(model: &Model, class: ClassId) -> bool {
             model.source(class),
             merapi_model::ClassSource::Platform | merapi_model::ClassSource::Bytes(_)
         ) && model.completion_fails(class))
+}
+
+pub fn missing_outer_access(model: &Model, outer: ClassId, at: Span) -> Diagnostic {
+    let name = model.class_name(outer).as_str().replace('/', ".");
+    Diagnostic::error(messages::CANT_ACCESS_COMPLETION_FAILURE)
+        .arg(name.rsplit('.').next().unwrap_or_default().to_string())
+        .arg("")
+        .arg(format!("class file for {name} not found"))
+        .arg(name.clone())
+        .arg(format!("(compiler.misc.class.file.not.found: {name})"))
+        .at(at)
 }
 
 pub fn is_bad_class_file(model: &Model, class: ClassId) -> bool {
