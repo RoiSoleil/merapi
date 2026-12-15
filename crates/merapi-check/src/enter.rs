@@ -11142,7 +11142,25 @@ pub fn is_erroneous_class(model: &Model, class: ClassId) -> bool {
         ) && model.completion_fails(class))
 }
 
+fn outermost_missing(model: &Model, mut outer: ClassId) -> ClassId {
+    loop {
+        let name = model.class_name(outer);
+        let Some((prefix, _)) = name.as_str().rsplit_once('$') else {
+            return outer;
+        };
+        if prefix.is_empty() || prefix.ends_with('/') {
+            return outer;
+        }
+        let candidate = model.enter_class(model.class_module(outer), prefix);
+        if model.exists(candidate) {
+            return outer;
+        }
+        outer = candidate;
+    }
+}
+
 pub fn missing_outer_access(model: &Model, outer: ClassId, at: Span) -> Diagnostic {
+    let outer = outermost_missing(model, outer);
     let name = model.class_name(outer).as_str().replace('/', ".");
     Diagnostic::error(messages::CANT_ACCESS_COMPLETION_FAILURE)
         .arg(name.rsplit('.').next().unwrap_or_default().to_string())
