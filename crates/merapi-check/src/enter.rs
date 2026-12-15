@@ -2877,6 +2877,12 @@ impl Sources {
                 } else {
                     (dot_pos(class_segments - 2), import_end)
                 };
+                if !self.options.ecj.active
+                    && let Some(d) = self.nested_import_access(model, class, span(fid, from, to))
+                {
+                    scope.diagnostics.push(d);
+                    continue;
+                }
                 scope.diagnostics.push(
                     Diagnostic::error(messages::CLASS_NOT_PUBLIC)
                         .arg(if self.syms.raw || self.options.ecj.active {
@@ -3438,6 +3444,32 @@ impl Sources {
             }
             None => types.location(class),
         }
+    }
+
+    fn nested_import_access(&self, model: &Model, class: ClassId, at: Span) -> Option<Diagnostic> {
+        let declaring = self.outer_class(model, class)?;
+        let flags = self.type_access_flags(model, class)?;
+        let types = Types::new(model, &self.syms);
+        let shown = |c| {
+            if self.syms.raw {
+                self.canonical_name(model, c)
+            } else {
+                types.class_display(c)
+            }
+        };
+        let key = if flags.contains(Flags::PRIVATE) {
+            messages::PRIVATE_ACCESS
+        } else if flags.contains(Flags::PROTECTED) {
+            messages::PROTECTED_ACCESS
+        } else {
+            messages::CLASS_NOT_PUBLIC
+        };
+        Some(
+            Diagnostic::error(key)
+                .arg(shown(class))
+                .arg(shown(declaring))
+                .at(at),
+        )
     }
 
     fn raw_site(&self, model: &Model, t: &Type) -> String {
