@@ -392,7 +392,7 @@ pub(crate) const FRAGMENTS: &[(&str, &str, &str)] = &[
     (
         "compiler.misc.cant.resolve.location.args.params",
         "cannot find symbol\nsymbol:   {0} <{2}>{1}({3})\nlocation: {4}",
-        "k___f",
+        "k___l",
     ),
     (
         "compiler.misc.incompatible.bounds",
@@ -427,7 +427,7 @@ pub(crate) const FRAGMENTS: &[(&str, &str, &str)] = &[
     (
         "compiler.misc.cant.resolve.location.args",
         "cannot find symbol\nsymbol:   {0} {1}({3})\nlocation: {4}",
-        "k___f",
+        "k___l",
     ),
     (
         "compiler.misc.invalid.default.interface",

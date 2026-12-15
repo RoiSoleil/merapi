@@ -1178,7 +1178,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let Some(c) = self.types().erasure(b).class_id() else {
                     continue;
                 };
-                let (found, _, _) = self.method_candidates_at(
+                let (mut found, _, _) = self.method_candidates_at(
                     pos,
                     crate::resolve::CAPTURE_RECEIVER + 1 + i as u32,
                     b,
@@ -1186,6 +1186,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     name,
                     targs,
                 );
+                if !self.cx.sources.options.ecj.active {
+                    found.retain(|f| !f.flags.contains(Flags::PRIVATE));
+                }
                 if !found.is_empty() {
                     cands = found;
                     break;
@@ -1340,6 +1343,18 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         match chosen {
             Ok(s) => match s.found() {
+                Some(method)
+                    if !self.cx.sources.options.ecj.active
+                        && self.cx.sources.options.javac >= 22
+                        && matches!(site, Type::TypeVar(_) | Type::Captured(_))
+                        && mt.method_flags(method).contains(Flags::PRIVATE) =>
+                {
+                    Err(LookupError {
+                        fragment: String::new(),
+                        target: false,
+                        access: Some(method),
+                    })
+                }
                 Some(method) => {
                     let kind = if mt.method_flags(method).contains(Flags::STATIC) {
                         Kind::Static
@@ -1607,14 +1622,25 @@ impl<'a, 'c> Attr<'a, 'c> {
                 target: true,
                 access: None,
             },
-            _ => LookupError {
-                fragment: format!(
-                    "cannot find symbol\n  symbol:   {kind} {shown_name}({args})\n  location: {}",
-                    self.types().location(class)
-                ),
-                target: false,
-                access: s.private,
-            },
+            _ => {
+                let location = match &s.site {
+                    Type::TypeVar(_) | Type::Captured(_) if !self.cx.sources.options.ecj.active => {
+                        format!("bound of type variable {}", self.display(&s.site))
+                    }
+                    _ => self.types().location(class),
+                };
+                LookupError {
+                    fragment: if location.is_empty() {
+                        format!("cannot find symbol\n  symbol: {kind} {shown_name}({args})")
+                    } else {
+                        format!(
+                            "cannot find symbol\n  symbol:   {kind} {shown_name}({args})\n  location: {location}"
+                        )
+                    },
+                    target: false,
+                    access: s.private,
+                }
+            }
         }
     }
 

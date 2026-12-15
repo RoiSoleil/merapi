@@ -8275,6 +8275,7 @@ impl TypeScope<'_> {
         owner: ClassId,
         c: ClassId,
         at: Span,
+        via_type_var: bool,
     ) -> Option<Diagnostic> {
         let flags = self.sources.type_access_flags(self.model, c)?;
         if flags.contains(Flags::PUBLIC) {
@@ -8355,7 +8356,7 @@ impl TypeScope<'_> {
             }
             x
         };
-        if top(here) == top(c) {
+        if top(here) == top(c) && !(via_type_var && !self.sources.options.ecj.active) {
             return None;
         }
         if self.sources.options.ecj.active {
@@ -10096,6 +10097,7 @@ impl TypeScope<'_> {
                                     dot.text_range().start(),
                                     ct.syntax().text_range().end(),
                                 ),
+                                via_type_var,
                             )
                         {
                             diagnostics.push(d);
@@ -10631,7 +10633,9 @@ impl TypeScope<'_> {
                             .filter(|&c| !self.erroneous_applies(c))
                         {
                             Some(c) => {
-                                if let Some(d) = self.member_type_access_error(ct, owner, c, at) {
+                                if let Some(d) =
+                                    self.member_type_access_error(ct, owner, c, at, false)
+                                {
                                     diagnostics.push(d);
                                     return TypeOrPackage::Missing;
                                 }

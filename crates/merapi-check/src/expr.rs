@@ -1610,6 +1610,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let mut outer_super: Option<(ClassId, Type)> = None;
         let mut via_type_var = false;
+        let mut bound_location: Option<String> = None;
+        let mut intersection_members = false;
+        let mut static_type_var: Option<TypeVarId> = None;
         let (site_class, mut site_ty, site) = match &receiver_node {
             None => (self.cx.class, self.cx.this_type.clone(), Site::Implicit),
             Some(ast::Expr::SuperExpr(s)) => {
@@ -1699,6 +1702,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                 Resolved::Type(c) => (c, Type::class(c), Site::Type),
                 Resolved::TypeVar(v) => {
                     via_type_var = true;
+                    static_type_var = Some(v);
+                    if !self.cx.sources.options.ecj.active {
+                        bound_location = self.upper_intersection(&Type::TypeVar(v)).map(|t| {
+                            format!("bound of type variable {}", self.types().display(&t))
+                        });
+                    }
                     let bounds = self.type_var_bound_classes(v);
                     let c = bounds
                         .iter()
@@ -1714,6 +1723,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 Resolved::Value(v) => match &v.ty {
                     Type::Class(c) => (c.class, v.ty.clone(), Site::Value(v)),
                     Type::TypeVar(_) | Type::Captured(_) | Type::Intersection(_) => {
+                        via_type_var = !self.cx.sources.options.ecj.active
+                            && matches!(v.ty, Type::TypeVar(_) | Type::Captured(_));
+                        intersection_members =
+                            via_type_var && self.upper_intersection(&v.ty).is_some();
                         match self.types().erasure(&v.ty).class_id() {
                             Some(c) => (c, v.ty.clone(), Site::Value(v)),
                             None if matches!(
@@ -1798,6 +1811,19 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
             }
         }
+        if bound_location.is_some() || intersection_members {
+            let types = self.types();
+            let member = |c: &crate::resolve::Cand| {
+                !c.flags.contains(Flags::PRIVATE) && !(c.is_static() && types.is_interface(c.owner))
+            };
+            cands.retain(member);
+            if let Some(h) = &mut hidden {
+                h.cands.retain(member);
+            }
+            if hidden.as_ref().is_some_and(|h| h.cands.is_empty()) {
+                hidden = None;
+            }
+        }
         if let Site::Value(v) = &site {
             let comps = self.receiver_components(&v.ty);
             for (i, b) in comps.iter().enumerate() {
@@ -1816,6 +1842,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                     targs.as_deref(),
                 );
                 for mut f in found {
+                    if intersection_members
+                        && (f.flags.contains(Flags::PRIVATE)
+                            || f.is_static() && self.types().is_interface(f.owner))
+                    {
+                        continue;
+                    }
                     let erased: Vec<Type> =
                         f.params.iter().map(|p| self.types().erasure(p)).collect();
                     let dup = cands.iter().position(|x| {
@@ -1997,6 +2029,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
                 let location = match &site {
                     Site::Value(v) => self.value_location(v, node),
+                    _ if let Some(loc) = &bound_location => loc.clone(),
                     _ if mc.receiver().is_none()
                         && self.cx.sources.class_index(site_class).is_some_and(|i| {
                             self.cx.sources.generic_location_type(i).is_some()
@@ -2321,23 +2354,54 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if via_type_var
             && (cand.flags.contains(Flags::PRIVATE)
-                || cand.is_static() && self.types().is_interface(cand.owner))
+                || cand.is_static()
+                    && self.types().is_interface(cand.owner)
+                    && (self.cx.sources.options.ecj.active || self.cx.sources.options.javac >= 26))
         {
             let args_text = self.arg_list(&args);
             if cand.flags.contains(Flags::PRIVATE) {
                 let desc = format!("{name}({})", self.types().display_list(&cand.params));
                 let owner = self.types().class_symbol(cand.owner);
-                self.error(messages::PRIVATE_ACCESS, at, &[desc, owner]);
+                let key = match &site {
+                    Site::Value(v)
+                        if matches!(v.ty, Type::Captured(_))
+                            || !self.site_type_accessible(&v.ty) =>
+                    {
+                        messages::NOT_DEF_ACCESS_CLASS_INTF
+                    }
+                    _ => messages::PRIVATE_ACCESS,
+                };
+                self.error(key, at, &[desc, owner]);
             } else {
-                let location = self.types().location(site_class);
+                let location = match (&site, static_type_var) {
+                    (Site::Value(v), _)
+                        if !self.cx.sources.options.ecj.active
+                            && !matches!(
+                                v.kind,
+                                ExprKind::Local(_)
+                                    | ExprKind::Field { .. }
+                                    | ExprKind::StaticField { .. }
+                            ) =>
+                    {
+                        format!("bound of type variable {}", self.types().display(&v.ty))
+                    }
+                    (Site::Value(v), _) => self.value_location(v, node),
+                    (_, Some(v)) if !self.cx.sources.options.ecj.active => format!(
+                        "bound of type variable {}",
+                        self.types().display(&Type::TypeVar(v))
+                    ),
+                    _ => self.types().location(site_class),
+                };
                 let simple = self.ecj_site_name(&site_ty, site_class);
                 self.error(
                     messages::CANT_RESOLVE_METHOD,
                     at,
-                    &[name, args_text, location, simple],
+                    &[name.clone(), args_text, location, simple],
                 );
             }
-            return Expr::error(pos);
+            if self.cx.sources.options.ecj.active {
+                return Expr::error(pos);
+            }
         }
         if let Site::Value(v) = &site
             && !cand.flags.contains(Flags::PRIVATE)

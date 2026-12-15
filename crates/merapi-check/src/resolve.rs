@@ -412,6 +412,35 @@ impl Attr<'_, '_> {
         true
     }
 
+    pub(crate) fn intersection_site(&self, site: &Type) -> bool {
+        self.upper_intersection(site).is_some()
+    }
+
+    pub(crate) fn upper_intersection(&self, site: &Type) -> Option<Type> {
+        let mut current = site.clone();
+        for _ in 0..64 {
+            current = match &current {
+                Type::Intersection(_) => return Some(current),
+                Type::Captured(c) => c.upper().clone(),
+                Type::TypeVar(v) => {
+                    let bounds = TypeOps::type_var_bounds(self.types(), *v);
+                    match bounds.as_slice() {
+                        [single] => single.clone(),
+                        [] => return None,
+                        _ => {
+                            let all_interfaces = bounds.iter().all(|b| {
+                                b.class_id().is_some_and(|c| self.types().is_interface(c))
+                            });
+                            return Some(Type::intersection(bounds, all_interfaces));
+                        }
+                    }
+                }
+                _ => return None,
+            };
+        }
+        None
+    }
+
     pub fn type_var_bound_classes(&self, v: TypeVarId) -> Vec<ClassId> {
         let mut out: Vec<ClassId> = TypeOps::type_var_bounds(self.types(), v)
             .iter()
@@ -621,16 +650,23 @@ impl Attr<'_, '_> {
             _ => false,
         });
         let prev = std::mem::replace(&mut self.select_super, is_super);
-        let ok = self.accessible(field.class, flags, site)
+        let accessible = self.accessible(field.class, flags, site);
+        let ok = accessible
             && !(flags.contains(Flags::PRIVATE)
                 && receiver
                     .as_ref()
                     .is_some_and(|r| private_hidden_by_site(&r.ty)));
         self.select_super = prev;
         if !ok && !missing_type_problem {
-            let key = if receiver
-                .as_ref()
-                .is_some_and(|r| !self.site_type_accessible(&r.ty))
+            let captured_site = accessible
+                && !self.cx.sources.options.ecj.active
+                && receiver
+                    .as_ref()
+                    .is_some_and(|r| matches!(r.ty, Type::Captured(_)));
+            let key = if captured_site
+                || receiver
+                    .as_ref()
+                    .is_some_and(|r| !self.site_type_accessible(&r.ty))
             {
                 messages::NOT_DEF_ACCESS_CLASS_INTF
             } else {
@@ -1428,7 +1464,10 @@ impl Attr<'_, '_> {
                     self.error(messages::CANT_RESOLVE_VAR_NO_LOCATION, name_at, &[name]);
                     return Resolved::Error;
                 }
-                let location = self.types().location(bounds[0]);
+                let location = match self.upper_intersection(&Type::TypeVar(v)) {
+                    Some(t) => format!("bound of type variable {}", self.types().display(&t)),
+                    None => self.types().location(bounds[0]),
+                };
                 self.error(messages::CANT_RESOLVE_VAR, at, &[name, location]);
                 Resolved::Error
             }
@@ -1611,6 +1650,18 @@ impl Attr<'_, '_> {
             _ => None,
         };
         let _ = site_node;
+        if var_name.is_none()
+            && !self.cx.sources.options.ecj.active
+            && matches!(e.ty, Type::TypeVar(_) | Type::Captured(_))
+        {
+            return match self.upper_intersection(&e.ty) {
+                Some(_) => String::new(),
+                None => match self.types().erasure(&e.ty).class_id() {
+                    Some(c) => self.types().location(c),
+                    None => format!("class {}", self.display(&e.ty)),
+                },
+            };
+        }
         match (var_name, e.ty.class_id()) {
             (Some(n), _) => format!("variable {} of type {}", n, self.display(&e.ty)),
             (None, Some(c)) => self.types().location(c),
@@ -2072,9 +2123,13 @@ impl Attr<'_, '_> {
                 }
                 continue;
             }
-            if !self.accessible(id.class, info.flags, site)
-                || (info.flags.contains(Flags::PRIVATE) && private_hidden_by_site(site_ty))
-            {
+            let private_via_site =
+                info.flags.contains(Flags::PRIVATE) && private_hidden_by_site(site_ty);
+            let ecj = self.cx.sources.options.ecj.active;
+            if private_via_site && !ecj && self.intersection_site(site_ty) {
+                continue;
+            }
+            if !self.accessible(id.class, info.flags, site) || (private_via_site && ecj) {
                 if !diag_active && !self.cx.sources.options.ecj.active {
                     diag = out.to_vec();
                     out_diag = (0..out.len()).collect();

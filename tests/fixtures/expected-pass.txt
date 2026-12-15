@@ -145,6 +145,7 @@ basic/inner-outer-ctor-only
 basic/interfaces
 basic/intersection-bound-member-return
 basic/intersection-bound-override-return
+basic/intersection-bound-static-interface-member
 basic/intersection-bound-static-interface-methods
 basic/intersection-bound-thrown
 basic/intersection-thrown-substituted
@@ -976,6 +977,7 @@ errors/private-access
 errors/private-member-type-display
 errors/private-member-type-qualified-access
 errors/private-member-via-type-variable
+errors/private-member-via-type-variable-javac
 errors/private-not-inherited
 errors/private-site-access
 errors/prologue-implicit-this
@@ -1100,6 +1102,8 @@ errors/top-level-enum-record-modifiers
 errors/try-attr
 errors/twr-effectively-final
 errors/type-annotations-in-expressions
+errors/type-var-member-locations
+errors/type-var-self-bound-deref
 errors/type-variable-deref
 errors/type-variable-member-type-ambiguity
 errors/unchecked-call-poly-arg
