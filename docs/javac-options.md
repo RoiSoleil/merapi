@@ -1,6 +1,6 @@
 # javac option parity
 
-Every option of `com.sun.tools.javac.main.Option` (JDK 27) and its status in Merapi's `javac` mode.
+Every option of `com.sun.tools.javac.main.Option` (JDK 28) and its status in Merapi's `javac` mode.
 Status values: **done** (same behaviour as javac, covered by oracle fixtures or driver tests),
 **partial** (accepted and validated, some effects missing), **accepted** (parsed and validated
 like javac, no effect yet), **planned** (milestone in parentheses).
@@ -83,7 +83,7 @@ like javac, no effect yet), **planned** (milestone in parentheses).
 
 Defaults, `@SuppressWarnings` support and the aggregated notes follow `Lint.LintCategory` and
 `compiler.properties` flags. "done" means the javac checks of the category are implemented and
-compared with javac 21, 25 and 27 by fixtures under `tests/fixtures/lints` (exact stderr).
+compared with javac 21, 25, 26, 27 and 28 by fixtures under `tests/fixtures/lints` (exact stderr).
 Expensive checks (this-escape, overloads, exports, text-blocks, dangling-doc-comments, path,
 output-file-clash) only run when their category is enabled.
 

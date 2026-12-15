@@ -90,7 +90,7 @@ The plan's decision row is updated accordingly.
 - Java support code lives in `java/merapi-bridge` (package `org.merapi.bridge`). The build script
   of `merapi-jvm` compiles it with the build JDK's `javac -source 21 -target 21` (with
   `--add-exports` for the `com.sun.tools.javac.tree` and `util` packages it extends, whose API
-  used here is the same from JDK 21 to 27) and embeds the class files
+  used here is the same from JDK 21 to 28) and embeds the class files
   in the binary; at run time a small class loader defines them from memory, so no jar is written
   or looked up. Without a JDK 21+ at build time, the build warns and the binary reports that the
   bridge is unavailable when a processor is requested.
@@ -280,7 +280,7 @@ JVM (Maven, a Gradle daemon, an IDE).
     only, by calling `Module.implAddOpens(String, Module)` through JNI (which does not check
     access), the method that `jdk.internal.module.Modules.addOpens` reaches through
     `JavaLangAccess` when the launcher applies `--add-opens`
-    (`ModuleBootstrap.addExtraExportsOrOpens`); it has the same signature on JDK 21 to 27. No
+    (`ModuleBootstrap.addExtraExportsOrOpens`); it has the same signature on JDK 21 to 28. No
     command-line flag is needed and processors get no more access than under `JavacTool`;
   - the host thread takes the caller's context class loader (a Maven plug-in's realm), which
     is what processors see on the calling thread under `JavacTool`;
@@ -407,7 +407,7 @@ forked path for now.
   own code reads the request's, but processors calling `System.getenv()` see the one of the
   client that started the daemon.
 - The JVM caches `user.dir` when it starts (`java.io.UnixFileSystem.userDir`,
-  `sun.nio.fs.UnixFileSystem.defaultDirectory`, both final instance fields, checked on JDK 21 and 27).
+  `sun.nio.fs.UnixFileSystem.defaultDirectory`, both final instance fields, checked on JDK 21, 27 and 28).
   Before every host run, the daemon points both at the request's directory through JNI
   (which ignores `final`; neither class is one whose final fields HotSpot trusts), sets
   `needToResolveAgainstDefaultDirectory`, and sets the `user.dir` property. Relative paths of

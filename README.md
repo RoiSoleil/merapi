@@ -5,7 +5,7 @@
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.roisoleil/merapi-maven?label=maven%20central)](https://central.sonatype.com/artifact/io.github.roisoleil/merapi-maven)
 [![License](https://img.shields.io/github/license/RoiSoleil/merapi)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-1.100.1%2B-orange?logo=rust&logoColor=white)](https://www.rust-lang.org)
-[![Java](https://img.shields.io/badge/Java-8--27-red?logo=openjdk&logoColor=white)](#what-works)
+[![Java](https://img.shields.io/badge/Java-8--28-red?logo=openjdk&logoColor=white)](#what-works)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey)](https://github.com/RoiSoleil/merapi/releases)
 
 <!-- bmc-badge:start -->
@@ -18,8 +18,8 @@ Merapi is a Java compiler written in Rust that aims to be a drop-in replacement 
 
 ## What works
 
-- Java source levels 8 to 27, `--release 8` to `--release 27`, modules (`module-info.java`, module path, `--add-*`, `--patch-module`).
-- Generics, lambdas, method references, records, sealed types, switch patterns, flexible constructor bodies and the other language features of recent JDKs.
+- Java source levels 8 to 28 (JDK 28 early access), `--release 8` to `--release 28`, modules (`module-info.java`, module path, `--add-*`, `--patch-module`).
+- Generics, lambdas, method references, records, sealed types, switch patterns, flexible constructor bodies, value classes (JDK 28 preview) and the other language features of recent JDKs.
 - The `javac` command line, `-Xlint` categories, `-Werror`, `-parameters`, `-h`, `@argfiles`.
 - Annotation processors (MapStruct, Immutables, AutoValue, Lombok…) and `-Xplugin` plug-ins such as Error Prone: they run in an embedded `javac` of your JDK, then Merapi compiles the result.
 - A `javax.tools.JavaCompiler` implementation, and a Maven compiler plug-in integration that runs Merapi, and the annotation processors, inside the Maven JVM.
