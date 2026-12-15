@@ -2121,10 +2121,13 @@ impl<'a> Nulls<'a> {
         };
         let raw_outer = match outer {
             Some(_) => self.outer_map(outer.as_deref(), &mut map),
-            None => self
-                .sources
-                .outer_class(self.model, *class)
-                .is_some_and(|o| !self.class_params(o).is_empty()),
+            None => {
+                matches!(info.nesting, merapi_model::Nesting::Member { .. })
+                    && self
+                        .sources
+                        .outer_class(self.model, *class)
+                        .is_some_and(|o| !self.class_params(o).is_empty())
+            }
         };
         if raw_outer && self.sources.has_outer_instance(self.model, *class) {
             raw = true;
@@ -2905,6 +2908,7 @@ pub fn analyse(
             }
             severity = severity.max(s);
             if severity == Severity::Unchecked
+                && required.tag & MASK == 0
                 && let (NKind::Var(r), NKind::Var(p)) = (&required.kind, &provided.kind)
                 && cx.map_or(p == r, |n| n.var_reaches(*p, *r))
             {

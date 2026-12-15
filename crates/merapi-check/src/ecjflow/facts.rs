@@ -2003,7 +2003,12 @@ impl Collect<'_> {
             let mut bindings: Vec<Binding> = Vec::new();
             for (p, a) in mn.params.iter().zip(args.iter()) {
                 let p = n.subst(p, &map);
-                let provided = self.ntype(a);
+                let mut provided = self.ntype(a);
+                if matches!(a.kind, ExprKind::New { .. })
+                    && !a.annos.iter().any(|(_, path, _, _)| path.is_empty())
+                {
+                    provided.tag &= !NONNULL;
+                }
                 unify(&p, &provided, &mn.type_params, false, &mut bindings);
             }
             map.extend(resolve_bindings(bindings));

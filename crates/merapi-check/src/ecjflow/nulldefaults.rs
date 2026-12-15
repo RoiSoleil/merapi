@@ -341,15 +341,18 @@ impl Checker<'_, '_> {
         if own != previous || bound & clash == 0 {
             return;
         }
-        let Some(a) = top
-            .children()
-            .filter(|a| a.kind() == ANNOTATION)
-            .filter(|a| {
-                annotation_tag(self.n, self.sources, self.file_index, a)
+        let leaf = if b.kind() == ARRAY_TYPE {
+            Self::array_chain(b)
+                .last()
+                .and_then(|l| l.children().find(|c| is_type(c.kind())))
+        } else {
+            Some(b.clone())
+        };
+        let Some(a) = leaf.iter().flat_map(|l| l.children()).find(|a| {
+            a.kind() == ANNOTATION
+                && annotation_tag(self.n, self.sources, self.file_index, a)
                     .is_some_and(|(tag, _)| tag == clash)
-            })
-            .last()
-        else {
+        }) else {
             return;
         };
         let name = if previous == NONNULL {

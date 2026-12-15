@@ -934,6 +934,33 @@ fn member_supertypes_take_the_outer_type_arguments() {
     );
 }
 
+const REVIEW_CASES: &str = r#"import java.util.*;
+import org.eclipse.jdt.annotation.*;
+class K<T> {
+	static <X> List<X> wrap(X x) { return new ArrayList<>(); }
+	void m(List<@Nullable ? extends String @NonNull []> w, ArrayList<T> x) {
+		List<@Nullable Object> l = wrap(new Object());
+		ArrayList<@NonNull T> e = x;
+	}
+}
+"#;
+
+#[test]
+fn allocations_do_not_drive_inference_and_array_bounds_stay_silent() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let problems = type_use_problems(&jdk, "K", REVIEW_CASES);
+    assert!(
+        !problems
+            .iter()
+            .any(|l| l.starts_with("Null type mismatch") || l.starts_with("This nullness"))
+    );
+    assert!(problems.iter().any(|l| l
+        == "Null type safety (type annotations): The expression of type 'ArrayList<T>' needs unchecked conversion to conform to 'ArrayList<@NonNull T>'"));
+}
+
 const FIELD_REACH: &str = r#"import org.eclipse.jdt.annotation.*;
 public class B {
 	final Object zf;
