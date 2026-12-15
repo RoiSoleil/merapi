@@ -7675,6 +7675,10 @@ impl TypeScope<'_> {
         self.global_type(name)
     }
 
+    pub(crate) fn static_type_error(class: ClassId) -> bool {
+        STATIC_TYPE_ERROR.with(|e| e.get()) == Some(class)
+    }
+
     pub fn lookup_type(&self, name: &str, node: &SyntaxNode) -> Lookup {
         let found = self.lookup_type_in_scope(name, node);
         if let Lookup::Found(c) = found {

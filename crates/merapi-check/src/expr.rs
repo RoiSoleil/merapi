@@ -895,7 +895,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                 }
                 if self.is_static {
-                    let at = self.span_of(node);
+                    let at = if t.qualifier().is_some() && !self.cx.sources.options.ecj.active {
+                        self.this_at(node)
+                    } else {
+                        self.span_of(node)
+                    };
                     self.error(messages::NON_STATIC_THIS, at, &["this".to_string()]);
                     return Expr::error(pos);
                 }

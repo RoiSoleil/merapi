@@ -270,6 +270,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                         }
                     }) =>
             {
+                if !self.cx.sources.options.ecj.active
+                    && crate::enter::TypeScope::static_type_error(c)
+                {
+                    let at = self.span_of(q.syntax());
+                    let shown = self.cx.sources.canonical_name(self.model(), c);
+                    self.error(messages::NON_STATIC_CLASS, at, &[shown]);
+                    return None;
+                }
                 let outer = self.ident_outer(c, q.syntax());
                 Some(Qual::Type(Type::parameterized(c, Vec::new(), outer)))
             }
@@ -1958,6 +1966,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let pt = match pt {
             Some(Type::Error) => return Expr::error(pos),
+            Some(t)
+                if !self.cx.sources.options.ecj.active
+                    && crate::enter::is_erroneous_type(self.model(), &t) =>
+            {
+                return Expr::error(pos);
+            }
             Some(t) if self.speculative => return Expr::new(ExprKind::Error, t, pos),
             Some(t) => t,
             None => {
@@ -2131,11 +2145,44 @@ impl<'a, 'c> Attr<'a, 'c> {
             && !self.speculative
             && let Some(class) = lookup.site.class_id()
             && self.cx.sources.has_outer_instance(self.model(), class)
-            && self
-                .outer_instance_of(class, false, Some(at), pos)
-                .is_none()
         {
-            return Expr::error(pos);
+            let legacy = !self.cx.sources.options.ecj.active && self.cx.sources.options.javac < 24;
+            let report = (!legacy).then_some(at);
+            if self.outer_instance_of(class, false, report, pos).is_none() {
+                if legacy {
+                    let outer = match &lookup.site {
+                        Type::Class(c) => c.outer.clone(),
+                        _ => None,
+                    }
+                    .or_else(|| {
+                        self.cx
+                            .sources
+                            .instance_outer_class(self.model(), class)
+                            .map(Type::class)
+                    })
+                    .map(|t| self.display(&t))
+                    .unwrap_or_default();
+                    let name = self
+                        .model()
+                        .complete(class)
+                        .map(|i| i.simple_name.to_string())
+                        .unwrap_or_default();
+                    let detail = format!(
+                        "cannot access constructor {name}({})\n  an enclosing instance of type {outer} is not in scope",
+                        self.types().display_list(&lookup.args)
+                    );
+                    self.error(
+                        messages::INVALID_MREF,
+                        at,
+                        &[
+                            "constructor".to_string(),
+                            detail.replace('\n', "\n  "),
+                            detail,
+                        ],
+                    );
+                }
+                return Expr::error(pos);
+            }
         }
         if matches!(q, Qual::Super(..))
             && let Some(id) = lookup.method

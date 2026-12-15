@@ -1119,6 +1119,14 @@ impl Attr<'_, '_> {
                     self.diags.extend(d);
                     return Resolved::Error;
                 }
+                Lookup::Found(c)
+                    if !self.cx.sources.options.ecj.active
+                        && crate::enter::TypeScope::static_type_error(c) =>
+                {
+                    let shown = self.cx.sources.canonical_name(model, c);
+                    self.error(messages::NON_STATIC_CLASS, at, &[shown]);
+                    return Resolved::Error;
+                }
                 Lookup::Found(c) => return Resolved::Type(c),
                 Lookup::Ambiguous(a, b) => {
                     let args = self.cx.sources.ambiguity_args(model, &name, a, b);

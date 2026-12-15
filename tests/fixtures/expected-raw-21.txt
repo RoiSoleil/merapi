@@ -943,6 +943,7 @@ errors/source-removed
 errors/source-target-conflict
 errors/static-class-from-parameterized-qualifier
 errors/static-context-ctor
+errors/static-context-javac
 errors/static-import-ambiguous
 errors/static-import-member-of
 errors/static-import-single-checks
