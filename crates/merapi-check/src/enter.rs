@@ -8904,7 +8904,12 @@ impl TypeScope<'_> {
             .map(|(name, _)| name.as_str().to_string())
     }
 
-    fn type_var_bound_unattributed(&self, var: TypeVarId, name: &str, node: &SyntaxNode) -> bool {
+    fn type_var_bound_unattributed(
+        &self,
+        var: TypeVarId,
+        name: &str,
+        node: &SyntaxNode,
+    ) -> Option<bool> {
         if self.header
             && Some(var.class) == self.class
             && node.ancestors().any(|a| {
@@ -8914,35 +8919,31 @@ impl TypeScope<'_> {
                 )
             })
         {
-            return true;
+            return Some(false);
         }
-        let Some(use_param) = node.ancestors().find_map(ast::TypeParameter::cast) else {
-            return false;
-        };
+        let use_param = node.ancestors().find_map(ast::TypeParameter::cast)?;
         if !use_param
             .bounds()
             .iter()
             .any(|b| b.syntax().text_range().contains_range(node.text_range()))
         {
-            return false;
+            return None;
         }
-        let Some(use_params) = use_param
+        let use_params = use_param
             .syntax()
             .parent()
-            .and_then(ast::TypeParameters::cast)
-        else {
-            return false;
-        };
-        let Some((var_param, _)) = self.ecj_type_param_decl(name, node) else {
-            return false;
-        };
+            .and_then(ast::TypeParameters::cast)?;
+        let (var_param, _) = self.ecj_type_param_decl(name, node)?;
         if var_param.syntax().parent() != Some(use_params.syntax().clone()) {
-            return false;
+            return None;
         }
         let params: Vec<ast::TypeParameter> = use_params.params().collect();
         let use_index = params.iter().position(|p| p.syntax() == use_param.syntax());
         let var_index = params.iter().position(|p| p.syntax() == var_param.syntax());
-        matches!((use_index, var_index), (Some(u), Some(v)) if v >= u)
+        match (use_index, var_index) {
+            (Some(u), Some(v)) if v >= u => Some(v == u),
+            _ => None,
+        }
     }
 
     fn type_var_expanded_bounds(
@@ -10030,7 +10031,7 @@ impl TypeScope<'_> {
                     })
                     .unwrap_or_default();
                 if let Type::TypeVar(v) = &qt
-                    && self.type_var_bound_unattributed(*v, &qual_name, ct.syntax())
+                    && let Some(own) = self.type_var_bound_unattributed(*v, &qual_name, ct.syntax())
                 {
                     let at = match first_token(ct.syntax(), DOT) {
                         Some(d) => span(
@@ -10040,7 +10041,16 @@ impl TypeScope<'_> {
                         ),
                         None => token_span(self.file_id(), &tok),
                     };
-                    diagnostics.push(Diagnostic::error(messages::CANT_DEREF_TYPE_VAR).at(at));
+                    if own && !self.sources.options.ecj.active {
+                        let none = if self.sources.syms.raw {
+                            "compiler.misc.type.none"
+                        } else {
+                            "<none>"
+                        };
+                        diagnostics.push(Diagnostic::error(messages::CANT_DEREF).arg(none).at(at));
+                    } else {
+                        diagnostics.push(Diagnostic::error(messages::CANT_DEREF_TYPE_VAR).at(at));
+                    }
                     return (Type::Error, false);
                 }
                 let qt = match &qt {
