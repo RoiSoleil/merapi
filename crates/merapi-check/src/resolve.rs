@@ -443,6 +443,20 @@ impl Attr<'_, '_> {
             })
     }
 
+    pub(crate) fn inaccessible_member_type(
+        &self,
+        member: ClassId,
+        site: ClassId,
+    ) -> Option<(ClassId, Flags)> {
+        let info = self.model().complete(member).ok()?;
+        let merapi_model::Nesting::Member { outer } = info.nesting else {
+            return None;
+        };
+        let flags = info.flags;
+        let as_type = Flags(flags.0 | Flags::STATIC.0);
+        (!self.accessible(outer, as_type, site)).then_some((outer, flags))
+    }
+
     pub(crate) fn package_inherited(&self, owner: ClassId, site: ClassId) -> bool {
         if site == owner || !self.types().is_subclass(site, owner) {
             return true;
@@ -1448,6 +1462,18 @@ impl Attr<'_, '_> {
                             |outer| self.types().location(outer),
                         ) {
                             self.diags.push(d);
+                        }
+                        return Resolved::Error;
+                    }
+                    if !self.cx.sources.options.ecj.active
+                        && let Some((owner, flags)) = self.inaccessible_member_type(m, c)
+                    {
+                        if !self.constant_only {
+                            let shown = [
+                                self.types().class_display(m),
+                                self.types().class_symbol(owner),
+                            ];
+                            self.error(Self::access_error_key(flags), at, &shown);
                         }
                         return Resolved::Error;
                     }
