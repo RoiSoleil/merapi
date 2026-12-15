@@ -12,7 +12,7 @@ import javax.lang.model.element.TypeElement;
 import javax.tools.Diagnostic;
 
 @SupportedAnnotationTypes({"org.merapi.testproc.Tag", "org.merapi.testproc.TypeTag"})
-@SupportedOptions({"tag.init", "tag.old", "tag.banner", "tag.lookup", "tag.write", "tag.log", "tag.tee"})
+@SupportedOptions({"tag.init", "tag.old", "tag.banner", "tag.lookup", "tag.write", "tag.log", "tag.tee", "tag.read", "tag.reopen"})
 public final class TagProcessor extends AbstractProcessor {
     @Override
     public synchronized void init(ProcessingEnvironment env) {
@@ -43,6 +43,16 @@ public final class TagProcessor extends AbstractProcessor {
             env.getMessager().printMessage(Diagnostic.Kind.NOTE,
                     "tag lookup " + lookup + " " + (env.getElementUtils().getTypeElement(lookup) != null));
         }
+        if (env.getOptions().containsKey("tag.read")) {
+            boolean found;
+            try (java.io.InputStream in = env.getFiler()
+                    .getResource(javax.tools.StandardLocation.CLASS_OUTPUT, "", "tag.txt").openInputStream()) {
+                found = true;
+            } catch (java.io.IOException e) {
+                found = false;
+            }
+            env.getMessager().printMessage(Diagnostic.Kind.NOTE, "tag read " + found);
+        }
         boolean tee = env.getOptions().containsKey("tag.tee");
         int[] lines = {0};
         if (tee) {
@@ -71,6 +81,19 @@ public final class TagProcessor extends AbstractProcessor {
                     previous.flush();
                 }
             }, true));
+        }
+        if (env.getOptions().containsKey("tag.reopen")) {
+            String outcome;
+            try {
+                env.getFiler().createResource(javax.tools.StandardLocation.CLASS_OUTPUT, "", "tag-reopen.txt");
+                env.getFiler().getResource(javax.tools.StandardLocation.CLASS_OUTPUT, "", "tag-reopen.txt");
+                outcome = "allowed";
+            } catch (javax.annotation.processing.FilerException e) {
+                outcome = "refused";
+            } catch (java.io.IOException e) {
+                outcome = "failed";
+            }
+            env.getMessager().printMessage(Diagnostic.Kind.NOTE, "tag reopen " + outcome);
         }
         if (env.getOptions().containsKey("tag.write")) {
             try (java.io.Writer writer = env.getFiler()

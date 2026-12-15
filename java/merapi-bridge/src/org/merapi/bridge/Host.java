@@ -469,9 +469,8 @@ public final class Host {
 
         @Override
         public javax.tools.FileObject getFileForOutput(javax.tools.JavaFileManager.Location location, String packageName, String relativeName,
-                javax.tools.FileObject sibling) {
-            trip.trip();
-            return null;
+                javax.tools.FileObject sibling) throws java.io.IOException {
+            return readOnly(super.getFileForOutput(location, packageName, relativeName, sibling));
         }
 
         @Override
@@ -483,9 +482,52 @@ public final class Host {
 
         @Override
         public javax.tools.FileObject getFileForOutputForOriginatingFiles(javax.tools.JavaFileManager.Location location, String packageName,
-                String relativeName, javax.tools.FileObject... originatingFiles) {
-            trip.trip();
-            return null;
+                String relativeName, javax.tools.FileObject... originatingFiles) throws java.io.IOException {
+            return readOnly(super.getFileForOutputForOriginatingFiles(location, packageName, relativeName, originatingFiles));
+        }
+
+        @Override
+        public boolean isSameFile(javax.tools.FileObject a, javax.tools.FileObject b) {
+            return super.isSameFile(unwrap(a), unwrap(b));
+        }
+
+        private static javax.tools.FileObject unwrap(javax.tools.FileObject file) {
+            return file instanceof ReadOnly wrapper ? wrapper.inner() : file;
+        }
+
+        static class ReadOnly extends javax.tools.ForwardingFileObject<javax.tools.FileObject> {
+            final Tripwire trip;
+
+            ReadOnly(javax.tools.FileObject file, Tripwire trip) {
+                super(file);
+                this.trip = trip;
+            }
+
+            javax.tools.FileObject inner() {
+                return fileObject;
+            }
+
+            @Override
+            public java.io.OutputStream openOutputStream() {
+                trip.trip();
+                return null;
+            }
+
+            @Override
+            public java.io.Writer openWriter() {
+                trip.trip();
+                return null;
+            }
+
+            @Override
+            public boolean delete() {
+                trip.trip();
+                return false;
+            }
+        }
+
+        private javax.tools.FileObject readOnly(javax.tools.FileObject file) {
+            return file == null ? null : new ReadOnly(file, trip);
         }
     }
 
