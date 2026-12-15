@@ -1133,7 +1133,44 @@ impl Attr<'_, '_> {
                 let internal = format!("{}/{}", p.replace('.', "/"), name);
                 let file_index = self.cx.scope.file_index;
                 let module = self.cx.sources.files[file_index].module;
-                if let Some(c) = self.cx.sources.find(model, file_index, &internal) {
+                let found = self.cx.sources.find(model, file_index, &internal);
+                let flat = found.filter(|&c| {
+                    name.contains('$')
+                        && match self.cx.sources.class_index(c) {
+                            Some(i) => self.cx.sources.classes()[i].kind != crate::NestKind::Top,
+                            None => model.complete(c).is_ok_and(|i| {
+                                !matches!(i.nesting, merapi_model::Nesting::TopLevel)
+                            }),
+                        }
+                });
+                if let Some(c) = flat
+                    && self.cx.sources.options.ecj.active
+                    && !self.cx.sources.class_index(c).is_some_and(|i| {
+                        matches!(
+                            self.cx.sources.classes()[i].kind,
+                            crate::NestKind::Local | crate::NestKind::Anonymous
+                        )
+                    })
+                {
+                    if !self.constant_only {
+                        self.diags.push(
+                            merapi_diag::Diagnostic::error(messages::ECJ_INTERNAL_TYPE_NAME)
+                                .arg(format!("{p}.{name}"))
+                                .at(Span::new(self.cx.file, crate::unused::trimmed_range(node))),
+                        );
+                    }
+                    return Resolved::Error;
+                }
+                if let Some(c) = flat
+                    && !self.cx.sources.options.ecj.active
+                    && let Some(d) = self.cx.scope.flat_name_access_error(c, at)
+                {
+                    if !self.constant_only {
+                        self.diags.push(d);
+                    }
+                    return Resolved::Error;
+                }
+                if let Some(c) = found.filter(|_| flat.is_none()) {
                     if !self.class_accessible(c) {
                         let shown = if self.syms().raw || self.syms().ecj {
                             format!("{p}.{name}")

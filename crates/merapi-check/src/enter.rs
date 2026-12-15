@@ -8171,7 +8171,7 @@ impl TypeScope<'_> {
         (kind != NestKind::Top).then_some(kind)
     }
 
-    fn flat_name_access_error(&self, c: ClassId, at: Span) -> Option<Diagnostic> {
+    pub(crate) fn flat_name_access_error(&self, c: ClassId, at: Span) -> Option<Diagnostic> {
         let info = self.model.complete(c).ok()?;
         let types = Types::new(self.model, &self.sources.syms);
         let raw = self.sources.syms.raw;

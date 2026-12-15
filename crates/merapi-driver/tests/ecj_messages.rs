@@ -13276,6 +13276,40 @@ The nested type pc.Outer$Pub cannot be referenced using its binary name\n\
 }
 
 #[test]
+fn qualified_nested_binary_names_in_expressions_are_rejected_like_ecj() {
+    let lib = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/errors/binary-flat-name-qualified-member/lib"
+    );
+    let Some(text) = ecj_output(
+        "package pc;\nclass R {\n    void m() {\n        pc.L$In.m();\n        int i = pc.L$In.F;\n        Object c = pc.L$In.class;\n    }\n}\n",
+        &["-cp", lib],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        "----------\n\
+1. ERROR in R.java (at line 4)\n\
+\tpc.L$In.m();\n\
+\t^^^^^^^\n\
+The nested type pc.L$In cannot be referenced using its binary name\n\
+----------\n\
+2. ERROR in R.java (at line 5)\n\
+\tint i = pc.L$In.F;\n\
+\t        ^^^^^^^\n\
+The nested type pc.L$In cannot be referenced using its binary name\n\
+----------\n\
+3. ERROR in R.java (at line 6)\n\
+\tObject c = pc.L$In.class;\n\
+\t           ^^^^^^^\n\
+The nested type pc.L$In cannot be referenced using its binary name\n\
+----------\n\
+3 problems (3 errors)\n"
+    );
+}
+
+#[test]
 fn missing_enclosing_class_of_local_binary_is_indirect_like_ecj() {
     let lib = concat!(
         env!("CARGO_MANIFEST_DIR"),
