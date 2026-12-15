@@ -3068,6 +3068,17 @@ impl Model {
             .any(|e| e.has_package_prefix(name))
     }
 
+    pub fn user_package_prefix_exists(&self, name: &str) -> bool {
+        let prefix = format!("{name}/");
+        self.module_table()
+            .local_packages
+            .keys()
+            .any(|p| p.as_str().starts_with(&prefix))
+            || self.class_path[..self.unnamed_entries]
+                .iter()
+                .any(|e| e.has_package_prefix(name))
+    }
+
     pub fn platform_packages(&self) -> &[Symbol] {
         self.platform_packages.get_or_init(|| match &self.platform {
             Some(platform) => platform

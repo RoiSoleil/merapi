@@ -15298,3 +15298,136 @@ fn diamond_in_type_positions_like_ecj() {
         assert_eq!(lines, Vec::<String>::new(), "{src}");
     }
 }
+
+fn ecj_files_text(files: &[(&str, &str)], args: &[&str]) -> Option<String> {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return None;
+    };
+    let work = tempfile::tempdir().unwrap();
+    for (name, text) in files {
+        std::fs::write(work.path().join(name), text).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .arg("--mode=ecj")
+        .args(args)
+        .args(["-d", "none"])
+        .args(files.iter().map(|(name, _)| name))
+        .output()
+        .unwrap();
+    let text = decode(&output.stdout) + &decode(&output.stderr);
+    Some(normalize_paths(text, work.path()))
+}
+
+#[test]
+fn unresolved_imports_name_the_first_missing_segment_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[
+            (
+                "A.java",
+                r#"public class A {
+  static class Hidden { static class Deep {} }
+  static void m() {}
+}
+"#,
+            ),
+            (
+                "C.java",
+                r#"import A.Hidden;
+import A.*;
+import static A.m;
+import A.Hidden.Deep;
+import nopkg.X;
+import nopkg.*;
+import java.utilx.Y;
+import java.util.Nope;
+import java.util.Map.Nope.*;
+import java.*;
+class C { Hidden h; X x; Y y; Nope n; }
+"#,
+            ),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. ERROR in C.java (at line 1)
+	import A.Hidden;
+	       ^
+The import A cannot be resolved
+----------
+2. ERROR in C.java (at line 2)
+	import A.*;
+	       ^
+The import A cannot be resolved
+----------
+3. ERROR in C.java (at line 3)
+	import static A.m;
+	              ^
+The import A cannot be resolved
+----------
+4. ERROR in C.java (at line 4)
+	import A.Hidden.Deep;
+	       ^
+The import A cannot be resolved
+----------
+5. ERROR in C.java (at line 5)
+	import nopkg.X;
+	       ^^^^^
+The import nopkg cannot be resolved
+----------
+6. ERROR in C.java (at line 6)
+	import nopkg.*;
+	       ^^^^^
+The import nopkg cannot be resolved
+----------
+7. ERROR in C.java (at line 7)
+	import java.utilx.Y;
+	       ^^^^^^^^^^
+The import java.utilx cannot be resolved
+----------
+8. ERROR in C.java (at line 8)
+	import java.util.Nope;
+	       ^^^^^^^^^^^^^^
+The import java.util.Nope cannot be resolved
+----------
+9. ERROR in C.java (at line 9)
+	import java.util.Map.Nope.*;
+	       ^^^^^^^^^^^^^^^^^^
+The import java.util.Map.Nope cannot be resolved
+----------
+10. ERROR in C.java (at line 10)
+	import java.*;
+	       ^^^^
+The package java is not accessible
+----------
+11. ERROR in C.java (at line 11)
+	class C { Hidden h; X x; Y y; Nope n; }
+	          ^^^^^^
+Hidden cannot be resolved to a type
+----------
+12. ERROR in C.java (at line 11)
+	class C { Hidden h; X x; Y y; Nope n; }
+	                    ^
+X cannot be resolved to a type
+----------
+13. ERROR in C.java (at line 11)
+	class C { Hidden h; X x; Y y; Nope n; }
+	                         ^
+Y cannot be resolved to a type
+----------
+14. ERROR in C.java (at line 11)
+	class C { Hidden h; X x; Y y; Nope n; }
+	                              ^^^^
+Nope cannot be resolved to a type
+----------
+14 problems (14 errors)
+"#
+    );
+}

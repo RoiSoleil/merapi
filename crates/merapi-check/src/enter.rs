@@ -2733,8 +2733,9 @@ impl Sources {
                 };
                 span(fid, start, import_end)
             };
+            let first_type_segment = usize::from(self.options.ecj.active);
             let dotted = |n: usize| -> std::result::Result<ClassId, Option<(ClassId, usize)>> {
-                for i in 0..n {
+                for i in first_type_segment..n {
                     let internal = texts[..=i].join("/");
                     if let Some(c) = self
                         .find(model, file_index, &internal)
@@ -2751,6 +2752,36 @@ impl Sources {
                     }
                 }
                 Err(None)
+            };
+            let ecj_not_found = |n: usize| -> Diagnostic {
+                let mut known = 0;
+                while known < n {
+                    let prefix = texts[..=known].join("/");
+                    let nested = format!("{prefix}/");
+                    if model.package_prefix_exists(file.module, &prefix)
+                        || self.files.iter().any(|f| {
+                            f.module == file.module
+                                && (f.package.as_str() == prefix
+                                    || f.package.as_str().starts_with(&nested))
+                        })
+                    {
+                        known += 1;
+                    } else {
+                        break;
+                    }
+                }
+                let shown = match dotted(n) {
+                    Err(Some((_, j))) => j + 1,
+                    _ => (known + 1).min(n),
+                };
+                let end = segments
+                    .get(shown - 1)
+                    .map_or(import_end, |t| t.text_range().end());
+                Diagnostic::error(messages::IMPORT_CANT_RESOLVE)
+                    .arg(texts[shown - 1].clone())
+                    .arg(String::new())
+                    .arg(texts[..shown].join("."))
+                    .at(span(fid, name.syntax().text_range().start(), end))
             };
             if import.is_on_demand() && !import.is_static() {
                 let package = texts.join("/");
@@ -2775,7 +2806,6 @@ impl Sources {
                         empty_packages.push((package, package_at(texts.len())));
                         continue;
                     }
-                    let at = span(fid, dot_pos(texts.len() - 1), import_end);
                     let ecj_site = self
                         .options
                         .ecj
@@ -2788,26 +2818,52 @@ impl Sources {
                             west: None,
                             east: None,
                         });
-                    scope.diagnostics.push(
-                        crate::modules::invisible_package(
-                            model,
-                            file.module,
-                            &package,
-                            package_at(texts.len()),
-                            true,
-                            ecj_site,
-                        )
-                        .unwrap_or_else(|| {
+                    let invisible = crate::modules::invisible_package(
+                        model,
+                        file.module,
+                        &package,
+                        package_at(texts.len()),
+                        true,
+                        ecj_site,
+                    );
+                    let diagnostic = match invisible {
+                        Some(d) => Some(d),
+                        None if self.options.ecj.active => {
+                            let nested = format!("{package}/");
+                            let user = model.user_package_prefix_exists(&package)
+                                || self.files.iter().any(|f| {
+                                    f.module == file.module
+                                        && f.package.as_str().starts_with(&nested)
+                                });
+                            if user {
+                                None
+                            } else if model.package_prefix_exists(file.module, &package) {
+                                (self.options.source >= 9).then(|| {
+                                    Diagnostic::error(messages::PACKAGE_NOT_VISIBLE_NOT_EXPORTED)
+                                        .arg(texts.join("."))
+                                        .arg(String::new())
+                                        .at(span(
+                                            fid,
+                                            name.syntax().text_range().start(),
+                                            segments
+                                                .last()
+                                                .map_or(import_end, |t| t.text_range().end()),
+                                        ))
+                                })
+                            } else {
+                                Some(ecj_not_found(texts.len()))
+                            }
+                        }
+                        None => Some(
                             Diagnostic::error(messages::PACKAGE_DOES_NOT_EXIST)
                                 .arg(texts.join("."))
-                                .at(if self.options.ecj.active {
-                                    at
-                                } else {
-                                    package_at(texts.len())
-                                })
-                        }),
-                    );
-                    continue;
+                                .at(package_at(texts.len())),
+                        ),
+                    };
+                    if let Some(d) = diagnostic {
+                        scope.diagnostics.push(d);
+                        continue;
+                    }
                 }
                 if clash_packages.contains(&Symbol::intern(&package)) {
                     continue;
@@ -2937,6 +2993,10 @@ impl Sources {
                 continue;
             }
             let Some(class) = found else {
+                if self.options.ecj.active && class_segments < 2 {
+                    scope.diagnostics.push(ecj_not_found(class_segments));
+                    continue;
+                }
                 let package = texts[..class_segments - 1].join("/");
                 let pid = model.lookup_package(file.module, &package);
                 let has_sources = self
@@ -2982,6 +3042,9 @@ impl Sources {
                             .entry(Symbol::intern(&texts[class_segments - 1]))
                             .or_insert(hidden);
                     }
+                } else if self.options.ecj.active {
+                    scope.diagnostics.push(ecj_not_found(class_segments));
+                    continue;
                 } else if class_segments >= 2 && !model.package_exists(pid) && !has_sources {
                     scope.diagnostics.push(
                         Diagnostic::error(messages::PACKAGE_DOES_NOT_EXIST)
