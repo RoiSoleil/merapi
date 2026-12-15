@@ -3324,10 +3324,13 @@ impl Sources {
         let Some(i) = self.class_index(class) else {
             return self.location(model, class);
         };
+        let c = &self.classes()[i];
+        if !self.syms.raw && IMPORTS.with(|s| s.borrow().contains(&self.supers_key(c.file))) {
+            return self.location(model, class);
+        }
         let Some(t) = self.generic_location_type(i) else {
             return self.location(model, class);
         };
-        let c = &self.classes()[i];
         let kind = if c.node.kind == ANNOTATION_TYPE_DECL {
             "@interface"
         } else if c.is_interface {

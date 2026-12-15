@@ -652,6 +652,7 @@ errors/cant-apply-poly-arg-found
 errors/cant-apply-poly-diamond-found
 errors/cant-apply-poly-upper-order
 errors/cant-resolve-generic-location
+errors/cant-resolve-generic-location-header
 errors/cant-resolve-generic-location-qualified
 errors/cant-resolve-method-args
 errors/cant-resolve-this-site
