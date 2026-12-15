@@ -1344,6 +1344,7 @@ pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: 
         decls: std::cell::RefCell::new(FxHashMap::default()),
     };
     let mut found = Vec::new();
+    let mut unit_ranges = Vec::with_capacity(units.len());
     let mut prunes = Vec::with_capacity(units.len());
     let mut after: Vec<Deferred> = Vec::new();
     let mut last_event: FxHashMap<ClassId, TextSize> = FxHashMap::default();
@@ -1384,6 +1385,7 @@ pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: 
             ..d
         }));
         found.extend(scan.found);
+        unit_ranges.push(offset..found.len());
         prunes.push(scan.prunes);
     }
     for (u, p) in units.iter_mut().zip(prunes) {
@@ -1436,30 +1438,71 @@ pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: 
             anchored[i] = true;
         }
     }
-    let mut appended = vec![None; found.len()];
+    let mut own: Vec<Option<(TextSize, u32, usize)>> = vec![None; found.len()];
+    let mut moved: Vec<Option<(u32, TextSize, usize)>> = vec![None; found.len()];
     if javac < crate::lambda_to_method::LOWER_BEFORE_LAMBDAS_SINCE {
-        for (range, ui, mi) in lambda_ranges.values() {
-            let class = units[*ui].class;
-            let end = nested_last.get(&class).copied().unwrap_or_default();
+        let depth_of = |class: ClassId| {
             let mut depth = 0u32;
             let mut cur = outer_of.get(&class);
             while let Some(c) = cur {
                 depth += 1;
                 cur = outer_of.get(c);
             }
+            depth
+        };
+        let defs_scan = crate::lower::ClassDefScan {
+            model,
+            scan_lambdas: false,
+        };
+        let mut lambdas: Vec<_> = lambda_ranges.values().collect();
+        lambdas.sort_by_key(|(_, ui, mi)| (*ui, *mi));
+        for (range, ui, mi) in lambdas {
+            let class = units[*ui].class;
+            let end = nested_last.get(&class).copied().unwrap_or_default();
+            let depth = depth_of(class);
             for i in range.clone() {
-                appended[i] = Some((end, u32::MAX - depth, *mi));
+                own[i] = Some((end, depth, *mi));
+            }
+            let mut defs = Vec::new();
+            if let Some(body) = &units[*ui].methods[*mi].body {
+                for st in &body.stmts {
+                    defs_scan.class_defs_in_stmt(st, &mut defs);
+                }
+            }
+            if defs.is_empty() {
+                continue;
+            }
+            for (uj, u) in units.iter().enumerate() {
+                let mut cur = Some(u.class);
+                while let Some(c) = cur {
+                    if defs.contains(&c) {
+                        for i in unit_ranges[uj].clone() {
+                            if moved[i].is_none_or(|(d, ..)| d > depth) {
+                                moved[i] = Some((depth, end, *mi));
+                            }
+                        }
+                        break;
+                    }
+                    cur = outer_of.get(&c).copied();
+                }
             }
         }
     }
+    let zero = (0u32, 0usize, TextSize::default(), false);
     let mut found: Vec<_> = found
         .into_iter()
         .zip(anchored)
-        .zip(appended)
-        .map(|(((pos, key, code, extra), late), appended)| {
-            let order = match appended {
-                Some((end, depth, mi)) => ((end, true), (depth, mi, pos, late)),
-                None => ((pos, late), (0, 0, TextSize::default(), false)),
+        .enumerate()
+        .map(|(i, ((pos, key, code, extra), late))| {
+            let plain = ((pos, late), zero);
+            let order = match (moved[i], own[i]) {
+                (Some((depth, end, mi)), own) => {
+                    let inner =
+                        own.map_or(plain, |(e, d, m)| ((e, true), (u32::MAX - d, m, pos, late)));
+                    ((end, true), (u32::MAX - depth, mi), inner)
+                }
+                (None, Some((end, depth, mi))) => ((end, true), (u32::MAX - depth, mi), plain),
+                (None, None) => ((pos, late), (0, 0), plain),
             };
             (order, key, code, extra)
         })
