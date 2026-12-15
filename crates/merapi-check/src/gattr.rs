@@ -492,11 +492,19 @@ impl Attr<'_, '_> {
         }
     }
 
+    fn safe_varargs_symbol(&self) -> String {
+        self.cx
+            .model
+            .find("java/lang/SafeVarargs")
+            .map(|c| self.types().class_symbol(c))
+            .unwrap_or_else(|| "SafeVarargs".to_string())
+    }
+
     pub fn check_record_varargs(
         &mut self,
         minfo: &merapi_model::MethodInfo,
         header: &ast::RecordHeader,
-        compact: bool,
+        compact: Option<&ast::CompactConstructorDecl>,
     ) {
         use merapi_syntax::SyntaxKind;
         if !minfo.is_varargs() {
@@ -505,9 +513,35 @@ impl Attr<'_, '_> {
         let Some(Type::Array(elem)) = minfo.params.last() else {
             return;
         };
+        let safe = compact.and_then(|c| c.modifiers()).is_some_and(|m| {
+            m.annotations().any(|a| {
+                a.name().is_some_and(|n| {
+                    let t = n.text();
+                    t == "SafeVarargs" || t == "java.lang.SafeVarargs"
+                })
+            })
+        });
         if self.types().is_reifiable(elem) {
+            if safe
+                && !self.syms().ecj
+                && let Some(c) = compact
+            {
+                let decl = c.syntax().clone();
+                let at = self.span_at(crate::lints::name_pos(&decl), &decl);
+                let reason = format!("Varargs element type {} is reifiable.", self.display(elem));
+                self.warn(
+                    "varargs",
+                    crate::lint_messages::VARARGS_REDUNDANT_TRUSTME_ANNO,
+                    at,
+                    &[self.safe_varargs_symbol(), reason],
+                );
+            }
             return;
         }
+        if safe {
+            return;
+        }
+        let compact = compact.is_some();
         let Some(last) = header.components().last() else {
             return;
         };
@@ -600,7 +634,7 @@ impl Attr<'_, '_> {
                     "varargs",
                     crate::lint_messages::VARARGS_REDUNDANT_TRUSTME_ANNO,
                     at,
-                    &["SafeVarargs".to_string(), reason],
+                    &[self.safe_varargs_symbol(), reason],
                 );
             }
             return;

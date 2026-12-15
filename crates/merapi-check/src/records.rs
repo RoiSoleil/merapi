@@ -133,7 +133,7 @@ pub fn implicit_canonical(
         });
     }
     if let Some(header) = ast::RecordDecl::cast(decl.clone()).and_then(|r| r.header()) {
-        attr.check_record_varargs(minfo, &header, false);
+        attr.check_record_varargs(minfo, &header, None);
     }
     let assigns = attr.component_assignments(&params, pos);
     if cx.sources.options.value_classes() {
@@ -760,8 +760,10 @@ fn ecj_component_type_text(
         .find_map(ast::RecordDecl::cast)
         .and_then(|r| r.header())
         .and_then(|h| {
-            h.components()
-                .find(|c| c.name().is_some_and(|n| n.text() == name.as_str()))
+            h.components().find(|c| {
+                c.name()
+                    .is_some_and(|n| ast::token_name(&n) == name.as_str())
+            })
         })
         .and_then(|c| c.ty())
         .map(|t| {
@@ -786,15 +788,22 @@ fn ecj_component_type_text(
                 .filter(|tok| tok.kind() == merapi_syntax::SyntaxKind::IDENT)
                 .map(|tok| tok.text().to_string())
                 .collect();
-            let base_found = segments.first().is_some_and(|first| {
+            let simple_found = segments.first().is_some_and(|first| {
                 matches!(
                     cx.scope.lookup_type(first, t.syntax()),
                     crate::enter::Lookup::Found(_) | crate::enter::Lookup::TypeVar(..)
                 )
-            }) || cx
-                .sources
-                .find(cx.model, cx.scope.file_index, &segments.join("/"))
-                .is_some();
+            });
+            let package_len = if simple_found {
+                Some(0)
+            } else {
+                (1..=segments.len()).find_map(|i| {
+                    cx.sources
+                        .find(cx.model, cx.scope.file_index, &segments[..i].join("/"))
+                        .map(|_| i - 1)
+                })
+            };
+            let base_found = package_len.is_some();
             let mut depth = 0u32;
             let mut out = String::new();
             for ch in text
@@ -815,9 +824,13 @@ fn ecj_component_type_text(
                     .replace(&format!(" {sep}"), sep)
                     .replace(&format!("{sep} "), sep);
             }
-            let qualified = segments.join(".");
-            match (base_found, segments.last(), out.strip_prefix(&qualified)) {
-                (true, Some(last), Some(rest)) if segments.len() > 1 => format!("{last}{rest}"),
+            match package_len {
+                Some(n) if n > 0 => {
+                    let package = format!("{}.", segments[..n].join("."));
+                    out.strip_prefix(&package)
+                        .map(str::to_string)
+                        .unwrap_or(out)
+                }
                 _ => out,
             }
         })
@@ -846,10 +859,10 @@ pub fn illegal_component_names(
     header
         .components()
         .filter_map(|c| c.name())
-        .filter(|n| OBJECT_NO_ARG_METHODS.contains(&n.text()))
+        .filter(|n| OBJECT_NO_ARG_METHODS.contains(&&*ast::token_name(n)))
         .map(|n| {
             Diagnostic::error(messages::ILLEGAL_RECORD_COMPONENT_NAME)
-                .arg(n.text().to_string())
+                .arg(ast::token_name(&n).to_string())
                 .arg(record.clone())
                 .at(Span::new(cx.file, n.text_range()))
         })

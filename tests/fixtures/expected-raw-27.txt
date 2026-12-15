@@ -1143,6 +1143,7 @@ lints/raw-enclosing-member-types
 lints/rawtypes-class-argument
 lints/rawtypes-explicit-lambda-params
 lints/rawtypes-inherited-member-types
+lints/record-compact-safevarargs
 lints/record-component-deprecation
 lints/record-ctor-signature-order
 lints/record-varargs-heap-pollution
@@ -1173,6 +1174,7 @@ lints/unchecked-override-suppressed
 lints/unchecked-override-where
 lints/unchecked-raw-enclosing-inner
 lints/value-based-patched-sources
+lints/varargs
 lints/varargs-unsafe
 lints/werror-custom
 lints/werror-keys

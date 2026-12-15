@@ -5,3 +5,5 @@ record U(String s, Object equals) {
         return hashCode() + toString().length() + equals.hashCode();
     }
 }
+
+record V(int cl\u006fne) {}

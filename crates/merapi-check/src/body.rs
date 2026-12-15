@@ -271,7 +271,7 @@ pub fn method_with<'a>(
                 .find_map(ast::RecordDecl::cast)
                 .and_then(|r| r.header())
             {
-                attr.check_record_varargs(minfo, &header, true);
+                attr.check_record_varargs(minfo, &header, Some(c));
             }
         }
         _ => {}
