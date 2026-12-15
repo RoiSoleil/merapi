@@ -411,6 +411,7 @@ fn anonymous_and_local_cycle_sites_across_files_ignore_thread_count() {
         outputs.push(output);
     }
     let stderr = String::from_utf8_lossy(&outputs[0].stderr);
+    let stderr = merapi_diag::without_line_separator(&stderr, merapi_diag::LINE_SEPARATOR);
     assert!(
         stderr.starts_with("A1.java:1:46: compiler.err.cyclic.inheritance: pc.A.I\n"),
         "{stderr}"
@@ -474,6 +475,7 @@ fn enclosing_method_checks_against_busy_source_classes_ignore_thread_count() {
         outputs.push(output);
     }
     let stderr = String::from_utf8_lossy(&outputs[0].stderr);
+    let stderr = merapi_diag::without_line_separator(&stderr, merapi_diag::LINE_SEPARATOR);
     assert!(
         stderr.starts_with(
             "U1.java:2:18: compiler.err.cant.access: pc.Host$1L, (compiler.misc.bad.class.file.header: Host$1L.class, (compiler.misc.bad.enclosing.method: pc.Host$1L))\n\
