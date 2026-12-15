@@ -41,6 +41,7 @@ fn compile(source: &str, major_version: u16) -> Option<Vec<Vec<u8>>> {
             string_concat_inline: false,
             save_parameter_names: false,
             module_version: None,
+            explicit_files: usize::MAX,
         },
     );
     assert!(entered.diagnostics.is_empty());

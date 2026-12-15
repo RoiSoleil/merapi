@@ -1338,6 +1338,12 @@ impl Model {
         self.modular
     }
 
+    pub fn class_path_contains(&self, internal: &str) -> bool {
+        self.class_path[..self.unnamed_entries]
+            .iter()
+            .any(|cp| cp.contains(internal))
+    }
+
     pub fn class_path(&self) -> impl Iterator<Item = &std::path::Path> {
         self.class_path[..self.unnamed_entries]
             .iter()

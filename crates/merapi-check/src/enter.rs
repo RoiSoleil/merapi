@@ -263,6 +263,7 @@ pub struct CheckOptions {
     pub string_concat_inline: bool,
     pub save_parameter_names: bool,
     pub module_version: Option<Symbol>,
+    pub explicit_files: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -8281,8 +8282,13 @@ impl TypeScope<'_> {
         let Some(kind) = self.flat_name_nesting(c, name) else {
             return false;
         };
-        if self.sources.class_index(c).is_some() {
-            return true;
+        if let Some(i) = self.sources.class_index(c) {
+            let class = &self.sources.classes()[i];
+            return class.file < self.sources.options.explicit_files
+                || self.sources.files[class.file].module != ModuleId::UNNAMED
+                || !self
+                    .model
+                    .class_path_contains(self.model.class_name(c).as_str());
         }
         let Some(info) = self
             .model

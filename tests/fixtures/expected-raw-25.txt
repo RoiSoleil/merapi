@@ -326,6 +326,7 @@ basic/sieve
 basic/signature-polymorphic
 basic/source8-target8
 basic/sourcepath-case-sensitive
+basic/sourcepath-flat-binary-name
 basic/sourcepath-from-classpath
 basic/sourcepath-implicit
 basic/sourcepath-implicit-none

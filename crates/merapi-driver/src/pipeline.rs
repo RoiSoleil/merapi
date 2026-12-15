@@ -1724,6 +1724,7 @@ pub fn compile(
                     .module_version
                     .as_deref()
                     .map(merapi_span::Symbol::intern),
+                explicit_files: explicit,
                 warn_on_access: options
                     .flags
                     .iter()

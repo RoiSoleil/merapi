@@ -48,6 +48,7 @@ fn check(source: &str) -> Option<(Vec<ClassUnit>, Vec<Diagnostic>)> {
             string_concat_inline: false,
             save_parameter_names: false,
             module_version: None,
+            explicit_files: usize::MAX,
         },
     );
     let mut diagnostics = entered.diagnostics.clone();
@@ -104,6 +105,7 @@ fn check_inferred(source: &str) -> Option<Vec<Diagnostic>> {
             string_concat_inline: false,
             save_parameter_names: false,
             module_version: None,
+            explicit_files: usize::MAX,
         },
     );
     let mut diagnostics = entered.diagnostics.clone();
@@ -381,6 +383,7 @@ fn cyclic_supertype_annotation_applicability_skips_erroneous_targets() {
                 string_concat_inline: false,
                 save_parameter_names: false,
                 module_version: None,
+                explicit_files: usize::MAX,
             },
         );
         let mut diagnostics = entered.diagnostics.clone();
@@ -466,6 +469,7 @@ fn cyclic_type_variables_on_annotation_and_enum() {
                 string_concat_inline: false,
                 save_parameter_names: false,
                 module_version: None,
+                explicit_files: usize::MAX,
             },
         );
         let mut diagnostics = syntax_diags;
@@ -597,6 +601,7 @@ fn deeply_nested_code_is_discovered_on_small_worker_stacks() {
                 string_concat_inline: false,
                 save_parameter_names: false,
                 module_version: None,
+                explicit_files: usize::MAX,
             },
         )
     });
