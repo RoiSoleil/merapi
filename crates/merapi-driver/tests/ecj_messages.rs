@@ -15306,7 +15306,9 @@ fn ecj_files_text(files: &[(&str, &str)], args: &[&str]) -> Option<String> {
     };
     let work = tempfile::tempdir().unwrap();
     for (name, text) in files {
-        std::fs::write(work.path().join(name), text).unwrap();
+        let path = work.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
     }
     let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
         .current_dir(work.path())
@@ -15762,6 +15764,51 @@ Type arguments are not allowed here
 The type D4 that implements the sealed interface P4 should be a permitted subtype of P4
 ----------
 8 problems (8 errors)
+"#
+    );
+}
+
+#[test]
+fn qualified_inner_creation_of_invisible_member_types_reads_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[
+            (
+                "a/User.java",
+                "package a;\n\nimport p.A;\n\nclass User {\n    Object hidden = new A().new Hidden();\n    Object pkg = new A().new Pkg();\n    Object prot = new A().new Prot();\n    Object anon = new A().new Hidden() {};\n    Object open = new A().new Open();\n}\n\nclass Sub extends A {\n    Object prot = new A().new Prot();\n    Object own = this.new Prot();\n}\n",
+            ),
+            (
+                "p/A.java",
+                "package p;\n\npublic class A {\n    private class Hidden {\n        public Hidden() {}\n    }\n\n    class Pkg {\n        public Pkg() {}\n    }\n\n    protected class Prot {\n        public Prot() {}\n    }\n\n    public class Open {\n        public Open() {}\n    }\n}\n",
+            ),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. ERROR in a/User.java (at line 6)
+	Object hidden = new A().new Hidden();
+	                            ^^^^^^
+The type A.Hidden is not visible
+----------
+2. ERROR in a/User.java (at line 7)
+	Object pkg = new A().new Pkg();
+	                         ^^^
+The type A.Pkg is not visible
+----------
+3. ERROR in a/User.java (at line 8)
+	Object prot = new A().new Prot();
+	                          ^^^^
+The type A.Prot is not visible
+----------
+4. ERROR in a/User.java (at line 9)
+	Object anon = new A().new Hidden() {};
+	                          ^^^^^^
+The type A.Hidden is not visible
+----------
+4 problems (4 errors)
 "#
     );
 }
