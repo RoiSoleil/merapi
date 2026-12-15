@@ -27,7 +27,7 @@ fn is_type(kind: merapi_syntax::SyntaxKind) -> bool {
     )
 }
 
-fn type_children(node: &SyntaxNode) -> Vec<SyntaxNode> {
+pub(super) fn type_children(node: &SyntaxNode) -> Vec<SyntaxNode> {
     node.children().filter(|c| is_type(c.kind())).collect()
 }
 

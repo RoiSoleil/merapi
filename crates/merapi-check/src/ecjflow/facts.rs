@@ -956,6 +956,11 @@ struct Collect<'a> {
     owning: Option<&'a OwningNames<'a>>,
     nulls: Option<&'a Nulls<'a>>,
     null_bits: u32,
+    null_targets: std::cell::RefCell<FxHashMap<TextSize, NType>>,
+    null_lowers: std::cell::RefCell<FxHashMap<TextSize, (Vec<NType>, bool)>>,
+    null_return: Option<NType>,
+    null_yield: Option<NType>,
+    class: ClassId,
 }
 
 fn is_base(t: &Type) -> bool {
@@ -1593,6 +1598,46 @@ impl Collect<'_> {
     }
 
     fn stmt(&mut self, s: &Stmt) {
+        if let Some(n) = self.nulls {
+            match &s.kind {
+                StmtKind::Local {
+                    local,
+                    init: Some(init),
+                } if !self
+                    .locals
+                    .get(local.0 as usize)
+                    .is_none_or(|l| l.synthetic) =>
+                {
+                    if !n.type_use {
+                        let target = self.null_local(self.frame, local.0);
+                        self.null_targets.get_mut().insert(init.pos, target);
+                    } else if self.local_is_var(local.0) {
+                        let ty = self.ntype(init);
+                        let pos = self.locals[local.0 as usize].pos;
+                        let nf = self.facts.nulls.get_or_insert_with(Default::default);
+                        nf.decls.insert(pos, ty);
+                    } else {
+                        let target = self.null_local(self.frame, local.0);
+                        self.null_targets.get_mut().insert(init.pos, target);
+                    }
+                }
+                StmtKind::Return(Some(e)) => {
+                    if let Some(r) = self.null_return.clone() {
+                        self.null_targets.get_mut().insert(e.pos, r);
+                    }
+                }
+                StmtKind::Yield { value, .. } => {
+                    if let Some(r) = self.null_yield.clone() {
+                        self.null_targets.get_mut().insert(value.pos, r);
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.stmt_inner(s);
+    }
+
+    fn stmt_inner(&mut self, s: &Stmt) {
         if let StmtKind::Try(t) = &s.kind {
             self.try_stmt(t);
             return;
@@ -1812,16 +1857,47 @@ impl Collect<'_> {
                         }
                     }
                 }
+                let lambda_target = self.null_targets.get_mut().get(&e.pos).cloned();
+                let lambda_return = self.nulls.filter(|n| n.type_use).and_then(|n| {
+                    let ret = n
+                        .method(l.func.iface, l.func.sam_name, l.func.sam_desc)
+                        .map(|mn| mn.ret.clone())?;
+                    if !has_type_var(&ret) {
+                        return Some(ret);
+                    }
+                    let sup = n.as_super(lambda_target.as_ref()?, l.func.iface)?;
+                    let NKind::Class { args, .. } = &sup.kind else {
+                        return None;
+                    };
+                    let params = n.class_params(l.func.iface);
+                    if params.len() != args.len()
+                        || args.iter().any(|a| matches!(a.kind, NKind::Wildcard(..)))
+                    {
+                        return None;
+                    }
+                    let map: Vec<_> = params.into_iter().zip(args.iter().cloned()).collect();
+                    let ret = n.subst(&ret, &map);
+                    (!has_type_var(&ret)).then_some(ret)
+                });
+                if let Some(r) = &lambda_return {
+                    let nf = self.facts.nulls.get_or_insert_with(Default::default);
+                    nf.lambda_returns.entry(e.pos).or_insert_with(|| r.clone());
+                }
+                let saved_return = std::mem::replace(&mut self.null_return, lambda_return);
                 let saved = std::mem::take(&mut self.tries);
                 self.block(&l.body);
                 self.tries = saved;
+                self.null_return = saved_return;
             }
             ExprKind::Switch(sw) => {
                 let wrapper = Stmt {
                     kind: StmtKind::Switch(sw.clone()),
                     pos: e.pos,
                 };
+                let target = self.null_targets.get_mut().get(&e.pos).cloned();
+                let saved = std::mem::replace(&mut self.null_yield, target);
                 self.stmt(&wrapper);
+                self.null_yield = saved;
             }
             ExprKind::Let { stmts, .. } => {
                 for s in stmts {
@@ -1842,6 +1918,9 @@ impl Collect<'_> {
         let Some(mn) = n.method(class, m.name, m.descriptor) else {
             return;
         };
+        if n.type_use {
+            self.null_return = Some(mn.ret.clone());
+        }
         let nf = self.facts.nulls.get_or_insert_with(Default::default);
         nf.returns.entry(m.pos).or_insert_with(|| mn.ret.clone());
         let declared: Vec<&LocalVar> = m
@@ -2001,6 +2080,112 @@ impl Collect<'_> {
         }
     }
 
+    fn local_is_var(&self, id: u32) -> bool {
+        use merapi_syntax::ast::{self, AstNode};
+        let Some(l) = self.locals.get(id as usize) else {
+            return false;
+        };
+        let Some(n) = self.nulls else {
+            return false;
+        };
+        let Some(node) = n
+            .sources
+            .class_index(self.class)
+            .and_then(|i| n.sources.class_node(i))
+        else {
+            return false;
+        };
+        if !node.text_range().contains(l.pos) {
+            return false;
+        }
+        let Some(tok) = node.token_at_offset(l.pos).right_biased() else {
+            return false;
+        };
+        tok.parent()
+            .filter(|d| d.kind() == merapi_syntax::SyntaxKind::VARIABLE_DECLARATOR)
+            .and_then(|d| d.parent())
+            .and_then(ast::LocalVarDecl::cast)
+            .and_then(|d| d.ty())
+            .is_some_and(|t| matches!(t, ast::Type::ClassType(c) if crate::attr::is_var(&c)))
+    }
+
+    fn explicit_type_args(&self, e: &Expr) -> bool {
+        use merapi_syntax::ast::{self, AstNode};
+        let ExprKind::Invoke { method, .. } = &e.kind else {
+            return false;
+        };
+        let Some(n) = self.nulls else {
+            return false;
+        };
+        let Some(node) = n
+            .sources
+            .class_index(self.class)
+            .and_then(|i| n.sources.class_node(i))
+        else {
+            return false;
+        };
+        if !node.text_range().contains(e.pos) {
+            return false;
+        }
+        let Some(tok) = node.token_at_offset(e.pos).right_biased() else {
+            return false;
+        };
+        tok.parent_ancestors()
+            .filter_map(ast::MethodCall::cast)
+            .filter(|c| crate::attr::pref(c.syntax()) == e.pos)
+            .filter(|c| {
+                c.name()
+                    .is_some_and(|t| ast::token_name(&t) == method.name.as_str())
+            })
+            .any(|c| c.type_arguments().is_some())
+            || tok
+                .parent_ancestors()
+                .filter(|r| {
+                    r.kind() == merapi_syntax::SyntaxKind::METHOD_REF
+                        && crate::attr::pref(r) == e.pos
+                })
+                .any(|r| {
+                    r.children()
+                        .any(|c| c.kind() == merapi_syntax::SyntaxKind::TYPE_ARGUMENTS)
+                })
+    }
+
+    fn explicit_type_arg_nodes(&self, e: &Expr) -> Option<(usize, Vec<merapi_syntax::SyntaxNode>)> {
+        use merapi_syntax::ast::{self, AstNode};
+        let ExprKind::Invoke { method, .. } = &e.kind else {
+            return None;
+        };
+        let n = self.nulls?;
+        let index = n.sources.class_index(self.class)?;
+        let node = n.sources.class_node(index)?;
+        if !node.text_range().contains(e.pos) {
+            return None;
+        }
+        let tok = node.token_at_offset(e.pos).right_biased()?;
+        let targs = tok
+            .parent_ancestors()
+            .filter_map(ast::MethodCall::cast)
+            .filter(|c| crate::attr::pref(c.syntax()) == e.pos)
+            .filter(|c| {
+                c.name()
+                    .is_some_and(|t| ast::token_name(&t) == method.name.as_str())
+            })
+            .find_map(|c| c.type_arguments().map(|t| t.syntax().clone()))
+            .or_else(|| {
+                tok.parent_ancestors()
+                    .filter(|r| {
+                        r.kind() == merapi_syntax::SyntaxKind::METHOD_REF
+                            && crate::attr::pref(r) == e.pos
+                    })
+                    .find_map(|r| {
+                        r.children()
+                            .find(|c| c.kind() == merapi_syntax::SyntaxKind::TYPE_ARGUMENTS)
+                    })
+            })?;
+        let file_index = n.sources.classes()[index].file;
+        Some((file_index, super::nullbounds::type_children(&targs)))
+    }
+
     fn null_call_types(
         &self,
         e: &Expr,
@@ -2046,15 +2231,128 @@ impl Collect<'_> {
         if !mn.type_params.is_empty()
             && let ExprKind::Invoke { args, .. } = &e.kind
         {
-            let mut bindings: Vec<Binding> = Vec::new();
-            for (p, a) in mn.params.iter().zip(args.iter()) {
-                let p = n.subst(p, &map);
-                let provided = self.ntype_with(a, true);
-                unify(&p, &provided, &mn.type_params, false, &mut bindings);
+            let explicit = self.explicit_type_args(e);
+            let target = self.null_targets.borrow().get(&e.pos).cloned();
+            let arg_ps = arg_params(&mn.params, args, mn.varargs);
+            if n.type_use && !explicit {
+                let mut pairs: Vec<(NType, &Expr)> = Vec::new();
+                for (i, (p, a)) in arg_ps.iter().zip(args.iter()).enumerate() {
+                    match (&a.kind, &p.kind) {
+                        (ExprKind::ArrayLiteral { elements }, NKind::Array(c))
+                            if mn.varargs && i + 1 == mn.params.len() && a.pos == e.pos =>
+                        {
+                            pairs.extend(elements.iter().map(|el| ((**c).clone(), el)));
+                        }
+                        _ => pairs.push((p.clone(), a)),
+                    }
+                }
+                let mut inf = Inference::new(n, &mn.type_params);
+                let recursive = target
+                    .as_ref()
+                    .is_some_and(|t| mentions_vars(t, &mn.type_params))
+                    || pairs
+                        .iter()
+                        .any(|(_, a)| mentions_vars(&n.from_type(&a.ty), &mn.type_params));
+                inf.recursive = recursive;
+                if let Some(target) = target {
+                    inf.reduce(&n.subst(&mn.ret, &map), &target, Rel::Upper);
+                    let substituted: Vec<NType> =
+                        pairs.iter().map(|(p, _)| n.subst(p, &map)).collect();
+                    let seeds = inf.seeds(&substituted, &map);
+                    let mut targets = self.null_targets.borrow_mut();
+                    for (seed, (_, a)) in seeds.into_iter().zip(pairs.iter()) {
+                        if let Some(seed) = seed {
+                            targets.entry(a.pos).or_insert(seed);
+                        }
+                    }
+                }
+                for (p, a) in &pairs {
+                    let p = n.subst(p, &map);
+                    let provided = self.ntype_with(a, true);
+                    if let Some((lowers, contained)) = self.null_lowers.borrow().get(&a.pos) {
+                        if !(*contained && matches!(p.kind, NKind::Var(_))) {
+                            for l in lowers {
+                                inf.fixing = false;
+                                inf.reduce(&p, l, Rel::Lower);
+                            }
+                        }
+                    } else {
+                        inf.fixing = true;
+                        inf.reduce(&p, &provided, Rel::Lower);
+                        inf.fixing = false;
+                    }
+                }
+                if mentions_vars(&mn.ret, &mn.type_params) {
+                    let lowers = inf.return_lowers(&mn.ret);
+                    self.null_lowers.borrow_mut().insert(e.pos, lowers);
+                }
+                map.extend(inf.resolve());
+            } else if explicit {
+                let mut bindings: Vec<Binding> = Vec::new();
+                let ret = n.subst(&mn.ret, &map);
+                unify(
+                    &ret,
+                    &n.from_type(&e.ty),
+                    &mn.type_params,
+                    true,
+                    &mut bindings,
+                );
+                if let ExprKind::Invoke { param_types, .. } = &e.kind {
+                    for (p, t) in mn.params.iter().zip(param_types.iter()) {
+                        let p = n.subst(p, &map);
+                        unify(&p, &n.from_type(t), &mn.type_params, true, &mut bindings);
+                    }
+                }
+                let mut resolved = resolve_bindings(bindings);
+                if n.type_use
+                    && let Some((file_index, nodes)) = self.explicit_type_arg_nodes(e)
+                    && nodes.len() == mn.type_params.len()
+                {
+                    for (v, node) in mn.type_params.iter().zip(nodes.iter()) {
+                        if let Some((_, ty)) = resolved.iter_mut().find(|(w, _)| w == v) {
+                            super::nullbounds::annotate(n, n.sources, file_index, ty, node);
+                            n.apply_defaults(ty, self.null_bits, super::nulls::LOC_TYPE_ARGUMENT);
+                        }
+                    }
+                }
+                map.extend(resolved);
+            } else {
+                let mut bindings: Vec<Binding> = Vec::new();
+                for (p, a) in mn.params.iter().zip(args.iter()) {
+                    let p = n.subst(p, &map);
+                    let provided = self.ntype_with(a, true);
+                    unify(&p, &provided, &mn.type_params, false, &mut bindings);
+                }
+                if let (Some(target), NKind::Var(v)) = (&target, &mn.ret.kind)
+                    && mn.type_params.contains(v)
+                    && !bindings.iter().any(|b| b.var == *v)
+                    && matches!(target.kind, NKind::Class { .. } | NKind::Array(_))
+                {
+                    let mut t = target.clone();
+                    t.tag &= !super::nulls::MASK;
+                    t.anno = None;
+                    bindings.push(Binding {
+                        var: *v,
+                        ty: t,
+                        exact: false,
+                        hints: 0,
+                    });
+                }
+                map.extend(resolve_bindings(bindings));
             }
-            map.extend(resolve_bindings(bindings));
         }
-        let erase = |t: &NType| erase_vars(&n.subst(t, &map), &mn.type_params);
+        let recursive = n.type_use
+            && map
+                .iter()
+                .any(|(v, t)| mn.type_params.contains(v) && mentions_vars(t, &mn.type_params));
+        let erase = |t: &NType| {
+            let t = n.subst(t, &map);
+            if recursive {
+                t
+            } else {
+                erase_vars(&t, &mn.type_params)
+            }
+        };
         let params = mn.params.iter().map(erase).collect();
         let mut ret = capture_top(erase(&mn.ret));
         if let ExprKind::Invoke { method, .. } = &e.kind
@@ -2113,6 +2411,29 @@ impl Collect<'_> {
                     } else {
                         None
                     };
+                    if n.type_use
+                        && let ExprKind::Invoke { args, .. } | ExprKind::New { args, .. } = &e.kind
+                        && (args.len() == params.len() || mn.varargs)
+                    {
+                        let targets = self.null_targets.get_mut();
+                        let declared = arg_params(&mn.params, args, mn.varargs);
+                        let substituted = arg_params(&params, args, mn.varargs);
+                        for ((a, p), d) in args.iter().zip(substituted.iter()).zip(declared.iter())
+                        {
+                            if let (ExprKind::ArrayLiteral { elements }, NKind::Array(c)) =
+                                (&a.kind, &p.kind)
+                                && a.pos == e.pos
+                            {
+                                if !mentions_vars(d, &mn.type_params) {
+                                    for el in elements {
+                                        targets.entry(el.pos).or_insert_with(|| (**c).clone());
+                                    }
+                                }
+                            } else if !mentions_vars(d, &mn.type_params) {
+                                targets.entry(a.pos).or_insert_with(|| p.clone());
+                            }
+                        }
+                    }
                     let nf = self.facts.nulls.get_or_insert_with(Default::default);
                     nf.calls.entry(e.pos).or_insert(NullCall {
                         params,
@@ -2124,6 +2445,31 @@ impl Collect<'_> {
                         legacy,
                     });
                 }
+            }
+            ExprKind::Conditional {
+                then, otherwise, ..
+            } if n.type_use => {
+                let targets = self.null_targets.get_mut();
+                if let Some(t) = targets.get(&e.pos).cloned() {
+                    targets.entry(then.pos).or_insert_with(|| t.clone());
+                    targets.entry(otherwise.pos).or_insert(t);
+                }
+            }
+            ExprKind::ArrayLiteral { elements } if n.type_use => {
+                let targets = self.null_targets.get_mut();
+                if let Some(NType {
+                    kind: NKind::Array(c),
+                    ..
+                }) = targets.get(&e.pos).cloned()
+                {
+                    for el in elements {
+                        targets.entry(el.pos).or_insert_with(|| (*c).clone());
+                    }
+                }
+            }
+            ExprKind::Assign { target, value } if n.type_use => {
+                let ty = self.ntype(target);
+                self.null_targets.get_mut().entry(value.pos).or_insert(ty);
             }
             ExprKind::Field { field, .. } | ExprKind::StaticField { field, .. } => {
                 if let Some(f) = n.field(field.owner, field.name) {
@@ -2158,15 +2504,19 @@ fn unify(
     use super::nulls::MASK;
     match (&param.kind, &provided.kind) {
         (NKind::Var(v), _) if vars.contains(v) => {
-            if param.tag & MASK != 0
-                || matches!(
-                    provided.kind,
-                    NKind::Null | NKind::Other | NKind::Prim(_) | NKind::Void | NKind::Wildcard(..)
-                )
-            {
+            if matches!(
+                provided.kind,
+                NKind::Null | NKind::Other | NKind::Prim(_) | NKind::Void | NKind::Wildcard(..)
+            ) {
                 return;
             }
-            let hints = provided.tag & MASK;
+            let provided = &{
+                let mut p = provided.clone();
+                p.tag &= !MASK;
+                p.anno = None;
+                p
+            };
+            let hints = 0;
             match out.iter_mut().find(|b| b.var == *v) {
                 Some(b) => {
                     b.hints |= hints;
@@ -2200,6 +2550,419 @@ fn unify(
         (NKind::Array(a), NKind::Array(b)) => unify(a, b, vars, exact, out),
         _ => {}
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Rel {
+    Same,
+    Lower,
+    Upper,
+}
+
+struct Bound {
+    rel: Rel,
+    ty: NType,
+    orig: NType,
+    hints: u8,
+    fixed: bool,
+}
+
+struct VarState {
+    var: merapi_model::TypeVarId,
+    var_bits: u8,
+    hints: u8,
+    bounds: Vec<Bound>,
+    declared: usize,
+}
+
+struct Inference<'n, 'a> {
+    n: &'n Nulls<'a>,
+    vars: Vec<VarState>,
+    fixing: bool,
+    recursive: bool,
+}
+
+impl<'n, 'a> Inference<'n, 'a> {
+    fn new(n: &'n Nulls<'a>, type_params: &[merapi_model::TypeVarId]) -> Self {
+        use super::nulls::{MASK, NONNULL, NULLABLE};
+        let vars = type_params
+            .iter()
+            .map(|&v| {
+                let (class_bound, interfaces) = n.var_bounds(v);
+                let first = class_bound.clone().or_else(|| interfaces.first().cloned());
+                let first_bits = first.as_ref().map_or(0, |b| b.tag & MASK);
+                let var_bits = (n.var_tag(v) & MASK) | (first_bits & NONNULL);
+                let hints = first_bits & NULLABLE;
+                let mut state = VarState {
+                    var: v,
+                    var_bits,
+                    hints,
+                    bounds: Vec::new(),
+                    declared: 0,
+                };
+                let declared: Vec<NType> = class_bound.into_iter().chain(interfaces).collect();
+                let declared = if declared.is_empty() {
+                    vec![NType::plain(NKind::Class {
+                        class: n.model.object_class(),
+                        args: Vec::new(),
+                        outer: None,
+                    })]
+                } else {
+                    declared
+                };
+                for b in declared {
+                    if !mentions_vars(&b, type_params) {
+                        Self::add_to(&mut state, var_bits, b, Rel::Upper, false);
+                    }
+                }
+                state.declared = state.bounds.len();
+                state
+            })
+            .collect();
+        Inference {
+            n,
+            vars,
+            fixing: false,
+            recursive: false,
+        }
+    }
+
+    fn add_to(state: &mut VarState, left_bits: u8, ty: NType, rel: Rel, fixed: bool) {
+        use super::nulls::{MASK, NONNULL, NULLABLE};
+        let orig = ty.clone();
+        let mut ty = ty;
+        let right = ty.tag & MASK;
+        if (left_bits | right) != 0 {
+            if left_bits == right {
+                ty.tag &= !MASK;
+                ty.anno = None;
+            } else {
+                let mask = match rel {
+                    Rel::Same => MASK,
+                    Rel::Upper => NONNULL,
+                    Rel::Lower => NULLABLE,
+                };
+                state.hints |= right & mask;
+            }
+        }
+        state.bounds.push(Bound {
+            rel,
+            ty,
+            orig,
+            hints: 0,
+            fixed,
+        });
+    }
+
+    fn state(&mut self, v: merapi_model::TypeVarId) -> Option<&mut VarState> {
+        self.vars.iter_mut().find(|s| s.var == v)
+    }
+
+    fn is_var(&self, v: merapi_model::TypeVarId) -> bool {
+        self.vars.iter().any(|s| s.var == v)
+    }
+
+    fn reduce(&mut self, param: &NType, other: &NType, rel: Rel) {
+        use super::nulls::{MASK, NULLABLE};
+        match (&param.kind, &other.kind) {
+            (NKind::Var(v), _) if self.is_var(*v) => {
+                let left = param.tag & MASK;
+                let proper =
+                    self.recursive || !self.vars.iter().any(|s| mentions_vars(other, &[s.var]));
+                let fixing = self.fixing;
+                let Some(state) = self.state(*v) else {
+                    return;
+                };
+                match &other.kind {
+                    NKind::Null => {
+                        if rel == Rel::Lower && left == 0 {
+                            state.hints |= NULLABLE;
+                        }
+                    }
+                    NKind::Other | NKind::Prim(_) | NKind::Void | NKind::Wildcard(..) => {}
+                    _ if !proper => {}
+                    NKind::Var(_) if rel == Rel::Same && other.tag & MASK == 0 => {
+                        state.hints = MASK;
+                        Self::add_to(state, left, other.clone(), rel, fixing);
+                    }
+                    _ => Self::add_to(state, left, other.clone(), rel, fixing),
+                }
+            }
+            (NKind::Class { class: a, .. }, NKind::Class { class: b, .. }) => {
+                let (p, o) = match rel {
+                    Rel::Same if a == b => (param.clone(), other.clone()),
+                    Rel::Lower => match self.n.as_super(other, *a) {
+                        Some(o) => (param.clone(), o),
+                        None => return,
+                    },
+                    Rel::Upper => match self.n.as_super(param, *b) {
+                        Some(p) => (p, other.clone()),
+                        None => return,
+                    },
+                    _ => return,
+                };
+                let (NKind::Class { args: pa, .. }, NKind::Class { args: oa, .. }) =
+                    (&p.kind, &o.kind)
+                else {
+                    return;
+                };
+                if pa.len() != oa.len() {
+                    return;
+                }
+                for (x, y) in pa.iter().zip(oa.iter()) {
+                    self.contain(x, y, rel);
+                }
+            }
+            (NKind::Array(c), NKind::Array(d)) => self.reduce(c, d, rel),
+            _ => {}
+        }
+    }
+
+    fn contain(&mut self, x: &NType, y: &NType, rel: Rel) {
+        let (inner, outer, flip) = match rel {
+            Rel::Upper => (x, y, true),
+            _ => (y, x, false),
+        };
+        match &outer.kind {
+            NKind::Wildcard(1, Some(b)) if self.n.is_object(b) => {}
+            NKind::Wildcard(k, Some(b)) => {
+                let bound = match &inner.kind {
+                    NKind::Wildcard(ik, Some(ib)) if ik == k => ib.as_ref(),
+                    NKind::Wildcard(..) => return,
+                    _ => inner,
+                };
+                let extends = *k != 2;
+                let r = if extends == flip {
+                    Rel::Upper
+                } else {
+                    Rel::Lower
+                };
+                if flip {
+                    self.reduce(bound, b, r);
+                } else {
+                    self.reduce(b, bound, r);
+                }
+            }
+            NKind::Wildcard(_, None) => {}
+            _ => {
+                if matches!(inner.kind, NKind::Wildcard(..)) {
+                    return;
+                }
+                if flip {
+                    self.reduce(inner, outer, Rel::Same);
+                } else {
+                    self.reduce(outer, inner, Rel::Same);
+                }
+            }
+        }
+    }
+
+    fn seeds(
+        &self,
+        params: &[NType],
+        map: &[(merapi_model::TypeVarId, NType)],
+    ) -> Vec<Option<NType>> {
+        use super::nulls::MASK;
+        let mut seeded = map.to_vec();
+        for s in &self.vars {
+            if let Some(b) = s.bounds[s.declared..].iter().find(|b| b.rel == Rel::Same) {
+                seeded.push((s.var, b.ty.clone()));
+            }
+        }
+        params
+            .iter()
+            .map(|p| {
+                let p = match &p.kind {
+                    NKind::Var(v) if p.tag & MASK == 0 => self
+                        .vars
+                        .iter()
+                        .find(|s| s.var == *v)
+                        .and_then(|s| s.bounds[s.declared..].iter().find(|b| b.rel == Rel::Upper))
+                        .map_or_else(|| self.n.subst(p, &seeded), |b| b.ty.clone()),
+                    _ => {
+                        let mut open = seeded.clone();
+                        for s in &self.vars {
+                            if seeded.iter().any(|(v, _)| *v == s.var) {
+                                continue;
+                            }
+                            let upper = s.bounds[s.declared..]
+                                .iter()
+                                .find(|b| b.rel == Rel::Upper)
+                                .map(|b| Box::new(b.ty.clone()));
+                            let kind = if upper.is_some() { 1 } else { 0 };
+                            open.push((s.var, NType::plain(NKind::Wildcard(kind, upper))));
+                        }
+                        let q = self.n.subst(p, &open);
+                        if matches!(q.kind, NKind::Wildcard(..)) {
+                            self.n.subst(p, &seeded)
+                        } else {
+                            q
+                        }
+                    }
+                };
+                let vars: Vec<_> = self.vars.iter().map(|s| s.var).collect();
+                (!mentions_vars(&p, &vars)).then_some(p)
+            })
+            .collect()
+    }
+
+    fn return_lowers(&self, ret: &NType) -> (Vec<NType>, bool) {
+        use super::nulls::MASK;
+        let vars: Vec<_> = self.vars.iter().map(|s| s.var).collect();
+        match &ret.kind {
+            NKind::Var(v) if ret.tag & MASK == 0 => self
+                .vars
+                .iter()
+                .find(|s| s.var == *v)
+                .map(|s| {
+                    let l = s.bounds[s.declared..]
+                        .iter()
+                        .filter(|b| b.rel == Rel::Lower)
+                        .map(|b| b.orig.clone())
+                        .collect();
+                    (l, false)
+                })
+                .unwrap_or_default(),
+            _ => {
+                let same: Vec<_> = self
+                    .vars
+                    .iter()
+                    .filter_map(|s| {
+                        s.bounds[s.declared..]
+                            .iter()
+                            .find(|b| b.rel == Rel::Same)
+                            .map(|b| (s.var, b.orig.clone()))
+                    })
+                    .collect();
+                let t = self.n.subst(ret, &same);
+                if !mentions_vars(&t, &vars) {
+                    return (vec![t], false);
+                }
+                let lower: Vec<_> = self
+                    .vars
+                    .iter()
+                    .filter_map(|s| {
+                        let mut l = s.bounds[s.declared..]
+                            .iter()
+                            .filter(|b| b.rel == Rel::Lower);
+                        match (l.next(), l.next()) {
+                            (Some(b), None) => Some((s.var, b.orig.clone())),
+                            _ => None,
+                        }
+                    })
+                    .collect();
+                let t = self.n.subst(&t, &lower);
+                if mentions_vars(&t, &vars) {
+                    (Vec::new(), true)
+                } else {
+                    (vec![t], true)
+                }
+            }
+        }
+    }
+
+    fn resolve(mut self) -> Vec<(merapi_model::TypeVarId, NType)> {
+        use super::nulls::MASK;
+        let mut out = Vec::new();
+        let n = self.n;
+        for s in &mut self.vars {
+            let len = s.bounds.len();
+            for i in 0..len {
+                for j in (i + 1)..len {
+                    let (a, b) = (s.bounds[i].rel, s.bounds[j].rel);
+                    let related = match (a, b) {
+                        (Rel::Same, Rel::Upper) => s.bounds[i].fixed,
+                        (Rel::Upper, Rel::Same) => s.bounds[j].fixed,
+                        (Rel::Upper, Rel::Upper) => false,
+                        _ => true,
+                    };
+                    if !related {
+                        continue;
+                    }
+                    let h = (s.bounds[i].ty.tag | s.bounds[j].ty.tag) & MASK;
+                    s.bounds[i].hints |= h;
+                    s.bounds[j].hints |= h;
+                }
+            }
+            if s.hints == 0
+                && s.bounds.len() == s.declared
+                && s.bounds.iter().all(|b| n.is_object(&b.ty))
+            {
+                continue;
+            }
+            let all_hints = s.bounds.iter().fold(s.hints, |acc, b| acc | b.hints);
+            let same: Vec<&Bound> = s.bounds.iter().filter(|b| b.rel == Rel::Same).collect();
+            let inst = if let Some(first) = same.first() {
+                let mut ty = first.ty.clone();
+                let bits = same.iter().fold(0, |acc, b| acc | (b.ty.tag & MASK));
+                set_bits(&mut ty, instantiation_bits(bits, s.var_bits));
+                ty
+            } else {
+                let lower: Vec<&Bound> = s.bounds.iter().filter(|b| b.rel == Rel::Lower).collect();
+                if !lower.is_empty() {
+                    let hints = lower.iter().fold(s.hints, |acc, b| acc | b.hints);
+                    let tys: Vec<NType> =
+                        lower.iter().map(|b| use_null_hints(&b.ty, hints)).collect();
+                    let mut ty = tys[0].clone();
+                    let bits = tys.iter().fold(0, |acc, t| acc | (t.tag & MASK));
+                    set_bits(&mut ty, instantiation_bits(bits, s.var_bits));
+                    ty
+                } else {
+                    let upper: Vec<&Bound> =
+                        s.bounds.iter().filter(|b| b.rel == Rel::Upper).collect();
+                    let hints = upper.iter().fold(s.hints, |acc, b| acc | (b.ty.tag & MASK));
+                    let tys: Vec<NType> =
+                        upper.iter().map(|b| use_null_hints(&b.ty, hints)).collect();
+                    let glb = tys.iter().position(|t| {
+                        tys.iter().all(|o| match &o.kind {
+                            NKind::Class { class, .. } => n.as_super(t, *class).is_some(),
+                            _ => true,
+                        })
+                    });
+                    let Some(mut ty) = tys.get(glb.unwrap_or(0)).cloned() else {
+                        continue;
+                    };
+                    let bits = ty.tag & MASK;
+                    set_bits(&mut ty, instantiation_bits(bits, s.var_bits));
+                    ty
+                }
+            };
+            let inst = if inst.tag & MASK == 0 {
+                use_null_hints(&inst, all_hints)
+            } else {
+                inst
+            };
+            out.push((s.var, inst));
+        }
+        out
+    }
+}
+
+fn instantiation_bits(type_bits: u8, var_bits: u8) -> u8 {
+    use super::nulls::MASK;
+    let all = (type_bits | var_bits) & MASK;
+    if all == MASK { var_bits } else { all }
+}
+
+fn set_bits(ty: &mut NType, bits: u8) {
+    use super::nulls::MASK;
+    if ty.tag & MASK != bits {
+        ty.tag = (ty.tag & !MASK) | bits;
+        if bits == 0 {
+            ty.anno = None;
+        }
+    }
+}
+
+fn use_null_hints(ty: &NType, hints: u8) -> NType {
+    use super::nulls::{MASK, NONNULL, NULLABLE};
+    let mut ty = ty.clone();
+    if hints == MASK {
+        set_bits(&mut ty, 0);
+    } else if hints == NONNULL || hints == NULLABLE {
+        set_bits(&mut ty, hints);
+    }
+    ty
 }
 
 fn resolve_bindings(bindings: Vec<Binding>) -> Vec<(merapi_model::TypeVarId, NType)> {
@@ -2250,6 +3013,41 @@ fn capture_top(nt: NType) -> NType {
         }
         NKind::Wildcard(..) => NType::other(),
         _ => nt,
+    }
+}
+
+fn arg_params(params: &[NType], args: &[Expr], varargs: bool) -> Vec<NType> {
+    let Some(last) = params.len().checked_sub(1).filter(|_| varargs) else {
+        return params.to_vec();
+    };
+    let whole = args.len() == params.len()
+        && args
+            .last()
+            .is_some_and(|a| matches!(a.ty, Type::Array(_) | Type::Null));
+    args.iter()
+        .enumerate()
+        .filter_map(|(i, _)| {
+            if i < last || whole {
+                return params.get(i).cloned();
+            }
+            match &params[last].kind {
+                NKind::Array(c) => Some((**c).clone()),
+                _ => Some(NType::other()),
+            }
+        })
+        .collect()
+}
+
+fn mentions_vars(nt: &NType, vars: &[merapi_model::TypeVarId]) -> bool {
+    match &nt.kind {
+        NKind::Var(v) => vars.contains(v),
+        NKind::Class { args, outer, .. } => {
+            args.iter().any(|a| mentions_vars(a, vars))
+                || outer.as_ref().is_some_and(|o| mentions_vars(o, vars))
+        }
+        NKind::Array(c) => mentions_vars(c, vars),
+        NKind::Wildcard(_, b) => b.as_ref().is_some_and(|b| mentions_vars(b, vars)),
+        _ => false,
     }
 }
 
@@ -2381,6 +3179,11 @@ pub fn collect(
                 owning,
                 nulls,
                 null_bits: 0,
+                null_targets: Default::default(),
+                null_lowers: Default::default(),
+                null_return: None,
+                null_yield: None,
+                class: unit.class,
             };
             if let Some(n) = nulls {
                 c.null_bits = n.method_default(unit.class, m.name, m.descriptor);
@@ -2415,8 +3218,18 @@ pub fn collect(
                             n.field_default(unit.class, field.name)
                                 .unwrap_or_else(|| n.class_default(unit.class))
                         }),
+                        null_targets: Default::default(),
+                        null_lowers: Default::default(),
+                        null_return: None,
+                        null_yield: None,
+                        class: unit.class,
                     };
                     c.declare_all();
+                    if let Some(n) = nulls.filter(|n| n.type_use)
+                        && let Some(f) = n.field(unit.class, field.name)
+                    {
+                        c.null_targets.get_mut().insert(value.pos, f.ty.clone());
+                    }
                     c.expr(value);
                 }
                 Initializer::Block {
@@ -2437,6 +3250,11 @@ pub fn collect(
                         owning,
                         nulls,
                         null_bits: nulls.map_or(0, |n| n.class_default(unit.class)),
+                        null_targets: Default::default(),
+                        null_lowers: Default::default(),
+                        null_return: None,
+                        null_yield: None,
+                        class: unit.class,
                     };
                     c.declare_all();
                     c.block(body);

@@ -95,6 +95,22 @@ public class X {
 }
 "#;
 
+const VARARGS_TARGETS: &str = r#"import java.util.*;
+import org.eclipse.jdt.annotation.*;
+@NonNullByDefault
+public class V {
+  static Object[] join(@Nullable Object... xs) { return new Object[0]; }
+  static <T> T id(T t) { return t; }
+  static void take(@NonNull String... xs) {}
+  void m(String s, @Nullable String ns) {
+    Object[] r = join(id(s));
+    Object[] q = join(id(ns), s);
+    take(id(ns));
+    take("a", ns);
+  }
+}
+"#;
+
 fn write(root: &Path, path: &str, text: &str) {
     let file = root.join(path);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -965,6 +981,211 @@ fn allocations_do_not_drive_inference_and_array_bounds_stay_silent() {
         == "Null type safety (type annotations): The expression of type 'ArrayList<T>' needs unchecked conversion to conform to 'ArrayList<@NonNull T>'"));
 }
 
+const TARGET_INFERENCE: &str = r#"import java.util.*;
+import org.eclipse.jdt.annotation.*;
+@NonNullByDefault
+class A {
+	static <X> List<X> wrap(X x) { return new ArrayList<>(); }
+	List<@Nullable Object> f = wrap(new Object());
+	List<@Nullable Object> g = new ArrayList<>();
+	List<@Nullable Object> r() { return wrap(new Object()); }
+	void take(List<@Nullable Object> l) {}
+	void m(@Nullable String s) {
+		List<@Nullable Object> l = wrap(new Object());
+		l = wrap(new Object());
+		g = wrap(new Object());
+		take(wrap(new Object()));
+		List<@NonNull String> n = wrap(s);
+	}
+}
+"#;
+
+#[test]
+fn generic_invocations_infer_nullness_from_their_target() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let problems = type_use_problems(&jdk, "A", TARGET_INFERENCE);
+    let nulls: Vec<&String> = problems.iter().filter(|l| l.starts_with("Null")).collect();
+    assert_eq!(
+        nulls,
+        [
+            "Null type mismatch (type annotations): required '@NonNull String' but this expression has type '@Nullable String'",
+        ]
+    );
+}
+
+const EXPLICIT_TYPE_ARGUMENTS: &str = r#"import java.util.*;
+import org.eclipse.jdt.annotation.*;
+@NonNullByDefault
+public class B {
+	static <T> List<T> wrap(T t) { return new ArrayList<>(); }
+	void m(Object o) {
+		List<@Nullable Object> l = B.<@NonNull Object>wrap(o);
+		List<@Nullable Object> l2;
+		l2 = B.<@NonNull Object>wrap(o);
+		List<@Nullable Object> l3 = B.wrap(o);
+	}
+	List<@Nullable Object> r(Object o) {
+		return B.<@NonNull Object>wrap(o);
+	}
+}
+"#;
+
+#[test]
+fn explicit_type_arguments_are_not_inferred_from_the_target() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let problems = type_use_problems(&jdk, "B", EXPLICIT_TYPE_ARGUMENTS);
+    let nulls: Vec<&String> = problems.iter().filter(|l| l.starts_with("Null")).collect();
+    let m = "Null type mismatch (type annotations): required 'List<@Nullable Object>' but this expression has type '@NonNull List<@NonNull Object>'";
+    let r = "Null type mismatch (type annotations): required '@NonNull List<@Nullable Object>' but this expression has type '@NonNull List<@NonNull Object>'";
+    assert_eq!(nulls, [m, m, r]);
+}
+
+const TARGET_KINDS: &str = r#"import java.util.*;
+import org.eclipse.jdt.annotation.*;
+@NonNullByDefault
+public class N {
+	static <X> List<X> wrap(X x) { return new ArrayList<>(); }
+	static <T> T take2(T t) { return t; }
+	static void take(List<@Nullable Object> l) {}
+	void m(@Nullable String s, Object o) {
+		var l = wrap(s);
+		List<@NonNull String> k = l;
+		l = null;
+		List<@Nullable String> l1 = take2(wrap(s));
+		List<@NonNull String> l2 = take2(wrap(s));
+		take(take2(wrap(o)));
+		if (wrap(s) instanceof List<?> p) { p.size(); }
+		switch (wrap(s)) { case List<?> q -> q.size(); }
+	}
+}
+"#;
+
+#[test]
+fn var_locals_and_pattern_temps_are_no_targets_and_nested_calls_share_them() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let problems = type_use_problems(&jdk, "N", TARGET_KINDS);
+    let nulls: Vec<&String> = problems.iter().filter(|l| l.starts_with("Null")).collect();
+    assert_eq!(
+        nulls,
+        [
+            "Null type mismatch (type annotations): required 'List<@NonNull String>' but this expression has type '@NonNull List<@Nullable String>'",
+            "Null type mismatch: required '@NonNull List<@Nullable String>' but the provided value is null",
+            "Null type mismatch (type annotations): required '@NonNull String' but this expression has type '@Nullable String'",
+        ]
+    );
+}
+
+const TARGET_BOUNDS: &str = r#"import java.util.*;
+import org.eclipse.jdt.annotation.*;
+@NonNullByDefault
+public class R {
+	static <T> T first(List<T> l) { return l.get(0); }
+	static <X> List<X> same(List<X> l) { return l; }
+	void m(List<String> ln, List<@Nullable String> list) {
+		var l = new ArrayList<String>();
+		l = null;
+		@Nullable Object o = first(same(ln));
+		var r = (Runnable) () -> { for (@NonNull String x : list) x.length(); };
+	}
+}
+"#;
+
+#[test]
+fn upper_bounds_from_the_target_do_not_fix_nested_arguments() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let problems = type_use_problems(&jdk, "R", TARGET_BOUNDS);
+    let nulls: Vec<&String> = problems.iter().filter(|l| l.starts_with("Null")).collect();
+    assert_eq!(
+        nulls,
+        [
+            "Null type mismatch: required '@NonNull ArrayList<@NonNull String>' but the provided value is null",
+            "Null type mismatch (type annotations): required '@NonNull String' but this expression has type '@Nullable String'",
+        ]
+    );
+}
+
+const ANNOTATED_TYPE_VARIABLES: &str = r#"import java.util.*;
+import org.eclipse.jdt.annotation.*;
+interface Lib {
+	<T> T a(@NonNull T in);
+	<T extends Collection<?>> T b(@NonNull T in);
+}
+public class U {
+	@NonNull Collection<?> t(Lib lib, @Nullable Collection<String> in, @Nullable String s) {
+		lib.a(s);
+		return lib.b(in);
+	}
+	@NonNull Collection<?> v(Lib lib, @Nullable Collection<String> in) {
+		Collection<?> c = lib.b(in);
+		return c;
+	}
+}
+"#;
+
+#[test]
+fn annotated_type_variable_parameters_take_null_hints_from_both_sides() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let problems = type_use_problems(&jdk, "U", ANNOTATED_TYPE_VARIABLES);
+    let nulls: Vec<&String> = problems.iter().filter(|l| l.starts_with("Null")).collect();
+    assert_eq!(
+        nulls,
+        [
+            "Null type mismatch (type annotations): required '@NonNull String' but this expression has type '@Nullable String'",
+            "Null type safety (type annotations): The expression of type 'Collection<String>' needs unchecked conversion to conform to '@NonNull Collection<?>'",
+            "Null type mismatch (type annotations): required '@NonNull Collection<String>' but this expression has type '@Nullable Collection<String>'",
+            "Null type mismatch (type annotations): required '@NonNull Collection<String>' but this expression has type '@Nullable Collection<String>'",
+            "Null type mismatch: required '@NonNull Collection<?>' but the provided value is inferred as @Nullable",
+        ]
+    );
+}
+
+const VARARGS_AND_EQUAL_NULLNESS: &str = r#"import java.util.*;
+import org.eclipse.jdt.annotation.*;
+public class V {
+	static <T> T id(T t) { return t; }
+	static void f(@NonNull String... xs) {}
+	static <T> T check(@Nullable T x) { throw new RuntimeException(); }
+	static <T> T head(List<@Nullable T> l) { throw new RuntimeException(); }
+	void m(@Nullable String x, List<@Nullable String> l) {
+		String.format("%s", id(x));
+		f(id(x));
+		f("a", id(x));
+		check(x).length();
+		head(l).length();
+	}
+}
+"#;
+
+#[test]
+fn varargs_elements_and_equal_nullness_on_type_variables_follow_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let problems = type_use_problems(&jdk, "V", VARARGS_AND_EQUAL_NULLNESS);
+    let nulls: Vec<&String> = problems
+        .iter()
+        .filter(|l| l.starts_with("Null") || l.starts_with("Potential"))
+        .collect();
+    let unchecked = "Null type safety (type annotations): The expression of type 'String' needs unchecked conversion to conform to '@NonNull String'";
+    assert_eq!(nulls, [unchecked, unchecked]);
+}
+
 const UNSUPPORTED_LOCATIONS: &str = r#"import org.eclipse.jdt.annotation.*;
 import java.io.*;
 import java.util.*;
@@ -1098,6 +1319,274 @@ fn redundant_instanceof_null_annotations_stay_silent() {
     assert_eq!(lines.len(), 3, "{problems:#?}");
 }
 
+const NULL_HINTS: &str = r#"import java.util.*;
+import org.eclipse.jdt.annotation.*;
+public abstract class H {
+	static <T> List<@NonNull T> wrap(List<T> in) { throw new RuntimeException(); }
+	abstract <T> T pick(@Nullable T a, T b);
+	abstract <T> T id(T x);
+	abstract <T> T id1(@NonNull T x);
+	abstract <T> T va(T... xs);
+	abstract <T> T mk();
+	abstract <T> List<T> w(T x);
+	abstract <T> T first(List<T> l);
+	abstract <X> List<X> same(List<X> l);
+	void m1(List<String> plain) { List<@NonNull String> r = wrap(plain); }
+	void m2(@NonNull String s, @Nullable String n) { pick(s, n).length(); }
+	void m3(@Nullable String n) { @NonNull String r = id(n); }
+	void m4(@Nullable String n) { @NonNull String r = id(id(n)); }
+	void m5(@Nullable String n) { @NonNull String r = va(n, "x"); }
+	void m6() { @NonNull String r = id1(null); }
+	void m7() { @NonNull String r = mk(); }
+	void m8(@Nullable String n) { @NonNull String r = H.this.<String>id(n); }
+	void m9(@NonNull String s) { List<String> r = id(w(s)); }
+	void m10(List<@NonNull String> l) { @Nullable Object o = first(same(l)); }
+	void m11(@NonNull String s) { @Nullable String r = id(s); }
+}
+"#;
+
+#[test]
+fn null_hints_of_generic_invocations_follow_ecj_bound_sets() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let problems = type_use_problems(&jdk, "H", NULL_HINTS);
+    let nulls: Vec<&str> = problems
+        .iter()
+        .map(String::as_str)
+        .skip_while(|l| !l.contains("void m"))
+        .collect();
+    assert_eq!(
+        nulls,
+        [
+            "\tvoid m3(@Nullable String n) { @NonNull String r = id(n); }",
+            "\t                                                  ^^^^^",
+            "Null type safety (type annotations): The expression of type 'String' needs unchecked conversion to conform to '@NonNull String'",
+            "\tvoid m4(@Nullable String n) { @NonNull String r = id(id(n)); }",
+            "\t                                                  ^^^^^^^^^",
+            "Null type safety (type annotations): The expression of type 'String' needs unchecked conversion to conform to '@NonNull String'",
+            "\tvoid m5(@Nullable String n) { @NonNull String r = va(n, \"x\"); }",
+            "\t                                                  ^^^^^^^^^^",
+            "Null type safety (type annotations): The expression of type 'String' needs unchecked conversion to conform to '@NonNull String'",
+            "\tvoid m6() { @NonNull String r = id1(null); }",
+            "\t                                    ^^^^",
+            "Null type mismatch: required '@NonNull String' but the provided value is null",
+            "\tvoid m8(@Nullable String n) { @NonNull String r = H.this.<String>id(n); }",
+            "\t                                                  ^^^^^^^^^^^^^^^^^^^^",
+            "Null type safety (type annotations): The expression of type 'String' needs unchecked conversion to conform to '@NonNull String'",
+            "\tvoid m9(@NonNull String s) { List<String> r = id(w(s)); }",
+            "\t                                                 ^^^^",
+            "Unsafe null type conversion (type annotations): The value of type 'List<@NonNull String>' is made accessible using the less-annotated type 'List<String>'",
+        ]
+    );
+}
+
+const DECLARATION_HINTS: &str = r#"import org.eclipse.jdt.annotation.*;
+public abstract class D {
+	abstract <T> T id(@NonNull T x);
+	abstract <T> T mk();
+	abstract <T> T plain(T x);
+	void m1(@Nullable String n) { id(n).length(); }
+	void m2() { @NonNull String r = id(null); }
+	void m3() { @NonNull String r = mk(); }
+	void m4(@Nullable String n) { @NonNull String r = plain(n); }
+	void m5(@Nullable String n) { @NonNull String r = this.<String>plain(n); }
+}
+"#;
+
+#[test]
+fn declaration_annotations_bind_type_variables_without_null_hints() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let mut args = vec!["-warn:+nullAnnot".to_string(), "-cp".into(), "src".into()];
+    args.extend(write_annotations(
+        work.path(),
+        "src",
+        "org.eclipse.jdt.annotation",
+        "{ElementType.METHOD, ElementType.PARAMETER, ElementType.FIELD, ElementType.LOCAL_VARIABLE}",
+    ));
+    write(work.path(), "src/D.java", DECLARATION_HINTS);
+    args.push("src/D.java".into());
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    assert_eq!(
+        ecj_problems(&jdk, work.path(), &args),
+        [
+            "\tvoid m1(@Nullable String n) { id(n).length(); }",
+            "\t                                 ^",
+            "Null type mismatch: required '@NonNull String' but the provided value is specified as @Nullable",
+            "\tvoid m2() { @NonNull String r = id(null); }",
+            "\t                                ^^^^^^^^",
+            "Null type safety: The expression of type 'String' needs unchecked conversion to conform to '@NonNull String'",
+            "\tvoid m2() { @NonNull String r = id(null); }",
+            "\t                                   ^^^^",
+            "Null type mismatch: required '@NonNull String' but the provided value is null",
+            "\tvoid m3() { @NonNull String r = mk(); }",
+            "\t                                ^^^^",
+            "Null type safety: The expression of type 'String' needs unchecked conversion to conform to '@NonNull String'",
+            "\tvoid m4(@Nullable String n) { @NonNull String r = plain(n); }",
+            "\t                                                  ^^^^^^^^",
+            "Null type safety: The expression of type 'String' needs unchecked conversion to conform to '@NonNull String'",
+            "\tvoid m5(@Nullable String n) { @NonNull String r = this.<String>plain(n); }",
+            "\t                                                  ^^^^^^^^^^^^^^^^^^^^^",
+            "Null type safety: The expression of type 'String' needs unchecked conversion to conform to '@NonNull String'",
+        ]
+    );
+}
+
+const NESTED_HINTS: &str = r#"import java.util.*;
+import org.eclipse.jdt.annotation.*;
+interface Coll<A, R> {}
+interface Src { <A1, R1> R1 collect(Coll<A1, R1> c); }
+public abstract class G {
+	abstract <X> List<X> same(List<X> l);
+	abstract <T> T first(List<T> l);
+	abstract <T> Coll<?, List<T>> toList();
+	void a(List<String> a) { List<? extends @Nullable Object> r = same(a); }
+	void b(List<String> a) { @Nullable Object o = first(same(a)); }
+	void d(List<String> a) { @NonNull Object o = first(same(a)); }
+	void e(Src s) { List<@NonNull String> l = s.collect(toList()); }
+	void f(List<String> a) { @Nullable String r = first(a); }
+	void g(List<String> a) { @NonNull String r = first(a); }
+}
+"#;
+
+#[test]
+fn nested_generic_invocations_share_bounds_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "G", NESTED_HINTS),
+        [
+            "\tvoid d(List<String> a) { @NonNull Object o = first(same(a)); }",
+            "\t                                                   ^^^^^^^",
+            "Null type safety (type annotations): The expression of type 'List<String>' needs unchecked conversion to conform to 'List<@NonNull String>'",
+            "\tvoid f(List<String> a) { @Nullable String r = first(a); }",
+            "\t                                                    ^",
+            "Null type safety (type annotations): The expression of type 'List<String>' needs unchecked conversion to conform to 'List<@Nullable String>'",
+            "\tvoid g(List<String> a) { @NonNull String r = first(a); }",
+            "\t                                                   ^",
+            "Null type safety (type annotations): The expression of type 'List<String>' needs unchecked conversion to conform to 'List<@NonNull String>'",
+        ]
+    );
+}
+
+const REVIEW_C: &str = r#"import java.util.*;
+import java.util.function.*;
+import org.eclipse.jdt.annotation.*;
+@NonNullByDefault
+class C {
+	<T> List<T> rec(T x) { @Nullable T n = null; List<@NonNull T> l = rec(n); return l; }
+}
+"#;
+
+const REVIEW_D: &str = r#"import java.util.*;
+import java.util.function.*;
+import org.eclipse.jdt.annotation.*;
+public abstract class D {
+	abstract <T> T make();
+	abstract <T> T pick(T a, T b);
+	void a() { @NonNull String s = Arrays.asList(new @Nullable String[]{"a"}).get(0); }
+	void b() { @NonNull String s = Arrays.asList(new String[]{null}).get(0); }
+	void c(boolean c) { @NonNull String s = c ? make() : "x"; }
+	void d() { Supplier<@NonNull String> sp = () -> make(); }
+	void e(List<@NonNull String> a, List<@Nullable String> b) { pick(a, b).add(null); pick(b, a).add(null); }
+	void f(List<@NonNull String> a, List<@Nullable String> b) { List<@NonNull String> x = pick(a, b); List<@NonNull String> y = pick(b, a); }
+	<T> T id(T t) { return t; }
+	void g() { Function<String, String> f = this::<@Nullable String>id; @NonNull String s = f.apply("x"); }
+}
+"#;
+
+const REVIEW_E: &str = r#"import java.util.*;
+import java.util.function.*;
+import org.eclipse.jdt.annotation.*;
+public abstract class E {
+	abstract <T> T make();
+	abstract <T> T id(T t);
+	void c(boolean c) { @NonNull String s = c ? make() : "x"; }
+	void c2(boolean c, @Nullable String n) { @NonNull String s = c ? id(n) : "x"; }
+	void c3(int i) { @NonNull String s = switch (i) { case 0 -> make(); default -> "y"; }; }
+	void d() { Supplier<@NonNull String> sp = () -> make(); }
+	void d2(@Nullable String n) { Supplier<@NonNull String> sp = () -> id(n); }
+	void d3(@Nullable String n) { Supplier<@NonNull String> sp = () -> { return id(n); }; }
+}
+"#;
+
+#[test]
+fn recursion_explicit_arrays_and_poly_positions_follow_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let cases: Vec<(&str, &str, Vec<&str>)> = vec![
+        (
+            "C",
+            REVIEW_C,
+            vec![
+                "\t<T> List<T> rec(T x) { @Nullable T n = null; List<@NonNull T> l = rec(n); return l; }",
+                "\t                                                                      ^",
+                "Null type mismatch: required '@NonNull T' but the provided value is null",
+            ],
+        ),
+        (
+            "D",
+            REVIEW_D,
+            vec![
+                "\tvoid a() { @NonNull String s = Arrays.asList(new @Nullable String[]{\"a\"}).get(0); }",
+                "\t                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+                "Null type mismatch (type annotations): required '@NonNull String' but this expression has type '@Nullable String'",
+                "\tvoid b() { @NonNull String s = Arrays.asList(new String[]{null}).get(0); }",
+                "\t                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+                "Null type safety (type annotations): The expression of type 'String' needs unchecked conversion to conform to '@NonNull String'",
+                "\tvoid e(List<@NonNull String> a, List<@Nullable String> b) { pick(a, b).add(null); pick(b, a).add(null); }",
+                "\t                                                                    ^",
+                "Null type mismatch (type annotations): required 'List<@NonNull String>' but this expression has type 'List<@Nullable String>'",
+                "\tvoid e(List<@NonNull String> a, List<@Nullable String> b) { pick(a, b).add(null); pick(b, a).add(null); }",
+                "\t                                                                           ^^^^",
+                "Null type mismatch: required '@NonNull String' but the provided value is null",
+                "\tvoid e(List<@NonNull String> a, List<@Nullable String> b) { pick(a, b).add(null); pick(b, a).add(null); }",
+                "\t                                                                                          ^",
+                "Null type mismatch (type annotations): required 'List<@Nullable String>' but this expression has type 'List<@NonNull String>'",
+                "\tvoid f(List<@NonNull String> a, List<@Nullable String> b) { List<@NonNull String> x = pick(a, b); List<@NonNull String> y = pick(b, a); }",
+                "\t                                                                                              ^",
+                "Null type mismatch (type annotations): required 'List<@NonNull String>' but this expression has type 'List<@Nullable String>'",
+                "\tvoid f(List<@NonNull String> a, List<@Nullable String> b) { List<@NonNull String> x = pick(a, b); List<@NonNull String> y = pick(b, a); }",
+                "\t                                                                                                                            ^^^^^^^^^^",
+                "Null type mismatch (type annotations): required 'List<@NonNull String>' but this expression has type 'List<@Nullable String>'",
+                "\tvoid f(List<@NonNull String> a, List<@Nullable String> b) { List<@NonNull String> x = pick(a, b); List<@NonNull String> y = pick(b, a); }",
+                "\t                                                                                                                                    ^",
+                "Null type mismatch (type annotations): required 'List<@Nullable String>' but this expression has type 'List<@NonNull String>'",
+                "\tvoid g() { Function<String, String> f = this::<@Nullable String>id; @NonNull String s = f.apply(\"x\"); }",
+                "\t                                                                                        ^^^^^^^^^^^^",
+                "Null type safety (type annotations): The expression of type 'String' needs unchecked conversion to conform to '@NonNull String'",
+            ],
+        ),
+        (
+            "E",
+            REVIEW_E,
+            vec![
+                "\tvoid c2(boolean c, @Nullable String n) { @NonNull String s = c ? id(n) : \"x\"; }",
+                "\t                                                                 ^^^^^",
+                "Null type safety (type annotations): The expression of type 'String' needs unchecked conversion to conform to '@NonNull String'",
+                "\tvoid d2(@Nullable String n) { Supplier<@NonNull String> sp = () -> id(n); }",
+                "\t                                                                   ^^^^^",
+                "Null type safety (type annotations): The expression of type 'String' needs unchecked conversion to conform to '@NonNull String'",
+                "\tvoid d3(@Nullable String n) { Supplier<@NonNull String> sp = () -> { return id(n); }; }",
+                "\t                                                                            ^^^^^",
+                "Null type safety (type annotations): The expression of type 'String' needs unchecked conversion to conform to '@NonNull String'",
+            ],
+        ),
+    ];
+    for (name, source, expected) in cases {
+        assert_eq!(type_use_problems(&jdk, name, source), expected, "{name}");
+    }
+}
+
 const ARRAY_INITIALIZERS: &str = r#"import org.eclipse.jdt.annotation.*;
 public class X {
 	void foo(@Nullable String n, @NonNull String [] @NonNull [] p) {
@@ -1216,6 +1705,25 @@ fn initializers_keep_their_own_defaults_and_switches() {
             "\tjava.util.function.Supplier<Base> s = () -> new Base() { void m(Object o) {} };",
             "\t                                                                ^^^^^^",
             "Illegal redefinition of parameter o, inherited method from Base does not constrain this parameter",
+        ]
+    );
+}
+
+#[test]
+fn varargs_elements_take_the_component_type_as_target() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "V", VARARGS_TARGETS),
+        [
+            "\ttake(id(ns));",
+            "\t     ^^^^^^",
+            "Null type safety (type annotations): The expression of type 'String' needs unchecked conversion to conform to '@NonNull String'",
+            "\ttake(\"a\", ns);",
+            "\t          ^^",
+            "Null type mismatch (type annotations): required '@NonNull String' but this expression has type '@Nullable String'",
         ]
     );
 }

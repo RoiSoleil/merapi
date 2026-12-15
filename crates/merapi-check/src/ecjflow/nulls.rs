@@ -2155,7 +2155,7 @@ impl<'a> Nulls<'a> {
                 .map(|(i, t)| (i as u16, t)),
         );
         let unit = self.env.units.get(&c);
-        let bits = if unit.is_some() {
+        let bits = if self.type_use {
             self.class_default(c)
         } else {
             0
@@ -2815,6 +2815,11 @@ pub fn analyse(
 ) -> Matching {
     use super::info::NULL;
     if matches!(required.kind, NKind::Other) || matches!(provided.kind, NKind::Other) {
+        return Matching::ok();
+    }
+    if let NKind::Wildcard(_, Some(b)) = &required.kind
+        && matches!(b.kind, NKind::Other)
+    {
         return Matching::ok();
     }
     let mut status = status;
