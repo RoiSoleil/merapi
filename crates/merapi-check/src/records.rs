@@ -4,9 +4,10 @@ use merapi_span::{Span, Symbol, TextSize};
 
 use crate::attr::{Attr, ClassCx, LocalInfo};
 use crate::enter::{CanonicalKind, MethodSource};
+use crate::generics::TypeOps;
 use crate::ir::*;
 use crate::messages;
-use merapi_syntax::ast;
+use merapi_syntax::ast::{self, AstNode};
 
 pub fn component_fields(cx: &ClassCx<'_>) -> Vec<FieldUnit> {
     let Some(record) = &cx.header.record else {
@@ -131,6 +132,24 @@ pub fn implicit_canonical(
             kind: StmtKind::Expr(call),
             pos,
         });
+    }
+    if cx.sources.options.ecj.active
+        && minfo.is_varargs()
+        && let Some(Type::Array(elem)) = minfo.params.last()
+        && !attr.types().is_reifiable(elem)
+        && let Some(comp) = ast::RecordDecl::cast(decl.clone())
+            .and_then(|r| r.header())
+            .and_then(|h| h.components().last())
+        && let Some(name) = comp.name()
+    {
+        let at = Span::new(cx.file, name.text_range());
+        let shown = attr.display(elem);
+        attr.warn(
+            "unchecked",
+            messages::UNCHECKED_VARARGS_NON_REIFIABLE,
+            at,
+            &[shown, name.text().to_string()],
+        );
     }
     let assigns = attr.component_assignments(&params, pos);
     if cx.sources.options.value_classes() {
@@ -701,6 +720,41 @@ pub fn check_member(cx: &ClassCx<'_>, index: usize, member: &ast::Member) -> Vec
                     .arg(record_name)
                     .arg(detail)
                     .at(at),
+            );
+        }
+    }
+    out
+}
+
+pub fn ecj_safe_varargs_components(
+    cx: &ClassCx<'_>,
+    decl: &merapi_syntax::SyntaxNode,
+) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let Some(header) = ast::RecordDecl::cast(decl.clone()).and_then(|r| r.header()) else {
+        return out;
+    };
+    for (i, comp) in header.components().enumerate() {
+        let generated = cx
+            .header
+            .methods
+            .contains(&MethodSource::RecordAccessor { component: i });
+        let safe = comp.modifiers().is_some_and(|m| {
+            m.annotations().any(|a| {
+                a.name().is_some_and(|n| {
+                    let t = n.text();
+                    t == "SafeVarargs" || t == "java.lang.SafeVarargs"
+                })
+            })
+        });
+        if generated
+            && safe
+            && let Some(name) = comp.name()
+        {
+            out.push(
+                Diagnostic::error(messages::ECJ_SAFE_VARARGS_RECORD_COMPONENT)
+                    .arg(name.text().to_string())
+                    .at(Span::new(cx.file, name.text_range())),
             );
         }
     }

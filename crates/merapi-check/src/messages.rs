@@ -3803,6 +3803,14 @@ pub const ILLEGAL_MODIFIER_COMBINATION_FOR_PRIVATE_INTERFACE_METHOD: MessageKey 
     raw: "",
 };
 
+pub const ECJ_SAFE_VARARGS_RECORD_COMPONENT: MessageKey = MessageKey {
+    code: "M3117",
+    merapi: "@SafeVarargs cannot be applied to record component `{0}` without an explicit accessor method",
+    javac: "@SafeVarargs annotation cannot be applied to record component without explicit accessor method {0}",
+    ecj: "@SafeVarargs annotation cannot be applied to record component without explicit accessor method {0}",
+    raw: "",
+};
+
 pub const ILLEGAL_MODIFIER_FOR_INTERFACE_METHOD_18: MessageKey = MessageKey {
     code: "M3116",
     merapi: "Illegal modifier for the interface method {0}; only public, abstract, default, static and strictfp are permitted",

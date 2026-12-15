@@ -2921,6 +2921,12 @@ pub fn attribute_with<'a>(
         diagnostics.extend(d);
         methods.push(unit);
     }
+    if sources.options.ecj.active {
+        diagnostics.extend(crate::records::ecj_safe_varargs_components(
+            &cx,
+            &class_node,
+        ));
+    }
     if is_enum {
         methods.push(crate::enums::values_method(&cx, decl_pos));
         methods.push(crate::enums::value_of_method(&cx, decl_pos));

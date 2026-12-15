@@ -16759,3 +16759,94 @@ strictfp is not permitted for abstract interface method g
 "#,
     );
 }
+
+#[test]
+fn disallowed_annotations_name_the_annotation_like_ecj() {
+    ecj_exact(
+        r#"import java.lang.annotation.*;
+@Target({ElementType.TYPE}) @interface A {}
+@Target({ElementType.TYPE}) @interface B { int v() default 0; }
+record R(@A int i, @B() int j, @B(v = 1) int k) {}
+class T {
+	@A int f;
+	@B() int g;
+	void m(@B(v = 2) int p) {}
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 4)
+	record R(@A int i, @B() int j, @B(v = 1) int k) {}
+	         ^^
+The annotation @A is disallowed for this location
+----------
+2. ERROR in T.java (at line 4)
+	record R(@A int i, @B() int j, @B(v = 1) int k) {}
+	                   ^^
+The annotation @B is disallowed for this location
+----------
+3. ERROR in T.java (at line 4)
+	record R(@A int i, @B() int j, @B(v = 1) int k) {}
+	                               ^^
+The annotation @B is disallowed for this location
+----------
+4. ERROR in T.java (at line 6)
+	@A int f;
+	^^
+The annotation @A is disallowed for this location
+----------
+5. ERROR in T.java (at line 7)
+	@B() int g;
+	^^
+The annotation @B is disallowed for this location
+----------
+6. ERROR in T.java (at line 8)
+	void m(@B(v = 2) int p) {}
+	       ^^
+The annotation @B is disallowed for this location
+----------
+6 problems (6 errors)
+"#,
+    );
+}
+
+#[test]
+fn safe_varargs_record_components_read_like_ecj() {
+    ecj_exact(
+        r#"record R(@SafeVarargs String... s) {}
+record Q(@SafeVarargs int a, String... b) {}
+record P(@SafeVarargs String[] c) { public String[] c() { return c; } }
+record O(@java.lang.SafeVarargs int d) {}
+class T<T> {
+	record Point<T>(T... args) {}
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 1)
+	record R(@SafeVarargs String... s) {}
+	                                ^
+@SafeVarargs annotation cannot be applied to record component without explicit accessor method s
+----------
+2. ERROR in T.java (at line 2)
+	record Q(@SafeVarargs int a, String... b) {}
+	                          ^
+@SafeVarargs annotation cannot be applied to record component without explicit accessor method a
+----------
+3. ERROR in T.java (at line 4)
+	record O(@java.lang.SafeVarargs int d) {}
+	                                    ^
+@SafeVarargs annotation cannot be applied to record component without explicit accessor method d
+----------
+4. WARNING in T.java (at line 5)
+	class T<T> {
+	        ^
+The type parameter T is hiding the type T<T>
+----------
+5. WARNING in T.java (at line 6)
+	record Point<T>(T... args) {}
+	                     ^^^^
+Type safety: Potential heap pollution via varargs parameter args
+----------
+5 problems (3 errors, 2 warnings)
+"#,
+    );
+}
