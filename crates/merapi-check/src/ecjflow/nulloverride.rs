@@ -340,11 +340,14 @@ impl Verifier<'_, '_> {
         };
         let bits = n.method_default(c, name, desc);
         let defaults = bits != nulls::UNSPECIFIED;
-        let ret_default = defaults && bits & nulls::LOC_RETURN != 0;
+        let accepts = |t: &NType| !n.type_use || t.accepts_default();
+        let ret_default = defaults && bits & nulls::LOC_RETURN != 0 && accepts(&explicit.ret);
         let param_defaults: Vec<bool> = (0..len)
             .map(|i| {
                 let b = n.param_default(c, name, desc, i);
-                b != nulls::UNSPECIFIED && b & nulls::LOC_PARAMETER != 0
+                b != nulls::UNSPECIFIED
+                    && b & nulls::LOC_PARAMETER != 0
+                    && explicit.params.get(i).is_some_and(accepts)
             })
             .collect();
         let type_params = info.type_params.to_vec();

@@ -603,3 +603,26 @@ fn field_and_local_defaults_reach_anonymous_classes() {
         ]
     );
 }
+
+const FREE_TYPE_VARIABLE_DEFAULTS: &str = r#"import org.eclipse.jdt.annotation.*;
+interface I3<T> { @Nullable T get(); void put(@Nullable T t); }
+@NonNullByDefault
+abstract class R3<T> implements I3<T> { public abstract T get(); public abstract void put(T t); }
+"#;
+
+#[test]
+fn free_type_variables_take_no_conflicting_default() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert!(
+        type_use_problems_with(
+            &jdk,
+            "R3",
+            FREE_TYPE_VARIABLE_DEFAULTS,
+            "-warn:+nullAnnot,+inheritNullAnnot"
+        )
+        .is_empty()
+    );
+}
