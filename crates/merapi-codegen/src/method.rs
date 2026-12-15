@@ -2004,13 +2004,6 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     } else {
                         Opcode::Ifnonnull
                     }))
-                } else if matches!(lhs.kind, ExprKind::Null) {
-                    self.gen_expr(rhs);
-                    Cond::new(CondOp::Op(if *equal {
-                        Opcode::Ifnull
-                    } else {
-                        Opcode::Ifnonnull
-                    }))
                 } else {
                     self.gen_expr(lhs);
                     self.gen_expr(rhs);
