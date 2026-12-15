@@ -1959,11 +1959,25 @@ pub fn compile(
             .collect();
         if let Some(pending) = probe.take() {
             held_newer.extend(newer_classfiles(&model, options));
-            let werror = reporter.lint.werror_nonlint || reporter.lint.werror != 0;
+            let werror = if jdk >= 26 {
+                reporter.lint.werror & merapi_check::lint::category_bit("processing") != 0
+            } else {
+                reporter.lint.werror_nonlint || reporter.lint.werror != 0
+            };
+            let unrecoverable = |d: &merapi_diag::Diagnostic| {
+                jdk < 27
+                    || match d.lint {
+                        None | Some("text-blocks" | "preview") => true,
+                        Some("incubating") => false,
+                        Some(category) => !merapi_check::lint::suppressible(category),
+                    }
+            };
             let mut quiet = reporter.buffer.as_ref().is_none_or(|b| {
                 b.iter().all(|d| {
                     d.severity != merapi_diag::Severity::Error
-                        && !(werror && d.severity == merapi_diag::Severity::Warning)
+                        && !(werror
+                            && d.severity == merapi_diag::Severity::Warning
+                            && unrecoverable(d))
                 })
             }) && recovered_clashes.is_empty()
                 && bad_source_errors.is_empty()
