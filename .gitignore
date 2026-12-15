@@ -2,3 +2,4 @@ target/
 .claude/
 /*.jar
 /*.class
+javac.*.args
