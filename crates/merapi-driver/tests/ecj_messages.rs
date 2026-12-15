@@ -14101,3 +14101,73 @@ Cannot make a static reference to the non-static method inst() from the type C
 "#,
     );
 }
+
+#[test]
+fn generic_and_enum_duplicate_methods_read_like_ecj() {
+    ecj_exact(
+        "class A {
+	<T> void m(T t) {}
+	<T> void m(T t) {}
+	<T extends Number> void n(T t, java.util.List<T> l) {}
+	<U extends Number> void n(U u, java.util.List<U> l) {}
+}
+enum E { A; void valueOf(int i) {} void valueOf(int j) {} void values(int i) {} }
+",
+        r#"----------
+1. ERROR in T.java (at line 2)
+	<T> void m(T t) {}
+	         ^^^^^^
+Erasure of method m(T) is the same as another method in type A
+----------
+2. ERROR in T.java (at line 3)
+	<T> void m(T t) {}
+	         ^^^^^^
+Erasure of method m(T) is the same as another method in type A
+----------
+3. ERROR in T.java (at line 4)
+	<T extends Number> void n(T t, java.util.List<T> l) {}
+	                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Erasure of method n(T, List<T>) is the same as another method in type A
+----------
+4. ERROR in T.java (at line 5)
+	<U extends Number> void n(U u, java.util.List<U> l) {}
+	                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Erasure of method n(U, List<U>) is the same as another method in type A
+----------
+5. ERROR in T.java (at line 7)
+	enum E { A; void valueOf(int i) {} void valueOf(int j) {} void values(int i) {} }
+	                 ^^^^^^^^^^^^^^
+The enum E already defines the method valueOf(int) implicitly
+----------
+6. ERROR in T.java (at line 7)
+	enum E { A; void valueOf(int i) {} void valueOf(int j) {} void values(int i) {} }
+	                                        ^^^^^^^^^^^^^^
+The enum E already defines the method valueOf(int) implicitly
+----------
+6 problems (6 errors)
+"#,
+    );
+}
+
+#[test]
+fn redundant_interface_super_names_the_bypassing_type_like_ecj() {
+    ecj_exact(
+        "package p;
+class Outer {
+	interface J { default void m() {} }
+	interface K extends J { default void m() {} }
+	class C implements J, K {
+		public void m() { J.super.m(); }
+	}
+}
+",
+        r#"----------
+1. ERROR in T.java (at line 6)
+	public void m() { J.super.m(); }
+	                  ^^^^^^^
+Illegal reference to super type Outer.J, cannot bypass the more specific direct super type p.Outer$K
+----------
+1 problem (1 error)
+"#,
+    );
+}
