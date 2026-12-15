@@ -495,6 +495,7 @@ public final class Host {
         final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         final boolean out;
         final PrintStream stream;
+        volatile boolean restored;
 
         Routed(boolean out) {
             this.out = out;
@@ -507,31 +508,37 @@ public final class Host {
             }
         }
 
+        private PrintStream target() {
+            PrintStream current = out ? System.out : System.err;
+            return current == stream ? original : current;
+        }
+
         @Override
         public void write(int b) {
-            if (Thread.currentThread() == owner) {
+            if (!restored && Thread.currentThread() == owner) {
                 buffer.write(b);
             } else {
-                original.write(b);
+                target().write(b);
             }
         }
 
         @Override
         public void write(byte[] b, int off, int len) {
-            if (Thread.currentThread() == owner) {
+            if (!restored && Thread.currentThread() == owner) {
                 buffer.write(b, off, len);
             } else {
-                original.write(b, off, len);
+                target().write(b, off, len);
             }
         }
 
         @Override
         public void flush() {
-            original.flush();
+            target().flush();
         }
 
         void restore() {
             stream.flush();
+            restored = true;
             if ((out ? System.out : System.err) == stream) {
                 if (out) {
                     System.setOut(original);

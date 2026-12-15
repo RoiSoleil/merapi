@@ -12,7 +12,7 @@ import javax.lang.model.element.TypeElement;
 import javax.tools.Diagnostic;
 
 @SupportedAnnotationTypes({"org.merapi.testproc.Tag", "org.merapi.testproc.TypeTag"})
-@SupportedOptions({"tag.init", "tag.old", "tag.banner", "tag.lookup", "tag.write"})
+@SupportedOptions({"tag.init", "tag.old", "tag.banner", "tag.lookup", "tag.write", "tag.log"})
 public final class TagProcessor extends AbstractProcessor {
     @Override
     public synchronized void init(ProcessingEnvironment env) {
@@ -22,6 +22,21 @@ public final class TagProcessor extends AbstractProcessor {
         }
         if (env.getOptions().containsKey("tag.banner")) {
             System.err.println("tag banner");
+        }
+        if (env.getOptions().containsKey("tag.log")) {
+            Object shared = System.getProperties().get("tag.log.handler");
+            if (!(shared instanceof java.util.logging.Handler)) {
+                shared = new java.util.logging.StreamHandler(System.err, new java.util.logging.Formatter() {
+                    @Override
+                    public String format(java.util.logging.LogRecord record) {
+                        return record.getMessage() + System.lineSeparator();
+                    }
+                });
+                System.getProperties().put("tag.log.handler", shared);
+            }
+            java.util.logging.Handler handler = (java.util.logging.Handler) shared;
+            handler.publish(new java.util.logging.LogRecord(java.util.logging.Level.INFO, "tag log"));
+            handler.flush();
         }
         String lookup = env.getOptions().get("tag.lookup");
         if (lookup != null) {

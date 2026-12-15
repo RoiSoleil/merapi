@@ -1215,6 +1215,7 @@ processing/probe-bad-source
 processing/probe-inherited-binary
 processing/probe-init
 processing/probe-init-banner
+processing/probe-init-log
 processing/probe-init-lookup-classpath
 processing/probe-init-lookup-root
 processing/probe-init-write
