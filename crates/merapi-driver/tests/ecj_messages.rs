@@ -15988,3 +15988,53 @@ The constructor A.HiddenNS() is never used locally
 "#
     );
 }
+
+#[test]
+fn invisible_descriptor_types_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[
+            (
+                "p/A.java",
+                "package p;\n\nimport java.util.List;\n\npublic class A {\n    private static class Hidden {}\n\n    static class Pkg {}\n\n    public static Hidden h() {\n        return null;\n    }\n\n    public static Pkg pk() {\n        return null;\n    }\n\n    public static List<Hidden> hs() {\n        return null;\n    }\n}\n",
+            ),
+            (
+                "q/User.java",
+                "package q;\n\nimport java.util.List;\nimport p.A;\n\nclass User {\n    interface F<X> {\n        void f(X x);\n    }\n\n    <T> void take(F<T> f, T t) {}\n\n    <T> void takeList(F<? extends T> f, List<T> t) {}\n\n    void m() {\n        take(x -> {}, A.h());\n        take((x) -> System.out.println(x), A.pk());\n        take(System.out::println, A.h());\n        take(Object::hashCode, A.pk());\n        takeList(x -> {}, A.hs());\n        take(x -> {}, \"ok\");\n        take(String::length, \"ok\");\n    }\n}\n",
+            ),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. ERROR in q/User.java (at line 16)
+	take(x -> {}, A.h());
+	     ^^^^
+The type A.Hidden from the descriptor computed for the target context is not visible here.  
+----------
+2. ERROR in q/User.java (at line 17)
+	take((x) -> System.out.println(x), A.pk());
+	     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The type A.Pkg from the descriptor computed for the target context is not visible here.  
+----------
+3. ERROR in q/User.java (at line 18)
+	take(System.out::println, A.h());
+	     ^^^^^^^^^^^^^^^^^^^
+The type A.Hidden from the descriptor computed for the target context is not visible here.  
+----------
+4. ERROR in q/User.java (at line 19)
+	take(Object::hashCode, A.pk());
+	     ^^^^^^^^^^^^^^^^
+The type A.Pkg from the descriptor computed for the target context is not visible here.  
+----------
+5. ERROR in q/User.java (at line 20)
+	takeList(x -> {}, A.hs());
+	         ^^^^
+The type A.Hidden from the descriptor computed for the target context is not visible here.  
+----------
+5 problems (5 errors)
+"#
+    );
+}

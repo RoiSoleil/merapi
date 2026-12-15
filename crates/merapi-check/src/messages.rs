@@ -3858,3 +3858,11 @@ pub const ECJ_TYPE_ARGUMENTS_NOT_ALLOWED_HERE: MessageKey = MessageKey {
     ecj: "Type arguments are not allowed here",
     raw: "",
 };
+
+pub const ECJ_DESCRIPTOR_NOT_VISIBLE: MessageKey = MessageKey {
+    code: "M3141",
+    merapi: "the type `{0}` from the descriptor computed for the target context is not visible here",
+    javac: "The type {0} from the descriptor computed for the target context is not visible here.  ",
+    ecj: "The type {0} from the descriptor computed for the target context is not visible here.  ",
+    raw: "",
+};

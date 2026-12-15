@@ -489,6 +489,40 @@ impl Attr<'_, '_> {
         }
     }
 
+    pub(crate) fn ecj_kosher_descriptor(&mut self, desc: &merapi_types::MethodType, at: Span) {
+        let mut types = vec![desc.ret.clone()];
+        types.extend(desc.params.iter().cloned());
+        types.extend(desc.throws.iter().cloned());
+        for t in &types {
+            self.ecj_descriptor_visibility(t, at);
+        }
+    }
+
+    fn ecj_descriptor_visibility(&mut self, t: &Type, at: Span) {
+        match t {
+            Type::Array(e) => self.ecj_descriptor_visibility(e, at),
+            Type::Wildcard(w) => match &**w {
+                merapi_model::Wildcard::Extends(b) | merapi_model::Wildcard::Super(b) => {
+                    self.ecj_descriptor_visibility(b, at)
+                }
+                merapi_model::Wildcard::Unbounded => {}
+            },
+            Type::Class(c) => {
+                if !self.site_class_accessible(c.class) {
+                    let shown = crate::unused::Short(self.model()).raw_short(c.class);
+                    self.error(messages::ECJ_DESCRIPTOR_NOT_VISIBLE, at, &[shown]);
+                }
+                if let Some(o) = &c.outer {
+                    self.ecj_descriptor_visibility(o, at);
+                }
+                for a in c.args.iter() {
+                    self.ecj_descriptor_visibility(a, at);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn type_access_error(&mut self, class: ClassId, at: Option<Span>) {
         if self.constant_only {
             return;
