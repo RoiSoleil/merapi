@@ -719,6 +719,59 @@ fn redundant_null_defaults_name_the_enclosing_default() {
     );
 }
 
+const REDUNDANT_TYPE_REFS: &str = r#"import java.util.*;
+import org.eclipse.jdt.annotation.*;
+import static org.eclipse.jdt.annotation.DefaultLocation.*;
+@NonNullByDefault({TYPE_ARGUMENT, TYPE_BOUND, TYPE_PARAMETER, ARRAY_CONTENTS})
+abstract class R<@NonNull A, B extends @NonNull Number> {
+	abstract Map<@NonNull String, List<? extends @NonNull A>> m(String @NonNull [] @Nullable [] a);
+	abstract <T> @NonNull String[] n(String @NonNull... v);
+	abstract List<java.lang.@NonNull String> q(List<String @NonNull []> l);
+}
+"#;
+
+#[test]
+fn redundant_type_reference_annotations_follow_their_location() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let header = "\tabstract class R<@NonNull A, B extends @NonNull Number> {";
+    let m = "\tabstract Map<@NonNull String, List<? extends @NonNull A>> m(String @NonNull [] @Nullable [] a);";
+    let q = "\tabstract List<java.lang.@NonNull String> q(List<String @NonNull []> l);";
+    let redundant =
+        "The nullness annotation is redundant with a default that applies to this location";
+    assert_eq!(
+        type_use_problems(&jdk, "R", REDUNDANT_TYPE_REFS),
+        [
+            header,
+            "\t                 ^^^^^^^^^^",
+            redundant,
+            header,
+            "\t                                       ^^^^^^^^^^^^^^^",
+            redundant,
+            m,
+            "\t             ^^^^^^^^^^^^^^^",
+            redundant,
+            m,
+            "\t                                                                   ^^^^^^^^^^^^^^^^^^^^^^^^",
+            redundant,
+            "\tabstract <T> @NonNull String[] n(String @NonNull... v);",
+            "\t                                        ^^^^^^^^^^^",
+            redundant,
+            q,
+            "\t                        ^^^^^^^^^^^^^^^",
+            redundant,
+            q,
+            "\t                                                       ^^^^^^^^^^^",
+            redundant,
+            q,
+            "\t                                                       ^^^^^^^^^^^",
+            redundant,
+        ]
+    );
+}
+
 const FIELD_REACH: &str = r#"import org.eclipse.jdt.annotation.*;
 public class B {
 	final Object zf;

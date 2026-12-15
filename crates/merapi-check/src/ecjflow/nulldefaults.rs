@@ -4,10 +4,10 @@ use merapi_span::{FileId, Span, Symbol, TextRange};
 use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::SyntaxNode;
 
-use super::nullbounds::{annotation_tag, type_location};
+use super::nullbounds::{annotation_tag, annotation_tags, type_location};
 use super::nulls::{self, MASK, NKind, NONNULL, NType, Nulls};
 use crate::ecj_messages as em;
-use crate::enter::Sources;
+use crate::enter::{Lookup, Sources};
 use crate::ir::{ClassUnit, Initializer, LocalVar, MethodKind};
 
 enum Target {
@@ -119,6 +119,9 @@ pub(super) fn check_unit(n: &Nulls<'_>, sources: &Sources, unit: &ClassUnit) -> 
                 c.check(&l, bits, &l);
             }
         }
+    }
+    if n.type_use {
+        c.type_refs(&node);
     }
     c.out
 }
@@ -274,9 +277,226 @@ impl Checker<'_, '_> {
             return;
         };
         let range = type_location(&ty);
-        let start = self.non_null_start(decl).unwrap_or(range.start());
+        let start = self
+            .non_null_start(decl)
+            .or_else(|| self.top_non_null(&ty))
+            .or_else(|| {
+                (ty.kind() != ARRAY_TYPE)
+                    .then(|| self.last_non_null(decl))
+                    .flatten()
+            })
+            .unwrap_or(range.start());
         self.redundant(start, range.end());
     }
+
+    fn type_refs(&mut self, node: &SyntaxNode) {
+        for child in node.children() {
+            if self.sources.class_at(self.file_index, &child).is_some() {
+                continue;
+            }
+            match child.kind() {
+                TYPE_ARGUMENTS => {
+                    for t in child.children().filter(|t| is_type(t.kind())) {
+                        if t.kind() == WILDCARD_TYPE {
+                            if let Some(b) = t.children().find(|b| is_type(b.kind())) {
+                                self.type_ref(&b, nulls::LOC_TYPE_BOUND);
+                            }
+                        } else {
+                            self.type_ref(&t, nulls::LOC_TYPE_ARGUMENT);
+                        }
+                    }
+                }
+                TYPE_PARAMETER => self.type_parameter(&child),
+                TYPE_BOUND => {
+                    for b in child.children().filter(|b| is_type(b.kind())) {
+                        self.type_ref(&b, nulls::LOC_TYPE_BOUND);
+                    }
+                }
+                ARRAY_TYPE if node.kind() != ARRAY_TYPE => self.array_contents(&child),
+                FIELD_DECL | METHOD_DECL | PARAMETER | LOCAL_VAR_DECL | RECORD_COMPONENT => {
+                    self.declaration_array(&child);
+                    self.varargs_contents(&child);
+                }
+                _ => {}
+            }
+            self.type_refs(&child);
+        }
+    }
+
+    fn has_default(&self, node: &SyntaxNode, location: u32) -> bool {
+        self.enclosing(node)
+            .is_some_and(|(bits, _)| bits != nulls::UNSPECIFIED && bits & location != 0)
+    }
+
+    fn tags(&self, node: &SyntaxNode) -> u8 {
+        annotation_tags(self.n, self.sources, self.file_index, node)
+            .iter()
+            .fold(0, |acc, (tag, _)| acc | tag)
+    }
+
+    fn last_non_null(&self, node: &SyntaxNode) -> Option<merapi_span::TextSize> {
+        node.children()
+            .filter(|a| a.kind() == ANNOTATION)
+            .filter(|a| {
+                annotation_tag(self.n, self.sources, self.file_index, a)
+                    .is_some_and(|(tag, _)| tag == NONNULL)
+            })
+            .last()
+            .map(|a| a.text_range().start())
+    }
+
+    fn array_chain(node: &SyntaxNode) -> Vec<SyntaxNode> {
+        let mut chain = vec![node.clone()];
+        while let Some(e) = chain
+            .last()
+            .and_then(|l| l.children().find(|c| is_type(c.kind())))
+        {
+            if e.kind() != ARRAY_TYPE {
+                break;
+            }
+            chain.push(e);
+        }
+        chain
+    }
+
+    fn top(&self, ty: &SyntaxNode) -> SyntaxNode {
+        if ty.kind() == ARRAY_TYPE {
+            return Self::array_chain(ty).pop().unwrap_or_else(|| ty.clone());
+        }
+        ty.clone()
+    }
+
+    fn top_non_null(&self, ty: &SyntaxNode) -> Option<merapi_span::TextSize> {
+        self.last_non_null(&self.top(ty))
+    }
+
+    fn is_type_var(&self, ty: &SyntaxNode) -> Option<bool> {
+        match ty.kind() {
+            ARRAY_TYPE => Some(false),
+            CLASS_TYPE => {
+                if ty.children().any(|c| c.kind() == CLASS_TYPE) {
+                    return Some(false);
+                }
+                let name = ty
+                    .children_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .find(|t| t.kind() == IDENT)?;
+                let index = ty
+                    .ancestors()
+                    .find_map(|a| self.sources.class_at(self.file_index, &a))?;
+                let scope = self.sources.type_scope(self.n.model, index);
+                match scope.lookup_type_in_scope(name.text(), ty) {
+                    Lookup::TypeVar(..) => Some(true),
+                    Lookup::Found(_) => Some(false),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn type_ref(&mut self, ty: &SyntaxNode, location: u32) {
+        if self.is_type_var(ty) != Some(false) {
+            return;
+        }
+        if self.tags(&self.top(ty)) & MASK != NONNULL || !self.has_default(ty, location) {
+            return;
+        }
+        let range = type_location(ty);
+        let start = self.top_non_null(ty).unwrap_or(range.start());
+        self.redundant(start, range.end());
+    }
+
+    fn type_parameter(&mut self, tp: &SyntaxNode) {
+        if self.tags(tp) & MASK != NONNULL || !self.has_default(tp, nulls::LOC_TYPE_PARAMETER) {
+            return;
+        }
+        let (Some(start), Some(name)) = (
+            self.last_non_null(tp),
+            tp.children_with_tokens()
+                .filter_map(|e| e.into_token())
+                .find(|t| t.kind() == IDENT),
+        ) else {
+            return;
+        };
+        self.redundant(start, name.text_range().end());
+    }
+
+    fn varargs_end(decl: &SyntaxNode) -> Option<merapi_span::TextSize> {
+        if decl.kind() != PARAMETER {
+            return None;
+        }
+        decl.children_with_tokens()
+            .find(|e| e.kind() == ELLIPSIS)
+            .map(|e| e.text_range().end())
+    }
+
+    fn array_contents(&mut self, ty: &SyntaxNode) {
+        let varargs = ty.parent().and_then(|p| Self::varargs_end(&p));
+        let mut dims = Self::array_chain(ty);
+        if let (Some(_), Some(p)) = (varargs, ty.parent()) {
+            dims.insert(0, p);
+        }
+        self.dims_contents(ty, dims, varargs.unwrap_or(ty.text_range().end()));
+    }
+
+    fn varargs_contents(&mut self, decl: &SyntaxNode) {
+        let (Some(end), Some(ty)) = (
+            Self::varargs_end(decl),
+            decl.children().find(|t| is_type(t.kind())),
+        ) else {
+            return;
+        };
+        if ty.kind() != ARRAY_TYPE {
+            self.dims_contents(&ty, vec![decl.clone()], end);
+        }
+    }
+
+    fn dims_contents(
+        &mut self,
+        ty: &SyntaxNode,
+        dims: Vec<SyntaxNode>,
+        end: merapi_span::TextSize,
+    ) {
+        let found: Vec<_> = dims
+            .iter()
+            .filter(|dim| self.tags(dim) & MASK == NONNULL)
+            .filter_map(|dim| self.last_non_null(dim))
+            .collect();
+        if found.is_empty() || !self.has_default(ty, nulls::LOC_ARRAY_CONTENTS) {
+            return;
+        }
+        for start in found {
+            self.redundant(start, end);
+        }
+    }
+
+    fn declaration_array(&mut self, decl: &SyntaxNode) {
+        let varargs = Self::varargs_end(decl);
+        let Some(ty) = decl
+            .children()
+            .find(|t| t.kind() == ARRAY_TYPE || (varargs.is_some() && is_type(t.kind())))
+        else {
+            return;
+        };
+        let Some(start) = self.non_null_start(decl) else {
+            return;
+        };
+        let leaf = if ty.kind() == ARRAY_TYPE {
+            Self::array_chain(&ty)
+                .last()
+                .and_then(|l| l.children().find(|c| is_type(c.kind())))
+        } else {
+            Some(ty.clone())
+        };
+        if leaf.is_none_or(|l| l.kind() == PRIMITIVE_TYPE || self.tags(&l) & nulls::NULLABLE != 0) {
+            return;
+        }
+        if self.has_default(&ty, nulls::LOC_ARRAY_CONTENTS) {
+            self.redundant(start, varargs.unwrap_or(ty.text_range().end()));
+        }
+    }
+
     fn class_of(&self, node: &SyntaxNode) -> Option<ClassId> {
         node.ancestors()
             .find_map(|a| self.sources.class_at(self.file_index, &a))
