@@ -1935,11 +1935,13 @@ pub fn compile(
             .collect();
         if let Some(pending) = probe.take() {
             held_newer.extend(newer_classfiles(&model, options));
-            let mut quiet = reporter.buffer.as_ref().is_none_or(|b| b.is_empty())
+            let mut quiet = reporter
+                .buffer
+                .as_ref()
+                .is_none_or(|b| b.iter().all(|d| d.severity != merapi_diag::Severity::Error))
                 && recovered_clashes.is_empty()
                 && bad_sources.is_empty()
                 && implicit_diagnostics.len() == emitted_implicit
-                && deferred_lints.is_empty()
                 && held_newer.is_empty()
                 && attributed.iter().flatten().all(|(_, a)| {
                     a.diagnostics
@@ -1983,7 +1985,7 @@ pub fn compile(
             let mut host_files = crate::processing::Files::new(sources, &files, charset);
             match crate::processing::probe_decide(pending, present, &mut host_files) {
                 crate::processing::Decision::Skip(report) => {
-                    crate::processing::report_front(report, &mut reporter);
+                    crate::processing::report_skip(report, &mut reporter);
                     reporter.times.mark("probe");
                 }
                 crate::processing::Decision::Host(pending) => {

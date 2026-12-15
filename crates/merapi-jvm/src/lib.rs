@@ -788,6 +788,13 @@ impl Probe {
         if std::mem::replace(&mut self.mentioned, true) {
             return None;
         }
+        match self.verdict.try_recv() {
+            Ok(true) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                return self.pending.take();
+            }
+            Ok(false) => return None,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        }
         if let Some(sender) = &self.answer {
             let _ = sender.send(mentions());
         }

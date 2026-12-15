@@ -180,9 +180,11 @@ host, on the JVM thread, while it parses natively:
   then annotated `package-info` files; not local or anonymous classes, nor type annotations. The
   probe matches the keys (`module/name`, as `unmatchedAnnotations`) with the same patterns as
   `ProcessorState.annotationSupported`.
-- A match continues as the host, after a restart of the native pipeline, and so does any
-  front-end diagnostic other than the lint warnings javac reports after processing, a
+- A match continues as the host, after a restart of the native pipeline, and so do an error, a
+  warning from the attribution phase other than the lints javac reports after processing, a
   `module-info` root, annotations in the unnamed package or missing binary superclasses.
+  Warnings of the parsing and entering phases stay: javac reports them before what processing
+  prints, so the probe's diagnostics follow them.
   `-XprintRounds`, `-XprintProcessorInfo`, `-verbose`, `-XD` options, plug-ins, class names,
   `-proc:only` and the ECJ mode keep the host without a probe.
 - When no processor matches, the probe runs javac's `discoverAndRunProcs` itself on the same

@@ -353,7 +353,6 @@ fn file_mentions(unit: &merapi_check::ParsedFile) -> Vec<String> {
 }
 
 pub(crate) fn mentions(units: &[merapi_check::ParsedFile]) -> Vec<String> {
-    use rayon::prelude::*;
-    let all: HashSet<String> = units.par_iter().flat_map_iter(file_mentions).collect();
+    let all: HashSet<String> = units.iter().flat_map(file_mentions).collect();
     all.into_iter().collect()
 }

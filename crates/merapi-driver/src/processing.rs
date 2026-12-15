@@ -608,6 +608,7 @@ pub(crate) fn start_probe(
 
 const AFTER_PROCESSING_LINTS: &[&str] = &[
     "cast",
+    "dep-ann",
     "deprecation",
     "divzero",
     "empty",
@@ -655,14 +656,14 @@ pub(crate) fn probe_decide(
     }
 }
 
-pub(crate) fn report_front(report: Report, reporter: &mut Reporter<'_, '_, '_>) {
+pub(crate) fn report_skip(report: Report, reporter: &mut Reporter<'_, '_, '_>) {
     if !report.stdout.is_empty() {
         let stdout =
             merapi_diag::without_line_separator(&report.stdout, merapi_diag::LINE_SEPARATOR);
         let _ = write!(reporter.out.stdout, "{stdout}");
     }
     if let Some(buffer) = &mut reporter.buffer {
-        buffer.splice(0..0, report.diagnostics);
+        buffer.extend(report.diagnostics);
     }
 }
 
