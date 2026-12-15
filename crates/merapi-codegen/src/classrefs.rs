@@ -21,7 +21,8 @@ impl<'a, 'm> ClassRefs<'a, 'm> {
             model,
             class: unit.class,
             nestmates: opts.major_version >= 55,
-            inline_lambdas: opts.lower_before_lambdas,
+            inline_lambdas: opts.javac
+                >= merapi_check::lambda_to_method::LOWER_BEFORE_LAMBDAS_SINCE,
             methods: &unit.methods,
         }
     }

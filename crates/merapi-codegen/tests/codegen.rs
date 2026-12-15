@@ -55,7 +55,7 @@ fn compile(source: &str, major_version: u16) -> Option<Vec<Vec<u8>>> {
         value_classes: false,
         string_concat_inline: false,
         ecj: false,
-        lower_before_lambdas: true,
+        javac: 27,
     };
     let source_file = sources.get(file);
     let mut out = Vec::new();

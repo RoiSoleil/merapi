@@ -12,7 +12,7 @@ use merapi_classfile::write::{
 };
 use merapi_classfile::{InnerClass, ModuleRequire};
 use merapi_model::{Flags, Model, Type};
-use merapi_span::SourceFile;
+use merapi_span::{SourceFile, TextSize};
 
 use crate::method::{MethodGen, PendingCode};
 
@@ -26,7 +26,32 @@ pub struct CodegenOptions {
     pub value_classes: bool,
     pub string_concat_inline: bool,
     pub ecj: bool,
-    pub lower_before_lambdas: bool,
+    pub javac: u32,
+}
+
+const NESTED_INIT_CODE_SINCE: u32 = 22;
+
+fn flat_init_end(unit: &ClassUnit, m: &MethodUnit, opts: &CodegenOptions) -> Option<TextSize> {
+    if opts.javac >= NESTED_INIT_CODE_SINCE
+        || !matches!(
+            m.kind,
+            MethodKind::Constructor {
+                generated: true,
+                calls_this: false,
+                ..
+            }
+        )
+    {
+        return None;
+    }
+    unit.initializers
+        .iter()
+        .rev()
+        .find(|i| !i.is_static())
+        .map(|i| match i {
+            Initializer::Field { pos, .. } => *pos,
+            Initializer::Block { body, .. } => body.end,
+        })
 }
 
 fn generate_module(
@@ -367,7 +392,9 @@ fn generate_class(
                 for s in stmts {
                     g.gen_stmt(s);
                 }
-                if matches!(m.kind, MethodKind::Constructor { implicit: true, .. }) {
+                if let Some(end) = flat_init_end(unit, m, opts) {
+                    g.gen_return_if_alive(end);
+                } else if matches!(m.kind, MethodKind::Constructor { implicit: true, .. }) {
                     g.gen_return_plain();
                 } else {
                     g.gen_return_if_alive(body.end);

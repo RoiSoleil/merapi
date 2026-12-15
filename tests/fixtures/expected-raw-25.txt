@@ -6,6 +6,7 @@ basic/accessible-receiver-sites
 basic/annotated-static-member-of-parameterized
 basic/annotations
 basic/anon-chain-args-first
+basic/anon-ctor-return-line
 basic/anon-in-inner-ctor-captures
 basic/anon-init-exceptions
 basic/anon-nested-inner-of-super

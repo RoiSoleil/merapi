@@ -5,6 +5,7 @@ basic/access-numbering-release8
 basic/accessible-receiver-sites
 basic/annotated-static-member-of-parameterized
 basic/annotations
+basic/anon-ctor-return-line
 basic/anon-in-inner-ctor-captures
 basic/anon-nested-inner-of-super
 basic/anonymous-extends-type-annotations
