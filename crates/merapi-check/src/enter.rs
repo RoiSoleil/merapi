@@ -2110,8 +2110,13 @@ impl Sources {
         let mut diagnostics: Vec<Diagnostic> = out.into_iter().map(|(_, d)| d).collect();
         let mut state = self.ecj_indirect.lock();
         diagnostics.extend(std::mem::take(&mut state.diagnostics));
-        let mut first: Vec<(EcjIndirectOrder, Diagnostic)> =
-            state.first.drain().map(|(_, v)| v).collect();
+        let reported: FxHashSet<ClassId> = state.seen.iter().map(|&(_, c)| c).collect();
+        let mut first: Vec<(EcjIndirectOrder, Diagnostic)> = state
+            .first
+            .drain()
+            .filter(|(c, _)| !reported.contains(c))
+            .map(|(_, v)| v)
+            .collect();
         first.sort_by(|(a, x), (b, y)| a.cmp(b).then_with(|| x.args.cmp(&y.args)));
         diagnostics.extend(first.into_iter().map(|(_, d)| d));
         diagnostics

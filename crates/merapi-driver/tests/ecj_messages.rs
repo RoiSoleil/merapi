@@ -14505,3 +14505,50 @@ The type of the expression must be an array type but it resolved to Object
 "#,
     );
 }
+
+#[test]
+fn missing_enclosing_class_reached_through_a_hierarchy_is_reported_once_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let src = work.path().join("libsrc/pc");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        src.join("Outer.java"),
+        "package pc;\npublic class Outer {\n    public static class Pub {}\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("Lib.java"),
+        "package pc;\npublic class Lib extends Outer {}\n",
+    )
+    .unwrap();
+    let lib = work.path().join("lib");
+    let status = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .args(["--release", "21", "-d"])
+        .arg(&lib)
+        .args(["libsrc/pc/Outer.java", "libsrc/pc/Lib.java"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::fs::remove_file(lib.join("pc/Outer.class")).unwrap();
+    let Some(text) = ecj_output(
+        "class S {\n    pc.Outer$Pub a;\n}\nclass T extends pc.Lib {}\n",
+        &["-cp", lib.to_str().unwrap()],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text.matches("The type pc.Outer cannot be resolved").count(),
+        1,
+        "{text}"
+    );
+    assert!(
+        text.contains("It is indirectly referenced from required type pc.Lib"),
+        "{text}"
+    );
+}
