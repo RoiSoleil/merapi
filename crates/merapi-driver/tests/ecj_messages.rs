@@ -15519,3 +15519,175 @@ Incorrect number of arguments for type Comparable<T>; it cannot be parameterized
 "#
     );
 }
+
+#[test]
+fn diamond_in_expression_type_heads_is_a_syntax_error_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[
+            (
+                "C1.java",
+                "import java.io.Serializable;\nclass C1 {\n  Object a(Object o) { return (Sub.Inner<>[]) o; }\n  Object b(Object o) { return (Sub.Inner<> & Serializable) o; }\n  boolean c(Object o) { return o instanceof Sub.Inner<>; }\n  Object d() { java.util.function.Supplier<Object> s = Sub.Inner<>::new; return s; }\n  Object e() { return new Sub.Inner<>[3]; }\n  <T> T g() { return null; }\n  Object f() { return this.<Sub.Inner<>>g(); }\n  Object h(Object o) { return (Sub.Inner<>.Deep) o; }\n}\n",
+            ),
+            (
+                "C2.java",
+                "class C2 {\n  Object a(Object o) { return (java.util.Map<Sub.Inner<>, String>) o; }\n  Object b() { java.util.function.Function<Object,Object> s = Sub.Inner<>::m2; return s; }\n  Object c() { java.util.function.Supplier<Object> s = Sub.Inner<>[]::new; return s; }\n  Object d(Object o) { return (Sub.Inner<>) (o); }\n  Object e(Object o) { return (Sub.Inner<>) o + \"\"; }\n  void f(Object o) { Object x = (Sub.Inner<>) o; int y = 1; }\n}\n",
+            ),
+            (
+                "C3.java",
+                "class C3 {\n  Object a() { java.util.function.Supplier<Object> s = Sub.Inner<>.Deep::new; return s; }\n  Object b() { return Sub.Inner<>[].class; }\n  Object c() { java.util.function.Supplier<Object> s = java.util.ArrayList<>::new; return s; }\n  Object d() { return Sub.Inner<>::hashCode; }\n  void e() { Object x = Sub.Inner<>::new; int y = 1; }\n  Object f() { return java.util.List<>.class; }\n}\n",
+            ),
+            (
+                "C4.java",
+                "class C4 {\n  Object a() { java.util.function.Consumer<Sub.Inner.Deep> s = Sub.Inner<>.Deep::m; return s; }\n  Object b() { java.util.function.Function<Object,Object> s = Sub.Inner<>[]::clone; return s; }\n  Object c() { Object o = Sub.Inner<>; return o; }\n  boolean d(int x) { return x < Sub.Inner<>.class.hashCode(); }\n}\n",
+            ),
+            (
+                "C5.java",
+                "class C5 { Object m(Object o) { return (Sub.Inner<>) o; } }\n",
+            ),
+            ("C6.java", "class C6 { Object o = Sub.Inner<>.class; }\n"),
+            (
+                "Sub.java",
+                "class Sub { static class Inner<X> { static class Deep { void m() {} } } }\n",
+            ),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. ERROR in C1.java (at line 3)
+	Object a(Object o) { return (Sub.Inner<>[]) o; }
+	                                      ^
+Syntax error on token "<", ? expected after this token
+----------
+2. ERROR in C1.java (at line 4)
+	Object b(Object o) { return (Sub.Inner<> & Serializable) o; }
+	                                      ^
+Syntax error on token "<", ? expected after this token
+----------
+3. ERROR in C1.java (at line 5)
+	boolean c(Object o) { return o instanceof Sub.Inner<>; }
+	                                          ^^^^^^^^^
+Incorrect number of arguments for type Sub.Inner<X>; it cannot be parameterized with arguments <>
+----------
+4. ERROR in C1.java (at line 6)
+	Object d() { java.util.function.Supplier<Object> s = Sub.Inner<>::new; return s; }
+	                                                               ^
+Syntax error on token ">", invalid Name
+----------
+5. ERROR in C1.java (at line 7)
+	Object e() { return new Sub.Inner<>[3]; }
+	                        ^^^^^^^^^
+Incorrect number of arguments for type Sub.Inner<X>; it cannot be parameterized with arguments <>
+----------
+6. ERROR in C1.java (at line 9)
+	Object f() { return this.<Sub.Inner<>>g(); }
+	                                   ^
+Syntax error on token "<", ? expected after this token
+----------
+7. ERROR in C1.java (at line 10)
+	Object h(Object o) { return (Sub.Inner<>.Deep) o; }
+	                                      ^
+Syntax error on token "<", ? expected after this token
+----------
+----------
+8. ERROR in C2.java (at line 2)
+	Object a(Object o) { return (java.util.Map<Sub.Inner<>, String>) o; }
+	                                           ^^^^^^^^^
+Incorrect number of arguments for type Sub.Inner<X>; it cannot be parameterized with arguments <>
+----------
+9. ERROR in C2.java (at line 3)
+	Object b() { java.util.function.Function<Object,Object> s = Sub.Inner<>::m2; return s; }
+	                                                                      ^
+Syntax error on token ">", invalid Expression
+----------
+10. ERROR in C2.java (at line 4)
+	Object c() { java.util.function.Supplier<Object> s = Sub.Inner<>[]::new; return s; }
+	                                                               ^
+Syntax error on token ">", byte expected
+----------
+11. ERROR in C2.java (at line 5)
+	Object d(Object o) { return (Sub.Inner<>) (o); }
+	                                      ^
+Syntax error on token "<", ? expected after this token
+----------
+12. ERROR in C2.java (at line 6)
+	Object e(Object o) { return (Sub.Inner<>) o + ""; }
+	                                      ^
+Syntax error on token "<", ? expected after this token
+----------
+13. ERROR in C2.java (at line 7)
+	void f(Object o) { Object x = (Sub.Inner<>) o; int y = 1; }
+	                                        ^
+Syntax error on token "<", ? expected after this token
+----------
+----------
+14. ERROR in C3.java (at line 2)
+	Object a() { java.util.function.Supplier<Object> s = Sub.Inner<>.Deep::new; return s; }
+	                                                               ^
+Syntax error on token ">", invalid Name
+----------
+15. ERROR in C3.java (at line 3)
+	Object b() { return Sub.Inner<>[].class; }
+	                              ^
+Syntax error on token ">", byte expected
+----------
+16. ERROR in C3.java (at line 4)
+	Object c() { java.util.function.Supplier<Object> s = java.util.ArrayList<>::new; return s; }
+	                                                                         ^
+Syntax error on token ">", invalid Name
+----------
+17. ERROR in C3.java (at line 5)
+	Object d() { return Sub.Inner<>::hashCode; }
+	                              ^
+Syntax error on token ">", invalid Expression
+----------
+18. ERROR in C3.java (at line 6)
+	void e() { Object x = Sub.Inner<>::new; int y = 1; }
+	                                ^
+Syntax error on token ">", invalid Name
+----------
+19. ERROR in C3.java (at line 7)
+	Object f() { return java.util.List<>.class; }
+	                                   ^
+Syntax error on token ">", byte expected
+----------
+----------
+20. ERROR in C4.java (at line 2)
+	Object a() { java.util.function.Consumer<Sub.Inner.Deep> s = Sub.Inner<>.Deep::m; return s; }
+	                                                                       ^
+Syntax error on token ">", invalid Expression
+----------
+21. ERROR in C4.java (at line 3)
+	Object b() { java.util.function.Function<Object,Object> s = Sub.Inner<>[]::clone; return s; }
+	                                                                      ^
+Syntax error on token ">", byte expected
+----------
+22. ERROR in C4.java (at line 4)
+	Object c() { Object o = Sub.Inner<>; return o; }
+	                                  ^
+Syntax error on token ">", invalid Expression
+----------
+23. ERROR in C4.java (at line 5)
+	boolean d(int x) { return x < Sub.Inner<>.class.hashCode(); }
+	                                        ^
+Syntax error on token ">", byte expected
+----------
+----------
+24. ERROR in C5.java (at line 1)
+	class C5 { Object m(Object o) { return (Sub.Inner<>) o; } }
+	                                                 ^
+Syntax error on token "<", ? expected after this token
+----------
+----------
+25. ERROR in C6.java (at line 1)
+	class C6 { Object o = Sub.Inner<>.class; }
+	                                ^
+Syntax error on token ">", byte expected
+----------
+25 problems (25 errors)
+"#
+    );
+}

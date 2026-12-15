@@ -654,7 +654,10 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
             ParensResult::Cast => {
                 let m = p.start();
                 p.bump(L_PAREN);
-                if let Some(ty) = parse_type(p)
+                p.ecj_cast_head = p.ecj;
+                let ty = parse_type(p);
+                p.ecj_cast_head = false;
+                if let Some(ty) = ty
                     && p.at(AMP)
                 {
                     let i = ty.precede(p);
@@ -942,11 +945,16 @@ fn name_chain(p: &mut Parser<'_>, type_allowed: bool) -> CompletedMarker {
                 }
             },
             LT => {
-                if is_parameterized_type_prefix(p) {
+                let ecj_diamond = p.ecj && p.nth_at(1, GT) && !p.nth_at(2, GT);
+                if ecj_diamond || is_parameterized_type_prefix(p) {
                     retag_types(p, &mut chain);
+                    let gt = p.nth_range(1);
                     let m = p.reopen(cm);
                     type_arguments(p, false);
                     cm = m.complete(p, CLASS_TYPE);
+                    if ecj_diamond {
+                        return ecj_diamond_reference(p, cm, gt);
+                    }
                     return type_continuation(p, cm);
                 }
                 return cm;
@@ -954,6 +962,59 @@ fn name_chain(p: &mut Parser<'_>, type_allowed: bool) -> CompletedMarker {
             _ => return cm,
         }
     }
+}
+
+fn ecj_diamond_reference(
+    p: &mut Parser<'_>,
+    mut cm: CompletedMarker,
+    gt: merapi_span::TextRange,
+) -> CompletedMarker {
+    let m = cm.precede(p);
+    while p.at(DOT) && p.nth_at(1, IDENT) {
+        let inner = cm.precede(p);
+        p.bump(DOT);
+        p.bump(IDENT);
+        if p.at(LT) {
+            type_arguments(p, false);
+        }
+        cm = inner.complete(p, CLASS_TYPE);
+    }
+    let dims = at_dims(p);
+    dims_opt(p, cm);
+    if p.at(DOT) && p.nth_at(1, CLASS_KW) {
+        p.bump(DOT);
+        p.bump(CLASS_KW);
+        super::decls::push_expected_on(p, gt, ">", "byte");
+    } else if dims {
+        super::decls::push_expected_on(p, gt, ">", "byte");
+    } else if p.at(COLON2) {
+        let what = if p.nth_at(1, NEW_KW) {
+            "Name"
+        } else {
+            "Expression"
+        };
+        p.push_error_force_args(
+            gt,
+            messages::INVALID_TOKEN,
+            vec![">".to_string(), what.to_string()],
+        );
+    } else {
+        p.push_error_force_args(
+            gt,
+            messages::INVALID_TOKEN,
+            vec![">".to_string(), "Expression".to_string()],
+        );
+        return m.complete(p, ERROR);
+    }
+    if p.eat(COLON2) {
+        if p.at(LT) {
+            type_arguments(p, false);
+        }
+        if !p.eat(NEW_KW) {
+            ident_or_error(p);
+        }
+    }
+    m.complete(p, ERROR)
 }
 
 fn type_continuation(p: &mut Parser<'_>, mut cm: CompletedMarker) -> CompletedMarker {

@@ -270,6 +270,7 @@ pub(crate) fn diamond_type_arguments(p: &mut Parser<'_>) -> CompletedMarker {
 
 fn type_arguments_impl(p: &mut Parser<'_>, allow_void: bool, diamond: bool) -> CompletedMarker {
     let m = p.start();
+    let cast_head = std::mem::take(&mut p.ecj_cast_head);
     p.bump(LT);
     if diamond && p.at(GT) {
         p.bump(GT);
@@ -277,7 +278,7 @@ fn type_arguments_impl(p: &mut Parser<'_>, allow_void: bool, diamond: bool) -> C
     }
     if !diamond && p.ecj && p.at(GT) {
         let lt = p.prev_range();
-        let joined = p.nth_at(1, GT) && p.is_joint(0);
+        let joined = cast_head || (p.nth_at(1, GT) && p.is_joint(0));
         p.bump(GT);
         let mut cm = m.complete(p, TYPE_ARGUMENTS);
         if joined {
