@@ -246,6 +246,22 @@ thread_local! {
 }
 
 impl Attr<'_, '_> {
+    fn not_applicable_at(
+        &self,
+        a: &ast::Annotation,
+        pos: TextSize,
+        ty: ClassId,
+    ) -> (merapi_span::Span, Vec<String>) {
+        if !self.cx.sources.options.ecj.active {
+            return (self.span_at(pos, a.syntax()), Vec::new());
+        }
+        let at = match a.name() {
+            Some(name) => self.span_at(pos, name.syntax()),
+            None => self.span_at(pos, a.syntax()),
+        };
+        (at, vec![self.display(&Type::class(ty))])
+    }
+
     fn validation_error(
         &mut self,
         key: merapi_diag::MessageKey,
@@ -975,14 +991,14 @@ impl Attr<'_, '_> {
                     )
                 });
                 if !applies {
-                    let at = self.span_at(pos, a.syntax());
-                    self.validation_error(messages::ANNOTATION_TYPE_NOT_APPLICABLE, at, &[]);
+                    let (at, args) = self.not_applicable_at(&a, pos, compound.ty);
+                    self.validation_error(messages::ANNOTATION_TYPE_NOT_APPLICABLE, at, &args);
                     continue;
                 }
                 is_decl = true;
             } else if !is_decl && !is_type {
-                let at = self.span_at(pos, a.syntax());
-                self.validation_error(messages::ANNOTATION_TYPE_NOT_APPLICABLE, at, &[]);
+                let (at, args) = self.not_applicable_at(&a, pos, compound.ty);
+                self.validation_error(messages::ANNOTATION_TYPE_NOT_APPLICABLE, at, &args);
                 continue;
             }
             let functional =
