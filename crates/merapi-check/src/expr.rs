@@ -1616,8 +1616,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 Type::Captured(c) if matches!(c.upper(), Type::Array(_))
                             ) =>
                             {
-                                if !self.syms().ecj
-                                    && name == "clone"
+                                if name == "clone"
                                     && mc.args().is_none_or(|a| a.args().next().is_none())
                                 {
                                     let array = crate::resolve::array_bounded_site(v);

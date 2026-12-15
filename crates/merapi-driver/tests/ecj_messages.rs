@@ -14485,3 +14485,23 @@ The type of the expression must be an array type but it resolved to Object
 "#,
     );
 }
+
+#[test]
+fn clone_on_captured_array_bounds_is_accepted() {
+    ecj_exact(
+        "import java.util.List;
+class T {
+	int f(List<? extends int[]> l) { return l.get(0).clone()[0]; }
+	Object g(List<? extends int[]> l) { return l.get(0).clone(); }
+}
+",
+        r#"----------
+1. ERROR in T.java (at line 3)
+	int f(List<? extends int[]> l) { return l.get(0).clone()[0]; }
+	                                        ^^^^^^^^^^^^^^^^^^^
+The type of the expression must be an array type but it resolved to Object
+----------
+1 problem (1 error)
+"#,
+    );
+}
