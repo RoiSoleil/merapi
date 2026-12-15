@@ -508,17 +508,12 @@ public final class Host {
             }
         }
 
-        private PrintStream target() {
-            PrintStream current = out ? System.out : System.err;
-            return current == stream ? original : current;
-        }
-
         @Override
         public void write(int b) {
             if (!restored && Thread.currentThread() == owner) {
                 buffer.write(b);
             } else {
-                target().write(b);
+                original.write(b);
             }
         }
 
@@ -527,13 +522,13 @@ public final class Host {
             if (!restored && Thread.currentThread() == owner) {
                 buffer.write(b, off, len);
             } else {
-                target().write(b, off, len);
+                original.write(b, off, len);
             }
         }
 
         @Override
         public void flush() {
-            target().flush();
+            original.flush();
         }
 
         void restore() {

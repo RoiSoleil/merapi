@@ -12,7 +12,7 @@ import javax.lang.model.element.TypeElement;
 import javax.tools.Diagnostic;
 
 @SupportedAnnotationTypes({"org.merapi.testproc.Tag", "org.merapi.testproc.TypeTag"})
-@SupportedOptions({"tag.init", "tag.old", "tag.banner", "tag.lookup", "tag.write", "tag.log"})
+@SupportedOptions({"tag.init", "tag.old", "tag.banner", "tag.lookup", "tag.write", "tag.log", "tag.tee"})
 public final class TagProcessor extends AbstractProcessor {
     @Override
     public synchronized void init(ProcessingEnvironment env) {
@@ -43,6 +43,35 @@ public final class TagProcessor extends AbstractProcessor {
             env.getMessager().printMessage(Diagnostic.Kind.NOTE,
                     "tag lookup " + lookup + " " + (env.getElementUtils().getTypeElement(lookup) != null));
         }
+        boolean tee = env.getOptions().containsKey("tag.tee");
+        int[] lines = {0};
+        if (tee) {
+            java.io.PrintStream previous = System.err;
+            System.setErr(new java.io.PrintStream(new java.io.OutputStream() {
+                @Override
+                public void write(int b) {
+                    if (b == '\n') {
+                        lines[0]++;
+                    }
+                    previous.write(b);
+                }
+
+                @Override
+                public void write(byte[] b, int off, int len) {
+                    for (int i = off; i < off + len; i++) {
+                        if (b[i] == '\n') {
+                            lines[0]++;
+                        }
+                    }
+                    previous.write(b, off, len);
+                }
+
+                @Override
+                public void flush() {
+                    previous.flush();
+                }
+            }, true));
+        }
         if (env.getOptions().containsKey("tag.write")) {
             try (java.io.Writer writer = env.getFiler()
                     .createResource(javax.tools.StandardLocation.CLASS_OUTPUT, "", "tag.txt").openWriter()) {
@@ -50,6 +79,18 @@ public final class TagProcessor extends AbstractProcessor {
             } catch (java.io.IOException e) {
                 throw new java.io.UncheckedIOException(e);
             }
+        }
+        if (tee) {
+            Thread worker = new Thread(() -> System.err.println("tag worker"));
+            worker.start();
+            try {
+                worker.join();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            System.err.println("tag main");
+            int seen = lines[0];
+            System.err.println("tag tee " + seen);
         }
     }
 

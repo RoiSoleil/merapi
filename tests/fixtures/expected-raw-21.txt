@@ -1184,6 +1184,7 @@ processing/probe-init-banner
 processing/probe-init-log
 processing/probe-init-lookup-classpath
 processing/probe-init-lookup-root
+processing/probe-init-tee
 processing/probe-init-write
 processing/probe-no-annotations
 processing/probe-package-info
