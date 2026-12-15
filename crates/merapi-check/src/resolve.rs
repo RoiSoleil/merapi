@@ -1430,7 +1430,7 @@ impl Attr<'_, '_> {
                                 self.member_type_access_error(m, owner, flags, at);
                                 return Resolved::Error;
                             }
-                            Some(_) => return Resolved::Type(m),
+                            Some(_) => {}
                         }
                     }
                     if self.cx.sources.options.ecj.active
@@ -1482,12 +1482,29 @@ impl Attr<'_, '_> {
                         }
                         return Resolved::Error;
                     }
-                    if !self.cx.sources.options.ecj.active
-                        && let Some((owner, flags)) = self.inaccessible_member_type(m, c)
-                    {
-                        self.member_type_access_error(m, owner, flags, at);
+                    if let Some((owner, flags)) = self.inaccessible_member_type(m, c) {
+                        if !self.cx.sources.options.ecj.active {
+                            self.member_type_access_error(m, owner, flags, at);
+                        } else if !self.constant_only {
+                            let start = crate::unused::trimmed_range(site_node).start();
+                            let range = merapi_span::TextRange::new(start, tok.text_range().end());
+                            let site_text: String = site_node
+                                .text()
+                                .to_string()
+                                .chars()
+                                .filter(|c| !c.is_whitespace())
+                                .collect();
+                            let shown = format!("{site_text}.{name}");
+                            let at = Span::new(self.cx.file, range);
+                            self.error(messages::ECJ_TYPE_NOT_VISIBLE, at, &[shown]);
+                        }
                         return Resolved::Error;
                     }
+                    self.cx.sources.record_use(
+                        crate::unused::Used::Class(m),
+                        self.cx.file,
+                        tok.text_range().start(),
+                    );
                     return Resolved::Type(m);
                 }
                 if crate::enter::is_bad_class_file(model, c) {

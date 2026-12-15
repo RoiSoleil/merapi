@@ -8066,14 +8066,12 @@ impl TypeScope<'_> {
         self.sources.find_member_type(self.model, owner, name)
     }
 
-    fn member_type_at(&self, owner: ClassId, name: &str, node: &SyntaxNode) -> Option<ClassId> {
-        let found = self.member_type(owner, name)?;
+    fn record_member_type_use(&self, found: ClassId, node: &SyntaxNode) {
         self.sources.record_use(
             crate::unused::Used::Class(found),
             self.file_id(),
             node.text_range().start(),
         );
-        Some(found)
     }
 
     fn protected_type_accessible(&self, declaring: ClassId) -> bool {
@@ -10365,8 +10363,11 @@ impl TypeScope<'_> {
                         None => (Type::Error, false),
                     };
                 };
-                match self.member_type_at(owner, &name, ct.syntax()) {
-                    Some(c) if is_bad_class_file(self.model, c) => c,
+                match self.member_type(owner, &name) {
+                    Some(c) if is_bad_class_file(self.model, c) => {
+                        self.record_member_type_use(c, ct.syntax());
+                        c
+                    }
                     Some(c) => {
                         if let Some(dot) = first_token(ct.syntax(), DOT)
                             && let Some(d) = self.member_type_access_error(
@@ -10384,6 +10385,7 @@ impl TypeScope<'_> {
                             diagnostics.push(d);
                             return (Type::Error, false);
                         }
+                        self.record_member_type_use(c, ct.syntax());
                         if self.sources.has_outer_instance(self.model, c) {
                             let declared = self.sources.outer_class(self.model, c);
                             let qt = match declared {
@@ -10935,10 +10937,13 @@ impl TypeScope<'_> {
                         TypeOrPackage::Missing
                     }
                     TypeOrPackage::Type(owner) => {
-                        match self
-                            .member_type_at(owner, &name, ct.syntax())
-                            .filter(|&c| !self.erroneous_applies(c))
+                        let found = self.member_type(owner, &name);
+                        if let Some(c) = found
+                            && self.erroneous_applies(c)
                         {
+                            self.record_member_type_use(c, ct.syntax());
+                        }
+                        match found.filter(|&c| !self.erroneous_applies(c)) {
                             Some(c) => {
                                 if let Some(d) =
                                     self.member_type_access_error(ct, owner, c, at, false)
@@ -10946,6 +10951,7 @@ impl TypeScope<'_> {
                                     diagnostics.push(d);
                                     return TypeOrPackage::Missing;
                                 }
+                                self.record_member_type_use(c, ct.syntax());
                                 TypeOrPackage::Type(c)
                             }
                             None => {

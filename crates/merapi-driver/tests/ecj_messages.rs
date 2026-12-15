@@ -15812,3 +15812,118 @@ The type A.Hidden is not visible
 "#
     );
 }
+
+#[test]
+fn invisible_member_types_in_expression_names_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[
+            (
+                "p/A.java",
+                "package p;\n\npublic class A {\n    private static class Hidden {\n        public Hidden() {}\n        public static void foo() {}\n        public void bar() {}\n    }\n\n    static class Pkg {\n        public Pkg() {}\n        public static void foo() {}\n    }\n\n    public static Object h() {\n        return null;\n    }\n}\n",
+            ),
+            (
+                "p/B.java",
+                "package p;\n\npublic class B extends A {\n    protected static class Prot {\n        public static void foo() {}\n    }\n\n    public interface I {\n        class InI {\n            public static void foo() {}\n        }\n    }\n\n    void m() {\n        A.Pkg.foo();\n        B.Pkg.foo();\n    }\n}\n",
+            ),
+            (
+                "q/Sub.java",
+                "package q;\n\nclass Sub extends p.B {\n    private static class Own {\n        static void foo() {}\n    }\n\n    void m() {\n        p.B.Prot.foo();\n        Sub.Prot.foo();\n        Prot.foo();\n        p.B.I.InI.foo();\n        Sub.Own.foo();\n        Runnable r = p.B.Prot::foo;\n        Object c = p.B.Prot.class;\n    }\n\n    static class Nested {\n        void m() {\n            Sub.Own.foo();\n            p.B.Prot.foo();\n        }\n    }\n}\n\nclass Other {\n    void m() {\n        p.B.Prot.foo();\n        Sub.Prot.foo();\n    }\n}\n",
+            ),
+            (
+                "q/User.java",
+                "package q;\n\nimport java.util.function.Function;\nimport java.util.function.Supplier;\n\nclass User {\n    Supplier<Object> s = p.A.Hidden::new;\n    Supplier<Object> t = p.A.Pkg::new;\n    Runnable r = p.A.Hidden::foo;\n    Function<Integer, Object> a = p.A.Hidden[]::new;\n    Object c = p.A.Hidden.class;\n    void m() {\n        p.A.Hidden.foo();\n        p.A.Pkg.foo();\n    }\n}\n",
+            ),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in p/A.java (at line 4)
+	private static class Hidden {
+	                     ^^^^^^
+The type A.Hidden is never used locally
+----------
+2. WARNING in p/A.java (at line 5)
+	public Hidden() {}
+	       ^^^^^^^^
+The constructor A.Hidden() is never used locally
+----------
+3. WARNING in p/A.java (at line 6)
+	public static void foo() {}
+	                   ^^^^^
+The method foo() from the type A.Hidden is never used locally
+----------
+4. WARNING in p/A.java (at line 7)
+	public void bar() {}
+	            ^^^^^
+The method bar() from the type A.Hidden is never used locally
+----------
+----------
+5. WARNING in q/Sub.java (at line 8)
+	void m() {
+	     ^^^
+The method Sub.m() does not override the inherited method from B since it is private to a different package
+----------
+6. WARNING in q/Sub.java (at line 14)
+	Runnable r = p.B.Prot::foo;
+	         ^
+The value of the local variable r is not used
+----------
+7. WARNING in q/Sub.java (at line 15)
+	Object c = p.B.Prot.class;
+	       ^
+The value of the local variable c is not used
+----------
+8. ERROR in q/Sub.java (at line 28)
+	p.B.Prot.foo();
+	^^^^^^^^
+The type p.B.Prot is not visible
+----------
+9. ERROR in q/Sub.java (at line 29)
+	Sub.Prot.foo();
+	^^^^^^^^
+The type Sub.Prot is not visible
+----------
+----------
+10. ERROR in q/User.java (at line 7)
+	Supplier<Object> s = p.A.Hidden::new;
+	                     ^^^^^^^^^^
+The type p.A.Hidden is not visible
+----------
+11. ERROR in q/User.java (at line 8)
+	Supplier<Object> t = p.A.Pkg::new;
+	                     ^^^^^^^
+The type p.A.Pkg is not visible
+----------
+12. ERROR in q/User.java (at line 9)
+	Runnable r = p.A.Hidden::foo;
+	             ^^^^^^^^^^
+The type p.A.Hidden is not visible
+----------
+13. ERROR in q/User.java (at line 10)
+	Function<Integer, Object> a = p.A.Hidden[]::new;
+	                              ^^^^^^^^^^
+The type p.A.Hidden is not visible
+----------
+14. ERROR in q/User.java (at line 11)
+	Object c = p.A.Hidden.class;
+	           ^^^^^^^^^^
+The type p.A.Hidden is not visible
+----------
+15. ERROR in q/User.java (at line 13)
+	p.A.Hidden.foo();
+	^^^^^^^^^^
+The type p.A.Hidden is not visible
+----------
+16. ERROR in q/User.java (at line 14)
+	p.A.Pkg.foo();
+	^^^^^^^
+The type p.A.Pkg is not visible
+----------
+16 problems (9 errors, 7 warnings)
+"#
+    );
+}
