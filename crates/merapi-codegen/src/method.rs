@@ -12,6 +12,7 @@ use merapi_span::{SourceFile, Symbol, TextSize};
 use rustc_hash::FxHashMap;
 
 use crate::CodegenOptions;
+use crate::bsm::{Bsms, Loadable};
 use crate::state::{State, VT};
 
 mod flowgen;
@@ -152,8 +153,10 @@ pub struct MethodGen<'a, 'u> {
     pub source: &'a SourceFile,
     pub opts: &'a CodegenOptions,
     pub pool: &'a mut ConstantPoolBuilder,
+    refs: crate::classrefs::ClassRefs<'a>,
     pub uses_indy: bool,
     pub member_refs: FxHashMap<(MemberRef, bool), u16>,
+    pub const_refs: crate::classrefs::ConstRefs,
     code: CodeBuilder,
     tables: Vec<Table<'u>>,
     tables_entered: u32,
@@ -170,8 +173,10 @@ pub struct MethodGen<'a, 'u> {
     pending_line: Option<TextSize>,
     targets: FxHashMap<TargetId, JumpEnv>,
     scopes: Vec<Vec<OpenVar>>,
-    lvt: Vec<(u32, Lvt)>,
-    lvtt: Vec<(u32, Lvt)>,
+    lvt: Vec<(u32, PendingLvt)>,
+    lvtt: Vec<(u32, PendingLvt)>,
+    lvt_strings: Vec<String>,
+    pub bsms: Bsms,
     close_seq: u32,
     local_annos: Vec<crate::annotations::LocalAnno>,
     code_annos: Vec<crate::annotations::CodeAnno>,
@@ -204,6 +209,133 @@ pub struct MethodGen<'a, 'u> {
     stored: Vec<bool>,
     suppress_seal: usize,
     unwind_twr_nullable: bool,
+}
+
+struct PendingLvt {
+    start: Label,
+    end: Label,
+    name: Symbol,
+    descriptor: u32,
+    index: u16,
+}
+
+pub struct PendingCode {
+    code: CodeBuilder,
+    frames: Vec<FrameEntry>,
+    strict_fields: Vec<MemberRef>,
+    lvt: Vec<(u32, PendingLvt)>,
+    lvtt: Vec<(u32, PendingLvt)>,
+    lvt_strings: Vec<String>,
+    vars: bool,
+    local_annos: Vec<crate::annotations::LocalAnno>,
+    code_annos: Vec<crate::annotations::CodeAnno>,
+    catch_annos: Vec<((u32, u32, u32, u32), crate::annotations::CodeAnno)>,
+}
+
+impl PendingCode {
+    pub fn resolve(mut self, pool: &mut ConstantPoolBuilder, model: &Model) -> CodeBuilder {
+        let frames = std::mem::take(&mut self.frames);
+        let mut last_unset = vec![true; self.strict_fields.len()];
+        for (label, _, locals, stack, unset) in frames {
+            let larval = !self.strict_fields.is_empty()
+                && locals.contains(&VT::UninitThis)
+                && unset != last_unset;
+            let fields = larval.then(|| {
+                self.strict_fields
+                    .iter()
+                    .zip(&unset)
+                    .filter(|(_, u)| **u)
+                    .map(|(f, _)| pool.name_and_type(f.name.as_str(), f.descriptor.as_str()))
+                    .collect::<Vec<u16>>()
+            });
+            if larval {
+                last_unset = unset;
+            }
+            let locals = locals.iter().map(|v| v.to_vtype(pool)).collect();
+            let stack = stack.iter().map(|v| v.to_vtype(pool)).collect();
+            self.code
+                .frame_unset(label, FrameSpec::Auto { locals, stack }, fields);
+        }
+        let mut at = self
+            .code
+            .attributes
+            .iter()
+            .position(|a| matches!(a, CodeAttr::StackMapTable(_)))
+            .unwrap_or(self.code.attributes.len());
+        let strings = std::mem::take(&mut self.lvt_strings);
+        let mut table = |entries: Vec<(u32, PendingLvt)>| -> Vec<Lvt> {
+            entries
+                .into_iter()
+                .map(|(_, e)| Lvt {
+                    start: e.start,
+                    end: e.end,
+                    name: pool.utf8(e.name.as_str()),
+                    descriptor: pool.utf8(&strings[e.descriptor as usize]),
+                    index: e.index,
+                })
+                .collect()
+        };
+        if self.vars && !self.lvt.is_empty() {
+            let lvt = table(std::mem::take(&mut self.lvt));
+            self.code
+                .attributes
+                .insert(at, CodeAttr::LocalVariableTable(lvt));
+            at += 1;
+        }
+        if self.vars && !self.lvtt.is_empty() {
+            let lvtt = table(std::mem::take(&mut self.lvtt));
+            self.code
+                .attributes
+                .insert(at, CodeAttr::LocalVariableTypeTable(lvtt));
+        }
+        if !self.local_annos.is_empty()
+            || !self.code_annos.is_empty()
+            || !self.catch_annos.is_empty()
+        {
+            let mut entries: Vec<crate::annotations::CodeAnno> =
+                std::mem::take(&mut self.code_annos);
+            let mut keyed = std::mem::take(&mut self.catch_annos);
+            let local_annos = std::mem::take(&mut self.local_annos);
+            for (anno, path, code, start, end, index, key, _) in local_annos.iter().cloned() {
+                let repeats = local_annos
+                    .iter()
+                    .filter(|(_, p, c, s, e, i, k, _)| {
+                        *p == path
+                            && *c == code
+                            && *s == start
+                            && *e == end
+                            && *i == index
+                            && k.2 == key.2
+                    })
+                    .count();
+                let target = LocalVarTarget { start, end, index };
+                let existing = keyed.iter_mut().find(|(k, entry)| {
+                    *k == key && entry.2 == code && matches!(entry.3, TargetInfo::LocalVar(_))
+                });
+                match existing {
+                    Some((_, (_, _, _, TargetInfo::LocalVar(targets)))) => {
+                        targets.extend(std::iter::repeat_n(target, repeats));
+                    }
+                    _ => keyed.push((
+                        key,
+                        (
+                            anno,
+                            path,
+                            code,
+                            TargetInfo::LocalVar(vec![target; repeats]),
+                        ),
+                    )),
+                }
+            }
+            keyed.sort_by_key(|(k, _)| *k);
+            entries.extend(keyed.into_iter().map(|(_, entry)| entry));
+            let mut emitter = crate::annotations::Emitter { model };
+            self.code
+                .attributes
+                .extend(emitter.code_annotations(pool, &entries));
+        }
+        self.code
+    }
 }
 
 type CatchRange = ((Label, usize), (Label, usize));
@@ -341,8 +473,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             source,
             opts,
             pool,
+            refs: crate::classrefs::ClassRefs::new(model, unit, opts.major_version),
             uses_indy: false,
             member_refs: FxHashMap::default(),
+            const_refs: Default::default(),
             code: {
                 let mut code = CodeBuilder::new();
                 code.compress_catch_table = true;
@@ -364,6 +498,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             scopes: vec![Vec::new()],
             lvt: Vec::new(),
             lvtt: Vec::new(),
+            lvt_strings: Vec::new(),
+            bsms: Bsms::default(),
             close_seq: 0,
             local_annos: Vec::new(),
             code_annos: Vec::new(),
@@ -796,14 +932,16 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             }
             segments.push((v.start, end, seq));
         }
-        let name = self.pool.utf8(v.name.as_str());
-        let descriptor = self.pool.utf8(&v.descriptor);
-        if let Some(sig) = &v.signature {
-            let signature = self.pool.utf8(sig);
+        let name = v.name;
+        let descriptor = self.lvt_strings.len() as u32;
+        self.lvt_strings.push(v.descriptor);
+        if let Some(sig) = v.signature {
+            let signature = self.lvt_strings.len() as u32;
+            self.lvt_strings.push(sig);
             for (start, end, seq) in &segments {
                 self.lvtt.push((
                     *seq,
-                    Lvt {
+                    PendingLvt {
                         start: *start,
                         end: *end,
                         name,
@@ -816,7 +954,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         for (start, end, seq) in &segments {
             self.lvt.push((
                 *seq,
-                Lvt {
+                PendingLvt {
                     start: *start,
                     end: *end,
                     name,
@@ -935,7 +1073,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         is_bound(&self.bound, label)
     }
 
-    pub fn finish(mut self) -> (CodeBuilder, bool) {
+    pub fn finish(mut self) -> (PendingCode, bool) {
         self.code.max_locals = Some(self.max_reg.max(self.code.min_locals));
         let saved = (0u16, 0usize);
         while self.scopes.len() > 1 {
@@ -960,45 +1098,12 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             self.code
                 .exception_handler(h.start.0, h.end.0, h.handler.0, h.catch_type);
         }
-        let frames = std::mem::take(&mut self.frames);
-        let mut last_unset = vec![true; self.strict_fields.len()];
-        for (label, _, locals, stack, unset) in frames {
-            let larval = !self.strict_fields.is_empty()
-                && locals.contains(&VT::UninitThis)
-                && unset != last_unset;
-            let fields = larval.then(|| {
-                let fields: Vec<u16> = self
-                    .strict_fields
-                    .iter()
-                    .zip(&unset)
-                    .filter(|(_, u)| **u)
-                    .map(|(f, _)| {
-                        self.pool
-                            .name_and_type(f.name.as_str(), f.descriptor.as_str())
-                    })
-                    .collect();
-                fields
-            });
-            if larval {
-                last_unset = unset;
-            }
-            let locals = locals.iter().map(|v| v.to_vtype(self.pool)).collect();
-            let stack = stack.iter().map(|v| v.to_vtype(self.pool)).collect();
-            self.code
-                .frame_unset(label, FrameSpec::Auto { locals, stack }, fields);
-        }
         if self.opts.lines && !self.lines.is_empty() {
             let lines = self.lines.iter().map(|(l, n, _)| (*l, *n)).collect();
             self.code
                 .attributes
                 .insert(0, CodeAttr::LineNumberTable(lines));
         }
-        let mut at = self
-            .code
-            .attributes
-            .iter()
-            .position(|a| matches!(a, CodeAttr::StackMapTable(_)))
-            .unwrap_or(self.code.attributes.len());
         let sort_lvt = self.opts.vars && self.lvt.len() > 1;
         let sort_lvtt = self.opts.vars && self.lvtt.len() > 1;
         let sort_annos = self.local_annos.len() > 1;
@@ -1015,76 +1120,21 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.local_annos.sort_by_key(|e| (rank(e.4), e.7));
             }
         }
-        if self.opts.vars && !self.lvt.is_empty() {
-            let lvt = std::mem::take(&mut self.lvt)
-                .into_iter()
-                .map(|(_, e)| e)
-                .collect();
-            self.code
-                .attributes
-                .insert(at, CodeAttr::LocalVariableTable(lvt));
-            at += 1;
-        }
-        if self.opts.vars && !self.lvtt.is_empty() {
-            let lvtt = std::mem::take(&mut self.lvtt)
-                .into_iter()
-                .map(|(_, e)| e)
-                .collect();
-            self.code
-                .attributes
-                .insert(at, CodeAttr::LocalVariableTypeTable(lvtt));
-        }
-        if !self.local_annos.is_empty()
-            || !self.code_annos.is_empty()
-            || !self.catch_annos.is_empty()
-        {
-            let mut entries: Vec<crate::annotations::CodeAnno> =
-                std::mem::take(&mut self.code_annos);
-            let mut keyed = std::mem::take(&mut self.catch_annos);
-            let local_annos = std::mem::take(&mut self.local_annos);
-            for (anno, path, code, start, end, index, key, _) in local_annos.iter().cloned() {
-                let repeats = local_annos
-                    .iter()
-                    .filter(|(_, p, c, s, e, i, k, _)| {
-                        *p == path
-                            && *c == code
-                            && *s == start
-                            && *e == end
-                            && *i == index
-                            && k.2 == key.2
-                    })
-                    .count();
-                let target = LocalVarTarget { start, end, index };
-                let existing = keyed.iter_mut().find(|(k, entry)| {
-                    *k == key && entry.2 == code && matches!(entry.3, TargetInfo::LocalVar(_))
-                });
-                match existing {
-                    Some((_, (_, _, _, TargetInfo::LocalVar(targets)))) => {
-                        targets.extend(std::iter::repeat_n(target, repeats));
-                    }
-                    _ => keyed.push((
-                        key,
-                        (
-                            anno,
-                            path,
-                            code,
-                            TargetInfo::LocalVar(vec![target; repeats]),
-                        ),
-                    )),
-                }
-            }
-            keyed.sort_by_key(|(k, _)| *k);
-            entries.extend(keyed.into_iter().map(|(_, entry)| entry));
-            let mut emitter = crate::annotations::Emitter {
-                model: self.model,
-                descriptors: Vec::new(),
-                last_default: (0, 0),
-            };
-            self.code
-                .attributes
-                .extend(emitter.code_annotations(self.pool, &entries));
-        }
-        (self.code, self.uses_indy)
+        (
+            PendingCode {
+                code: self.code,
+                frames: self.frames,
+                strict_fields: self.strict_fields,
+                lvt: self.lvt,
+                lvtt: self.lvtt,
+                lvt_strings: self.lvt_strings,
+                vars: self.opts.vars,
+                local_annos: self.local_annos,
+                code_annos: self.code_annos,
+                catch_annos: self.catch_annos,
+            },
+            self.uses_indy,
+        )
     }
 
     fn line_of(&self, pos: TextSize) -> u16 {
@@ -1461,7 +1511,17 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 then,
                 otherwise,
             } => {
-                let c = self.gen_cond(cond);
+                let value = cond.constant.as_ref().and_then(Const::as_bool);
+                let dropped = if value == Some(true) {
+                    otherwise.as_deref()
+                } else {
+                    Some(&**then)
+                };
+                let c = if value.is_some() && self.refs.prunes_stmt(cond, dropped) {
+                    self.constant_cond(cond)
+                } else {
+                    self.gen_cond(cond)
+                };
                 let else_chain = self.jump_false(&c);
                 let mut then_exit = Vec::new();
                 if !c.is_false() {
@@ -1764,8 +1824,35 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         out
     }
 
+    fn constant_cond(&mut self, e: &'u Expr) -> Cond {
+        match self.constant_of(e) {
+            Some(c) => Cond::new(if c.as_bool() == Some(true) {
+                CondOp::Always
+            } else {
+                CondOp::Never
+            }),
+            None => self.gen_cond(e),
+        }
+    }
+
+    fn lowered_cond(&mut self, cond: &'u Expr, then: &'u Expr, otherwise: &'u Expr) -> Cond {
+        let dropped = match cond.constant.as_ref().and_then(Const::as_bool) {
+            Some(true) => otherwise,
+            Some(false) => then,
+            None => return self.gen_cond(cond),
+        };
+        if self.refs.prunes_expr(cond, dropped) {
+            self.constant_cond(cond)
+        } else {
+            self.gen_cond(cond)
+        }
+    }
+
     fn gen_cond(&mut self, e: &'u Expr) -> Cond {
         if let Some(c) = self.constant_of(e) {
+            if self.alive {
+                self.refs.visit(self.pool, e, &mut self.const_refs);
+            }
             return Cond::new(if c.as_bool() == Some(true) {
                 CondOp::Always
             } else {
@@ -1846,7 +1933,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 then,
                 otherwise,
             } => {
-                let c = self.gen_cond(cond);
+                let c = self.lowered_cond(cond, then, otherwise);
                 if c.is_true() {
                     self.resolve(c.true_jumps);
                     return self.gen_cond(then);
@@ -2151,9 +2238,49 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
+    fn inherited_object_method(&self, m: &MemberRef) -> bool {
+        const OBJECT_METHODS: [(&str, &str); 9] = [
+            ("equals", "(Ljava/lang/Object;)Z"),
+            ("hashCode", "()I"),
+            ("toString", "()Ljava/lang/String;"),
+            ("getClass", "()Ljava/lang/Class;"),
+            ("notify", "()V"),
+            ("notifyAll", "()V"),
+            ("wait", "()V"),
+            ("wait", "(J)V"),
+            ("wait", "(JI)V"),
+        ];
+        let (name, descriptor) = (m.name.as_str(), m.descriptor.as_str());
+        if !OBJECT_METHODS.contains(&(name, descriptor)) {
+            return false;
+        }
+        let object = self.model.class_name(m.owner).as_str() == "java/lang/Object";
+        !object
+            && self.model.self_and_supertypes(m.owner).is_ok_and(|types| {
+                !types.into_iter().any(|t| {
+                    self.model.class_name(t).as_str() != "java/lang/Object"
+                        && self.model.declared_methods(t, name).is_ok_and(|ms| {
+                            ms.into_iter().any(|id| {
+                                self.model
+                                    .method(id)
+                                    .is_some_and(|mi| mi.descriptor.as_str() == descriptor)
+                            })
+                        })
+                })
+            })
+    }
+
     fn member_ref(&mut self, m: &MemberRef, field: bool) -> u16 {
         if let Some(&i) = self.member_refs.get(&(*m, field)) {
             return i;
+        }
+        if !field && m.owner_is_interface && self.inherited_object_method(m) {
+            let owner = self.model.class_name(m.owner);
+            return self.pool.unique_interface_method_ref(
+                owner.as_str(),
+                m.name.as_str(),
+                m.descriptor.as_str(),
+            );
         }
         let owner = self.model.class_name(m.owner);
         let i = if field {
@@ -2373,6 +2500,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             return;
         }
         if let Some(c) = &e.constant {
+            if self.alive {
+                self.refs.visit(self.pool, e, &mut self.const_refs);
+            }
             self.push_const(c, &e.ty);
             if !e.annos.is_empty() {
                 let at = self.here();
@@ -2429,52 +2559,37 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     self.gen_expr(a);
                 }
                 self.stat_begin(e.pos);
-                let owner = self.model.class_name(call.bootstrap.owner);
-                let factory = if call.bootstrap.owner_is_interface {
-                    self.pool.interface_method_ref(
-                        owner.as_str(),
-                        call.bootstrap.name.as_str(),
-                        call.bootstrap.descriptor.as_str(),
-                    )
-                } else {
-                    self.pool.method_ref(
-                        owner.as_str(),
-                        call.bootstrap.name.as_str(),
-                        call.bootstrap.descriptor.as_str(),
-                    )
-                };
-                let handle = self
-                    .pool
-                    .method_handle(method_handle_kind::INVOKE_STATIC, factory);
                 let mut bsm_args = Vec::new();
                 for a in &call.static_args {
                     let i = match a {
-                        BootstrapArg::Class(c) => {
-                            let n = self.model.class_name(*c);
-                            self.pool.class(n.as_str())
+                        BootstrapArg::Class(c) => Loadable::Class(self.model.class_name(*c)),
+                        BootstrapArg::String(s) => {
+                            Loadable::String(s.as_str().encode_utf16().collect())
                         }
-                        BootstrapArg::String(s) => self.pool.string(s.as_str()),
-                        BootstrapArg::Utf16(units) => self.pool.string_utf16(units),
-                        BootstrapArg::GetField(f) => {
-                            let r = self.member_ref(f, true);
-                            self.pool.method_handle(method_handle_kind::GET_FIELD, r)
-                        }
-                        BootstrapArg::GetStatic(f) => {
-                            let r = self.member_ref(f, true);
-                            self.pool.method_handle(method_handle_kind::GET_STATIC, r)
-                        }
-                        BootstrapArg::Int(v) => self.pool.integer(*v),
-                        BootstrapArg::Long(v) => self.pool.long(*v),
-                        BootstrapArg::Float(v) => self.pool.float(f32::from_bits(*v)),
-                        BootstrapArg::Double(v) => self.pool.double(f64::from_bits(*v)),
+                        BootstrapArg::Utf16(units) => Loadable::String(units.clone()),
+                        BootstrapArg::GetField(f) => Loadable::Handle(
+                            method_handle_kind::GET_FIELD,
+                            crate::bsm::Member::Ref(*f, true),
+                        ),
+                        BootstrapArg::GetStatic(f) => Loadable::Handle(
+                            method_handle_kind::GET_STATIC,
+                            crate::bsm::Member::Ref(*f, true),
+                        ),
+                        BootstrapArg::Int(v) => Loadable::Int(*v),
+                        BootstrapArg::Long(v) => Loadable::Long(*v),
+                        BootstrapArg::Float(v) => Loadable::Float(*v),
+                        BootstrapArg::Double(v) => Loadable::Double(*v),
                         BootstrapArg::EnumDesc { class, name } => {
-                            self.enum_desc(class.as_str(), name.as_str())
+                            crate::bsm::enum_desc(*class, *name)
                         }
-                        BootstrapArg::PrimitiveClass(c) => self.primitive_class(*c),
+                        BootstrapArg::PrimitiveClass(c) => crate::bsm::primitive_class(*c),
                     };
                     bsm_args.push(i);
                 }
-                let bsm = self.pool.bootstrap_method(handle, &bsm_args);
+                let bsm = self.bsms.index(crate::bsm::Bsm {
+                    handle: crate::bsm::Member::Ref(call.bootstrap, false),
+                    args: bsm_args,
+                });
                 let indy =
                     self.pool
                         .invoke_dynamic(bsm, call.name.as_str(), call.descriptor.as_str());
@@ -2724,7 +2839,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 otherwise,
             } => {
                 self.stat_begin(cond.pos);
-                let c = self.gen_cond(cond);
+                let c = self.lowered_cond(cond, then, otherwise);
                 let else_chain = self.jump_false(&c);
                 let mut then_exit = Vec::new();
                 let vt = self.vt(&e.ty);
@@ -2863,18 +2978,18 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         } else {
             "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;"
         };
-        let factory = self.pool.method_ref(
-            "java/lang/invoke/LambdaMetafactory",
-            if alt { "altMetafactory" } else { "metafactory" },
-            bsm_desc,
+        let factory = crate::bsm::Member::Fixed {
+            owner: "java/lang/invoke/LambdaMetafactory",
+            name: if alt { "altMetafactory" } else { "metafactory" },
+            descriptor: bsm_desc,
+            interface: false,
+        };
+        let sam = Loadable::MethodType(f.sam_desc);
+        let implementation = Loadable::Handle(
+            indy.handle.code(),
+            crate::bsm::Member::Ref(indy.implementation, false),
         );
-        let bsm_handle = self
-            .pool
-            .method_handle(method_handle_kind::INVOKE_STATIC, factory);
-        let sam = self.pool.method_type(f.sam_desc.as_str());
-        let target = self.member_ref(&indy.implementation, false);
-        let implementation = self.pool.method_handle(indy.handle.code(), target);
-        let instantiated = self.pool.method_type(f.inst_desc.as_str());
+        let instantiated = Loadable::MethodType(f.inst_desc);
         let mut args = vec![sam, implementation, instantiated];
         if alt {
             let mut flags = 0;
@@ -2887,22 +3002,24 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             if f.has_bridges {
                 flags |= 4;
             }
-            args.push(self.pool.integer(flags));
+            args.push(Loadable::Int(flags));
             if !f.markers.is_empty() {
-                args.push(self.pool.integer(f.markers.len() as i32));
+                args.push(Loadable::Int(f.markers.len() as i32));
                 for &m in &f.markers {
-                    let name = self.model.class_name(m);
-                    args.push(self.pool.class(name.as_str()));
+                    args.push(Loadable::Class(self.model.class_name(m)));
                 }
             }
             if flags & 4 != 0 {
-                args.push(self.pool.integer(f.bridges.len() as i32));
+                args.push(Loadable::Int(f.bridges.len() as i32));
                 for b in &f.bridges {
-                    args.push(self.pool.method_type(b.as_str()));
+                    args.push(Loadable::MethodType(*b));
                 }
             }
         }
-        let bsm = self.pool.bootstrap_method(bsm_handle, &args);
+        let bsm = self.bsms.index(crate::bsm::Bsm {
+            handle: factory,
+            args,
+        });
         let call = self
             .pool
             .invoke_dynamic(bsm, f.sam_name.as_str(), indy.descriptor.as_str());
@@ -3317,7 +3434,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         for chunk in chunks {
             let mut recipe: Vec<u16> = Vec::new();
             let mut dynamic: Vec<Type> = Vec::new();
-            let mut statics: Vec<u16> = Vec::new();
+            let mut statics: Vec<Loadable> = Vec::new();
             for arg in chunk {
                 let ty = match arg {
                     ConcatArg::Expr(p) => {
@@ -3328,7 +3445,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                             }
                             if units.iter().any(|u| *u == TAG_ARG || *u == TAG_CONST) {
                                 recipe.push(TAG_CONST);
-                                statics.push(self.pool.string_utf16(&units));
+                                statics.push(Loadable::String(units.into()));
                             } else {
                                 recipe.extend(units);
                             }
@@ -3381,24 +3498,24 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
-    fn indy_concat(&mut self, recipe: &[u16], statics: &[u16], dynamic: &[Type]) {
+    fn indy_concat(&mut self, recipe: &[u16], statics: &[Loadable], dynamic: &[Type]) {
         let model = self.model;
         let mut desc = String::from("(");
         for t in dynamic {
             desc.push_str(&t.descriptor(model));
         }
         desc.push_str(")Ljava/lang/String;");
-        let factory = self.pool.method_ref(
-            "java/lang/invoke/StringConcatFactory",
-            "makeConcatWithConstants",
-            "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/invoke/CallSite;",
-        );
-        let handle = self
-            .pool
-            .method_handle(method_handle_kind::INVOKE_STATIC, factory);
-        let mut bsm_args = vec![self.pool.string_utf16(recipe)];
-        bsm_args.extend_from_slice(statics);
-        let bsm = self.pool.bootstrap_method(handle, &bsm_args);
+        let mut args = vec![Loadable::String(recipe.into())];
+        args.extend_from_slice(statics);
+        let bsm = self.bsms.index(crate::bsm::Bsm {
+            handle: crate::bsm::Member::Fixed {
+                owner: "java/lang/invoke/StringConcatFactory",
+                name: "makeConcatWithConstants",
+                descriptor: "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/invoke/CallSite;",
+                interface: false,
+            },
+            args,
+        });
         let indy = self
             .pool
             .invoke_dynamic(bsm, "makeConcatWithConstants", &desc);

@@ -1010,9 +1010,6 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             .collect();
         let (labels, default, state_switch) = self.emit_switch(&keys, hashes.len());
         let mut exits = Vec::new();
-        let equals = self
-            .pool
-            .method_ref("java/lang/String", "equals", "(Ljava/lang/Object;)Z");
         for (ci, (_, group)) in hashes.iter().enumerate() {
             self.bind_entry(labels[ci], &state_switch);
             let mut done = Vec::new();
@@ -1028,6 +1025,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     0,
                     Some(VT::Ref(Symbol::intern("java/lang/String"))),
                 );
+                let equals =
+                    self.pool
+                        .method_ref("java/lang/String", "equals", "(Ljava/lang/Object;)Z");
                 self.op_const(Opcode::Invokevirtual, equals, 2, Some(VT::Int));
                 let else_chain: Vec<Label> = self.branch(Opcode::Ifeq).into_iter().collect();
                 self.push_const(&Const::Int(pos), &int);
@@ -1104,63 +1104,6 @@ fn vt_type(vt: &VT, model: &merapi_model::Model) -> Type {
 }
 
 impl<'a, 'u> MethodGen<'a, 'u> {
-    fn condy_invoke(&mut self, handle: u16, args: &[u16], desc: &str) -> u16 {
-        let invoke = self.pool.method_ref(
-            "java/lang/invoke/ConstantBootstraps",
-            "invoke",
-            "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;Ljava/lang/invoke/MethodHandle;[Ljava/lang/Object;)Ljava/lang/Object;",
-        );
-        let bsm_handle = self
-            .pool
-            .method_handle(merapi_classfile::method_handle_kind::INVOKE_STATIC, invoke);
-        let mut all = vec![handle];
-        all.extend_from_slice(args);
-        let bsm = self.pool.bootstrap_method(bsm_handle, &all);
-        self.pool.dynamic(bsm, "invoke", desc)
-    }
-
-    pub(super) fn primitive_class(&mut self, c: char) -> u16 {
-        let m = self.pool.method_ref(
-            "java/lang/invoke/ConstantBootstraps",
-            "primitiveClass",
-            "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/Class;",
-        );
-        let handle = self
-            .pool
-            .method_handle(merapi_classfile::method_handle_kind::INVOKE_STATIC, m);
-        let bsm = self.pool.bootstrap_method(handle, &[]);
-        self.pool.dynamic(bsm, &c.to_string(), "Ljava/lang/Class;")
-    }
-
-    pub(super) fn enum_desc(&mut self, class: &str, name: &str) -> u16 {
-        let class_of = self.pool.interface_method_ref(
-            "java/lang/constant/ClassDesc",
-            "of",
-            "(Ljava/lang/String;)Ljava/lang/constant/ClassDesc;",
-        );
-        let class_of = self.pool.method_handle(
-            merapi_classfile::method_handle_kind::INVOKE_STATIC,
-            class_of,
-        );
-        let class_name = self.pool.string(class);
-        let class_desc =
-            self.condy_invoke(class_of, &[class_name], "Ljava/lang/constant/ClassDesc;");
-        let enum_of = self.pool.method_ref(
-            "java/lang/Enum$EnumDesc",
-            "of",
-            "(Ljava/lang/constant/ClassDesc;Ljava/lang/String;)Ljava/lang/Enum$EnumDesc;",
-        );
-        let enum_of = self
-            .pool
-            .method_handle(merapi_classfile::method_handle_kind::INVOKE_STATIC, enum_of);
-        let constant = self.pool.string(name);
-        self.condy_invoke(
-            enum_of,
-            &[class_desc, constant],
-            "Ljava/lang/Enum$EnumDesc;",
-        )
-    }
-
     pub(super) fn gen_pattern_catch(&mut self, body: &'u Block, scoped: bool, pos: TextSize) {
         let state = self.state.clone();
         self.pm_catches.push((state, Vec::new()));

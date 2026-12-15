@@ -5,6 +5,7 @@ use crate::opcode::{Opcode, OperandFormat};
 use crate::stackmap::VerificationType as RT;
 use crate::write::WriteError;
 use crate::write::model::{Put, TypeAnnotation, put_type_annotations, to_u16};
+use crate::write::order::{Rec, RefKind};
 use crate::write::pool::{ConstantPoolBuilder, PoolEntry};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -825,7 +826,7 @@ impl CodeBuilder {
         &self,
         pool: &mut ConstantPoolBuilder,
         ctx: &MethodContext,
-        out: &mut Vec<u8>,
+        out: &mut Rec,
     ) -> Result<(), WriteError> {
         let lay = self.layout()?;
         let header = out.len();
@@ -864,7 +865,7 @@ impl CodeBuilder {
             out.u2(start);
             out.u2(end);
             out.u2(handler);
-            out.u2(catch_type);
+            out.cp(pool, catch_type, RefKind::Plain);
         }
         let widened: Vec<usize> = self
             .items
@@ -892,7 +893,7 @@ impl CodeBuilder {
                 }
                 CodeAttr::Raw { name, .. } => *name,
             };
-            out.u2(name);
+            out.cp(pool, name, RefKind::Plain);
             let at = out.len();
             out.u4(0);
             let pos = |l: &Label| lay.pos(*l);
@@ -914,8 +915,8 @@ impl CodeBuilder {
                         }
                         out.u2(to_u16(s)?);
                         out.u2(to_u16(e - s)?);
-                        out.u2(v.name);
-                        out.u2(v.descriptor);
+                        out.cp(pool, v.name, RefKind::Plain);
+                        out.cp(pool, v.descriptor, RefKind::Descriptor);
                         out.u2(v.index);
                     }
                 }
@@ -933,7 +934,7 @@ impl CodeBuilder {
                             .position(|t| u32::from(t.0) == pc && t.3 == catch_type)
                             .map(|i| i as u16))
                     };
-                    put_type_annotations(out, v, &pos, &catch_index)?;
+                    put_type_annotations(out, pool, v, &pos, &catch_index)?;
                 }
                 CodeAttr::Raw { data, .. } => out.extend_from_slice(data),
             }
@@ -968,7 +969,7 @@ impl CodeBuilder {
         lay: &Layout,
         pool: &mut ConstantPoolBuilder,
         ctx: &MethodContext,
-        out: &mut Vec<u8>,
+        out: &mut Rec,
     ) -> Result<(), WriteError> {
         let mut resolved: Vec<(u32, &FrameSpec)> = frames
             .iter()
@@ -981,12 +982,12 @@ impl CodeBuilder {
                 unset.insert(lay.pos(f.label)?, u);
             }
         }
-        let larval = |out: &mut Vec<u8>, pos: u32| {
+        let larval = |out: &mut Rec, pool: &ConstantPoolBuilder, pos: u32| {
             if let Some(fields) = unset.get(&pos) {
                 out.u1(246);
                 out.u2(fields.len() as u16);
                 for &f in fields.iter() {
-                    out.u2(f);
+                    out.cp(pool, f, RefKind::Plain);
                 }
             }
         };
@@ -1004,11 +1005,11 @@ impl CodeBuilder {
                 }
                 prev = pos as i64;
                 let delta = to_u16(delta as u32)?;
-                larval(out, pos);
+                larval(out, pool, pos);
                 match spec {
                     FrameSpec::Same { extended } => put_same(out, delta, *extended),
                     FrameSpec::SameLocals1 { stack, extended } => {
-                        put_same1(out, delta, &Self::resolve(stack, lay)?, *extended)
+                        put_same1(out, pool, delta, &Self::resolve(stack, lay)?, *extended)
                     }
                     FrameSpec::Chop(k) => {
                         if !(1..=3).contains(k) {
@@ -1024,12 +1025,13 @@ impl CodeBuilder {
                         out.u1(251 + locals.len() as u8);
                         out.u2(delta);
                         for t in locals {
-                            put_vtype(out, &Self::resolve(t, lay)?);
+                            put_vtype(out, pool, &Self::resolve(t, lay)?);
                         }
                     }
                     FrameSpec::Full { locals, stack } | FrameSpec::Auto { locals, stack } => {
                         put_full(
                             out,
+                            pool,
                             delta,
                             &Self::resolve_all(locals, lay)?,
                             &Self::resolve_all(stack, lay)?,
@@ -1098,11 +1100,11 @@ impl CodeBuilder {
             }
             prev = *pos as i64;
             let delta = to_u16(delta as u32)?;
-            larval(out, *pos);
+            larval(out, pool, *pos);
             if *full {
-                put_full(out, delta, locals, stack)?;
+                put_full(out, pool, delta, locals, stack)?;
             } else {
-                put_compact(out, delta, prev_locals, locals, stack)?;
+                put_compact(out, pool, delta, prev_locals, locals, stack)?;
             }
             prev_locals = locals;
         }
@@ -1575,7 +1577,7 @@ pub(crate) fn initial_locals(
     Ok(v)
 }
 
-fn put_vtype(out: &mut Vec<u8>, t: &RT) {
+fn put_vtype(out: &mut Rec, pool: &ConstantPoolBuilder, t: &RT) {
     match t {
         RT::Top => out.u1(0),
         RT::Integer => out.u1(1),
@@ -1586,7 +1588,7 @@ fn put_vtype(out: &mut Vec<u8>, t: &RT) {
         RT::UninitializedThis => out.u1(6),
         RT::Object(i) => {
             out.u1(7);
-            out.u2(*i);
+            out.cp(pool, *i, RefKind::Plain);
         }
         RT::Uninitialized(o) => {
             out.u1(8);
@@ -1595,7 +1597,7 @@ fn put_vtype(out: &mut Vec<u8>, t: &RT) {
     }
 }
 
-fn put_same(out: &mut Vec<u8>, delta: u16, extended: bool) {
+fn put_same(out: &mut Rec, delta: u16, extended: bool) {
     if extended || delta > 63 {
         out.u1(251);
         out.u2(delta);
@@ -1604,26 +1606,32 @@ fn put_same(out: &mut Vec<u8>, delta: u16, extended: bool) {
     }
 }
 
-fn put_same1(out: &mut Vec<u8>, delta: u16, stack: &RT, extended: bool) {
+fn put_same1(out: &mut Rec, pool: &ConstantPoolBuilder, delta: u16, stack: &RT, extended: bool) {
     if extended || delta > 63 {
         out.u1(247);
         out.u2(delta);
     } else {
         out.u1(64 + delta as u8);
     }
-    put_vtype(out, stack);
+    put_vtype(out, pool, stack);
 }
 
-fn put_full(out: &mut Vec<u8>, delta: u16, locals: &[RT], stack: &[RT]) -> Result<(), WriteError> {
+fn put_full(
+    out: &mut Rec,
+    pool: &ConstantPoolBuilder,
+    delta: u16,
+    locals: &[RT],
+    stack: &[RT],
+) -> Result<(), WriteError> {
     out.u1(255);
     out.u2(delta);
     out.len_u2(locals.len(), "frame locals")?;
     for t in locals {
-        put_vtype(out, t);
+        put_vtype(out, pool, t);
     }
     out.len_u2(stack.len(), "frame stack")?;
     for t in stack {
-        put_vtype(out, t);
+        put_vtype(out, pool, t);
     }
     Ok(())
 }
@@ -1643,7 +1651,8 @@ fn compare_locals(prev: &[RT], next: &[RT]) -> Option<i64> {
 }
 
 fn put_compact(
-    out: &mut Vec<u8>,
+    out: &mut Rec,
+    pool: &ConstantPoolBuilder,
     delta: u16,
     prev: &[RT],
     locals: &[RT],
@@ -1651,7 +1660,7 @@ fn put_compact(
 ) -> Result<(), WriteError> {
     if stack.len() == 1 {
         if locals.len() == prev.len() && compare_locals(prev, locals) == Some(0) {
-            put_same1(out, delta, &stack[0], false);
+            put_same1(out, pool, delta, &stack[0], false);
             return Ok(());
         }
     } else if stack.is_empty() {
@@ -1664,7 +1673,7 @@ fn put_compact(
                 out.u1((251 - d) as u8);
                 out.u2(delta);
                 for t in &locals[prev.len()..] {
-                    put_vtype(out, t);
+                    put_vtype(out, pool, t);
                 }
                 return Ok(());
             }
@@ -1676,5 +1685,5 @@ fn put_compact(
             _ => {}
         }
     }
-    put_full(out, delta, locals, stack)
+    put_full(out, pool, delta, locals, stack)
 }

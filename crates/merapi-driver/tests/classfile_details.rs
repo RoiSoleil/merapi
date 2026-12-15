@@ -33,7 +33,7 @@ fn strip_pool_refs(line: &str) -> String {
     }
 }
 
-fn normalize(text: &str) -> Vec<String> {
+fn normalize(text: &str, keep_pool: bool) -> Vec<String> {
     let mut out = Vec::new();
     let mut in_pool = false;
     for line in text.lines() {
@@ -42,6 +42,10 @@ fn normalize(text: &str) -> Vec<String> {
             || line.contains("SHA-256")
             || line.contains("MD5 checksum")
         {
+            continue;
+        }
+        if keep_pool {
+            out.push(line.to_string());
             continue;
         }
         if line.starts_with("Constant pool:") {
@@ -60,13 +64,13 @@ fn normalize(text: &str) -> Vec<String> {
     out
 }
 
-fn javap(jdk: &jdk::Jdk, class: &Path) -> Vec<String> {
+fn javap(jdk: &jdk::Jdk, class: &Path, keep_pool: bool) -> Vec<String> {
     let output = Command::new(jdk.tool("javap"))
         .args(["-v", "-p", "-c"])
         .arg(class)
         .output()
         .unwrap();
-    normalize(&String::from_utf8_lossy(&output.stdout))
+    normalize(&String::from_utf8_lossy(&output.stdout), keep_pool)
 }
 
 #[test]
@@ -124,8 +128,9 @@ fn class_file_details_match_javac() {
     assert_eq!(produced, classes);
     let mut mismatches = Vec::new();
     for class in &classes {
-        let expected = javap(&jdk, &root.join("javac-out").join(class));
-        let actual = javap(&jdk, &root.join("merapi-out").join(class));
+        let keep_pool = class.starts_with("pool");
+        let expected = javap(&jdk, &root.join("javac-out").join(class), keep_pool);
+        let actual = javap(&jdk, &root.join("merapi-out").join(class), keep_pool);
         if expected != actual {
             let at = expected
                 .iter()

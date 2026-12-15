@@ -20,8 +20,6 @@ pub type LocalAnno = (
 
 pub(crate) struct Emitter<'m> {
     pub model: &'m Model,
-    pub descriptors: Vec<String>,
-    pub last_default: (usize, usize),
 }
 
 impl Emitter<'_> {
@@ -33,18 +31,14 @@ impl Emitter<'_> {
     }
 
     fn class_descriptor(&mut self, c: ClassId) -> String {
-        let d = format!("L{};", self.model.class_name(c));
-        self.descriptors.push(d.clone());
-        d
+        format!("L{};", self.model.class_name(c))
     }
 
     fn type_descriptor(&mut self, t: &Type) -> String {
-        let d = match t {
+        match t {
             Type::Void => "V".to_string(),
             other => other.erasure(self.model).descriptor(self.model),
-        };
-        self.descriptors.push(d.clone());
-        d
+        }
     }
 
     fn value(&mut self, pool: &mut ConstantPoolBuilder, v: &AValue) -> ElementValue {
@@ -226,11 +220,9 @@ impl Emitter<'_> {
 
     pub fn member(&mut self, pool: &mut ConstantPoolBuilder, m: &MemberAnnotations) -> Vec<Attr> {
         let mut out = Vec::new();
-        let default_start = self.descriptors.len();
         if let Some(d) = &m.default {
             out.push(Attr::AnnotationDefault(self.value(pool, d)));
         }
-        self.last_default = (default_start, self.descriptors.len());
         out.extend(self.declaration(pool, &m.decl));
         out.extend(self.types(pool, &m.types));
         if !m.params.is_empty() {

@@ -2,11 +2,12 @@ mod class;
 mod code;
 mod convert;
 mod model;
+mod order;
 mod pool;
 
 use std::fmt;
 
-pub use class::{ClassBuilder, FieldBuilder, MethodBuilder};
+pub use class::{ClassBuilder, FieldBuilder, JavacOrderWriter, MethodBuilder};
 pub use code::{
     CodeAttr, CodeBuilder, Frame, FrameSpec, Handler, Insn, Label, LocalKind, LocalVar, VType,
 };
@@ -15,6 +16,7 @@ pub use model::{
     Annotation, Attr, ElementValue, LocalVarTarget, ModuleAttr, ModuleExport, RecordComponent,
     TargetInfo, TypeAnnotation,
 };
+pub use order::ClassReference;
 pub use pool::{ConstantPoolBuilder, PoolEntry};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

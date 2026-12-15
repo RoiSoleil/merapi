@@ -1,6 +1,8 @@
 use crate::attribute::{InnerClass, MethodParameter, ModuleRequire};
 use crate::write::WriteError;
 use crate::write::code::CodeBuilder;
+use crate::write::order::{Rec, RefKind};
+use crate::write::pool::ConstantPoolBuilder;
 
 pub(crate) trait Put {
     fn u1(&mut self, v: u8);
@@ -182,64 +184,78 @@ impl Attr {
 }
 
 pub(crate) fn put_u2_list(
-    out: &mut Vec<u8>,
+    out: &mut Rec,
+    pool: &ConstantPoolBuilder,
     v: &[u16],
     what: &'static str,
+    kind: RefKind,
 ) -> Result<(), WriteError> {
     out.len_u2(v.len(), what)?;
     for &x in v {
-        out.u2(x);
+        out.cp(pool, x, kind);
     }
     Ok(())
 }
 
-pub(crate) fn put_annotation(out: &mut Vec<u8>, a: &Annotation) -> Result<(), WriteError> {
-    out.u2(a.type_index);
+pub(crate) fn put_annotation(
+    out: &mut Rec,
+    pool: &ConstantPoolBuilder,
+    a: &Annotation,
+) -> Result<(), WriteError> {
+    out.cp(pool, a.type_index, RefKind::Descriptor);
     out.len_u2(a.elements.len(), "annotation elements")?;
     for (name, value) in &a.elements {
-        out.u2(*name);
-        put_element_value(out, value)?;
+        out.cp(pool, *name, RefKind::Plain);
+        put_element_value(out, pool, value)?;
     }
     Ok(())
 }
 
-pub(crate) fn put_element_value(out: &mut Vec<u8>, v: &ElementValue) -> Result<(), WriteError> {
+pub(crate) fn put_element_value(
+    out: &mut Rec,
+    pool: &ConstantPoolBuilder,
+    v: &ElementValue,
+) -> Result<(), WriteError> {
     match v {
         ElementValue::Const { tag, index } => {
             out.u1(*tag);
-            out.u2(*index);
+            out.cp(pool, *index, RefKind::Plain);
         }
         ElementValue::Enum {
             type_name,
             const_name,
         } => {
             out.u1(b'e');
-            out.u2(*type_name);
-            out.u2(*const_name);
+            out.cp(pool, *type_name, RefKind::Descriptor);
+            out.cp(pool, *const_name, RefKind::Plain);
         }
         ElementValue::Class(i) => {
             out.u1(b'c');
-            out.u2(*i);
+            out.cp(pool, *i, RefKind::Descriptor);
         }
         ElementValue::Annotation(a) => {
             out.u1(b'@');
-            put_annotation(out, a)?;
+            put_annotation(out, pool, a)?;
         }
         ElementValue::Array(values) => {
             out.u1(b'[');
             out.len_u2(values.len(), "array element values")?;
             for v in values {
-                put_element_value(out, v)?;
+                put_element_value(out, pool, v)?;
             }
         }
     }
     Ok(())
 }
 
-pub(crate) fn put_annotations(out: &mut Vec<u8>, list: &[Annotation]) -> Result<(), WriteError> {
+pub(crate) fn put_annotations(
+    out: &mut Rec,
+    pool: &ConstantPoolBuilder,
+    list: &[Annotation],
+) -> Result<(), WriteError> {
     out.len_u2(list.len(), "annotations")?;
     for a in list {
-        put_annotation(out, a)?;
+        put_annotation(out, pool, a)?;
     }
     Ok(())
 }
@@ -247,7 +263,8 @@ pub(crate) fn put_annotations(out: &mut Vec<u8>, list: &[Annotation]) -> Result<
 pub(crate) type CatchResolver<'a, P> = &'a dyn Fn(&P, u16) -> Result<Option<u16>, WriteError>;
 
 pub(crate) fn put_type_annotations<P>(
-    out: &mut Vec<u8>,
+    out: &mut Rec,
+    pool: &ConstantPoolBuilder,
     list: &[TypeAnnotation<P>],
     pos: &dyn Fn(&P) -> Result<u32, WriteError>,
     catch_index: CatchResolver<'_, P>,
@@ -334,7 +351,7 @@ pub(crate) fn put_type_annotations<P>(
             out.u1(*k);
             out.u1(*i);
         }
-        put_annotation(out, &a.annotation)?;
+        put_annotation(out, pool, &a.annotation)?;
     }
     Ok(())
 }
@@ -343,29 +360,33 @@ pub(crate) fn to_u16(v: u32) -> Result<u16, WriteError> {
     u16::try_from(v).map_err(|_| WriteError::BadRange)
 }
 
-pub(crate) fn put_module(out: &mut Vec<u8>, m: &ModuleAttr) -> Result<(), WriteError> {
-    out.u2(m.name);
+pub(crate) fn put_module(
+    out: &mut Rec,
+    pool: &ConstantPoolBuilder,
+    m: &ModuleAttr,
+) -> Result<(), WriteError> {
+    out.cp(pool, m.name, RefKind::Plain);
     out.u2(m.flags);
-    out.u2(m.version);
+    out.cp(pool, m.version, RefKind::Plain);
     out.len_u2(m.requires.len(), "requires")?;
     for r in &m.requires {
-        out.u2(r.module);
+        out.cp(pool, r.module, RefKind::Plain);
         out.u2(r.flags);
-        out.u2(r.version);
+        out.cp(pool, r.version, RefKind::Plain);
     }
     for list in [&m.exports, &m.opens] {
         out.len_u2(list.len(), "exports")?;
         for e in list {
-            out.u2(e.package);
+            out.cp(pool, e.package, RefKind::Plain);
             out.u2(e.flags);
-            put_u2_list(out, &e.to, "exports targets")?;
+            put_u2_list(out, pool, &e.to, "exports targets", RefKind::Plain)?;
         }
     }
-    put_u2_list(out, &m.uses, "uses")?;
+    put_u2_list(out, pool, &m.uses, "uses", RefKind::Plain)?;
     out.len_u2(m.provides.len(), "provides")?;
     for (service, with) in &m.provides {
-        out.u2(*service);
-        put_u2_list(out, with, "provides implementations")?;
+        out.cp(pool, *service, RefKind::Plain);
+        put_u2_list(out, pool, with, "provides implementations", RefKind::Plain)?;
     }
     Ok(())
 }

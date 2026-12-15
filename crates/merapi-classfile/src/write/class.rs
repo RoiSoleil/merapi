@@ -3,7 +3,20 @@ use crate::write::code::{CodeBuilder, MethodContext};
 use crate::write::model::{
     Attr, Put, put_annotations, put_element_value, put_module, put_type_annotations, put_u2_list,
 };
+use crate::write::order::{ClassReference, JavacOrder, Rec, RefKind};
 use crate::write::pool::ConstantPoolBuilder;
+
+pub struct JavacOrderWriter {
+    body: Rec,
+    count_at: usize,
+    count: usize,
+}
+
+impl JavacOrderWriter {
+    pub fn class_references(&self) -> &[ClassReference] {
+        self.body.order().map_or(&[], |o| &o.references)
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct FieldBuilder {
@@ -133,25 +146,117 @@ impl ClassBuilder {
     }
 
     pub fn to_bytes(&mut self) -> Result<Vec<u8>, WriteError> {
-        let mut body = Vec::with_capacity(4096);
+        let mut body = Rec::new(4096, None);
+        let with_bootstrap = self.with_bootstrap();
+        self.put_members(&mut body)?;
+        let attrs = with_bootstrap.as_deref().unwrap_or(&self.attributes);
+        put_attributes(&mut body, attrs, &mut self.pool, None)?;
+        self.check_pool()?;
+        let mut out = Vec::with_capacity(body.len() + 64 * self.pool.len() + 10);
+        self.put_header(&mut out);
+        self.pool.write_to(&mut out);
+        out.extend_from_slice(&body);
+        Ok(out)
+    }
+
+    pub fn begin_javac_order(&mut self, generated: u16) -> Result<JavacOrderWriter, WriteError> {
+        let order = JavacOrder::new(&self.pool, generated);
+        let mut body = Rec::new(4096, Some(order));
+        let with_bootstrap = self.with_bootstrap();
+        self.put_members(&mut body)?;
+        let attrs = with_bootstrap.as_deref().unwrap_or(&self.attributes);
+        let count_at = body.len();
+        body.len_u2(attrs.len(), "attributes")?;
+        for a in attrs {
+            put_attribute(&mut body, a, &mut self.pool, None)?;
+        }
+        let count = attrs.len();
+        Ok(JavacOrderWriter {
+            body,
+            count_at,
+            count,
+        })
+    }
+
+    pub fn finish_javac_order(
+        &mut self,
+        mut w: JavacOrderWriter,
+        extra: &[Attr],
+    ) -> Result<Vec<u8>, WriteError> {
+        for a in extra {
+            put_attribute(&mut w.body, a, &mut self.pool, None)?;
+        }
+        let count = w.count + extra.len();
+        let count = u16::try_from(count).map_err(|_| WriteError::TooMany("attributes"))?;
+        w.body[w.count_at..w.count_at + 2].copy_from_slice(&count.to_be_bytes());
+        self.check_pool()?;
+        let (body, order) = w.body.into_parts();
+        let Some(order) = order else {
+            return Err(WriteError::Internal("javac pool order"));
+        };
+        if order.overflowed() {
+            return Err(WriteError::PoolOverflow);
+        }
+        let mut out = Vec::with_capacity(body.len() + 64 * self.pool.len() + 10);
+        self.put_header(&mut out);
+        order.write_pool(&self.pool, &mut out);
+        out.extend_from_slice(&body);
+        Ok(out)
+    }
+
+    fn with_bootstrap(&self) -> Option<Vec<Attr>> {
+        let needs_bootstrap = !self.pool.bootstrap_methods().is_empty()
+            && !self
+                .attributes
+                .iter()
+                .any(|a| matches!(a, Attr::BootstrapMethods));
+        needs_bootstrap.then(|| {
+            let mut attrs = self.attributes.clone();
+            let at = attrs
+                .iter()
+                .position(|a| matches!(a, Attr::InnerClasses(_)))
+                .unwrap_or(attrs.len());
+            attrs.insert(at, Attr::BootstrapMethods);
+            attrs
+        })
+    }
+
+    fn check_pool(&self) -> Result<(), WriteError> {
+        if self.pool.has_too_long_utf8() {
+            return Err(WriteError::ConstantTooLong);
+        }
+        if self.pool.overflowed() {
+            return Err(WriteError::PoolOverflow);
+        }
+        Ok(())
+    }
+
+    fn put_header(&self, out: &mut Vec<u8>) {
+        out.u4(0xCAFE_BABE);
+        out.u2(self.minor_version);
+        out.u2(self.major_version);
+    }
+
+    fn put_members(&mut self, body: &mut Rec) -> Result<(), WriteError> {
         let pool = &mut self.pool;
         body.u2(self.access_flags);
-        body.u2(self.this_class);
-        body.u2(self.super_class);
-        put_u2_list(&mut body, &self.interfaces, "interfaces")?;
+        body.cp(pool, self.this_class, RefKind::Plain);
+        body.cp(pool, self.super_class, RefKind::Plain);
+        put_u2_list(body, pool, &self.interfaces, "interfaces", RefKind::Plain)?;
+        body.touch(pool, 0, RefKind::Marker);
         body.len_u2(self.fields.len(), "fields")?;
         for f in &self.fields {
             body.u2(f.access_flags);
-            body.u2(f.name);
-            body.u2(f.descriptor);
-            put_attributes(&mut body, &f.attributes, pool, None)?;
+            body.cp(pool, f.name, RefKind::Plain);
+            body.cp(pool, f.descriptor, RefKind::Descriptor);
+            put_attributes(body, &f.attributes, pool, None)?;
         }
         body.len_u2(self.methods.len(), "methods")?;
         let mut desc_buf = Vec::new();
         for m in &self.methods {
             body.u2(m.access_flags);
-            body.u2(m.name);
-            body.u2(m.descriptor);
+            body.cp(pool, m.name, RefKind::Plain);
+            body.cp(pool, m.descriptor, RefKind::Descriptor);
             let is_init = pool.utf8_at(m.name) == Some(b"<init>");
             desc_buf.clear();
             if let Some(d) = pool.utf8_at(m.descriptor) {
@@ -163,42 +268,14 @@ impl ClassBuilder {
                 is_init,
                 descriptor: std::borrow::Cow::Borrowed(&desc_buf),
             };
-            put_attributes(&mut body, &m.attributes, pool, Some(&ctx))?;
+            put_attributes(body, &m.attributes, pool, Some(&ctx))?;
         }
-        let needs_bootstrap = !pool.bootstrap_methods().is_empty()
-            && !self
-                .attributes
-                .iter()
-                .any(|a| matches!(a, Attr::BootstrapMethods));
-        if needs_bootstrap {
-            let mut attrs = self.attributes.clone();
-            let at = attrs
-                .iter()
-                .position(|a| matches!(a, Attr::InnerClasses(_)))
-                .unwrap_or(attrs.len());
-            attrs.insert(at, Attr::BootstrapMethods);
-            put_attributes(&mut body, &attrs, pool, None)?;
-        } else {
-            put_attributes(&mut body, &self.attributes, pool, None)?;
-        }
-        if pool.has_too_long_utf8() {
-            return Err(WriteError::ConstantTooLong);
-        }
-        if pool.overflowed() {
-            return Err(WriteError::PoolOverflow);
-        }
-        let mut out = Vec::with_capacity(body.len() + 64 * pool.len() + 10);
-        out.u4(0xCAFE_BABE);
-        out.u2(self.minor_version);
-        out.u2(self.major_version);
-        pool.write_to(&mut out);
-        out.extend_from_slice(&body);
-        Ok(out)
+        Ok(())
     }
 }
 
 pub(crate) fn put_attributes(
-    out: &mut Vec<u8>,
+    out: &mut Rec,
     attrs: &[Attr],
     pool: &mut ConstantPoolBuilder,
     ctx: Option<&MethodContext>,
@@ -211,7 +288,7 @@ pub(crate) fn put_attributes(
 }
 
 fn put_attribute(
-    out: &mut Vec<u8>,
+    out: &mut Rec,
     attr: &Attr,
     pool: &mut ConstantPoolBuilder,
     ctx: Option<&MethodContext>,
@@ -220,16 +297,16 @@ fn put_attribute(
         Attr::Raw { name, .. } => *name,
         _ => pool.utf8_static(attr.name()),
     };
-    out.u2(name);
+    out.cp(pool, name, RefKind::Plain);
     let at = out.len();
     out.u4(0);
     let raw = |p: &u32| Ok(*p);
     match attr {
+        Attr::Signature(i) => out.cp(pool, *i, RefKind::Descriptor),
         Attr::ConstantValue(i)
-        | Attr::Signature(i)
         | Attr::SourceFile(i)
         | Attr::ModuleMainClass(i)
-        | Attr::NestHost(i) => out.u2(*i),
+        | Attr::NestHost(i) => out.cp(pool, *i, RefKind::Plain),
         Attr::Code(code) => {
             let ctx = ctx.ok_or(WriteError::MisplacedAttribute("Code"))?;
             code.encode(pool, ctx, out)?;
@@ -237,58 +314,65 @@ fn put_attribute(
         Attr::Exceptions(v)
         | Attr::ModulePackages(v)
         | Attr::NestMembers(v)
-        | Attr::PermittedSubclasses(v)
-        | Attr::LoadableDescriptors(v) => put_u2_list(out, v, attr.name())?,
+        | Attr::PermittedSubclasses(v) => put_u2_list(out, pool, v, attr.name(), RefKind::Plain)?,
+        Attr::LoadableDescriptors(v) => {
+            put_u2_list(out, pool, v, attr.name(), RefKind::Descriptor)?
+        }
         Attr::InnerClasses(v) => {
             out.len_u2(v.len(), "inner classes")?;
             for c in v {
-                out.u2(c.inner_class);
-                out.u2(c.outer_class);
-                out.u2(c.inner_name);
+                out.cp(pool, c.inner_class, RefKind::Plain);
+                out.cp(pool, c.outer_class, RefKind::Plain);
+                out.cp(pool, c.inner_name, RefKind::Plain);
                 out.u2(c.access_flags);
             }
         }
         Attr::EnclosingMethod { class, method } => {
-            out.u2(*class);
-            out.u2(*method);
+            out.cp(pool, *class, RefKind::Plain);
+            out.cp(pool, *method, RefKind::Plain);
         }
         Attr::Synthetic | Attr::Deprecated => {}
         Attr::SourceDebugExtension(d) => out.extend_from_slice(d),
         Attr::RuntimeVisibleAnnotations(v) | Attr::RuntimeInvisibleAnnotations(v) => {
-            put_annotations(out, v)?
+            put_annotations(out, pool, v)?
         }
         Attr::RuntimeVisibleParameterAnnotations(v)
         | Attr::RuntimeInvisibleParameterAnnotations(v) => {
             out.len_u1(v.len(), "parameter annotations")?;
             for p in v {
-                put_annotations(out, p)?;
+                put_annotations(out, pool, p)?;
             }
         }
         Attr::RuntimeVisibleTypeAnnotations(v) | Attr::RuntimeInvisibleTypeAnnotations(v) => {
-            put_type_annotations(out, v, &raw, &|_, _| Ok(None))?
+            put_type_annotations(out, pool, v, &raw, &|_, _| Ok(None))?
         }
-        Attr::AnnotationDefault(v) => put_element_value(out, v)?,
+        Attr::AnnotationDefault(v) => put_element_value(out, pool, v)?,
         Attr::BootstrapMethods => {
             let bsm = pool.bootstrap_methods();
+            for (_, args) in bsm {
+                for &a in args {
+                    out.touch(pool, a, RefKind::Plain);
+                }
+            }
             out.len_u2(bsm.len(), "bootstrap methods")?;
             for (mh, args) in bsm {
-                out.u2(*mh);
-                put_u2_list(out, args, "bootstrap arguments")?;
+                out.cp(pool, *mh, RefKind::Plain);
+                put_u2_list(out, pool, args, "bootstrap arguments", RefKind::Plain)?;
             }
         }
         Attr::MethodParameters(v) => {
             out.len_u1(v.len(), "method parameters")?;
             for p in v {
-                out.u2(p.name);
+                out.cp(pool, p.name, RefKind::Plain);
                 out.u2(p.access_flags);
             }
         }
-        Attr::Module(m) => put_module(out, m)?,
+        Attr::Module(m) => put_module(out, pool, m)?,
         Attr::Record(components) => {
             out.len_u2(components.len(), "record components")?;
             for c in components {
-                out.u2(c.name);
-                out.u2(c.descriptor);
+                out.cp(pool, c.name, RefKind::Plain);
+                out.cp(pool, c.descriptor, RefKind::Descriptor);
                 put_attributes(out, &c.attributes, pool, None)?;
             }
         }
