@@ -801,6 +801,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         Expr::error(v.pos)
     }
 
+    fn ecj_ctor_call_ref(&self, node: &SyntaxNode) -> bool {
+        self.cx.sources.options.ecj.active
+            && self.cx.sources.options.source < 25
+            && in_ctor_call_args(node)
+    }
+
     fn early_super_select(&self, sup: &SyntaxNode) -> bool {
         self.cx.sources.options.javac >= 28
             && self.in_prologue
@@ -897,12 +903,17 @@ impl<'a, 'c> Attr<'a, 'c> {
                     && !self.early_lhs
                     && !self.early_field_select(node, self.cx.class)
                 {
-                    let at = self.this_at(node);
-                    self.error(
-                        messages::CANT_REF_BEFORE_CTOR_CALLED,
-                        at,
-                        &["this".to_string()],
-                    );
+                    if self.ecj_ctor_call_ref(node) {
+                        let at = self.span_of(node);
+                        self.error(messages::ECJ_THIS_SUPER_IN_CTOR_CALL, at, &[]);
+                    } else {
+                        let at = self.this_at(node);
+                        self.error(
+                            messages::CANT_REF_BEFORE_CTOR_CALLED,
+                            at,
+                            &["this".to_string()],
+                        );
+                    }
                 }
                 Expr::new(ExprKind::This, self.cx.this_type.clone(), pos)
             }
@@ -1172,6 +1183,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                             self.error(messages::NON_STATIC_THIS, at, &["super".to_string()]);
                             return Resolved::Error;
                         }
+                        if self.ecj_early_super(recv.syntax()) {
+                            return Resolved::Error;
+                        }
                         if self.in_prologue && !self.early_super_select(recv.syntax()) {
                             let at = self.span_of(recv.syntax());
                             self.error(
@@ -1293,6 +1307,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.error(messages::NON_STATIC_THIS, at, &super_arg);
                     return None;
                 }
+                if self.ecj_early_qualified_super(s) {
+                    return None;
+                }
                 if self.in_prologue && !self.early_super_select(s.syntax()) {
                     self.error(messages::CANT_REF_BEFORE_CTOR_CALLED, at, &super_arg);
                     return None;
@@ -1347,6 +1364,47 @@ impl<'a, 'c> Attr<'a, 'c> {
         None
     }
 
+    fn ecj_early_super(&mut self, node: &SyntaxNode) -> bool {
+        if !self.in_prologue
+            || !self.cx.sources.options.ecj.active
+            || (self.cx.sources.options.source < 25 && !in_ctor_call_args(node))
+        {
+            return false;
+        }
+        let at = self.span_of(node);
+        self.error(
+            messages::ECJ_EARLY_CONSTRUCTION_EXPR,
+            at,
+            &["super".to_string()],
+        );
+        if self.ecj_ctor_call_ref(node) {
+            self.error(messages::ECJ_THIS_SUPER_IN_CTOR_CALL, at, &[]);
+        }
+        true
+    }
+
+    fn ecj_early_qualified_super(&mut self, s: &ast::SuperExpr) -> bool {
+        if !self.in_prologue
+            || !self.cx.sources.options.ecj.active
+            || (self.cx.sources.options.source < 25 && !in_ctor_call_args(s.syntax()))
+        {
+            return false;
+        }
+        let at = self.span_of(s.syntax());
+        if self.ecj_ctor_call_ref(s.syntax()) {
+            self.error(messages::ECJ_THIS_SUPER_IN_CTOR_CALL, at, &[]);
+        }
+        let shown: String = s
+            .syntax()
+            .text()
+            .to_string()
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        self.error(messages::ECJ_EARLY_CONSTRUCTION_EXPR, at, &[shown]);
+        true
+    }
+
     fn ecj_interface_super(&mut self, c: ClassId, s: &ast::SuperExpr) -> Option<QualifiedSuper> {
         let at = self.span_of(s.syntax());
         let mut current = None;
@@ -1374,6 +1432,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.error(messages::NOT_ENCL_CLASS, at, &[shown]);
             return None;
         };
+        if self.ecj_early_qualified_super(s) {
+            return None;
+        }
         if self.in_prologue && !self.early_super_select(s.syntax()) {
             self.error(
                 messages::CANT_REF_BEFORE_CTOR_CALLED,
@@ -1540,6 +1601,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                         if self.is_static {
                             let at = self.span_of(s.syntax());
                             self.error(messages::NON_STATIC_THIS, at, &["super".to_string()]);
+                            let _ = self.args(mc.args());
+                            return Expr::error(pos);
+                        }
+                        if self.ecj_early_super(s.syntax()) {
                             let _ = self.args(mc.args());
                             return Expr::error(pos);
                         }
@@ -2505,8 +2570,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                     )
                 } else {
                     if self.in_prologue && matches!(site, Site::Implicit) {
-                        let desc = format!("{}({})", name, self.types().display_list(&cand.params));
-                        self.error(messages::CANT_REF_BEFORE_CTOR_CALLED, at, &[desc]);
+                        if self.cx.sources.options.ecj.active && in_ctor_call_args(node) {
+                            let at = Span::new(self.cx.file, name_tok.text_range());
+                            self.error(messages::ECJ_INSTANCE_METHOD_IN_CTOR_CALL, at, &[]);
+                        } else {
+                            let desc =
+                                format!("{}({})", name, self.types().display_list(&cand.params));
+                            self.error(messages::CANT_REF_BEFORE_CTOR_CALLED, at, &[desc]);
+                        }
                     }
                     Expr::new(ExprKind::This, self.cx.this_type.clone(), pos)
                 }

@@ -14552,3 +14552,98 @@ fn missing_enclosing_class_reached_through_a_hierarchy_is_reported_once_like_ecj
         "{text}"
     );
 }
+
+const CTOR_CALL_REFS: &str = "interface I { default int m() { return 1; } }
+class T implements I {
+	int x;
+	int k() { return 0; }
+	T(int a) {}
+	T() { this(I.super.m()); }
+	T(String s) { this(super.hashCode()); }
+	T(char c) { this(T.super.hashCode()); }
+	T(long l) { this(k()); }
+	T(float f) { this(T.this.x); }
+}
+";
+
+#[test]
+fn constructor_call_references_read_like_ecj() {
+    ecj_exact(
+        CTOR_CALL_REFS,
+        r#"----------
+1. ERROR in T.java (at line 6)
+	T() { this(I.super.m()); }
+	           ^^^^^^^
+Cannot refer to 'this' nor 'super' while explicitly invoking a constructor
+----------
+2. ERROR in T.java (at line 6)
+	T() { this(I.super.m()); }
+	           ^^^^^^^
+Cannot use 'I.super' in an early construction context
+----------
+3. ERROR in T.java (at line 7)
+	T(String s) { this(super.hashCode()); }
+	                   ^^^^^
+Cannot use 'super' in an early construction context
+----------
+4. ERROR in T.java (at line 7)
+	T(String s) { this(super.hashCode()); }
+	                   ^^^^^
+Cannot refer to 'this' nor 'super' while explicitly invoking a constructor
+----------
+5. ERROR in T.java (at line 8)
+	T(char c) { this(T.super.hashCode()); }
+	                 ^^^^^^^
+Cannot refer to 'this' nor 'super' while explicitly invoking a constructor
+----------
+6. ERROR in T.java (at line 8)
+	T(char c) { this(T.super.hashCode()); }
+	                 ^^^^^^^
+Cannot use 'T.super' in an early construction context
+----------
+7. ERROR in T.java (at line 9)
+	T(long l) { this(k()); }
+	                 ^
+Cannot refer to an instance method while explicitly invoking a constructor
+----------
+8. ERROR in T.java (at line 10)
+	T(float f) { this(T.this.x); }
+	                  ^^^^^^
+Cannot refer to 'this' nor 'super' while explicitly invoking a constructor
+----------
+8 problems (8 errors)
+"#,
+    );
+}
+
+#[test]
+fn early_construction_super_is_reported_once_from_25() {
+    ecj_exact_release(
+        &CTOR_CALL_REFS.replace("\tT(float f) { this(T.this.x); }\n", ""),
+        "25",
+        &[],
+        r#"----------
+1. ERROR in T.java (at line 6)
+	T() { this(I.super.m()); }
+	           ^^^^^^^
+Cannot use 'I.super' in an early construction context
+----------
+2. ERROR in T.java (at line 7)
+	T(String s) { this(super.hashCode()); }
+	                   ^^^^^
+Cannot use 'super' in an early construction context
+----------
+3. ERROR in T.java (at line 8)
+	T(char c) { this(T.super.hashCode()); }
+	                 ^^^^^^^
+Cannot use 'T.super' in an early construction context
+----------
+4. ERROR in T.java (at line 9)
+	T(long l) { this(k()); }
+	                 ^
+Cannot refer to an instance method while explicitly invoking a constructor
+----------
+4 problems (4 errors)
+"#,
+    );
+}

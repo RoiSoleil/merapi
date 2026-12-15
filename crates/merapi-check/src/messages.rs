@@ -3767,3 +3767,27 @@ pub const AMBIGUOUS_TYPE: MessageKey = MessageKey {
     ecj: "The type {0} is ambiguous",
     raw: "",
 };
+
+pub const ECJ_THIS_SUPER_IN_CTOR_CALL: MessageKey = MessageKey {
+    code: "M3093",
+    merapi: "cannot reference `this` or `super` while explicitly invoking a constructor",
+    javac: "cannot reference this before supertype constructor has been called",
+    ecj: "Cannot refer to 'this' nor 'super' while explicitly invoking a constructor",
+    raw: "compiler.err.cant.ref.before.ctor.called: this",
+};
+
+pub const ECJ_INSTANCE_METHOD_IN_CTOR_CALL: MessageKey = MessageKey {
+    code: "M3094",
+    merapi: "cannot reference an instance method while explicitly invoking a constructor",
+    javac: "cannot reference an instance method before supertype constructor has been called",
+    ecj: "Cannot refer to an instance method while explicitly invoking a constructor",
+    raw: "compiler.err.cant.ref.before.ctor.called",
+};
+
+pub const ECJ_EARLY_CONSTRUCTION_EXPR: MessageKey = MessageKey {
+    code: "M3095",
+    merapi: "`{0}` cannot be used in an early construction context",
+    javac: "cannot reference {0} before supertype constructor has been called",
+    ecj: "Cannot use '{0}' in an early construction context",
+    raw: "compiler.err.cant.ref.before.ctor.called: {0}",
+};
