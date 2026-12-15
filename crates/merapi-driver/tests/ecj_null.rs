@@ -772,6 +772,71 @@ fn redundant_type_reference_annotations_follow_their_location() {
     );
 }
 
+const COMPACT_DEFAULTS: &str = r#"import org.eclipse.jdt.annotation.*;
+@NonNullByDefault
+record C(String s) {
+	@NonNullByDefault C {
+		@NonNullByDefault Object l = s;
+	}
+}
+"#;
+
+#[test]
+fn compact_constructors_hold_their_own_default() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "C", COMPACT_DEFAULTS),
+        [
+            "\t@NonNullByDefault C {",
+            "\t^^^^^^^^^^^^^^^^^",
+            "Nullness default is redundant with a default specified for the enclosing type C",
+            "\t@NonNullByDefault Object l = s;",
+            "\t^^^^^^^^^^^^^^^^^",
+            "Nullness default is redundant with a default specified for the enclosing method C(String)",
+        ]
+    );
+}
+
+const EMPTY_ALLOCATIONS: &str = r#"import org.eclipse.jdt.annotation.*;
+import static org.eclipse.jdt.annotation.DefaultLocation.*;
+@NonNullByDefault({ARRAY_CONTENTS, FIELD})
+class E {
+	String @NonNull [] @Nullable [] @NonNull [] x = new String[0][][];
+	String @Nullable [] y = new String[1];
+}
+"#;
+
+#[test]
+fn array_allocations_without_initializer_take_no_contents_default() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let x = "\tString @NonNull [] @Nullable [] @NonNull [] x = new String[0][][];";
+    let redundant =
+        "The nullness annotation is redundant with a default that applies to this location";
+    assert_eq!(
+        type_use_problems(&jdk, "E", EMPTY_ALLOCATIONS),
+        [
+            x,
+            "\t^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+            redundant,
+            x,
+            "\t       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+            redundant,
+            x,
+            "\t                                ^^^^^^^^^^^",
+            redundant,
+            "\tString @Nullable [] y = new String[1];",
+            "\t                        ^^^^^^^^^^^^^",
+            "Null type safety (type annotations): The expression of type 'String[]' needs unchecked conversion to conform to '@NonNull String @Nullable[]'",
+        ]
+    );
+}
+
 const FIELD_REACH: &str = r#"import org.eclipse.jdt.annotation.*;
 public class B {
 	final Object zf;

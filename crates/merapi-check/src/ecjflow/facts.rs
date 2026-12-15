@@ -1901,7 +1901,13 @@ impl Collect<'_> {
                     let tag = n.anno_tag(c.ty);
                     n.place(&mut nt, path, tag, Some(c.ty));
                 }
-                n.apply_defaults(&mut nt, self.null_bits, 0);
+                let bits = match e.kind {
+                    ExprKind::NewArray { .. } if self.null_bits != super::nulls::UNSPECIFIED => {
+                        self.null_bits & !super::nulls::LOC_ARRAY_CONTENTS
+                    }
+                    _ => self.null_bits,
+                };
+                n.apply_defaults(&mut nt, bits, 0);
                 nt
             }
             ExprKind::CheckCast(inner) => {
