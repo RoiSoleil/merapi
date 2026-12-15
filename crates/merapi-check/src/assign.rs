@@ -33,6 +33,17 @@ struct Exit {
     cond: Option<Box<[Bits; 4]>>,
 }
 
+pub enum NullField {
+    NonNull,
+    Free(String),
+}
+
+pub struct NullFields {
+    pub fields: Vec<Option<NullField>>,
+    pub anno: String,
+    pub missing_default_ignored: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FlowKind {
     Normal,
@@ -119,6 +130,8 @@ struct Assign<'u> {
     loop_floor: usize,
     loop_finals: Vec<LoopFinal>,
     ecj: bool,
+    null_fields: Option<&'u NullFields>,
+    missing_default: bool,
 }
 
 struct LoopFinal {
@@ -449,6 +462,9 @@ impl<'u> Assign<'u> {
             return;
         };
         let is_local = matches!(v, VarRef::Local(_));
+        if self.null_var(adr) {
+            return;
+        }
         if (adr >= self.firstadr || is_local) && self.trackable(adr) && !self.inits.is_member(adr) {
             let key = if is_local {
                 messages::VAR_MIGHT_NOT_HAVE_BEEN_INITIALIZED
@@ -463,7 +479,56 @@ impl<'u> Assign<'u> {
         }
     }
 
+    fn null_var(&self, adr: usize) -> bool {
+        self.null_fields.is_some() && self.vars[adr].field.is_some() && !self.vars[adr].is_final
+    }
+
+    fn null_field(&self, adr: usize) -> Option<&'u NullField> {
+        match self.vars[adr].of {
+            VarRef::Field(i) => self.null_fields?.fields.get(i)?.as_ref(),
+            VarRef::Local(_) => None,
+        }
+    }
+
+    fn report_null_fields(&mut self, adrs: &[usize], range: Option<TextRange>, hint: bool) {
+        let Some(nf) = self.null_fields else {
+            return;
+        };
+        let mut adrs: Vec<usize> = adrs.to_vec();
+        adrs.sort_by(|a, b| self.vars[*a].name.as_str().cmp(self.vars[*b].name.as_str()));
+        for adr in adrs {
+            let Some(kind) = self.null_field(adr) else {
+                continue;
+            };
+            let var = &self.vars[adr];
+            let name = var.name.as_str();
+            let range =
+                range.unwrap_or_else(|| TextRange::at(var.pos, TextSize::from(name.len() as u32)));
+            let d = match kind {
+                NullField::NonNull => Diagnostic::warning(if hint {
+                    crate::ecj_messages::UNINITIALIZED_NON_NULL_FIELD_HINT_MISSING_DEFAULT
+                } else {
+                    crate::ecj_messages::UNINITIALIZED_NON_NULL_FIELD
+                })
+                .arg(nf.anno.clone())
+                .arg(name.to_string()),
+                NullField::Free(ty) => Diagnostic::warning(if hint {
+                    crate::ecj_messages::UNINITIALIZED_FREE_TYPE_VARIABLE_FIELD_HINT_MISSING_DEFAULT
+                } else {
+                    crate::ecj_messages::UNINITIALIZED_FREE_TYPE_VARIABLE_FIELD
+                })
+                .arg(name.to_string())
+                .arg(ty.clone())
+                .arg(nf.anno.clone()),
+            };
+            self.diagnostics.push(d.at(Span::new(self.file, range)));
+        }
+    }
+
     fn check_init_key(&mut self, pos: TextSize, adr: usize, key: MessageKey) {
+        if self.null_var(adr) {
+            return;
+        }
         if adr >= self.firstadr && self.trackable(adr) && !self.inits.is_member(adr) {
             let name = self.vars[adr].name;
             self.error(key, pos, name);
@@ -1251,6 +1316,14 @@ impl<'u> Assign<'u> {
     }
 
     fn switch(&mut self, sw: &SwitchStmt, expression: bool, cond: bool) {
+        if let Some(nf) = self.null_fields
+            && self.lambda_ranges.is_empty()
+            && sw.info.enum_selector
+            && (expression || nf.missing_default_ignored)
+            && !sw.cases.iter().any(|c| c.is_default)
+        {
+            self.missing_default = true;
+        }
         let saved = std::mem::take(&mut self.pending);
         let nextadr_prev = self.nextadr;
         self.scan_expr(&sw.selector);
@@ -1433,7 +1506,24 @@ impl<'u> Assign<'u> {
         {
             self.instance_initializers(true);
         }
+        self.missing_default = false;
         self.block(body);
+        if ctor && self.null_fields.is_some() {
+            let missing: Vec<usize> = (self.firstadr..self.nextadr)
+                .filter(|&adr| {
+                    self.vars[adr].field == Some(false)
+                        && self.null_var(adr)
+                        && (!self.inits.is_member(adr)
+                            || self
+                                .pending
+                                .iter()
+                                .any(|e| e.jump == Jump::Return && !e.inits.is_member(adr)))
+                })
+                .collect();
+            let range = (!generated).then(|| TextRange::new(m.pos, m.header_end.max(m.pos)));
+            let hint = !generated && self.missing_default;
+            self.report_null_fields(&missing, range, hint);
+        }
         if ctor {
             for adr in self.firstadr..self.nextadr {
                 if self.vars[adr].field == Some(false) {
@@ -1494,6 +1584,7 @@ pub fn assign(
     facts: &FlowFacts,
     anon_reads: &AnonReads,
     ecj: bool,
+    null_fields: Option<&NullFields>,
 ) -> AssignResult {
     let mut a = Assign {
         unit,
@@ -1530,14 +1621,18 @@ pub fn assign(
         loop_floor: 0,
         loop_finals: Vec::new(),
         ecj,
+        null_fields,
+        missing_default: false,
     };
     let blank = |f: &FieldUnit| f.flags.contains(Flags::FINAL) && !f.has_init;
+    let null_tracked =
+        |i: usize| null_fields.is_some_and(|nf| nf.fields.get(i).is_some_and(|k| k.is_some()));
     for (i, f) in unit.fields.iter().enumerate() {
-        if f.flags.contains(Flags::STATIC) && blank(f) {
+        if f.flags.contains(Flags::STATIC) && (blank(f) || null_tracked(i)) {
             a.new_var(Var {
                 name: f.name,
                 pos: f.pos,
-                is_final: true,
+                is_final: blank(f),
                 kind: VarKind::Local,
                 field: Some(true),
                 of: VarRef::Field(i),
@@ -1555,12 +1650,23 @@ pub fn assign(
             a.check_init_key(pos, adr, messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED);
         }
     }
+    if null_fields.is_some() {
+        let missing: Vec<usize> = (a.firstadr..a.nextadr)
+            .filter(|&adr| {
+                a.vars[adr].field == Some(true)
+                    && a.null_var(adr)
+                    && matches!(a.null_field(adr), Some(NullField::NonNull))
+                    && !a.inits.is_member(adr)
+            })
+            .collect();
+        a.report_null_fields(&missing, None, false);
+    }
     for (i, f) in unit.fields.iter().enumerate() {
-        if !f.flags.contains(Flags::STATIC) && blank(f) {
+        if !f.flags.contains(Flags::STATIC) && (blank(f) || null_tracked(i)) {
             a.new_var(Var {
                 name: f.name,
                 pos: f.pos,
-                is_final: true,
+                is_final: blank(f),
                 kind: VarKind::Local,
                 field: Some(false),
                 of: VarRef::Field(i),

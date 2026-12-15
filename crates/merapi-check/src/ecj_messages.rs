@@ -557,6 +557,24 @@ pub const CONFLICTING_INHERITED_NULL_ANNOTATIONS: MessageKey = ecj(
     "Conflict between inherited null annotations '@{0}' declared in {1} versus '@{2}' declared in {3} ",
 );
 
+pub const UNINITIALIZED_NON_NULL_FIELD: MessageKey =
+    ecj("W4638", "The @{0} field {1} may not have been initialized");
+
+pub const UNINITIALIZED_NON_NULL_FIELD_HINT_MISSING_DEFAULT: MessageKey = ecj(
+    "W4639",
+    "The @{0} field {1} may not have been initialized. Note that a problem regarding missing 'default:' on 'switch' has been suppressed, which is perhaps related to this problem",
+);
+
+pub const UNINITIALIZED_FREE_TYPE_VARIABLE_FIELD: MessageKey = ecj(
+    "W4640",
+    "The field {0} may not have been initialized, whereas its type '{1}' is a free type variable that may represent a '@{2}' type",
+);
+
+pub const UNINITIALIZED_FREE_TYPE_VARIABLE_FIELD_HINT_MISSING_DEFAULT: MessageKey = ecj(
+    "W4641",
+    "The field {0} may not have been initialized, whereas its type '{1}' is a free type variable that may represent a '@{2}' type. Note that a problem regarding missing 'default:' on 'switch' has been suppressed, which is perhaps related to this problem",
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

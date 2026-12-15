@@ -626,3 +626,40 @@ fn free_type_variables_take_no_conflicting_default() {
         .is_empty()
     );
 }
+
+const UNINITIALIZED_FIELDS: &str = r#"import org.eclipse.jdt.annotation.*;
+enum Color { R, G }
+public class F<T> {
+	@NonNull Object a;
+	static @NonNull Object s;
+	T t;
+	F(Color c) {
+		switch (c) { case R: a = ""; break; case G: break; }
+	}
+	class Inner { @NonNull String q; }
+}
+"#;
+
+#[test]
+fn uninitialized_non_null_fields_are_reported_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let ctor = "\tF(Color c) {";
+    assert_eq!(
+        type_use_problems(&jdk, "F", UNINITIALIZED_FIELDS),
+        [
+            "\tstatic @NonNull Object s;",
+            "\t                       ^",
+            "The @NonNull field s may not have been initialized",
+            ctor,
+            "\t^^^^^^^^^^",
+            ctor,
+            "\t^^^^^^^^^^",
+            "\tclass Inner { @NonNull String q; }",
+            "\t                              ^",
+            "The @NonNull field q may not have been initialized",
+        ]
+    );
+}

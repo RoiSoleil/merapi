@@ -360,7 +360,8 @@ impl EcjReport {
         let mut all = std::mem::take(&mut self.buffered);
         let _ = std::mem::take(&mut self.buffered_mandatory);
         let modules_first = self.config.compliance_level() >= 9;
-        let rank = |d: &Diagnostic| match d.primary.as_ref() {
+        let rank = |d: &Diagnostic| {
+            match d.primary.as_ref() {
             Some(label) => (
                 0,
                 u8::from(modules_first && !self.module_info_files.contains(&label.span.file)),
@@ -382,6 +383,16 @@ impl EcjReport {
                     || d.key == merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE
                 {
                     2u8
+                } else if d.key == merapi_check::messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED
+                    || d.key == merapi_check::messages::VAR_NOT_INITIALIZED_IN_DEFAULT_CTOR
+                    || d.key == merapi_check::ecj_messages::UNINITIALIZED_NON_NULL_FIELD
+                    || d.key
+                        == merapi_check::ecj_messages::UNINITIALIZED_NON_NULL_FIELD_HINT_MISSING_DEFAULT
+                    || d.key == merapi_check::ecj_messages::UNINITIALIZED_FREE_TYPE_VARIABLE_FIELD
+                    || d.key
+                        == merapi_check::ecj_messages::UNINITIALIZED_FREE_TYPE_VARIABLE_FIELD_HINT_MISSING_DEFAULT
+                {
+                    4u8
                 } else {
                     3u8
                 },
@@ -397,6 +408,7 @@ impl EcjReport {
                 },
             ),
             None => (1, 1, None, 0, 1, 2, 1, 1),
+        }
         };
         all.sort_by_key(|d| rank(d));
         let mut out: Vec<Diagnostic> = Vec::with_capacity(all.len());

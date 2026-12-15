@@ -912,7 +912,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             pos: start(node),
             info: SwitchInfo {
                 pattern: pattern_switch,
-                enum_selector: pattern_switch && enum_class.is_some(),
+                enum_selector: enum_class.is_some(),
                 unconditional,
                 exhaustive,
                 needs_exhaustive,

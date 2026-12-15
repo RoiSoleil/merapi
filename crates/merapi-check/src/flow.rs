@@ -699,7 +699,11 @@ pub fn alive(unit: &ClassUnit, types: &Types<'_>) -> (Vec<Diagnostic>, FlowFacts
     (flow.diagnostics, flow.facts)
 }
 
-pub fn flow_nest(units: &[ClassUnit], types: &Types<'_>) -> Vec<Diagnostic> {
+pub fn flow_nest(
+    units: &[ClassUnit],
+    types: &Types<'_>,
+    null: Option<(&crate::enter::Sources, &crate::ecjflow::nulls::NullEnv<'_>)>,
+) -> Vec<Diagnostic> {
     crate::types::clear_captures();
     let mut diagnostics = Vec::new();
     let mut facts = Vec::with_capacity(units.len());
@@ -709,9 +713,31 @@ pub fn flow_nest(units: &[ClassUnit], types: &Types<'_>) -> Vec<Diagnostic> {
         facts.push(f);
     }
     let anon_reads = crate::assign::anon_outer_reads(units);
+    let nulls = null.map(|(sources, env)| {
+        crate::ecjflow::nulls::Nulls::new(types.model, sources, env, types.mt)
+    });
     for (unit, f) in units.iter().zip(facts.iter_mut()) {
+        let null_fields = nulls.as_ref().map(|n| crate::assign::NullFields {
+            fields: n
+                .uninitialized_fields(unit)
+                .into_iter()
+                .zip(&unit.fields)
+                .map(|(k, field)| {
+                    k.map(|nonnull| {
+                        if nonnull {
+                            crate::assign::NullField::NonNull
+                        } else {
+                            crate::assign::NullField::Free(types.display(&field.ty))
+                        }
+                    })
+                })
+                .collect(),
+            anno: n.nonnull_name.clone(),
+            missing_default_ignored: null
+                .is_some_and(|(_, env)| env.options.missing_default_ignored),
+        });
         let (assign, not_effectively_final, clear_events, capture_events) =
-            crate::assign::assign(unit, f, &anon_reads, types.syms.ecj);
+            crate::assign::assign(unit, f, &anon_reads, types.syms.ecj, null_fields.as_ref());
         diagnostics.extend(assign);
         f.not_effectively_final = not_effectively_final;
         f.clear_events = clear_events;

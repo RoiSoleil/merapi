@@ -34,6 +34,8 @@ pub struct NullOptions {
     pub syntactic_fields: bool,
     pub annotation_paths: Vec<String>,
     pub inherit: bool,
+    pub pessimistic_free_type_variables: bool,
+    pub missing_default_ignored: bool,
 }
 
 pub struct NullEnv<'a> {
@@ -1787,6 +1789,70 @@ impl<'a> Nulls<'a> {
             decl_tag,
             owner,
         })
+    }
+
+    pub fn uninitialized_fields(&self, unit: &ClassUnit) -> Vec<Option<bool>> {
+        unit.fields
+            .iter()
+            .map(|f| {
+                if f.flags.contains(Flags::FINAL) || f.has_init {
+                    return None;
+                }
+                let fnl = self.field(unit.class, f.name)?;
+                let nonnull = fnl.ty.is_reference()
+                    && (fnl.ty.tag & MASK == NONNULL || fnl.decl_tag & MASK == NONNULL);
+                let free = !nonnull
+                    && !f.flags.contains(Flags::STATIC)
+                    && self.type_use
+                    && self.env.options.pessimistic_free_type_variables
+                    && matches!(fnl.ty.kind, NKind::Var(_))
+                    && fnl.ty.tag & MASK == 0;
+                if !nonnull && !free {
+                    return None;
+                }
+                if !f.flags.contains(Flags::STATIC) && self.value_provided(unit, f.name) {
+                    return None;
+                }
+                Some(nonnull)
+            })
+            .collect()
+    }
+
+    fn value_provided(&self, unit: &ClassUnit, name: Symbol) -> bool {
+        let Some(ma) = unit
+            .annotations
+            .members
+            .iter()
+            .find(|ma| ma.field && ma.name == name)
+        else {
+            return false;
+        };
+        let flag = |a: &Compound, key: &str, expected: bool| {
+            if a.values.is_empty() {
+                return Some(true);
+            }
+            a.values
+                .iter()
+                .find(|(n, _)| n.as_str() == key)
+                .map(|(_, v)| match v {
+                    AValue::Const { tag: b'Z', value } => value.as_int() == Some(expected as i32),
+                    _ => false,
+                })
+        };
+        for a in &ma.decl {
+            let provided = match self.model.class_name(a.ty).as_str() {
+                "javax/inject/Inject" | "jakarta/inject/Inject" => Some(true),
+                "com/google/inject/Inject" => flag(a, "optional", false),
+                "org/springframework/beans/factory/annotation/Autowired" => {
+                    flag(a, "required", true)
+                }
+                _ => None,
+            };
+            if let Some(p) = provided {
+                return p;
+            }
+        }
+        false
     }
 
     pub fn local_default(&self, decl_annos: &[Compound]) -> Option<u32> {

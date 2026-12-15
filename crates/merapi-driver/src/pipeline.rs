@@ -2219,33 +2219,6 @@ pub fn compile(
             );
             (merapi_check::unused::UseIndex::new(&sources_db), tainted)
         });
-        let flows: Vec<Option<(Vec<Diagnostic>, Vec<Diagnostic>)>> = attributed
-            .par_iter()
-            .zip(&wanted)
-            .map(|((_, a), &wanted)| {
-                wanted.then(|| {
-                    let mut flow = merapi_check::flow_nest(&a.units, &types);
-                    if options.ecj.is_some() {
-                        flow.retain(|d| {
-                            !(d.key == merapi_check::lint_messages::POSSIBLE_FALL_THROUGH
-                                && d.primary.as_ref().is_some_and(|l| {
-                                    merapi_check::ecj_spans::documented_fallthrough(
-                                        &sources_db,
-                                        l.span.file,
-                                        l.span.range.start(),
-                                    )
-                                }))
-                        });
-                    }
-                    let warn = if this_escape {
-                        merapi_check::this_escape(&model, &sources_db, &a.units)
-                    } else {
-                        Vec::new()
-                    };
-                    (flow, warn)
-                })
-            })
-            .collect();
         let null_env = options
             .ecj
             .as_ref()
@@ -2274,6 +2247,12 @@ pub fn compile(
                         inherit: c
                             .get("org.eclipse.jdt.core.compiler.annotation.inheritNullAnnotations")
                             == "enabled",
+                        pessimistic_free_type_variables: c.get(
+                            "org.eclipse.jdt.core.compiler.problem.pessimisticNullAnalysisForFreeTypeVariables",
+                        ) != "ignore",
+                        missing_default_ignored: c
+                            .get("org.eclipse.jdt.core.compiler.problem.missingDefaultCase")
+                            == "ignore",
                     },
                     units: attributed
                         .iter()
@@ -2281,6 +2260,37 @@ pub fn compile(
                         .collect(),
                 }
             });
+        let flows: Vec<Option<(Vec<Diagnostic>, Vec<Diagnostic>)>> = attributed
+            .par_iter()
+            .zip(&wanted)
+            .map(|((_, a), &wanted)| {
+                wanted.then(|| {
+                    let mut flow = merapi_check::flow_nest(
+                        &a.units,
+                        &types,
+                        null_env.as_ref().map(|e| (&*sources_db, e)),
+                    );
+                    if options.ecj.is_some() {
+                        flow.retain(|d| {
+                            !(d.key == merapi_check::lint_messages::POSSIBLE_FALL_THROUGH
+                                && d.primary.as_ref().is_some_and(|l| {
+                                    merapi_check::ecj_spans::documented_fallthrough(
+                                        &sources_db,
+                                        l.span.file,
+                                        l.span.range.start(),
+                                    )
+                                }))
+                        });
+                    }
+                    let warn = if this_escape {
+                        merapi_check::this_escape(&model, &sources_db, &a.units)
+                    } else {
+                        Vec::new()
+                    };
+                    (flow, warn)
+                })
+            })
+            .collect();
         let dead_code: Vec<merapi_check::ecjflow::Analysis> = match (&use_index, ecj_flow) {
             (Some((_, tainted)), Some(o))
                 if null_env.is_some()
