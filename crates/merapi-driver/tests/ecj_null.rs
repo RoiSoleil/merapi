@@ -156,9 +156,21 @@ fn type_use_problems_with(jdk: &Jdk, name: &str, source: &str, warn: &str) -> Ve
     write(
         work.path(),
         nnbd,
-        "package org.eclipse.jdt.annotation;\n\npublic @interface NonNullByDefault {}\n",
+        "package org.eclipse.jdt.annotation;\n\npublic @interface NonNullByDefault {\n    \
+         DefaultLocation[] value() default { DefaultLocation.PARAMETER, \
+         DefaultLocation.RETURN_TYPE, DefaultLocation.FIELD, DefaultLocation.TYPE_BOUND, \
+         DefaultLocation.TYPE_ARGUMENT };\n}\n",
+    );
+    let location = "src/org/eclipse/jdt/annotation/DefaultLocation.java";
+    write(
+        work.path(),
+        location,
+        "package org.eclipse.jdt.annotation;\n\npublic enum DefaultLocation {\n    \
+         PARAMETER, RETURN_TYPE, FIELD, TYPE_PARAMETER, TYPE_BOUND, TYPE_ARGUMENT, \
+         ARRAY_CONTENTS\n}\n",
     );
     args.push(nnbd.into());
+    args.push(location.into());
     args.extend(write_annotations(
         work.path(),
         "src",
@@ -536,6 +548,58 @@ fn null_constraints_are_reported_once_per_file_with_several_classes() {
             y,
             "\t                                   ^^^^^^^^^^^^^^^",
             "Illegal redefinition of parameter u, inherited method from X<String> declares this parameter as @Nullable",
+        ]
+    );
+}
+
+const DECLARATION_DEFAULTS: &str = r#"import org.eclipse.jdt.annotation.*;
+
+abstract class Base {
+    abstract @NonNull String f(@NonNull Integer p);
+}
+
+@NonNullByDefault
+public class A2 {
+    @NonNullByDefault({})
+    Base field = new Base() {
+        String f(Integer p) {
+            return "";
+        }
+    };
+
+    void m() {
+        @NonNullByDefault({})
+        Base local = new Base() {
+            String f(Integer p) {
+                return "";
+            }
+        };
+    }
+}
+"#;
+
+#[test]
+fn field_and_local_defaults_reach_anonymous_classes() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let f = "\tString f(Integer p) {";
+    assert_eq!(
+        type_use_problems(&jdk, "A2", DECLARATION_DEFAULTS),
+        [
+            f,
+            "\t^^^^^^",
+            "The return type is incompatible with '@NonNull String' returned from Base.f(Integer) (mismatching null constraints)",
+            f,
+            "\t         ^^^^^^^",
+            "Missing non-null annotation: inherited method from Base specifies this parameter as @NonNull",
+            f,
+            "\t^^^^^^",
+            "The return type is incompatible with '@NonNull String' returned from Base.f(Integer) (mismatching null constraints)",
+            f,
+            "\t         ^^^^^^^",
+            "Missing non-null annotation: inherited method from Base specifies this parameter as @NonNull",
         ]
     );
 }

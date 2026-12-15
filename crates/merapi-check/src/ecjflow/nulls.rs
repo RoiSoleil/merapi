@@ -952,12 +952,51 @@ impl<'a> Nulls<'a> {
         bits
     }
 
+    fn declaration_default(&self, c: ClassId, enclosing: ClassId) -> Option<u32> {
+        use merapi_syntax::SyntaxKind::*;
+        let index = self.sources.class_index(c)?;
+        let node = self.sources.class_node(index)?;
+        let unit = self.env.units.get(&enclosing)?;
+        for a in node.ancestors().skip(1) {
+            match a.kind() {
+                LOCAL_VAR_DECL | FIELD_DECL => {
+                    let range = a.text_range();
+                    let name = a
+                        .children()
+                        .filter(|d| d.kind() == VARIABLE_DECLARATOR)
+                        .find(|d| d.text_range().contains_range(node.text_range()))
+                        .and_then(|d| {
+                            d.children_with_tokens()
+                                .filter_map(|e| e.into_token())
+                                .find(|t| t.kind() == IDENT)
+                        })?;
+                    let sym = Symbol::intern(name.text());
+                    if a.kind() == FIELD_DECL {
+                        return self.field_default(enclosing, sym);
+                    }
+                    return unit
+                        .methods
+                        .iter()
+                        .flat_map(|m| m.locals.iter())
+                        .find(|l| l.name == sym && range.contains(l.pos))
+                        .and_then(|l| self.local_default(&l.decl_annos));
+                }
+                METHOD_DECL | CONSTRUCTOR_DECL | CLASS_BODY | LAMBDA_EXPR => return None,
+                _ => {}
+            }
+        }
+        None
+    }
+
     fn enclosing_default(&self, c: ClassId) -> Option<u32> {
         let info = self.model.complete(c).ok()?;
         match info.nesting {
             Nesting::TopLevel => None,
             Nesting::Member { outer } => Some(self.class_default(outer)),
             Nesting::Local { enclosing } | Nesting::Anonymous { enclosing } => {
+                if let Some(d) = self.declaration_default(c, enclosing) {
+                    return Some(d);
+                }
                 if let Some(em) = info.enclosing_method
                     && let Some((name, desc)) = em.method
                     && let Some(m) = self.method_default_own(enclosing, name, desc)
