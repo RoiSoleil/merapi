@@ -126,6 +126,7 @@ pub(super) fn check_unit(n: &Nulls<'_>, sources: &Sources, unit: &ClassUnit) -> 
         }
     }
     if n.type_use {
+        c.type_declaration(&node);
         c.type_refs(&node);
     }
     c.out
@@ -322,10 +323,167 @@ impl Checker<'_, '_> {
                 FIELD_DECL | METHOD_DECL | PARAMETER | LOCAL_VAR_DECL | RECORD_COMPONENT => {
                     self.declaration_array(&child);
                     self.varargs_contents(&child);
+                    self.qualifying_type(&child);
+                }
+                NEW_EXPR => self.allocation(&child),
+                RECEIVER_PARAMETER => {
+                    if let Some(ty) = child.children().find(|t| is_type(t.kind()))
+                        && (self.has_null(&ty) || self.has_null_modifier(&child))
+                    {
+                        let start = crate::unused::trimmed_range(&child).start();
+                        self.unsupported_at(TextRange::new(start, ty.text_range().end()));
+                    }
+                }
+                METHOD_REF => {
+                    if let Some(ty) = child.children().next().filter(|t| is_type(t.kind()))
+                        && self.has_null(&ty)
+                    {
+                        self.unsupported_at(ty.text_range());
+                    }
+                }
+                THROWS_CLAUSE => {
+                    for ty in child.children().filter(|t| is_type(t.kind())) {
+                        if self.has_null(&ty) {
+                            self.unsupported_at(ty.text_range());
+                        }
+                    }
+                }
+                CATCH_PARAMETER => {
+                    if let Some(ty) = child
+                        .children()
+                        .find(|t| is_type(t.kind()) || t.kind() == UNION_TYPE)
+                        && (self.has_null(&ty) || self.has_null_modifier(&child))
+                    {
+                        self.unsupported_at(ty.text_range());
+                    }
                 }
                 _ => {}
             }
             self.type_refs(&child);
+        }
+    }
+
+    fn null_annotations(&self, node: &SyntaxNode) -> Vec<(SyntaxNode, u8, ClassId)> {
+        node.children()
+            .filter(|a| a.kind() == ANNOTATION)
+            .filter_map(|a| {
+                annotation_tag(self.n, self.sources, self.file_index, &a).map(|(t, c)| (a, t, c))
+            })
+            .collect()
+    }
+
+    fn has_null(&self, ty: &SyntaxNode) -> bool {
+        ty.descendants()
+            .filter(|a| a.kind() == ANNOTATION)
+            .any(|a| annotation_tag(self.n, self.sources, self.file_index, &a).is_some())
+    }
+
+    fn has_null_modifier(&self, decl: &SyntaxNode) -> bool {
+        decl.children()
+            .find(|m| m.kind() == MODIFIERS)
+            .is_some_and(|m| !self.null_annotations(&m).is_empty())
+    }
+
+    fn unsupported_at(&mut self, range: TextRange) {
+        self.out.push(
+            Diagnostic::error(em::NULL_ANNOTATION_UNSUPPORTED_LOCATION_AT_TYPE)
+                .at(Span::new(self.file, range)),
+        );
+    }
+
+    fn unsupported_annotation(
+        &mut self,
+        a: &SyntaxNode,
+        class: ClassId,
+        key: MessageKey,
+        warn: bool,
+    ) {
+        let name = self
+            .n
+            .model
+            .class_name(class)
+            .as_str()
+            .rsplit(['/', '$'])
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        let d = if warn {
+            Diagnostic::warning(key)
+        } else {
+            Diagnostic::error(key)
+        };
+        self.out.push(
+            d.at(Span::new(self.file, crate::unused::trimmed_range(a)))
+                .arg(name),
+        );
+    }
+
+    fn type_declaration(&mut self, node: &SyntaxNode) {
+        let Some(m) = node.children().find(|m| m.kind() == MODIFIERS) else {
+            return;
+        };
+        let warn = node.kind() == ANNOTATION_TYPE_DECL;
+        for (a, _, c) in self.null_annotations(&m) {
+            self.unsupported_annotation(&a, c, em::NULL_ANNOTATION_UNSUPPORTED_LOCATION, warn);
+        }
+    }
+
+    fn allocation(&mut self, new: &SyntaxNode) {
+        let Some(ty) = new.children().find(|t| t.kind() == CLASS_TYPE) else {
+            return;
+        };
+        let found = self.null_annotations(&ty);
+        let bits = found.iter().fold(0, |acc, (_, t, _)| acc | t);
+        if let Some((a, _, c)) = found.into_iter().find(|(_, t, _)| t & bits != 0) {
+            self.unsupported_annotation(&a, c, em::NULL_ANNOTATION_UNSUPPORTED_LOCATION, false);
+        }
+    }
+
+    fn qualifying_type(&mut self, decl: &SyntaxNode) {
+        let Some(m) = decl.children().find(|m| m.kind() == MODIFIERS) else {
+            return;
+        };
+        let Some(decl_ty) = decl
+            .children()
+            .find(|t| matches!(t.kind(), CLASS_TYPE | ARRAY_TYPE))
+        else {
+            return;
+        };
+        let mut ty = decl_ty.clone();
+        while ty.kind() == ARRAY_TYPE {
+            let Some(c) = ty.children().find(|t| is_type(t.kind())) else {
+                return;
+            };
+            ty = c;
+        }
+        if ty.kind() != CLASS_TYPE || !ty.children().any(|q| q.kind() == CLASS_TYPE) {
+            return;
+        }
+        let Some(class) = self.resolved_class(&decl_ty) else {
+            return;
+        };
+        if !self.sources.has_outer_instance(self.n.model, class) {
+            return;
+        }
+        for (a, _, c) in self.null_annotations(&m) {
+            self.unsupported_annotation(&a, c, em::NULL_ANNOTATION_AT_QUALIFYING_TYPE, false);
+        }
+    }
+
+    fn resolved_class(&self, ty: &SyntaxNode) -> Option<ClassId> {
+        let range = ty.text_range();
+        let refs = self.sources.ecj_type_refs.lock();
+        let (end, t) = refs.get(&self.file)?.get(&range.start())?;
+        if *end != range.end() {
+            return None;
+        }
+        let mut t = t;
+        while let merapi_model::Type::Array(c) = t {
+            t = c.as_ref();
+        }
+        match t {
+            merapi_model::Type::Class(ct) => Some(ct.class),
+            _ => None,
         }
     }
 

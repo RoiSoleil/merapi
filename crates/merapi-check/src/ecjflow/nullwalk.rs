@@ -33,6 +33,38 @@ pub(super) fn is_free_var(t: &NType) -> bool {
     matches!(t.kind, NKind::Var(_)) && t.tag & MASK == 0
 }
 
+fn instanceof_compatible(
+    n: &super::nulls::Nulls<'_>,
+    provided: &NType,
+    checked: &NType,
+    depth: u8,
+) -> bool {
+    if depth > 8 || n.is_object(checked) {
+        return true;
+    }
+    match (&provided.kind, &checked.kind) {
+        (NKind::Class { .. }, NKind::Class { class, .. }) => n.as_super(provided, *class).is_some(),
+        (NKind::Array(a), NKind::Array(b)) => match (&a.kind, &b.kind) {
+            (NKind::Prim(x), NKind::Prim(y)) => x == y,
+            (NKind::Prim(_), _) | (_, NKind::Prim(_)) => false,
+            _ => instanceof_compatible(n, a, b, depth + 1),
+        },
+        (NKind::Var(v), NKind::Var(w)) if v == w => true,
+        (NKind::Var(v), _) => {
+            let (class_bound, interfaces) = n.var_bounds(*v);
+            class_bound
+                .iter()
+                .chain(interfaces.iter())
+                .any(|b| instanceof_compatible(n, b, checked, depth + 1))
+        }
+        (NKind::Class { .. } | NKind::Array(_), NKind::Array(_) | NKind::Var(_)) => false,
+        (NKind::Wildcard(k, Some(b)), _) if *k != 2 => {
+            instanceof_compatible(n, b, checked, depth + 1)
+        }
+        _ => true,
+    }
+}
+
 fn expr_range(e: &SyntaxNode) -> merapi_span::TextRange {
     trimmed_range(&strip(e))
 }
@@ -749,6 +781,122 @@ impl<'a> Walker<'a> {
         }
         let status = self.null_status_of(e, flow);
         self.internal_check_against(required, e, status, flow);
+    }
+
+    fn has_diagnostic(&self, key: merapi_diag::MessageKey, span: merapi_span::Span) -> bool {
+        self.out
+            .iter()
+            .any(|d| d.key.code == key.code && d.primary.as_ref().is_some_and(|p| p.span == span))
+    }
+
+    pub(super) fn instanceof_null_annotations(&mut self, node: &SyntaxNode) {
+        use super::nullbounds::{annotate, annotation_tag};
+        let Some(n) = self.nulls.filter(|n| n.type_use) else {
+            return;
+        };
+        let Some(i) = ast::InstanceofExpr::cast(node.clone()) else {
+            return;
+        };
+        let Some(e) = i.expr() else {
+            return;
+        };
+        let (ty, mods) = match i.pattern() {
+            Some(p) if p.syntax().kind() == TYPE_PATTERN => (
+                p.syntax()
+                    .children()
+                    .find(|t| ast::Type::can_cast(t.kind())),
+                None,
+            ),
+            Some(_) => return,
+            None => (
+                i.ty().map(|t| t.syntax().clone()),
+                node.children().find(|m| m.kind() == MODIFIERS),
+            ),
+        };
+        let Some(ty) = ty else {
+            return;
+        };
+        let Some(file_index) = n.sources.files.iter().position(|f| f.file == self.file) else {
+            return;
+        };
+        let nulls_in = |x: &SyntaxNode, deep: bool| -> Vec<(u8, merapi_model::ClassId)> {
+            let annos: Vec<SyntaxNode> = if deep {
+                x.descendants().filter(|a| a.kind() == ANNOTATION).collect()
+            } else {
+                x.children().filter(|a| a.kind() == ANNOTATION).collect()
+            };
+            annos
+                .iter()
+                .filter_map(|a| annotation_tag(n, n.sources, file_index, a))
+                .collect()
+        };
+        let mod_tags = mods
+            .as_ref()
+            .map(|m| nulls_in(m, false))
+            .unwrap_or_default();
+        if mod_tags.is_empty() && nulls_in(&ty, true).is_empty() {
+            return;
+        }
+        let range = ty.text_range();
+        let resolved = n
+            .sources
+            .ecj_type_refs
+            .lock()
+            .get(&self.file)
+            .and_then(|m| m.get(&range.start()).cloned());
+        let Some((end, resolved)) = resolved else {
+            return;
+        };
+        if end != range.end() {
+            return;
+        }
+        let mut checked = n.from_type(&resolved);
+        annotate(n, n.sources, file_index, &mut checked, &ty);
+        let unresolved = matches!(resolved, merapi_model::Type::Error);
+        if matches!(checked.kind, NKind::Other) && !unresolved {
+            return;
+        }
+        if !mod_tags.is_empty() {
+            let dims = checked.dims();
+            let mut leaf = &checked;
+            while let NKind::Array(c) = &leaf.kind {
+                leaf = c;
+            }
+            let inner = match &leaf.kind {
+                NKind::Class { class, .. } => n.inner_depth(*class),
+                _ => 0,
+            };
+            let mut path = vec![(0u8, 0u8); dims];
+            path.extend(std::iter::repeat_n((1u8, 0u8), inner));
+            for (tag, c) in mod_tags {
+                n.place(&mut checked, &path, tag, Some(c));
+            }
+        }
+        let e = e.syntax().clone();
+        let provided = self.provided_type(&e);
+        if !unresolved && matches!(provided.kind, NKind::Other | NKind::Null) {
+            return;
+        }
+        let compatible = !unresolved && instanceof_compatible(n, &provided, &checked, 0);
+        if compatible
+            && !self
+                .analyse(&e, &checked, &provided, -1, Mode::Compatible, false)
+                .is_any_mismatch()
+        {
+            return;
+        }
+        let start = mods
+            .filter(|m| m.children().any(|a| a.kind() == ANNOTATION))
+            .map_or(range.start(), |m| crate::unused::trimmed_range(&m).start());
+        let span =
+            merapi_span::Span::new(self.file, merapi_span::TextRange::new(start, range.end()));
+        if self.has_diagnostic(em::NULL_ANNOTATION_UNSUPPORTED_LOCATION_AT_TYPE, span) {
+            return;
+        }
+        self.push_diagnostic(
+            merapi_diag::Diagnostic::error(em::NULL_ANNOTATION_UNSUPPORTED_LOCATION_AT_TYPE)
+                .at(span),
+        );
     }
 
     pub(super) fn check_lambda_expression(&mut self, e: &SyntaxNode, flow: &Flow) {

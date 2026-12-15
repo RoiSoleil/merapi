@@ -440,6 +440,18 @@ pub const CONTRADICTORY_NULL_ANNOTATIONS_ON_BOUND: MessageKey = ecj(
     "W4649",
     "This nullness annotation conflicts with a '@{0}' annotation which is effective on the same type parameter ",
 );
+pub const NULL_ANNOTATION_UNSUPPORTED_LOCATION: MessageKey = ecj(
+    "W4650",
+    "The nullness annotation '{0}' is not applicable at this location",
+);
+pub const NULL_ANNOTATION_UNSUPPORTED_LOCATION_AT_TYPE: MessageKey = ecj(
+    "W4651",
+    "Nullness annotations are not applicable at this location",
+);
+pub const NULL_ANNOTATION_AT_QUALIFYING_TYPE: MessageKey = ecj(
+    "W4652",
+    "The nullness annotation '{0}' is not applicable at this location, it must be placed directly before the nested type name.",
+);
 pub const NULLITY_NULL_TO_FREE_TYPE_VARIABLE: MessageKey = ecj(
     "W4610",
     "Null type mismatch (type annotations): 'null' is not compatible to the free type variable '{0}'",

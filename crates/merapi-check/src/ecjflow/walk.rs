@@ -17,7 +17,7 @@ const COMPLAINED_FAKE_REACHABLE: u8 = 1;
 const COMPLAINED_UNREACHABLE: u8 = 2;
 
 pub struct Walker<'a> {
-    file: FileId,
+    pub(super) file: FileId,
     pub(super) facts: &'a Facts,
     pub(super) opts: Options,
     pub(super) ctxs: Vec<Ctx>,
@@ -3315,7 +3315,10 @@ impl<'a> Walker<'a> {
                 self.compound_target(&target, flow)
             }
             BINARY_EXPR => self.binary(node, flow),
-            INSTANCEOF_EXPR => self.instanceof(node, flow),
+            INSTANCEOF_EXPR => {
+                self.instanceof_null_annotations(node);
+                self.instanceof(node, flow)
+            }
             CONDITIONAL_EXPR => self.conditional(node, flow),
             ASSIGN_EXPR => self.assign(node, flow),
             LAMBDA_EXPR => {

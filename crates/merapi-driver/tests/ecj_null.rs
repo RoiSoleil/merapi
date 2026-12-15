@@ -965,6 +965,139 @@ fn allocations_do_not_drive_inference_and_array_bounds_stay_silent() {
         == "Null type safety (type annotations): The expression of type 'ArrayList<T>' needs unchecked conversion to conform to 'ArrayList<@NonNull T>'"));
 }
 
+const UNSUPPORTED_LOCATIONS: &str = r#"import org.eclipse.jdt.annotation.*;
+import java.io.*;
+import java.util.*;
+interface MyList<T> extends Collection<T> { T get(int i); }
+public @NonNull class X {
+	class Inner {}
+	@NonNull X.Inner f;
+	X x = new @NonNull X();
+	Inner i = this.new @Nullable Inner();
+	void receiver(@Nullable X this, Object o, X y, @NonNull X n, Collection<X> c) {
+		boolean b = o instanceof @NonNull X;
+		b |= y instanceof @NonNull X;
+		b |= n instanceof @NonNull X;
+		b |= y instanceof @Nullable X;
+		b |= c instanceof MyList<@NonNull X> m;
+		b |= o instanceof X @NonNull [];
+	}
+	static X supply() { return new X(); }
+	void consume(java.util.function.Supplier<X> s) { consume(@NonNull X::supply); }
+	void throwsDecl() throws @Nullable IOException {}
+	void c() { try { throwsDecl(); } catch (@NonNull IOException ioe) {} }
+}
+"#;
+
+#[test]
+fn null_annotations_at_unsupported_locations_are_reported() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let problems = type_use_problems(&jdk, "X", UNSUPPORTED_LOCATIONS);
+    let found: Vec<&String> = problems
+        .iter()
+        .filter(|l| l.contains("not applicable at this location"))
+        .collect();
+    let at_type = "Nullness annotations are not applicable at this location";
+    assert_eq!(
+        found,
+        [
+            "The nullness annotation 'NonNull' is not applicable at this location",
+            "The nullness annotation 'NonNull' is not applicable at this location, it must be placed directly before the nested type name.",
+            "The nullness annotation 'NonNull' is not applicable at this location",
+            "The nullness annotation 'Nullable' is not applicable at this location",
+            at_type,
+            at_type,
+            at_type,
+            at_type,
+            at_type,
+            at_type,
+            at_type,
+            at_type,
+        ]
+    );
+}
+
+const UNSUPPORTED_INSTANCEOF: &str = r#"import org.eclipse.jdt.annotation.*;
+import java.io.*;
+public class Z {
+	class Inner {}
+	@NonNull Z.Inner[] f;
+	boolean m(Object o, Z[] zs, Object[] os, @NonNull Z[] nzs) {
+		boolean b = o instanceof @NonNull String s;
+		b |= this instanceof @NonNull Z;
+		b |= zs instanceof @NonNull Z[];
+		b |= os instanceof Z @NonNull [];
+		b |= nzs instanceof @NonNull Z[];
+		b |= o instanceof Z.@NonNull Inner;
+		return b;
+	}
+	<T extends Z> boolean t(T t) { return t instanceof @NonNull Z; }
+	<T extends Z> boolean u(@NonNull T t) { return t instanceof @NonNull Z; }
+	void c() { try { if (f == null) throw new IOException(); } catch (@NonNull IOException | RuntimeException e) {} }
+}
+"#;
+
+#[test]
+fn instanceof_null_annotations_follow_ecj_redundancy() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let problems = type_use_problems(&jdk, "Z", UNSUPPORTED_INSTANCEOF);
+    let found: Vec<&String> = problems
+        .iter()
+        .filter(|l| l.contains("not applicable at this location"))
+        .collect();
+    let at_type = "Nullness annotations are not applicable at this location";
+    assert_eq!(
+        found,
+        [
+            "The nullness annotation 'NonNull' is not applicable at this location, it must be placed directly before the nested type name.",
+            at_type,
+            at_type,
+            at_type,
+            at_type,
+            at_type,
+            at_type,
+        ]
+    );
+}
+
+const REDUNDANT_INSTANCEOF: &str = r#"import org.eclipse.jdt.annotation.*;
+import java.io.*;
+import java.util.*;
+public class Y {
+	class Inner {}
+	<T> boolean m1(@NonNull T t) { return t instanceof @NonNull T; }
+	<T, U extends T> boolean m2(@NonNull U u) { return u instanceof @NonNull T; }
+	boolean m3(@NonNull String @NonNull [] a) { return a instanceof @NonNull Cloneable; }
+	boolean m4(@NonNull String @NonNull [] a) { return a instanceof @NonNull Serializable; }
+	boolean m5(List<? extends @NonNull Number> l) { return l.get(0) instanceof @NonNull Number; }
+	boolean m7(Object y) { return y instanceof @NonNull Inner; }
+	boolean m8(@NonNull Inner y) { return y instanceof @NonNull Inner; }
+	boolean m9(String @NonNull [] a) { return a instanceof @NonNull Cloneable; }
+	<T> boolean m10(T t) { return t instanceof @NonNull T; }
+	boolean m11(Inner y) { return y instanceof Y.@NonNull Inner; }
+}
+"#;
+
+#[test]
+fn redundant_instanceof_null_annotations_stay_silent() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let problems = type_use_problems(&jdk, "Y", REDUNDANT_INSTANCEOF);
+    let lines: Vec<&String> = problems
+        .iter()
+        .filter(|l| l.contains("not applicable at this location"))
+        .collect();
+    assert_eq!(lines.len(), 3, "{problems:#?}");
+}
+
 const ARRAY_INITIALIZERS: &str = r#"import org.eclipse.jdt.annotation.*;
 public class X {
 	void foo(@Nullable String n, @NonNull String [] @NonNull [] p) {

@@ -187,6 +187,82 @@ pub(super) fn type_location(node: &SyntaxNode) -> TextRange {
     node.text_range()
 }
 
+pub(super) fn annotate(
+    n: &Nulls<'_>,
+    sources: &Sources,
+    file_index: usize,
+    nt: &mut NType,
+    node: &SyntaxNode,
+) {
+    match node.kind() {
+        CLASS_TYPE => {
+            let tags = annotation_tags(n, sources, file_index, node);
+            let path = match &nt.kind {
+                NKind::Class { class, .. } => vec![(1u8, 0u8); n.inner_depth(*class)],
+                _ => Vec::new(),
+            };
+            for (tag, c) in tags {
+                n.place(nt, &path, tag, Some(c));
+            }
+            if let NKind::Class { args, outer, .. } = &mut nt.kind {
+                if let Some(ta) = node.children().find(|c| c.kind() == TYPE_ARGUMENTS) {
+                    for (an, a) in type_children(&ta).iter().zip(args.iter_mut()) {
+                        annotate(n, sources, file_index, a, an);
+                    }
+                }
+                if let (Some(o), Some(q)) =
+                    (outer, node.children().find(|c| c.kind() == CLASS_TYPE))
+                {
+                    annotate(n, sources, file_index, o, &q);
+                }
+            }
+        }
+        WILDCARD_TYPE => {
+            for (tag, c) in annotation_tags(n, sources, file_index, node) {
+                n.place(nt, &[], tag, Some(c));
+            }
+            if let NKind::Wildcard(_, Some(b)) = &mut nt.kind
+                && let Some(bn) = type_children(node).first()
+            {
+                annotate(n, sources, file_index, b, bn);
+            }
+        }
+        ARRAY_TYPE => {
+            let mut chain = vec![node.clone()];
+            while let Some(e) = type_children(chain.last().unwrap()).first().cloned() {
+                if e.kind() != ARRAY_TYPE {
+                    break;
+                }
+                chain.push(e);
+            }
+            let count = chain.len();
+            for (k, an) in chain.iter().enumerate() {
+                let tags = annotation_tags(n, sources, file_index, an);
+                if tags.is_empty() {
+                    continue;
+                }
+                let cur = descend(nt, count - 1 - k);
+                for (tag, c) in tags {
+                    n.place(cur, &[], tag, Some(c));
+                }
+            }
+            if nt.dims() < count {
+                return;
+            }
+            let cur = descend(nt, count);
+            if let Some(leaf) = type_children(chain.last().unwrap()).first() {
+                annotate(n, sources, file_index, cur, leaf);
+            }
+        }
+        PRIMITIVE_TYPE => {
+            for (tag, c) in annotation_tags(n, sources, file_index, node) {
+                n.place(nt, &[], tag, Some(c));
+            }
+        }
+        _ => {}
+    }
+}
+
 fn descend(nt: &mut NType, levels: usize) -> &mut NType {
     if levels == 0 || !matches!(nt.kind, NKind::Array(_)) {
         return nt;
@@ -207,78 +283,8 @@ impl Bounds<'_, '_> {
             .find_map(|a| self.sources.class_at(self.file_index, &a))
     }
 
-    fn annotation_tags(&self, node: &SyntaxNode) -> Vec<(u8, ClassId)> {
-        annotation_tags(self.n, self.sources, self.file_index, node)
-    }
-
     fn annotate(&self, nt: &mut NType, node: &SyntaxNode) {
-        match node.kind() {
-            CLASS_TYPE => {
-                let tags = self.annotation_tags(node);
-                let path = match &nt.kind {
-                    NKind::Class { class, .. } => vec![(1u8, 0u8); self.n.inner_depth(*class)],
-                    _ => Vec::new(),
-                };
-                for (tag, c) in tags {
-                    self.n.place(nt, &path, tag, Some(c));
-                }
-                if let NKind::Class { args, outer, .. } = &mut nt.kind {
-                    if let Some(ta) = node.children().find(|c| c.kind() == TYPE_ARGUMENTS) {
-                        for (an, a) in type_children(&ta).iter().zip(args.iter_mut()) {
-                            self.annotate(a, an);
-                        }
-                    }
-                    if let (Some(o), Some(q)) =
-                        (outer, node.children().find(|c| c.kind() == CLASS_TYPE))
-                    {
-                        self.annotate(o, &q);
-                    }
-                }
-            }
-            WILDCARD_TYPE => {
-                for (tag, c) in self.annotation_tags(node) {
-                    self.n.place(nt, &[], tag, Some(c));
-                }
-                if let NKind::Wildcard(_, Some(b)) = &mut nt.kind
-                    && let Some(bn) = type_children(node).first()
-                {
-                    self.annotate(b, bn);
-                }
-            }
-            ARRAY_TYPE => {
-                let mut chain = vec![node.clone()];
-                while let Some(e) = type_children(chain.last().unwrap()).first().cloned() {
-                    if e.kind() != ARRAY_TYPE {
-                        break;
-                    }
-                    chain.push(e);
-                }
-                let count = chain.len();
-                for (k, an) in chain.iter().enumerate() {
-                    let tags = self.annotation_tags(an);
-                    if tags.is_empty() {
-                        continue;
-                    }
-                    let cur = descend(nt, count - 1 - k);
-                    for (tag, c) in tags {
-                        self.n.place(cur, &[], tag, Some(c));
-                    }
-                }
-                if nt.dims() < count {
-                    return;
-                }
-                let cur = descend(nt, count);
-                if let Some(leaf) = type_children(chain.last().unwrap()).first() {
-                    self.annotate(cur, leaf);
-                }
-            }
-            PRIMITIVE_TYPE => {
-                for (tag, c) in self.annotation_tags(node) {
-                    self.n.place(nt, &[], tag, Some(c));
-                }
-            }
-            _ => {}
-        }
+        annotate(self.n, self.sources, self.file_index, nt, node);
     }
 
     fn site_default(&self, node: &SyntaxNode) -> u32 {
