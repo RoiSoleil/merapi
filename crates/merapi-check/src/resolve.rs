@@ -443,6 +443,16 @@ impl Attr<'_, '_> {
             })
     }
 
+    fn member_type_access_error(&mut self, m: ClassId, owner: ClassId, flags: Flags, at: Span) {
+        if !self.constant_only {
+            let shown = [
+                self.types().class_display(m),
+                self.types().class_symbol(owner),
+            ];
+            self.error(Self::access_error_key(flags), at, &shown);
+        }
+    }
+
     pub(crate) fn inaccessible_member_type(
         &self,
         member: ClassId,
@@ -1414,7 +1424,14 @@ impl Attr<'_, '_> {
                         && allow_type
                         && let Some(m) = self.cx.scope.member_type(c, &name)
                     {
-                        return Resolved::Type(m);
+                        match self.inaccessible_member_type(m, c) {
+                            None => return Resolved::Type(m),
+                            Some((owner, flags)) if !self.cx.sources.options.ecj.active => {
+                                self.member_type_access_error(m, owner, flags, at);
+                                return Resolved::Error;
+                            }
+                            Some(_) => return Resolved::Type(m),
+                        }
                     }
                     if self.cx.sources.options.ecj.active
                         && accessible
@@ -1468,13 +1485,7 @@ impl Attr<'_, '_> {
                     if !self.cx.sources.options.ecj.active
                         && let Some((owner, flags)) = self.inaccessible_member_type(m, c)
                     {
-                        if !self.constant_only {
-                            let shown = [
-                                self.types().class_display(m),
-                                self.types().class_symbol(owner),
-                            ];
-                            self.error(Self::access_error_key(flags), at, &shown);
-                        }
+                        self.member_type_access_error(m, owner, flags, at);
                         return Resolved::Error;
                     }
                     return Resolved::Type(m);
