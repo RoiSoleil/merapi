@@ -16227,3 +16227,47 @@ Cannot reduce the visibility of a canonical constructor P from that of the recor
 "#,
     );
 }
+
+#[test]
+fn constructor_calls_in_canonical_constructors_read_like_ecj() {
+    ecj_exact(
+        r#"record T(int x) {
+	T(int x) {
+		this(x, 0);
+	}
+	T(int x, int y) {
+		this(x + y);
+	}
+	record C(int a) {
+		C {
+			super();
+		}
+	}
+	record D(String s) {
+		public D(String s) {
+			super();
+			this.s = s;
+		}
+	}
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 3)
+	this(x, 0);
+	^^^^^^^^^^^
+The body of a canonical constructor must not contain an explicit constructor call
+----------
+2. ERROR in T.java (at line 10)
+	super();
+	^^^^^^^^
+The body of a compact constructor must not contain an explicit constructor call
+----------
+3. ERROR in T.java (at line 15)
+	super();
+	^^^^^^^^
+The body of a canonical constructor must not contain an explicit constructor call
+----------
+3 problems (3 errors)
+"#,
+    );
+}

@@ -2794,6 +2794,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         let node = mc.syntax();
         let pos = pref(node);
         let is_this = mc.name().is_some_and(|t| t.kind() == THIS_KW);
+        if self.ecj_canonical {
+            return (Expr::error(pos), is_this);
+        }
         let at = match node.parent().filter(|p| p.kind() == EXPR_STMT) {
             Some(stmt) if self.cx.sources.options.ecj.active => self.span_at(start(node), &stmt),
             _ => self.span_at(start(node), node),

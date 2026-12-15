@@ -3874,3 +3874,19 @@ pub const ECJ_CANONICAL_CONSTRUCTOR_VISIBILITY_REDUCED: MessageKey = MessageKey 
     ecj: "Cannot reduce the visibility of a canonical constructor {0} from that of the record",
     raw: "compiler.err.invalid.canonical.constructor.in.record: {0}",
 };
+
+pub const ECJ_CANONICAL_CONSTRUCTOR_CALL: MessageKey = MessageKey {
+    code: "M3101",
+    merapi: "a canonical constructor cannot call another constructor",
+    javac: "invalid canonical constructor in record\n  (canonical constructor must not contain explicit constructor invocation)",
+    ecj: "The body of a canonical constructor must not contain an explicit constructor call",
+    raw: "compiler.err.invalid.canonical.constructor.in.record",
+};
+
+pub const ECJ_COMPACT_CONSTRUCTOR_CALL: MessageKey = MessageKey {
+    code: "M3102",
+    merapi: "a compact constructor cannot call another constructor",
+    javac: "invalid compact constructor in record\n  (canonical constructor must not contain explicit constructor invocation)",
+    ecj: "The body of a compact constructor must not contain an explicit constructor call",
+    raw: "compiler.err.invalid.canonical.constructor.in.record",
+};

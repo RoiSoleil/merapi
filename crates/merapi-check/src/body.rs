@@ -207,6 +207,8 @@ pub fn method_with<'a>(
         attr.suppress |= crate::lint::DEPRECATION;
     }
     attr.in_ctor = is_ctor;
+    attr.ecj_canonical = cx.sources.options.ecj.active
+        && index.is_some_and(|i| crate::records::canonical_kind(cx, i).is_some());
     attr.owner = if minfo.name.as_str() == "<init>" {
         crate::attr::OwnerDesc::Constructor {
             params: &minfo.params,

@@ -419,14 +419,33 @@ pub fn check_member(cx: &ClassCx<'_>, index: usize, member: &ast::Member) -> Vec
             ),
             _ => false,
         };
-        let calls_ctor = body.is_some_and(|b| {
+        let calls_ctor = body.as_ref().is_some_and(|b| {
             if cx.sources.options.javac >= 22 {
                 b.statements().any(ctor_call)
             } else {
                 b.statements().next().is_some_and(ctor_call)
             }
         });
-        if calls_ctor && (!cx.sources.options.value_classes() || kind == CanonicalKind::Compact) {
+        if cx.sources.options.ecj.active {
+            let key = if kind == CanonicalKind::Compact {
+                messages::ECJ_COMPACT_CONSTRUCTOR_CALL
+            } else {
+                messages::ECJ_CANONICAL_CONSTRUCTOR_CALL
+            };
+            let calls = body.iter().flat_map(|b| {
+                let all = cx.sources.options.javac >= 22;
+                b.statements()
+                    .enumerate()
+                    .filter(move |(i, _)| all || *i == 0)
+                    .map(|(_, s)| s)
+            });
+            for s in calls.filter(|s| ctor_call(s.clone())) {
+                let range = ast::AstNode::syntax(&s).text_range();
+                out.push(Diagnostic::error(key).at(Span::new(cx.file, range)));
+            }
+        } else if calls_ctor
+            && (!cx.sources.options.value_classes() || kind == CanonicalKind::Compact)
+        {
             out.push(
                 Diagnostic::error(messages::INVALID_CANONICAL_CONSTRUCTOR_IN_RECORD)
                     .arg("canonical")
