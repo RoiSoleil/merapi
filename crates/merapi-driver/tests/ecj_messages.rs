@@ -16693,3 +16693,69 @@ The interface member type S can only be public
 "#,
     );
 }
+
+#[test]
+fn interface_method_modifiers_below_source_9_read_like_ecj() {
+    ecj_exact_release(
+        r#"interface T {
+	private void a() {}
+	private strictfp void b();
+	private void c();
+	private static void d() {}
+	protected void e();
+	private default void f() {}
+	strictfp void g();
+}
+"#,
+        "8",
+        &[],
+        r#"----------
+1. ERROR in T.java (at line 2)
+	private void a() {}
+	             ^^^
+Abstract methods do not specify a body
+----------
+2. ERROR in T.java (at line 2)
+	private void a() {}
+	             ^^^
+Illegal modifier for the interface method a; only public, abstract, default, static and strictfp are permitted
+----------
+3. ERROR in T.java (at line 3)
+	private strictfp void b();
+	                      ^^^
+strictfp is not permitted for abstract interface method b
+----------
+4. ERROR in T.java (at line 3)
+	private strictfp void b();
+	                      ^^^
+Illegal modifier for the interface method b; only public, abstract, default, static and strictfp are permitted
+----------
+5. ERROR in T.java (at line 4)
+	private void c();
+	             ^^^
+Illegal modifier for the interface method c; only public, abstract, default, static and strictfp are permitted
+----------
+6. ERROR in T.java (at line 5)
+	private static void d() {}
+	                    ^^^
+Illegal modifier for the interface method d; only public, abstract, default, static and strictfp are permitted
+----------
+7. ERROR in T.java (at line 6)
+	protected void e();
+	               ^^^
+Illegal modifier for the interface method e; only public, abstract, default, static and strictfp are permitted
+----------
+8. ERROR in T.java (at line 7)
+	private default void f() {}
+	                     ^^^
+Illegal modifier for the interface method f; only public, abstract, default, static and strictfp are permitted
+----------
+9. ERROR in T.java (at line 8)
+	strictfp void g();
+	              ^^^
+strictfp is not permitted for abstract interface method g
+----------
+9 problems (9 errors)
+"#,
+    );
+}

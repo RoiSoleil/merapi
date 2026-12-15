@@ -987,7 +987,8 @@ impl ClassCx<'_> {
             {
                 out.push(Diagnostic::error(messages::INTF_METH_CANT_HAVE_BODY).at(at));
             }
-            let abstract_ = f.contains(Flags::ABSTRACT);
+            let abstract_ = f.contains(Flags::ABSTRACT)
+                || (!java9 && declared.contains(Flags::PRIVATE) && !default && !static_);
             if abstract_ && f.contains(Flags::STRICT) {
                 out.push(
                     Diagnostic::error(messages::ILLEGAL_STRICTFP_FOR_ABSTRACT_INTERFACE_METHOD)
@@ -1037,9 +1038,13 @@ impl ClassCx<'_> {
             }
             if real & !expected != 0 {
                 out.push(
-                    Diagnostic::error(messages::ILLEGAL_MODIFIER_FOR_INTERFACE_METHOD)
-                        .arg(&selector)
-                        .at(at),
+                    Diagnostic::error(if java9 {
+                        messages::ILLEGAL_MODIFIER_FOR_INTERFACE_METHOD
+                    } else {
+                        messages::ILLEGAL_MODIFIER_FOR_INTERFACE_METHOD_18
+                    })
+                    .arg(&selector)
+                    .at(at),
                 );
             }
             return;
@@ -3023,7 +3028,10 @@ impl ClassCx<'_> {
             None => {
                 let ecj_iface_abstract = self.sources.options.ecj.active
                     && self.info.is_interface()
-                    && f.contains(Flags::ABSTRACT);
+                    && (f.contains(Flags::ABSTRACT)
+                        || (self.sources.options.source < 9
+                            && f.contains(Flags::PRIVATE)
+                            && !f.intersects(Flags(Flags::DEFAULT.0 | Flags::STATIC.0))));
                 if !ecj_iface_abstract
                     && (f.contains(Flags::DEFAULT)
                         || !f.intersects(Flags(Flags::ABSTRACT.0 | Flags::NATIVE.0)))

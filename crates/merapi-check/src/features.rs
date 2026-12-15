@@ -1332,7 +1332,7 @@ pub fn source_diagnostics(file: FileId, root: &SyntaxNode, lang: Lang) -> Vec<Di
         check_pattern_switch: lang.needs_check(Feature::PatternSwitch),
         check_sealed: lang.needs_check(Feature::SealedClasses),
         check_value_classes: lang.needs_check(Feature::ValueClasses),
-        check_private_interface: lang.needs_check(Feature::PrivateInterfaceMethods),
+        check_private_interface: lang.needs_check(Feature::PrivateInterfaceMethods) && !lang.ecj,
         check_var_try: lang.needs_check(Feature::VarInTryWithResources),
         check_var_lambda: lang.needs_check(Feature::VarSyntaxImplicitLambdas),
         check_string_templates: lang.needs_check(Feature::StringTemplates),

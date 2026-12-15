@@ -3803,6 +3803,14 @@ pub const ILLEGAL_MODIFIER_COMBINATION_FOR_PRIVATE_INTERFACE_METHOD: MessageKey 
     raw: "",
 };
 
+pub const ILLEGAL_MODIFIER_FOR_INTERFACE_METHOD_18: MessageKey = MessageKey {
+    code: "M3116",
+    merapi: "Illegal modifier for the interface method {0}; only public, abstract, default, static and strictfp are permitted",
+    javac: "Illegal modifier for the interface method {0}; only public, abstract, default, static and strictfp are permitted",
+    ecj: "Illegal modifier for the interface method {0}; only public, abstract, default, static and strictfp are permitted",
+    raw: "",
+};
+
 pub const ILLEGAL_MODIFIER_FOR_INTERFACE_METHOD: MessageKey = MessageKey {
     code: "M3089",
     merapi: "Illegal modifier for the interface method {0}; only public, private, abstract, default, static and strictfp are permitted",
