@@ -8284,7 +8284,8 @@ impl TypeScope<'_> {
         };
         if let Some(i) = self.sources.class_index(c) {
             let class = &self.sources.classes()[i];
-            return class.file < self.sources.options.explicit_files
+            return kind != NestKind::Member
+                || class.file < self.sources.options.explicit_files
                 || self.sources.files[class.file].module != ModuleId::UNNAMED
                 || !self
                     .model
