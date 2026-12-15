@@ -3539,6 +3539,22 @@ pub const ECJ_ILLEGAL_MODIFIER_FOR_INTERFACE: MessageKey = MessageKey {
     raw: "",
 };
 
+pub const ECJ_INTERFACE_IN_INNER_TYPE: MessageKey = MessageKey {
+    code: "M3127",
+    merapi: "The member interface {0} can only be defined inside a top-level class or interface or in a static context",
+    javac: "The member interface {0} can only be defined inside a top-level class or interface or in a static context",
+    ecj: "The member interface {0} can only be defined inside a top-level class or interface or in a static context",
+    raw: "",
+};
+
+pub const ECJ_ANNOTATION_IN_INNER_TYPE: MessageKey = MessageKey {
+    code: "M3128",
+    merapi: "The member annotation {0} can only be defined inside a top-level class or interface or in a static context",
+    javac: "The member annotation {0} can only be defined inside a top-level class or interface or in a static context",
+    ecj: "The member annotation {0} can only be defined inside a top-level class or interface or in a static context",
+    raw: "",
+};
+
 pub const ECJ_ILLEGAL_STATIC_MEMBER_TYPE: MessageKey = MessageKey {
     code: "M3126",
     merapi: "The member type {0} cannot be declared static; static types can only be declared in static or top level types",

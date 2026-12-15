@@ -1125,6 +1125,7 @@ lints/unchecked-override-anonymous
 lints/unchecked-override-suppressed
 lints/unchecked-override-where
 lints/unchecked-raw-enclosing-inner
+lints/user-safevarargs-annotation
 lints/varargs
 lints/varargs-unsafe
 lints/werror-keys

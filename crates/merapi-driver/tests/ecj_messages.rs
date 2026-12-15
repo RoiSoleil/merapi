@@ -17714,3 +17714,68 @@ fn compact_constructor_safevarargs_reads_like_ecj() {
         r#""#,
     );
 }
+
+#[test]
+fn members_of_anonymous_classes_read_like_ecj() {
+    ecj_exact(
+        r#"class T {
+    Object o = new Object() {
+        record R(int x) {}
+        class C {}
+        void m(R r, C c) { Integer i = r; Integer j = c; }
+    };
+    Runnable q = new Runnable() {
+        public void run() {}
+        record S() {}
+        void m(S s) { Integer i = s; }
+    };
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 5)
+	void m(R r, C c) { Integer i = r; Integer j = c; }
+	                               ^
+Type mismatch: cannot convert from new Object(){}.R to Integer
+----------
+2. ERROR in T.java (at line 5)
+	void m(R r, C c) { Integer i = r; Integer j = c; }
+	                                              ^
+Type mismatch: cannot convert from new Object(){}.C to Integer
+----------
+3. ERROR in T.java (at line 10)
+	void m(S s) { Integer i = s; }
+	                          ^
+Type mismatch: cannot convert from new Runnable(){}.S to Integer
+----------
+3 problems (3 errors)
+"#,
+    );
+}
+
+#[test]
+fn interfaces_in_inner_classes_read_like_ecj() {
+    ecj_exact_release(
+        r#"class T {
+    class I {
+        static @interface A {}
+        interface J {}
+    }
+}
+"#,
+        "11",
+        &[],
+        r#"----------
+1. ERROR in T.java (at line 3)
+	static @interface A {}
+	                  ^
+The member annotation A can only be defined inside a top-level class or interface or in a static context
+----------
+2. ERROR in T.java (at line 4)
+	interface J {}
+	          ^
+The member interface J can only be defined inside a top-level class or interface or in a static context
+----------
+2 problems (2 errors)
+"#,
+    );
+}

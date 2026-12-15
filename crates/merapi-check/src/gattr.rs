@@ -492,6 +492,19 @@ impl Attr<'_, '_> {
         }
     }
 
+    fn has_safe_varargs(&mut self, mods: Option<ast::Modifiers>) -> bool {
+        let Some(m) = mods else {
+            return false;
+        };
+        let kept = self.diags.len();
+        let safe = m.annotations().any(|a| {
+            self.resolve_annotation_type(&a)
+                .is_some_and(|c| self.cx.model.class_name(c).as_str() == "java/lang/SafeVarargs")
+        });
+        self.diags.truncate(kept);
+        safe
+    }
+
     fn safe_varargs_symbol(&self) -> String {
         self.cx
             .model
@@ -513,14 +526,7 @@ impl Attr<'_, '_> {
         let Some(Type::Array(elem)) = minfo.params.last() else {
             return;
         };
-        let safe = compact.and_then(|c| c.modifiers()).is_some_and(|m| {
-            m.annotations().any(|a| {
-                a.name().is_some_and(|n| {
-                    let t = n.text();
-                    t == "SafeVarargs" || t == "java.lang.SafeVarargs"
-                })
-            })
-        });
+        let safe = self.has_safe_varargs(compact.and_then(|c| c.modifiers()));
         if self.types().is_reifiable(elem) {
             if safe
                 && !self.syms().ecj
@@ -610,14 +616,7 @@ impl Attr<'_, '_> {
         let Some(Type::Array(elem)) = minfo.params.last() else {
             return;
         };
-        let safe = mods.is_some_and(|m| {
-            m.annotations().any(|a| {
-                a.name().is_some_and(|n| {
-                    let t = n.text();
-                    t == "SafeVarargs" || t == "java.lang.SafeVarargs"
-                })
-            })
-        });
+        let safe = self.has_safe_varargs(mods);
         if self.types().is_reifiable(elem) {
             use merapi_model::Flags;
             let mut allowed = Flags::STATIC.0 | Flags::FINAL.0;

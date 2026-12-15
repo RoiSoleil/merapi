@@ -970,6 +970,22 @@ impl<'a> Types<'a> {
         }
     }
 
+    fn plain_outer_display(&self, outer: ClassId) -> String {
+        if self.syms.ecj
+            && let Ok(info) = self.model.complete(outer)
+            && matches!(info.nesting, merapi_model::Nesting::Anonymous { .. })
+        {
+            let base = info
+                .interfaces
+                .first()
+                .or(info.superclass.as_ref())
+                .map(|t| self.display(t))
+                .unwrap_or_default();
+            return format!("new {base}(){{}}");
+        }
+        self.plain_class_display(outer)
+    }
+
     fn plain_class_display(&self, class: ClassId) -> String {
         let Ok(info) = self.model.complete(class) else {
             return self.simple_name(class);
@@ -981,7 +997,7 @@ impl<'a> Types<'a> {
             merapi_model::Nesting::Member { outer }
                 if self.syms.ecj || !info.flags.intersects(Flags::STATIC | Flags::INTERFACE) =>
             {
-                format!("{}.{}", self.plain_class_display(outer), info.simple_name)
+                format!("{}.{}", self.plain_outer_display(outer), info.simple_name)
             }
             _ => info.simple_name.to_string(),
         }

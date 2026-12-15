@@ -3714,6 +3714,7 @@ fn inner_static_declarations(cx: &ClassCx<'_>, members: &[ast::Member]) -> Vec<D
     }
     let has_static = |m: Option<ast::Modifiers>| m.is_some_and(|m| m.has(STATIC_KW));
     let mut positions = Vec::new();
+    let mut ecj = Vec::new();
     for member in members {
         match member {
             ast::Member::FieldDecl(f) if has_static(f.modifiers()) => {
@@ -3740,6 +3741,27 @@ fn inner_static_declarations(cx: &ClassCx<'_>, members: &[ast::Member]) -> Vec<D
             ast::Member::Initializer(i) if i.is_static() => {
                 positions.push(i.syntax().text_range().start());
             }
+            ast::Member::InterfaceDecl(_) | ast::Member::AnnotationTypeDecl(_)
+                if cx.sources.options.ecj.active =>
+            {
+                let key = if matches!(member, ast::Member::AnnotationTypeDecl(_)) {
+                    messages::ECJ_ANNOTATION_IN_INNER_TYPE
+                } else {
+                    messages::ECJ_INTERFACE_IN_INNER_TYPE
+                };
+                if let Some(name) = member
+                    .syntax()
+                    .children_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .find(|t| t.kind() == IDENT)
+                {
+                    ecj.push(
+                        Diagnostic::error(key)
+                            .arg(ast::token_name(&name).to_string())
+                            .at(Span::new(cx.file, name.text_range())),
+                    );
+                }
+            }
             ast::Member::InterfaceDecl(_) | ast::Member::AnnotationTypeDecl(_) => {
                 if let Some(keyword) = member
                     .syntax()
@@ -3760,6 +3782,7 @@ fn inner_static_declarations(cx: &ClassCx<'_>, members: &[ast::Member]) -> Vec<D
                 .arg(cx.types.class_display(cx.class))
                 .at(Span::new(cx.file, merapi_span::TextRange::empty(pos)))
         })
+        .chain(ecj)
         .collect()
 }
 

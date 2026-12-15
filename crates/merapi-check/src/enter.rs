@@ -1299,7 +1299,7 @@ impl Discover<'_> {
             if !self.ecj {
                 self.diagnostics
                     .extend(check_flags(target, Flags(checked), decl_span));
-            } else if node.kind() != RECORD_DECL {
+            } else {
                 let explicit_static = flags.contains(Flags::STATIC);
                 let rest = checked & !ECJ_TYPE_MODIFIERS;
                 if in_inner
@@ -1879,7 +1879,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                 discover
                     .diagnostics
                     .extend(check_flags(target, checked, decl_span));
-            } else if !matches!(decl, ast::TypeDecl::RecordDecl(_)) {
+            } else {
                 discover.diagnostics.extend(check_flags(
                     target,
                     Flags(checked.0 & !ECJ_TYPE_MODIFIERS),

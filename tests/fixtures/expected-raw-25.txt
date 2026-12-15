@@ -1158,6 +1158,7 @@ lints/unchecked-override-anonymous
 lints/unchecked-override-suppressed
 lints/unchecked-override-where
 lints/unchecked-raw-enclosing-inner
+lints/user-safevarargs-annotation
 lints/value-based-patched-sources
 lints/varargs
 lints/varargs-unsafe
