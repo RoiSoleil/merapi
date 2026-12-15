@@ -1719,7 +1719,26 @@ impl<'a> Nulls<'a> {
         self.compute_field_at(c, name, LOC_FIELD)
     }
 
+    pub(super) fn field_explicit(
+        &self,
+        c: ClassId,
+        name: Symbol,
+        location: u32,
+    ) -> Option<FieldNulls> {
+        self.compute_field_with(c, name, location, false)
+    }
+
     fn compute_field_at(&self, c: ClassId, name: Symbol, location: u32) -> Option<FieldNulls> {
+        self.compute_field_with(c, name, location, true)
+    }
+
+    fn compute_field_with(
+        &self,
+        c: ClassId,
+        name: Symbol,
+        location: u32,
+        defaults: bool,
+    ) -> Option<FieldNulls> {
         let id = match self.model.find_field(c, name.as_str()).ok()? {
             merapi_model::FieldLookup::Found(id) => id,
             _ => return None,
@@ -1789,7 +1808,7 @@ impl<'a> Nulls<'a> {
         if f.flags.contains(Flags::ENUM) {
             ty.tag = NONNULL;
             decl_tag = NONNULL;
-        } else {
+        } else if defaults {
             self.apply_defaults(&mut ty, bits, location);
             if !self.type_use
                 && bits != UNSPECIFIED

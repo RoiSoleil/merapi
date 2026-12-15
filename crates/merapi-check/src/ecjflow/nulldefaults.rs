@@ -4,7 +4,8 @@ use merapi_span::{FileId, Span, Symbol, TextRange};
 use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::SyntaxNode;
 
-use super::nulls::Nulls;
+use super::nullbounds::{annotation_tag, type_location};
+use super::nulls::{self, MASK, NKind, NONNULL, NType, Nulls};
 use crate::ecj_messages as em;
 use crate::enter::Sources;
 use crate::ir::{ClassUnit, Initializer, LocalVar, MethodKind};
@@ -66,6 +67,7 @@ pub(super) fn check_unit(n: &Nulls<'_>, sources: &Sources, unit: &ClassUnit) -> 
         if let Some(bits) = n.method_default_own(unit.class, mu.name, mu.descriptor) {
             c.check(&decl, bits, &decl);
         }
+        c.redundant_method(unit.class, mu, &decl);
         let params = decl
             .children()
             .find(|p| p.kind() == PARAMETER_LIST)
@@ -84,8 +86,24 @@ pub(super) fn check_unit(n: &Nulls<'_>, sources: &Sources, unit: &ClassUnit) -> 
         node.children()
             .find(|b| matches!(b.kind(), CLASS_BODY | ENUM_BODY))
     };
+    if let Some(header) = node.children().find(|h| h.kind() == RECORD_HEADER) {
+        for rc in header.children().filter(|r| r.kind() == RECORD_COMPONENT) {
+            if let Some(name) = rc
+                .children_with_tokens()
+                .filter_map(|e| e.into_token())
+                .filter(|t| t.kind() == IDENT)
+                .last()
+            {
+                let name = Symbol::intern(name.text());
+                c.redundant_variable(unit.class, name, &rc, nulls::LOC_RECORD_COMPONENT);
+            }
+        }
+    }
     if let Some(body) = body {
         for f in body.children().filter(|f| f.kind() == FIELD_DECL) {
+            if let Some(name) = declarator_name(&f) {
+                c.redundant_variable(unit.class, name, &f, nulls::LOC_FIELD);
+            }
             if let Some(name) = declarator_name(&f)
                 && let Some(bits) = n.field_default(unit.class, name)
             {
@@ -136,7 +154,129 @@ fn declarator_name_at(node: &SyntaxNode, at: TextRange) -> Option<Symbol> {
         .map(|t| Symbol::intern(t.text()))
 }
 
+fn is_type(kind: merapi_syntax::SyntaxKind) -> bool {
+    matches!(
+        kind,
+        CLASS_TYPE | WILDCARD_TYPE | ARRAY_TYPE | PRIMITIVE_TYPE | VOID_TYPE
+    )
+}
+
 impl Checker<'_, '_> {
+    fn applies(&self, ty: &NType, bits: u32, location: u32) -> bool {
+        bits != nulls::UNSPECIFIED
+            && bits & location != 0
+            && ty.is_reference()
+            && (!self.n.type_use || ty.accepts_default())
+    }
+
+    fn non_null_start(&self, decl: &SyntaxNode) -> Option<merapi_span::TextSize> {
+        decl.children()
+            .find(|c| c.kind() == MODIFIERS)?
+            .children()
+            .filter(|a| a.kind() == ANNOTATION)
+            .filter(|a| {
+                annotation_tag(self.n, self.sources, self.file_index, a)
+                    .is_some_and(|(tag, _)| tag == NONNULL)
+            })
+            .last()
+            .map(|a| a.text_range().start())
+    }
+
+    fn redundant(&mut self, start: merapi_span::TextSize, end: merapi_span::TextSize) {
+        self.out.push(
+            Diagnostic::warning(em::REDUNDANT_NULL_ANNOTATION)
+                .at(Span::new(self.file, TextRange::new(start, end.max(start)))),
+        );
+    }
+
+    fn redundant_variable(&mut self, c: ClassId, name: Symbol, decl: &SyntaxNode, location: u32) {
+        let n = self.n;
+        let Some(f) = n.field_explicit(c, name, location) else {
+            return;
+        };
+        let bits = n
+            .field_default(c, name)
+            .unwrap_or_else(|| n.class_default(c));
+        let explicit = f.ty.tag & MASK == NONNULL || (!n.type_use && f.decl_tag & MASK == NONNULL);
+        if !explicit || !self.applies(&f.ty, bits, location) {
+            return;
+        }
+        let Some(ty) = decl.children().find(|t| is_type(t.kind())) else {
+            return;
+        };
+        let range = type_location(&ty);
+        let start = self.non_null_start(decl).unwrap_or(range.start());
+        self.redundant(start, range.end());
+    }
+
+    fn redundant_method(&mut self, c: ClassId, mu: &crate::ir::MethodUnit, decl: &SyntaxNode) {
+        let n = self.n;
+        if decl.kind() == CONSTRUCTOR_DECL && !decl.children().any(|p| p.kind() == PARAMETER_LIST) {
+            return;
+        }
+        let Some(m) = n.method_explicit(c, mu.name, mu.descriptor) else {
+            return;
+        };
+        let params = decl
+            .children()
+            .find(|p| p.kind() == PARAMETER_LIST)
+            .into_iter()
+            .flat_map(|l| l.children().filter(|p| p.kind() == PARAMETER))
+            .filter(|p| !p.children_with_tokens().any(|e| e.kind() == THIS_KW));
+        for (i, p) in params.enumerate() {
+            let Some(ty) = m.params.get(i) else {
+                continue;
+            };
+            let bits = n.param_default(c, mu.name, mu.descriptor, i);
+            if n.type_use {
+                if !self.applies(ty, bits, nulls::LOC_PARAMETER) {
+                    continue;
+                }
+                let (Some(start), Some(t)) = (
+                    self.non_null_start(&p),
+                    p.children().find(|t| is_type(t.kind())),
+                ) else {
+                    continue;
+                };
+                if matches!(ty.kind, NKind::Array(_)) {
+                    continue;
+                }
+                self.redundant(start, type_location(&t).end());
+                continue;
+            }
+            let tag = ty.tag | m.param_decl_tags.get(i).copied().unwrap_or(0);
+            if tag & MASK != NONNULL || !self.applies(ty, bits, nulls::LOC_PARAMETER) {
+                continue;
+            }
+            let Some(name) = p
+                .children_with_tokens()
+                .filter_map(|e| e.into_token())
+                .filter(|t| t.kind() == IDENT)
+                .last()
+            else {
+                continue;
+            };
+            self.redundant(p.text_range().start(), name.text_range().end());
+        }
+        if decl.kind() != METHOD_DECL {
+            return;
+        }
+        let tag = if n.type_use {
+            m.ret.tag
+        } else {
+            m.ret.tag | m.decl_tag
+        };
+        let bits = n.method_default(c, mu.name, mu.descriptor);
+        if tag & MASK != NONNULL || !self.applies(&m.ret, bits, nulls::LOC_RETURN) {
+            return;
+        }
+        let Some(ty) = decl.children().find(|t| is_type(t.kind())) else {
+            return;
+        };
+        let range = type_location(&ty);
+        let start = self.non_null_start(decl).unwrap_or(range.start());
+        self.redundant(start, range.end());
+    }
     fn class_of(&self, node: &SyntaxNode) -> Option<ClassId> {
         node.ancestors()
             .find_map(|a| self.sources.class_at(self.file_index, &a))

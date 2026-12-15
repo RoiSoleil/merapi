@@ -600,6 +600,11 @@ pub const REDUNDANT_NULL_DEFAULT_ANNOTATION_FIELD: MessageKey = ecj(
     "Nullness default is redundant with a default specified for the field {0}",
 );
 
+pub const REDUNDANT_NULL_ANNOTATION: MessageKey = ecj(
+    "W4647",
+    "The nullness annotation is redundant with a default that applies to this location",
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
