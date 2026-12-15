@@ -31,6 +31,13 @@ pub trait SourceCompleter: Send + Sync {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MissingOwner {
+    pub flat: Symbol,
+    pub full: String,
+    pub simple: String,
+}
+
 #[derive(Clone)]
 pub enum ClassSource {
     Platform,
@@ -3362,6 +3369,73 @@ impl Model {
             Some(source) => source,
             None => entry.located.get_or_init(|| self.locate(entry)),
         }
+    }
+
+    pub fn class_available(&self, module: ModuleId, internal: &str) -> bool {
+        let (source, pending) = self.locate_name(module, Symbol::intern(internal));
+        !matches!(source, ClassSource::Missing) || pending.is_some()
+    }
+
+    pub fn missing_owners(&self, class: ClassId) -> Vec<MissingOwner> {
+        let Ok(info) = self.complete(class) else {
+            return Vec::new();
+        };
+        let crate::Nesting::Member { outer } = info.nesting else {
+            return Vec::new();
+        };
+        let module = self.class_module(class);
+        let available =
+            |name: &str| self.is_defined(module, name) || self.class_available(module, name);
+        let outer_name = self.class_name(outer);
+        if available(outer_name.as_str()) {
+            return Vec::new();
+        }
+        let table = match self.source(class) {
+            ClassSource::ClassPath(i) => {
+                match self.class_path[*i as usize].read(self.class_name(class).as_str()) {
+                    Ok(Some(bytes)) => reader::inner_class_outers(&bytes),
+                    _ => Vec::new(),
+                }
+            }
+            _ => Vec::new(),
+        };
+        let mut chain: Vec<(String, String)> = Vec::new();
+        let mut next = Some(outer_name.as_str().to_string());
+        while let Some(name) = next.take() {
+            if chain.iter().any(|(n, _)| *n == name) || chain.len() > 64 {
+                break;
+            }
+            let entry = table.iter().find(|(inner, _, _)| *inner == name);
+            let simple = match entry {
+                Some((_, Some(_), simple)) if !simple.is_empty() => simple.clone(),
+                _ => {
+                    chain.push((name.clone(), String::new()));
+                    break;
+                }
+            };
+            next = entry.and_then(|(_, o, _)| o.clone());
+            chain.push((name, simple));
+        }
+        let mut out: Vec<MissingOwner> = Vec::new();
+        let mut full = String::new();
+        for (flat, simple) in chain.into_iter().rev() {
+            let (full_name, simple_name) = if simple.is_empty() || full.is_empty() {
+                let dotted = flat.replace('/', ".");
+                let simple = dotted.rsplit('.').next().unwrap_or_default().to_string();
+                (dotted, simple)
+            } else {
+                (format!("{full}.{simple}"), simple)
+            };
+            full = full_name.clone();
+            if !available(&flat) {
+                out.push(MissingOwner {
+                    flat: Symbol::intern(&flat),
+                    full: full_name,
+                    simple: simple_name,
+                });
+            }
+        }
+        out
     }
 
     pub fn exists(&self, class: ClassId) -> bool {

@@ -944,3 +944,91 @@ fn ecj_missing_enclosing_classes_do_not_depend_on_threads() {
         }
     }
 }
+
+#[test]
+fn javac_missing_enclosing_classes_do_not_depend_on_threads() {
+    if jdk::latest().is_none() {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        eprintln!("no JDK found: determinism test skipped");
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    std::fs::create_dir_all(root.join("lib/pc")).unwrap();
+    std::fs::create_dir_all(root.join("sp/pc")).unwrap();
+    std::fs::create_dir_all(root.join("src/pc")).unwrap();
+    let a = root.join("lib/pc/A.java");
+    let outer = root.join("lib/pc/Outer.java");
+    std::fs::write(
+        &a,
+        "package pc;\npublic class A { public static class B { public static class C {} } }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &outer,
+        "package pc;\npublic class Outer { public static class Pub {} public static class Q {} }\n",
+    )
+    .unwrap();
+    let classes = root.join("classes");
+    compile(root, &[a, outer], &classes, &classes);
+    for name in ["A", "A$B", "Outer"] {
+        std::fs::remove_file(classes.join(format!("pc/{name}.class"))).unwrap();
+    }
+    std::fs::write(
+        root.join("sp/pc/A.java"),
+        "package pc;\npublic class A {}\n",
+    )
+    .unwrap();
+    let mut sources = Vec::new();
+    for i in 0..16 {
+        let path = root.join(format!("src/pc/R{i}.java"));
+        let base = ["A$B$C", "Outer$Pub", "Outer$Q"][i % 3];
+        std::fs::write(
+            &path,
+            format!(
+                "package pc;\nclass R{i} {{\n    Object a = new {base}() {{}};\n    Object b = new Outer$Q() {{}};\n    Object c = new A$B$C() {{}};\n}}\n"
+            ),
+        )
+        .unwrap();
+        sources.push(path);
+    }
+    let mut first = None;
+    for extra in JOBS {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_merapi"));
+        if let Some(jdk) = jdk::latest() {
+            command.env("JAVA_HOME", jdk.home);
+        }
+        let output = command
+            .current_dir(root)
+            .args(extra)
+            .args(["--mode=javac", "-XDrawDiagnostics", "-d"])
+            .arg(root.join("out"))
+            .arg("-cp")
+            .arg(&classes)
+            .arg("-sourcepath")
+            .arg(root.join("sp"))
+            .args(&sources)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert_eq!(
+            stderr
+                .matches("compiler.misc.class.file.not.found: pc.Outer)")
+                .count(),
+            1,
+            "{stderr}"
+        );
+        assert_eq!(
+            stderr
+                .matches("compiler.misc.class.file.not.found: pc.A$B)")
+                .count(),
+            1,
+            "{stderr}"
+        );
+        match &first {
+            None => first = Some(stderr),
+            Some(f) => assert_eq!(f, &stderr, "{extra:?}"),
+        }
+    }
+}

@@ -3401,20 +3401,25 @@ impl Sources {
             || model.package_prefix_exists(module, path)
     }
 
-    pub fn javac_missing_outer(&self, model: &Model, c: ClassId) -> Option<ClassId> {
+    pub fn javac_missing_outer(
+        &self,
+        model: &Model,
+        c: ClassId,
+    ) -> Option<(Vec<merapi_model::MissingOwner>, Symbol)> {
         if self.options.ecj.active || self.class_index(c).is_some() {
             return None;
         }
         if !matches!(model.source(c), merapi_model::ClassSource::ClassPath(_)) {
             return None;
         }
+        let owners = model.missing_owners(c);
+        if owners.is_empty() {
+            return None;
+        }
         let merapi_model::Nesting::Member { outer } = model.complete(c).ok()?.nesting else {
             return None;
         };
-        if model.exists(outer) || self.class_index(outer).is_some() {
-            return None;
-        }
-        Some(outer)
+        Some((owners, model.class_name(outer)))
     }
 
     pub fn site_location(&self, model: &Model, class: ClassId) -> String {
@@ -4073,10 +4078,10 @@ impl Sources {
                         .last()
                         .map_or_else(|| node.text_range().start(), |t| t.text_range().start())
                 };
-                if let Some(outer) = self.javac_missing_outer(model, id) {
-                    d.push(missing_outer_access(
-                        model,
-                        outer,
+                if let Some((owners, completed)) = self.javac_missing_outer(model, id) {
+                    d.extend(missing_outer_access(
+                        &owners,
+                        completed,
                         node_span(file.file, pos, node),
                     ));
                     return true;
@@ -8125,10 +8130,7 @@ impl TypeScope<'_> {
         else {
             return false;
         };
-        let merapi_model::Nesting::Member { outer } = info.nesting else {
-            return false;
-        };
-        if self.model.exists(outer) {
+        if self.model.missing_owners(c).is_empty() {
             return false;
         }
         if info.flags.contains(Flags::STATIC) {
@@ -11142,33 +11144,26 @@ pub fn is_erroneous_class(model: &Model, class: ClassId) -> bool {
         ) && model.completion_fails(class))
 }
 
-fn outermost_missing(model: &Model, mut outer: ClassId) -> ClassId {
-    loop {
-        let name = model.class_name(outer);
-        let Some((prefix, _)) = name.as_str().rsplit_once('$') else {
-            return outer;
-        };
-        if prefix.is_empty() || prefix.ends_with('/') {
-            return outer;
-        }
-        let candidate = model.enter_class(model.class_module(outer), prefix);
-        if model.exists(candidate) {
-            return outer;
-        }
-        outer = candidate;
-    }
-}
-
-pub fn missing_outer_access(model: &Model, outer: ClassId, at: Span) -> Diagnostic {
-    let outer = outermost_missing(model, outer);
-    let name = model.class_name(outer).as_str().replace('/', ".");
-    Diagnostic::error(messages::CANT_ACCESS_COMPLETION_FAILURE)
-        .arg(name.rsplit('.').next().unwrap_or_default().to_string())
-        .arg("")
-        .arg(format!("class file for {name} not found"))
-        .arg(name.clone())
-        .arg(format!("(compiler.misc.class.file.not.found: {name})"))
-        .at(at)
+pub fn missing_outer_access(
+    owners: &[merapi_model::MissingOwner],
+    completed: Symbol,
+    at: Span,
+) -> Option<Diagnostic> {
+    let mut all = owners.iter().map(|o| {
+        let flat = o.flat.as_str().replace('/', ".");
+        Diagnostic::error(messages::CANT_ACCESS_MISSING_OUTER)
+            .arg(o.simple.clone())
+            .arg("")
+            .arg(format!("class file for {flat} not found"))
+            .arg(o.full.clone())
+            .arg(format!("(compiler.misc.class.file.not.found: {flat})"))
+            .arg(o.flat.as_str().to_string())
+            .arg(completed.as_str().to_string())
+            .at(at)
+    });
+    let mut first = all.next()?;
+    first.fallback = all.collect();
+    Some(first)
 }
 
 pub fn is_bad_class_file(model: &Model, class: ClassId) -> bool {

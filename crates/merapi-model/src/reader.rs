@@ -1553,6 +1553,34 @@ fn read_module_inner(bytes: &[u8]) -> std::result::Result<ModuleInfo, String> {
     })
 }
 
+pub(crate) fn inner_class_outers(bytes: &[u8]) -> Vec<(String, Option<String>, String)> {
+    let Ok(cf) = ClassFile::parse(bytes) else {
+        return Vec::new();
+    };
+    let cp = &cf.constant_pool;
+    let mut out = Vec::new();
+    for raw in cf.attributes.iter() {
+        let Ok(Attribute::InnerClasses(table)) = raw.decode(cp) else {
+            continue;
+        };
+        for entry in table.iter() {
+            let Ok(inner) = cp.class_name(entry.inner_class) else {
+                continue;
+            };
+            let outer = cp.optional_class_name(entry.outer_class).ok().flatten();
+            let name = if entry.inner_name == 0 {
+                String::new()
+            } else {
+                cp.utf8(entry.inner_name)
+                    .map(|n| n.to_string())
+                    .unwrap_or_default()
+            };
+            out.push((inner.to_string(), outer.map(|o| o.to_string()), name));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use merapi_span::Symbol;

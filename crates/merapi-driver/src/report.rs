@@ -219,6 +219,7 @@ pub struct Reporter<'e, 'o, 'w> {
     nonlint_warnings: usize,
     reported: FxHashSet<(FileId, u32)>,
     bad_classes: FxHashSet<String>,
+    missing_outers: std::collections::HashSet<String>,
     reifiable_reported: bool,
     source_level: FxHashSet<(FileId, &'static str, String)>,
     deprecation: Aggregator,
@@ -266,6 +267,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             nonlint_warnings: 0,
             reported: FxHashSet::default(),
             bad_classes: FxHashSet::default(),
+            missing_outers: std::collections::HashSet::new(),
             reifiable_reported: false,
             source_level: FxHashSet::default(),
             deprecation: Aggregator::default(),
@@ -434,6 +436,28 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
                 }
                 continue;
             }
+            if d.key == cm::CANT_ACCESS_MISSING_OUTER {
+                let chosen = std::iter::once(d)
+                    .chain(&d.fallback)
+                    .find(|c| {
+                        c.args
+                            .get(5)
+                            .is_some_and(|f| !self.missing_outers.contains(f))
+                    })
+                    .cloned();
+                if let Some(completed) = d.args.get(6) {
+                    self.missing_outers.insert(completed.clone());
+                }
+                let Some(mut chosen) = chosen else {
+                    continue;
+                };
+                if let Some(flat) = chosen.args.get(5) {
+                    self.missing_outers.insert(flat.clone());
+                }
+                chosen.fallback.clear();
+                self.error(&chosen);
+                continue;
+            }
             if d.key == cm::CANT_ACCESS_BAD_CLASS_FILE
                 && d.repeat
                 && let Some(class) = d.args.get(1)
@@ -494,6 +518,10 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             Some(ecj) => ecj.error_files(),
             None => FxHashSet::default(),
         }
+    }
+
+    pub fn missing_outers(&self) -> &std::collections::HashSet<String> {
+        &self.missing_outers
     }
 
     pub(crate) fn ecj_buffered_errors(&self) -> Vec<(Diagnostic, bool)> {

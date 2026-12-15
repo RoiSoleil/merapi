@@ -1367,11 +1367,11 @@ impl<'a> Attr<'a, '_> {
         if !self.speculative
             && !self.constant_only
             && !crate::find::active()
-            && let Some(outer) = self.cx.sources.javac_missing_outer(model, sup)
+            && let Some((owners, completed)) = self.cx.sources.javac_missing_outer(model, sup)
         {
             let at = self.span_at(start(ct.syntax()), ct.syntax());
             self.diags
-                .push(crate::enter::missing_outer_access(model, outer, at));
+                .extend(crate::enter::missing_outer_access(&owners, completed, at));
         }
         if qualifier.is_some()
             && sup_info.is_interface()

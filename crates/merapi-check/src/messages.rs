@@ -3216,6 +3216,14 @@ pub const CANT_ACCESS_COMPLETION_FAILURE: MessageKey = MessageKey {
     raw: "compiler.err.cant.access: {3}, {4}",
 };
 
+pub const CANT_ACCESS_MISSING_OUTER: MessageKey = MessageKey {
+    code: "M3043",
+    merapi: "cannot access {0}: {2}",
+    javac: "cannot access {0}\n  {2}",
+    ecj: "cannot access {0}\n  {2}",
+    raw: "compiler.err.cant.access: {3}, {4}",
+};
+
 pub const STATIC_IMPORT_ONLY_CLASSES: MessageKey = MessageKey {
     code: "M2665",
     merapi: "static import only from classes and interfaces",

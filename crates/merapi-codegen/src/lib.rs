@@ -133,11 +133,13 @@ fn access(flags: Flags, mask: u32) -> u16 {
     (flags.0 & mask & 0xFFFF) as u16
 }
 
+pub type MissingEnclosing = (Vec<merapi_model::MissingOwner>, merapi_span::Symbol);
+
 pub struct Probe {
     module: merapi_model::ModuleId,
-    failed: Vec<merapi_model::ClassId>,
+    failed: std::collections::HashSet<String>,
     code_only: bool,
-    found: Option<(merapi_model::ClassId, Option<merapi_span::TextSize>)>,
+    found: Option<(MissingEnclosing, Option<merapi_span::TextSize>)>,
 }
 
 pub fn missing_enclosing_class(
@@ -145,15 +147,15 @@ pub fn missing_enclosing_class(
     unit: &ClassUnit,
     source: &SourceFile,
     opts: &CodegenOptions,
-    failed: &[merapi_model::ClassId],
+    failed: &std::collections::HashSet<String>,
     code_only: bool,
-) -> Option<(merapi_model::ClassId, Option<merapi_span::TextSize>)> {
+) -> Option<(MissingEnclosing, Option<merapi_span::TextSize>)> {
     if unit.module.is_some() {
         return None;
     }
     let mut probe = Some(Probe {
         module: model.class_module(unit.class),
-        failed: failed.to_vec(),
+        failed: failed.clone(),
         code_only,
         found: None,
     });
@@ -164,8 +166,8 @@ pub fn missing_enclosing_class(
 fn missing_enclosing(
     model: &Model,
     c: merapi_model::ClassId,
-    failed: &[merapi_model::ClassId],
-) -> Option<merapi_model::ClassId> {
+    failed: &std::collections::HashSet<String>,
+) -> Option<MissingEnclosing> {
     let outer = match model.complete(c).ok()?.nesting {
         merapi_model::Nesting::TopLevel => return None,
         merapi_model::Nesting::Member { outer } => outer,
@@ -174,12 +176,21 @@ fn missing_enclosing(
     };
     match model.complete(outer) {
         Ok(_) => missing_enclosing(model, outer, failed),
-        Err(e)
-            if e.kind == merapi_model::ErrorKind::NotFound
-                && e.detail.is_none()
-                && !failed.contains(&outer) =>
-        {
-            Some(outer)
+        Err(e) if e.kind == merapi_model::ErrorKind::NotFound && e.detail.is_none() => {
+            let completed = model.class_name(outer);
+            let mut owners = model.missing_owners(c);
+            if owners.is_empty() {
+                let dotted = completed.as_str().replace('/', ".");
+                owners.push(merapi_model::MissingOwner {
+                    flat: completed,
+                    simple: dotted.rsplit('.').next().unwrap_or_default().to_string(),
+                    full: dotted,
+                });
+            }
+            owners
+                .iter()
+                .any(|o| !failed.contains(o.flat.as_str()))
+                .then_some((owners, completed))
         }
         Err(_) => None,
     }
@@ -191,7 +202,7 @@ pub(crate) fn missing_enclosing_in(
     start: usize,
     end: usize,
     probe: &Probe,
-) -> Option<merapi_model::ClassId> {
+) -> Option<MissingEnclosing> {
     let mut bootstrap = Vec::new();
     let mut names = scan_pool(pool, start as u16, end as u16, &[], &[], &mut bootstrap);
     names.extend(bootstrap);

@@ -2288,7 +2288,6 @@ pub fn compile(
             && sources_db
                 .binary_flat_names
                 .load(std::sync::atomic::Ordering::Relaxed);
-        let mut missing_enclosing: Vec<merapi_model::ClassId> = Vec::new();
         let mut lowered: Vec<Vec<Diagnostic>> = vec![Vec::new(); results.len()];
         for (k, attr_part) in schedule {
             if !attr_part {
@@ -2379,23 +2378,29 @@ pub fn compile(
                         });
                     }
                     for unit in generated {
-                        if let Some((outer, at)) = merapi_codegen::missing_enclosing_class(
-                            &model,
-                            unit,
-                            &sources.get(unit.file),
-                            &opts,
-                            &missing_enclosing,
-                            reporter.error_count() > 0,
-                        ) {
-                            missing_enclosing.push(outer);
-                            reporter.emit(&[merapi_check::missing_outer_access(
+                        let failed = reporter.missing_outers().clone();
+                        if let Some(((owners, completed), at)) =
+                            merapi_codegen::missing_enclosing_class(
                                 &model,
-                                outer,
-                                merapi_span::Span::new(
-                                    unit.file,
-                                    merapi_span::TextRange::empty(at.unwrap_or(unit.decl_pos)),
-                                ),
-                            )]);
+                                unit,
+                                &sources.get(unit.file),
+                                &opts,
+                                &failed,
+                                reporter.error_count() > 0,
+                            )
+                        {
+                            reporter.emit(
+                                &merapi_check::missing_outer_access(
+                                    &owners,
+                                    completed,
+                                    merapi_span::Span::new(
+                                        unit.file,
+                                        merapi_span::TextRange::empty(at.unwrap_or(unit.decl_pos)),
+                                    ),
+                                )
+                                .into_iter()
+                                .collect::<Vec<_>>(),
+                            );
                         }
                     }
                     todo.extend(units);
