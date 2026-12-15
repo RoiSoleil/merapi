@@ -3439,7 +3439,9 @@ impl Sources {
             return self.location(model, class);
         };
         let c = &self.classes()[i];
-        if !self.syms.raw && IMPORTS.with(|s| s.borrow().contains(&self.supers_key(c.file))) {
+        if (!self.syms.raw && IMPORTS.with(|s| s.borrow().contains(&self.supers_key(c.file))))
+            || (!self.options.ecj.active && self.anonymous_or_member(i))
+        {
             return self.location(model, class);
         }
         let Some(t) = self.generic_location_type(i) else {
@@ -3458,6 +3460,48 @@ impl Sources {
         format!("{kind} {}", Types::new(model, &self.syms).display(&t))
     }
 
+    fn anonymous_prefix(&self, types: &Types<'_>, outer: Option<usize>) -> Option<String> {
+        let o = outer?;
+        let c = &self.classes()[o];
+        match c.kind {
+            NestKind::Anonymous => {
+                if let Some(shown) = types.anonymous_outer_display(c.id) {
+                    return Some(shown);
+                }
+                let sup = c
+                    .anon_info()
+                    .and_then(|a| a.interfaces.first().cloned().or(a.superclass))
+                    .or_else(|| self.anon_super(o).map(Type::class))?;
+                let shown = types.display(&sup);
+                Some(if self.syms.raw {
+                    format!("compiler.misc.anonymous.class: {shown}")
+                } else {
+                    format!("<anonymous {shown}>")
+                })
+            }
+            NestKind::Member => self
+                .anonymous_prefix(types, c.outer)
+                .map(|p| format!("{p}.{}", c.simple_name)),
+            _ => None,
+        }
+    }
+
+    fn anonymous_or_member(&self, index: usize) -> bool {
+        let mut current = index;
+        for _ in 0..64 {
+            let c = &self.classes()[current];
+            match c.kind {
+                NestKind::Anonymous => return true,
+                NestKind::Member => match c.outer {
+                    Some(o) => current = o,
+                    None => return false,
+                },
+                _ => return false,
+            }
+        }
+        false
+    }
+
     pub fn location(&self, model: &Model, class: ClassId) -> String {
         let types = Types::new(model, &self.syms);
         match self.class_index(class) {
@@ -3470,6 +3514,34 @@ impl Sources {
                 } else {
                     "class"
                 };
+                if !self.options.ecj.active {
+                    if c.kind == NestKind::Anonymous {
+                        return String::new();
+                    }
+                    if c.kind == NestKind::Member
+                        && let Some(prefix) = self.anonymous_prefix(&types, c.outer)
+                    {
+                        let vars: Vec<String> = self
+                            .class_vars(i)
+                            .iter()
+                            .map(|(n, v)| {
+                                if self.syms.raw {
+                                    n.to_string()
+                                } else {
+                                    types.display(&Type::TypeVar(*v))
+                                }
+                            })
+                            .collect();
+                        if !vars.is_empty() {
+                            return format!(
+                                "{kind} {prefix}.{}<{}>",
+                                c.simple_name,
+                                vars.join(",")
+                            );
+                        }
+                        return format!("{kind} {prefix}.{}", c.simple_name);
+                    }
+                }
                 if self.syms.raw {
                     return format!("{kind} {}", self.source_class_name(i));
                 }

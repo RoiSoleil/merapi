@@ -2635,7 +2635,8 @@ pub fn attribute_with<'a>(
     if matches!(
         sources.classes()[index].kind,
         crate::enter::NestKind::Local | crate::enter::NestKind::Anonymous
-    ) {
+    ) || sources.inside_local(index)
+    {
         diagnostics.extend(sources.supers(model, index).diagnostics.iter().cloned());
         diagnostics.extend(sources.header_diagnostics(model, header));
     }

@@ -396,6 +396,7 @@ errors/anon-init-exceptions
 errors/anon-init-lambda-inference
 errors/anon-init-twr-close
 errors/anon-inner-without-enclosing
+errors/anonymous-no-location
 errors/anonymous-reads-blank-final-before-init
 errors/array-and-varargs-methods
 errors/array-creation-with-type-arguments

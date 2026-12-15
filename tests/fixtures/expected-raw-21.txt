@@ -393,6 +393,7 @@ errors/annotation-targets
 errors/anon-init-exceptions
 errors/anon-init-lambda-inference
 errors/anon-init-twr-close
+errors/anonymous-no-location
 errors/array-and-varargs-methods
 errors/array-creation-with-type-arguments
 errors/array-dimension-limit

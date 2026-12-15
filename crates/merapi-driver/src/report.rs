@@ -406,6 +406,12 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             return;
         }
         for d in diagnostics {
+            let relocated = if self.ecj.is_none() {
+                cm::without_empty_location(d)
+            } else {
+                None
+            };
+            let d = relocated.as_ref().unwrap_or(d);
             if self.expect_keys.is_some() {
                 let raw = d.key.raw;
                 let code = if raw.is_empty() {

@@ -1,4 +1,23 @@
-use merapi_diag::MessageKey;
+use merapi_diag::{Diagnostic, MessageKey};
+
+pub fn without_empty_location(d: &Diagnostic) -> Option<Diagnostic> {
+    let (key, location) = if d.key == CANT_RESOLVE_VAR {
+        (CANT_RESOLVE_VAR_NO_LOCATION, 1)
+    } else if d.key == CANT_RESOLVE_TYPE {
+        (CANT_RESOLVE_TYPE_NO_LOCATION, 1)
+    } else if d.key == CANT_RESOLVE_METHOD {
+        (CANT_RESOLVE_METHOD_NO_LOCATION, 2)
+    } else {
+        return None;
+    };
+    if !d.args.get(location).is_some_and(String::is_empty) {
+        return None;
+    }
+    let mut out = d.clone();
+    out.key = key;
+    out.args.truncate(location);
+    Some(out)
+}
 
 pub const CANT_RESOLVE_VAR: MessageKey = MessageKey {
     code: "M2001",

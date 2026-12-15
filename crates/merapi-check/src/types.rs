@@ -687,7 +687,10 @@ impl<'a> Types<'a> {
             };
             let owner = match info.owner {
                 merapi_model::TypeVarOwner::Class(c) => {
-                    format!("{} {}", self.symbol_kind_name(c), self.class_display(c))
+                    let shown = self
+                        .anonymous_member_symbol(c)
+                        .unwrap_or_else(|| self.class_display(c));
+                    format!("{} {}", self.symbol_kind_name(c), shown)
                 }
                 merapi_model::TypeVarOwner::Method(m) => match model.method(m) {
                     Some(mi) => {
@@ -842,7 +845,36 @@ impl<'a> Types<'a> {
     }
 
     pub fn location(&self, class: ClassId) -> String {
+        if !self.syms.ecj {
+            let Ok(info) = self.model.complete(class) else {
+                return format!("{} {}", self.kind_name(class), self.class_display(class));
+            };
+            match info.nesting {
+                merapi_model::Nesting::Anonymous { .. } => return String::new(),
+                merapi_model::Nesting::Member { outer } => {
+                    if let Some(prefix) = self.anonymous_outer_display(outer) {
+                        return format!("{} {prefix}.{}", self.kind_name(class), info.simple_name);
+                    }
+                }
+                _ => {}
+            }
+        }
         format!("{} {}", self.kind_name(class), self.class_display(class))
+    }
+
+    pub fn anonymous_outer_display(&self, outer: ClassId) -> Option<String> {
+        let info = self.model.complete(outer).ok()?;
+        match info.nesting {
+            merapi_model::Nesting::Anonymous { .. } => Some(if self.syms.raw {
+                self.raw_type_class_name(outer)
+            } else {
+                self.type_class_display(outer)
+            }),
+            merapi_model::Nesting::Member { outer: next } => self
+                .anonymous_outer_display(next)
+                .map(|p| format!("{p}.{}", info.simple_name)),
+            _ => None,
+        }
     }
 
     pub fn type_class_display(&self, class: ClassId) -> String {
@@ -918,6 +950,24 @@ impl<'a> Types<'a> {
         let mut out = String::new();
         merapi_diag::names::mark_class(&mut out, class.index(), merapi_diag::names::Form::Display);
         out
+    }
+
+    fn anonymous_member_symbol(&self, class: ClassId) -> Option<String> {
+        if self.syms.ecj {
+            return None;
+        }
+        self.anonymous_symbol_chain(class).filter(|s| !s.is_empty())
+    }
+
+    fn anonymous_symbol_chain(&self, class: ClassId) -> Option<String> {
+        let info = self.model.complete(class).ok()?;
+        match info.nesting {
+            merapi_model::Nesting::Anonymous { .. } => Some(String::new()),
+            merapi_model::Nesting::Member { outer } => self
+                .anonymous_symbol_chain(outer)
+                .map(|o| format!("{o}.{}", info.simple_name)),
+            _ => None,
+        }
     }
 
     fn plain_class_display(&self, class: ClassId) -> String {
@@ -1014,7 +1064,10 @@ impl merapi_diag::names::Resolve for Types<'_> {
                     merapi_model::TypeVarOwner::Class(c) => {
                         owner.push_str(self.symbol_kind_name(c));
                         owner.push(' ');
-                        owner.push_str(&self.class_display(c));
+                        match self.anonymous_member_symbol(c) {
+                            Some(shown) => owner.push_str(&shown),
+                            None => owner.push_str(&self.class_display(c)),
+                        }
                     }
                     merapi_model::TypeVarOwner::Method(m) => {
                         if let Some(mi) = self.model.method(m) {
