@@ -15927,3 +15927,64 @@ The type p.A.Pkg is not visible
 "#
     );
 }
+
+#[test]
+fn every_invisible_inferred_diamond_argument_reads_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[
+            (
+                "C.java",
+                "import p.A;\nclass C {\n    Object o = new A.Box<>(A.h(), A.pk()) {};\n    Object n = new A.Box<>(A.l(A.h()), new A.Box<>(A.pk(), \"\") ) {};\n    Object ok = new A.Box<>(\"\", 1) {};\n}\n",
+            ),
+            (
+                "p/A.java",
+                "package p;\npublic class A {\n  private static class Hidden { public Hidden() {} }\n  private class HiddenNS { public HiddenNS() {} }\n  static class Pkg { public Pkg() {} }\n  protected static class Prot { public Prot() {} }\n  public static Hidden h() { return null; }\n  public static Pkg pk() { return null; }\n  public static <T> java.util.List<T> l(T t) { return null; }\n  public static class Box<X,Y> { public Box(X x, Y y) {} }\n  public static java.util.function.Function<Hidden, Pkg> fn() { return null; }\n}\n",
+            ),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. ERROR in C.java (at line 3)
+	Object o = new A.Box<>(A.h(), A.pk()) {};
+	               ^^^^^^^^^^^^^^^^^^^^^^
+The type p.A$Hidden is not visible
+----------
+2. ERROR in C.java (at line 3)
+	Object o = new A.Box<>(A.h(), A.pk()) {};
+	               ^^^^^^^^^^^^^^^^^^^^^^
+The type p.A$Pkg is not visible
+----------
+3. ERROR in C.java (at line 4)
+	Object n = new A.Box<>(A.l(A.h()), new A.Box<>(A.pk(), "") ) {};
+	               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The type p.A$Hidden is not visible
+----------
+4. ERROR in C.java (at line 4)
+	Object n = new A.Box<>(A.l(A.h()), new A.Box<>(A.pk(), "") ) {};
+	               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The type p.A$Pkg is not visible
+----------
+----------
+5. WARNING in p/A.java (at line 3)
+	private static class Hidden { public Hidden() {} }
+	                                     ^^^^^^^^
+The constructor A.Hidden() is never used locally
+----------
+6. WARNING in p/A.java (at line 4)
+	private class HiddenNS { public HiddenNS() {} }
+	              ^^^^^^^^
+The type A.HiddenNS is never used locally
+----------
+7. WARNING in p/A.java (at line 4)
+	private class HiddenNS { public HiddenNS() {} }
+	                                ^^^^^^^^^^
+The constructor A.HiddenNS() is never used locally
+----------
+7 problems (4 errors, 3 warnings)
+"#
+    );
+}

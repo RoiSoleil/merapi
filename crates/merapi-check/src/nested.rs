@@ -1497,27 +1497,31 @@ impl<'a> Attr<'a, '_> {
             if self.speculative {
                 return Expr::new(ExprKind::Error, inferred, pos);
             }
-            if let Some((c, owner, flags)) = inferred_args
+            if self.syms().ecj {
+                let mut invisible = Vec::new();
+                for t in inferred_args.iter() {
+                    self.ecj_invisible_classes(t, &mut invisible);
+                }
+                for c in invisible {
+                    let shown = self.model().class_name(c).as_str().replace('/', ".");
+                    self.error(messages::ECJ_TYPE_NOT_VISIBLE, anon_at, &[shown]);
+                }
+            } else if let Some((c, owner, flags)) = inferred_args
                 .iter()
                 .find_map(|t| self.inaccessible_member_class(t))
             {
-                if self.syms().ecj {
-                    let shown = self.model().class_name(c).as_str().replace('/', ".");
-                    self.error(messages::ECJ_TYPE_NOT_VISIBLE, anon_at, &[shown]);
-                } else {
-                    let env_node = node
-                        .parent()
-                        .filter(|p| p.kind() == ARG_LIST)
-                        .and_then(|p| p.parent())
-                        .unwrap_or_else(|| node.clone());
-                    let at = self.span_at(crate::attr::pref(&env_node), &env_node);
-                    let key = Self::access_error_key(flags);
-                    let shown = [
-                        self.types().class_symbol(c),
-                        self.types().class_symbol(owner),
-                    ];
-                    self.error(key, at, &shown);
-                }
+                let env_node = node
+                    .parent()
+                    .filter(|p| p.kind() == ARG_LIST)
+                    .and_then(|p| p.parent())
+                    .unwrap_or_else(|| node.clone());
+                let at = self.span_at(crate::attr::pref(&env_node), &env_node);
+                let key = Self::access_error_key(flags);
+                let shown = [
+                    self.types().class_symbol(c),
+                    self.types().class_symbol(owner),
+                ];
+                self.error(key, at, &shown);
             }
             if sup_info.is_interface() {
                 info.superclass = Some(self.syms().object_type());
@@ -1832,6 +1836,32 @@ impl<'a> Attr<'a, '_> {
         });
         let at = self.diamond_span(ct);
         self.error(messages::CANT_APPLY_DIAMOND_1, at, &[shown, reason]);
+    }
+
+    fn ecj_invisible_classes(&self, t: &Type, out: &mut Vec<ClassId>) {
+        match t {
+            Type::Array(e) => self.ecj_invisible_classes(e, out),
+            Type::Wildcard(w) => match &**w {
+                merapi_model::Wildcard::Extends(b) | merapi_model::Wildcard::Super(b) => {
+                    self.ecj_invisible_classes(b, out)
+                }
+                merapi_model::Wildcard::Unbounded => {}
+            },
+            Type::Class(c) if c.args.is_empty() => {
+                if self.inaccessible_member_class(t).is_some() {
+                    out.push(c.class);
+                }
+            }
+            Type::Class(c) => {
+                if let Some(o) = &c.outer {
+                    self.ecj_invisible_classes(o, out);
+                }
+                for a in c.args.iter() {
+                    self.ecj_invisible_classes(a, out);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn inaccessible_member_class(&self, t: &Type) -> Option<(ClassId, ClassId, Flags)> {
