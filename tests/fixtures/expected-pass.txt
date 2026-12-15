@@ -84,6 +84,7 @@ basic/enum-features
 basic/enum-switch
 basic/erasure-cast-protected-from-inner
 basic/explicit-type-arg-class-bound
+basic/failcomplete-synthesized-interface
 basic/fbounded-intersection-mixins
 basic/fbounded-mutual-uninferred-vars
 basic/fbounded-uninferred-vars
@@ -766,6 +767,7 @@ errors/exhaustivity-max-base-checks-zero
 errors/expected-identifier-raw
 errors/explicit-lambda-implicit-returns
 errors/extraneous-semicolon
+errors/failcomplete-synthesized-box
 errors/failed-import-recovery
 errors/fbounded-uninferred-vars
 errors/field-ambiguity-scopes

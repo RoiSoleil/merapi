@@ -16,8 +16,8 @@ use crate::flags::Flags;
 use crate::ids::{ClassId, FieldId, MethodId, ModuleId, PackageId, TypeVarId};
 use crate::modules::{self, Found, ModuleOptions};
 use crate::reader;
-use crate::symbols::{ClassInfo, FieldInfo, MethodInfo, ModuleInfo};
-use crate::types::{Type, TypeContext, TypeVarInfo};
+use crate::symbols::{ClassInfo, FieldInfo, MethodInfo, ModuleInfo, Nesting};
+use crate::types::{PrimitiveType, Type, TypeContext, TypeVarInfo};
 
 pub trait SourceCompleter: Send + Sync {
     fn complete(&self, model: &Model, class: ClassId) -> Result<ClassInfo>;
@@ -708,15 +708,111 @@ impl Model {
         self.fail_complete_error(class)
     }
 
-    fn fail_complete_error(&self, class: ClassId) -> Option<Error> {
+    fn fail_complete_selected(&self, class: ClassId) -> bool {
         if self.fail_complete.is_empty() {
-            return None;
+            return false;
         }
         let name = self.class_name(class);
         let dotted = name.as_str().replace(['/', '$'], ".");
-        if !self.fail_complete.iter().any(|n| n == &dotted) {
+        self.fail_complete.iter().any(|n| n == &dotted)
+    }
+
+    fn synthesized_if_missing(&self, class: ClassId) -> Option<ClassInfo> {
+        let name = self.class_name(class);
+        let boxed = match name.as_str() {
+            "java/lang/AutoCloseable"
+            | "java/lang/Cloneable"
+            | "java/io/Serializable"
+            | "java/lang/invoke/LambdaMetafactory"
+            | "java/lang/invoke/SerializedLambda"
+            | "java/lang/invoke/StringConcatFactory" => None,
+            "java/lang/Double" => {
+                Some((Type::Primitive(PrimitiveType::Double), "doubleValue", "D"))
+            }
+            "java/lang/Float" => Some((Type::Primitive(PrimitiveType::Float), "floatValue", "F")),
+            "java/lang/Void" => Some((Type::Void, "voidValue", "V")),
+            _ => return None,
+        };
+        let mut flags = Flags::PUBLIC;
+        let mut methods = Vec::new();
+        match boxed {
+            None => flags |= Flags::INTERFACE,
+            Some((prim, unbox, desc)) => {
+                let method =
+                    |name: &str, descriptor: String, flags, params: Vec<Type>, ret| MethodInfo {
+                        name: Symbol::intern(name),
+                        descriptor: Symbol::intern(&descriptor),
+                        flags,
+                        type_params: Box::new([]),
+                        parameters: params
+                            .iter()
+                            .map(|_| crate::symbols::ParameterInfo {
+                                name: None,
+                                flags: Flags(0),
+                            })
+                            .collect(),
+                        params: params.into_boxed_slice(),
+                        ret,
+                        throws: Box::new([]),
+                        generic_signature: false,
+                        signature_throws: false,
+                        identity_params: 0,
+                        annotation_types: Box::new([]),
+                        parameter_annotation_types: Box::new([]),
+                        receiver_annotation_types: Box::new([]),
+                    };
+                methods.push(method(
+                    "valueOf",
+                    format!("({desc})L{};", name.as_str()),
+                    Flags::PUBLIC | Flags::STATIC,
+                    vec![prim.clone()],
+                    Type::class(class),
+                ));
+                methods.push(method(
+                    unbox,
+                    format!("(){desc}"),
+                    Flags::PUBLIC,
+                    Vec::new(),
+                    prim,
+                ));
+            }
+        }
+        let simple = name.as_str().rsplit('/').next().unwrap_or(name.as_str());
+        Some(ClassInfo {
+            name,
+            module: self.class_module(class),
+            package: self.class_package(class),
+            major_version: 0,
+            minor_version: 0,
+            flags,
+            simple_name: Symbol::intern(simple),
+            nesting: Nesting::TopLevel,
+            superclass: Some(Type::class(self.object_class())),
+            interfaces: Box::new([]),
+            type_params: Box::new([]),
+            type_vars: Box::new([]),
+            generic_signature: false,
+            fields: Box::new([]),
+            methods: methods.into_boxed_slice(),
+            member_classes: Box::new([]),
+            member_names: Box::new([]),
+            enclosing_method: None,
+            nest_host: None,
+            nest_members: Box::new([]),
+            permitted_subclasses: Box::new([]),
+            record_components: Box::new([]),
+            source_file: None,
+            annotation_meta: Default::default(),
+            annotation_types: Box::new([]),
+            type_annos: None,
+        })
+    }
+
+    fn fail_complete_error(&self, class: ClassId) -> Option<Error> {
+        if !self.fail_complete_selected(class) || self.synthesized_if_missing(class).is_some() {
             return None;
         }
+        let name = self.class_name(class);
         let mut error = Error::bad_class(
             name.as_str(),
             "user-selected completion failure by class name",
@@ -3854,8 +3950,13 @@ impl Model {
     }
 
     fn do_complete(&self, class: ClassId, entry: &ClassEntry) -> Result<ClassInfo> {
-        if let Some(error) = self.fail_complete_error(class) {
-            return Err(error);
+        if self.fail_complete_selected(class) {
+            if let Some(info) = self.synthesized_if_missing(class) {
+                return Ok(info);
+            }
+            if let Some(error) = self.fail_complete_error(class) {
+                return Err(error);
+            }
         }
         let name = entry.name.as_str();
         let not_found = || {
