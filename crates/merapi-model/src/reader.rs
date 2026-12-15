@@ -1141,7 +1141,7 @@ fn read_class_inner(
         let mut receiver_annotation_types: Vec<Symbol> = Vec::new();
         let mut method_annos: Vec<crate::symbols::TypeAnnoEntry> = Vec::new();
         let mut method_summaries: Vec<crate::symbols::AnnoSummary> = Vec::new();
-        let mut param_summaries: Vec<Vec<crate::symbols::AnnoSummary>> = Vec::new();
+        let mut param_summaries: Vec<(usize, usize, Vec<crate::symbols::AnnoSummary>)> = Vec::new();
         let mut method_default = None;
         if let Some(c) = collector.as_mut() {
             c.begin_method(mname, mdesc, m.access_flags);
@@ -1195,10 +1195,11 @@ fn read_class_inner(
                             identity_params.push((i, table.len()));
                         }
                         if collect_types {
-                            if param_summaries.len() < table.len() {
-                                param_summaries.resize_with(table.len(), Vec::new);
+                            let mut found = Vec::new();
+                            anno_summaries(cp, &a, &mut found)?;
+                            if !found.is_empty() {
+                                param_summaries.push((i, table.len(), found));
                             }
-                            anno_summaries(cp, &a, &mut param_summaries[i])?;
                         }
                         if collect_annotations {
                             if merged_parameter_annotation_types.len() <= i {
@@ -1370,22 +1371,20 @@ fn read_class_inner(
             method_type_annos.push(method_annos.into_boxed_slice());
             method_anno_summaries.push(method_summaries.into_boxed_slice());
             method_defaults.push(method_default);
-            let total = param_summaries.len();
-            let aligned: crate::symbols::ParamAnnoSummaries =
-                if param_summaries.iter().all(Vec::is_empty) {
-                    Box::new([])
-                } else {
-                    let mut aligned: Vec<Box<[crate::symbols::AnnoSummary]>> =
-                        (0..param_count).map(|_| Box::new([]) as Box<[_]>).collect();
-                    for (i, v) in param_summaries.into_iter().enumerate() {
-                        if let Some(k) = (i + param_count).checked_sub(total)
-                            && k < param_count
-                        {
-                            aligned[k] = v.into_boxed_slice();
-                        }
+            let aligned: crate::symbols::ParamAnnoSummaries = if param_summaries.is_empty() {
+                Box::new([])
+            } else {
+                let mut aligned: Vec<Vec<crate::symbols::AnnoSummary>> =
+                    (0..param_count).map(|_| Vec::new()).collect();
+                for (i, total, v) in param_summaries {
+                    if let Some(k) = (i + param_count).checked_sub(total)
+                        && k < param_count
+                    {
+                        aligned[k].extend(v);
                     }
-                    aligned.into_boxed_slice()
-                };
+                }
+                aligned.into_iter().map(Vec::into_boxed_slice).collect()
+            };
             method_param_summaries.push(aligned);
         }
         methods.push(MethodInfo {
