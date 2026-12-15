@@ -899,6 +899,7 @@ errors/prologue-implicit-this
 errors/protected-member-type
 errors/protected-member-type-via-type-variable
 errors/public-class-name
+errors/qualified-new-inaccessible-member
 errors/qualified-super
 errors/qualified-super-errors
 errors/qualified-this-final-assign

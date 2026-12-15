@@ -2053,6 +2053,22 @@ impl<'a> Attr<'a, '_> {
             );
             return (Type::Error, false);
         };
+        if !self.syms().ecj
+            && let Some((c, owner, flags)) = self
+                .inaccessible_member_class(&Type::class(class))
+                .filter(|_| !self.site_class_accessible(class))
+        {
+            let shown = [
+                self.types().class_display(c),
+                self.types().class_symbol(owner),
+            ];
+            self.error(
+                Self::access_error_key(flags),
+                Span::new(self.cx.file, tok.text_range()),
+                &shown,
+            );
+            return (Type::Error, false);
+        }
         let outer = self.member_outer(&q.ty, class);
         match ct.type_arguments() {
             Some(a) if a.is_diamond() => (Type::class(class), true),
