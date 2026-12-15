@@ -2026,10 +2026,14 @@ pub fn compile(
         }
         reporter.flush();
         reporter.error_count();
-        let late_bad_sources: Vec<(String, Diagnostic)> = bad_source_errors
-            .into_iter()
-            .map(|(_, shown, d)| (shown, d))
-            .collect();
+        let mut late_bad_sources: Vec<(String, Diagnostic)> = Vec::new();
+        for (_, shown, d) in bad_source_errors {
+            if options.ecj.is_some() {
+                reporter.emit(&[d]);
+            } else {
+                late_bad_sources.push((shown, d));
+            }
+        }
         let types = Types::with(&model, &sources_db.syms, Some(&mtypes));
         let mut todo = Vec::new();
         let mut attributed: Vec<_> = attributed.into_iter().flatten().collect();

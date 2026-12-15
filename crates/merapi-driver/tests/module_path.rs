@@ -1180,5 +1180,33 @@ fn bad_source_file_is_scoped_to_its_module() {
         max_jdk: None,
         exact_stderr: false,
     };
-    compare_all(&jdk, root, &[(case, None)]);
+    let dir = root.join("bad-source-required-module");
+    let msrc = dir.join("msrc");
+    write(&msrc, "n/module-info.java", "module n { exports p; }\n");
+    write(&msrc, "n/p/A.java", "package p;\nclass Other {}\n");
+    write(&msrc, "n/p/B.java", "package p;\npublic class B {}\n");
+    write(&msrc, "m/module-info.java", "module m { requires n; }\n");
+    let imports = write(
+        &msrc,
+        "m/q/U.java",
+        "package q;\nimport p.A;\nclass U { p.B b; }\n",
+    );
+    let qualified = write(&msrc, "m/q/V.java", "package q;\nclass V { p.A a; }\n");
+    let module_path = msrc.display().to_string();
+    let required = Fixture {
+        name: "bad-source-required-module".to_string(),
+        dir,
+        sources: vec![imports, qualified],
+        options: vec![
+            "-XDrawDiagnostics".to_string(),
+            "--module-source-path".to_string(),
+            module_path,
+        ],
+        main: None,
+        program_args: Vec::new(),
+        min_jdk: None,
+        max_jdk: None,
+        exact_stderr: false,
+    };
+    compare_all(&jdk, root, &[(case, None), (required, None)]);
 }

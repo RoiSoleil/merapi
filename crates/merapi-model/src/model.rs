@@ -708,6 +708,14 @@ impl Model {
             .cloned()
     }
 
+    pub fn has_bad_source_name(&self, name: &str) -> bool {
+        if !self.has_bad_sources.load(Ordering::Acquire) {
+            return false;
+        }
+        let name = Symbol::intern(name);
+        self.bad_sources.read().keys().any(|(_, n)| *n == name)
+    }
+
     pub fn request_source(&self, name: Symbol, path: PathBuf) {
         let mut requested = self.requested_sources.lock();
         if !requested.iter().any(|(n, p)| *n == name && *p == path) {
