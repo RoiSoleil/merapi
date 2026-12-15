@@ -86,6 +86,7 @@ pub struct NullFacts {
     pub fields: FxHashMap<TextSize, NullField>,
     pub field_decls: FxHashMap<TextSize, NullField>,
     pub lambda_returns: FxHashMap<TextSize, NType>,
+    pub functionals: FxHashMap<TextSize, (ClassId, merapi_span::Symbol, merapi_span::Symbol)>,
 }
 
 pub struct NullCall {
@@ -96,6 +97,7 @@ pub struct NullCall {
     pub param_decl_tags: Vec<u8>,
     pub readable: String,
     pub legacy: Option<(String, String)>,
+    pub generic: bool,
 }
 
 pub struct NullField {
@@ -1801,6 +1803,14 @@ impl Collect<'_> {
         }
         match &e.kind {
             ExprKind::Lambda(l) => {
+                if self.nulls.is_some_and(|n| n.type_use) {
+                    let nf = self.facts.nulls.get_or_insert_with(Default::default);
+                    nf.functionals.entry(e.pos).or_insert((
+                        l.func.iface,
+                        l.func.sam_name,
+                        l.func.sam_desc,
+                    ));
+                }
                 if let Some(o) = self.owning
                     && !l.from_method_ref
                 {
@@ -1858,7 +1868,27 @@ impl Collect<'_> {
                     }
                 }
                 let lambda_target = self.null_targets.get_mut().get(&e.pos).cloned();
-                let lambda_return = self.nulls.filter(|n| n.type_use).and_then(|n| {
+                let contract = self.nulls.filter(|n| n.type_use).and_then(|n| {
+                    n.sam_types(
+                        lambda_target.as_ref(),
+                        l.func.iface,
+                        l.func.sam_name,
+                        l.func.sam_desc,
+                    )
+                });
+                if l.implicit_params
+                    && let Some((_, types)) = &contract
+                    && types.len() == l.params.len()
+                {
+                    let nf = self.facts.nulls.get_or_insert_with(Default::default);
+                    for (p, t) in l.params.iter().zip(types) {
+                        if let Some(local) = self.locals.get(p.0 as usize) {
+                            nf.decls.insert(local.pos, t.clone());
+                        }
+                    }
+                }
+                let lambda_return = contract.map(|c| c.0).or_else(|| {
+                    let n = self.nulls.filter(|n| n.type_use)?;
                     let ret = n
                         .method(l.func.iface, l.func.sam_name, l.func.sam_desc)
                         .map(|mn| mn.ret.clone())?;
@@ -2443,8 +2473,17 @@ impl Collect<'_> {
                         param_decl_tags: mn.param_decl_tags.clone(),
                         readable,
                         legacy,
+                        generic: !mn.type_params.is_empty(),
                     });
                 }
+            }
+            ExprKind::MethodRef(m) if n.type_use => {
+                let nf = self.facts.nulls.get_or_insert_with(Default::default);
+                nf.functionals.entry(e.pos).or_insert((
+                    m.func.iface,
+                    m.func.sam_name,
+                    m.func.sam_desc,
+                ));
             }
             ExprKind::Conditional {
                 then, otherwise, ..

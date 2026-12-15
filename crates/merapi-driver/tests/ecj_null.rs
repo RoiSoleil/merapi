@@ -95,6 +95,54 @@ public class X {
 }
 "#;
 
+const CONTRADICTIONS: &str = r#"import java.util.*;
+import org.eclipse.jdt.annotation.*;
+
+class Box<@Nullable T> {
+    Box(T t) {}
+    T get() { return null; }
+    void put(T t) {}
+    <@NonNull V> V gen(V v, T t) { return v; }
+}
+
+interface Fn<@NonNull T> { T apply(T t); }
+
+interface Two<T, N extends Number> {
+    void m(@NonNull N a);
+    void m(@Nullable T b);
+}
+
+interface Pair<A, B extends Collection<A>, D extends List<A>> {
+    void m(B b);
+    void m(D d);
+}
+
+interface Mixed extends Pair<Integer, ArrayList<@NonNull Integer>, ArrayList<@Nullable Integer>> {}
+
+interface Num extends Two<Integer, Integer> {}
+
+public class C {
+    Fn<@Nullable String> field = t -> t;
+    Fn<? extends @Nullable String> wild = t -> t;
+    Num num = x -> { x = null; };
+    Mixed mixed = x -> { x.add(null); };
+
+    void members(Box<@NonNull String> b) {
+        b.get();
+        b.put("x");
+        new Box<@NonNull String>("x");
+        b.gen(1, "a");
+        b.<@NonNull Integer>gen(1, "a");
+    }
+
+    Fn<@Nullable String> ret() { return t -> t; }
+
+    <U> U infer(Fn<U> f) { throw new RuntimeException(); }
+
+    void call() { @Nullable String s = infer(t -> t); }
+}
+"#;
+
 const VARARGS_TARGETS: &str = r#"import java.util.*;
 import org.eclipse.jdt.annotation.*;
 @NonNullByDefault
@@ -1705,6 +1753,64 @@ fn initializers_keep_their_own_defaults_and_switches() {
             "\tjava.util.function.Supplier<Base> s = () -> new Base() { void m(Object o) {} };",
             "\t                                                                ^^^^^^",
             "Illegal redefinition of parameter o, inherited method from Base does not constrain this parameter",
+        ]
+    );
+}
+
+#[test]
+fn contradictory_inferred_null_annotations_follow_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "C", CONTRADICTIONS),
+        [
+            "\tFn<@Nullable String> field = t -> t;",
+            "\t   ^^^^^^^^^^^^^^^^",
+            "Null constraint mismatch: The type '@Nullable String' is not a valid substitute for the type parameter '@NonNull T'",
+            "\tFn<@Nullable String> field = t -> t;",
+            "\t                             ^^^^^^",
+            "Contradictory null annotations: function type was inferred as '@NonNull @Nullable String (@NonNull @Nullable String)', but only one of '@NonNull' and '@Nullable' can be effective at any location",
+            "\tFn<? extends @Nullable String> wild = t -> t;",
+            "\t                                      ^^^^^^",
+            "Contradictory null annotations: function type was inferred as '@NonNull @Nullable String (@NonNull @Nullable String)', but only one of '@NonNull' and '@Nullable' can be effective at any location",
+            "\tMixed mixed = x -> { x.add(null); };",
+            "\t              ^^^^^^^^^^^^^^^^^^^^^",
+            "Contradictory null annotations: function type was inferred as 'void (ArrayList<@NonNull @Nullable Integer>)', but only one of '@NonNull' and '@Nullable' can be effective at any location",
+            "\tMixed mixed = x -> { x.add(null); };",
+            "\t                     ^^^^^^^^^^^",
+            "Contradictory null annotations: method was inferred as 'boolean add(@NonNull @Nullable Integer)', but only one of '@NonNull' and '@Nullable' can be effective at any location",
+            "\tvoid members(Box<@NonNull String> b) {",
+            "\t                 ^^^^^^^^^^^^^^^",
+            "Null constraint mismatch: The type '@NonNull String' is not a valid substitute for the type parameter '@Nullable T'",
+            "\tb.get();",
+            "\t^^^^^^^",
+            "Contradictory null annotations: method was inferred as '@Nullable @NonNull String get()', but only one of '@NonNull' and '@Nullable' can be effective at any location",
+            "\tb.put(\"x\");",
+            "\t^^^^^^^^^^",
+            "Contradictory null annotations: method was inferred as 'void put(@Nullable @NonNull String)', but only one of '@NonNull' and '@Nullable' can be effective at any location",
+            "\tnew Box<@NonNull String>(\"x\");",
+            "\t^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+            "Contradictory null annotations: method was inferred as 'void <init>(@Nullable @NonNull String)', but only one of '@NonNull' and '@Nullable' can be effective at any location",
+            "\tnew Box<@NonNull String>(\"x\");",
+            "\t        ^^^^^^^^^^^^^^^",
+            "Null constraint mismatch: The type '@NonNull String' is not a valid substitute for the type parameter '@Nullable T'",
+            "\tb.gen(1, \"a\");",
+            "\t         ^^^",
+            "Contradictory null annotations: method was inferred as '@NonNull Integer gen(@NonNull Integer, @Nullable @NonNull String)', but only one of '@NonNull' and '@Nullable' can be effective at any location",
+            "\tFn<@Nullable String> ret() { return t -> t; }",
+            "\t   ^^^^^^^^^^^^^^^^",
+            "Null constraint mismatch: The type '@Nullable String' is not a valid substitute for the type parameter '@NonNull T'",
+            "\tFn<@Nullable String> ret() { return t -> t; }",
+            "\t                                    ^^^^^^",
+            "Contradictory null annotations: function type was inferred as '@NonNull @Nullable String (@NonNull @Nullable String)', but only one of '@NonNull' and '@Nullable' can be effective at any location",
+            "\t<U> U infer(Fn<U> f) { throw new RuntimeException(); }",
+            "\t               ^",
+            "Null constraint mismatch: The type 'U' is not a valid substitute for the type parameter '@NonNull T'",
+            "\tvoid call() { @Nullable String s = infer(t -> t); }",
+            "\t                                         ^^^^^^",
+            "Contradictory null annotations: function type was inferred as '@NonNull @Nullable String (@NonNull @Nullable String)', but only one of '@NonNull' and '@Nullable' can be effective at any location",
         ]
     );
 }

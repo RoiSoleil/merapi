@@ -65,6 +65,28 @@ fn instanceof_compatible(
     }
 }
 
+fn has_contradiction(nt: &NType) -> bool {
+    if matches!(nt.kind, NKind::Class { .. } | NKind::Var(_)) && nt.tag & MASK == MASK {
+        return true;
+    }
+    match &nt.kind {
+        NKind::Class { args, outer, .. } => {
+            args.iter().any(has_contradiction) || outer.as_deref().is_some_and(has_contradiction)
+        }
+        NKind::Array(c) => has_contradiction(c),
+        NKind::Wildcard(k, b) => {
+            let bits = nt.tag & MASK
+                | match (k, b) {
+                    (1, Some(b)) => b.tag & NONNULL,
+                    (2, Some(b)) => b.tag & NULLABLE,
+                    _ => 0,
+                };
+            bits == MASK || b.as_deref().is_some_and(has_contradiction)
+        }
+        _ => false,
+    }
+}
+
 fn expr_range(e: &SyntaxNode) -> merapi_span::TextRange {
     trimmed_range(&strip(e))
 }
@@ -582,6 +604,91 @@ impl<'a> Walker<'a> {
         }
     }
 
+    fn null_names(&self) -> (String, String) {
+        let n = self.nulls.expect("null analysis");
+        (n.nonnull_name.clone(), n.nullable_name.clone())
+    }
+
+    fn call_contradictions(&mut self, node: &SyntaxNode, call: &NullCall, args: &[SyntaxNode]) {
+        let Some(n) = self.nulls else {
+            return;
+        };
+        if call.generic
+            && ast::MethodCall::cast(node.clone()).is_some_and(|c| c.type_arguments().is_some())
+        {
+            return;
+        }
+        let ctor = node.kind() == NEW_EXPR;
+        let ret_bad = !ctor && has_contradiction(&call.ret);
+        let bad_param = call.params.iter().position(has_contradiction);
+        if !ret_bad && bad_param.is_none() {
+            return;
+        }
+        let selector = if ctor {
+            "<init>".to_string()
+        } else {
+            match ast::MethodCall::cast(node.clone()).and_then(|c| c.name()) {
+                Some(t) => ast::token_name(&t).to_string(),
+                None => return,
+            }
+        };
+        let ret = if ctor {
+            "void".to_string()
+        } else {
+            n.render(&call.ret, true)
+        };
+        let params: Vec<String> = call.params.iter().map(|p| n.render(p, true)).collect();
+        let (nonnull, nullable) = self.null_names();
+        let range = match bad_param {
+            Some(i) if !ret_bad && call.generic && i < args.len() => expr_range(&args[i]),
+            _ => trimmed_range(node),
+        };
+        let params = params.join(", ");
+        self.report(
+            em::CONTRADICTORY_NULL_ANNOTATIONS_INFERRED,
+            &[&nonnull, &nullable, &ret, &selector, &params],
+            range,
+        );
+    }
+
+    pub(super) fn functional_contradiction(&mut self, e: &SyntaxNode, target: &NType) {
+        let Some(n) = self.nulls.filter(|n| n.type_use) else {
+            return;
+        };
+        let s = strip(e);
+        if !matches!(s.kind(), LAMBDA_EXPR | METHOD_REF) {
+            return;
+        }
+        let Some(&(iface, name, desc)) = self
+            .nf()
+            .and_then(|nf| nf.functionals.get(&crate::attr::pref(&s)))
+        else {
+            return;
+        };
+        let Some((ret, ps)) = n.sam_types(Some(target), iface, name, desc) else {
+            return;
+        };
+        if !has_contradiction(&ret) && !ps.iter().any(has_contradiction) {
+            return;
+        }
+        let ret = n.render(&ret, true);
+        let ps: Vec<String> = ps.iter().map(|p| n.render(p, true)).collect();
+        let (nonnull, nullable) = self.null_names();
+        let range = trimmed_range(&s);
+        let span = merapi_span::Span::new(self.file, range);
+        if self.has_diagnostic(
+            em::CONTRADICTORY_NULL_ANNOTATIONS_INFERRED_FUNCTION_TYPE,
+            span,
+        ) {
+            return;
+        }
+        self.report(
+            em::CONTRADICTORY_NULL_ANNOTATIONS_INFERRED_FUNCTION_TYPE,
+            &[&nonnull, &nullable, &ret, "", &ps.join(", ")],
+            range,
+        );
+    }
+
     pub(super) fn analyse_arguments(&mut self, node: &SyntaxNode, flow: &Flow) {
         let Some(call) = self.null_call(node) else {
             return;
@@ -594,6 +701,21 @@ impl<'a> Walker<'a> {
             .filter(|c| ast::Expr::can_cast(c.kind()))
             .collect();
         let type_use = self.type_use();
+        if type_use {
+            self.call_contradictions(node, call, &args);
+            let last = call.params.len().saturating_sub(1);
+            for (i, a) in args.iter().enumerate() {
+                let p = match call.params.get(i.min(last)) {
+                    Some(p) if call.varargs && i >= last => match &p.kind {
+                        NKind::Array(c) => (**c).clone(),
+                        _ => continue,
+                    },
+                    Some(p) => p.clone(),
+                    None => continue,
+                };
+                self.functional_contradiction(a, &p);
+            }
+        }
         let has_flow = call.param_decl_tags.iter().any(|t| *t != 0);
         let mut num = call.params.len();
         let mut pass_through = false;
@@ -719,6 +841,7 @@ impl<'a> Walker<'a> {
             return;
         };
         if self.type_use() {
+            self.functional_contradiction(e, &required);
             let s = strip(e);
             if s.kind() == CONDITIONAL_EXPR
                 && required.is_reference()
@@ -770,6 +893,7 @@ impl<'a> Walker<'a> {
         if flow.reach_mode() != REACHABLE || !required.is_reference() {
             return;
         }
+        self.functional_contradiction(e, required);
         let s = strip(e);
         if s.kind() == CONDITIONAL_EXPR
             && let Some((t, f)) = self.poly_conditional(&s)
@@ -966,6 +1090,9 @@ impl<'a> Walker<'a> {
         if !self.type_use() {
             lhs_tag = decl_tag & MASK;
         } else {
+            if from_expr {
+                self.functional_contradiction(e, var);
+            }
             let s = strip(e);
             if from_expr
                 && s.kind() == CONDITIONAL_EXPR
@@ -1177,6 +1304,9 @@ impl<'a> Walker<'a> {
         let Some(n) = self.nulls else {
             return;
         };
+        if provided == required {
+            return;
+        }
         if matches!(provided.kind, NKind::Null) || m.null_status == NULL as i32 {
             self.mismatch_is_null(e, required);
             return;

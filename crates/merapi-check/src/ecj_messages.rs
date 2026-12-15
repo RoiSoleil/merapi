@@ -452,6 +452,14 @@ pub const NULL_ANNOTATION_AT_QUALIFYING_TYPE: MessageKey = ecj(
     "W4652",
     "The nullness annotation '{0}' is not applicable at this location, it must be placed directly before the nested type name.",
 );
+pub const CONTRADICTORY_NULL_ANNOTATIONS_INFERRED: MessageKey = ecj(
+    "W4653",
+    "Contradictory null annotations: method was inferred as '{2} {3}({4})', but only one of '@{0}' and '@{1}' can be effective at any location",
+);
+pub const CONTRADICTORY_NULL_ANNOTATIONS_INFERRED_FUNCTION_TYPE: MessageKey = ecj(
+    "W4654",
+    "Contradictory null annotations: function type was inferred as '{2} ({4})', but only one of '@{0}' and '@{1}' can be effective at any location",
+);
 pub const NULLITY_NULL_TO_FREE_TYPE_VARIABLE: MessageKey = ecj(
     "W4610",
     "Null type mismatch (type annotations): 'null' is not compatible to the free type variable '{0}'",

@@ -13,6 +13,7 @@ pub const NONNULL: u8 = 1;
 pub const NULLABLE: u8 = 2;
 pub const MASK: u8 = 3;
 pub const IMPLICIT: u8 = 32;
+pub const NULLABLE_FIRST: u8 = 64;
 
 pub const LOC_PARAMETER: u32 = 8;
 pub const LOC_RETURN: u32 = 16;
@@ -1974,8 +1975,27 @@ impl<'a> Nulls<'a> {
                 Some((_, r)) => {
                     let mut r = r.clone();
                     if nt.tag != 0 && nt.tag & IMPLICIT == 0 {
-                        r.tag = nt.tag;
-                        r.anno = nt.anno;
+                        let declared = self.var_tag(*v);
+                        let declared = if declared & IMPLICIT != 0 {
+                            0
+                        } else {
+                            declared & MASK
+                        };
+                        let used = nt.tag & MASK;
+                        if self.type_use
+                            && used & !declared == 0
+                            && r.tag & IMPLICIT == 0
+                            && r.tag & MASK != 0
+                            && r.tag & MASK != used
+                        {
+                            r.tag |= used;
+                            if used == NULLABLE {
+                                r.tag |= NULLABLE_FIRST;
+                            }
+                        } else {
+                            r.tag = nt.tag;
+                            r.anno = nt.anno;
+                        }
                     }
                     r
                 }
@@ -2070,6 +2090,163 @@ impl<'a> Nulls<'a> {
             format!("{}<{}>", self.short_class_name(owner), names.join(","))
         };
         Some((declaring, original))
+    }
+
+    pub fn non_wildcard_args(&self, owner: ClassId, args: &[NType]) -> Option<Vec<NType>> {
+        let params = self.class_params(owner);
+        if params.len() != args.len() {
+            return None;
+        }
+        let mut types = Vec::with_capacity(args.len());
+        for (p, a) in params.iter().zip(args.iter()) {
+            let NKind::Wildcard(k, b) = &a.kind else {
+                types.push(a.clone());
+                continue;
+            };
+            let (cb, ifs) = self.var_bounds(*p);
+            if !ifs.is_empty() || cb.as_ref().is_some_and(|c| !self.is_object(c)) {
+                return None;
+            }
+            let mut t = match (k, b) {
+                (1 | 2, Some(b)) => (**b).clone(),
+                _ => cb.unwrap_or_else(|| {
+                    NType::plain(NKind::Class {
+                        class: self.model.object_class(),
+                        args: Vec::new(),
+                        outer: None,
+                    })
+                }),
+            };
+            if t.tag & MASK == 0 && a.tag & MASK != 0 {
+                t.tag = a.tag;
+                t.anno = a.anno;
+            }
+            types.push(t);
+        }
+        Some(types)
+    }
+
+    fn collect_contracts(
+        &self,
+        c: ClassId,
+        name: Symbol,
+        seen: &mut rustc_hash::FxHashSet<ClassId>,
+        out: &mut Vec<(ClassId, Symbol, bool)>,
+    ) {
+        let Ok(info) = self.model.complete(c) else {
+            return;
+        };
+        for i in info.interfaces.iter() {
+            if let Some(ic) = i.class_id()
+                && seen.insert(ic)
+            {
+                self.collect_contracts(ic, name, seen, out);
+            }
+        }
+        for m in info.methods.iter() {
+            if m.name == name && !m.flags.intersects(Flags::STATIC | Flags::PRIVATE) {
+                out.push((c, m.descriptor, m.flags.contains(Flags::ABSTRACT)));
+            }
+        }
+    }
+
+    pub fn sam_types(
+        &self,
+        target: Option<&NType>,
+        iface: ClassId,
+        name: Symbol,
+        desc: Symbol,
+    ) -> Option<(NType, Vec<NType>)> {
+        let mut contracts = Vec::new();
+        let mut seen = rustc_hash::FxHashSet::default();
+        self.collect_contracts(iface, name, &mut seen, &mut contracts);
+        if contracts.len() < 2 {
+            let mn = self.method(iface, name, desc)?;
+            return self.substituted_contract(target, &mn);
+        }
+        let mut types: Vec<Option<(NType, Vec<NType>, ClassId)>> = Vec::new();
+        for (c, d, _) in &contracts {
+            let t = self
+                .method(*c, name, *d)
+                .and_then(|mn| self.substituted_contract(target, &mn))
+                .map(|(r, p)| (r, p, *c));
+            types.push(Some(t?));
+        }
+        let len = types.len();
+        for i in 0..len {
+            for j in i + 1..len {
+                let (Some(a), Some(b)) = (&types[i], &types[j]) else {
+                    continue;
+                };
+                if a.2 != b.2
+                    && self.is_subclass(b.2, a.2)
+                    && a.1.len() == b.1.len()
+                    && a.1.iter().zip(&b.1).all(|(x, y)| same_shape(x, y))
+                {
+                    types[i] = None;
+                    break;
+                }
+            }
+        }
+        let methods: Vec<(NType, Vec<NType>)> = types
+            .into_iter()
+            .zip(&contracts)
+            .filter(|(_, (_, _, abs))| *abs)
+            .filter_map(|(t, _)| t.map(|(r, p, _)| (r, p)))
+            .collect();
+        if methods.len() == 1 {
+            return methods.into_iter().next();
+        }
+        'next: for i in (0..methods.len()).rev() {
+            let (mut ret, mut params) = methods[i].clone();
+            for (j, (oret, oparams)) in methods.iter().enumerate() {
+                if i == j {
+                    continue;
+                }
+                if params.len() != oparams.len()
+                    || !params.iter().zip(oparams).all(|(x, y)| same_shape(x, y))
+                {
+                    continue 'next;
+                }
+                ret = merge_null_annotations(&ret, oret, true, &|b1, b2| {
+                    b1 != b2 && (b2 & NONNULL != 0 || b1 & NULLABLE != 0)
+                });
+                params = params
+                    .iter()
+                    .zip(oparams)
+                    .map(|(p, o)| {
+                        merge_null_annotations(p, o, true, &|b1, b2| {
+                            b1 != b2 && (b2 == NULLABLE || b1 == NONNULL)
+                        })
+                    })
+                    .collect();
+            }
+            return Some((ret, params));
+        }
+        None
+    }
+
+    fn substituted_contract(
+        &self,
+        target: Option<&NType>,
+        mn: &MethodNulls,
+    ) -> Option<(NType, Vec<NType>)> {
+        let needs = has_var(&mn.ret) || mn.params.iter().any(has_var);
+        if !needs {
+            return Some((mn.ret.clone(), mn.params.clone()));
+        }
+        let sup = self.as_super(target?, mn.owner)?;
+        let NKind::Class { args, .. } = &sup.kind else {
+            return None;
+        };
+        let args = self.non_wildcard_args(mn.owner, args)?;
+        let map: Vec<_> = self.class_params(mn.owner).into_iter().zip(args).collect();
+        let ret = self.subst(&mn.ret, &map);
+        let params: Vec<NType> = mn.params.iter().map(|p| self.subst(p, &map)).collect();
+        if has_var(&ret) || params.iter().any(has_var) {
+            return None;
+        }
+        Some((ret, params))
     }
 
     pub fn as_super(&self, nt: &NType, target: ClassId) -> Option<NType> {
@@ -2205,6 +2382,14 @@ impl<'a> Nulls<'a> {
         let mut out = String::new();
         if nt.tag & MASK == 0 || nt.tag & IMPLICIT != 0 {
             return out;
+        }
+        if self.type_use && nt.tag & MASK == MASK {
+            let (first, second) = if nt.tag & NULLABLE_FIRST != 0 {
+                (&self.nullable_name, &self.nonnull_name)
+            } else {
+                (&self.nonnull_name, &self.nullable_name)
+            };
+            return format!("@{first} @{second} ");
         }
         if self.type_use
             && let Some(a) = nt.anno
@@ -2782,6 +2967,105 @@ fn severity_of(
         };
     }
     Severity::Ok
+}
+
+fn has_var(nt: &NType) -> bool {
+    match &nt.kind {
+        NKind::Var(_) => true,
+        NKind::Class { args, outer, .. } => {
+            args.iter().any(has_var) || outer.as_deref().is_some_and(has_var)
+        }
+        NKind::Array(c) => has_var(c),
+        NKind::Wildcard(_, b) => b.as_deref().is_some_and(has_var),
+        _ => false,
+    }
+}
+
+fn same_shape(a: &NType, b: &NType) -> bool {
+    match (&a.kind, &b.kind) {
+        (
+            NKind::Class {
+                class: c1,
+                args: a1,
+                outer: o1,
+            },
+            NKind::Class {
+                class: c2,
+                args: a2,
+                outer: o2,
+            },
+        ) => {
+            c1 == c2
+                && a1.len() == a2.len()
+                && a1.iter().zip(a2).all(|(x, y)| same_shape(x, y))
+                && match (o1, o2) {
+                    (Some(x), Some(y)) => same_shape(x, y),
+                    (None, None) => true,
+                    _ => false,
+                }
+        }
+        (NKind::Array(x), NKind::Array(y)) => same_shape(x, y),
+        (NKind::Wildcard(k1, b1), NKind::Wildcard(k2, b2)) => {
+            k1 == k2
+                && match (b1, b2) {
+                    (Some(x), Some(y)) => same_shape(x, y),
+                    (None, None) => true,
+                    _ => false,
+                }
+        }
+        (x, y) => x == y,
+    }
+}
+
+fn merge_null_annotations(
+    t: &NType,
+    o: &NType,
+    top: bool,
+    replace: &dyn Fn(u8, u8) -> bool,
+) -> NType {
+    if t == o || !t.has_null_annotations() && !o.has_null_annotations() {
+        return t.clone();
+    }
+    let mut main = t.clone();
+    let (tb, ob) = (t.tag & MASK, o.tag & MASK);
+    if top {
+        if replace(tb, ob) {
+            main.tag = o.tag;
+            main.anno = o.anno;
+        }
+    } else if ob != 0 {
+        if tb == 0 || tb == ob {
+            main.tag = o.tag;
+            main.anno = o.anno;
+        } else {
+            main.tag = MASK | if ob == NULLABLE { NULLABLE_FIRST } else { 0 };
+            main.anno = None;
+        }
+    }
+    if let (
+        NKind::Class { args, .. },
+        NKind::Class {
+            args: oargs,
+            class: oc,
+            ..
+        },
+    ) = (&t.kind, &o.kind)
+        && !args.is_empty()
+        && args.len() == oargs.len()
+        && let NKind::Class { class, outer, .. } = &main.kind
+        && class == oc
+    {
+        main.kind = NKind::Class {
+            class: *class,
+            args: args
+                .iter()
+                .zip(oargs)
+                .map(|(a, b)| merge_null_annotations(a, b, false, replace))
+                .collect(),
+            outer: outer.clone(),
+        };
+    }
+    main
 }
 
 fn same_types(required: &NType, provided: &NType) -> bool {
