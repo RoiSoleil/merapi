@@ -3026,6 +3026,9 @@ impl Sources {
                     });
                 if class_segments >= 2
                     && !self.options.ecj.active
+                    && model
+                        .bad_source_named(file.module, &texts[..class_segments].join("/"))
+                        .is_some()
                     && let Some(d) = bad_class_file(
                         model,
                         model.enter_class(file.module, &texts[..class_segments].join("/")),
@@ -11049,6 +11052,10 @@ impl TypeScope<'_> {
                         let file_data = &self.sources.files[self.file_index];
                         let found = self.sources.find(self.model, self.file_index, &internal);
                         if found.is_none()
+                            && self
+                                .model
+                                .bad_source_named(file_data.module, &internal)
+                                .is_some()
                             && let Some(d) = bad_class_file(
                                 self.model,
                                 self.model.enter_class(file_data.module, &internal),

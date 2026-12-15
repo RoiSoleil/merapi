@@ -1043,4 +1043,43 @@ fn javac_missing_enclosing_classes_do_not_depend_on_threads() {
             Some(f) => assert_eq!(f, &stderr, "{extra:?}"),
         }
     }
+    let valid: Vec<PathBuf> = (0..8)
+        .map(|i| {
+            let path = root.join(format!("src/pc/V{i}.java"));
+            std::fs::write(
+                &path,
+                format!("package pc;\nclass V{i} {{\n    Object q = new Q.In();\n}}\n"),
+            )
+            .unwrap();
+            path
+        })
+        .collect();
+    let mut first_tree = None;
+    for (run, extra) in JOBS.into_iter().enumerate() {
+        let out = root.join(format!("valid{run}"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_merapi"));
+        if let Some(jdk) = jdk::latest() {
+            command.env("JAVA_HOME", jdk.home);
+        }
+        let output = command
+            .current_dir(root)
+            .args(extra)
+            .args(["--mode=javac", "-d"])
+            .arg(&out)
+            .arg("-cp")
+            .arg(&classes)
+            .arg("-sourcepath")
+            .arg(root.join("sp"))
+            .args(&valid)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let mut tree = BTreeMap::new();
+        read_tree(&out, &out, &mut tree);
+        assert!(tree.contains_key("pc/Q.class"), "{:?}", tree.keys());
+        match &first_tree {
+            None => first_tree = Some(tree),
+            Some(f) => assert!(f == &tree, "{extra:?}"),
+        }
+    }
 }

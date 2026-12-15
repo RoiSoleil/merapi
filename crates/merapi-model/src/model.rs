@@ -251,7 +251,8 @@ pub struct Model {
     prefer_source: bool,
     known_file_names: FxHashSet<String>,
     requested_sources: parking_lot::Mutex<Vec<(Symbol, PathBuf)>>,
-    bad_sources: parking_lot::RwLock<FxHashMap<Symbol, PathBuf>>,
+    owner_sources: parking_lot::Mutex<Vec<(Symbol, PathBuf)>>,
+    bad_sources: parking_lot::RwLock<FxHashMap<(ModuleId, Symbol), PathBuf>>,
     has_bad_sources: std::sync::atomic::AtomicBool,
     classfile_lint: std::sync::atomic::AtomicU8,
     read_phase: std::sync::atomic::AtomicU64,
@@ -500,6 +501,7 @@ impl Model {
             prefer_source: false,
             known_file_names: FxHashSet::default(),
             requested_sources: parking_lot::Mutex::new(Vec::new()),
+            owner_sources: parking_lot::Mutex::new(Vec::new()),
             bad_sources: parking_lot::RwLock::new(FxHashMap::default()),
             has_bad_sources: std::sync::atomic::AtomicBool::new(false),
             classfile_lint: std::sync::atomic::AtomicU8::new(0),
@@ -616,7 +618,9 @@ impl Model {
 
     pub fn requested_sources(&self) -> Vec<(Symbol, PathBuf)> {
         let mut out = self.requested_sources.lock().clone();
+        out.extend(self.owner_sources.lock().iter().cloned());
         out.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.as_str().cmp(b.0.as_str())));
+        out.dedup();
         out
     }
 
@@ -674,21 +678,34 @@ impl Model {
             .any(|(n, _)| n.as_str() == internal_name)
     }
 
-    pub fn set_bad_sources(&self, bad: FxHashMap<Symbol, PathBuf>) {
+    pub fn set_bad_sources(&self, bad: FxHashMap<(ModuleId, Symbol), PathBuf>) {
         self.has_bad_sources
             .store(!bad.is_empty(), Ordering::Release);
         *self.bad_sources.write() = bad;
     }
 
     pub fn bad_source(&self, class: ClassId) -> Option<PathBuf> {
-        self.bad_source_named(self.class_name(class))
-    }
-
-    pub fn bad_source_named(&self, name: Symbol) -> Option<PathBuf> {
         if !self.has_bad_sources.load(Ordering::Acquire) {
             return None;
         }
-        self.bad_sources.read().get(&name).cloned()
+        let entry = self.class_entry(class);
+        if entry.defined.get().is_some() {
+            return None;
+        }
+        self.bad_sources
+            .read()
+            .get(&(entry.module, entry.name))
+            .cloned()
+    }
+
+    pub fn bad_source_named(&self, module: ModuleId, name: &str) -> Option<PathBuf> {
+        if !self.has_bad_sources.load(Ordering::Acquire) {
+            return None;
+        }
+        self.bad_sources
+            .read()
+            .get(&(module, Symbol::intern(name)))
+            .cloned()
     }
 
     pub fn request_source(&self, name: Symbol, path: PathBuf) {
@@ -3538,7 +3555,7 @@ impl Model {
         let available = |name: &str| {
             self.is_defined(module, name)
                 || (self.class_available(module, name)
-                    && self.bad_source_named(Symbol::intern(name)).is_none())
+                    && self.bad_source_named(module, name).is_none())
         };
         let present = |c: ClassId| -> Option<bool> {
             let entry = self.class_entry(c);
@@ -3552,11 +3569,20 @@ impl Model {
             {
                 return Some(true);
             }
-            if self.bad_source_named(entry.name).is_some() {
+            if self
+                .bad_source_named(entry.module, entry.name.as_str())
+                .is_some()
+            {
                 return Some(false);
             }
             match self.locate_name(entry.module, entry.name) {
-                (_, Some(_)) => None,
+                (_, Some(path)) => {
+                    let mut owners = self.owner_sources.lock();
+                    if !owners.iter().any(|(n, p)| *n == entry.name && *p == path) {
+                        owners.push((entry.name, path));
+                    }
+                    None
+                }
                 (ClassSource::Missing, None) => Some(false),
                 _ => Some(true),
             }
@@ -3620,7 +3646,7 @@ impl Model {
                     flat,
                     full: full_name,
                     simple: simple_name,
-                    bad_source: self.bad_source_named(flat),
+                    bad_source: self.bad_source_named(module, flat.as_str()),
                 });
             }
         }

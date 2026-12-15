@@ -1087,7 +1087,8 @@ pub fn compile(
     let mut known: Option<FxHashMap<PathBuf, Option<FileId>>> = None;
     let mut implicit_diagnostics: Vec<Diagnostic> = Vec::new();
     let mut requested_classes: Vec<(merapi_span::Symbol, FileId)> = Vec::new();
-    let mut bad_sources: FxHashMap<merapi_span::Symbol, PathBuf> = FxHashMap::default();
+    let mut bad_sources: FxHashMap<(merapi_model::ModuleId, merapi_span::Symbol), PathBuf> =
+        FxHashMap::default();
     let mut discovery: Option<FxHashSet<FileId>> = None;
     let text_blocks = reporter
         .lint
@@ -1921,7 +1922,8 @@ pub fn compile(
                         matches!(model.source(c), merapi_model::ClassSource::Source(_))
                     });
                     if !defined {
-                        bad_sources.insert(*name, sources.get(*file).path().to_path_buf());
+                        bad_sources
+                            .insert((module, *name), sources.get(*file).path().to_path_buf());
                     }
                 }
             }
@@ -2024,14 +2026,10 @@ pub fn compile(
         }
         reporter.flush();
         reporter.error_count();
-        let mut late_bad_sources: Vec<(String, Diagnostic)> = Vec::new();
-        for (name, shown, d) in bad_source_errors {
-            if bad_sources.contains_key(&name) {
-                late_bad_sources.push((shown, d));
-            } else {
-                reporter.emit(&[d]);
-            }
-        }
+        let late_bad_sources: Vec<(String, Diagnostic)> = bad_source_errors
+            .into_iter()
+            .map(|(_, shown, d)| (shown, d))
+            .collect();
         let types = Types::with(&model, &sources_db.syms, Some(&mtypes));
         let mut todo = Vec::new();
         let mut attributed: Vec<_> = attributed.into_iter().flatten().collect();
@@ -2438,13 +2436,15 @@ pub fn compile(
                 .binary_flat_names
                 .load(std::sync::atomic::Ordering::Relaxed);
         let mut lowered: Vec<Vec<Diagnostic>> = vec![Vec::new(); results.len()];
+        let pending_bad = late_bad_sources.len();
         for (k, attr_part) in schedule {
             if !attr_part {
                 let Some((((i, a), flow), ecj)) = results[k].take() else {
                     continue;
                 };
                 let lower = std::mem::take(&mut lowered[k]);
-                if (options.ecj.is_some() || !stop(CompileState::Flow, reporter.error_count()))
+                if (options.ecj.is_some()
+                    || !stop(CompileState::Flow, reporter.error_count() + pending_bad))
                     && let Some((flow, warn)) = flow
                 {
                     if let Some((_, tainted)) = &use_index {
@@ -2476,7 +2476,7 @@ pub fn compile(
                     } else {
                         reporter.emit(&flow);
                     }
-                    if !stop(CompileState::Flow, reporter.error_count()) {
+                    if !stop(CompileState::Flow, reporter.error_count() + pending_bad) {
                         let find: Vec<Diagnostic> = a
                             .find
                             .into_iter()
@@ -2491,11 +2491,14 @@ pub fn compile(
                             .collect();
                         reporter.emit(&find);
                     }
-                    if jdk < 25 || !stop(CompileState::Warn, reporter.error_count()) {
+                    if jdk < 25 || !stop(CompileState::Warn, reporter.error_count() + pending_bad) {
                         reporter.emit(&warn);
                     }
                 }
-                if !stop(CompileState::TransTypes, reporter.error_count()) {
+                if !stop(
+                    CompileState::TransTypes,
+                    reporter.error_count() + pending_bad,
+                ) {
                     reporter.emit(&lower);
                 }
                 reporter.emit(&ecj);
@@ -2504,7 +2507,7 @@ pub fn compile(
                         || !ecj_error_files
                             .contains(&sources_db.files[sources_db.classes()[i].file].file)
                 } else {
-                    reporter.error_count() == 0
+                    (reporter.error_count() + pending_bad) == 0
                 };
                 if push_todo && !stop(CompileState::TransTypes, 0) {
                     let units: Vec<merapi_check::ir::ClassUnit> = a
@@ -2535,7 +2538,7 @@ pub fn compile(
                                 &sources.get(unit.file),
                                 &opts,
                                 &failed,
-                                reporter.error_count() > 0,
+                                (reporter.error_count() + pending_bad) > 0,
                             )
                         {
                             reporter.emit(

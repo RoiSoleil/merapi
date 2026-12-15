@@ -1142,3 +1142,43 @@ fn upgrade_module_path_and_system_match_javac() {
     }
     compare_all(&jdk, root, &cases);
 }
+
+#[test]
+fn bad_source_file_is_scoped_to_its_module() {
+    let Some(jdk) = jdk::latest() else {
+        eprintln!("no JDK found: bad source module test skipped");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let dir = root.join("bad-source-module");
+    let msrc = dir.join("msrc");
+    write(&msrc, "ma/module-info.java", "module ma {}\n");
+    write(&msrc, "ma/p/A.java", "package p;\nclass Other {}\n");
+    write(&msrc, "mb/module-info.java", "module mb { exports p; }\n");
+    write(&msrc, "mb/p/A.java", "package p;\npublic class A {}\n");
+    write(&msrc, "mc/module-info.java", "module mc { requires mb; }\n");
+    let z = write(
+        &msrc,
+        "mc/r/Z.java",
+        "package r;\nclass Z { p.A a; Object o = new p.A(); }\n",
+    );
+    let u = write(&msrc, "ma/p/U.java", "package p;\nclass U { A a; }\n");
+    let module_path = msrc.display().to_string();
+    let case = Fixture {
+        name: "bad-source-module".to_string(),
+        dir,
+        sources: vec![z, u],
+        options: vec![
+            "-XDrawDiagnostics".to_string(),
+            "--module-source-path".to_string(),
+            module_path,
+        ],
+        main: None,
+        program_args: Vec::new(),
+        min_jdk: None,
+        max_jdk: None,
+        exact_stderr: false,
+    };
+    compare_all(&jdk, root, &[(case, None)]);
+}

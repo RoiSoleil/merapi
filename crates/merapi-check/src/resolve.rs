@@ -1364,6 +1364,7 @@ impl Attr<'_, '_> {
                 let module = self.cx.sources.files[file_index].module;
                 let found = self.cx.sources.find(model, file_index, &internal);
                 if found.is_none()
+                    && model.bad_source_named(module, &internal).is_some()
                     && let Some(d) = crate::enter::bad_class_file(
                         model,
                         model.enter_class(module, &internal),
