@@ -554,6 +554,11 @@ impl<'t, 'a> Lowering<'t, 'a> {
             flags = Flags(flags.0 | Flags::STRICT.0);
         }
         let mut body = l.body;
+        if l.expression
+            && let Some(s) = body.stmts.first()
+        {
+            body.end = s.pos;
+        }
         {
             let mut inner = Ctx {
                 table: &mut table,

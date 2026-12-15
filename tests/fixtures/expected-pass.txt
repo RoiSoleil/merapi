@@ -85,6 +85,7 @@ basic/enum-features
 basic/enum-switch
 basic/erasure-cast-protected-from-inner
 basic/explicit-type-arg-class-bound
+basic/expression-lambda-return-line
 basic/failcomplete-synthesized-interface
 basic/fbounded-intersection-mixins
 basic/fbounded-mutual-uninferred-vars
