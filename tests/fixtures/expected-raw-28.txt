@@ -90,6 +90,7 @@ basic/failcomplete-synthesized-interface
 basic/fbounded-intersection-mixins
 basic/fbounded-mutual-uninferred-vars
 basic/fbounded-uninferred-vars
+basic/field-init-decl-line
 basic/fields-compound
 basic/final-constant-locals-not-stored
 basic/flexible-ctor

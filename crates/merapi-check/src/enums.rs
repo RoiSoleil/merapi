@@ -217,6 +217,7 @@ pub fn values_init(cx: &ClassCx<'_>, pos: TextSize) -> (Initializer, FieldUnit) 
             field,
             value: call,
             pos,
+            start: pos,
             locals: Vec::new(),
             frame: 0,
         },

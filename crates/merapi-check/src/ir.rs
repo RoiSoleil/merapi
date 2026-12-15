@@ -700,6 +700,7 @@ pub enum Initializer {
         field: MemberRef,
         value: Expr,
         pos: TextSize,
+        start: TextSize,
         locals: Vec<LocalVar>,
         frame: u32,
     },

@@ -3030,6 +3030,7 @@ pub fn attribute_with<'a>(
                 field,
                 value,
                 pos,
+                start: pos,
                 frame: attr.frame,
                 locals: attr.locals,
             });
@@ -3153,6 +3154,7 @@ pub fn attribute_with<'a>(
                             },
                             value,
                             pos: field_pos,
+                            start: start(f.syntax()),
                             frame: attr.frame,
                             locals: attr.locals,
                         });

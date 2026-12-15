@@ -49,7 +49,7 @@ fn flat_init_end(unit: &ClassUnit, m: &MethodUnit, opts: &CodegenOptions) -> Opt
         .rev()
         .find(|i| !i.is_static())
         .map(|i| match i {
-            Initializer::Field { pos, .. } => *pos,
+            Initializer::Field { start, .. } => *start,
             Initializer::Block { body, .. } => body.end,
         })
 }
@@ -1268,11 +1268,12 @@ fn gen_instance_inits<'u>(g: &mut MethodGen<'_, 'u>, unit: &'u ClassUnit, fields
                 field,
                 value,
                 pos,
+                start,
                 locals,
                 ..
             } if fields => {
                 g.enter_table(locals);
-                g.gen_field_init(field, value, false, *pos);
+                g.gen_field_init(field, value, false, *pos, *start);
                 g.leave_table();
             }
             Initializer::Block { locals, body, .. } if !fields => {
@@ -1297,11 +1298,13 @@ fn gen_initializers<'u>(g: &mut MethodGen<'_, 'u>, unit: &'u ClassUnit, statics:
                 field,
                 value,
                 pos,
+                start,
                 locals,
                 ..
             } => {
                 g.enter_table(locals);
-                g.gen_field_init(field, value, *is_static, *pos);
+                let decl = if *is_static { *pos } else { *start };
+                g.gen_field_init(field, value, *is_static, *pos, decl);
                 g.leave_table();
             }
             Initializer::Block { locals, body, .. } => {

@@ -1413,11 +1413,12 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         value: &'u Expr,
         is_static: bool,
         pos: TextSize,
+        decl: TextSize,
     ) {
         let Some(start) = self.probe_start() else {
-            return self.gen_field_init_inner(field, value, is_static, pos);
+            return self.gen_field_init_inner(field, value, is_static, decl);
         };
-        self.gen_field_init_inner(field, value, is_static, pos);
+        self.gen_field_init_inner(field, value, is_static, decl);
         self.probe_end(start, pos);
     }
 
