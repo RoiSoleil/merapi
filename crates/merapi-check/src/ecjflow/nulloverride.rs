@@ -12,6 +12,7 @@ use crate::ir::{ClassUnit, MethodKind};
 
 struct Param {
     name: String,
+    name_range: TextRange,
     type_range: TextRange,
     anno_start: Option<merapi_span::TextSize>,
 }
@@ -22,9 +23,20 @@ struct Decl {
     params: Vec<Param>,
 }
 
+#[derive(Clone, Default)]
+struct Info {
+    tag: u8,
+    origin: String,
+}
+
+struct State {
+    ret: u8,
+    params: Vec<u8>,
+    infos: Vec<Info>,
+}
+
 struct Verifier<'a, 'b> {
     n: &'b Nulls<'a>,
-    mt: &'b merapi_types::Types<'a>,
     file: FileId,
     out: Vec<Diagnostic>,
 }
@@ -36,12 +48,7 @@ fn is_type(kind: merapi_syntax::SyntaxKind) -> bool {
     )
 }
 
-pub(super) fn check_unit(
-    n: &Nulls<'_>,
-    sources: &Sources,
-    mt: &merapi_types::Types<'_>,
-    unit: &ClassUnit,
-) -> Vec<Diagnostic> {
+pub(super) fn check_unit(n: &Nulls<'_>, sources: &Sources, unit: &ClassUnit) -> Vec<Diagnostic> {
     let Some(index) = sources.class_index(unit.class) else {
         return Vec::new();
     };
@@ -52,7 +59,6 @@ pub(super) fn check_unit(
     let root = node.ancestors().last().unwrap_or_else(|| node.clone());
     let mut v = Verifier {
         n,
-        mt,
         file: unit.file,
         out: Vec::new(),
     };
@@ -135,6 +141,7 @@ fn method_decl(n: &Nulls<'_>, sources: &Sources, file_index: usize, node: &Synta
                 .and_then(|m| first_null_annotation(n, sources, file_index, &m, MASK));
             params.push(Param {
                 name: name.text().to_string(),
+                name_range: name.text_range(),
                 type_range: range,
                 anno_start,
             });
@@ -148,14 +155,7 @@ fn method_decl(n: &Nulls<'_>, sources: &Sources, file_index: usize, node: &Synta
 }
 
 fn nullness(n: &Nulls<'_>, nt: &NType) -> u8 {
-    let tag = nt.tag & MASK;
-    if tag != 0 {
-        return tag;
-    }
-    match nt.kind {
-        NKind::Var(v) if n.type_use => n.var_tag(v) & NONNULL,
-        _ => 0,
-    }
+    n.top_nullness(nt)
 }
 
 fn first_null_annotation(
@@ -172,107 +172,142 @@ fn first_null_annotation(
         .map(|a| a.text_range().start())
 }
 
-impl Verifier<'_, '_> {
-    fn overridden(
-        &self,
-        c: ClassId,
-        id: MethodId,
-        name: &str,
-        len: usize,
-    ) -> Vec<(ClassId, usize)> {
-        let mut out = Vec::new();
-        let mut seen = Vec::new();
-        self.find_all(c, c, id, name, len, &mut seen, &mut out);
-        out
-    }
+pub(super) fn overridden(n: &Nulls<'_>, c: ClassId, id: MethodId) -> Vec<(ClassId, usize)> {
+    let mut out = Vec::new();
+    let (Some(mt), Some(info)) = (n.mt, n.model.method(id)) else {
+        return out;
+    };
+    let (name, len) = (info.name, info.params.len());
+    let mut seen = Vec::new();
+    find_all(n, mt, c, c, id, name.as_str(), len, &mut seen, &mut out);
+    out
+}
 
-    #[allow(clippy::too_many_arguments)]
-    fn find_all(
-        &self,
-        origin: ClassId,
-        current: ClassId,
-        id: MethodId,
-        name: &str,
-        len: usize,
-        seen: &mut Vec<ClassId>,
-        out: &mut Vec<(ClassId, usize)>,
-    ) {
-        let object = self.n.model.object_class();
-        if current == object {
-            return;
-        }
-        let Ok(info) = self.n.model.complete(current) else {
-            return;
-        };
-        let superclass = match &info.superclass {
-            Some(merapi_model::Type::Class(ct)) => Some(ct.class),
-            None if info.flags.contains(Flags::INTERFACE) => Some(object),
-            _ => None,
-        };
-        let Some(superclass) = superclass else {
-            return;
-        };
-        self.collect(origin, superclass, id, name, len, seen, out);
-        for t in info.interfaces.iter() {
-            if let merapi_model::Type::Class(ct) = t
-                && !seen.contains(&ct.class)
-            {
-                seen.push(ct.class);
-                self.collect(origin, ct.class, id, name, len, seen, out);
-            }
+#[allow(clippy::too_many_arguments)]
+fn find_all(
+    n: &Nulls<'_>,
+    mt: &merapi_types::Types<'_>,
+    origin: ClassId,
+    current: ClassId,
+    id: MethodId,
+    name: &str,
+    len: usize,
+    seen: &mut Vec<ClassId>,
+    out: &mut Vec<(ClassId, usize)>,
+) {
+    let object = n.model.object_class();
+    if current == object {
+        return;
+    }
+    let Ok(info) = n.model.complete(current) else {
+        return;
+    };
+    let superclass = match &info.superclass {
+        Some(merapi_model::Type::Class(ct)) => Some(ct.class),
+        None if info.flags.contains(Flags::INTERFACE) => Some(object),
+        _ => None,
+    };
+    let Some(superclass) = superclass else {
+        return;
+    };
+    collect(n, mt, origin, superclass, id, name, len, seen, out);
+    for t in info.interfaces.iter() {
+        if let merapi_model::Type::Class(ct) = t
+            && !seen.contains(&ct.class)
+        {
+            seen.push(ct.class);
+            collect(n, mt, origin, ct.class, id, name, len, seen, out);
         }
     }
+}
 
-    #[allow(clippy::too_many_arguments)]
-    fn collect(
-        &self,
-        origin: ClassId,
-        sup: ClassId,
-        id: MethodId,
-        name: &str,
-        len: usize,
-        seen: &mut Vec<ClassId>,
-        out: &mut Vec<(ClassId, usize)>,
-    ) {
-        let Ok(info) = self.n.model.complete(sup) else {
-            return;
-        };
-        let mut added = false;
-        for (i, m) in info.methods.iter().enumerate() {
-            if m.name.as_str() != name
-                || m.params.len() != len
-                || m.flags.contains(Flags::STATIC)
-                || m.is_constructor()
-            {
-                continue;
-            }
-            let other = MethodId {
-                class: sup,
-                index: i as u32,
-            };
-            if self.mt.overrides(id, other, origin, false) {
-                out.push((sup, i));
-                added = true;
-            }
+#[allow(clippy::too_many_arguments)]
+fn collect(
+    n: &Nulls<'_>,
+    mt: &merapi_types::Types<'_>,
+    origin: ClassId,
+    sup: ClassId,
+    id: MethodId,
+    name: &str,
+    len: usize,
+    seen: &mut Vec<ClassId>,
+    out: &mut Vec<(ClassId, usize)>,
+) {
+    let Ok(info) = n.model.complete(sup) else {
+        return;
+    };
+    let mut added = false;
+    for (i, m) in info.methods.iter().enumerate() {
+        if m.name.as_str() != name
+            || m.params.len() != len
+            || m.flags.contains(Flags::STATIC)
+            || m.is_constructor()
+        {
+            continue;
         }
-        if !added {
-            self.find_all(origin, sup, id, name, len, seen, out);
+        let other = MethodId {
+            class: sup,
+            index: i as u32,
+        };
+        if mt.overrides(id, other, origin, false) {
+            out.push((sup, i));
+            added = true;
         }
     }
+    if !added {
+        find_all(n, mt, origin, sup, id, name, len, seen, out);
+    }
+}
 
-    fn declared(&self, c: ClassId) -> NType {
+pub(super) fn declared(n: &Nulls<'_>, c: ClassId) -> NType {
+    NType::plain(NKind::Class {
+        class: c,
+        args: n
+            .class_params(c)
+            .into_iter()
+            .map(|v| NType::plain(NKind::Var(v)))
+            .collect(),
+        outer: None,
+    })
+}
+
+pub(super) fn inherited_view(
+    n: &Nulls<'_>,
+    c: ClassId,
+    type_params: &[TypeVarId],
+    sup: ClassId,
+    index: usize,
+) -> Option<(NType, std::rc::Rc<MethodNulls>, NType, Vec<NType>)> {
+    let sinfo = n.model.complete(sup).ok()?;
+    let sm = sinfo.methods.get(index)?;
+    let inherited = n.method(sup, sm.name, sm.descriptor)?;
+    let sup_nt = n.as_super(&declared(n, c), sup).unwrap_or_else(|| {
         NType::plain(NKind::Class {
-            class: c,
-            args: self
-                .n
-                .class_params(c)
-                .into_iter()
-                .map(|v| NType::plain(NKind::Var(v)))
-                .collect(),
+            class: sup,
+            args: Vec::new(),
             outer: None,
         })
+    });
+    let mut map: Vec<(TypeVarId, NType)> = match &sup_nt.kind {
+        NKind::Class { args, .. } if args.len() == sinfo.type_params.len() => sinfo
+            .type_params
+            .iter()
+            .copied()
+            .zip(args.iter().cloned())
+            .collect(),
+        _ => Vec::new(),
+    };
+    if sm.type_params.len() == type_params.len() {
+        for (a, b) in sm.type_params.iter().zip(type_params) {
+            map.push((*a, n.from_type(&merapi_model::Type::TypeVar(*b))));
+        }
     }
+    let ret = n.subst(&inherited.ret, &map);
+    let params = inherited.params.iter().map(|p| n.subst(p, &map)).collect();
+    Some((sup_nt, inherited, ret, params))
+}
 
+impl Verifier<'_, '_> {
     fn check_method(
         &mut self,
         c: ClassId,
@@ -294,7 +329,7 @@ impl Verifier<'_, '_> {
             return;
         };
         let len = info.params.len();
-        let supers = self.overridden(c, id, name.as_str(), len);
+        let supers = overridden(n, c, id);
         if supers.is_empty() {
             return;
         }
@@ -313,10 +348,27 @@ impl Verifier<'_, '_> {
             })
             .collect();
         let type_params = info.type_params.to_vec();
+        let mut state = State {
+            ret: if n.type_use {
+                nullness(n, &explicit.ret)
+            } else {
+                explicit.decl_tag & MASK
+            },
+            params: (0..len)
+                .map(|i| {
+                    if n.type_use {
+                        explicit.params.get(i).map_or(0, |p| nullness(n, p))
+                    } else {
+                        explicit.param_decl_tags.get(i).copied().unwrap_or(0) & MASK
+                    }
+                })
+                .collect(),
+            infos: vec![Info::default(); len + 1],
+        };
         for (sup, index) in supers.into_iter().rev() {
             self.check_against(
                 c,
-                &explicit,
+                &mut state,
                 &effective,
                 ret_default,
                 &param_defaults,
@@ -332,7 +384,7 @@ impl Verifier<'_, '_> {
     fn check_against(
         &mut self,
         c: ClassId,
-        explicit: &MethodNulls,
+        state: &mut State,
         effective: &MethodNulls,
         ret_default: bool,
         param_defaults: &[bool],
@@ -342,38 +394,19 @@ impl Verifier<'_, '_> {
         decl: &Decl,
     ) {
         let n = self.n;
-        let Ok(sinfo) = n.model.complete(sup) else {
+        let Some((sup_nt, inherited, inh_ret, inh_params)) =
+            inherited_view(n, c, type_params, sup, index)
+        else {
             return;
         };
-        let Some(sm) = sinfo.methods.get(index) else {
+        let Some(sm) = n
+            .model
+            .complete(sup)
+            .ok()
+            .and_then(|i| i.methods.get(index).cloned())
+        else {
             return;
         };
-        let Some(inherited) = n.method(sup, sm.name, sm.descriptor) else {
-            return;
-        };
-        let sup_nt = n.as_super(&self.declared(c), sup).unwrap_or_else(|| {
-            NType::plain(NKind::Class {
-                class: sup,
-                args: Vec::new(),
-                outer: None,
-            })
-        });
-        let mut map: Vec<(TypeVarId, NType)> = match &sup_nt.kind {
-            NKind::Class { args, .. } if args.len() == sinfo.type_params.len() => sinfo
-                .type_params
-                .iter()
-                .copied()
-                .zip(args.iter().cloned())
-                .collect(),
-            _ => Vec::new(),
-        };
-        if sm.type_params.len() == type_params.len() {
-            for (a, b) in sm.type_params.iter().zip(type_params) {
-                map.push((*a, n.from_type(&merapi_model::Type::TypeVar(*b))));
-            }
-        }
-        let inh_ret = n.subst(&inherited.ret, &map);
-        let inh_params: Vec<NType> = inherited.params.iter().map(|p| n.subst(p, &map)).collect();
         let declaring = n.render_plain(&sup_nt, true);
         let type_use = n.type_use;
         let reach = |a: TypeVarId, b: TypeVarId| n.var_reaches(a, b);
@@ -389,14 +422,19 @@ impl Verifier<'_, '_> {
             } else {
                 inherited.decl_tag & MASK
             };
-            let mut cur_bits = if type_use {
-                nullness(n, &explicit.ret)
-            } else {
-                explicit.decl_tag & MASK
-            };
-            if cur_bits == 0 && ret_default && (!type_use || effective.ret.accepts_default()) {
-                cur_bits = NONNULL;
+            if state.ret == 0 {
+                if n.env.options.inherit && inh_bits != 0 {
+                    if ret_default && inh_bits == NULLABLE {
+                        self.conflicting_default(ret_range, &declaring);
+                    }
+                    self.record_deferred(ret_range, &mut state.infos[0], inh_bits, &declaring);
+                    break 'ret;
+                }
+                if ret_default && (!type_use || effective.ret.accepts_default()) {
+                    state.ret = NONNULL;
+                }
             }
+            let cur_bits = state.ret;
             let mismatch = (inh_bits & NONNULL != 0 && cur_bits != NONNULL)
                 || (type_use
                     && nulls::analyse(
@@ -455,17 +493,25 @@ impl Verifier<'_, '_> {
             } else {
                 inherited.param_decl_tags.get(i).copied().unwrap_or(0) & MASK
             };
-            let mut cur_nn = if type_use {
-                explicit.params.get(i).map_or(0, |p| nullness(n, p))
-            } else {
-                explicit.param_decl_tags.get(i).copied().unwrap_or(0) & MASK
-            };
-            if cur_nn == 0
-                && param_defaults.get(i).copied().unwrap_or(false)
-                && (!type_use || cur_eff.accepts_default())
-            {
-                cur_nn = NONNULL;
+            let param_default = param_defaults.get(i).copied().unwrap_or(false);
+            if state.params[i] == 0 {
+                if n.env.options.inherit && inh_nn != 0 {
+                    if param_default && inh_nn == NULLABLE {
+                        self.conflicting_default(param.name_range, &declaring);
+                    }
+                    self.record_deferred(
+                        param.type_range,
+                        &mut state.infos[i + 1],
+                        inh_nn,
+                        &declaring,
+                    );
+                    continue;
+                }
+                if param_default && (!type_use || cur_eff.accepts_default()) {
+                    state.params[i] = NONNULL;
+                }
             }
+            let cur_nn = state.params[i];
             if inh_nn != NONNULL && cur_nn == NONNULL {
                 let start = param.anno_start.unwrap_or(param.type_range.start());
                 let range = TextRange::new(start, param.type_range.end());
@@ -517,6 +563,41 @@ impl Verifier<'_, '_> {
                     vec![param.name.clone(), declaring.clone(), n.render(inh, true)],
                 );
             }
+        }
+    }
+
+    fn conflicting_default(&mut self, range: TextRange, declaring: &str) {
+        let n = self.n;
+        self.report(
+            em::CONFLICTING_NULL_ANNOTATIONS,
+            range,
+            vec![
+                n.nonnull_name.clone(),
+                n.nullable_name.clone(),
+                declaring.to_string(),
+            ],
+        );
+    }
+
+    fn record_deferred(&mut self, range: TextRange, info: &mut Info, tag: u8, declaring: &str) {
+        if info.tag != 0 && info.tag != tag {
+            let name = |t: u8| {
+                if t == NONNULL {
+                    self.n.nonnull_name.clone()
+                } else {
+                    self.n.nullable_name.clone()
+                }
+            };
+            let args = vec![
+                name(info.tag),
+                info.origin.clone(),
+                name(tag),
+                declaring.to_string(),
+            ];
+            self.report(em::CONFLICTING_INHERITED_NULL_ANNOTATIONS, range, args);
+        } else {
+            info.tag = tag;
+            info.origin = declaring.to_string();
         }
     }
 

@@ -146,8 +146,19 @@ fn ecj_problems(jdk: &Jdk, dir: &Path, args: &[&str]) -> Vec<String> {
 }
 
 fn type_use_problems(jdk: &Jdk, name: &str, source: &str) -> Vec<String> {
+    type_use_problems_with(jdk, name, source, "-warn:+nullAnnot")
+}
+
+fn type_use_problems_with(jdk: &Jdk, name: &str, source: &str, warn: &str) -> Vec<String> {
     let work = tempfile::tempdir().unwrap();
-    let mut args = vec!["-warn:+nullAnnot".to_string(), "-cp".into(), "src".into()];
+    let mut args = vec![warn.to_string(), "-cp".into(), "src".into()];
+    let nnbd = "src/org/eclipse/jdt/annotation/NonNullByDefault.java";
+    write(
+        work.path(),
+        nnbd,
+        "package org.eclipse.jdt.annotation;\n\npublic @interface NonNullByDefault {}\n",
+    );
+    args.push(nnbd.into());
     args.extend(write_annotations(
         work.path(),
         "src",
@@ -422,6 +433,67 @@ fn inherited_implementations_keep_the_interface_null_contract() {
             "\tclass Z extends A implements I { }",
             "\t                ^",
             "The method m1(Object) from A cannot implement the corresponding method from I due to incompatible nullness constraints",
+        ]
+    );
+}
+
+const INHERITED_NULL_ANNOTATIONS: &str = r#"import org.eclipse.jdt.annotation.*;
+
+abstract class Super {
+    public abstract @NonNull Object compatible(@Nullable Object arg);
+}
+
+interface I {
+    @Nullable Object compatible(@NonNull Object arg);
+    @Nullable String name(@Nullable Object o);
+}
+
+@NonNullByDefault
+abstract class S extends Super implements I {
+    public Object compatible(Object arg) {
+        return this;
+    }
+
+    public String name(Object o) {
+        return o.toString();
+    }
+}
+"#;
+
+#[test]
+fn inherited_null_annotations_report_conflicts_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let compatible = "\tpublic Object compatible(Object arg) {";
+    let name = "\tpublic String name(Object o) {";
+    assert_eq!(
+        type_use_problems_with(
+            &jdk,
+            "S",
+            INHERITED_NULL_ANNOTATIONS,
+            "-warn:+nullAnnot,+inheritNullAnnot"
+        ),
+        [
+            compatible,
+            "\t       ^^^^^^",
+            "The default '@NonNull' conflicts with the inherited '@Nullable' annotation in the overridden method from I",
+            compatible,
+            "\t       ^^^^^^",
+            "Conflict between inherited null annotations '@Nullable' declared in I versus '@NonNull' declared in Super ",
+            compatible,
+            "\t                         ^^^^^^",
+            "Conflict between inherited null annotations '@NonNull' declared in I versus '@Nullable' declared in Super ",
+            compatible,
+            "\t                                ^^^",
+            "The default '@NonNull' conflicts with the inherited '@Nullable' annotation in the overridden method from Super",
+            name,
+            "\t       ^^^^^^",
+            "The default '@NonNull' conflicts with the inherited '@Nullable' annotation in the overridden method from I",
+            name,
+            "\t                          ^",
+            "The default '@NonNull' conflicts with the inherited '@Nullable' annotation in the overridden method from I",
         ]
     );
 }

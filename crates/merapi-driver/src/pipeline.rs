@@ -2127,6 +2127,9 @@ pub fn compile(
                             "org.eclipse.jdt.core.compiler.problem.syntacticNullAnalysisForFields",
                         ) == "enabled",
                         annotation_paths: c.annotation_paths.clone(),
+                        inherit: c
+                            .get("org.eclipse.jdt.core.compiler.annotation.inheritNullAnnotations")
+                            == "enabled",
                     },
                     units: attributed
                         .iter()

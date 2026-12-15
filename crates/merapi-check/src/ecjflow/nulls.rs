@@ -33,6 +33,7 @@ pub struct NullOptions {
     pub nonnull_by_default: Vec<String>,
     pub syntactic_fields: bool,
     pub annotation_paths: Vec<String>,
+    pub inherit: bool,
 }
 
 pub struct NullEnv<'a> {
@@ -134,6 +135,7 @@ pub struct Nulls<'a> {
     pub model: &'a Model,
     pub sources: &'a Sources,
     pub env: &'a NullEnv<'a>,
+    pub mt: Option<&'a merapi_types::Types<'a>>,
     pub type_use: bool,
     pub nonnull_name: String,
     pub nullable_name: String,
@@ -152,6 +154,13 @@ type ExternalCache = FxHashMap<ClassId, Option<Rc<FxHashMap<String, String>>>>;
 
 const TAG_NNBD: u8 = 4;
 
+#[derive(Clone, Copy)]
+enum Slot {
+    Unset,
+    Tag(u8, Option<ClassId>),
+    Conflict,
+}
+
 type BoundAnnotation = (Vec<(u8, u8)>, u8, Option<ClassId>);
 
 fn simple(name: &str) -> String {
@@ -166,7 +175,12 @@ fn internal(name: &str) -> String {
 }
 
 impl<'a> Nulls<'a> {
-    pub fn new(model: &'a Model, sources: &'a Sources, env: &'a NullEnv<'a>) -> Nulls<'a> {
+    pub fn new(
+        model: &'a Model,
+        sources: &'a Sources,
+        env: &'a NullEnv<'a>,
+        mt: Option<&'a merapi_types::Types<'a>>,
+    ) -> Nulls<'a> {
         let nonnull_name = env
             .options
             .nonnull
@@ -183,6 +197,7 @@ impl<'a> Nulls<'a> {
             model,
             sources,
             env,
+            mt,
             type_use: false,
             nonnull_name,
             nullable_name,
@@ -646,11 +661,7 @@ impl<'a> Nulls<'a> {
         if tag == MASK { 0 } else { tag }
     }
 
-    fn var_bound_annotations(
-        &self,
-        v: TypeVarId,
-        sub: u8,
-    ) -> Vec<BoundAnnotation> {
+    fn var_bound_annotations(&self, v: TypeVarId, sub: u8) -> Vec<BoundAnnotation> {
         let mut out = Vec::new();
         match self.model.type_var_info(v).map(|i| i.owner) {
             Some(TypeVarOwner::Class(c)) => {
@@ -1235,6 +1246,98 @@ impl<'a> Nulls<'a> {
         self.compute_method_with(c, name, desc, true)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn inherit_slots(
+        &self,
+        owner: ClassId,
+        index: usize,
+        type_params: &[TypeVarId],
+        (ret, decl_tag): (&NType, u8),
+        (params, param_decl_tags): (&[NType], &[u8]),
+        bits: u32,
+        param_bits: &[u32],
+    ) -> Vec<Slot> {
+        let mut slots = vec![Slot::Unset; params.len() + 1];
+        let id = merapi_model::MethodId {
+            class: owner,
+            index: index as u32,
+        };
+        let supers = super::nulloverride::overridden(self, owner, id);
+        if supers.is_empty() {
+            return slots;
+        }
+        let tag_of = |nt: &NType, decl: u8| -> u8 {
+            if self.type_use {
+                self.top_nullness(nt)
+            } else {
+                decl & MASK
+            }
+        };
+        let mut ret_state = tag_of(ret, decl_tag);
+        let mut states: Vec<u8> = params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| tag_of(p, param_decl_tags.get(i).copied().unwrap_or(0)))
+            .collect();
+        let record = |slot: &mut Slot, tag: u8, anno: Option<ClassId>| {
+            *slot = match *slot {
+                Slot::Unset => Slot::Tag(tag, anno),
+                Slot::Tag(t, _) if t != tag => Slot::Conflict,
+                other => other,
+            };
+        };
+        for (sup, si) in supers.into_iter().rev() {
+            let Some((_, inh, inh_ret, inh_params)) =
+                super::nulloverride::inherited_view(self, owner, type_params, sup, si)
+            else {
+                continue;
+            };
+            if ret.is_reference() && ret_state == 0 {
+                let t = tag_of(&inh_ret, inh.decl_tag);
+                if t != 0 {
+                    record(&mut slots[0], t, inh_ret.anno);
+                } else if bits != UNSPECIFIED
+                    && bits & LOC_RETURN != 0
+                    && (!self.type_use || ret.accepts_default())
+                {
+                    ret_state = NONNULL;
+                }
+            }
+            for (i, p) in params.iter().enumerate() {
+                if !p.is_reference() || states[i] != 0 {
+                    continue;
+                }
+                let Some(ip) = inh_params.get(i) else {
+                    continue;
+                };
+                let t = tag_of(ip, inh.param_decl_tags.get(i).copied().unwrap_or(0));
+                if t != 0 {
+                    record(&mut slots[i + 1], t, ip.anno);
+                    continue;
+                }
+                let pb = param_bits.get(i).copied().unwrap_or(0);
+                if pb != UNSPECIFIED
+                    && pb & LOC_PARAMETER != 0
+                    && (!self.type_use || p.accepts_default())
+                {
+                    states[i] = NONNULL;
+                }
+            }
+        }
+        slots
+    }
+
+    pub fn top_nullness(&self, nt: &NType) -> u8 {
+        let tag = nt.tag & MASK;
+        if tag != 0 {
+            return tag;
+        }
+        match nt.kind {
+            NKind::Var(v) if self.type_use => self.var_tag(v) & NONNULL,
+            _ => 0,
+        }
+    }
+
     pub fn method_explicit(&self, c: ClassId, name: Symbol, desc: Symbol) -> Option<MethodNulls> {
         self.compute_method_with(c, name, desc, false)
     }
@@ -1445,9 +1548,6 @@ impl<'a> Nulls<'a> {
         } else {
             self.method_default(owner, name, desc)
         };
-        if !m.is_constructor() {
-            self.apply_defaults(&mut ret, bits, LOC_RETURN);
-        }
         let param_bits: Vec<u32> = (0..params.len())
             .map(|i| {
                 if compact || !defaults {
@@ -1457,24 +1557,82 @@ impl<'a> Nulls<'a> {
                 }
             })
             .collect();
-        for (p, pb) in params.iter_mut().zip(&param_bits) {
-            self.apply_defaults(p, *pb, LOC_PARAMETER);
+        let mut suppressed = vec![false; params.len() + 1];
+        if defaults
+            && !compact
+            && self.env.options.inherit
+            && !m.is_constructor()
+            && !m.flags.contains(Flags::STATIC)
+            && owner != self.model.object_class()
+        {
+            let slots = self.inherit_slots(
+                owner,
+                index,
+                &m.type_params,
+                (&ret, decl_tag),
+                (&params, &param_decl_tags),
+                bits,
+                &param_bits,
+            );
+            for (k, slot) in slots.into_iter().enumerate() {
+                match slot {
+                    Slot::Unset => {}
+                    Slot::Conflict => suppressed[k] = true,
+                    Slot::Tag(tag, anno) => {
+                        let (nt, dt) = if k == 0 {
+                            (&mut ret, &mut decl_tag)
+                        } else {
+                            (&mut params[k - 1], &mut param_decl_tags[k - 1])
+                        };
+                        if self.type_use {
+                            nt.tag = tag;
+                            nt.anno = anno;
+                        } else {
+                            *dt = tag;
+                            nt.tag |= tag;
+                        }
+                    }
+                }
+            }
+        }
+        if !m.is_constructor() {
+            if suppressed[0] {
+                self.apply_nested_defaults(&mut ret, bits);
+            } else {
+                self.apply_defaults(&mut ret, bits, LOC_RETURN);
+            }
+        }
+        for (i, (p, pb)) in params.iter_mut().zip(&param_bits).enumerate() {
+            if suppressed[i + 1] {
+                if *pb != UNSPECIFIED && *pb != 0 {
+                    self.apply_nested_defaults(p, *pb);
+                }
+            } else {
+                self.apply_defaults(p, *pb, LOC_PARAMETER);
+            }
         }
         if !self.type_use {
             if bits != UNSPECIFIED
                 && bits & LOC_RETURN != 0
                 && decl_tag == 0
+                && !suppressed[0]
                 && ret.is_reference()
                 && !m.is_constructor()
             {
                 decl_tag = NONNULL;
             }
-            for ((p, t), pb) in params
+            for (i, ((p, t), pb)) in params
                 .iter()
                 .zip(param_decl_tags.iter_mut())
                 .zip(&param_bits)
+                .enumerate()
             {
-                if *pb != UNSPECIFIED && pb & LOC_PARAMETER != 0 && *t == 0 && p.is_reference() {
+                if *pb != UNSPECIFIED
+                    && pb & LOC_PARAMETER != 0
+                    && *t == 0
+                    && !suppressed[i + 1]
+                    && p.is_reference()
+                {
                     *t = NONNULL;
                 }
             }

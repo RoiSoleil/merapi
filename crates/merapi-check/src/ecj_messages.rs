@@ -547,6 +547,16 @@ pub const INHERITED_PARAMETER_LACKING_NON_NULL_ANNOTATION: MessageKey = ecj(
     "Parameter {0} of method {1} lacks a @{3} annotation as specified in type {2}",
 );
 
+pub const CONFLICTING_NULL_ANNOTATIONS: MessageKey = ecj(
+    "W4636",
+    "The default '@{0}' conflicts with the inherited '@{1}' annotation in the overridden method from {2}",
+);
+
+pub const CONFLICTING_INHERITED_NULL_ANNOTATIONS: MessageKey = ecj(
+    "W4637",
+    "Conflict between inherited null annotations '@{0}' declared in {1} versus '@{2}' declared in {3} ",
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

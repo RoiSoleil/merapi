@@ -44,7 +44,7 @@ pub fn analyse(
     owning: Option<(&str, &str)>,
     null_env: Option<&nulls::NullEnv<'_>>,
 ) -> Analysis {
-    let null_ctx = null_env.map(|env| nulls::Nulls::new(types.model, sources, env));
+    let null_ctx = null_env.map(|env| nulls::Nulls::new(types.model, sources, env, types.mt));
     let names = owning.map(|(o, n)| facts::OwningNames {
         sources,
         model: types.model,
@@ -126,9 +126,9 @@ pub fn analyse(
         }
         dead.extend(w.dead_compounds.into_iter().map(|p| (unit.file, p)));
     }
-    if let (Some(n), Some(mt)) = (null_ctx.as_ref(), types.mt) {
+    if let Some(n) = null_ctx.as_ref().filter(|n| n.mt.is_some()) {
         for unit in units {
-            out.extend(nulloverride::check_unit(n, sources, mt, unit));
+            out.extend(nulloverride::check_unit(n, sources, unit));
         }
     }
     (out, dead)
