@@ -1087,7 +1087,7 @@ pub fn compile(
     let mut last_all_enter = true;
     let mut known: Option<FxHashMap<PathBuf, Option<FileId>>> = None;
     let mut implicit_diagnostics: Vec<Diagnostic> = Vec::new();
-    let mut requested_classes: Vec<(merapi_span::Symbol, FileId)> = Vec::new();
+    let mut requested_classes: Vec<(merapi_span::Symbol, FileId, PathBuf)> = Vec::new();
     let mut bad_sources: FxHashMap<(merapi_model::ModuleId, merapi_span::Symbol), PathBuf> =
         FxHashMap::default();
     let mut discovery: Option<FxHashSet<FileId>> = None;
@@ -1493,7 +1493,11 @@ pub fn compile(
         if options.mode == merapi_diag::Mode::Ecj {
             model.set_known_file_names(&options.sources);
         }
-        model.set_bad_sources(bad_sources.clone());
+        if options.ecj.is_some() {
+            model.set_unresolvable_sources(bad_sources.keys().map(|(_, n)| *n).collect());
+        } else {
+            model.set_bad_sources(bad_sources.clone());
+        }
         let model = std::sync::Arc::new(model);
         let classfile_lint = reporter
             .lint
@@ -1882,9 +1886,11 @@ pub fn compile(
             let key = canonical(&path);
             if let Some(entry) = known.get(&key) {
                 if let Some(file) = *entry
-                    && !requested_classes.contains(&(name, file))
+                    && !requested_classes
+                        .iter()
+                        .any(|(n, f, _)| *n == name && *f == file)
                 {
-                    requested_classes.push((name, file));
+                    requested_classes.push((name, file, path.clone()));
                 }
                 continue;
             }
@@ -1905,7 +1911,7 @@ pub fn compile(
             };
             files.push(file);
             known.insert(key.clone(), Some(file));
-            requested_classes.push((name, file));
+            requested_classes.push((name, file, path.clone()));
             if header_requests.contains(&key) && last_all_enter {
                 enter_phase.insert(file);
             } else {
@@ -1918,26 +1924,28 @@ pub fn compile(
             discovery = Some(added);
             continue;
         }
-        if discovery.take().is_some() {
-            if options.ecj.is_none() {
-                bad_sources.clear();
-                for (name, file) in &requested_classes {
-                    if name.as_str() == "module-info" {
-                        continue;
-                    }
-                    let module = file_modules
-                        .get(file)
-                        .copied()
-                        .unwrap_or(merapi_model::ModuleId::UNNAMED);
-                    let defined = model.find_class(module, name.as_str()).is_some_and(|c| {
-                        matches!(model.source(c), merapi_model::ClassSource::Source(_))
-                    });
-                    if !defined {
-                        bad_sources
-                            .insert((module, *name), sources.get(*file).path().to_path_buf());
-                    }
-                }
+        let mut fresh_bad_sources: FxHashMap<
+            (merapi_model::ModuleId, merapi_span::Symbol),
+            PathBuf,
+        > = FxHashMap::default();
+        for (name, file, path) in &requested_classes {
+            if name.as_str() == "module-info" {
+                continue;
             }
+            let module = file_modules
+                .get(file)
+                .copied()
+                .unwrap_or(merapi_model::ModuleId::UNNAMED);
+            let defined = model
+                .find_class(module, name.as_str())
+                .is_some_and(|c| matches!(model.source(c), merapi_model::ClassSource::Source(_)));
+            if !defined {
+                fresh_bad_sources.insert((module, *name), path.clone());
+            }
+        }
+        let bad_sources_changed = fresh_bad_sources != bad_sources;
+        bad_sources = fresh_bad_sources;
+        if discovery.take().is_some() || bad_sources_changed {
             continue;
         }
         let mut recovered_clashes = crate::modules::recovered_module_clash_diagnostics(
@@ -1949,7 +1957,7 @@ pub fn compile(
         );
         let bad_source_errors: Vec<(merapi_span::Symbol, String, Diagnostic)> = requested_classes
             .iter()
-            .filter(|(name, file)| {
+            .filter(|(name, file, _)| {
                 let module = file_modules
                     .get(file)
                     .copied()
@@ -1959,8 +1967,8 @@ pub fn compile(
                         matches!(model.source(c), merapi_model::ClassSource::Source(_))
                     })
             })
-            .map(|(name, file)| {
-                let shown = merapi_diag::display_path(sources.get(*file).path());
+            .map(|(name, _, path)| {
+                let shown = merapi_diag::display_path(path);
                 let d = Diagnostic::error(messages::BAD_SOURCE_FILE)
                     .arg(name.as_str().rsplit('/').next().unwrap_or_default())
                     .arg(shown.clone())
@@ -1968,6 +1976,24 @@ pub fn compile(
                 (*name, shown, d)
             })
             .collect();
+        if options.ecj.is_none() && !bad_source_errors.is_empty() {
+            let mut duplicates = FxHashMap::default();
+            let root_files: FxHashSet<FileId> = files[..roots].iter().copied().collect();
+            let bad_names: FxHashSet<merapi_span::Symbol> =
+                bad_source_errors.iter().map(|(n, _, _)| *n).collect();
+            for (name, file, path) in &requested_classes {
+                if !bad_names.contains(name) || !root_files.contains(file) {
+                    continue;
+                }
+                if let Some(index) = sources_db.files.iter().position(|f| f.file == *file) {
+                    duplicates.insert(
+                        merapi_diag::display_path(path),
+                        sources_db.reread_duplicates(index),
+                    );
+                }
+            }
+            reporter.set_reread_duplicates(duplicates);
+        }
         if let Some(pending) = probe.take() {
             held_newer.extend(newer_classfiles(&model, options));
             let werror = if jdk >= 26 {
@@ -2051,13 +2077,12 @@ pub fn compile(
         }
         reporter.flush();
         reporter.error_count();
-        let mut late_bad_sources: Vec<(String, Diagnostic)> = Vec::new();
-        for (_, shown, d) in bad_source_errors {
+        let mut late_bad_sources: Vec<(merapi_span::Symbol, String, Diagnostic)> = Vec::new();
+        for (name, shown, d) in bad_source_errors {
             if options.ecj.is_some() {
-                reporter.emit(&[d]);
-            } else {
-                late_bad_sources.push((shown, d));
+                reporter.emit(std::slice::from_ref(&d));
             }
+            late_bad_sources.push((name, shown, d));
         }
         let types = Types::with(&model, &sources_db.syms, Some(&mtypes));
         let mut todo = Vec::new();
@@ -2709,8 +2734,32 @@ pub fn compile(
                 }
             }
         }
-        for (shown, d) in late_bad_sources {
-            if !reporter.reported_bad_class(&shown) {
+        for (name, shown, d) in late_bad_sources {
+            if options.ecj.is_some() {
+                let qualified = name.as_str().replace('/', ".");
+                let (package, simple) = name
+                    .as_str()
+                    .rsplit_once('/')
+                    .unwrap_or(("", name.as_str()));
+                let in_context = |file: FileId| {
+                    sources_db
+                        .files
+                        .iter()
+                        .position(|f| f.file == file)
+                        .is_some_and(|i| {
+                            sources_db.files[i].package.as_str() == package
+                                || sources_db
+                                    .scope(&model, i)
+                                    .on_demand
+                                    .iter()
+                                    .any(|p| p.as_str() == package)
+                        })
+                };
+                if reporter.ecj_mentions_type(&qualified, simple, in_context) {
+                    reporter.ecj_retract(&d);
+                }
+            } else if !reporter.reported_bad_class(&shown) {
+                reporter.emit_reread_duplicates(&shown);
                 reporter.emit(&[d]);
             }
         }

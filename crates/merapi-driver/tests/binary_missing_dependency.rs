@@ -227,3 +227,47 @@ fn source_missing_leaves_keep_structural_lambda_check() {
         "{text}"
     );
 }
+
+#[test]
+fn reread_source_path_file_reports_duplicates_at_command_line_path() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    for (class, sourcepath, files) in [
+        ("class C", "src", ["./src/p/A.java", "./src/p/B.java"]),
+        ("class C", "./src", ["src/p/A.java", "src/p/B.java"]),
+        (
+            "public class C",
+            "src",
+            ["./src/p/A.java", "./src/p/B.java"],
+        ),
+    ] {
+        let work = tempfile::tempdir().unwrap();
+        let root = work.path();
+        write(
+            root,
+            "src/p/A.java",
+            "package p;\n\npublic class A {\n    B b;\n}\n",
+        );
+        write(
+            root,
+            "src/p/B.java",
+            &format!("package p;\n\n{class} {{\n}}\n"),
+        );
+        let expected = run(
+            javac(&jdk)
+                .args(["-sourcepath", sourcepath, "-d", "javac-out"])
+                .args(files),
+            root,
+        );
+        assert!(!expected.status.success());
+        let actual = run(
+            merapi(&jdk)
+                .args(["-sourcepath", sourcepath, "-d", "merapi-out"])
+                .args(files),
+            root,
+        );
+        assert_eq!(stderr(&actual), stderr(&expected), "{class} {sourcepath}");
+    }
+}

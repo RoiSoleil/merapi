@@ -996,7 +996,9 @@ errors/source-target-conflict
 errors/sourcepath-bad-file-binary-owner
 errors/sourcepath-bad-file-imports
 errors/sourcepath-bad-file-qualified
+errors/sourcepath-bad-file-simple-name
 errors/sourcepath-bad-file-supertype
+errors/sourcepath-explicit-file-missing-class
 errors/static-class-from-parameterized-qualifier
 errors/static-context-ctor
 errors/static-context-javac
@@ -1278,3 +1280,4 @@ processing/round-warnings-source8
 processing/rounds
 processing/unclaimed-mixed
 processing/werror
+processing/probe-lookup-reread-bad-source

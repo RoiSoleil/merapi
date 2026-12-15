@@ -142,6 +142,48 @@ impl EcjReport {
         out
     }
 
+    pub fn mentions_type(
+        &self,
+        qualified: &str,
+        simple: &str,
+        in_context: impl Fn(FileId) -> bool,
+    ) -> bool {
+        const UNRESOLVED: [&str; 6] = [
+            "{0} cannot be resolved to a type",
+            "The import {0} cannot be resolved",
+            "{0} cannot be resolved",
+            "{0} cannot be resolved to a variable",
+            "The type {0} cannot be resolved. It is indirectly referenced from required .class files",
+            "The type {0} cannot be resolved. It is indirectly referenced from required type {1}",
+        ];
+        self.buffered.iter().any(|d| {
+            self.severity(d) == Some(Severity::Error)
+                && UNRESOLVED.contains(&d.key.ecj)
+                && d.args.iter().any(|a| {
+                    a == qualified
+                        || (a == simple
+                            && d.primary.as_ref().is_some_and(|l| in_context(l.span.file)))
+                })
+        })
+    }
+
+    pub fn retract(&mut self, d: &Diagnostic) {
+        let Some(i) = self
+            .buffered
+            .iter()
+            .position(|b| b.primary.is_none() && b.key == d.key && b.args == d.args)
+        else {
+            return;
+        };
+        let removed = self.buffered.remove(i);
+        if i < self.buffered_mandatory.len() {
+            self.buffered_mandatory.remove(i);
+        }
+        if removed.severity == Severity::Error {
+            self.errors = self.errors.saturating_sub(1);
+        }
+    }
+
     pub fn buffered_errors(&self) -> Vec<(Diagnostic, bool)> {
         if self.buffered_mandatory.len() != self.buffered.len() {
             return Vec::new();

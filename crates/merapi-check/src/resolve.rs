@@ -626,6 +626,14 @@ impl Attr<'_, '_> {
         None
     }
 
+    pub(crate) fn call_receiver_qualifier(&mut self, r: &ast::Expr) -> Resolved {
+        let prev = self.ecj_undefined_name;
+        self.ecj_undefined_name = matches!(r, ast::Expr::NameExpr(_));
+        let q = self.qualifier(r, true, false);
+        self.ecj_undefined_name = prev;
+        q
+    }
+
     pub fn type_var_bound_classes(&self, v: TypeVarId) -> Vec<ClassId> {
         let mut out: Vec<ClassId> = TypeOps::type_var_bounds(self.types(), v)
             .iter()
@@ -1334,7 +1342,7 @@ impl Attr<'_, '_> {
             let e = self.field_expr(site, f, None, pos, at, at, kind, at, false);
             return Resolved::Value(e);
         }
-        if self.ecj_mref_lhs && self.cx.sources.options.ecj.active {
+        if (self.ecj_mref_lhs || self.ecj_undefined_name) && self.cx.sources.options.ecj.active {
             self.error(messages::UNDEFINED_NAME, at, &[name]);
             return Resolved::Error;
         }

@@ -18189,3 +18189,115 @@ const MISSING_RECOVERY_Y2: &str = r#"class Y2 {
     void u(pd.E1 e) { e.foo(); }
 }
 "#;
+
+#[test]
+fn source_path_files_missing_their_class_are_unresolved_like_ecj() {
+    let sp = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/errors/sourcepath-bad-file-qualified/sp"
+    );
+    let Some(text) = ecj_output(
+        "package pc;\nclass R extends A {\n    A a;\n    pc.A b;\n    Object o = new A();\n    void m() {\n        A.foo();\n        Z.foo();\n    }\n}\n",
+        &["-sourcepath", sp],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        "----------\n\
+1. ERROR in R.java (at line 2)\n\
+\tclass R extends A {\n\
+\t                ^\n\
+A cannot be resolved to a type\n\
+----------\n\
+2. ERROR in R.java (at line 3)\n\
+\tA a;\n\
+\t^\n\
+A cannot be resolved to a type\n\
+----------\n\
+3. ERROR in R.java (at line 4)\n\
+\tpc.A b;\n\
+\t^^^^\n\
+pc.A cannot be resolved to a type\n\
+----------\n\
+4. ERROR in R.java (at line 5)\n\
+\tObject o = new A();\n\
+\t               ^\n\
+A cannot be resolved to a type\n\
+----------\n\
+5. ERROR in R.java (at line 7)\n\
+\tA.foo();\n\
+\t^\n\
+A cannot be resolved\n\
+----------\n\
+6. ERROR in R.java (at line 8)\n\
+\tZ.foo();\n\
+\t^\n\
+Z cannot be resolved\n\
+----------\n\
+6 problems (6 errors)\n"
+    );
+}
+
+#[test]
+fn source_path_files_missing_their_class_behind_variable_names_like_ecj() {
+    let sp = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/fixtures/errors/sourcepath-bad-file-qualified/sp"
+    );
+    let Some(text) = ecj_output(
+        "package pc;\nclass R {\n    int x = A.f;\n    int y = A;\n}\n",
+        &["-sourcepath", sp],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        "----------\n\
+1. ERROR in R.java (at line 3)\n\
+\tint x = A.f;\n\
+\t        ^\n\
+A cannot be resolved to a variable\n\
+----------\n\
+2. ERROR in R.java (at line 4)\n\
+\tint y = A;\n\
+\t        ^\n\
+A cannot be resolved to a variable\n\
+----------\n\
+2 problems (2 errors)\n"
+    );
+}
+
+#[test]
+fn explicit_source_path_files_missing_their_class_are_unresolved_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let pc = work.path().join("src/pc");
+    std::fs::create_dir_all(&pc).unwrap();
+    std::fs::write(pc.join("Q.java"), "package pc;\nclass Nope {}\n").unwrap();
+    std::fs::write(pc.join("B.java"), "package pc;\nclass B { Q q; }\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args(["--mode=ecj", "-21", "-d", "none", "-sourcepath", "src"])
+        .args(["src/pc/Q.java", "src/pc/B.java"])
+        .output()
+        .unwrap();
+    let text = normalize_paths(
+        decode(&output.stdout) + &decode(&output.stderr),
+        work.path(),
+    );
+    assert_eq!(
+        text,
+        "----------\n\
+1. ERROR in src/pc/B.java (at line 2)\n\
+\tclass B { Q q; }\n\
+\t          ^\n\
+Q cannot be resolved to a type\n\
+----------\n\
+1 problem (1 error)\n"
+    );
+}

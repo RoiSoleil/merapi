@@ -2364,6 +2364,31 @@ impl Sources {
         ast::CompilationUnit::cast_root(SyntaxNode::new_root(self.files[file].green.clone()))
     }
 
+    pub fn reread_duplicates(&self, file: usize) -> Vec<Diagnostic> {
+        let data = &self.files[file];
+        let root = self.root(file);
+        if root.is_implicitly_declared_class() {
+            return Vec::new();
+        }
+        let package = data.package.as_str();
+        root.type_decls()
+            .filter_map(|decl| {
+                let name = decl_name(&decl)?;
+                let simple = ast::token_name(&name);
+                let shown = if package.is_empty() {
+                    simple.to_string()
+                } else {
+                    format!("{}.{simple}", package.replace('/', "."))
+                };
+                Some(
+                    Diagnostic::error(messages::DUPLICATE_CLASS)
+                        .arg(shown)
+                        .at(node_span(data.file, decl_keyword_pos(&decl), decl.syntax())),
+                )
+            })
+            .collect()
+    }
+
     pub fn find(&self, model: &Model, file: usize, internal: &str) -> Option<ClassId> {
         model.find_class(self.files[file].module, internal)
     }

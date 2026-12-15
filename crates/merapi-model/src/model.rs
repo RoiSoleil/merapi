@@ -254,6 +254,7 @@ pub struct Model {
     known_file_names: FxHashSet<String>,
     requested_sources: parking_lot::Mutex<Vec<(Symbol, PathBuf)>>,
     owner_sources: parking_lot::Mutex<Vec<(Symbol, PathBuf)>>,
+    unresolvable_sources: FxHashSet<Symbol>,
     bad_sources: parking_lot::RwLock<FxHashMap<(ModuleId, Symbol), PathBuf>>,
     has_bad_sources: std::sync::atomic::AtomicBool,
     classfile_lint: std::sync::atomic::AtomicU8,
@@ -504,6 +505,7 @@ impl Model {
             known_file_names: FxHashSet::default(),
             requested_sources: parking_lot::Mutex::new(Vec::new()),
             owner_sources: parking_lot::Mutex::new(Vec::new()),
+            unresolvable_sources: FxHashSet::default(),
             bad_sources: parking_lot::RwLock::new(FxHashMap::default()),
             has_bad_sources: std::sync::atomic::AtomicBool::new(false),
             classfile_lint: std::sync::atomic::AtomicU8::new(0),
@@ -673,7 +675,18 @@ impl Model {
         }
     }
 
+    pub fn set_unresolvable_sources(&mut self, names: FxHashSet<Symbol>) {
+        self.unresolvable_sources = names;
+    }
+
     pub fn source_requested(&self, internal_name: &str) -> bool {
+        if !self.unresolvable_sources.is_empty()
+            && self
+                .unresolvable_sources
+                .contains(&Symbol::intern(internal_name))
+        {
+            return false;
+        }
         self.requested_sources
             .lock()
             .iter()

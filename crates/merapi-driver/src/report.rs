@@ -219,6 +219,7 @@ pub struct Reporter<'e, 'o, 'w> {
     nonlint_warnings: usize,
     reported: FxHashSet<(FileId, u32)>,
     bad_classes: FxHashSet<String>,
+    reread_duplicates: FxHashMap<String, Vec<Diagnostic>>,
     missing_outers: std::collections::HashSet<String>,
     speculative_missing: Vec<String>,
     reifiable_reported: bool,
@@ -268,6 +269,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             nonlint_warnings: 0,
             reported: FxHashSet::default(),
             bad_classes: FxHashSet::default(),
+            reread_duplicates: FxHashMap::default(),
             missing_outers: std::collections::HashSet::new(),
             speculative_missing: Vec::new(),
             reifiable_reported: false,
@@ -492,6 +494,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
                     && let Some(path) = chosen.args.get(1)
                 {
                     self.bad_classes.insert(path.clone());
+                    self.emit_reread_duplicates(path);
                 }
                 chosen.fallback.clear();
                 self.error(&chosen);
@@ -502,9 +505,11 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             }
             if d.key == cm::CANT_ACCESS_BAD_SOURCE_FILE
                 && let Some(class) = d.args.get(1)
-                && !self.bad_classes.insert(class.clone())
             {
-                continue;
+                if !self.bad_classes.insert(class.clone()) {
+                    continue;
+                }
+                self.emit_reread_duplicates(class);
             }
             if d.key == cm::CANT_ACCESS_BAD_CLASS_FILE
                 && d.repeat
@@ -570,6 +575,35 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
 
     pub fn reported_bad_class(&self, path: &str) -> bool {
         self.bad_classes.contains(path)
+    }
+
+    pub fn set_reread_duplicates(&mut self, duplicates: FxHashMap<String, Vec<Diagnostic>>) {
+        self.reread_duplicates = duplicates;
+    }
+
+    pub fn emit_reread_duplicates(&mut self, path: &str) {
+        if let Some(duplicates) = self.reread_duplicates.remove(path) {
+            for d in &duplicates {
+                self.error(d);
+            }
+        }
+    }
+
+    pub fn ecj_mentions_type(
+        &self,
+        qualified: &str,
+        simple: &str,
+        in_context: impl Fn(FileId) -> bool,
+    ) -> bool {
+        self.ecj
+            .as_ref()
+            .is_some_and(|ecj| ecj.mentions_type(qualified, simple, in_context))
+    }
+
+    pub fn ecj_retract(&mut self, d: &Diagnostic) {
+        if let Some(ecj) = &mut self.ecj {
+            ecj.retract(d);
+        }
     }
 
     pub fn missing_outers(&self) -> &std::collections::HashSet<String> {
