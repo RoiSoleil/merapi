@@ -308,6 +308,7 @@ pub struct FileScope {
     pub star_order: Vec<(bool, usize)>,
     pub module_packages: Vec<Symbol>,
     pub diagnostics: Vec<Diagnostic>,
+    pub unobservable_packages: Vec<Diagnostic>,
     pub uses_preview: bool,
 }
 
@@ -2733,7 +2734,7 @@ impl Sources {
                 };
                 span(fid, start, import_end)
             };
-            let first_type_segment = usize::from(self.options.ecj.active);
+            let first_type_segment = 1;
             let dotted = |n: usize| -> std::result::Result<ClassId, Option<(ClassId, usize)>> {
                 for i in first_type_segment..n {
                     let internal = texts[..=i].join("/");
@@ -2861,7 +2862,11 @@ impl Sources {
                         ),
                     };
                     if let Some(d) = diagnostic {
-                        scope.diagnostics.push(d);
+                        if self.options.ecj.active || d.key != messages::PACKAGE_DOES_NOT_EXIST {
+                            scope.diagnostics.push(d);
+                        } else {
+                            scope.unobservable_packages.push(d);
+                        }
                         continue;
                     }
                 }
@@ -2995,6 +3000,21 @@ impl Sources {
             let Some(class) = found else {
                 if self.options.ecj.active && class_segments < 2 {
                     scope.diagnostics.push(ecj_not_found(class_segments));
+                    continue;
+                }
+                if class_segments < 2 {
+                    scope.diagnostics.push(
+                        Diagnostic::error(messages::CANT_RESOLVE_TYPE_NO_LOCATION)
+                            .arg(texts[0].clone())
+                            .at(span(fid, name.syntax().text_range().start(), import_end)),
+                    );
+                    if !import.is_on_demand() {
+                        let start = import.syntax().text_range().start();
+                        scope.diagnostics.push(
+                            Diagnostic::error(messages::STATIC_IMPORT_ONLY_CLASSES)
+                                .at(span(fid, start, import_end)),
+                        );
+                    }
                     continue;
                 }
                 let package = texts[..class_segments - 1].join("/");
@@ -4046,6 +4066,7 @@ impl Sources {
                 );
             }
         }
+        out.extend(scope.unobservable_packages.iter().cloned());
         out
     }
 

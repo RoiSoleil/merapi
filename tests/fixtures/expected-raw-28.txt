@@ -777,6 +777,7 @@ errors/import-inherited-member-other-file
 errors/import-inherited-member-same-file
 errors/import-nested-class-access
 errors/import-nested-class-access-binary
+errors/import-unnamed-package-class
 errors/import-unqualified-name
 errors/improperly-formed-deep-param-missing
 errors/improperly-formed-types
