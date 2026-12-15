@@ -16103,3 +16103,47 @@ Illegal combination of modifiers for the interface method k; only one of abstrac
 "#,
     );
 }
+
+#[test]
+fn undefined_constructors_show_the_created_type_like_ecj() {
+    ecj_exact(
+        r#"import java.util.*;
+class T<E> {
+	T(E e) {}
+	T(E e, int i) {}
+	static class S<F> {
+		S(F f) {}
+	}
+	void m(List<? extends Number> l) {
+		new T<String>(1);
+		new T<String>(new String[0], new ArrayList<String>());
+		new S<Integer>("");
+		new S<Integer>(l.get(0), 1);
+	}
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 9)
+	new T<String>(1);
+	^^^^^^^^^^^^^^^^
+The constructor T<String>(int) is undefined
+----------
+2. ERROR in T.java (at line 10)
+	new T<String>(new String[0], new ArrayList<String>());
+	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The constructor T<String>(String[], ArrayList<String>) is undefined
+----------
+3. ERROR in T.java (at line 11)
+	new S<Integer>("");
+	^^^^^^^^^^^^^^^^^^
+The constructor T.S<Integer>(String) is undefined
+----------
+4. ERROR in T.java (at line 12)
+	new S<Integer>(l.get(0), 1);
+	^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The constructor T.S<Integer>(capture#1-of ? extends Number, int) is undefined
+----------
+4 problems (4 errors)
+"#,
+    );
+}

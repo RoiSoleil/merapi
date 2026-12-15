@@ -1350,7 +1350,6 @@ impl<'a, 'c> Attr<'a, 'c> {
                 messages::CANT_APPLY_METHOD
             };
             if self.cx.sources.options.ecj.active
-                && !ctor
                 && cargs
                     .types
                     .iter()
@@ -1358,6 +1357,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             {
                 let (owner_shown, required, found) =
                     self.ecj_inapplicable_texts(c.owner, &params, c.varargs, &cargs.exprs);
+                let shown = if ctor { owner_shown.clone() } else { shown };
                 self.error(
                     key,
                     at,
@@ -1394,7 +1394,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             return;
         }
         if self.cx.sources.options.ecj.active
-            && !ctor
             && failing.len() > 1
             && cargs
                 .types
@@ -1408,8 +1407,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             let owner_kind = self.types().kind_name(c.owner).to_string();
             let (owner_shown, required, found) =
                 self.ecj_inapplicable_texts(c.owner, &declared, c.varargs, &cargs.exprs);
+            let (key, shown) = if ctor {
+                (messages::CANT_APPLY_CTOR, owner_shown.clone())
+            } else {
+                (messages::CANT_APPLY_METHOD, shown)
+            };
             self.error(
-                messages::CANT_APPLY_METHOD,
+                key,
                 at,
                 &[
                     shown,

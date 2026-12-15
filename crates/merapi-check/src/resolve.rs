@@ -3379,9 +3379,10 @@ impl Attr<'_, '_> {
             } else {
                 messages::CANT_APPLY_METHOD
             };
-            if ecj && !ctor {
+            if ecj {
                 let (owner_shown, required, found) =
                     self.ecj_inapplicable_texts(owner, &c.params, c.varargs, args);
+                let shown = if ctor { owner_shown.clone() } else { shown };
                 self.error(
                     key,
                     at,
@@ -3413,16 +3414,17 @@ impl Attr<'_, '_> {
             return;
         }
         if ecj && ctor {
+            let (owner_shown, _, found) = self.ecj_inapplicable_texts(site, &[], false, args);
             self.error(
                 messages::CANT_APPLY_CTOR,
                 at,
                 &[
-                    shown,
+                    owner_shown,
                     String::new(),
                     String::new(),
                     String::new(),
                     String::new(),
-                    args_text,
+                    found,
                     String::new(),
                 ],
             );
