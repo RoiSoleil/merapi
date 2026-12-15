@@ -497,3 +497,45 @@ fn inherited_null_annotations_report_conflicts_like_ecj() {
         ]
     );
 }
+
+const SEVERAL_TOP_LEVEL_CLASSES: &str = r#"import org.eclipse.jdt.annotation.*;
+interface I<@Nullable T> { void m(T t); }
+interface J<@Nullable T> { void m(T t); }
+class V implements I<String> { public void m(@NonNull String t) {} }
+class W<@Nullable U> implements J<U> { public void m(@NonNull U t) {} }
+class X<@Nullable U> { void m(U u) {} }
+class Y extends X<String> { void m(@NonNull String u) {} }
+"#;
+
+#[test]
+fn null_constraints_are_reported_once_per_file_with_several_classes() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let (v, w, y) = (
+        "\tclass V implements I<String> { public void m(@NonNull String t) {} }",
+        "\tclass W<@Nullable U> implements J<U> { public void m(@NonNull U t) {} }",
+        "\tclass Y extends X<String> { void m(@NonNull String u) {} }",
+    );
+    assert_eq!(
+        type_use_problems(&jdk, "V", SEVERAL_TOP_LEVEL_CLASSES),
+        [
+            v,
+            "\t                     ^^^^^^",
+            "Null constraint mismatch: The type 'String' is not a valid substitute for the type parameter '@Nullable T'",
+            v,
+            "\t                                             ^^^^^^^^^^^^^^^",
+            "Illegal redefinition of parameter t, inherited method from I<String> declares this parameter as @Nullable",
+            w,
+            "\t                                                     ^^^^^^^^^^",
+            "Illegal redefinition of parameter t, inherited method from J<U> declares this parameter as @Nullable",
+            y,
+            "\t                  ^^^^^^",
+            "Null constraint mismatch: The type 'String' is not a valid substitute for the type parameter '@Nullable U'",
+            y,
+            "\t                                   ^^^^^^^^^^^^^^^",
+            "Illegal redefinition of parameter u, inherited method from X<String> declares this parameter as @Nullable",
+        ]
+    );
+}

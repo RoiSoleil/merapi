@@ -59,11 +59,19 @@ pub(super) fn check_file(
         seen: FxHashSet::default(),
         out: Vec::new(),
     };
+    let owned: Vec<TextRange> = units
+        .iter()
+        .filter(|u| u.file == file)
+        .filter_map(|u| sources.class_index(u.class))
+        .filter_map(|i| sources.class_node(i))
+        .map(|n| n.text_range())
+        .collect();
+    let owns = |r: TextRange| owned.iter().any(|o| o.contains_range(r));
     let mut refs = refs;
     refs.sort_by_key(|r| r.0);
     for (start, end, ty) in refs {
         let range = TextRange::new(start, end);
-        if !root.text_range().contains_range(range) {
+        if !root.text_range().contains_range(range) || !owns(range) {
             continue;
         }
         let mut node = match root.covering_element(range) {
@@ -100,7 +108,7 @@ pub(super) fn check_file(
         None => Vec::new(),
     };
     for (start, (class, name, desc, types)) in calls {
-        if !root.text_range().contains(start) {
+        if !root.text_range().contains(start) || !owns(TextRange::empty(start)) {
             continue;
         }
         let Some(list) = root
