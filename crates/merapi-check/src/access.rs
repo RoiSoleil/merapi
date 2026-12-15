@@ -1436,10 +1436,33 @@ pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: 
             anchored[i] = true;
         }
     }
+    let mut appended = vec![None; found.len()];
+    if javac < crate::lambda_to_method::LOWER_BEFORE_LAMBDAS_SINCE {
+        for (range, ui, mi) in lambda_ranges.values() {
+            let class = units[*ui].class;
+            let end = nested_last.get(&class).copied().unwrap_or_default();
+            let mut depth = 0u32;
+            let mut cur = outer_of.get(&class);
+            while let Some(c) = cur {
+                depth += 1;
+                cur = outer_of.get(c);
+            }
+            for i in range.clone() {
+                appended[i] = Some((end, u32::MAX - depth, *mi));
+            }
+        }
+    }
     let mut found: Vec<_> = found
         .into_iter()
         .zip(anchored)
-        .map(|((pos, key, code, extra), late)| ((pos, late), key, code, extra))
+        .zip(appended)
+        .map(|(((pos, key, code, extra), late), appended)| {
+            let order = match appended {
+                Some((end, depth, mi)) => ((end, true), (depth, mi, pos, late)),
+                None => ((pos, late), (0, 0, TextSize::default(), false)),
+            };
+            (order, key, code, extra)
+        })
         .collect();
     found.sort_by_key(|(order, _, _, _)| *order);
     let mut nums: FxHashMap<Key, usize> = FxHashMap::default();

@@ -151,6 +151,7 @@ basic/intersection-thrown-substituted
 basic/intersection-typevar-covariant-bound
 basic/jump-threading
 basic/lambda-abstract-clone-target
+basic/lambda-access-order-release8
 basic/lambda-basic
 basic/lambda-body-replay-phases
 basic/lambda-bridges-bridged-interface
