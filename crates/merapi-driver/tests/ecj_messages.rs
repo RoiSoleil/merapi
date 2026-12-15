@@ -16297,3 +16297,40 @@ Illegal explicit assignment of a final field b in compact constructor
 "#,
     );
 }
+
+#[test]
+fn record_modifiers_are_checked_like_ecj() {
+    ecj_exact(
+        r#"class T {
+	abstract record R() {}
+	protected static final record OK() {}
+}
+abstract record Point(int x, int y) {}
+private record Q() {}
+final strictfp record Z() {}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 2)
+	abstract record R() {}
+	                ^
+Illegal modifier for the record R; only public, private, protected, static, final and strictfp are permitted
+----------
+2. ERROR in T.java (at line 5)
+	abstract record Point(int x, int y) {}
+	                ^^^^^
+Illegal modifier for the record Point; only public, final and strictfp are permitted
+----------
+3. ERROR in T.java (at line 6)
+	private record Q() {}
+	               ^
+Illegal modifier for the record Q; only public, final and strictfp are permitted
+----------
+4. WARNING in T.java (at line 7)
+	final strictfp record Z() {}
+	      ^^^^^^^^
+Floating-point expressions are always strictly evaluated from source level 17. Keyword 'strictfp' is not required.
+----------
+4 problems (3 errors, 1 warning)
+"#,
+    );
+}

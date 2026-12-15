@@ -400,6 +400,42 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
     let is_record_decl = matches!(decl, Some(ast::TypeDecl::RecordDecl(_)));
     let is_annotation_decl = matches!(decl, Some(ast::TypeDecl::AnnotationTypeDecl(_)));
     let mut flagged = false;
+    if ecj && is_record_decl && !(sealed || non_sealed) {
+        let declared =
+            crate::enter::modifier_flags(decl.as_ref().and_then(decl_modifiers).as_ref());
+        let expected = match class.kind {
+            NestKind::Member => {
+                Flags::PUBLIC.0
+                    | Flags::PRIVATE.0
+                    | Flags::PROTECTED.0
+                    | Flags::STATIC.0
+                    | Flags::FINAL.0
+                    | Flags::STRICT.0
+            }
+            NestKind::Local => Flags::FINAL.0 | Flags::STRICT.0 | Flags::STATIC.0,
+            _ => Flags::PUBLIC.0 | Flags::FINAL.0 | Flags::STRICT.0,
+        };
+        let flags = Flags::PUBLIC.0
+            | Flags::PRIVATE.0
+            | Flags::PROTECTED.0
+            | Flags::STATIC.0
+            | Flags::FINAL.0
+            | Flags::SYNCHRONIZED.0
+            | Flags::VOLATILE.0
+            | Flags::TRANSIENT.0
+            | Flags::NATIVE.0
+            | Flags::ABSTRACT.0
+            | Flags::STRICT.0;
+        if declared.0 & flags & !expected != 0 {
+            let key = match class.kind {
+                NestKind::Local => messages::ILLEGAL_MODIFIER_FOR_LOCAL_RECORD,
+                NestKind::Member => messages::ILLEGAL_MODIFIER_FOR_INNER_RECORD,
+                _ => messages::ILLEGAL_MODIFIER_FOR_RECORD,
+            };
+            out.push(Diagnostic::error(key).arg(sub_simple.clone()).at(at_name));
+            flagged = true;
+        }
+    }
     if ecj && (sealed || non_sealed) {
         if !is_annotation_decl {
             let explicit_final = decl

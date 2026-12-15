@@ -1283,8 +1283,10 @@ impl Discover<'_> {
                 decl.as_ref().and_then(decl_modifiers).as_ref(),
                 decl_span,
             ));
-            self.diagnostics
-                .extend(check_flags(target, Flags(checked), decl_span));
+            if !(self.ecj && node.kind() == RECORD_DECL) {
+                self.diagnostics
+                    .extend(check_flags(target, Flags(checked), decl_span));
+            }
         }
         if kind == NestKind::Local
             && let Some(d) = &decl
@@ -1844,9 +1846,11 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                 enumeration: matches!(decl, ast::TypeDecl::EnumDecl(_)),
                 record: matches!(decl, ast::TypeDecl::RecordDecl(_)),
             };
-            discover
-                .diagnostics
-                .extend(check_flags(target, checked, decl_span));
+            if !(options.ecj.active && matches!(decl, ast::TypeDecl::RecordDecl(_))) {
+                discover
+                    .diagnostics
+                    .extend(check_flags(target, checked, decl_span));
+            }
             if flags.contains(Flags::PUBLIC) {
                 let stem = unit
                     .path
