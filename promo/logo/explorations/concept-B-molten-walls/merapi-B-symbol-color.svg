@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><defs>
+  <linearGradient id="ash-c" x1="0" y1="92" x2="0" y2="420" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#E2DCD0"/></linearGradient>
+  <linearGradient id="obs-c" x1="0" y1="92" x2="0" y2="420" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#1B1F29"/><stop offset="1" stop-color="#080A0F"/></linearGradient>
+  <linearGradient id="flow-c" x1="0" y1="92" x2="0" y2="311.7" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#FFE7B0"/><stop offset="0.28" stop-color="#FFB347"/>
+    <stop offset="0.78" stop-color="#FF5A1F"/><stop offset="1" stop-color="#D9360B"/></linearGradient>
+  <radialGradient id="halo-c" cx="256" cy="210" r="190" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#FF5A1F" stop-opacity="0.34"/><stop offset="0.45" stop-color="#FF5A1F" stop-opacity="0.08"/>
+    <stop offset="1" stop-color="#FF5A1F" stop-opacity="0"/></radialGradient>
+</defs><circle cx="256" cy="210" r="190" fill="url(#halo-c)"/><path d="M 70.00 420.00 L 90.00 96.00 L 256.00 250.00 L 422.00 96.00 L 442.00 420.00 L 359.84 420.00 L 350.51 268.72 L 256.00 356.40 L 161.49 268.72 L 152.16 420.00 Z" fill="url(#ash-c)"/><path d="M 90.00 96.00 L 256.00 250.00 L 422.00 96.00 L 256.00 311.71 Z" fill="url(#flow-c)"/></svg>

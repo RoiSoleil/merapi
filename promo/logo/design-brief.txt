@@ -1,0 +1,46 @@
+Merapi logo: design brief
+
+Product
+  Merapi is a Java compiler written in Rust, built as a drop-in replacement for javac.
+  The name is the Indonesian volcano Mount Merapi.
+
+Direction: "The Peak"
+  A bold geometric M that reads as twin volcanic peaks, with lava as the warm accent
+  on a dark obsidian ground.
+
+Palette
+  Obsidian  #080A0F   background, dark ink
+  Ash       #F4F1EA   light ink
+  Lava      #FF5A1F   primary accent
+  Amber     #FFB347   secondary accent
+  Molten ramp #FFE7B0 > #FFB347 > #FF5A1F > #D9360B (gradients only)
+
+Typography
+  Wordmark: "merapi" in Ubuntu Sans Bold, lowercase, tight tracking; the dot of the i
+  is a lava chevron echoing the crater of the M. Shipped as outlines, so no font is
+  needed to display it.
+  Supporting text: Ubuntu Sans and Ubuntu Mono.
+
+Requirements
+  - Reads instantly as an M, including at favicon size (16-32 px).
+  - Works in one colour (ash on dark, obsidian on light) without gradients.
+  - Simple, confident shapes: no thin strokes, no clutter, no clip-art.
+  - Lava treatment rejected in earlier rounds: thin squiggly lines on the M,
+    triangular "crater" caps that read as eyes, stubby drips under an ember orb.
+
+Chosen concept: B, "Molten Walls"
+  Lava pours from both summits down the inner crater walls and meets in the vent:
+  one cut, one flow, still just an M. The flat and mono cuts keep the same silhouette,
+  with the flow separated from the M by a knock-out gap in the mono version.
+
+Deliverables (final/)
+  Symbol: colour (dark and light backgrounds), flat, mono (ash and obsidian).
+  Lockup: symbol + wordmark, for dark and light backgrounds.
+  App icons (dark, light), favicon (SVG, ICO, 16/32 px PNG), PNG app icons 180/512 px.
+  Brand board 1600x1000 (SVG + PNG).
+
+Explorations (explorations/)
+  early-concepts/   first round: The Peak, Brace M, Ember
+  peak/             lava treatments tried on The Peak
+  symbol-studies/   geometry studies for the two shortlisted concepts
+  concept-A-lava-dome/, concept-B-molten-walls/   the two shortlisted concepts

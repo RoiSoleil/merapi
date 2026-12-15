@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Merapi — promo video</title>
+<link rel="stylesheet" href="video.css">
+<script src="timeline.js"></script>
+</head>
+<body>
+<div id="stage">
+  <div id="bg-grid"></div>
+  <div id="bg-glow-a" class="bg-glow"></div>
+  <div id="bg-glow-b" class="bg-glow"></div>
+  <svg id="embers" width="1920" height="1080" viewBox="0 0 1920 1080"></svg>
+
+  <svg width="0" height="0" style="position:absolute">
+    <defs>
+      <linearGradient id="ash-grad" x1="0" y1="92" x2="0" y2="420" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stop-color="#FFFFFF"/>
+        <stop offset="1" stop-color="#E2DCD0"/>
+      </linearGradient>
+      <linearGradient id="flow-grad" x1="0" y1="92" x2="0" y2="311.7" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stop-color="#FFE7B0"/>
+        <stop offset="0.28" stop-color="#FFB347"/>
+        <stop offset="0.78" stop-color="#FF5A1F"/>
+        <stop offset="1" stop-color="#D9360B"/>
+      </linearGradient>
+      <radialGradient id="halo-grad" cx="256" cy="210" r="190" gradientUnits="userSpaceOnUse">
+        <stop offset="0" stop-color="#FF5A1F" stop-opacity="0.34"/>
+        <stop offset="0.45" stop-color="#FF5A1F" stop-opacity="0.08"/>
+        <stop offset="1" stop-color="#FF5A1F" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="line-grad" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#FFB347"/>
+        <stop offset="1" stop-color="#FF5A1F"/>
+      </linearGradient>
+      <symbol id="merapi-mark" viewBox="0 0 512 512">
+        <circle cx="256" cy="210" r="190" fill="url(#halo-grad)"/>
+        <path d="M 70.00 420.00 L 90.00 96.00 L 256.00 250.00 L 422.00 96.00 L 442.00 420.00 L 359.84 420.00 L 350.51 268.72 L 256.00 356.40 L 161.49 268.72 L 152.16 420.00 Z" fill="url(#ash-grad)"/>
+        <path d="M 90.00 96.00 L 256.00 250.00 L 422.00 96.00 L 256.00 311.71 Z" fill="url(#flow-grad)"/>
+      </symbol>
+    </defs>
+  </svg>
+
+  <header id="header">
+    <div class="hdr-left">
+      <svg class="hdr-mark" viewBox="0 0 512 512"><use href="#merapi-mark"/></svg>
+      <span class="hdr-word">merapi</span>
+    </div>
+    <div class="hdr-label mono" id="header-label">02 / DROP-IN</div>
+  </header>
+
+  <!-- ================= INTRO ================= -->
+  <section class="scene" id="sc-intro">
+    <div class="intro-glow" id="intro-glow"></div>
+    <svg class="intro-logo" id="intro-logo" width="440" height="440" viewBox="0 0 512 512">
+      <defs>
+        <clipPath id="intro-clip"><rect id="intro-clip-rect" x="0" y="0" width="512" height="512"/></clipPath>
+      </defs>
+      <g clip-path="url(#intro-clip)">
+        <circle cx="256" cy="210" r="190" fill="url(#halo-grad)"/>
+        <path d="M 70.00 420.00 L 90.00 96.00 L 256.00 250.00 L 422.00 96.00 L 442.00 420.00 L 359.84 420.00 L 350.51 268.72 L 256.00 356.40 L 161.49 268.72 L 152.16 420.00 Z" fill="url(#ash-grad)"/>
+        <path id="intro-flow" d="M 90.00 96.00 L 256.00 250.00 L 422.00 96.00 L 256.00 311.71 Z" fill="url(#flow-grad)"/>
+      </g>
+    </svg>
+    <div class="wordmark intro-word" id="intro-word">
+      <span class="wm-l">m</span><span class="wm-l">e</span><span class="wm-l">r</span><span class="wm-l">a</span><span class="wm-l">p</span><span class="wm-l wm-i">ı<span class="i-accent"></span></span>
+    </div>
+    <div class="intro-tagline mono" id="intro-tagline">A JAVA COMPILER WRITTEN IN RUST</div>
+    <div class="intro-sub" id="intro-sub">Drop-in replacement for <span class="mono">javac</span> — equivalent class files, same diagnostics, much faster.</div>
+  </section>
+
+  <!-- ================= EASY ================= -->
+  <section class="scene" id="sc-easy">
+    <div class="easy-title" id="easy-title">No rewrites. No migration.</div>
+    <div class="easy-sub" id="easy-sub">Use Merapi where <span class="mono">javac</span> was — keep your build as it is.</div>
+
+    <div class="panel terminal-panel" id="easy-terminal">
+      <div class="terminal-bar">
+        <span class="tdot"></span><span class="tdot"></span><span class="tdot"></span>
+        <span class="terminal-title mono">bash — build</span>
+        <span class="terminal-tag mono">merapi</span>
+      </div>
+      <div class="terminal-body mono">
+        <div class="term-line"><span class="prompt">$</span> <span id="term-cmd"></span><span class="caret" id="term-caret">▌</span></div>
+        <div class="term-line term-out"><span class="prompt">$</span> ls out/com/example</div>
+        <div class="term-line term-out dim">Add.class  App.class  Expr.class  Num.class</div>
+        <div class="term-line term-out"><span class="prompt">$</span> java -cp out com.example.App</div>
+        <div class="term-line term-out dim">eval(1 + 2) = 3</div>
+        <div class="term-line term-out"><span class="prompt">$</span> <span class="range">javac</span> -d out $(find src -name '*.java') <span class="dim"># the alias</span></div>
+      </div>
+      <div class="terminal-foot mono">
+        <span class="chip-mini"><span class="dot-amber"></span>--release 8 … 28</span>
+        <span class="chip-mini"><span class="dot-amber"></span>--mode=javac · ecj · merapi</span>
+        <span class="chip-mini"><span class="dot-amber"></span>@argfiles</span>
+      </div>
+    </div>
+
+    <div class="easy-right">
+      <div class="check-card" id="check1"><div class="check-ico">✓</div><div><div class="check-title">Same command line</div><div class="check-sub mono">every javac option, parsed like javac</div></div></div>
+      <div class="check-card" id="check2"><div class="check-ico">✓</div><div><div class="check-title">Equivalent class files</div><div class="check-sub mono">same behaviour &amp; signatures, deterministic</div></div></div>
+      <div class="check-card" id="check3"><div class="check-ico">✓</div><div><div class="check-title">Same diagnostics</div><div class="check-sub mono">javac messages &amp; exit codes</div></div></div>
+
+      <div class="integration-card alias-card" id="int-alias">
+        <div class="int-label mono">ALIAS</div>
+        <div class="alias-line"><span class="mono alias-javac">javac</span><span class="alias-arrow">→</span><span class="mono alias-merapi">merapi</span></div>
+        <div class="int-sub">javac-identical output</div>
+      </div>
+      <div class="integration-card maven-card" id="int-maven">
+        <div class="int-label mono">MAVEN</div>
+        <div class="int-title">compiler plug-in</div>
+        <div class="code-mini mono">&lt;compilerId&gt;merapi&lt;/compilerId&gt;</div>
+        <div class="int-sub">runs inside the Maven JVM</div>
+      </div>
+      <div class="integration-card gradle-card" id="int-gradle">
+        <div class="int-label mono">GRADLE</div>
+        <div class="int-title">fork to merapi-jdk</div>
+        <div class="code-mini mono">forkOptions.javaHome = …/merapi-jdk</div>
+        <div class="int-sub">Linux and macOS</div>
+      </div>
+      <div class="try-chip" id="try-chip"><span class="dot-amber"></span> try one module first</div>
+    </div>
+  </section>
+
+  <!-- ================= SPEED ================= -->
+  <section class="scene" id="sc-speed">
+    <div class="speed-title" id="speed-title">Built for speed.</div>
+    <div class="lane" id="lane-javac">
+      <div class="lane-label"><span class="lane-ico javac-ico"></span><span>cold <span class="mono">javac</span></span></div>
+      <div class="lane-track"><div class="lane-fill javac-fill" id="fill-javac"></div></div>
+    </div>
+    <div class="lane" id="lane-merapi">
+      <div class="lane-label"><span class="lane-ico merapi-ico">M</span><span><span class="mono">merapi</span></span></div>
+      <div class="lane-track"><div class="lane-fill merapi-fill" id="fill-merapi"></div><div class="lane-sparks" id="lane-sparks"></div></div>
+    </div>
+    <div class="speed-stat" id="speed-stat">3–30× <span class="speed-stat-word">faster</span></div>
+    <div class="speed-sub" id="speed-sub">than a cold <span class="mono">javac</span> on a full module</div>
+    <div class="speed-note" id="speed-note">With annotation processors, about as fast as <span class="mono">javac</span>: the processing runs in <span class="mono">javac</span>.</div>
+  </section>
+
+  <!-- ================= COMPATIBILITY ================= -->
+  <section class="scene" id="sc-compat">
+    <div class="compat-title" id="compat-title">Compatibility, built in.</div>
+    <div class="compat-sub" id="compat-sub">Java 8–27 + 28 EA · modules · language features · processors · build tools</div>
+
+    <!-- Phase 1: language -->
+    <div class="panel code-panel" id="code-panel">
+      <div class="panel-bar">
+        <span class="tdot"></span><span class="tdot"></span><span class="tdot"></span>
+        <span class="panel-bar-title mono">Expr.java</span>
+        <span class="panel-bar-tag mono">java 8–27 + 28 EA</span>
+      </div>
+      <div class="code-body mono" id="code-body"></div>
+    </div>
+    <div class="feature-panel" id="feature-panel">
+      <div class="java-big" id="java-big">Java <span>8–27</span><small>+ 28 EA</small></div>
+      <div class="feature-grid" id="feature-grid">
+        <div class="feature-chip" data-k="modules"><span class="fc-dot"></span>modules</div>
+        <div class="feature-chip" data-k="generics"><span class="fc-dot"></span>generics</div>
+        <div class="feature-chip" data-k="lambdas"><span class="fc-dot"></span>lambdas</div>
+        <div class="feature-chip" data-k="records"><span class="fc-dot"></span>records</div>
+        <div class="feature-chip" data-k="sealed"><span class="fc-dot"></span>sealed types</div>
+        <div class="feature-chip" data-k="switch"><span class="fc-dot"></span>switch patterns</div>
+      </div>
+    </div>
+
+    <!-- Phase 2: ecosystem -->
+    <div class="panel pipeline-panel" id="pipeline-panel">
+      <div class="panel-bar">
+        <span class="tdot"></span><span class="tdot"></span><span class="tdot"></span>
+        <span class="panel-bar-title mono">annotation processors &amp; plug-ins</span>
+        <span class="panel-bar-tag mono">embedded javac</span>
+      </div>
+      <div class="pipe">
+        <div class="pipe-box pipe-src" id="pipe-src"><div class="pipe-k mono">SOURCES</div><div class="pipe-t">Your Java sources</div></div>
+        <div class="pipe-conn" id="pipe-conn1"><span class="pipe-line"></span><span class="pipe-dot"></span></div>
+        <div class="pipe-box pipe-proc" id="pipe-proc"><div class="pipe-k mono">PROCESSORS &amp; PLUG-INS</div><div class="pipe-t">run in an embedded <span class="mono">javac</span></div><div class="pipe-pills"><span>MapStruct</span><span>Lombok</span><span>AutoValue</span><span>Error Prone</span></div></div>
+        <div class="pipe-conn" id="pipe-conn2"><span class="pipe-line"></span><span class="pipe-dot"></span></div>
+        <div class="pipe-box pipe-mer" id="pipe-mer"><div class="pipe-mer-head"><svg viewBox="0 0 512 512" width="42" height="42"><use href="#merapi-mark"/></svg><span>Merapi compiles the result</span></div><div class="pipe-k mono">RUST COMPILER</div></div>
+        <div class="pipe-conn" id="pipe-conn3"><span class="pipe-line"></span><span class="pipe-dot"></span></div>
+        <div class="pipe-out" id="pipe-out"><span class="ok">✓</span> <span class="mono">.class</span> files, equivalent to <span class="mono">javac</span>’s</div>
+      </div>
+    </div>
+
+    <div class="proc-side" id="proc-side">
+      <div class="proc-title">Bring your <span>processors and plug-ins</span>.</div>
+      <div class="proc-sub">They run in an embedded <span class="mono">javac</span> from your JDK 21+, then Merapi compiles the result.</div>
+      <div class="proc-grid">
+        <div class="proc-pill">MapStruct</div><div class="proc-pill">Lombok</div>
+        <div class="proc-pill">AutoValue</div><div class="proc-pill">Immutables</div>
+        <div class="proc-pill">Error Prone</div><div class="proc-pill mono">-Xplugin</div>
+      </div>
+    </div>
+
+    <div class="int-side" id="int-side">
+      <div class="big-tile maven-tile" id="tile-maven">
+        <div class="tile-k mono">MAVEN</div>
+        <div class="tile-title">compiler plug-in <span>in-process</span></div>
+        <div class="tile-code mono">&lt;compilerId&gt;merapi&lt;/compilerId&gt;</div>
+        <div class="tile-sub">runs inside the Maven JVM — no process per module</div>
+      </div>
+      <div class="big-tile gradle-tile" id="tile-gradle">
+        <div class="tile-k mono">GRADLE</div>
+        <div class="tile-title">fork into <span>merapi-jdk</span></div>
+        <div class="tile-code mono">options.forkOptions.javaHome = file("…/merapi-jdk")</div>
+        <div class="tile-sub">a JDK layout whose <span class="mono">javac</span> is Merapi (Linux, macOS)</div>
+      </div>
+      <div class="big-tile api-tile" id="tile-api">
+        <div class="tile-k mono">JAVA API</div>
+        <div class="tile-title"><span class="mono">javax.tools.JavaCompiler</span></div>
+        <div class="tile-code mono">ServiceLoader → “merapi”</div>
+        <div class="tile-sub">merapi-api.jar + native library</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= TESTED ================= -->
+  <section class="scene" id="sc-tested">
+    <div class="tested-title" id="tested-title">Tested against <span class="mono">javac</span>.</div>
+    <div class="tested-sub" id="tested-sub">Differential oracle · real suites · real-world projects</div>
+
+    <div class="panel tested-left" id="tested-left">
+      <div class="tested-panel-head mono">DIFFERENTIAL TESTS AGAINST JAVAC</div>
+      <div class="jdk-row" id="jdk-row">
+        <div class="jdk-tile"><div class="jdk-num">21</div><div class="jdk-k mono">JDK</div><div class="jdk-check">✓</div></div>
+        <div class="jdk-tile"><div class="jdk-num">25</div><div class="jdk-k mono">JDK</div><div class="jdk-check">✓</div></div>
+        <div class="jdk-tile"><div class="jdk-num">27</div><div class="jdk-k mono">JDK</div><div class="jdk-check">✓</div></div>
+        <div class="jdk-tile"><div class="jdk-num">28</div><div class="jdk-k mono">JDK EA</div><div class="jdk-check">✓</div></div>
+      </div>
+      <div class="suite-row">
+        <div class="suite-tile" id="suite-jtreg"><div class="suite-ico">✓</div><div><div class="suite-t">jtreg <span class="mono">langtools</span></div><div class="suite-sub mono">positive &amp; negative suites</div></div></div>
+        <div class="suite-tile" id="suite-jdt"><div class="suite-ico">✓</div><div><div class="suite-t">JDT Core</div><div class="suite-sub mono">ECJ regression tests</div></div></div>
+      </div>
+      <div class="oracle-row" id="oracle-row">
+        <span class="oracle-k mono">COMPARED</span>
+        <span class="oracle-chip">acceptance</span><span class="oracle-chip">diagnostics</span><span class="oracle-chip">javap shapes</span><span class="oracle-chip">runtime output</span>
+      </div>
+      <div class="tested-foot mono"><span class="dot-amber"></span>preview: known gaps are listed in the README</div>
+    </div>
+
+    <div class="panel tested-right" id="tested-right">
+      <div class="ring-wrap">
+        <svg class="ring-svg" width="360" height="360" viewBox="0 0 360 360">
+          <circle cx="180" cy="180" r="146" fill="none" stroke="rgba(255,255,255,.07)" stroke-width="24"/>
+          <circle id="ring-arc" cx="180" cy="180" r="146" fill="none" stroke="url(#ring-grad)" stroke-width="24" stroke-linecap="round" transform="rotate(-90 180 180)"/>
+        </svg>
+        <div class="ring-num" id="ring-num"><span class="approx">~</span><span id="ring-val">0</span><span class="pct">%</span></div>
+      </div>
+      <div class="ring-label" id="ring-label">of the first <span class="mono">800</span> projects of a real-world corpus<br>build with the same test results as <span class="mono">javac</span>.</div>
+      <div class="ring-meter" id="ring-meter"><div class="ring-meter-fill" id="ring-meter-fill"></div></div>
+      <div class="ring-scale mono" id="ring-scale"><span>0</span><span>400</span><span>800 projects</span></div>
+      <div class="preview-note mono" id="preview-note">ecj-non-regression-test corpus</div>
+    </div>
+  </section>
+
+  <!-- ================= OUTRO ================= -->
+  <section class="scene" id="sc-outro">
+    <div class="outro-glow" id="outro-glow"></div>
+    <svg class="outro-logo" id="outro-logo" width="330" height="330" viewBox="0 0 512 512"><use href="#merapi-mark"/></svg>
+    <div class="wordmark outro-word" id="outro-word">
+      <span class="wm-l">m</span><span class="wm-l">e</span><span class="wm-l">r</span><span class="wm-l">a</span><span class="wm-l">p</span><span class="wm-l wm-i">ı<span class="i-accent"></span></span>
+    </div>
+    <div class="outro-pill mono" id="outro-pill"><span class="dot-amber"></span> PREVIEW AVAILABLE NOW</div>
+    <div class="outro-url mono" id="outro-url"><span id="outro-url-text">github.com/RoiSoleil/merapi</span><span class="outro-caret" id="outro-caret">▌</span></div>
+    <div class="outro-tag" id="outro-tag">Try it on your next Java build.</div>
+    <!-- ring gradient def -->
+    <svg width="0" height="0" style="position:absolute"><defs>
+      <linearGradient id="ring-grad" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#FFB347"/><stop offset="0.55" stop-color="#FF5A1F"/><stop offset="1" stop-color="#D9360B"/>
+      </linearGradient>
+    </defs></svg>
+  </section>
+
+  <div id="caption-wrap"><div id="caption"></div></div>
+  <div id="progress-bar"><div id="progress-fill"></div></div>
+</div>
+<script src="video.js"></script>
+</body>
+</html>

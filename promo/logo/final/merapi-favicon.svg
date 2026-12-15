@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><svg x="0" y="0" width="512" height="512" viewBox="0 0 512 512"><defs><linearGradient id="bg-ic5" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#171B25"/><stop offset="1" stop-color="#07090D"/></linearGradient>
+<radialGradient id="wg-ic5" cx="0.5" cy="0.42" r="0.6"><stop offset="0" stop-color="#FF5A1F" stop-opacity="0.22"/>
+<stop offset="1" stop-color="#FF5A1F" stop-opacity="0"/></radialGradient></defs>
+<rect width="512" height="512" rx="115.2" fill="url(#bg-ic5)"/>
+<rect width="512" height="512" rx="115.2" fill="url(#wg-ic5)"/>
+<rect x="3" y="3" width="506" height="506" rx="112.2" fill="none" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="6"/><g transform="translate(256 262) scale(0.84) translate(-256 -256)"><path d="M 70.00 420.00 L 90.00 96.00 L 256.00 250.00 L 422.00 96.00 L 442.00 420.00 L 359.84 420.00 L 350.51 268.72 L 256.00 356.40 L 161.49 268.72 L 152.16 420.00 Z" fill="#F4F1EA"/><path d="M 90.00 96.00 L 256.00 250.00 L 422.00 96.00 L 256.00 311.71 Z" fill="#FF5A1F"/></g></svg></svg>
