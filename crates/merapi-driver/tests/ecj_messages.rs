@@ -17970,6 +17970,170 @@ fn missing_binary_superclasses_of_one_unit_are_all_reported_like_ecj() {
 }
 
 #[test]
+fn missing_binary_superclass_in_resolution_skips_unit_analysis_like_ecj() {
+    let Some(text) = missing_superclass_ecj_output(
+        "binary-missing-superclass-recovery",
+        &["lib/pd"],
+        &[
+            ("X8.java", MISSING_RECOVERY_X8),
+            ("Y8.java", MISSING_RECOVERY_Y8),
+        ],
+        &[],
+    ) else {
+        return;
+    };
+    assert_eq!(text, MISSING_RECOVERY_X8_OUT);
+}
+
+#[test]
+fn missing_binary_superclass_in_analysis_keeps_later_flow_errors_like_ecj() {
+    let Some(text) = missing_superclass_ecj_output(
+        "binary-missing-superclass-recovery",
+        &["lib/pd"],
+        &[("X9.java", MISSING_RECOVERY_X9)],
+        &[],
+    ) else {
+        return;
+    };
+    assert_eq!(text, MISSING_RECOVERY_X9_OUT);
+}
+
+const MISSING_RECOVERY_X8: &str = r#"class X8 {
+    void a(pd.E1 e) {
+        e.foo();
+    }
+
+    void b(pd.AE g) {
+        g.run();
+    }
+}
+"#;
+
+const MISSING_RECOVERY_Y8: &str = r#"class Y8 {
+    void b(pd.AE g) {
+        g.run();
+    }
+}
+"#;
+
+const MISSING_RECOVERY_X8_OUT: &str = r#"----------
+1. ERROR in X8.java (at line 3)
+	e.foo();
+	^^^^^^^
+The type pc.M1 cannot be resolved. It is indirectly referenced from required type pd.E1
+----------
+2. ERROR in X8.java (at line 3)
+	e.foo();
+	  ^^^
+The method foo() is undefined for the type E1
+----------
+----------
+3. ERROR in Y8.java (at line 1)
+	class Y8 {
+	^
+The type pc.M3 cannot be resolved. It is indirectly referenced from required type pd.AE
+----------
+3 problems (3 errors)
+"#;
+
+const MISSING_RECOVERY_X9: &str = r#"class X9 {
+    void a() {
+        int unused = 1;
+        int y;
+        System.out.println(y);
+    }
+
+    void b(pd.AE g) {
+        g.run();
+    }
+
+    void c() {
+        int z;
+        System.out.println(z);
+        int unused2 = 1;
+    }
+}
+"#;
+
+const MISSING_RECOVERY_X9_OUT: &str = r#"----------
+1. ERROR in X9.java (at line 1)
+	class X9 {
+	^
+The type pc.M3 cannot be resolved. It is indirectly referenced from required type pd.AE
+----------
+2. ERROR in X9.java (at line 5)
+	System.out.println(y);
+	                   ^
+The local variable y may not have been initialized
+----------
+3. ERROR in X9.java (at line 14)
+	System.out.println(z);
+	                   ^
+The local variable z may not have been initialized
+----------
+3 problems (3 errors)
+"#;
+
+#[test]
+fn missing_binary_superclass_taken_earlier_does_not_abort_unit_like_ecj() {
+    let Some(text) = missing_superclass_ecj_output(
+        "binary-missing-superclass-recovery",
+        &["lib/pd"],
+        &[
+            ("K1.java", MISSING_RECOVERY_K1),
+            ("K2.java", MISSING_RECOVERY_K2),
+        ],
+        &[],
+    ) else {
+        return;
+    };
+    assert_eq!(text, MISSING_RECOVERY_K_OUT);
+}
+
+const MISSING_RECOVERY_K1: &str = r#"class K1 {
+    void a(pd.E1 e) {
+        e.foo();
+    }
+}
+"#;
+
+const MISSING_RECOVERY_K2: &str = r#"class K2 {
+    void a(pd.E1 e) {
+        e.foo();
+    }
+
+    void b(pd.AE g) {
+        g.run();
+    }
+}
+"#;
+
+const MISSING_RECOVERY_K_OUT: &str = r#"----------
+1. ERROR in K1.java (at line 3)
+	e.foo();
+	^^^^^^^
+The type pc.M1 cannot be resolved. It is indirectly referenced from required type pd.E1
+----------
+2. ERROR in K1.java (at line 3)
+	e.foo();
+	  ^^^
+The method foo() is undefined for the type E1
+----------
+----------
+3. ERROR in K2.java (at line 1)
+	class K2 {
+	^
+The type pc.M3 cannot be resolved. It is indirectly referenced from required type pd.AE
+----------
+4. ERROR in K2.java (at line 3)
+	e.foo();
+	  ^^^
+The method foo() is undefined for the type E1
+----------
+4 problems (4 errors)
+"#;
+
+#[test]
 fn missing_binary_superclass_behind_found_member_is_silent_like_ecj() {
     for (first, first_text, expected) in [
         ("X2c.java", MISSING_RECOVERY_X2C, MISSING_RECOVERY_X2C_OUT),

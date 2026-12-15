@@ -1335,7 +1335,9 @@ impl Collect<'_> {
             let bits = self.closeable_bits(&e.ty);
             self.facts.closeables.insert(e.pos, bits);
         }
-        if let Some(class) = new_class.or_else(|| e.ty.class_id()) {
+        if let Some(class) = new_class.or_else(|| e.ty.class_id())
+            && crate::enter::is_binary_class(self.types.model, class)
+        {
             let model = self.types.model;
             let missing =
                 *self.facts.missing_super.entry(class).or_insert_with(|| {

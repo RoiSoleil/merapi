@@ -470,7 +470,7 @@ pub struct SourceClass {
 pub struct EcjIndirect {
     seen: FxHashSet<(FileId, ClassId)>,
     diagnostics: Vec<Diagnostic>,
-    first: FxHashMap<ClassId, (EcjIndirectOrder, Diagnostic)>,
+    first: FxHashMap<(ClassId, u64), (EcjIndirectOrder, Diagnostic)>,
     resolution_files: FxHashSet<FileId>,
     analysis_files: FxHashSet<FileId>,
 }
@@ -2171,10 +2171,11 @@ impl Sources {
         d: Diagnostic,
     ) {
         let mut state = self.ecj_indirect.lock();
-        match state.first.get(&missing) {
+        let key = (missing, order.0);
+        match state.first.get(&key) {
             Some((o, _)) if *o <= order => {}
             _ => {
-                state.first.insert(missing, (order, d));
+                state.first.insert(key, (order, d));
             }
         }
     }
@@ -2186,33 +2187,38 @@ impl Sources {
         let mut state = self.ecj_indirect.lock();
         diagnostics.extend(std::mem::take(&mut state.diagnostics));
         let reported: FxHashSet<ClassId> = state.seen.iter().map(|&(_, c)| c).collect();
-        let mut first: Vec<(EcjIndirectOrder, Diagnostic)> = state
+        let mut candidates: Vec<(ClassId, EcjIndirectOrder, Diagnostic)> = state
             .first
             .drain()
-            .filter(|(c, _)| !reported.contains(c))
-            .map(|(_, v)| v)
+            .filter(|((c, _), _)| !reported.contains(c))
+            .map(|((c, _), (order, d))| (c, order, d))
             .collect();
-        first.sort_by(|(a, x), (b, y)| a.cmp(b).then_with(|| x.args.cmp(&y.args)));
-        for (order, d) in &first {
-            let Some(label) = &d.primary else {
+        candidates.sort_by(|(_, a, x), (_, b, y)| a.cmp(b).then_with(|| x.args.cmp(&y.args)));
+        let mut taken = FxHashSet::default();
+        let mut aborted = FxHashSet::default();
+        let mut first = Vec::new();
+        for (missing, order, d) in candidates {
+            if order.1 == ECJ_INDIRECT_ANALYSIS && aborted.contains(&order.0) {
                 continue;
-            };
-            match order.1 {
-                ECJ_INDIRECT_RESOLUTION => {
-                    state.resolution_files.insert(label.span.file);
-                }
-                ECJ_INDIRECT_ANALYSIS => {
-                    state.analysis_files.insert(label.span.file);
-                }
-                _ => {}
             }
+            if !taken.insert(missing) {
+                continue;
+            }
+            if let Some(label) = &d.primary {
+                match order.1 {
+                    ECJ_INDIRECT_RESOLUTION => {
+                        aborted.insert(order.0);
+                        state.resolution_files.insert(label.span.file);
+                    }
+                    ECJ_INDIRECT_ANALYSIS => {
+                        state.analysis_files.insert(label.span.file);
+                    }
+                    _ => {}
+                }
+            }
+            first.push(d);
         }
-        diagnostics.extend(
-            first
-                .into_iter()
-                .map(|(_, d)| d)
-                .filter(|d| d.primary.is_some()),
-        );
+        diagnostics.extend(first.into_iter().filter(|d| d.primary.is_some()));
         diagnostics
     }
 
