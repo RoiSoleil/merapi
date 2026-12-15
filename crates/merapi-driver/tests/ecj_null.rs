@@ -874,6 +874,37 @@ fn allocations_are_non_null_and_mismatches_name_the_supertype() {
     );
 }
 
+const WILDCARD_CONFLICTS: &str = r#"import java.util.*;
+import org.eclipse.jdt.annotation.*;
+@NonNullByDefault
+class V {
+	void h(List<@Nullable ? extends @NonNull String> a, List<@NonNull ? super @Nullable String> b, List<@Nullable ? extends String> c) {}
+}
+"#;
+
+#[test]
+fn wildcard_bounds_conflicting_with_the_wildcard_are_reported() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let h = "\tvoid h(List<@Nullable ? extends @NonNull String> a, List<@NonNull ? super @Nullable String> b, List<@Nullable ? extends String> c) {}";
+    assert_eq!(
+        type_use_problems(&jdk, "V", WILDCARD_CONFLICTS),
+        [
+            h,
+            "\t                                ^^^^^^^^^^^^^^^",
+            "The nullness annotation is redundant with a default that applies to this location",
+            h,
+            "\t                                ^^^^^^^^",
+            "This nullness annotation conflicts with a '@Nullable' annotation which is effective on the same type parameter ",
+            h,
+            "\t                                                                          ^^^^^^^^^",
+            "This nullness annotation conflicts with a '@NonNull' annotation which is effective on the same type parameter ",
+        ]
+    );
+}
+
 const FIELD_REACH: &str = r#"import org.eclipse.jdt.annotation.*;
 public class B {
 	final Object zf;

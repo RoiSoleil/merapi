@@ -436,6 +436,10 @@ pub const NULLITY_TO_UNANNOTATED_SUPER: MessageKey = ecj(
     "W4648",
     "Unsafe null type conversion (type annotations): The value of type '{1}' is made accessible using the less-annotated type '{0}', corresponding supertype is '{2}'",
 );
+pub const CONTRADICTORY_NULL_ANNOTATIONS_ON_BOUND: MessageKey = ecj(
+    "W4649",
+    "This nullness annotation conflicts with a '@{0}' annotation which is effective on the same type parameter ",
+);
 pub const NULLITY_NULL_TO_FREE_TYPE_VARIABLE: MessageKey = ecj(
     "W4610",
     "Null type mismatch (type annotations): 'null' is not compatible to the free type variable '{0}'",

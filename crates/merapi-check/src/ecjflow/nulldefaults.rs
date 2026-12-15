@@ -305,6 +305,7 @@ impl Checker<'_, '_> {
                         if t.kind() == WILDCARD_TYPE {
                             if let Some(b) = t.children().find(|b| is_type(b.kind())) {
                                 self.type_ref(&b, nulls::LOC_TYPE_BOUND);
+                                self.wildcard_bound(&t, &b);
                             }
                         } else {
                             self.type_ref(&t, nulls::LOC_TYPE_ARGUMENT);
@@ -326,6 +327,41 @@ impl Checker<'_, '_> {
             }
             self.type_refs(&child);
         }
+    }
+
+    fn wildcard_bound(&mut self, w: &SyntaxNode, b: &SyntaxNode) {
+        let own = self.tags(w) & MASK;
+        let top = self.top(b);
+        let bound = self.tags(&top);
+        let (clash, previous) = if w.children_with_tokens().any(|e| e.kind() == SUPER_KW) {
+            (nulls::NULLABLE, NONNULL)
+        } else {
+            (NONNULL, nulls::NULLABLE)
+        };
+        if own != previous || bound & clash == 0 {
+            return;
+        }
+        let Some(a) = top
+            .children()
+            .filter(|a| a.kind() == ANNOTATION)
+            .filter(|a| {
+                annotation_tag(self.n, self.sources, self.file_index, a)
+                    .is_some_and(|(tag, _)| tag == clash)
+            })
+            .last()
+        else {
+            return;
+        };
+        let name = if previous == NONNULL {
+            self.n.nonnull_name.clone()
+        } else {
+            self.n.nullable_name.clone()
+        };
+        self.out.push(
+            Diagnostic::warning(em::CONTRADICTORY_NULL_ANNOTATIONS_ON_BOUND)
+                .arg(name)
+                .at(Span::new(self.file, a.text_range())),
+        );
     }
 
     fn has_default(&self, node: &SyntaxNode, location: u32) -> bool {
