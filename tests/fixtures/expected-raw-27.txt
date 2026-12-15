@@ -605,6 +605,7 @@ errors/bad-class-file-use-field
 errors/bad-class-file-var-array
 errors/bad-operands
 errors/binary-flat-name-inner-missing-outer
+errors/binary-flat-name-missing-dollar-outer
 errors/binary-flat-name-missing-outer
 errors/binary-flat-name-missing-outer-code
 errors/binary-flat-name-missing-outer-field

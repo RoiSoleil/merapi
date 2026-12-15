@@ -2390,7 +2390,7 @@ pub fn compile(
                             reporter.error_count() > 0,
                         ) {
                             missing_enclosing.push(outer);
-                            let name = model.class_name(outer).as_str().replace(['/', '$'], ".");
+                            let name = model.class_name(outer).as_str().replace('/', ".");
                             reporter.emit(&[Diagnostic::error(
                                 merapi_check::messages::CANT_ACCESS_COMPLETION_FAILURE,
                             )
