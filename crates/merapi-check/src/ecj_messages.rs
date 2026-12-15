@@ -497,6 +497,11 @@ pub const ARRAY_REFERENCE_POTENTIAL_NULL: MessageKey = ecj(
     "Potential null pointer access: array element may be null",
 );
 
+pub const NULLITY_MISMATCH_TYPE_ARGUMENT: MessageKey = ecj(
+    "W4626",
+    "Null constraint mismatch: The type '{1}' is not a valid substitute for the type parameter '{0}'",
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

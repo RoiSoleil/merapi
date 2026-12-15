@@ -292,3 +292,50 @@ fn f_bounded_type_variables_render_their_bound_once() {
         ]
     );
 }
+
+const TYPE_ARGUMENT_BOUNDS: &str = r#"import org.eclipse.jdt.annotation.*;
+
+public class B {
+    static class N<@NonNull T> {}
+    static class L<@Nullable T> {}
+    static class C<T extends @NonNull Number> {}
+
+    N<@Nullable String> a;
+    L<String> b;
+    C<@Nullable ? extends Integer> c;
+    C<? super @Nullable Integer> d;
+    N<@NonNull String> ok;
+
+    void m() {
+        Object o = new L<@NonNull Integer>();
+    }
+}
+"#;
+
+#[test]
+fn type_arguments_are_checked_against_null_constraints() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "B", TYPE_ARGUMENT_BOUNDS),
+        [
+            "\tN<@Nullable String> a;",
+            "\t  ^^^^^^^^^^^^^^^^",
+            "Null constraint mismatch: The type '@Nullable String' is not a valid substitute for the type parameter '@NonNull T'",
+            "\tL<String> b;",
+            "\t  ^^^^^^",
+            "Null constraint mismatch: The type 'String' is not a valid substitute for the type parameter '@Nullable T'",
+            "\tC<@Nullable ? extends Integer> c;",
+            "\t  ^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+            "Null constraint mismatch: The type '@Nullable ? extends Integer' is not a valid substitute for the type parameter 'T extends @NonNull Number'",
+            "\tC<? super @Nullable Integer> d;",
+            "\t  ^^^^^^^^^^^^^^^^^^^^^^^^^",
+            "Null constraint mismatch: The type '? super @Nullable Integer' is not a valid substitute for the type parameter 'T extends @NonNull Number'",
+            "\tObject o = new L<@NonNull Integer>();",
+            "\t                 ^^^^^^^^^^^^^^^^",
+            "Null constraint mismatch: The type '@NonNull Integer' is not a valid substitute for the type parameter '@Nullable T'",
+        ]
+    );
+}

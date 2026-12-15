@@ -1657,6 +1657,9 @@ pub fn compile(
                             )) == "enabled",
                             super_invocation: c
                                 .enabled(&problem("overridingMethodWithoutSuperInvocation")),
+                            null_types: c
+                                .get("org.eclipse.jdt.core.compiler.annotation.nullanalysis")
+                                == "enabled",
                         }
                     })
                     .unwrap_or_default(),

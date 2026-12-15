@@ -1341,6 +1341,17 @@ impl Attr<'_, '_> {
     }
 
     pub fn validate_type(&mut self, node: &ast::Type, ty: &Type, check_raw: bool) {
+        if self.cx.sources.options.ecj.null_types {
+            let range = node.syntax().text_range();
+            self.cx
+                .sources
+                .ecj_type_refs
+                .lock()
+                .entry(self.cx.file)
+                .or_default()
+                .entry(range.start())
+                .or_insert((range.end(), ty.clone()));
+        }
         self.validate_type_in(node, ty, check_raw, true);
     }
 

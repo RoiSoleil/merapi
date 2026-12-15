@@ -277,6 +277,7 @@ pub struct EcjChecks {
     pub unlikely_strict: bool,
     pub override_interface: bool,
     pub super_invocation: bool,
+    pub null_types: bool,
 }
 
 impl CheckOptions {
@@ -487,6 +488,7 @@ pub struct Sources {
     pub ecj_diags: parking_lot::Mutex<FxHashMap<(FileId, TextSize, &'static str), Diagnostic>>,
     pub ecj_capture_keys: parking_lot::Mutex<FxHashMap<(usize, u32), FxHashSet<u64>>>,
     pub ecj_indirect: parking_lot::Mutex<EcjIndirect>,
+    pub ecj_type_refs: parking_lot::Mutex<FxHashMap<FileId, FxHashMap<TextSize, (TextSize, Type)>>>,
     pub assertion_holders: parking_lot::Mutex<FxHashMap<usize, crate::assertions::AssertionHolder>>,
     pub module_infos:
         parking_lot::Mutex<FxHashMap<ModuleId, Option<std::sync::Arc<merapi_model::ModuleInfo>>>>,
@@ -2024,6 +2026,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         ecj_diags: parking_lot::Mutex::new(FxHashMap::default()),
         ecj_capture_keys: parking_lot::Mutex::new(FxHashMap::default()),
         ecj_indirect: parking_lot::Mutex::new(EcjIndirect::default()),
+        ecj_type_refs: parking_lot::Mutex::new(FxHashMap::default()),
         assertion_holders: parking_lot::Mutex::new(FxHashMap::default()),
         module_infos: parking_lot::Mutex::new(FxHashMap::default()),
         bridges: crate::bridges::BridgeCache::default(),

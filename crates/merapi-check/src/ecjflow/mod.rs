@@ -2,6 +2,7 @@ mod context;
 mod facts;
 mod info;
 mod leak;
+mod nullbounds;
 pub mod nulls;
 mod nullwalk;
 mod walk;
@@ -116,6 +117,10 @@ pub fn analyse(
             field_info_files.push(unit.file);
             if let Some(f) = facts.get(&unit.file) {
                 out.extend(f.field_infos.iter().cloned());
+            }
+            if let Some(n) = null_ctx.as_ref().filter(|n| n.type_use) {
+                let root = node.ancestors().last().unwrap_or_else(|| node.clone());
+                out.extend(nullbounds::check_file(n, sources, units, unit.file, &root));
             }
         }
         dead.extend(w.dead_compounds.into_iter().map(|p| (unit.file, p)));

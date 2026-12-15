@@ -644,16 +644,225 @@ impl<'a> Nulls<'a> {
         if tag == MASK { 0 } else { tag }
     }
 
+    fn var_bound_annotations(
+        &self,
+        v: TypeVarId,
+        sub: u8,
+    ) -> Vec<(Vec<(u8, u8)>, u8, Option<ClassId>)> {
+        let mut out = Vec::new();
+        match self.model.type_var_info(v).map(|i| i.owner) {
+            Some(TypeVarOwner::Class(c)) => {
+                let Ok(info) = self.model.complete(c) else {
+                    return out;
+                };
+                let Some(index) = info.type_params.iter().position(|p| *p == v) else {
+                    return out;
+                };
+                match self.env.units.get(&c) {
+                    Some(u) => {
+                        for tc in &u.annotations.class_types {
+                            if tc.target == TypeTarget::ClassTypeParameterBound(index as u8, sub) {
+                                let tag = self.anno_tag(tc.anno.ty) & MASK;
+                                out.push((tc.path.clone(), tag, Some(tc.anno.ty)));
+                            }
+                        }
+                    }
+                    None => {
+                        for e in info.type_annos.iter().flat_map(|t| t.class.iter()) {
+                            if e.target == 0x11 && e.index as usize == index && e.sub == sub {
+                                let (tag, anno) = self.desc_tag(e.ty.as_str());
+                                out.push((e.path.to_vec(), tag & MASK, anno));
+                            }
+                        }
+                    }
+                }
+            }
+            Some(TypeVarOwner::Method(m)) => {
+                let Some(minfo) = self.model.method(m) else {
+                    return out;
+                };
+                let Some(index) = minfo.type_params.iter().position(|p| *p == v) else {
+                    return out;
+                };
+                match self.env.units.get(&m.class) {
+                    Some(u) => {
+                        for ma in u.annotations.members.iter().filter(|ma| {
+                            !ma.field && ma.name == minfo.name && ma.descriptor == minfo.descriptor
+                        }) {
+                            for tc in &ma.types {
+                                if tc.target
+                                    == TypeTarget::MethodTypeParameterBound(index as u8, sub)
+                                {
+                                    let tag = self.anno_tag(tc.anno.ty) & MASK;
+                                    out.push((tc.path.clone(), tag, Some(tc.anno.ty)));
+                                }
+                            }
+                        }
+                    }
+                    None => {
+                        let info = self.model.complete(m.class).ok();
+                        let entries = info
+                            .as_ref()
+                            .and_then(|i| i.type_annos.as_ref())
+                            .and_then(|t| t.methods.get(m.index as usize));
+                        for e in entries.iter().flat_map(|e| e.iter()) {
+                            if e.target == 0x12 && e.index as usize == index && e.sub == sub {
+                                let (tag, anno) = self.desc_tag(e.ty.as_str());
+                                out.push((e.path.to_vec(), tag & MASK, anno));
+                            }
+                        }
+                    }
+                }
+            }
+            None => {}
+        }
+        out
+    }
+
+    fn var_owner_default(&self, v: TypeVarId) -> u32 {
+        match self.model.type_var_info(v).map(|i| i.owner) {
+            Some(TypeVarOwner::Class(c)) => self.class_default(c),
+            Some(TypeVarOwner::Method(m)) => match self.model.method(m) {
+                Some(info) => self.method_default(m.class, info.name, info.descriptor),
+                None => 0,
+            },
+            None => 0,
+        }
+    }
+
+    pub fn var_bounds(&self, v: TypeVarId) -> (Option<NType>, Vec<NType>) {
+        let Some(info) = self.model.type_var_info(v) else {
+            return (None, Vec::new());
+        };
+        let bits = self.var_owner_default(v);
+        let object = self.model.object_class();
+        let build = |t: &Type, sub: u8| -> NType {
+            let mut nt = self.from_type(t);
+            for (path, tag, anno) in self.var_bound_annotations(v, sub) {
+                self.place(&mut nt, &path, tag, anno);
+            }
+            if bits != UNSPECIFIED {
+                let is_object = matches!(&nt.kind, NKind::Class { class, .. } if *class == object);
+                if bits & LOC_TYPE_BOUND != 0 && nt.accepts_default() && nt.tag == 0 && !is_object {
+                    nt.tag = NONNULL;
+                }
+                self.apply_nested_defaults(&mut nt, bits);
+            }
+            nt
+        };
+        let class_bound = info.class_bound.as_ref().map(|b| build(b, 0));
+        let interfaces = info
+            .interface_bounds
+            .iter()
+            .enumerate()
+            .map(|(j, b)| build(b, j as u8 + 1))
+            .collect();
+        (class_bound, interfaces)
+    }
+
+    fn var_binary(&self, v: TypeVarId) -> bool {
+        let owner = match self.model.type_var_info(v).map(|i| i.owner) {
+            Some(TypeVarOwner::Class(c)) => c,
+            Some(TypeVarOwner::Method(m)) => m.class,
+            None => return false,
+        };
+        !self.env.units.contains_key(&owner)
+    }
+
+    fn var_explicit_bound(&self, v: TypeVarId) -> bool {
+        use merapi_syntax::ast::AstNode;
+        let Some(info) = self.model.type_var_info(v) else {
+            return false;
+        };
+        let params = match info.owner {
+            TypeVarOwner::Class(c) => {
+                let Some(index) = self.sources.class_index(c) else {
+                    return false;
+                };
+                let Some(tps) = self.sources.decl_type_params(index) else {
+                    return false;
+                };
+                tps.syntax().clone()
+            }
+            TypeVarOwner::Method(m) => {
+                let (Some(minfo), Some(u)) = (self.model.method(m), self.env.units.get(&m.class))
+                else {
+                    return false;
+                };
+                let Some(pos) = u
+                    .methods
+                    .iter()
+                    .find(|mu| mu.name == minfo.name && mu.descriptor == minfo.descriptor)
+                    .map(|mu| mu.pos)
+                else {
+                    return false;
+                };
+                let Some(node) = self
+                    .sources
+                    .class_index(m.class)
+                    .and_then(|i| self.sources.class_node(i))
+                else {
+                    return false;
+                };
+                let decl = node.descendants().find(|d| {
+                    matches!(
+                        d.kind(),
+                        merapi_syntax::SyntaxKind::METHOD_DECL
+                            | merapi_syntax::SyntaxKind::CONSTRUCTOR_DECL
+                    ) && d
+                        .children_with_tokens()
+                        .filter_map(|e| e.into_token())
+                        .find(|t| t.kind() == merapi_syntax::SyntaxKind::IDENT)
+                        .is_some_and(|t| t.text_range().start() == pos)
+                });
+                let Some(tps) = decl.and_then(|d| {
+                    d.children()
+                        .find(|c| c.kind() == merapi_syntax::SyntaxKind::TYPE_PARAMETERS)
+                }) else {
+                    return false;
+                };
+                tps
+            }
+        };
+        params
+            .children()
+            .filter(|c| c.kind() == merapi_syntax::SyntaxKind::TYPE_PARAMETER)
+            .find(|c| {
+                c.children_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .find(|t| t.kind() == merapi_syntax::SyntaxKind::IDENT)
+                    .is_some_and(|t| t.text() == info.name.as_str())
+            })
+            .is_some_and(|c| {
+                c.children()
+                    .any(|e| e.kind() == merapi_syntax::SyntaxKind::TYPE_BOUND)
+            })
+    }
+
+    pub fn var_tag(&self, v: TypeVarId) -> u8 {
+        self.var_default_tag(v)
+    }
+
+    pub fn is_object(&self, nt: &NType) -> bool {
+        matches!(&nt.kind, NKind::Class { class, .. } if *class == self.model.object_class())
+    }
+
+    pub fn is_interface(&self, nt: &NType) -> bool {
+        match &nt.kind {
+            NKind::Class { class, .. } => self
+                .model
+                .complete(*class)
+                .is_ok_and(|i| i.flags.contains(Flags::INTERFACE)),
+            _ => false,
+        }
+    }
+
     fn var_bound_non_null(&self, v: TypeVarId, bits: u32) -> bool {
         let Some(info) = self.model.type_var_info(v) else {
             return false;
         };
         let object = self.model.object_class();
-        let class_bound = info
-            .class_bound
-            .iter()
-            .map(|b| (0u8, b))
-            .filter(|(_, b)| !matches!(b, Type::Class(ct) if ct.class == object));
+        let class_bound = info.class_bound.iter().map(|b| (0u8, b));
         let interface_bounds = info
             .interface_bounds
             .iter()
@@ -663,6 +872,7 @@ impl<'a> Nulls<'a> {
             let mut tag = self.var_annotation_tag(v, Some(sub));
             if tag == 0 {
                 tag = match b {
+                    Type::Class(ct) if ct.class == object => 0,
                     Type::Class(_) if bits & LOC_TYPE_BOUND != 0 => NONNULL,
                     Type::TypeVar(w) if *w != v => self.var_default_tag(*w) & MASK,
                     _ => 0,
@@ -1500,8 +1710,8 @@ impl<'a> Nulls<'a> {
                 .zip(args.iter().cloned())
                 .collect()
         };
-        for t in info.superclass.iter().chain(info.interfaces.iter()) {
-            let mut sup = self.subst(&self.from_type(t), &map);
+        for st in self.supertypes(*class) {
+            let mut sup = self.subst(&st, &map);
             if raw && let NKind::Class { args, .. } = &mut sup.kind {
                 args.clear();
             }
@@ -1510,6 +1720,56 @@ impl<'a> Nulls<'a> {
             }
         }
         None
+    }
+
+    pub fn supertypes(&self, c: ClassId) -> Vec<NType> {
+        let Ok(info) = self.model.complete(c) else {
+            return Vec::new();
+        };
+        let supers = info.superclass.iter().map(|t| (u16::MAX, t)).chain(
+            info.interfaces
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (i as u16, t)),
+        );
+        let unit = self.env.units.get(&c);
+        let bits = if unit.is_some() {
+            self.class_default(c)
+        } else {
+            0
+        };
+        let mut out = Vec::new();
+        for (index, t) in supers {
+            let mut nt = self.from_type(t);
+            if !self.type_use {
+                out.push(nt);
+                continue;
+            }
+            match unit {
+                Some(u) => {
+                    for tc in &u.annotations.class_types {
+                        if tc.target == TypeTarget::Supertype(index) {
+                            let tag = self.anno_tag(tc.anno.ty) & MASK;
+                            self.place(&mut nt, &tc.path, tag, Some(tc.anno.ty));
+                        }
+                    }
+                }
+                None => {
+                    for e in info.type_annos.iter().flat_map(|t| t.class.iter()) {
+                        if e.target == 0x10 && (u16::from(e.sub) << 8 | u16::from(e.index)) == index
+                        {
+                            let (tag, anno) = self.desc_tag(e.ty.as_str());
+                            self.place(&mut nt, &e.path, tag & MASK, anno);
+                        }
+                    }
+                }
+            }
+            if bits != 0 && bits != UNSPECIFIED {
+                self.apply_nested_defaults(&mut nt, bits);
+            }
+            out.push(nt);
+        }
+        out
     }
 
     pub fn class_params(&self, c: ClassId) -> Vec<TypeVarId> {
@@ -1657,24 +1917,24 @@ impl<'a> Nulls<'a> {
                     return s;
                 }
                 self.rendering.borrow_mut().push(key);
-                let class_bound = info.class_bound.as_ref().filter(
-                    |b| !matches!(b, Type::Class(ct) if ct.class == self.model.object_class()),
-                );
-                if let Some(b) = class_bound {
+                let (class_bound, interfaces) = self.var_bounds(*v);
+                let class_bound = class_bound.filter(|b| {
+                    !self.is_object(b)
+                        || b.tag & MASK != 0
+                        || self.var_binary(*v)
+                        || self.var_explicit_bound(*v)
+                });
+                if let Some(b) = &class_bound {
                     s.push_str(" extends ");
-                    s.push_str(&self.render_annotated(&self.from_type(b), short));
-                    for i in info.interface_bounds.iter() {
-                        s.push_str(" & ");
-                        s.push_str(&self.render_annotated(&self.from_type(i), short));
-                    }
-                } else if !info.interface_bounds.is_empty() {
-                    s.push_str(" extends ");
-                    for (k, i) in info.interface_bounds.iter().enumerate() {
-                        if k > 0 {
-                            s.push_str(" & ");
-                        }
-                        s.push_str(&self.render_bound(i, short));
-                    }
+                    s.push_str(&self.render_annotated(b, short));
+                }
+                for (k, i) in interfaces.iter().enumerate() {
+                    s.push_str(if k == 0 && class_bound.is_none() {
+                        " extends "
+                    } else {
+                        " & "
+                    });
+                    s.push_str(&self.render_annotated(i, short));
                 }
                 self.rendering.borrow_mut().pop();
                 s
@@ -1695,17 +1955,6 @@ impl<'a> Nulls<'a> {
                 }
                 s
             }
-        }
-    }
-
-    fn render_bound(&self, t: &Type, short: bool) -> String {
-        match t {
-            Type::TypeVar(v) => self
-                .model
-                .type_var_info(*v)
-                .map(|i| i.name.to_string())
-                .unwrap_or_default(),
-            _ => self.render_annotated(&self.from_type(t), short),
         }
     }
 
