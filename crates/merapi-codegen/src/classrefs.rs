@@ -7,18 +7,22 @@ use rustc_hash::FxHashSet;
 pub(crate) type ConstRefs = FxHashSet<(MemberRef, bool)>;
 
 #[derive(Clone, Copy)]
-pub(crate) struct ClassRefs<'a> {
+pub(crate) struct ClassRefs<'a, 'm> {
     pub model: &'a Model,
     pub class: ClassId,
     pub nestmates: bool,
+    pub inline_lambdas: bool,
+    methods: &'m [MethodUnit],
 }
 
-impl<'a> ClassRefs<'a> {
-    pub fn new(model: &'a Model, unit: &ClassUnit, major_version: u16) -> Self {
+impl<'a, 'm> ClassRefs<'a, 'm> {
+    pub fn new(model: &'a Model, unit: &'m ClassUnit, opts: &crate::CodegenOptions) -> Self {
         ClassRefs {
             model,
             class: unit.class,
-            nestmates: major_version >= 55,
+            nestmates: opts.major_version >= 55,
+            inline_lambdas: opts.lower_before_lambdas,
+            methods: &unit.methods,
         }
     }
 
@@ -178,6 +182,22 @@ impl<'a> ClassRefs<'a> {
         if let ExprKind::Let { stmts, expr } = &e.kind {
             return stmts.iter().any(|st| self.class_def_in_stmt(st)) || self.class_def_in(expr);
         }
+        if self.inline_lambdas
+            && let ExprKind::Indy(indy) = &e.kind
+            && indy.implementation.owner == self.class
+            && indy.implementation.name.as_str().starts_with("lambda$")
+            && let Some(body) = self
+                .methods
+                .iter()
+                .find(|m| {
+                    m.name == indy.implementation.name
+                        && m.descriptor == indy.implementation.descriptor
+                })
+                .and_then(|m| m.body.as_ref())
+            && body.stmts.iter().any(|st| self.class_def_in_stmt(st))
+        {
+            return true;
+        }
         let mut found = false;
         e.for_each_child(&mut |c| found |= self.class_def_in(c));
         found
@@ -193,13 +213,13 @@ impl<'a> ClassRefs<'a> {
 }
 
 pub(crate) struct Pruned<'u, 'a> {
-    refs: ClassRefs<'a>,
+    refs: ClassRefs<'a, 'u>,
     unit: &'u ClassUnit,
     pub events: Vec<&'u Expr>,
 }
 
 impl<'u, 'a> Pruned<'u, 'a> {
-    pub fn collect(refs: ClassRefs<'a>, unit: &'u ClassUnit) -> Vec<&'u Expr> {
+    pub fn collect(refs: ClassRefs<'a, 'u>, unit: &'u ClassUnit) -> Vec<&'u Expr> {
         let mut p = Pruned {
             refs,
             unit,
@@ -228,6 +248,15 @@ impl<'u, 'a> Pruned<'u, 'a> {
             match part {
                 Member::Expr(e) => p.expr(e),
                 Member::Body(b) => p.block(b),
+            }
+        }
+        if !p.refs.inline_lambdas {
+            for m in &unit.methods {
+                if m.name.as_str().starts_with("lambda$")
+                    && let Some(body) = &m.body
+                {
+                    p.block(body);
+                }
             }
         }
         p.events.reverse();
@@ -301,7 +330,8 @@ impl<'u, 'a> Pruned<'u, 'a> {
                 for a in &indy.args {
                     self.expr(a);
                 }
-                if indy.implementation.owner == self.unit.class
+                if self.refs.inline_lambdas
+                    && indy.implementation.owner == self.unit.class
                     && indy.implementation.name.as_str().starts_with("lambda$")
                     && let Some(body) = self
                         .unit

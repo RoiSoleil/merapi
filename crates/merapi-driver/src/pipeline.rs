@@ -2289,6 +2289,7 @@ pub fn compile(
             value_classes: lang.value_classes(),
             string_concat_inline: options.string_concat_inline,
             ecj: options.ecj.is_some(),
+            lower_before_lambdas: jdk >= merapi_check::lambda_to_method::LOWER_BEFORE_LAMBDAS_SINCE,
         };
         let probe_enclosing = options.ecj.is_none()
             && sources_db

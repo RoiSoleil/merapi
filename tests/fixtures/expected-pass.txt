@@ -303,6 +303,8 @@ basic/protected-access-inner-release8
 basic/protected-access-invoke
 basic/protected-constants-super
 basic/protected-constants-super-release8
+basic/pruned-constant-refs
+basic/pruned-constant-refs-release8
 basic/qualified-diamond-poly-argument
 basic/qualified-member-type-access
 basic/qualified-super-boxed-incdec

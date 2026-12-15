@@ -7492,7 +7492,23 @@ impl<'a, 'c> Attr<'a, 'c> {
         if let (Some(a), Some(b)) = (&lhs.constant, &rhs.constant) {
             let mut units = constfold::to_java_string(a, Self::prim_of(&lhs.ty));
             units.extend(constfold::to_java_string(b, Self::prim_of(&rhs.ty)));
-            return Expr::constant(Const::String(Arc::from(units)), string, pos);
+            let value = Const::String(Arc::from(units));
+            let mut parts = match lhs.kind {
+                ExprKind::Const => Vec::new(),
+                ExprKind::StringConcat(inner) => inner,
+                _ => vec![lhs],
+            };
+            match rhs.kind {
+                ExprKind::Const => {}
+                ExprKind::StringConcat(inner) => parts.extend(inner),
+                _ => parts.push(rhs),
+            }
+            if parts.is_empty() {
+                return Expr::constant(value, string, pos);
+            }
+            let mut e = Expr::new(ExprKind::StringConcat(parts), string, pos);
+            e.constant = Some(value);
+            return e;
         }
         self.complete_string_builder(at);
         let mut parts = Vec::new();

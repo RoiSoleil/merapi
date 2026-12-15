@@ -755,7 +755,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
 }
 
 const POST_ORDER_NAMES_BEFORE: u32 = 24;
-pub(crate) const LOWER_BEFORE_LAMBDAS_SINCE: u32 = 24;
+pub const LOWER_BEFORE_LAMBDAS_SINCE: u32 = 24;
 
 pub fn lambda_to_method(
     types: &Types<'_>,

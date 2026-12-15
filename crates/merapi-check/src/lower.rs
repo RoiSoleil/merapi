@@ -869,6 +869,12 @@ impl Rewriter<'_> {
             }
             return;
         }
+        if e.constant.is_some()
+            && let ExprKind::Field { receiver, .. } = &e.kind
+            && matches!(receiver.kind, ExprKind::OuterThis { .. })
+        {
+            return;
+        }
         match &mut e.kind {
             ExprKind::OuterThis { class } => {
                 let class = *class;
@@ -2071,7 +2077,11 @@ pub fn constant_field_ref(e: &Expr) -> Option<(&MemberRef, bool)> {
             receiver,
             field,
             named,
-        } if matches!(receiver.kind, ExprKind::This) => Some((field, *named)),
+        } => match receiver.kind {
+            ExprKind::This => Some((field, *named)),
+            ExprKind::OuterThis { .. } => Some((field, true)),
+            _ => None,
+        },
         _ => None,
     }
 }

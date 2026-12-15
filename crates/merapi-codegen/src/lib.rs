@@ -26,6 +26,7 @@ pub struct CodegenOptions {
     pub value_classes: bool,
     pub string_concat_inline: bool,
     pub ecj: bool,
+    pub lower_before_lambdas: bool,
 }
 
 fn generate_module(
@@ -263,7 +264,7 @@ fn generate_class(
             .collect();
         (!reads.is_empty()).then_some(reads)
     };
-    let refs = classrefs::ClassRefs::new(model, unit, opts.major_version);
+    let refs = classrefs::ClassRefs::new(model, unit, opts);
     let mut const_refs = classrefs::ConstRefs::default();
     for (_, value) in &unit.constant_inits {
         refs.visit(&mut cb.pool, value, &mut const_refs);
