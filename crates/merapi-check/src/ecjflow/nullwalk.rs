@@ -1279,9 +1279,66 @@ impl<'a> Walker<'a> {
         }
     }
 
+    fn source_name(&self, t: &NType) -> String {
+        let Some(n) = self.nulls else {
+            return String::new();
+        };
+        match &t.kind {
+            NKind::Wildcard(k, b) => {
+                let bound = b
+                    .as_deref()
+                    .map(|b| self.source_name(b))
+                    .unwrap_or_default();
+                match k {
+                    1 => format!("? extends {bound}"),
+                    2 => format!("? super {bound}"),
+                    _ => "?".to_string(),
+                }
+            }
+            NKind::Class { class, .. } => n
+                .render_plain(
+                    &NType::plain(NKind::Class {
+                        class: *class,
+                        args: Vec::new(),
+                        outer: None,
+                    }),
+                    true,
+                )
+                .rsplit('.')
+                .next()
+                .unwrap_or_default()
+                .to_string(),
+            NKind::Var(_) => self.var_name(t),
+            NKind::Array(c) => format!("{}[]", self.source_name(c)),
+            _ => n.render_plain(t, true),
+        }
+    }
+
+    fn bound_has_null_annotations(&self, t: &NType) -> bool {
+        let (Some(n), NKind::Var(v)) = (self.nulls, &t.kind) else {
+            return false;
+        };
+        let (class_bound, interfaces) = n.var_bounds(*v);
+        class_bound
+            .or_else(|| interfaces.into_iter().next())
+            .is_some_and(|b| b.has_null_annotations())
+    }
+
     fn mismatch_is_null(&mut self, e: &SyntaxNode, required: &NType) {
         let range = expr_range(e);
-        if self.type_use() && is_free_var(required) && !required.has_null_annotations() {
+        if self.type_use()
+            && matches!(required.kind, NKind::Wildcard(..))
+            && !required.has_null_annotations()
+        {
+            let name = self.source_name(required);
+            self.report(em::NULLITY_NULL_TO_FREE_TYPE_VARIABLE, &[&name], range);
+            return;
+        }
+        if self.type_use()
+            && is_free_var(required)
+            && !required.has_null_annotations()
+            && !self.bound_has_null_annotations(required)
+        {
             let name = self.var_name(required);
             self.report(em::NULLITY_NULL_TO_FREE_TYPE_VARIABLE, &[&name], range);
             return;

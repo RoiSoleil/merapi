@@ -2847,12 +2847,24 @@ fn wildcard_declared_tag(t: &NType) -> u8 {
     }
 }
 
-fn required_bits(t: &NType, mode: Mode) -> u8 {
+fn required_bits(t: &NType, mode: Mode, top: bool) -> u8 {
     let tag = wildcard_tag(t);
     if tag != 0 {
         return valid_bits(tag);
     }
     match &t.kind {
+        NKind::Wildcard(k, b) if top => {
+            if *k == 2 && b.as_ref().is_some_and(|b| b.tag & MASK == NULLABLE) {
+                return NULLABLE;
+            }
+            match mode {
+                Mode::BoundCheck
+                | Mode::BoundSuperCheck
+                | Mode::Override
+                | Mode::OverrideReturn => 0,
+                _ => NONNULL,
+            }
+        }
         NKind::Wildcard(k, b) => {
             let bt = b.as_ref().map_or(0, |b| b.tag & MASK);
             match k {
@@ -3097,6 +3109,22 @@ pub fn analyse(
     cx: Option<&Nulls<'_>>,
     zero_dims: &[bool],
 ) -> Matching {
+    analyse_at(
+        required, provided, status, mode, local_flow, cx, zero_dims, true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn analyse_at(
+    required: &NType,
+    provided: &NType,
+    status: i32,
+    mode: Mode,
+    local_flow: bool,
+    cx: Option<&Nulls<'_>>,
+    zero_dims: &[bool],
+    top: bool,
+) -> Matching {
     use super::info::NULL;
     if matches!(required.kind, NKind::Other) || matches!(provided.kind, NKind::Other) {
         return Matching::ok();
@@ -3107,7 +3135,13 @@ pub fn analyse(
         return Matching::ok();
     }
     let mut status = status;
-    if same_types(required, provided) {
+    let captured_same =
+        top && match (&required.kind, &provided.kind) {
+            (NKind::Wildcard(2, Some(lb)), _) => same_types(lb, provided),
+            (_, NKind::Wildcard(1, Some(ub))) => same_types(required, ub),
+            _ => false,
+        } && required.tag & MASK == provided.tag & MASK;
+    if captured_same || same_types(required, provided) {
         if required.tag & NONNULL != 0 && required.tag & NULLABLE == 0 {
             let mut m = Matching::ok_non_null();
             m.warn = true;
@@ -3182,8 +3216,9 @@ pub fn analyse(
     } else if required.has_null_annotations()
         || provided.has_null_annotations()
         || matches!(required.kind, NKind::Var(_))
+        || top && matches!(required.kind, NKind::Wildcard(..))
     {
-        let rb = required_bits(required, mode);
+        let rb = required_bits(required, mode, top);
         if !(rb == NULLABLE && status != -1 && mode.required_nullable_matches_all()) {
             let pb = provided_bits(provided);
             let mut s = severity_of(rb, pb, status, mode, required);
@@ -3257,7 +3292,7 @@ pub fn analyse(
                 && ra.len() == pa.len()
             {
                 for (r, p) in ra.iter().zip(pa) {
-                    let m = analyse(r, p, -1, mode.to_detail(), true, cx, &[]);
+                    let m = analyse_at(r, p, -1, mode.to_detail(), true, cx, &[], false);
                     severity = severity.max(m.severity);
                     if severity == Severity::Mismatch {
                         return Matching {
@@ -3273,7 +3308,7 @@ pub fn analyse(
                 }
             }
             if let (Some(r), Some(p)) = (ro, po) {
-                let m = analyse(r, p, -1, mode, true, cx, &[]);
+                let m = analyse_at(r, p, -1, mode, true, cx, &[], false);
                 severity = severity.max(m.severity);
             }
         }

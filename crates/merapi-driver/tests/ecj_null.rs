@@ -143,6 +143,21 @@ public class C {
 }
 "#;
 
+const CAPTURED_NULLS: &str = r#"import java.util.*;
+import org.eclipse.jdt.annotation.*;
+class A {}
+public class P {
+  void m(List<?> l0, List<? extends @Nullable A> l1, List<? super @NonNull A> l2, List<? super @Nullable A> l3, List<? extends A> l4, List<@Nullable ? extends A> l5, List<@NonNull ?> l6) {
+    l0.add(null); l1.add(null); l2.add(null); l3.add(null); l4.add(null); l5.add(null); l6.add(null);
+  }
+  <T extends @Nullable A> T a1() { return null; }
+  <T extends @NonNull A> T a2() { return null; }
+  <T extends List<@Nullable A>> T a3() { return null; }
+  <T extends A & @Nullable Comparable<T>> T a4() { return null; }
+  <T extends A> T a5() { return null; }
+}
+"#;
+
 const VARARGS_TARGETS: &str = r#"import java.util.*;
 import org.eclipse.jdt.annotation.*;
 @NonNullByDefault
@@ -155,6 +170,25 @@ public class V {
     Object[] q = join(id(ns), s);
     take(id(ns));
     take("a", ns);
+  }
+}
+"#;
+
+const WILDCARD_NAMES: &str = r#"import java.util.*;
+import java.util.function.*;
+import org.eclipse.jdt.annotation.*;
+class Box<@Nullable T> { void set(T t) {} T get() { return null; } }
+interface Fn<@NonNull T> { T apply(T t); }
+public class W {
+  static void many(Fn<@Nullable String>... fs) {}
+  static void one(int x, Fn<@Nullable String> f) {}
+  void m(String @NonNull [] a, List<? super List<String>> l, List<? extends Map.Entry<String,String>> l2, List<? super String[]> l3) {
+    new Box<String @NonNull []>().set(a);
+    many(t -> t, t -> t);
+    one(1, t -> t);
+    l.add(null);
+    l2.add(null);
+    l3.add(null);
   }
 }
 "#;
@@ -1816,6 +1850,49 @@ fn contradictory_inferred_null_annotations_follow_ecj() {
 }
 
 #[test]
+fn null_against_captures_and_bounded_type_variables_follows_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "P", CAPTURED_NULLS),
+        [
+            "\tl0.add(null); l1.add(null); l2.add(null); l3.add(null); l4.add(null); l5.add(null); l6.add(null);",
+            "\t       ^^^^",
+            "Null type mismatch (type annotations): 'null' is not compatible to the free type variable '?'",
+            "\tl0.add(null); l1.add(null); l2.add(null); l3.add(null); l4.add(null); l5.add(null); l6.add(null);",
+            "\t                     ^^^^",
+            "Null type mismatch: required '? extends @Nullable A' but the provided value is null",
+            "\tl0.add(null); l1.add(null); l2.add(null); l3.add(null); l4.add(null); l5.add(null); l6.add(null);",
+            "\t                                   ^^^^",
+            "Null type mismatch: required '? super @NonNull A' but the provided value is null",
+            "\tl0.add(null); l1.add(null); l2.add(null); l3.add(null); l4.add(null); l5.add(null); l6.add(null);",
+            "\t                                                               ^^^^",
+            "Null type mismatch (type annotations): 'null' is not compatible to the free type variable '? extends A'",
+            "\tl0.add(null); l1.add(null); l2.add(null); l3.add(null); l4.add(null); l5.add(null); l6.add(null);",
+            "\t                                                                                           ^^^^",
+            "Null type mismatch: required '@NonNull ?' but the provided value is null",
+            "\t<T extends @Nullable A> T a1() { return null; }",
+            "\t                                        ^^^^",
+            "Null type mismatch: required 'T extends @Nullable A' but the provided value is null",
+            "\t<T extends @NonNull A> T a2() { return null; }",
+            "\t                                       ^^^^",
+            "Null type mismatch: required 'T extends @NonNull A' but the provided value is null",
+            "\t<T extends List<@Nullable A>> T a3() { return null; }",
+            "\t                                              ^^^^",
+            "Null type mismatch: required 'T extends List<@Nullable A>' but the provided value is null",
+            "\t<T extends A & @Nullable Comparable<T>> T a4() { return null; }",
+            "\t                                                        ^^^^",
+            "Null type mismatch (type annotations): 'null' is not compatible to the free type variable 'T'",
+            "\t<T extends A> T a5() { return null; }",
+            "\t                              ^^^^",
+            "Null type mismatch (type annotations): 'null' is not compatible to the free type variable 'T'",
+        ]
+    );
+}
+
+#[test]
 fn varargs_elements_take_the_component_type_as_target() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
@@ -1830,6 +1907,52 @@ fn varargs_elements_take_the_component_type_as_target() {
             "\ttake(\"a\", ns);",
             "\t          ^^",
             "Null type mismatch (type annotations): required '@NonNull String' but this expression has type '@Nullable String'",
+        ]
+    );
+}
+
+#[test]
+fn captured_wildcard_names_and_varargs_functional_arguments_follow_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "W", WILDCARD_NAMES),
+        [
+            "\tstatic void many(Fn<@Nullable String>... fs) {}",
+            "\t                    ^^^^^^^^^^^^^^^^",
+            "Null constraint mismatch: The type '@Nullable String' is not a valid substitute for the type parameter '@NonNull T'",
+            "\tstatic void many(Fn<@Nullable String>... fs) {}",
+            "\t                                         ^^",
+            "Type safety: Potential heap pollution via varargs parameter fs",
+            "\tstatic void one(int x, Fn<@Nullable String> f) {}",
+            "\t                          ^^^^^^^^^^^^^^^^",
+            "Null constraint mismatch: The type '@Nullable String' is not a valid substitute for the type parameter '@NonNull T'",
+            "\tnew Box<String @NonNull []>().set(a);",
+            "\t        ^^^^^^^^^^^^^^^^^^",
+            "Null constraint mismatch: The type 'String @NonNull[]' is not a valid substitute for the type parameter '@Nullable T'",
+            "\tmany(t -> t, t -> t);",
+            "\t^^^^^^^^^^^^^^^^^^^^",
+            "Type safety: A generic array of Fn<String> is created for a varargs parameter",
+            "\tmany(t -> t, t -> t);",
+            "\t     ^^^^^^",
+            "Contradictory null annotations: function type was inferred as '@NonNull @Nullable String (@NonNull @Nullable String)', but only one of '@NonNull' and '@Nullable' can be effective at any location",
+            "\tmany(t -> t, t -> t);",
+            "\t             ^^^^^^",
+            "Contradictory null annotations: function type was inferred as '@NonNull @Nullable String (@NonNull @Nullable String)', but only one of '@NonNull' and '@Nullable' can be effective at any location",
+            "\tone(1, t -> t);",
+            "\t       ^^^^^^",
+            "Contradictory null annotations: function type was inferred as '@NonNull @Nullable String (@NonNull @Nullable String)', but only one of '@NonNull' and '@Nullable' can be effective at any location",
+            "\tl.add(null);",
+            "\t      ^^^^",
+            "Null type mismatch (type annotations): 'null' is not compatible to the free type variable '? super List'",
+            "\tl2.add(null);",
+            "\t       ^^^^",
+            "Null type mismatch (type annotations): 'null' is not compatible to the free type variable '? extends Entry'",
+            "\tl3.add(null);",
+            "\t       ^^^^",
+            "Null type mismatch (type annotations): 'null' is not compatible to the free type variable '? super String[]'",
         ]
     );
 }
