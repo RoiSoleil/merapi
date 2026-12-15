@@ -1935,11 +1935,13 @@ pub fn compile(
             .collect();
         if let Some(pending) = probe.take() {
             held_newer.extend(newer_classfiles(&model, options));
-            let mut quiet = reporter
-                .buffer
-                .as_ref()
-                .is_none_or(|b| b.iter().all(|d| d.severity != merapi_diag::Severity::Error))
-                && recovered_clashes.is_empty()
+            let werror = reporter.lint.werror_nonlint || reporter.lint.werror != 0;
+            let mut quiet = reporter.buffer.as_ref().is_none_or(|b| {
+                b.iter().all(|d| {
+                    d.severity != merapi_diag::Severity::Error
+                        && !(werror && d.severity == merapi_diag::Severity::Warning)
+                })
+            }) && recovered_clashes.is_empty()
                 && bad_sources.is_empty()
                 && implicit_diagnostics.len() == emitted_implicit
                 && held_newer.is_empty()
