@@ -905,6 +905,35 @@ fn wildcard_bounds_conflicting_with_the_wildcard_are_reported() {
     );
 }
 
+const MEMBER_SUPERTYPES: &str = r#"import java.util.*;
+import org.eclipse.jdt.annotation.*;
+class P<T> {
+	class I extends ArrayList<T> {}
+	@SuppressWarnings("rawtypes")
+	void m(P<@NonNull String>.I i, P<@Nullable String>.I j, P.I r) {
+		List<@NonNull String> a = i;
+		List<@NonNull String> b = j;
+		List<@NonNull String> c = r;
+	}
+}
+"#;
+
+#[test]
+fn member_supertypes_take_the_outer_type_arguments() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let problems = type_use_problems(&jdk, "P", MEMBER_SUPERTYPES);
+    let nulls: Vec<&String> = problems.iter().filter(|l| l.starts_with("Null")).collect();
+    assert_eq!(
+        nulls,
+        [
+            "Null type mismatch (type annotations): required 'List<@NonNull String>' but this expression has type 'P<@Nullable String>.I', corresponding supertype is 'List<@Nullable String>'",
+        ]
+    );
+}
+
 const FIELD_REACH: &str = r#"import org.eclipse.jdt.annotation.*;
 public class B {
 	final Object zf;

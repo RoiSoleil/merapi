@@ -373,9 +373,7 @@ impl<'a> Nulls<'a> {
             let steps = path.iter().take_while(|p| p.0 == 1).count();
             let depth = self.inner_depth(class);
             if steps < depth {
-                if steps == path.len() {
-                    self.place_outer(nt, depth - steps, tag, anno);
-                }
+                self.place_outer(nt, depth - steps, &path[steps..], tag, anno);
                 return;
             }
             let rest = &path[steps.min(depth)..];
@@ -421,11 +419,30 @@ impl<'a> Nulls<'a> {
         }
     }
 
-    fn place_outer(&self, nt: &mut NType, up: usize, tag: u8, anno: Option<ClassId>) {
+    fn place_outer(
+        &self,
+        nt: &mut NType,
+        up: usize,
+        rest: &[(u8, u8)],
+        tag: u8,
+        anno: Option<ClassId>,
+    ) {
         if up == 0 {
-            nt.tag |= tag;
-            if nt.anno.is_none() {
-                nt.anno = anno;
+            match rest.first() {
+                None => {
+                    nt.tag |= tag;
+                    if nt.anno.is_none() {
+                        nt.anno = anno;
+                    }
+                }
+                Some((3, i)) => {
+                    if let NKind::Class { args, .. } = &mut nt.kind
+                        && let Some(a) = args.get_mut(*i as usize)
+                    {
+                        self.place(a, &rest[1..], tag, anno);
+                    }
+                }
+                _ => {}
             }
             return;
         }
@@ -442,7 +459,7 @@ impl<'a> Nulls<'a> {
                 outer: None,
             }))
         });
-        self.place_outer(ob, up - 1, tag, anno);
+        self.place_outer(ob, up - 1, rest, tag, anno);
     }
 
     pub fn apply_nested_defaults(&self, nt: &mut NType, bits: u32) {
@@ -2056,15 +2073,44 @@ impl<'a> Nulls<'a> {
     }
 
     pub fn as_super(&self, nt: &NType, target: ClassId) -> Option<NType> {
-        let NKind::Class { class, args, .. } = &nt.kind else {
+        let mut seen = rustc_hash::FxHashSet::default();
+        self.as_super_in(nt, target, &mut seen)
+    }
+
+    fn outer_map(&self, outer: Option<&NType>, map: &mut Vec<(TypeVarId, NType)>) -> bool {
+        let Some(NType {
+            kind: NKind::Class { class, args, outer },
+            ..
+        }) = outer
+        else {
+            return false;
+        };
+        let params = self.class_params(*class);
+        if params.len() != args.len() {
+            return true;
+        }
+        map.extend(params.into_iter().zip(args.iter().cloned()));
+        self.outer_map(outer.as_deref(), map)
+    }
+
+    fn as_super_in(
+        &self,
+        nt: &NType,
+        target: ClassId,
+        seen: &mut rustc_hash::FxHashSet<ClassId>,
+    ) -> Option<NType> {
+        let NKind::Class { class, args, outer } = &nt.kind else {
             return None;
         };
         if *class == target {
             return Some(nt.clone());
         }
+        if !seen.insert(*class) {
+            return None;
+        }
         let info = self.model.complete(*class).ok()?;
-        let raw = args.len() != info.type_params.len();
-        let map: Vec<(TypeVarId, NType)> = if raw {
+        let mut raw = args.len() != info.type_params.len();
+        let mut map: Vec<(TypeVarId, NType)> = if raw {
             Vec::new()
         } else {
             info.type_params
@@ -2073,12 +2119,22 @@ impl<'a> Nulls<'a> {
                 .zip(args.iter().cloned())
                 .collect()
         };
+        let raw_outer = match outer {
+            Some(_) => self.outer_map(outer.as_deref(), &mut map),
+            None => self
+                .sources
+                .outer_class(self.model, *class)
+                .is_some_and(|o| !self.class_params(o).is_empty()),
+        };
+        if raw_outer && self.sources.has_outer_instance(self.model, *class) {
+            raw = true;
+        }
         for st in self.supertypes(*class) {
             let mut sup = self.subst(&st, &map);
             if raw && let NKind::Class { args, .. } = &mut sup.kind {
                 args.clear();
             }
-            if let Some(r) = self.as_super(&sup, target) {
+            if let Some(r) = self.as_super_in(&sup, target, seen) {
                 return Some(r);
             }
         }
@@ -2874,12 +2930,14 @@ pub fn analyse(
                 },
             ) = (&required.kind, &provided.kind)
         {
-            let projected = if rc == pc {
+            let parameterized =
+                matches!(&required.kind, NKind::Class { args, .. } if !args.is_empty());
+            let projected = if rc == pc || !parameterized {
                 None
             } else {
                 cx.and_then(|n| n.as_super(provided, *rc))
             };
-            let lifted = if rc == pc || projected.is_some() {
+            let lifted = if rc == pc || !parameterized || projected.is_some() {
                 None
             } else {
                 cx.and_then(|n| n.as_super(required, *pc))
