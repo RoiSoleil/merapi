@@ -453,6 +453,76 @@ impl Attr<'_, '_> {
         }
     }
 
+    pub(crate) fn check_accessible_type(
+        &mut self,
+        t: &Type,
+        at: Option<Span>,
+        args_first: bool,
+    ) -> bool {
+        match t {
+            Type::Array(e) => self.check_accessible_type(e, at, args_first),
+            Type::Wildcard(w) => match &**w {
+                merapi_model::Wildcard::Extends(b) | merapi_model::Wildcard::Super(b) => {
+                    self.check_accessible_type(b, at, args_first)
+                }
+                merapi_model::Wildcard::Unbounded => false,
+            },
+            Type::Class(c) => {
+                let mut found = false;
+                if args_first {
+                    for a in c.args.iter() {
+                        found |= self.check_accessible_type(a, at, args_first);
+                    }
+                }
+                if !self.site_class_accessible(c.class) {
+                    found = true;
+                    self.type_access_error(c.class, at);
+                }
+                if !args_first {
+                    for a in c.args.iter() {
+                        found |= self.check_accessible_type(a, at, args_first);
+                    }
+                }
+                found
+            }
+            _ => false,
+        }
+    }
+
+    fn type_access_error(&mut self, class: ClassId, at: Option<Span>) {
+        if self.constant_only {
+            return;
+        }
+        let model = self.model();
+        let Ok(info) = model.complete(class) else {
+            return;
+        };
+        let shown = self.types().class_display(class);
+        let (key, location) = match info.nesting {
+            merapi_model::Nesting::Member { outer } => {
+                let key = if info.flags.contains(Flags::PUBLIC) {
+                    messages::NOT_DEF_ACCESS_CLASS_INTF
+                } else {
+                    Self::access_error_key(info.flags)
+                };
+                (key, self.types().class_symbol(outer))
+            }
+            _ => {
+                let package = model
+                    .package_name(model.class_package(class))
+                    .to_string()
+                    .replace('/', ".");
+                (messages::NOT_PUBLIC_ACCESS, package)
+            }
+        };
+        let mut d = merapi_diag::Diagnostic::error(key).arg(shown).arg(location);
+        match at {
+            Some(at) => d = d.at(at),
+            None => d.nopos_file = Some(self.cx.file),
+        }
+        self.diags.push(d);
+    }
+
     pub(crate) fn inaccessible_member_type(
         &self,
         member: ClassId,

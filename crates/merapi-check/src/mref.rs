@@ -2552,6 +2552,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 &args,
             );
         }
+        if !self.syms().ecj {
+            self.check_accessible_type(&info.target, Some(at), true);
+        }
         if crate::identity::candidate(&pt)
             && self.identity_on()
             && let Some(qualifier) = node.first_child()

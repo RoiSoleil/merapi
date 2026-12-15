@@ -1409,7 +1409,23 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
                 ex.clone()
             }
-            None => info.desc.params.to_vec(),
+            None => {
+                let mut params = info.desc.params.to_vec();
+                if !self.syms().ecj && self.cx.sources.options.javac < 27 {
+                    for (p, ty) in l.parameters().iter().zip(params.iter_mut()) {
+                        let at = (self.cx.sources.options.javac >= 25)
+                            .then(|| {
+                                p.name()
+                                    .map(|n| merapi_span::Span::new(self.cx.file, n.text_range()))
+                            })
+                            .flatten();
+                        if self.check_accessible_type(ty, at, false) {
+                            *ty = Type::Error;
+                        }
+                    }
+                }
+                params
+            }
         };
         let ret = info.desc.ret.clone();
         let first_local = self.locals.len() as u32;
@@ -1419,6 +1435,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             .is_subtype(&info.target, &Type::class(self.syms().serializable));
         let body = self.lambda_body(l, &param_types, &ret, false);
         self.serializable_lambda = saved_ser_lambda;
+        if !self.syms().ecj {
+            self.check_accessible_type(&info.target, Some(at), true);
+        }
         let last_local = self.locals.len() as u32;
         let func = self.functional_info(&info.target, &info.desc);
         Expr::new(

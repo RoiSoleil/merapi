@@ -600,6 +600,12 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         {
             return;
         }
+        if d.primary.is_none()
+            && let Some(file) = d.nopos_file
+            && !self.reported.insert((file, u32::MAX))
+        {
+            return;
+        }
         if let Some(key) = source_level_key(d)
             && let Some(label) = &d.primary
             && !self.source_level.insert((label.span.file, d.key.code, key))

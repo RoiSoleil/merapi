@@ -748,6 +748,7 @@ errors/foreach-typevar-wildcard-reiterated
 errors/foreach-typevar-wildcard-unsubstituted-bound
 errors/functional-class-weaker-access
 errors/functional-descriptor-checks
+errors/functional-target-inaccessible-type
 errors/functional-thrown-nested-generic
 errors/generic-class-static-context
 errors/generic-method-same-signature

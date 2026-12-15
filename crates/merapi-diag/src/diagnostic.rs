@@ -31,6 +31,7 @@ pub struct Diagnostic {
     pub fallback: Vec<Diagnostic>,
     pub lower: bool,
     pub repeat: bool,
+    pub nopos_file: Option<merapi_span::FileId>,
 }
 
 impl Diagnostic {
@@ -49,6 +50,7 @@ impl Diagnostic {
             fallback: Vec::new(),
             lower: false,
             repeat: false,
+            nopos_file: None,
         }
     }
 
