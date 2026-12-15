@@ -2854,6 +2854,15 @@ impl Sources {
                             .arg(shown)
                             .at(at),
                     );
+                    if !self.options.ecj.active && import.is_static() && !import.is_on_demand() {
+                        scope.diagnostics.push(
+                            Diagnostic::error(messages::STATIC_IMPORT_ONLY_CLASSES).at(span(
+                                fid,
+                                import.syntax().text_range().start(),
+                                import_end,
+                            )),
+                        );
+                    }
                     continue;
                 }
                 Err(None) => None,
@@ -2877,6 +2886,26 @@ impl Sources {
                 } else {
                     (dot_pos(class_segments - 2), import_end)
                 };
+                if !self.options.ecj.active && import.is_static() && !import.is_on_demand() {
+                    let start = import.syntax().text_range().start();
+                    let only = Diagnostic::error(messages::STATIC_IMPORT_ONLY_CLASSES)
+                        .at(span(fid, start, import_end));
+                    let access = self
+                        .nested_import_access(model, class, span(fid, from, to))
+                        .unwrap_or_else(|| {
+                            Diagnostic::error(messages::CLASS_NOT_PUBLIC)
+                                .arg(if self.syms.raw {
+                                    texts[..class_segments].join(".")
+                                } else {
+                                    texts[class_segments - 1].clone()
+                                })
+                                .arg(texts[..class_segments - 1].join("."))
+                                .at(span(fid, from, to))
+                        });
+                    scope.diagnostics.push(access);
+                    scope.diagnostics.push(only);
+                    continue;
+                }
                 if !self.options.ecj.active
                     && let Some(d) = self.nested_import_access(model, class, span(fid, from, to))
                 {
@@ -2960,6 +2989,15 @@ impl Sources {
                     scope
                         .erroneous
                         .push(Symbol::intern(&texts[class_segments - 1]));
+                }
+                if !self.options.ecj.active && import.is_static() && !import.is_on_demand() {
+                    scope.diagnostics.push(
+                        Diagnostic::error(messages::STATIC_IMPORT_ONLY_CLASSES).at(span(
+                            fid,
+                            import.syntax().text_range().start(),
+                            import_end,
+                        )),
+                    );
                 }
                 continue;
             };

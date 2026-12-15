@@ -951,6 +951,7 @@ errors/static-context-ctor
 errors/static-import-ambiguous
 errors/static-import-member-of
 errors/static-import-single-checks
+errors/static-import-unresolved-qualifier
 errors/static-member-of-inner-param-qualifier
 errors/static-member-of-param-qualifier
 errors/static-ondemand-field-ambiguous

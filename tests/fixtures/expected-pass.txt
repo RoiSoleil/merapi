@@ -1050,6 +1050,7 @@ errors/static-context-ctor
 errors/static-import-ambiguous
 errors/static-import-member-of
 errors/static-import-single-checks
+errors/static-import-unresolved-qualifier
 errors/static-intf-via-type-variable
 errors/static-member-of-inner-param-qualifier
 errors/static-member-of-param-qualifier
