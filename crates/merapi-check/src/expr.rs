@@ -7435,7 +7435,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                         self.coerce(rhs, &ty),
                     )
                 } else if lhs.ty.is_reference() && rhs.ty.is_reference() {
-                    if !self.types().is_castable(&lhs.ty, &rhs.ty) {
+                    if !self.types().is_castable(&lhs.ty, &rhs.ty)
+                        && !(self.cx.sources.options.ecj.active
+                            && self.ecj_comparable(&lhs.ty, &rhs.ty))
+                    {
                         let at = if self.cx.sources.options.ecj.active {
                             let mut outer = node.clone();
                             while let Some(p) = outer.parent().filter(|p| p.kind() == PAREN_EXPR) {

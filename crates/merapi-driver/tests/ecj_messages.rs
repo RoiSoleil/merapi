@@ -17523,3 +17523,49 @@ The interface member type D can only be public
 "#,
     );
 }
+
+#[test]
+fn class_literal_comparisons_follow_ecj_castability() {
+    ecj_exact(
+        r#"import java.util.*;
+class T {
+    boolean a(ArrayList<String> t) { return t.getClass() == List.class; }
+    boolean b(Object o) { return o.getClass() == List.class; }
+    boolean c(String s) { return s.getClass() == Integer.class; }
+    boolean d(ArrayList<String> t) { return t.getClass() == Integer.class; }
+    boolean e(List<String> t) { return t.getClass() == ArrayList.class; }
+    boolean f(Class<? extends ArrayList> c) { return c == List.class; }
+    boolean g(Class<? extends Number> c) { return c == String.class; }
+    boolean h(Class<? extends List> c) { return c == Runnable.class; }
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 5)
+	boolean c(String s) { return s.getClass() == Integer.class; }
+	                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Incompatible operand types Class<capture#3-of ? extends String> and Class<Integer>
+----------
+2. ERROR in T.java (at line 6)
+	boolean d(ArrayList<String> t) { return t.getClass() == Integer.class; }
+	                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Incompatible operand types Class<capture#4-of ? extends ArrayList> and Class<Integer>
+----------
+3. WARNING in T.java (at line 8)
+	boolean f(Class<? extends ArrayList> c) { return c == List.class; }
+	                          ^^^^^^^^^
+ArrayList is a raw type. References to generic type ArrayList<E> should be parameterized
+----------
+4. ERROR in T.java (at line 9)
+	boolean g(Class<? extends Number> c) { return c == String.class; }
+	                                              ^^^^^^^^^^^^^^^^^
+Incompatible operand types Class<capture#7-of ? extends Number> and Class<String>
+----------
+5. WARNING in T.java (at line 10)
+	boolean h(Class<? extends List> c) { return c == Runnable.class; }
+	                          ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+5 problems (3 errors, 2 warnings)
+"#,
+    );
+}

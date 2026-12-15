@@ -1162,3 +1162,139 @@ impl Attr<'_, '_> {
         }
     }
 }
+
+enum EcjArgBounds {
+    Unbounded,
+    Bounds(Option<Type>, Option<Type>),
+}
+
+impl Attr<'_, '_> {
+    pub(crate) fn ecj_comparable(&self, left: &Type, right: &Type) -> bool {
+        self.ecj_class_cast_ok(left, right) || self.ecj_class_cast_ok(right, left)
+    }
+
+    fn ecj_class_cast_ok(&self, cast: &Type, expr: &Type) -> bool {
+        let types = self.types();
+        let (Type::Class(c), Type::Class(e)) = (cast, expr) else {
+            return false;
+        };
+        if types.is_interface(c.class) || types.is_interface(e.class) {
+            return false;
+        }
+        if let Some(m) = types.as_super(expr, c.class) {
+            return self.ecj_unsafe_cast_ok(cast, expr, &m, false);
+        }
+        if let Some(m) = types.as_super(cast, e.class) {
+            return self.ecj_unsafe_cast_ok(cast, expr, &m, true);
+        }
+        false
+    }
+
+    fn ecj_unsafe_cast_ok(&self, cast: &Type, expr: &Type, m: &Type, narrowing: bool) -> bool {
+        if m == cast {
+            return true;
+        }
+        let types = self.types();
+        if !types.is_reifiable(cast) || !types.is_reifiable(expr) {
+            let distinct = if narrowing {
+                self.ecj_provably_distinct(m, expr)
+            } else {
+                self.ecj_provably_distinct(cast, m)
+            };
+            return distinct == Some(false);
+        }
+        true
+    }
+
+    fn ecj_provably_distinct(&self, a: &Type, b: &Type) -> Option<bool> {
+        let (Type::Class(x), Type::Class(y)) = (a, b) else {
+            return None;
+        };
+        if x.class != y.class {
+            return Some(true);
+        }
+        if x.args.is_empty() || y.args.is_empty() {
+            return Some(false);
+        }
+        if x.args.len() != y.args.len() {
+            return Some(true);
+        }
+        let mut distinct = false;
+        for (p, q) in x.args.iter().zip(y.args.iter()) {
+            distinct |= self.ecj_distinct_arg(p, q)?;
+        }
+        Some(distinct)
+    }
+
+    fn ecj_arg_bounds(t: &Type) -> Option<EcjArgBounds> {
+        let of = |w: &Wildcard| match w {
+            Wildcard::Unbounded => EcjArgBounds::Unbounded,
+            Wildcard::Extends(b) => EcjArgBounds::Bounds(Some(b.clone()), None),
+            Wildcard::Super(b) => EcjArgBounds::Bounds(None, Some(b.clone())),
+        };
+        match t {
+            Type::Wildcard(w) => Some(of(w)),
+            Type::Captured(c) => Some(of(&c.wildcard)),
+            Type::Class(_) | Type::Array(_) => Some(EcjArgBounds::Bounds(None, None)),
+            _ => None,
+        }
+    }
+
+    fn ecj_distinct_arg(&self, a: &Type, b: &Type) -> Option<bool> {
+        if a == b {
+            return Some(false);
+        }
+        let EcjArgBounds::Bounds(upper1, lower1) = Self::ecj_arg_bounds(a)? else {
+            return Some(false);
+        };
+        let EcjArgBounds::Bounds(upper2, lower2) = Self::ecj_arg_bounds(b)? else {
+            return Some(false);
+        };
+        let compatible = |s: &Type, t: &Type| {
+            self.types().is_subtype_unchecked(s, t) != crate::generics::Conversion::No
+        };
+        let var = |t: &Type| matches!(t, Type::TypeVar(_) | Type::Captured(_));
+        Some(match (upper1, lower1, upper2, lower2) {
+            (_, Some(_), _, Some(_)) => false,
+            (_, Some(l1), Some(u2), None) => !(var(&l1) || var(&u2)) && !compatible(&l1, &u2),
+            (_, Some(l1), None, None) => !(var(&l1) || var(b)) && !compatible(&l1, b),
+            (Some(u1), None, _, Some(l2)) => !compatible(&l2, &u1),
+            (Some(u1), None, Some(u2), None) => {
+                self.ecj_distinct_subtype(&u1, &u2)? && self.ecj_distinct_subtype(&u2, &u1)?
+            }
+            (Some(u1), None, None, None) => self.ecj_distinct_subtype(b, &u1)?,
+            (None, None, _, Some(l2)) => !(var(&l2) || var(a)) && !compatible(&l2, a),
+            (None, None, Some(u2), None) => self.ecj_distinct_subtype(a, &u2)?,
+            (None, None, None, None) => true,
+        })
+    }
+
+    fn ecj_distinct_subtype(&self, this: &Type, other: &Type) -> Option<bool> {
+        let types = self.types();
+        let interface = |t: &Type| matches!(t, Type::Class(c) if types.is_interface(c.class));
+        let closed = |t: &Type| match t {
+            Type::Array(_) => Some(true),
+            Type::Class(c) => Some(types.is_final(c.class)),
+            Type::TypeVar(_) | Type::Captured(_) => None,
+            _ => Some(false),
+        };
+        let compatible = |s: &Type, t: &Type| {
+            types.is_subtype_unchecked(s, t) != crate::generics::Conversion::No
+        };
+        if interface(other) {
+            if interface(this) {
+                return Some(false);
+            }
+            return Some(closed(this)? && !compatible(this, other));
+        }
+        if interface(this) {
+            return Some(closed(other)? && !compatible(this, other));
+        }
+        if matches!(this, Type::TypeVar(_) | Type::Captured(_))
+            || matches!(other, Type::TypeVar(_) | Type::Captured(_))
+        {
+            return Some(false);
+        }
+        Some(!compatible(this, other))
+    }
+}
