@@ -3,6 +3,7 @@ mod facts;
 mod info;
 mod leak;
 mod nullbounds;
+mod nulloverride;
 pub mod nulls;
 mod nullwalk;
 mod walk;
@@ -124,6 +125,11 @@ pub fn analyse(
             }
         }
         dead.extend(w.dead_compounds.into_iter().map(|p| (unit.file, p)));
+    }
+    if let (Some(n), Some(mt)) = (null_ctx.as_ref(), types.mt) {
+        for unit in units {
+            out.extend(nulloverride::check_unit(n, sources, mt, unit));
+        }
     }
     (out, dead)
 }

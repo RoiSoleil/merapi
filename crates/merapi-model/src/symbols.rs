@@ -175,6 +175,8 @@ pub struct AnnoSummary {
     pub value: Option<Box<[Symbol]>>,
 }
 
+pub type ParamAnnoSummaries = Box<[Box<[AnnoSummary]>]>;
+
 #[derive(Clone, Debug, Default)]
 pub struct TypeAnnos {
     pub class: Box<[TypeAnnoEntry]>,
@@ -183,6 +185,7 @@ pub struct TypeAnnos {
     pub field_annos: Box<[Box<[AnnoSummary]>]>,
     pub methods: Box<[Box<[TypeAnnoEntry]>]>,
     pub method_annos: Box<[Box<[AnnoSummary]>]>,
+    pub param_annos: Box<[ParamAnnoSummaries]>,
     pub method_defaults: Box<[Option<Box<[Symbol]>>]>,
 }
 

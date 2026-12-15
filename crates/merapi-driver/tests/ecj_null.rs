@@ -345,3 +345,42 @@ fn type_arguments_are_checked_against_null_constraints() {
         ]
     );
 }
+
+const OVERRIDE_CONTRACTS: &str = r#"import org.eclipse.jdt.annotation.*;
+import java.util.List;
+
+abstract class A<T> {
+    abstract @NonNull T get(@Nullable String s, @NonNull Object o, List<@NonNull String> l);
+}
+
+abstract class B extends A<Integer> {
+    @Nullable Integer get(String s, Object o, List<String> l) {
+        return null;
+    }
+}
+"#;
+
+#[test]
+fn overriding_methods_keep_the_inherited_null_contract() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "B", OVERRIDE_CONTRACTS),
+        [
+            "\t@Nullable Integer get(String s, Object o, List<String> l) {",
+            "\t^^^^^^^^^^^^^^^^^",
+            "The return type is incompatible with '@NonNull Integer' returned from A<Integer>.get(String, Object, List<String>) (mismatching null constraints)",
+            "\t@Nullable Integer get(String s, Object o, List<String> l) {",
+            "\t                      ^^^^^^",
+            "Missing nullable annotation: inherited method from A<Integer> specifies this parameter as @Nullable",
+            "\t@Nullable Integer get(String s, Object o, List<String> l) {",
+            "\t                                ^^^^^^",
+            "Missing non-null annotation: inherited method from A<Integer> specifies this parameter as @NonNull",
+            "\t@Nullable Integer get(String s, Object o, List<String> l) {",
+            "\t                                          ^^^^",
+            "Illegal redefinition of parameter l, inherited method from A<Integer> declares this parameter as 'List<@NonNull String>' (mismatching null constraints)",
+        ]
+    );
+}

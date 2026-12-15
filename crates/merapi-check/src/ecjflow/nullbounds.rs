@@ -116,6 +116,60 @@ pub(super) fn check_file(
     b.out
 }
 
+pub(super) fn annotation_tags(
+    n: &Nulls<'_>,
+    sources: &Sources,
+    file_index: usize,
+    node: &SyntaxNode,
+) -> Vec<(u8, ClassId)> {
+    node.children()
+        .filter(|c| c.kind() == ANNOTATION)
+        .filter_map(|a| annotation_tag(n, sources, file_index, &a))
+        .collect()
+}
+
+pub(super) fn annotation_tag(
+    n: &Nulls<'_>,
+    sources: &Sources,
+    file_index: usize,
+    a: &SyntaxNode,
+) -> Option<(u8, ClassId)> {
+    let name = a.children().find(|c| c.kind() == NAME)?;
+    let segments: Vec<String> = name
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .filter(|t| t.kind() == IDENT)
+        .map(|t| t.text().to_string())
+        .collect();
+    let index = a
+        .ancestors()
+        .find_map(|x| sources.class_at(file_index, &x))?;
+    let scope = sources.type_scope(n.model, index);
+    let class = if segments.len() == 1 {
+        match scope.lookup_type_in_scope(&segments[0], a) {
+            Lookup::Found(c) => Some(c),
+            _ => None,
+        }
+    } else {
+        scope.resolve_dotted(&segments, a)
+    }?;
+    let tag = n.anno_tag(class) & MASK;
+    (tag != 0).then_some((tag, class))
+}
+
+pub(super) fn type_location(node: &SyntaxNode) -> TextRange {
+    if node.kind() == CLASS_TYPE && node.children().any(|c| c.kind() == TYPE_ARGUMENTS) {
+        let end = node
+            .children_with_tokens()
+            .filter_map(|e| e.into_token())
+            .filter(|t| t.kind() == IDENT)
+            .last()
+            .map_or(node.text_range().end(), |t| t.text_range().end());
+        return TextRange::new(node.text_range().start(), end);
+    }
+    node.text_range()
+}
+
 fn descend(nt: &mut NType, levels: usize) -> &mut NType {
     if levels == 0 || !matches!(nt.kind, NKind::Array(_)) {
         return nt;
@@ -137,37 +191,7 @@ impl Bounds<'_, '_> {
     }
 
     fn annotation_tags(&self, node: &SyntaxNode) -> Vec<(u8, ClassId)> {
-        let mut out = Vec::new();
-        for a in node.children().filter(|c| c.kind() == ANNOTATION) {
-            let Some(name) = a.children().find(|c| c.kind() == NAME) else {
-                continue;
-            };
-            let segments: Vec<String> = name
-                .descendants_with_tokens()
-                .filter_map(|e| e.into_token())
-                .filter(|t| t.kind() == IDENT)
-                .map(|t| t.text().to_string())
-                .collect();
-            let Some(index) = self.scope_class(node) else {
-                continue;
-            };
-            let scope = self.sources.type_scope(self.n.model, index);
-            let class = if segments.len() == 1 {
-                match scope.lookup_type_in_scope(&segments[0], &a) {
-                    Lookup::Found(c) => Some(c),
-                    _ => None,
-                }
-            } else {
-                scope.resolve_dotted(&segments, &a)
-            };
-            if let Some(c) = class {
-                let tag = self.n.anno_tag(c) & MASK;
-                if tag != 0 {
-                    out.push((tag, c));
-                }
-            }
-        }
-        out
+        annotation_tags(self.n, self.sources, self.file_index, node)
     }
 
     fn annotate(&self, nt: &mut NType, node: &SyntaxNode) {
@@ -516,21 +540,8 @@ impl Bounds<'_, '_> {
         severity.max(m.severity)
     }
 
-    fn location(node: &SyntaxNode) -> TextRange {
-        if node.kind() == CLASS_TYPE && node.children().any(|c| c.kind() == TYPE_ARGUMENTS) {
-            let end = node
-                .children_with_tokens()
-                .filter_map(|e| e.into_token())
-                .filter(|t| t.kind() == IDENT)
-                .last()
-                .map_or(node.text_range().end(), |t| t.text_range().end());
-            return TextRange::new(node.text_range().start(), end);
-        }
-        node.text_range()
-    }
-
     fn report(&mut self, node: &SyntaxNode, v: TypeVarId, arg: &NType) {
-        let range = Self::location(node);
+        let range = type_location(node);
         if !self.seen.insert((range.start(), v)) {
             return;
         }

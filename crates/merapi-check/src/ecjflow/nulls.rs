@@ -1007,6 +1007,33 @@ impl<'a> Nulls<'a> {
         }
     }
 
+    fn param_default_own(&self, c: ClassId, name: Symbol, desc: Symbol, i: usize) -> Option<u32> {
+        match self.env.units.get(&c) {
+            Some(u) => {
+                let ma = u
+                    .annotations
+                    .members
+                    .iter()
+                    .find(|m| !m.field && m.name == name && m.descriptor == desc)?;
+                self.default_from_compounds(ma.params.get(i)?)
+            }
+            None => {
+                let info = self.model.complete(c).ok()?;
+                let idx = info
+                    .methods
+                    .iter()
+                    .position(|m| m.name == name && m.descriptor == desc)?;
+                let t = info.type_annos.as_ref()?;
+                self.default_from_summaries(t.param_annos.get(idx)?.get(i)?)
+            }
+        }
+    }
+
+    pub fn param_default(&self, c: ClassId, name: Symbol, desc: Symbol, i: usize) -> u32 {
+        self.param_default_own(c, name, desc, i)
+            .unwrap_or_else(|| self.method_default(c, name, desc))
+    }
+
     pub fn method_default(&self, c: ClassId, name: Symbol, desc: Symbol) -> u32 {
         self.method_default_own(c, name, desc)
             .unwrap_or_else(|| self.class_default(c))
@@ -1205,6 +1232,20 @@ impl<'a> Nulls<'a> {
     }
 
     fn compute_method(&self, c: ClassId, name: Symbol, desc: Symbol) -> Option<MethodNulls> {
+        self.compute_method_with(c, name, desc, true)
+    }
+
+    pub fn method_explicit(&self, c: ClassId, name: Symbol, desc: Symbol) -> Option<MethodNulls> {
+        self.compute_method_with(c, name, desc, false)
+    }
+
+    fn compute_method_with(
+        &self,
+        c: ClassId,
+        name: Symbol,
+        desc: Symbol,
+        defaults: bool,
+    ) -> Option<MethodNulls> {
         let (owner, index) = self.find_declaring_method(c, name, desc)?;
         let info = self.model.complete(owner).ok()?;
         let m = info.methods.get(index)?;
@@ -1399,7 +1440,7 @@ impl<'a> Nulls<'a> {
                 }
             }
         }
-        let bits = if compact {
+        let bits = if compact || !defaults {
             0
         } else {
             self.method_default(owner, name, desc)
@@ -1407,19 +1448,33 @@ impl<'a> Nulls<'a> {
         if !m.is_constructor() {
             self.apply_defaults(&mut ret, bits, LOC_RETURN);
         }
-        for p in params.iter_mut() {
-            self.apply_defaults(p, bits, LOC_PARAMETER);
+        let param_bits: Vec<u32> = (0..params.len())
+            .map(|i| {
+                if compact || !defaults {
+                    bits
+                } else {
+                    self.param_default_own(owner, name, desc, i).unwrap_or(bits)
+                }
+            })
+            .collect();
+        for (p, pb) in params.iter_mut().zip(&param_bits) {
+            self.apply_defaults(p, *pb, LOC_PARAMETER);
         }
-        if !self.type_use && bits != UNSPECIFIED {
-            if bits & LOC_RETURN != 0
+        if !self.type_use {
+            if bits != UNSPECIFIED
+                && bits & LOC_RETURN != 0
                 && decl_tag == 0
-                && ret.accepts_default()
+                && ret.is_reference()
                 && !m.is_constructor()
             {
                 decl_tag = NONNULL;
             }
-            for (p, t) in params.iter().zip(param_decl_tags.iter_mut()) {
-                if bits & LOC_PARAMETER != 0 && *t == 0 && p.accepts_default() {
+            for ((p, t), pb) in params
+                .iter()
+                .zip(param_decl_tags.iter_mut())
+                .zip(&param_bits)
+            {
+                if *pb != UNSPECIFIED && pb & LOC_PARAMETER != 0 && *t == 0 && p.is_reference() {
                     *t = NONNULL;
                 }
             }

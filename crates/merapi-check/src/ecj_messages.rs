@@ -502,6 +502,41 @@ pub const NULLITY_MISMATCH_TYPE_ARGUMENT: MessageKey = ecj(
     "Null constraint mismatch: The type '{1}' is not a valid substitute for the type parameter '{0}'",
 );
 
+pub const ILLEGAL_RETURN_NULLITY_REDEFINITION: MessageKey = ecj(
+    "W4627",
+    "The return type is incompatible with '{1}' returned from {0} (mismatching null constraints)",
+);
+
+pub const ILLEGAL_RETURN_NULLITY_REDEFINITION_FREE_TYPE_VARIABLE: MessageKey = ecj(
+    "W4628",
+    "The return type is incompatible with the free type variable '{1}' returned from {0} (mismatching null constraints)",
+);
+
+pub const ILLEGAL_REDEFINITION_TO_NON_NULL_PARAMETER: MessageKey = ecj(
+    "W4629",
+    "Illegal redefinition of parameter {0}, inherited method from {1} declares this parameter as @{2}",
+);
+
+pub const ILLEGAL_DEFINITION_TO_NON_NULL_PARAMETER: MessageKey = ecj(
+    "W4630",
+    "Illegal redefinition of parameter {0}, inherited method from {1} does not constrain this parameter",
+);
+
+pub const PARAMETER_LACKING_NON_NULL_ANNOTATION: MessageKey = ecj(
+    "W4631",
+    "Missing non-null annotation: inherited method from {0} specifies this parameter as @{1}",
+);
+
+pub const PARAMETER_LACKING_NULLABLE_ANNOTATION: MessageKey = ecj(
+    "W4632",
+    "Missing nullable annotation: inherited method from {0} specifies this parameter as @{1}",
+);
+
+pub const ILLEGAL_PARAMETER_NULLITY_REDEFINITION: MessageKey = ecj(
+    "W4633",
+    "Illegal redefinition of parameter {0}, inherited method from {1} declares this parameter as '{2}' (mismatching null constraints)",
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
