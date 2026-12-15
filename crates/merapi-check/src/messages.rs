@@ -3499,6 +3499,22 @@ pub const INACCESSIBLE_VARARGS_TYPE: MessageKey = MessageKey {
     raw: "compiler.err.prob.found.req: (compiler.misc.inaccessible.varargs.type: {0}, kindname.class, {1})",
 };
 
+pub const ECJ_VARARGS_ELEMENT_NOT_VISIBLE: MessageKey = MessageKey {
+    code: "M3112",
+    merapi: "`{0}({1})` of `{2}` cannot be applied: its varargs element type `{3}` is not accessible here",
+    javac: "incompatible types: formal varargs element type {3} is not accessible",
+    ecj: "The method {0}({1}) of type {2} is not applicable as the formal varargs element type {3} is not accessible here",
+    raw: "compiler.err.prob.found.req: (compiler.misc.inaccessible.varargs.type: {3})",
+};
+
+pub const ECJ_VARARGS_ELEMENT_NOT_VISIBLE_CTOR: MessageKey = MessageKey {
+    code: "M3113",
+    merapi: "constructor `{0}({1})` of `{2}` cannot be applied: its varargs element type `{3}` is not accessible here",
+    javac: "incompatible types: formal varargs element type {3} is not accessible",
+    ecj: "The constructor {0}({1}) of type {2} is not applicable as the formal varargs element type {3} is not accessible here",
+    raw: "compiler.err.prob.found.req: (compiler.misc.inaccessible.varargs.type: {3})",
+};
+
 pub const INTF_NOT_ALLOWED_HERE: MessageKey = MessageKey {
     code: "M2685",
     merapi: "an interface cannot be declared here",

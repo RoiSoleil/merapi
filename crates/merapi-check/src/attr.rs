@@ -2108,6 +2108,48 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.site_type_accessible(&erased) {
             return false;
         }
+        if self.cx.sources.options.ecj.active
+            && let Some(site) = list.and_then(|l| l.syntax().parent())
+        {
+            let ctor = cand.name.as_str() == "<init>";
+            let range = match ast::MethodCall::cast(site.clone()).and_then(|m| m.name()) {
+                Some(name) if !ctor => name.text_range(),
+                _ => crate::unused::trimmed_range(&site),
+            };
+            let params = if ctor {
+                cand.params.to_vec()
+            } else {
+                self.method_desc(cand).1
+            };
+            let mut shown: Vec<String> = params.iter().map(|p| self.ecj_short_type(p)).collect();
+            if let Some(last) = shown.last_mut()
+                && let Some(base) = last.strip_suffix("[]")
+            {
+                *last = format!("{base}...");
+            }
+            let mut leaf = params.last().cloned().unwrap_or(Type::Error);
+            while let Type::Array(e) = leaf {
+                leaf = (*e).clone();
+            }
+            let name = if ctor {
+                self.types().simple_name(cand.owner)
+            } else {
+                cand.name.to_string()
+            };
+            let args = [
+                name,
+                shown.join(", "),
+                self.ecj_short_type(&Type::class(cand.owner)),
+                self.ecj_short_type(&leaf),
+            ];
+            let key = if ctor {
+                messages::ECJ_VARARGS_ELEMENT_NOT_VISIBLE_CTOR
+            } else {
+                messages::ECJ_VARARGS_ELEMENT_NOT_VISIBLE
+            };
+            self.error(key, Span::new(self.cx.file, range), &args);
+            return true;
+        }
         let pos = list
             .and_then(|l| token_of(l.syntax(), |k| k == merapi_syntax::SyntaxKind::L_PAREN))
             .map_or(fallback, |t| t.text_range().start());

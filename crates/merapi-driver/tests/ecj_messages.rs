@@ -16518,3 +16518,38 @@ Incompatible operand types Class<T> and Class<I>
 "#,
     );
 }
+
+#[test]
+fn inaccessible_varargs_element_types_read_like_ecj() {
+    let user = "import p.*;
+public class X {
+	void m() {
+		new B().foo(null, null);
+		new B(null, null);
+	}
+}
+";
+    let lib = "package p;
+interface A {}
+public class B implements A {
+	public B() {}
+	public <T extends A> B(T... o) {}
+	public <T extends A> void foo(T... o) {}
+	public void foo(Object... o) {}
+}
+";
+    let Some(lines) = ecj_problems(&[("X.java", user), ("B.java", lib)], &["--release", "21"])
+    else {
+        return;
+    };
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|l| l.contains("varargs element"))
+            .collect::<Vec<_>>(),
+        [
+            "The method foo(T...) of type B is not applicable as the formal varargs element type T is not accessible here",
+            "The constructor B(A...) of type B is not applicable as the formal varargs element type A is not accessible here",
+        ]
+    );
+}
