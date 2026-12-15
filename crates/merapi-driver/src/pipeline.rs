@@ -1030,6 +1030,7 @@ pub fn compile(
     reporter.times.mark("setup");
     let mut files: Vec<FileId> = files.to_vec();
     let mut generated_classes = false;
+    let mut host_warnings: Vec<(String, String)> = Vec::new();
     let mut implicit_rewritten: FxHashMap<PathBuf, FileId> = FxHashMap::default();
     let source_level = levels.source;
     let mut lang = merapi_check::features::Lang::new(
@@ -1164,8 +1165,10 @@ pub fn compile(
                     rewritten,
                     report,
                     late,
+                    warnings,
                 } => {
                     generated_classes = classes;
+                    host_warnings = warnings;
                     for path in generated {
                         if let Some(id) = known.load(&path)
                             && !files.contains(&id)
@@ -1586,6 +1589,7 @@ pub fn compile(
                 structure.retain(|d| !is_root(d));
             }
         }
+        structure.retain(|d| !crate::processing::reported_by_host(d, &mut host_warnings));
         reporter.emit(&structure);
         if system_option == Some("none") && source_level >= 9 && model.module("java.base").is_none()
         {
@@ -2024,7 +2028,7 @@ pub fn compile(
                 None
             };
             let mut host_files = crate::processing::Files::new(sources, &files, charset);
-            match crate::processing::probe_decide(pending, present, &mut host_files) {
+            match crate::processing::probe_decide(pending, present, &structure, &mut host_files) {
                 crate::processing::Decision::Skip(report) => {
                     crate::processing::report_skip(report, &mut reporter);
                     reporter.times.mark("probe");

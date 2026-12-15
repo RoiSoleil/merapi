@@ -23,6 +23,7 @@ pub(crate) enum Outcome {
         rewritten: Vec<(PathBuf, String)>,
         report: Report,
         late: Option<merapi_jvm::Pending>,
+        warnings: Vec<(String, String)>,
     },
     Fallback(PathBuf, String),
     Stop(ExitCode),
@@ -130,6 +131,31 @@ fn kept(d: &HostDiagnostic, proc_only: bool, native: bool) -> bool {
             d.kind,
             DiagnosticKind::Error | DiagnosticKind::Warning | DiagnosticKind::MandatoryWarning
         )
+}
+
+fn same_warning(d: &Diagnostic, host_code: &str, message: &str) -> bool {
+    if d.severity != Severity::Warning || d.key.raw.split(':').next() != Some(host_code) {
+        return false;
+    }
+    let javac = merapi_diag::format_message(d.key.javac, &d.args);
+    let raw = merapi_diag::format_raw(d.key.raw, &d.args);
+    message == javac
+        || message == raw
+        || raw
+            .split_once(": ")
+            .is_some_and(|(_, args)| message == args)
+        || d.lint
+            .is_some_and(|lint| message == format!("[{lint}] {javac}"))
+}
+
+pub(crate) fn reported_by_host(d: &Diagnostic, warnings: &mut Vec<(String, String)>) -> bool {
+    let found = warnings
+        .iter()
+        .position(|(code, message)| same_warning(d, code, message));
+    if let Some(index) = found {
+        warnings.remove(index);
+    }
+    found.is_some()
 }
 
 fn utf16_to_byte(text: &str, position: u64) -> TextSize {
@@ -639,20 +665,37 @@ pub(crate) enum Decision {
 pub(crate) fn probe_decide(
     probe: merapi_jvm::Probe,
     present: Option<Vec<String>>,
+    emitted: &[Diagnostic],
     files: &mut Files<'_>,
 ) -> Decision {
     match probe.decide(present) {
         merapi_jvm::ProbeOutcome::Host(pending) => Decision::Host(pending),
-        merapi_jvm::ProbeOutcome::Skip(result) => Decision::Skip(Report {
-            stdout: result.stdout,
-            output: String::new(),
-            diagnostics: result
+        merapi_jvm::ProbeOutcome::Skip(result) => {
+            let mut own: Vec<&Diagnostic> = emitted.iter().collect();
+            let diagnostics = result
                 .diagnostics
                 .iter()
                 .filter(|d| kept(d, false, true))
+                .filter(|d| {
+                    let found = (d.javac_key && d.kind == DiagnosticKind::Warning)
+                        .then(|| {
+                            own.iter()
+                                .position(|own| same_warning(own, &d.code, &d.message))
+                        })
+                        .flatten();
+                    if let Some(index) = found {
+                        own.remove(index);
+                    }
+                    found.is_none()
+                })
                 .map(|d| convert(d, files))
-                .collect(),
-        }),
+                .collect();
+            Decision::Skip(Report {
+                stdout: result.stdout,
+                output: String::new(),
+                diagnostics,
+            })
+        }
     }
 }
 
@@ -713,10 +756,17 @@ pub(crate) fn finish(
     {
         return Outcome::Fallback(path, reason);
     }
+    let native = result.status == HostStatus::Ok;
+    let warnings = result
+        .diagnostics
+        .iter()
+        .filter(|d| d.javac_key && d.kind == DiagnosticKind::Warning && kept(d, proc_only, native))
+        .map(|d| (d.code.clone(), d.message.clone()))
+        .collect();
     let diagnostics: Vec<Diagnostic> = result
         .diagnostics
         .iter()
-        .filter(|d| kept(d, proc_only, result.status == HostStatus::Ok))
+        .filter(|d| kept(d, proc_only, native))
         .map(|d| convert(d, files))
         .collect();
     let report = Report {
@@ -737,6 +787,7 @@ pub(crate) fn finish(
         rewritten: result.rewritten,
         report,
         late: pending.has_rest().then_some(pending),
+        warnings,
     }
 }
 
