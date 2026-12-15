@@ -471,6 +471,8 @@ pub struct EcjIndirect {
     seen: FxHashSet<(FileId, ClassId)>,
     diagnostics: Vec<Diagnostic>,
     first: FxHashMap<ClassId, (EcjIndirectOrder, Diagnostic)>,
+    resolution_files: FxHashSet<FileId>,
+    analysis_files: FxHashSet<FileId>,
 }
 
 pub type EcjTypeRefs = FxHashMap<FileId, FxHashMap<TextSize, (TextSize, Type)>>;
@@ -479,6 +481,9 @@ pub type EcjCallTypeArgs =
     FxHashMap<FileId, FxHashMap<TextSize, (ClassId, Symbol, Symbol, Vec<Type>)>>;
 
 type EcjIndirectOrder = (u64, u8, TextSize, u8, String, TextSize);
+
+pub(crate) const ECJ_INDIRECT_RESOLUTION: u8 = 3;
+pub(crate) const ECJ_INDIRECT_ANALYSIS: u8 = 4;
 
 pub struct Sources {
     generation: u64,
@@ -2159,7 +2164,12 @@ impl Sources {
         }
     }
 
-    fn ecj_indirect_first(&self, missing: ClassId, order: EcjIndirectOrder, d: Diagnostic) {
+    pub(crate) fn ecj_indirect_first(
+        &self,
+        missing: ClassId,
+        order: EcjIndirectOrder,
+        d: Diagnostic,
+    ) {
         let mut state = self.ecj_indirect.lock();
         match state.first.get(&missing) {
             Some((o, _)) if *o <= order => {}
@@ -2183,8 +2193,43 @@ impl Sources {
             .map(|(_, v)| v)
             .collect();
         first.sort_by(|(a, x), (b, y)| a.cmp(b).then_with(|| x.args.cmp(&y.args)));
-        diagnostics.extend(first.into_iter().map(|(_, d)| d));
+        for (order, d) in &first {
+            let Some(label) = &d.primary else {
+                continue;
+            };
+            match order.1 {
+                ECJ_INDIRECT_RESOLUTION => {
+                    state.resolution_files.insert(label.span.file);
+                }
+                ECJ_INDIRECT_ANALYSIS => {
+                    state.analysis_files.insert(label.span.file);
+                }
+                _ => {}
+            }
+        }
+        diagnostics.extend(
+            first
+                .into_iter()
+                .map(|(_, d)| d)
+                .filter(|d| d.primary.is_some()),
+        );
         diagnostics
+    }
+
+    pub fn hierarchy_missing(&self, model: &Model, class: ClassId) -> Vec<ClassId> {
+        if model.hierarchy_known_complete(class) || !is_binary_class(model, class) {
+            return Vec::new();
+        }
+        let found = javac_method_lookup_missing(model, class);
+        if found.is_empty() {
+            model.mark_hierarchy_complete(class);
+        }
+        found
+    }
+
+    pub fn ecj_indirect_files(&self) -> (FxHashSet<FileId>, FxHashSet<FileId>) {
+        let state = self.ecj_indirect.lock();
+        (state.resolution_files.clone(), state.analysis_files.clone())
     }
 
     pub fn record_use(&self, what: crate::unused::Used, file: FileId, pos: TextSize) {
@@ -11435,7 +11480,7 @@ fn collect_unresolved_classes(model: &Model, t: &Type, out: &mut Vec<ClassId>) {
     }
 }
 
-fn is_binary_class(model: &Model, class: ClassId) -> bool {
+pub(crate) fn is_binary_class(model: &Model, class: ClassId) -> bool {
     matches!(
         model.source(class),
         ClassSource::ClassPath(_) | ClassSource::Bytes(_)
@@ -11479,6 +11524,125 @@ fn collect_hierarchy_missing(
             collect_hierarchy_missing(model, sup, out, visited);
         }
     }
+}
+
+pub fn javac_method_lookup_missing(model: &Model, site: ClassId) -> Vec<ClassId> {
+    let mut out = Vec::new();
+    if !is_binary_class(model, site) {
+        return out;
+    }
+    let mut chain = FxHashSet::default();
+    let mut closed = FxHashSet::default();
+    let mut current = Some(site);
+    while let Some(c) = current {
+        if !chain.insert(c) {
+            break;
+        }
+        if is_unresolved_class(model, c) {
+            out.push(c);
+            break;
+        }
+        let Ok(info) = model.complete(c) else {
+            break;
+        };
+        for i in info.interfaces.iter().filter_map(Type::class_id) {
+            interface_closure_missing(model, i, &mut out, &mut closed);
+        }
+        current = info.superclass_id();
+    }
+    out
+}
+
+fn interface_closure_missing(
+    model: &Model,
+    class: ClassId,
+    out: &mut Vec<ClassId>,
+    closed: &mut FxHashSet<ClassId>,
+) {
+    if !closed.insert(class) {
+        return;
+    }
+    if is_unresolved_class(model, class) {
+        out.push(class);
+        return;
+    }
+    let Ok(info) = model.complete(class) else {
+        return;
+    };
+    for i in info.interfaces.iter().filter_map(Type::class_id) {
+        interface_closure_missing(model, i, out, closed);
+    }
+}
+
+pub fn javac_field_lookup_missing(model: &Model, site: ClassId, name: &str) -> Vec<ClassId> {
+    let mut out = Vec::new();
+    if is_binary_class(model, site) {
+        let name = Symbol::intern(name);
+        let mut visited = FxHashSet::default();
+        field_lookup_missing(model, site, name, &mut out, &mut visited);
+    }
+    out
+}
+
+fn field_lookup_missing(
+    model: &Model,
+    class: ClassId,
+    name: Symbol,
+    out: &mut Vec<ClassId>,
+    visited: &mut FxHashSet<ClassId>,
+) {
+    if !visited.insert(class) {
+        return;
+    }
+    if is_unresolved_class(model, class) {
+        out.push(class);
+        return;
+    }
+    let Ok(info) = model.complete(class) else {
+        return;
+    };
+    if info
+        .fields
+        .iter()
+        .any(|f| f.name == name && !f.flags.contains(Flags::SYNTHETIC))
+    {
+        return;
+    }
+    for sup in info.supertype_ids() {
+        field_lookup_missing(model, sup, name, out, visited);
+    }
+}
+
+pub fn missing_lookup_access(model: &Model, missing: &[ClassId], at: Span) -> Option<Diagnostic> {
+    let owners: Vec<merapi_model::MissingOwner> = missing
+        .iter()
+        .map(|&c| {
+            let flat = model.class_name(c);
+            let full = flat.as_str().replace('/', ".");
+            let simple = full.rsplit('.').next().unwrap_or(&full).to_string();
+            merapi_model::MissingOwner {
+                flat,
+                full,
+                simple,
+                bad_source: None,
+            }
+        })
+        .collect();
+    let completed = owners.first()?.flat;
+    missing_outer_access(&owners, completed, at)
+}
+
+pub fn ecj_superclass_missing(model: &Model, from: ClassId) -> Option<(ClassId, ClassId)> {
+    let mut seen = FxHashSet::default();
+    let mut current = from;
+    while seen.insert(current) {
+        let sup = model.complete(current).ok()?.superclass_id()?;
+        if is_unresolved_class(model, sup) {
+            return Some((sup, current));
+        }
+        current = sup;
+    }
+    None
 }
 
 fn collect_missing_type_names(model: &Model, t: &Type, out: &mut Vec<Symbol>) {

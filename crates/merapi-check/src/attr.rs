@@ -165,6 +165,11 @@ pub(crate) struct LocalInfo {
     pub kind: VarKind,
 }
 
+pub(crate) enum MissingLookup {
+    New(Box<Diagnostic>),
+    Chain(usize),
+}
+
 pub struct Attr<'a, 'c> {
     pub cx: &'c ClassCx<'a>,
     pub diags: Vec<Diagnostic>,
@@ -216,6 +221,9 @@ pub struct Attr<'a, 'c> {
     pub(crate) ecj_decl_expected: Option<Type>,
     pub(crate) ecj_mref_lhs: bool,
     pub(crate) ecj_missing_ctor: Option<(Span, crate::expr::MissingKind, Vec<Option<String>>)>,
+    pub(crate) missing_lookup: Option<(usize, MissingLookup)>,
+    pub(crate) last_missing: Option<(TextSize, usize, Option<Span>)>,
+    pub(crate) arg_missing: usize,
     pub(crate) upcast_pos: rustc_hash::FxHashMap<TextSize, TextSize>,
     pub(crate) diamond_at: Option<Span>,
     pub serializable_ctx: bool,
@@ -368,6 +376,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             ecj_decl_expected: None,
             ecj_mref_lhs: false,
             ecj_missing_ctor: None,
+            missing_lookup: None,
+            last_missing: None,
+            arg_missing: 0,
             upcast_pos: Default::default(),
             diamond_at: None,
             serializable_ctx: cx
@@ -2328,7 +2339,42 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    #[inline]
     pub fn assign_convert(&mut self, e: Expr, target: &Type, node: &SyntaxNode) -> Expr {
+        if self.last_missing.is_none() {
+            return self.assign_convert_inner(e, target, node);
+        }
+        self.assign_convert_missing(e, target, node)
+    }
+
+    pub(crate) fn last_missing_index(&self, pos: TextSize) -> Option<usize> {
+        let (last, index, span) = self.last_missing?;
+        let d = self.diags.get(index)?;
+        (last == pos
+            && d.key == crate::messages::CANT_ACCESS_MISSING_OUTER
+            && d.primary.as_ref().map(|l| l.span) == span)
+            .then_some(index)
+    }
+
+    #[inline(never)]
+    fn assign_convert_missing(&mut self, e: Expr, target: &Type, node: &SyntaxNode) -> Expr {
+        let dependent = self
+            .last_missing_index(e.pos)
+            .map(|index| (index, self.diags.len()));
+        let out = self.assign_convert_inner(e, target, node);
+        if let Some((index, mark)) = dependent
+            && mark <= self.diags.len()
+        {
+            let mut region = self.diags.split_off(mark);
+            for d in &mut region {
+                d.region = true;
+            }
+            self.diags[index].fallback.extend(region);
+        }
+        out
+    }
+
+    fn assign_convert_inner(&mut self, e: Expr, target: &Type, node: &SyntaxNode) -> Expr {
         if let Some(key) = self.conversion_error(&e, target) {
             let at = self.span_of(node);
             let required = if self.cx.sources.options.ecj.active && mentions_captured(target) {

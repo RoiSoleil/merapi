@@ -220,6 +220,7 @@ pub struct Reporter<'e, 'o, 'w> {
     reported: FxHashSet<(FileId, u32)>,
     bad_classes: FxHashSet<String>,
     missing_outers: std::collections::HashSet<String>,
+    speculative_missing: Vec<String>,
     reifiable_reported: bool,
     source_level: FxHashSet<(FileId, &'static str, String)>,
     deprecation: Aggregator,
@@ -268,6 +269,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             reported: FxHashSet::default(),
             bad_classes: FxHashSet::default(),
             missing_outers: std::collections::HashSet::new(),
+            speculative_missing: Vec::new(),
             reifiable_reported: false,
             source_level: FxHashSet::default(),
             deprecation: Aggregator::default(),
@@ -442,11 +444,20 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
                 }
                 continue;
             }
+            if d.key == cm::CANT_ACCESS_MISSING_OUTER && d.args.is_empty() {
+                self.missing_outers
+                    .extend(self.speculative_missing.drain(..));
+                continue;
+            }
             if d.key == cm::CANT_ACCESS_MISSING_OUTER
                 || (d.key == cm::CANT_ACCESS_BAD_SOURCE_FILE && d.args.len() > 6)
             {
+                let alternative = |c: &Diagnostic| {
+                    c.key == cm::CANT_ACCESS_MISSING_OUTER && !c.args.is_empty()
+                        || c.key == cm::CANT_ACCESS_BAD_SOURCE_FILE && c.args.len() > 6
+                };
                 let chosen = std::iter::once(d)
-                    .chain(&d.fallback)
+                    .chain(d.fallback.iter().filter(|c| !c.region && alternative(c)))
                     .find(|c| {
                         c.args
                             .get(5)
@@ -455,14 +466,27 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
                                 || c.args.get(1).is_some_and(|p| !self.bad_classes.contains(p)))
                     })
                     .cloned();
-                if let Some(completed) = d.args.get(6) {
+                if !d.repeat
+                    && let Some(completed) = d.args.get(6)
+                {
                     self.missing_outers.insert(completed.clone());
                 }
                 let Some(mut chosen) = chosen else {
+                    let otherwise: Vec<Diagnostic> = d
+                        .fallback
+                        .iter()
+                        .filter(|c| c.region || !alternative(c))
+                        .cloned()
+                        .collect();
+                    self.emit(&otherwise);
                     continue;
                 };
                 if let Some(flat) = chosen.args.get(5) {
-                    self.missing_outers.insert(flat.clone());
+                    if d.repeat {
+                        self.speculative_missing.push(flat.clone());
+                    } else {
+                        self.missing_outers.insert(flat.clone());
+                    }
                 }
                 if chosen.key == cm::CANT_ACCESS_BAD_SOURCE_FILE
                     && let Some(path) = chosen.args.get(1)
@@ -471,6 +495,9 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
                 }
                 chosen.fallback.clear();
                 self.error(&chosen);
+                let recovered: Vec<Diagnostic> =
+                    d.fallback.iter().filter(|c| c.recovered).cloned().collect();
+                self.emit(&recovered);
                 continue;
             }
             if d.key == cm::CANT_ACCESS_BAD_SOURCE_FILE

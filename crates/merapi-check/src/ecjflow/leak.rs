@@ -152,6 +152,9 @@ impl Walker<'_> {
 
     fn rl_bits(&self, e: &SyntaxNode) -> u8 {
         let s = strip(e);
+        if let Some(&missing) = self.facts.silent_missing.get(&key(&s)) {
+            self.indirect.borrow_mut().push((missing, None, key(&s)));
+        }
         match self.facts.closeables.get(&key(&s)) {
             Some(b) => *b,
             None if s.kind() == CAST_EXPR => {

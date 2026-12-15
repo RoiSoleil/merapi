@@ -168,6 +168,7 @@ struct ClassEntry {
     first_read: std::sync::atomic::AtomicU64,
     newer: std::sync::atomic::AtomicU8,
     replay_outer: std::sync::atomic::AtomicU8,
+    hierarchy_complete: std::sync::atomic::AtomicBool,
 }
 
 impl ClassEntry {
@@ -186,6 +187,7 @@ impl ClassEntry {
             first_read: std::sync::atomic::AtomicU64::new(u64::MAX),
             newer: std::sync::atomic::AtomicU8::new(0),
             replay_outer: std::sync::atomic::AtomicU8::new(0),
+            hierarchy_complete: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -3352,6 +3354,18 @@ impl Model {
         self.classes
             .get(class.0)
             .unwrap_or_else(|| panic!("unknown {class:?}"))
+    }
+
+    pub fn hierarchy_known_complete(&self, class: ClassId) -> bool {
+        self.class_entry(class)
+            .hierarchy_complete
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn mark_hierarchy_complete(&self, class: ClassId) {
+        self.class_entry(class)
+            .hierarchy_complete
+            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn class_name(&self, class: ClassId) -> Symbol {

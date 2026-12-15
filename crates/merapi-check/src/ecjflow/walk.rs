@@ -34,6 +34,13 @@ pub struct Walker<'a> {
     in_else_if: bool,
     pub out: Vec<Diagnostic>,
     pub dead_compounds: Vec<TextSize>,
+    pub indirect: std::cell::RefCell<
+        Vec<(
+            merapi_model::ClassId,
+            Option<merapi_model::ClassId>,
+            TextSize,
+        )>,
+    >,
     pub(super) nulls: Option<&'a super::nulls::Nulls<'a>>,
     pub(super) ret_type: Option<super::nulls::NType>,
 }
@@ -148,6 +155,7 @@ impl<'a> Walker<'a> {
             in_else_if: false,
             out: Vec::new(),
             dead_compounds: Vec::new(),
+            indirect: Default::default(),
             nulls: None,
             ret_type: None,
         }
@@ -3219,6 +3227,7 @@ impl<'a> Walker<'a> {
                         self.check_npe_ttl(r.syntax(), &mut flow, ttl);
                     }
                 }
+                let analyse_resources = self.opts.leak && flow.reach_mode() == REACHABLE;
                 let resources = self.rl_on() && flow.reach_mode() == REACHABLE;
                 if resources {
                     self.rl_call_closes(node, recv.as_ref().map(|r| r.syntax()), &mut flow);
@@ -3236,6 +3245,19 @@ impl<'a> Walker<'a> {
                     {
                         self.rl_clean_up_unassigned(r.syntax(), &flow);
                     }
+                }
+                if analyse_resources
+                    && let Some((missing, referencing)) = self
+                        .facts
+                        .calls
+                        .get(&crate::attr::pref(node))
+                        .and_then(|c| c.fluent_missing)
+                {
+                    self.indirect.borrow_mut().push((
+                        missing,
+                        referencing,
+                        crate::attr::pref(node),
+                    ));
                 }
                 self.record_abrupt_exit(self.cur);
                 if self.syn_fields() {

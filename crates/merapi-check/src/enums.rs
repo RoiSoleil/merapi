@@ -309,6 +309,13 @@ impl Attr<'_, '_> {
     }
 
     pub fn enum_constant(&mut self, c: &ast::EnumConstant, ordinal: usize) -> Expr {
+        let before = self.arg_missing;
+        let out = self.enum_constant_inner(c, ordinal);
+        self.commit_arg_missing(before, c.syntax());
+        out
+    }
+
+    fn enum_constant_inner(&mut self, c: &ast::EnumConstant, ordinal: usize) -> Expr {
         let node = c.syntax();
         let pos = c
             .name()

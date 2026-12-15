@@ -933,7 +933,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
                 self.call(mc)
             }
-            ast::Expr::NewExpr(n) => self.new_expr(n),
+            ast::Expr::NewExpr(n) => {
+                let before = self.arg_missing;
+                let out = self.new_expr(n);
+                self.commit_arg_missing(before, n.syntax());
+                out
+            }
             ast::Expr::ArrayCreationExpr(a) => self.array_creation(a),
             ast::Expr::ArrayAccess(a) => self.array_access(a),
             ast::Expr::CastExpr(c) => self.cast(c),
@@ -1215,8 +1220,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.early_field_select(recv.syntax(), c);
                 }
                 let mark = self.diags.len();
+                let saved = self.missing_lookup.take();
                 let resolved =
                     self.resolve_select(site, &name, node, recv.syntax(), allow_type, allow_pkg);
+                let result = match &resolved {
+                    Resolved::Value(e) => Some(e.pos),
+                    _ => None,
+                };
+                if self.missing_lookup.is_some() {
+                    self.finish_missing_lookup(saved, result, false, None);
+                } else {
+                    self.missing_lookup = saved;
+                }
                 if matches!(resolved, Resolved::Type(_)) {
                     let annotations: Vec<ast::Annotation> =
                         node.children().filter_map(ast::Annotation::cast).collect();
@@ -1534,12 +1549,300 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     pub fn call(&mut self, mc: &ast::MethodCall) -> Expr {
         if !self.cx.sources.options.ecj.active {
-            return self.call_inner(mc);
+            let saved = self.missing_lookup.take();
+            let before = self.arg_missing;
+            let out = self.call_inner(mc);
+            if self.missing_lookup.is_none() {
+                self.missing_lookup = saved;
+            } else {
+                let speculative_arg =
+                    mc.type_arguments().is_none() && Self::invocation_arg(mc.syntax());
+                let keep = mc
+                    .args()
+                    .filter(|_| self.cx.sources.options.javac >= 26)
+                    .map(|a| a.syntax().clone());
+                self.finish_missing_lookup(saved, Some(out.pos), speculative_arg, keep.as_ref());
+            }
+            self.commit_arg_missing(before, mc.syntax());
+            return out;
         }
         let saved = self.ecj_site.take();
         let out = self.call_inner(mc);
         self.ecj_site = saved;
         out
+    }
+
+    #[inline]
+    pub(crate) fn start_missing_lookup(
+        &mut self,
+        class: ClassId,
+        field: Option<&str>,
+        at: Span,
+        receiver: Option<TextSize>,
+    ) {
+        if !(self.cx.sources.options.ecj.active || self.speculative || self.constant_only) {
+            self.start_missing_lookup_slow(class, field, at, receiver);
+        }
+    }
+
+    #[inline(never)]
+    fn start_missing_lookup_slow(
+        &mut self,
+        class: ClassId,
+        field: Option<&str>,
+        at: Span,
+        receiver: Option<TextSize>,
+    ) {
+        let model = self.model();
+        if (receiver.is_none() || self.last_missing.is_none())
+            && !crate::enter::is_binary_class(model, class)
+        {
+            return;
+        }
+        if crate::find::active() {
+            return;
+        }
+        let mark = self.diags.len();
+        if let Some(index) = receiver.and_then(|pos| self.last_missing_index(pos)) {
+            self.missing_lookup = Some((mark, crate::attr::MissingLookup::Chain(index)));
+            return;
+        }
+        let hierarchy = self.cx.sources.hierarchy_missing(model, class);
+        if hierarchy.is_empty() {
+            return;
+        }
+        let missing = match field {
+            None => hierarchy,
+            Some(name) => crate::enter::javac_field_lookup_missing(model, class, name),
+        };
+        if missing.is_empty() {
+            return;
+        }
+        if let Some(index) = self.diags.iter().position(|d| {
+            d.key == messages::CANT_ACCESS_MISSING_OUTER
+                && d.primary.as_ref().is_some_and(|l| l.span == at)
+        }) {
+            self.missing_lookup = Some((mark, crate::attr::MissingLookup::Chain(index)));
+            return;
+        }
+        if let Some(d) = crate::enter::missing_lookup_access(model, &missing, at) {
+            self.missing_lookup = Some((mark, crate::attr::MissingLookup::New(Box::new(d))));
+        }
+    }
+
+    #[inline]
+    pub(crate) fn ecj_missing_lookup(
+        &self,
+        class: ClassId,
+        node: &SyntaxNode,
+        unit_start: bool,
+        interfaces: bool,
+    ) {
+        if self.cx.sources.options.ecj.active {
+            self.ecj_missing_lookup_slow(class, node, unit_start, interfaces);
+        }
+    }
+
+    #[inline(never)]
+    fn ecj_missing_lookup_slow(
+        &self,
+        class: ClassId,
+        node: &SyntaxNode,
+        unit_start: bool,
+        interfaces: bool,
+    ) {
+        if self.speculative || self.constant_only || crate::find::active() {
+            return;
+        }
+        let model = self.model();
+        if self.cx.sources.hierarchy_missing(model, class).is_empty() {
+            return;
+        }
+        let direct_interface = if interfaces {
+            model.complete(class).ok().and_then(|info| {
+                info.interfaces
+                    .iter()
+                    .filter_map(Type::class_id)
+                    .find(|&i| crate::enter::is_unresolved_class(model, i))
+            })
+        } else {
+            None
+        };
+        let Some((missing, referencing)) = direct_interface
+            .map(|i| (i, class))
+            .or_else(|| crate::enter::ecj_superclass_missing(model, class))
+        else {
+            return;
+        };
+        let range = crate::unused::trimmed_range(node);
+        let at = if unit_start {
+            Span::new(
+                self.cx.file,
+                TextRange::new(TextSize::from(0), TextSize::from(0)),
+            )
+        } else {
+            Span::new(self.cx.file, range)
+        };
+        let order = (
+            (1u64 << 60) | ((self.cx.scope.file_index as u64) << 32),
+            crate::enter::ECJ_INDIRECT_RESOLUTION,
+            TextSize::from(0),
+            0,
+            String::new(),
+            range.start(),
+        );
+        let types = self.types();
+        let mut d = merapi_diag::Diagnostic::error(messages::INDIRECTLY_REFERENCED_MISSING_TYPE);
+        if referencing == class {
+            d = d
+                .arg(types.raw_class_name(missing))
+                .arg(types.raw_class_name(referencing))
+                .at(at);
+        }
+        self.cx.sources.ecj_indirect_first(missing, order, d);
+    }
+
+    #[inline]
+    pub(crate) fn ecj_missing_field(&self, class: ClassId, name: &str, node: &SyntaxNode) {
+        if self.cx.sources.options.ecj.active {
+            self.ecj_missing_field_slow(class, name, node);
+        }
+    }
+
+    #[inline(never)]
+    fn ecj_missing_field_slow(&self, class: ClassId, name: &str, node: &SyntaxNode) {
+        let name = merapi_span::Symbol::intern(name);
+        let declared = self
+            .model()
+            .complete(class)
+            .is_ok_and(|i| i.fields.iter().any(|f| f.name == name));
+        if !declared {
+            self.ecj_missing_lookup(class, node, false, true);
+        }
+    }
+
+    fn ecj_exact_method(
+        &self,
+        cands: &[crate::resolve::Cand],
+        site: ClassId,
+        args: &crate::infer::CallArgs,
+    ) -> bool {
+        let model = self.model();
+        !args.has_poly()
+            && cands.iter().any(|c| {
+                c.owner == site
+                    && !c.flags.contains(Flags::BRIDGE)
+                    && !(c.flags.contains(Flags::ABSTRACT) && !c.thrown.is_empty())
+                    && c.method
+                        .and_then(|m| model.method(m))
+                        .is_some_and(|m| m.type_params.is_empty())
+                    && c.params.len() == args.exprs.len()
+                    && c.params.iter().zip(&args.exprs).all(|(p, e)| *p == e.ty)
+            })
+    }
+
+    pub(crate) fn finish_missing_lookup(
+        &mut self,
+        saved: Option<(usize, crate::attr::MissingLookup)>,
+        result: Option<TextSize>,
+        speculative_arg: bool,
+        keep: Option<&SyntaxNode>,
+    ) {
+        let Some((mark, lookup)) = std::mem::replace(&mut self.missing_lookup, saved) else {
+            return;
+        };
+        let file = self.cx.file;
+        let mut region = self.diags.split_off(mark.min(self.diags.len()));
+        for d in &mut region {
+            d.region = true;
+        }
+        if let Some(keep) = keep {
+            for d in &mut region {
+                d.recovered = d.primary.as_ref().is_some_and(|l| {
+                    l.span.file == file
+                        && keep.text_range().contains_range(l.span.range)
+                        && Self::recovered_arg_diag(keep, l.span.range)
+                });
+            }
+        }
+        let index = match lookup {
+            crate::attr::MissingLookup::New(mut d) => {
+                d.fallback.extend(region);
+                d.repeat = speculative_arg;
+                if speculative_arg {
+                    self.arg_missing += 1;
+                }
+                self.diags.push(*d);
+                self.diags.len() - 1
+            }
+            crate::attr::MissingLookup::Chain(index) => {
+                self.diags[index].fallback.extend(region);
+                index
+            }
+        };
+        let span = self.diags[index].primary.as_ref().map(|l| l.span);
+        self.last_missing = result.map(|pos| (pos, index, span));
+    }
+
+    fn recovered_arg_diag(args: &SyntaxNode, range: TextRange) -> bool {
+        let start = match args.covering_element(range) {
+            rowan::NodeOrToken::Node(n) => n,
+            rowan::NodeOrToken::Token(t) => match t.parent() {
+                Some(p) => p,
+                None => return true,
+            },
+        };
+        let path: Vec<SyntaxNode> = start.ancestors().take_while(|n| n != args).collect();
+        for (i, n) in path.iter().enumerate() {
+            let Some(lambda) = ast::LambdaExpr::cast(n.clone()) else {
+                continue;
+            };
+            if !crate::lambda::is_implicit(&lambda) {
+                continue;
+            }
+            let unit = match i {
+                0 => continue,
+                1 => &path[0],
+                _ if path[i - 1].kind() == BLOCK => &path[i - 2],
+                _ => &path[i - 1],
+            };
+            let names: Vec<String> = lambda
+                .parameters()
+                .iter()
+                .filter_map(|p| p.name().map(|t| t.text().to_string()))
+                .collect();
+            let uses_param = unit
+                .descendants_with_tokens()
+                .filter_map(|e| e.into_token())
+                .any(|t| t.kind() == IDENT && names.iter().any(|n| n == t.text()));
+            if uses_param {
+                return false;
+            }
+        }
+        true
+    }
+
+    #[inline]
+    pub(crate) fn commit_arg_missing(&mut self, before: usize, node: &SyntaxNode) {
+        if self.arg_missing > before {
+            self.commit_arg_missing_slow(node);
+        }
+    }
+
+    #[inline(never)]
+    fn commit_arg_missing_slow(&mut self, node: &SyntaxNode) {
+        if !Self::invocation_arg(node) {
+            let at = self.span_of(node);
+            self.diags
+                .push(merapi_diag::Diagnostic::error(messages::CANT_ACCESS_MISSING_OUTER).at(at));
+        }
+    }
+
+    pub(crate) fn invocation_arg(node: &SyntaxNode) -> bool {
+        node.ancestors()
+            .skip(1)
+            .find(|a| a.kind() != PAREN_EXPR)
+            .is_some_and(|a| a.kind() == ARG_LIST)
     }
 
     fn call_inner(&mut self, mc: &ast::MethodCall) -> Expr {
@@ -1781,6 +2084,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             },
         };
         let mut cargs = self.call_args(mc.args());
+        if matches!(site, Site::Value(_) | Site::Type) {
+            let receiver = match &site {
+                Site::Value(v) => Some(v.pos),
+                _ => None,
+            };
+            self.start_missing_lookup(site_class, None, at, receiver);
+        }
         let prev_super = std::mem::replace(&mut self.select_super, matches!(site, Site::Super));
         let (mut cands, mut hidden) = match &site {
             Site::Value(v) => {
@@ -1981,6 +2291,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 Site::Type => Type::class(site_class),
                 _ => site_ty.clone(),
             });
+            if matches!(site, Site::Value(_) | Site::Type)
+                && !self.ecj_exact_method(&cands, site_class, &cargs)
+            {
+                self.ecj_missing_lookup(site_class, node, false, false);
+            }
         }
         if cands.is_empty() {
             if let Some(hidden) = &hidden
@@ -2791,6 +3106,13 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub fn ctor_invocation(&mut self, mc: &ast::MethodCall) -> (Expr, bool) {
+        let before = self.arg_missing;
+        let out = self.ctor_invocation_inner(mc);
+        self.commit_arg_missing(before, mc.syntax());
+        out
+    }
+
+    fn ctor_invocation_inner(&mut self, mc: &ast::MethodCall) -> (Expr, bool) {
         let node = mc.syntax();
         let pos = pref(node);
         let is_this = mc.name().is_some_and(|t| t.kind() == THIS_KW);

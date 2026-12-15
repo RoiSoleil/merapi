@@ -2379,15 +2379,36 @@ pub fn compile(
         reporter.times.mark("flow");
         let mut attributed_files = FxHashSet::default();
         reporter.emit(&sources_db.take_ecj_diags());
+        let (indirect_resolution, indirect_analysis) = sources_db.ecj_indirect_files();
+        let unit_file =
+            |class_index: usize| sources_db.files[sources_db.classes()[class_index].file].file;
+        let flows: Vec<Option<(Vec<Diagnostic>, Vec<Diagnostic>)>> = flows
+            .into_iter()
+            .zip(&attributed)
+            .map(|(flow, (i, _))| {
+                if indirect_resolution.contains(&unit_file(*i)) {
+                    flow.map(|(_, w)| (Vec::new(), w))
+                } else {
+                    flow
+                }
+            })
+            .collect();
         let ecj_warnings: Vec<Vec<Diagnostic>> = ecj_warnings
             .into_iter()
             .zip(dead_code)
-            .map(|(w, (d, _))| {
+            .zip(&attributed)
+            .map(|((w, (d, _)), (i, _))| {
+                let file = unit_file(*i);
+                if indirect_resolution.contains(&file) {
+                    return Vec::new();
+                }
                 let (locals, mut w): (Vec<Diagnostic>, Vec<Diagnostic>) = w
                     .into_iter()
                     .partition(|x| x.key == merapi_check::ecj_messages::UNUSED_LOCAL);
                 w.extend(d);
-                w.extend(locals);
+                if !indirect_analysis.contains(&file) {
+                    w.extend(locals);
+                }
                 w
             })
             .collect();

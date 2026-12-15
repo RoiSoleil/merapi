@@ -1528,6 +1528,8 @@ impl Attr<'_, '_> {
                 Resolved::Error
             }
             Resolved::Type(c) => {
+                self.start_missing_lookup(c, Some(&name), at, None);
+                self.ecj_missing_field(c, &name, node);
                 let lookup = self.lookup_field(c, &name, c);
                 if let FieldLookup::Ambiguous(a, b) = lookup {
                     self.ambiguous_field(a, b, &name, at);
@@ -1736,6 +1738,8 @@ impl Attr<'_, '_> {
                             }
                             return Resolved::Error;
                         }
+                        self.start_missing_lookup(class, Some(&name), at, Some(e.pos));
+                        self.ecj_missing_field(class, &name, node);
                         let lookup = self.lookup_field(class, &name, class);
                         if let FieldLookup::Ambiguous(a, b) = lookup {
                             self.ambiguous_field(a, b, &name, at);
@@ -2200,6 +2204,15 @@ impl Attr<'_, '_> {
                     .unwrap_or_default(),
             );
         } else {
+            if self.cx.sources.options.ecj.active
+                && crate::enter::ecj_superclass_missing(model, site).is_some()
+            {
+                ids.extend(
+                    model
+                        .declared_methods(self.syms().object, name)
+                        .unwrap_or_default(),
+                );
+            }
             ids.sort_by_key(|m| self.types().is_interface(m.class));
         }
         let mut keys: rustc_hash::FxHashMap<(Vec<Type>, Symbol), Vec<usize>> =

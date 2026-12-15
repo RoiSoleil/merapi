@@ -1948,6 +1948,20 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub fn method_ref_expr(&mut self, m: &ast::MethodRef, pt: Option<Type>) -> Expr {
+        if self.cx.sources.options.ecj.active {
+            return self.method_ref_expr_inner(m, pt);
+        }
+        let saved = self.missing_lookup.take();
+        let out = self.method_ref_expr_inner(m, pt);
+        if self.missing_lookup.is_some() {
+            self.finish_missing_lookup(saved, Some(out.pos), false, None);
+        } else {
+            self.missing_lookup = saved;
+        }
+        out
+    }
+
+    fn method_ref_expr_inner(&mut self, m: &ast::MethodRef, pt: Option<Type>) -> Expr {
         let node = m.syntax();
         let pos = start(node);
         let at = if self.cx.sources.options.ecj.active {
@@ -2060,6 +2074,17 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.diags.push(d);
             }
             return Expr::error(pos);
+        }
+        if !m.is_constructor_ref()
+            && matches!(q, Qual::Expr(_) | Qual::Type(_))
+            && let Some(class) = self.site_class(q.ty())
+        {
+            self.ecj_missing_lookup(class, node, true, false);
+            let receiver = match &q {
+                Qual::Expr(e) => Some(e.pos),
+                _ => None,
+            };
+            self.start_missing_lookup(class, None, at, receiver);
         }
         let lookup = match self.mref_lookup(&q, m, &desc.params, targs.as_deref()) {
             Ok(l) => l,
@@ -3663,6 +3688,22 @@ impl<'a, 'c> Attr<'a, 'c> {
         let q = self.mref_qualifier(m)?;
         self.diags.truncate(mark);
         crate::find::truncate(found_mark);
+        if !m.is_constructor_ref()
+            && !self.cx.sources.options.ecj.active
+            && !self.speculative
+            && !self.constant_only
+            && !crate::find::active()
+            && let Some(class) = self.site_class(q.ty())
+        {
+            let model = self.model();
+            let missing = self.cx.sources.hierarchy_missing(model, class);
+            if !missing.is_empty() {
+                let at = self.span_of(m.syntax());
+                self.diags
+                    .extend(crate::enter::missing_lookup_access(model, &missing, at));
+                return None;
+            }
+        }
         let targs = self.mref_targs(m);
         let exact = self.mref_exact(&q, m, targs.as_deref());
         let array_ctor = m.is_constructor_ref() && matches!(q.ty(), Type::Array(_));

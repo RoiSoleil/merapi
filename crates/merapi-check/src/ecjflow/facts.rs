@@ -33,6 +33,7 @@ pub struct Call {
     pub owning_receiver: bool,
     pub close_helper: usize,
     pub fluent: bool,
+    pub fluent_missing: Option<(ClassId, Option<ClassId>)>,
     pub files: bool,
     pub declaring: Option<ClassId>,
 }
@@ -59,6 +60,8 @@ pub struct Facts {
     pub frame_sizes: FxHashMap<u32, u32>,
     pub closeables: FxHashMap<TextSize, u8>,
     pub null_typed: FxHashSet<TextSize>,
+    pub silent_missing: FxHashMap<TextSize, ClassId>,
+    missing_super: FxHashMap<ClassId, Option<ClassId>>,
     pub calls: FxHashMap<TextSize, Call>,
     pub owning_calls: FxHashMap<TextSize, (u8, Vec<u8>, u8)>,
     pub method_tags: FxHashMap<TextSize, u8>,
@@ -1325,6 +1328,16 @@ impl Collect<'_> {
             let bits = self.closeable_bits(&e.ty);
             self.facts.closeables.insert(e.pos, bits);
         }
+        if let Some(class) = new_class.or_else(|| e.ty.class_id()) {
+            let model = self.types.model;
+            let missing =
+                *self.facts.missing_super.entry(class).or_insert_with(|| {
+                    crate::enter::ecj_superclass_missing(model, class).map(|m| m.0)
+                });
+            if let Some(missing) = missing {
+                self.facts.silent_missing.insert(e.pos, missing);
+            }
+        }
         if let Some(o) = self.owning
             && let ExprKind::New {
                 class, args, ctor, ..
@@ -1391,6 +1404,11 @@ impl Collect<'_> {
                 self.facts.owning_calls.insert(e.pos, tags);
             }
             let fluent = !is_static && self.fluent(declaring, &e.ty);
+            let fluent_missing = if is_static {
+                None
+            } else {
+                self.fluent_missing(declaring, &e.ty)
+            };
             self.facts.calls.insert(
                 e.pos,
                 Call {
@@ -1399,6 +1417,7 @@ impl Collect<'_> {
                     owning_receiver,
                     close_helper,
                     fluent,
+                    fluent_missing,
                     files: owner == "java.nio.file.Files",
                     declaring: Some(declaring),
                 },
@@ -1443,6 +1462,28 @@ impl Collect<'_> {
             current = model.superclass(c).ok().flatten();
         }
         false
+    }
+
+    fn fluent_missing(
+        &self,
+        owner: merapi_model::ClassId,
+        ret: &Type,
+    ) -> Option<(merapi_model::ClassId, Option<merapi_model::ClassId>)> {
+        let model = self.types.model;
+        if !crate::enter::is_binary_class(model, owner) {
+            return None;
+        }
+        let ret = ret.class_id();
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut current = owner;
+        while seen.insert(current) && Some(current) != ret {
+            let sup = model.complete(current).ok()?.superclass_id()?;
+            if crate::enter::is_unresolved_class(model, sup) {
+                return Some((sup, (current == owner).then_some(current)));
+            }
+            current = sup;
+        }
+        None
     }
 
     fn closeable_bits(&self, t: &Type) -> u8 {

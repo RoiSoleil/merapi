@@ -634,6 +634,9 @@ errors/binary-flat-name-missing-outer-supertype
 errors/binary-flat-name-missing-outers
 errors/binary-flat-name-qualified-member
 errors/binary-flat-name-qualified-missing-outers
+errors/binary-missing-superclass-args
+errors/binary-missing-superclass-member-lookup
+errors/binary-missing-superclass-recovery
 errors/binary-name-local-access
 errors/binary-name-missing-outer
 errors/binary-name-nested-access

@@ -17779,3 +17779,413 @@ The member interface J can only be defined inside a top-level class or interface
 "#,
     );
 }
+
+const MISSING_SUPERCLASS_LOOKUP: &str = r#"----------
+1. ERROR in A1.java (at line 4)
+	c.toString();
+	^^^^^^^^^^^^
+The type pc.Q1 cannot be resolved. It is indirectly referenced from required type pc.C1
+----------
+----------
+2. ERROR in A2.java (at line 3)
+	c.n();
+	  ^
+The method n() is undefined for the type C1
+----------
+3. ERROR in A2.java (at line 4)
+	int x = c.f;
+	          ^
+f cannot be resolved or is not a field
+----------
+----------
+4. ERROR in B1.java (at line 3)
+	int x = c.f;
+	        ^^^
+The type pc.Q2 cannot be resolved. It is indirectly referenced from required type pc.C2
+----------
+5. ERROR in B1.java (at line 3)
+	int x = c.f;
+	          ^
+f cannot be resolved or is not a field
+----------
+6. ERROR in B1.java (at line 4)
+	int y = c.f;
+	          ^
+f cannot be resolved or is not a field
+----------
+----------
+7. ERROR in B2.java (at line 3)
+	c.self().toString();
+	^^^^^^^^^^^^^^^^^^^
+The type pc.Q3 cannot be resolved. It is indirectly referenced from required type pc.C3
+----------
+8. ERROR in B2.java (at line 4)
+	String s = c.m();
+	           ^^^^^
+Type mismatch: cannot convert from void to String
+----------
+9. ERROR in B2.java (at line 5)
+	String t = d.m();
+	           ^^^^^
+Type mismatch: cannot convert from void to String
+----------
+----------
+10. ERROR in B3.java (at line 5)
+	c.toString();
+	^^^^^^^^^^^^
+The type pc.Q4 cannot be resolved. It is indirectly referenced from required type pc.C4
+----------
+11. ERROR in B3.java (at line 8)
+	c.n(c.k());
+	^^^^^^^^^^
+The type pc.Q8 cannot be resolved. It is indirectly referenced from required type pc.C8
+----------
+12. ERROR in B3.java (at line 8)
+	c.n(c.k());
+	  ^
+The method n(int) is undefined for the type C8
+----------
+----------
+13. ERROR in B4.java (at line 1)
+	class B4 {
+	^
+The type pc.Q6 cannot be resolved. It is indirectly referenced from required type pc.C6
+----------
+14. ERROR in B4.java (at line 1)
+	class B4 {
+	^
+The type pc.Q7 cannot be resolved. It is indirectly referenced from required type pc.C7
+----------
+----------
+15. ERROR in B5.java (at line 4)
+	int x = e.h;
+	        ^^^
+The type pd.I9 cannot be resolved. It is indirectly referenced from required type pd.E
+----------
+16. ERROR in B5.java (at line 4)
+	int x = e.h;
+	          ^
+h cannot be resolved or is not a field
+----------
+16 problems (16 errors)
+"#;
+
+fn missing_superclass_ecj_output(
+    fixture: &str,
+    libs: &[&str],
+    extra: &[(&str, &str)],
+    skip: &[&str],
+) -> Option<String> {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return None;
+    };
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/errors")
+        .join(fixture);
+    let work = tempfile::tempdir().unwrap();
+    let mut names = Vec::new();
+    let src = if extra.is_empty() {
+        &["src"][..]
+    } else {
+        &[][..]
+    };
+    for dir in libs.iter().chain(src) {
+        std::fs::create_dir_all(work.path().join(dir)).unwrap();
+        for entry in std::fs::read_dir(fixture.join(dir)).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_owned();
+            let name_text = name.to_string_lossy().into_owned();
+            if skip.contains(&name_text.as_str()) {
+                continue;
+            }
+            std::fs::copy(&path, work.path().join(dir).join(&name)).unwrap();
+            if *dir == "src" {
+                names.push(name_text);
+            }
+        }
+    }
+    std::fs::create_dir_all(work.path().join("src")).unwrap();
+    for (name, text) in extra {
+        std::fs::write(work.path().join("src").join(name), text).unwrap();
+        names.push(name.to_string());
+    }
+    names.sort();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path().join("src"))
+        .env("JAVA_HOME", &jdk.home)
+        .args([
+            "--mode=ecj",
+            "-21",
+            "-cp",
+            "../lib",
+            "-d",
+            "none",
+            "-proceedOnError",
+        ])
+        .args(&names)
+        .output()
+        .unwrap();
+    let text = decode(&output.stdout) + &decode(&output.stderr);
+    Some(normalize_paths(text, &work.path().join("src")))
+}
+
+#[test]
+fn missing_binary_superclass_in_member_lookup_like_ecj() {
+    let Some(text) = missing_superclass_ecj_output(
+        "binary-missing-superclass-member-lookup",
+        &["lib/pc", "lib/pd"],
+        &[],
+        &[],
+    ) else {
+        return;
+    };
+    assert_eq!(text, MISSING_SUPERCLASS_LOOKUP);
+}
+
+#[test]
+fn missing_binary_superclass_in_arguments_like_ecj() {
+    let Some(text) = missing_superclass_ecj_output(
+        "binary-missing-superclass-args",
+        &["lib/pd"],
+        &[],
+        &["S5.java"],
+    ) else {
+        return;
+    };
+    assert_eq!(text, MISSING_SUPERCLASS_ARGS);
+}
+
+#[test]
+fn missing_binary_superclasses_of_one_unit_are_all_reported_like_ecj() {
+    let Some(text) = missing_superclass_ecj_output(
+        "binary-missing-superclass-recovery",
+        &["lib/pd"],
+        &[("X1.java", MISSING_RECOVERY_X1)],
+        &[],
+    ) else {
+        return;
+    };
+    assert_eq!(text, MISSING_RECOVERY_X1_OUT);
+}
+
+#[test]
+fn missing_binary_superclass_behind_found_member_is_silent_like_ecj() {
+    for (first, first_text, expected) in [
+        ("X2c.java", MISSING_RECOVERY_X2C, MISSING_RECOVERY_X2C_OUT),
+        ("X6c.java", MISSING_RECOVERY_X6C, MISSING_RECOVERY_X6C_OUT),
+    ] {
+        let Some(text) = missing_superclass_ecj_output(
+            "binary-missing-superclass-recovery",
+            &["lib/pd"],
+            &[(first, first_text), ("Y2.java", MISSING_RECOVERY_Y2)],
+            &[],
+        ) else {
+            return;
+        };
+        assert_eq!(text, expected, "{first}");
+    }
+}
+
+#[test]
+fn missing_binary_superclass_in_resolution_drops_flow_errors_like_ecj() {
+    let Some(text) = missing_superclass_ecj_output(
+        "binary-missing-superclass-args",
+        &["lib/pd"],
+        &[("R1.java", MISSING_SUPERCLASS_R1)],
+        &[],
+    ) else {
+        return;
+    };
+    assert_eq!(text, MISSING_SUPERCLASS_R1_OUT);
+}
+
+#[test]
+fn missing_binary_superclass_in_analysis_keeps_flow_errors_like_ecj() {
+    let Some(text) = missing_superclass_ecj_output(
+        "binary-missing-superclass-args",
+        &["lib/pd"],
+        &[("R2.java", MISSING_SUPERCLASS_R2)],
+        &[],
+    ) else {
+        return;
+    };
+    assert_eq!(text, MISSING_SUPERCLASS_R2_OUT);
+}
+
+const MISSING_SUPERCLASS_ARGS: &str = r#"----------
+1. ERROR in S1.java (at line 1)
+	class S1 {
+	^
+The type pc.A1 cannot be resolved. It is indirectly referenced from required type pd.E1
+----------
+----------
+2. ERROR in S2.java (at line 1)
+	class S2 {
+	^
+The type pc.A2 cannot be resolved. It is indirectly referenced from required type pd.E2
+----------
+----------
+3. ERROR in S4.java (at line 3)
+	c.take(() -> {
+            undefinedA++;
+        });
+	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The type pc.A3 cannot be resolved. It is indirectly referenced from required type pd.E3
+----------
+4. ERROR in S4.java (at line 4)
+	undefinedA++;
+	^^^^^^^^^^
+undefinedA cannot be resolved to a variable
+----------
+5. ERROR in S4.java (at line 7)
+	undefinedB++;
+	^^^^^^^^^^
+undefinedB cannot be resolved to a variable
+----------
+6. ERROR in S4.java (at line 8)
+	return x.nope();
+	         ^^^^
+The method nope() is undefined for the type String
+----------
+7. ERROR in S4.java (at line 10)
+	c.take2(s -> s.nope());
+	               ^^^^
+The method nope() is undefined for the type String
+----------
+8. ERROR in S4.java (at line 12)
+	int q = "s";
+	        ^^^
+Type mismatch: cannot convert from String to int
+----------
+8 problems (8 errors)
+"#;
+
+const MISSING_SUPERCLASS_R1: &str = r#"class R1 {
+    void a(pd.E4 c) {
+        c.foo();
+    }
+
+    void b() {
+        int z;
+        System.out.println(z);
+    }
+
+    void d() {
+        int unused = 1;
+    }
+}
+"#;
+
+const MISSING_SUPERCLASS_R1_OUT: &str = r#"----------
+1. ERROR in R1.java (at line 3)
+	c.foo();
+	^^^^^^^
+The type pc.A4 cannot be resolved. It is indirectly referenced from required type pd.E4
+----------
+2. ERROR in R1.java (at line 3)
+	c.foo();
+	  ^^^
+The method foo() is undefined for the type E4
+----------
+2 problems (2 errors)
+"#;
+
+const MISSING_SUPERCLASS_R2: &str = r#"class R2 {
+    void b() {
+        int z;
+        System.out.println(z);
+    }
+
+    void a(pd.E2 c) {
+        c.m();
+        int w;
+        System.out.println(w);
+    }
+
+    void d() {
+        int unused = 1;
+    }
+}
+"#;
+
+const MISSING_SUPERCLASS_R2_OUT: &str = r#"----------
+1. ERROR in R2.java (at line 1)
+	class R2 {
+	^
+The type pc.A2 cannot be resolved. It is indirectly referenced from required type pd.E2
+----------
+2. ERROR in R2.java (at line 4)
+	System.out.println(z);
+	                   ^
+The local variable z may not have been initialized
+----------
+3. ERROR in R2.java (at line 10)
+	System.out.println(w);
+	                   ^
+The local variable w may not have been initialized
+----------
+3 problems (3 errors)
+"#;
+
+const MISSING_RECOVERY_X1: &str = r#"class X1 {
+    void t(pd.E1 e1, pd.E2 e2) { e1.foo(); e2.bar(); }
+}
+"#;
+
+const MISSING_RECOVERY_X1_OUT: &str = r#"----------
+1. ERROR in X1.java (at line 2)
+	void t(pd.E1 e1, pd.E2 e2) { e1.foo(); e2.bar(); }
+	                             ^^^^^^^^
+The type pc.M1 cannot be resolved. It is indirectly referenced from required type pd.E1
+----------
+2. ERROR in X1.java (at line 2)
+	void t(pd.E1 e1, pd.E2 e2) { e1.foo(); e2.bar(); }
+	                                ^^^
+The method foo() is undefined for the type E1
+----------
+3. ERROR in X1.java (at line 2)
+	void t(pd.E1 e1, pd.E2 e2) { e1.foo(); e2.bar(); }
+	                                       ^^^^^^^^
+The type pc.M2 cannot be resolved. It is indirectly referenced from required type pd.E2
+----------
+4. ERROR in X1.java (at line 2)
+	void t(pd.E1 e1, pd.E2 e2) { e1.foo(); e2.bar(); }
+	                                          ^^^
+The method bar() is undefined for the type E2
+----------
+4 problems (4 errors)
+"#;
+
+const MISSING_RECOVERY_X2C: &str = r#"class X2c {
+    int t() { return pd.F.c().f; }
+}
+"#;
+
+const MISSING_RECOVERY_X2C_OUT: &str = r#"----------
+1. ERROR in Y2.java (at line 2)
+	void u(pd.E1 e) { e.foo(); }
+	                    ^^^
+The method foo() is undefined for the type E1
+----------
+1 problem (1 error)
+"#;
+
+const MISSING_RECOVERY_X6C: &str = r#"class X6c {
+    void t() { pd.F.c().m("x"); }
+}
+"#;
+
+const MISSING_RECOVERY_X6C_OUT: &str = r#"----------
+1. ERROR in Y2.java (at line 2)
+	void u(pd.E1 e) { e.foo(); }
+	                    ^^^
+The method foo() is undefined for the type E1
+----------
+1 problem (1 error)
+"#;
+
+const MISSING_RECOVERY_Y2: &str = r#"class Y2 {
+    void u(pd.E1 e) { e.foo(); }
+}
+"#;

@@ -115,6 +115,28 @@ pub fn analyse(
         w.nulls = null_ctx.as_ref();
         w.members(&node, &node, tainted);
         out.extend(w.out);
+        let file_index = sources.classes()[index].file;
+        for (missing, referencing, pos) in w.indirect.take() {
+            let order = (
+                (1u64 << 60) | ((file_index as u64) << 32),
+                crate::enter::ECJ_INDIRECT_ANALYSIS,
+                TextSize::from(0),
+                0,
+                String::new(),
+                pos,
+            );
+            let mut d = Diagnostic::error(crate::messages::INDIRECTLY_REFERENCED_MISSING_TYPE);
+            if let Some(referencing) = referencing {
+                d = d
+                    .arg(types.raw_class_name(missing))
+                    .arg(types.raw_class_name(referencing))
+                    .at(merapi_span::Span::new(
+                        unit.file,
+                        merapi_span::TextRange::new(TextSize::from(0), TextSize::from(0)),
+                    ));
+            }
+            sources.ecj_indirect_first(missing, order, d);
+        }
         if !field_info_files.contains(&unit.file) {
             field_info_files.push(unit.file);
             if let Some(f) = facts.get(&unit.file) {

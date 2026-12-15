@@ -1215,6 +1215,23 @@ impl<'a> Attr<'a, '_> {
         qualifier: Option<Expr>,
         ctx: crate::infer::CallContext,
     ) -> Expr {
+        let saved = self.missing_lookup.take();
+        let out = self.anonymous_new_inner(n, body, qualifier, ctx);
+        if self.missing_lookup.is_some() {
+            self.finish_missing_lookup(saved, None, false, None);
+        } else {
+            self.missing_lookup = saved;
+        }
+        out
+    }
+
+    fn anonymous_new_inner(
+        &mut self,
+        n: &ast::NewExpr,
+        body: &ast::ClassBody,
+        qualifier: Option<Expr>,
+        ctx: crate::infer::CallContext,
+    ) -> Expr {
         let node = n.syntax();
         let pos = start(node);
         let Some(index) = self
@@ -1372,6 +1389,19 @@ impl<'a> Attr<'a, '_> {
             let at = self.span_at(start(ct.syntax()), ct.syntax());
             self.diags
                 .extend(crate::enter::missing_outer_access(&owners, completed, at));
+        }
+        self.ecj_missing_lookup(sup, node, true, false);
+        if !self.syms().ecj && !self.speculative && !self.constant_only && !crate::find::active() {
+            let missing = self.cx.sources.hierarchy_missing(model, sup);
+            if !missing.is_empty() {
+                let at = self.span_at(pos, node);
+                if let Some(d) = crate::enter::missing_lookup_access(model, &missing, at) {
+                    self.missing_lookup = Some((
+                        self.diags.len(),
+                        crate::attr::MissingLookup::New(Box::new(d)),
+                    ));
+                }
+            }
         }
         if qualifier.is_some()
             && sup_info.is_interface()
