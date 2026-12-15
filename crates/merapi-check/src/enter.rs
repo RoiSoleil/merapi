@@ -7960,11 +7960,7 @@ impl TypeScope<'_> {
         let merapi_model::Nesting::Member { outer } = info.nesting else {
             return false;
         };
-        if !self
-            .model
-            .complete(outer)
-            .is_err_and(|e| e.kind == merapi_model::ErrorKind::NotFound && e.detail.is_none())
-        {
+        if self.model.exists(outer) {
             return false;
         }
         if info.flags.contains(Flags::STATIC) {
