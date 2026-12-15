@@ -2597,7 +2597,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             }
             ExprKind::NullCheck(inner) => {
                 self.gen_expr(inner);
-                self.null_check();
+                self.null_check(e.pos);
             }
             ExprKind::Local(id) => {
                 let slot = self.slot(*id);
@@ -2943,9 +2943,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
-    fn null_check(&mut self) {
+    fn null_check(&mut self, pos: TextSize) {
         let top = self.state.top().cloned().unwrap_or(VT::Null);
         self.op(Opcode::Dup, 0, Some(top));
+        self.stat_begin(pos);
         let i = self.pool.method_ref(
             "java/util/Objects",
             "requireNonNull",
