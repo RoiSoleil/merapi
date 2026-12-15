@@ -274,7 +274,7 @@ impl Attr<'_, '_> {
         VALIDATION.with(|v| v.borrow_mut().extend(moved));
     }
 
-    fn resolve_annotation_type(&mut self, a: &ast::Annotation) -> Option<ClassId> {
+    pub(crate) fn resolve_annotation_type(&mut self, a: &ast::Annotation) -> Option<ClassId> {
         let name = a.name()?;
         let tokens: Vec<_> = name.segments().collect();
         let segments: Vec<String> = tokens

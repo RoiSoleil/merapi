@@ -17098,3 +17098,158 @@ public class X {
         assert_eq!(lines, expected);
     }
 }
+
+#[test]
+fn void_returns_keep_resilient_method_types_like_ecj() {
+    ecj_exact(
+        r#"class A { private int p() { return 0; } int q(int i) { return 0; } }
+class T {
+	void m(A a) { return a.p(); }
+	void n(A a) { return a.q(); }
+	void o(A a) { return a.r(); }
+	void k() { return undefinedVar; }
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 3)
+	void m(A a) { return a.p(); }
+	              ^^^^^^^^^^^^^
+Void methods cannot return a value
+----------
+2. ERROR in T.java (at line 3)
+	void m(A a) { return a.p(); }
+	                       ^
+The method p() from the type A is not visible
+----------
+3. ERROR in T.java (at line 4)
+	void n(A a) { return a.q(); }
+	                       ^
+The method q(int) in the type A is not applicable for the arguments ()
+----------
+4. ERROR in T.java (at line 5)
+	void o(A a) { return a.r(); }
+	                       ^
+The method r() is undefined for the type A
+----------
+5. ERROR in T.java (at line 6)
+	void k() { return undefinedVar; }
+	                  ^^^^^^^^^^^^
+undefinedVar cannot be resolved to a variable
+----------
+5 problems (5 errors)
+"#,
+    );
+}
+
+#[test]
+fn unresolved_accessor_component_types_print_like_ecj() {
+    ecj_exact(
+        r#"import java.util.List;
+record T(List<? extends Foo> l, Map<String, Bar> m, Foo [] a) {
+	public Object l() { return null; }
+	public Object m() { return null; }
+	public Object a() { return null; }
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 2)
+	record T(List<? extends Foo> l, Map<String, Bar> m, Foo [] a) {
+	                        ^^^
+Foo cannot be resolved to a type
+----------
+2. ERROR in T.java (at line 2)
+	record T(List<? extends Foo> l, Map<String, Bar> m, Foo [] a) {
+	                                ^^^
+Map cannot be resolved to a type
+----------
+3. ERROR in T.java (at line 2)
+	record T(List<? extends Foo> l, Map<String, Bar> m, Foo [] a) {
+	                                            ^^^
+Bar cannot be resolved to a type
+----------
+4. ERROR in T.java (at line 2)
+	record T(List<? extends Foo> l, Map<String, Bar> m, Foo [] a) {
+	                                                    ^^^
+Foo cannot be resolved to a type
+----------
+5. ERROR in T.java (at line 3)
+	public Object l() { return null; }
+	       ^^^^^^
+Illegal return type of accessor; should be the same as the declared type List<? extends Foo> of the record component
+----------
+6. ERROR in T.java (at line 4)
+	public Object m() { return null; }
+	       ^^^^^^
+Illegal return type of accessor; should be the same as the declared type Map of the record component
+----------
+7. ERROR in T.java (at line 5)
+	public Object a() { return null; }
+	       ^^^^^^
+Illegal return type of accessor; should be the same as the declared type Foo[] of the record component
+----------
+7 problems (7 errors)
+"#,
+    );
+}
+
+#[test]
+fn safe_varargs_is_matched_by_resolved_type_in_ecj_mode() {
+    let Some(lines) = ecj_problems(
+        &[
+            (
+                "SafeVarargs.java",
+                r#"package p;
+@interface SafeVarargs {}
+"#,
+            ),
+            (
+                "R.java",
+                r#"package p;
+record R(@SafeVarargs int a) {}
+"#,
+            ),
+        ],
+        &["--release", "21", "-nowarn"],
+    ) else {
+        return;
+    };
+    assert!(lines.is_empty(), "{lines:?}");
+}
+
+#[test]
+fn diamond_inaccessible_varargs_is_reported_at_any_arity_like_ecj() {
+    let Some(lines) = ecj_problems(
+        &[
+            (
+                "X.java",
+                r#"import p.*;
+public class X {
+	Object m() { return new B<>("", null); }
+	Object n() { return new B<>(""); }
+}
+"#,
+            ),
+            (
+                "B.java",
+                r#"package p;
+interface A {}
+public class B<E> implements A {
+	public B() {}
+	public B(E e, A... a) {}
+	public <T extends A> void foo(T... o) {}
+	public void foo(Object... o) {}
+	public void bar(E e, A... a) {}
+	public static class C { public C(A... a) {} public C(int i, A... a) {} }
+}
+"#,
+            ),
+        ],
+        &["--release", "21", "-nowarn"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        ["The type p.A is not visible", "The type p.A is not visible"]
+    );
+}

@@ -742,10 +742,9 @@ pub fn ecj_safe_varargs_components(
             .contains(&MethodSource::RecordAccessor { component: i });
         let safe = comp.modifiers().is_some_and(|m| {
             m.annotations().any(|a| {
-                a.name().is_some_and(|n| {
-                    let t = n.text();
-                    t == "SafeVarargs" || t == "java.lang.SafeVarargs"
-                })
+                let mut attr = Attr::new(cx, false);
+                attr.resolve_annotation_type(&a)
+                    .is_some_and(|c| cx.model.class_name(c).as_str() == "java/lang/SafeVarargs")
             })
         });
         if generated
@@ -782,12 +781,36 @@ fn ecj_component_type_text(
         })
         .and_then(|c| c.ty())
         .map(|t| {
-            t.syntax()
-                .descendants_with_tokens()
-                .filter_map(|e| e.into_token())
-                .filter(|t| !t.kind().is_trivia())
-                .map(|t| t.text().to_string())
-                .collect::<String>()
+            let text = t.syntax().text().to_string();
+            let base = text
+                .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+                .find(|s| !s.is_empty())
+                .unwrap_or("");
+            let base_found = matches!(
+                cx.scope.lookup_type(base, t.syntax()),
+                crate::enter::Lookup::Found(_) | crate::enter::Lookup::TypeVar(..)
+            );
+            let mut depth = 0u32;
+            let mut out = String::new();
+            for ch in text
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+            {
+                match ch {
+                    '<' if !base_found => depth += 1,
+                    '>' if !base_found => depth = depth.saturating_sub(1),
+                    _ if depth > 0 => {}
+                    c => out.push(c),
+                }
+            }
+            for sep in [",", "<", ">", "[", "]"] {
+                out = out
+                    .replace(&format!(" {sep}"), sep)
+                    .replace(&format!("{sep} "), sep);
+            }
+            out
         })
         .unwrap_or_default()
 }

@@ -1388,8 +1388,16 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         match (r.expr(), ret) {
             (Some(e), Some(Type::Void)) => {
+                let mark = self.diags.len();
                 let value = self.expr(&e);
-                if ecj && value.is_error() {
+                if ecj
+                    && value.is_error()
+                    && !self.diags[mark.min(self.diags.len())..].iter().any(|d| {
+                        d.key == messages::ECJ_METHOD_NOT_VISIBLE
+                            || d.key == messages::NON_STATIC_METHOD
+                            || d.key == messages::BOUND_MISMATCH_METHOD
+                    })
+                {
                     return StmtKind::Return(None);
                 }
                 self.error(
