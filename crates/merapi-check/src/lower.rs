@@ -2062,3 +2062,39 @@ pub fn synthetic_conflicts(
     }
     out
 }
+
+pub fn constant_field_ref(e: &Expr) -> Option<(&MemberRef, bool)> {
+    e.constant.as_ref()?;
+    match &e.kind {
+        ExprKind::StaticField { field, simple, .. } => Some((field, *simple)),
+        ExprKind::Field {
+            receiver,
+            field,
+            named,
+        } if matches!(receiver.kind, ExprKind::This) => Some((field, *named)),
+        _ => None,
+    }
+}
+
+pub fn may_prune(e: &Expr, current: ClassId, nest: Option<&[ClassId]>, nestmates: bool) -> bool {
+    if !matches!(e.kind, ExprKind::Const) && matches!(e.ty, Type::Primitive(PrimitiveType::Boolean))
+    {
+        return true;
+    }
+    let Some((field, simple)) = constant_field_ref(e) else {
+        return false;
+    };
+    if field.owner == current {
+        return !nestmates && !simple;
+    }
+    simple || !nestmates && nest.is_none_or(|n| n.contains(&field.owner))
+}
+
+pub fn may_prune_in(e: &Expr, current: ClassId, nest: Option<&[ClassId]>, nestmates: bool) -> bool {
+    if e.constant.is_some() && may_prune(e, current, nest, nestmates) {
+        return true;
+    }
+    let mut found = false;
+    e.for_each_child(&mut |c| found = found || may_prune_in(c, current, nest, nestmates));
+    found
+}

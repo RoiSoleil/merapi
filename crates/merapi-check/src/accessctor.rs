@@ -173,6 +173,8 @@ fn tag_class(model: &Model, units: &mut Vec<ClassUnit>, top: usize, major_versio
             fields: Vec::new(),
             methods: Vec::new(),
             initializers: Vec::new(),
+            constant_inits: Vec::new(),
+            pruned_refs: true,
             init_order: Vec::new(),
             uses_assert: false,
             assertions: None,

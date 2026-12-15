@@ -626,7 +626,7 @@ impl<'u> Assign<'u> {
                 self.guard_capture(*id, e.pos);
                 self.check_init(e.pos, VarRef::Local(*id));
             }
-            ExprKind::StaticField { named, field } => {
+            ExprKind::StaticField { named, field, .. } => {
                 if *named && let Some(i) = self.field_index(field) {
                     self.check_init(e.pos, VarRef::Field(i));
                 }

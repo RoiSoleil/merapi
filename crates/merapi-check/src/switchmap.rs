@@ -181,6 +181,7 @@ impl Sources {
                     ExprKind::StaticField {
                         field,
                         named: false,
+                        simple: false,
                     },
                     int_array.clone(),
                     pos,
@@ -230,6 +231,7 @@ impl Sources {
                             owner_is_interface: false,
                         },
                         named: false,
+                        simple: false,
                     },
                     enum_ty.clone(),
                     pos,
@@ -327,6 +329,8 @@ impl Sources {
                 pos: end_pos,
                 frame: 0,
             }],
+            constant_inits: Vec::new(),
+            pruned_refs: true,
             init_order: vec![InitEntry {
                 is_static: true,
                 pos: end_pos,

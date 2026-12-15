@@ -1109,17 +1109,9 @@ impl<'a> Attr<'a, '_> {
                     .field(f)
                     .is_some_and(|i| i.flags.contains(Flags::STATIC));
                 if is_static {
-                    return Some(Resolved::Value(self.field_expr(
-                        level.class,
-                        f,
-                        None,
-                        pos,
-                        at,
-                        at,
-                        kind,
-                        at,
-                        true,
-                    )));
+                    let mut e = self.field_expr(level.class, f, None, pos, at, at, kind, at, true);
+                    crate::resolve::mark_simple(&mut e);
+                    return Some(Resolved::Value(e));
                 }
                 let problem_field = model.field(f).is_some_and(|i| i.missing_type_problem);
                 if level.early && !self.is_static && !problem_field {

@@ -53,6 +53,8 @@ impl Sources {
             fields: Vec::new(),
             methods: Vec::new(),
             initializers: Vec::new(),
+            constant_inits: Vec::new(),
+            pruned_refs: true,
             init_order: Vec::new(),
             uses_assert: true,
             assertions: None,

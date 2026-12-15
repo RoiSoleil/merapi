@@ -162,6 +162,7 @@ struct Scan<'a> {
     current: ClassId,
     found: Vec<(TextSize, Key, u32, Extra)>,
     after: Vec<Deferred>,
+    prunes: bool,
 }
 
 struct Deferred {
@@ -348,6 +349,10 @@ impl Scan<'_> {
     }
 
     fn expr(&mut self, e: &Expr) {
+        if e.constant.is_some() && !self.prunes {
+            self.prunes =
+                crate::lower::may_prune(e, self.current, Some(self.env.nest), !self.env.private);
+        }
         match &e.kind {
             ExprKind::Field {
                 receiver, field, ..
@@ -772,14 +777,22 @@ impl Rewrite<'_> {
                     },
                 ),
             },
-            ExprKind::StaticField { field, named } => match self.key(&field, false, None, false) {
+            ExprKind::StaticField {
+                field,
+                named,
+                simple,
+            } => match self.key(&field, false, None, false) {
                 Some(k) => (Some(k), Vec::new(), ty, Expr::error(target.pos)),
                 None => (
                     None,
                     Vec::new(),
                     ty.clone(),
                     Expr {
-                        kind: ExprKind::StaticField { field, named },
+                        kind: ExprKind::StaticField {
+                            field,
+                            named,
+                            simple,
+                        },
                         ty,
                         constant: target.constant,
                         pos: target.pos,
@@ -840,19 +853,25 @@ impl Rewrite<'_> {
                     }
                 }
             }
-            ExprKind::StaticField { field, named } if e.constant.is_none() => {
-                match self.key(&field, false, None, false) {
-                    Some(k) => self.call(k, DEREF, Vec::new(), ty, pos),
-                    None => Expr {
-                        kind: ExprKind::StaticField { field, named },
-                        ty,
-                        constant: None,
-                        pos,
-                        annos: Vec::new(),
-                        literal: false,
+            ExprKind::StaticField {
+                field,
+                named,
+                simple,
+            } if e.constant.is_none() => match self.key(&field, false, None, false) {
+                Some(k) => self.call(k, DEREF, Vec::new(), ty, pos),
+                None => Expr {
+                    kind: ExprKind::StaticField {
+                        field,
+                        named,
+                        simple,
                     },
-                }
-            }
+                    ty,
+                    constant: None,
+                    pos,
+                    annos: Vec::new(),
+                    literal: false,
+                },
+            },
             ExprKind::Invoke {
                 kind,
                 receiver,
@@ -1155,6 +1174,7 @@ fn accessor_body(model: &Model, a: &Accessor, pos: TextSize) -> MethodUnit {
                 ExprKind::StaticField {
                     field: key.member,
                     named: false,
+                    simple: false,
                 },
                 fty.clone(),
                 pos,
@@ -1324,6 +1344,7 @@ pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: 
         decls: std::cell::RefCell::new(FxHashMap::default()),
     };
     let mut found = Vec::new();
+    let mut prunes = Vec::with_capacity(units.len());
     let mut after: Vec<Deferred> = Vec::new();
     let mut last_event: FxHashMap<ClassId, TextSize> = FxHashMap::default();
     let mut lambda_ranges: FxHashMap<LambdaKey, (std::ops::Range<usize>, usize, usize)> =
@@ -1334,6 +1355,7 @@ pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: 
             current: u.class,
             found: Vec::new(),
             after: Vec::new(),
+            prunes: false,
         };
         let offset = found.len();
         for init in &u.initializers {
@@ -1362,6 +1384,10 @@ pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: 
             ..d
         }));
         found.extend(scan.found);
+        prunes.push(scan.prunes);
+    }
+    for (u, p) in units.iter_mut().zip(prunes) {
+        u.pruned_refs = p;
     }
     if found.is_empty() && ctor_bodies.is_empty() {
         return;

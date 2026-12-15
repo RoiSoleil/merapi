@@ -2842,6 +2842,7 @@ pub fn attribute_with<'a>(
     let mut member_units = Vec::new();
     let mut fields = Vec::new();
     let mut initializers = Vec::new();
+    let mut constant_inits = Vec::new();
     let mut init_order = Vec::new();
     let mut methods = Vec::new();
     let field_of_member = |member: usize| -> Vec<usize> {
@@ -3003,8 +3004,9 @@ pub fn attribute_with<'a>(
                         attr.init_field = Some(Some(fi as u32));
                         attr.suppress |=
                             crate::lint::decl_suppressions(f.syntax(), f.modifiers().as_ref());
-                        let _ = attr.initializer(init, &finfo.ty);
+                        let value = attr.initializer(init, &finfo.ty);
                         diagnostics.extend(attr.diags);
+                        constant_inits.push((field_pos, value));
                     }
                     if let Some(init) = init
                         && (!is_static || constant.is_none())
@@ -3292,6 +3294,8 @@ pub fn attribute_with<'a>(
         fields,
         methods,
         initializers,
+        constant_inits,
+        pruned_refs: true,
         init_order,
         uses_assert: cx.uses_assert.get(),
         assertions: None,

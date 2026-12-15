@@ -694,6 +694,7 @@ impl Attr<'_, '_> {
                 ExprKind::StaticField {
                     field: member,
                     named,
+                    simple: receiver.is_none() && !explicit_type,
                 },
                 ty,
                 pos,
@@ -976,7 +977,8 @@ impl Attr<'_, '_> {
         let mut ambiguous: Option<FieldId> = None;
         for (c, on_demand) in statics {
             if on_demand && let Some((sc, sf)) = single {
-                let e = self.field_expr(sc, sf, None, pos, at, at, kind, at, true);
+                let mut e = self.field_expr(sc, sf, None, pos, at, at, kind, at, true);
+                mark_simple(&mut e);
                 return Resolved::Value(e);
             }
             if let FieldLookup::Found(f) = self.lookup_field(c, &name, c)
@@ -1035,14 +1037,16 @@ impl Attr<'_, '_> {
             }
         }
         if let Some((c, f)) = single {
-            let e = self.field_expr(c, f, None, pos, at, at, kind, at, true);
+            let mut e = self.field_expr(c, f, None, pos, at, at, kind, at, true);
+            mark_simple(&mut e);
             return Resolved::Value(e);
         }
         if let Some((c, f)) = star {
             self.cx
                 .sources
                 .record_static_import(self.cx.scope.file_index, c, Symbol::intern("*"));
-            let e = self.field_expr(c, f, None, pos, at, at, kind, at, true);
+            let mut e = self.field_expr(c, f, None, pos, at, at, kind, at, true);
+            mark_simple(&mut e);
             return Resolved::Value(e);
         }
         if !(allow_type || allow_pkg)
@@ -3334,5 +3338,11 @@ fn ambiguity(cands: &[Cand], m1: usize, m2: usize) -> Pick {
         Pick::Found(if c1 { m2 } else { m1 })
     } else {
         Pick::Ambiguous(vec![m2, m1])
+    }
+}
+
+pub(crate) fn mark_simple(e: &mut Expr) {
+    if let ExprKind::StaticField { simple, .. } = &mut e.kind {
+        *simple = true;
     }
 }

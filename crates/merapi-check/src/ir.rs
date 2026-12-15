@@ -167,6 +167,7 @@ pub enum ExprKind {
     StaticField {
         field: MemberRef,
         named: bool,
+        simple: bool,
     },
     Field {
         receiver: Box<Expr>,
@@ -731,6 +732,8 @@ pub struct ClassUnit {
     pub fields: Vec<FieldUnit>,
     pub methods: Vec<MethodUnit>,
     pub initializers: Vec<Initializer>,
+    pub constant_inits: Vec<(TextSize, Expr)>,
+    pub pruned_refs: bool,
     pub init_order: Vec<InitEntry>,
     pub uses_assert: bool,
     pub assertions: Option<InterfaceAssertions>,

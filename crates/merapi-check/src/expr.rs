@@ -6965,7 +6965,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     return None;
                 }
             }
-            ExprKind::Field { field, named, .. } | ExprKind::StaticField { field, named } => {
+            ExprKind::Field { field, named, .. } | ExprKind::StaticField { field, named, .. } => {
                 if let Some((id, flags)) = self.field_flags(field)
                     && flags.contains(Flags::FINAL)
                 {

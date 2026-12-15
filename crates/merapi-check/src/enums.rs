@@ -59,6 +59,7 @@ pub fn values_method(cx: &ClassCx<'_>, pos: TextSize) -> MethodUnit {
         ExprKind::StaticField {
             field,
             named: false,
+            simple: false,
         },
         array.clone(),
         pos,
@@ -167,6 +168,7 @@ pub fn private_values_method(
                 ExprKind::StaticField {
                     field: *f,
                     named: false,
+                    simple: false,
                 },
                 this_ty.clone(),
                 pos,
@@ -609,6 +611,7 @@ impl Attr<'_, '_> {
                         ExprKind::StaticField {
                             field,
                             named: false,
+                            simple: false,
                         },
                         Type::array(int.clone()),
                         pos,
