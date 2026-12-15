@@ -1,5 +1,13 @@
 # Merapi
 
+[![CI](https://github.com/RoiSoleil/merapi/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/RoiSoleil/merapi/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/RoiSoleil/merapi?include_prereleases&sort=semver)](https://github.com/RoiSoleil/merapi/releases)
+[![Maven Central](https://img.shields.io/maven-central/v/io.github.roisoleil/merapi-maven?label=maven%20central)](https://central.sonatype.com/artifact/io.github.roisoleil/merapi-maven)
+[![License](https://img.shields.io/github/license/RoiSoleil/merapi)](LICENSE)
+[![Rust](https://img.shields.io/badge/Rust-1.100.1%2B-orange?logo=rust&logoColor=white)](https://www.rust-lang.org)
+[![Java](https://img.shields.io/badge/Java-8--27-red?logo=openjdk&logoColor=white)](#what-works)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey)](https://github.com/RoiSoleil/merapi/releases)
+
 <!-- bmc-badge:start -->
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/heliosgillr)
 <!-- bmc-badge:end -->
