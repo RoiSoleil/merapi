@@ -122,9 +122,16 @@ impl<'a> Walker<'a> {
         if s.kind() == ARRAY_INITIALIZER {
             return NType::other();
         }
+        let key = match s.kind() {
+            ARRAY_CREATION_EXPR => s
+                .children()
+                .find(|c| c.kind() == ARRAY_INITIALIZER)
+                .map_or_else(|| expr_key(&s), |i| crate::attr::pref(&i)),
+            _ => expr_key(&s),
+        };
         let mut nt = self
             .nf()
-            .and_then(|nf| nf.exprs.get(&expr_key(&s)))
+            .and_then(|nf| nf.exprs.get(&key))
             .cloned()
             .unwrap_or_else(NType::other);
         if s.kind() == NEW_EXPR
@@ -699,6 +706,49 @@ impl<'a> Walker<'a> {
                 self.record_nullity_mismatch(e, &provided, &required, status, None, flow);
             }
         }
+    }
+
+    pub(super) fn initializer_elements(&self, node: &SyntaxNode) -> Option<NType> {
+        if !self.type_use() {
+            return None;
+        }
+        let array = self.initializer_type(node)?;
+        match array.kind {
+            NKind::Array(c) => Some(*c),
+            _ => None,
+        }
+    }
+
+    fn initializer_type(&self, node: &SyntaxNode) -> Option<NType> {
+        let parent = node.parent()?;
+        match parent.kind() {
+            ARRAY_CREATION_EXPR => self
+                .nf()
+                .and_then(|nf| nf.exprs.get(&crate::attr::pref(node)))
+                .cloned(),
+            ARRAY_INITIALIZER => match self.initializer_type(&parent)?.kind {
+                NKind::Array(c) => Some(*c),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub(super) fn check_against(&mut self, required: &NType, e: &SyntaxNode, flow: &Flow) {
+        if flow.reach_mode() != REACHABLE || !required.is_reference() {
+            return;
+        }
+        let s = strip(e);
+        if s.kind() == CONDITIONAL_EXPR
+            && let Some((t, f)) = self.poly_conditional(&s)
+        {
+            let (st, sf) = self.branch_statuses(&s);
+            self.internal_check_against(required, &t, st, flow);
+            self.internal_check_against(required, &f, sf, flow);
+            return;
+        }
+        let status = self.null_status_of(e, flow);
+        self.internal_check_against(required, e, status, flow);
     }
 
     pub(super) fn check_lambda_expression(&mut self, e: &SyntaxNode, flow: &Flow) {

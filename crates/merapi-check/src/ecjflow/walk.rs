@@ -3388,13 +3388,17 @@ impl<'a> Walker<'a> {
                 self.local_type(node, &flow);
                 flow
             }
-            ARRAY_INITIALIZER if self.rl_on() => {
+            ARRAY_INITIALIZER if self.rl_on() || self.type_use() => {
+                let elements = self.initializer_elements(node);
                 let mut flow = flow;
                 for child in node.children() {
                     if ast::Expr::can_cast(child.kind()) {
                         flow = Flow::U(self.expr(&child, flow).unconditional_inits());
-                        if self.rl_any_closeable(&child) {
+                        if self.rl_on() && self.rl_any_closeable(&child) {
                             flow = self.rl_passed_to_outside(&child, flow, false);
+                        }
+                        if let Some(required) = &elements {
+                            self.check_against(required, &child, &flow);
                         }
                     } else if child.kind() == ARRAY_INITIALIZER {
                         flow = self.expr(&child, flow);

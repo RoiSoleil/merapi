@@ -965,6 +965,42 @@ fn allocations_do_not_drive_inference_and_array_bounds_stay_silent() {
         == "Null type safety (type annotations): The expression of type 'ArrayList<T>' needs unchecked conversion to conform to 'ArrayList<@NonNull T>'"));
 }
 
+const ARRAY_INITIALIZERS: &str = r#"import org.eclipse.jdt.annotation.*;
+public class X {
+	void foo(@Nullable String n, @NonNull String [] @NonNull [] p) {
+		@NonNull String @NonNull [] s = new @NonNull String [] { null, n, "a" };
+		@NonNull String @NonNull [][] s2 = new @NonNull String [] @NonNull [] { null, { null} };
+		String[] t = new String[] { null };
+		@NonNull String @NonNull [][] s3 = p;
+	}
+}
+"#;
+
+#[test]
+fn array_initializer_elements_are_checked_against_the_element_type() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let problems = type_use_problems(&jdk, "X", ARRAY_INITIALIZERS);
+    let nulls: Vec<&String> = problems
+        .iter()
+        .filter(|l| l.starts_with("Null") || l.starts_with("Unsafe"))
+        .collect();
+    let less = "Unsafe null type conversion (type annotations): The value of type '@NonNull String [] @NonNull[]' is made accessible using the less-annotated type '@NonNull String @NonNull[] []'";
+    assert_eq!(
+        nulls,
+        [
+            "Null type mismatch: required '@NonNull String' but the provided value is null",
+            "Null type mismatch (type annotations): required '@NonNull String' but this expression has type '@Nullable String'",
+            less,
+            "Null type mismatch: required '@NonNull String @NonNull[]' but the provided value is null",
+            "Null type mismatch: required '@NonNull String' but the provided value is null",
+            less,
+        ]
+    );
+}
+
 const FIELD_REACH: &str = r#"import org.eclipse.jdt.annotation.*;
 public class B {
 	final Object zf;
