@@ -1265,6 +1265,10 @@ processing/no-processors-only-syntax
 processing/probe-bad-source
 processing/probe-inherited-binary
 processing/probe-init
+processing/probe-init-banner
+processing/probe-init-lookup-classpath
+processing/probe-init-lookup-root
+processing/probe-init-write
 processing/probe-no-annotations
 processing/probe-package-info
 processing/probe-star

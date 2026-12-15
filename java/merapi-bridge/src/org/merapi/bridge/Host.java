@@ -430,17 +430,151 @@ public final class Host {
         return false;
     }
 
+    static final class ProbeAbort extends RuntimeException {
+        ProbeAbort() {
+            super(null, null, false, false);
+        }
+    }
+
+    static final class Tripwire implements TaskListener {
+        volatile boolean tripped;
+
+        void trip() {
+            tripped = true;
+            throw new ProbeAbort();
+        }
+
+        @Override
+        public void started(TaskEvent e) {
+            if (e.getKind() == TaskEvent.Kind.PARSE || e.getKind() == TaskEvent.Kind.ENTER) {
+                trip();
+            }
+        }
+    }
+
+    static final class GuardedFiles extends javax.tools.ForwardingJavaFileManager<javax.tools.JavaFileManager> {
+        final Tripwire trip;
+
+        GuardedFiles(javax.tools.JavaFileManager files, Tripwire trip) {
+            super(files);
+            this.trip = trip;
+        }
+
+        @Override
+        public JavaFileObject getJavaFileForOutput(javax.tools.JavaFileManager.Location location, String className, JavaFileObject.Kind kind,
+                javax.tools.FileObject sibling) {
+            trip.trip();
+            return null;
+        }
+
+        @Override
+        public javax.tools.FileObject getFileForOutput(javax.tools.JavaFileManager.Location location, String packageName, String relativeName,
+                javax.tools.FileObject sibling) {
+            trip.trip();
+            return null;
+        }
+
+        @Override
+        public JavaFileObject getJavaFileForOutputForOriginatingFiles(javax.tools.JavaFileManager.Location location, String className,
+                JavaFileObject.Kind kind, javax.tools.FileObject... originatingFiles) {
+            trip.trip();
+            return null;
+        }
+
+        @Override
+        public javax.tools.FileObject getFileForOutputForOriginatingFiles(javax.tools.JavaFileManager.Location location, String packageName,
+                String relativeName, javax.tools.FileObject... originatingFiles) {
+            trip.trip();
+            return null;
+        }
+    }
+
+    static final class Routed extends java.io.OutputStream {
+        final PrintStream original;
+        final Thread owner = Thread.currentThread();
+        final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        final boolean out;
+        final PrintStream stream;
+
+        Routed(boolean out) {
+            this.out = out;
+            this.original = out ? System.out : System.err;
+            this.stream = new PrintStream(this, true, original.charset());
+            if (out) {
+                System.setOut(stream);
+            } else {
+                System.setErr(stream);
+            }
+        }
+
+        @Override
+        public void write(int b) {
+            if (Thread.currentThread() == owner) {
+                buffer.write(b);
+            } else {
+                original.write(b);
+            }
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) {
+            if (Thread.currentThread() == owner) {
+                buffer.write(b, off, len);
+            } else {
+                original.write(b, off, len);
+            }
+        }
+
+        @Override
+        public void flush() {
+            original.flush();
+        }
+
+        void restore() {
+            stream.flush();
+            if ((out ? System.out : System.err) == stream) {
+                if (out) {
+                    System.setOut(original);
+                } else {
+                    System.setErr(original);
+                }
+            }
+        }
+
+        void replay() {
+            original.write(buffer.toByteArray(), 0, buffer.size());
+            original.flush();
+        }
+    }
+
     private static boolean skip(JavacTaskImpl impl, String[] present) {
         com.sun.tools.javac.util.Context context = impl.getContext();
+        Tripwire trip = new Tripwire();
         try {
             method(JavacTaskImpl.class, "prepareCompiler", boolean.class).invoke(impl, true);
+            java.lang.reflect.Field pending = JavacTaskImpl.class.getDeclaredField("notYetEntered");
+            pending.setAccessible(true);
+            com.sun.tools.javac.main.JavaCompiler compiler = com.sun.tools.javac.main.JavaCompiler.instance(context);
+            boolean[] modulesReady = {false};
+            pending.set(impl, new java.util.HashMap<Object, Object>() {
+                @Override
+                public boolean isEmpty() {
+                    if (!modulesReady[0]) {
+                        modulesReady[0] = true;
+                        compiler.initModules(com.sun.tools.javac.util.List.nil());
+                        guard(context, present, trip);
+                    }
+                    return true;
+                }
+            });
+            impl.addTaskListener(trip);
         } catch (Throwable e) {
             return false;
         }
         com.sun.tools.javac.main.JavaCompiler javac = com.sun.tools.javac.main.JavaCompiler.instance(context);
         boolean skipped;
         try {
-            skipped = emulate(context, javac, present);
+            skipped = emulate(context, javac, present, trip) && !trip.tripped;
         } catch (Throwable e) {
             skipped = false;
         }
@@ -452,8 +586,23 @@ public final class Host {
         return skipped;
     }
 
+    private static void guard(com.sun.tools.javac.util.Context context, String[] present, Tripwire trip) {
+        com.sun.tools.javac.code.Symtab syms = com.sun.tools.javac.code.Symtab.instance(context);
+        com.sun.tools.javac.util.Names names = com.sun.tools.javac.util.Names.instance(context);
+        com.sun.tools.javac.code.Symbol.ModuleSymbol module = com.sun.tools.javac.code.Source.Feature.MODULES
+                .allowedInSource(com.sun.tools.javac.code.Source.instance(context)) ? syms.unnamedModule : syms.noModule;
+        for (int i = 1 + 2 * Integer.parseInt(present[0]); i < present.length; i++) {
+            String entry = present[i];
+            com.sun.tools.javac.util.Name name = names.fromString(entry.substring(2));
+            com.sun.tools.javac.code.Symbol guard = entry.startsWith("C:") ? syms.enterClass(module, name)
+                    : syms.enterPackage(module, name);
+            guard.completer = sym -> trip.trip();
+        }
+    }
+
     private static boolean emulate(com.sun.tools.javac.util.Context context,
-            com.sun.tools.javac.main.JavaCompiler javac, String[] present) throws ReflectiveOperationException {
+            com.sun.tools.javac.main.JavaCompiler javac, String[] present, Tripwire trip)
+            throws ReflectiveOperationException {
         com.sun.tools.javac.util.Log log = com.sun.tools.javac.util.Log.instance(context);
         Object handler = member(javac, com.sun.tools.javac.main.JavaCompiler.class, "deferredDiagnosticHandler");
         if (!(Boolean) member(javac, com.sun.tools.javac.main.JavaCompiler.class, "processAnnotations")
@@ -467,6 +616,10 @@ public final class Host {
         boolean modules = com.sun.tools.javac.code.Source.Feature.MODULES
                 .allowedInSource(com.sun.tools.javac.code.Source.instance(context));
         int count = Integer.parseInt(present[0]);
+        Object filer = env.getFiler();
+        java.lang.reflect.Field files = filer.getClass().getDeclaredField("fileManager");
+        files.setAccessible(true);
+        files.set(filer, new GuardedFiles((javax.tools.JavaFileManager) files.get(filer), trip));
         Set<javax.lang.model.element.TypeElement> annotations = new java.util.LinkedHashSet<>();
         for (int i = 0; i < count; i++) {
             String module = present[1 + 2 * i];
@@ -483,21 +636,11 @@ public final class Host {
         com.sun.tools.javac.util.List<Object> nil = com.sun.tools.javac.util.List.nil();
         invoke(env, "discoverAndRunProcs", new Class<?>[] {Set.class, com.sun.tools.javac.util.List.class,
             com.sun.tools.javac.util.List.class, com.sun.tools.javac.util.List.class}, annotations, nil, nil, nil);
-        if (log.nerrors > 0 || deferredErrors(handler)) {
+        if (trip.tripped || log.nerrors > 0 || deferredErrors(handler)) {
             return false;
         }
-        Object filer = env.getFiler();
         if (!((java.util.Collection<?>) member(filer, filer.getClass(), "fileObjectHistory")).isEmpty()) {
             return false;
-        }
-        for (int i = 1 + 2 * count; i < present.length; i++) {
-            String entry = present[i];
-            com.sun.tools.javac.util.Name name = names.fromString(entry.substring(2));
-            Iterable<?> found = entry.startsWith("C:") ? syms.getClassesForName(name)
-                    : syms.getPackagesForName(name);
-            if (found.iterator().hasNext()) {
-                return false;
-            }
         }
         try {
             invoke(javac, "reportDeferredDiagnosticAndClearHandler", new Class<?>[0]);
@@ -545,6 +688,7 @@ public final class Host {
                 new String[0], new String[0]};
         }
         String status;
+        Routed[] routed = null;
         boolean[] sent = {false};
         int[] marks = new int[3];
         List<String> rewritten = new ArrayList<>();
@@ -604,7 +748,13 @@ public final class Host {
             if (present == DROPPED) {
                 status = "dropped";
             } else if (present != null) {
-                status = task instanceof JavacTaskImpl impl && skip(impl, present) ? "skip" : "fallback";
+                routed = new Routed[] {new Routed(true), new Routed(false)};
+                try {
+                    status = task instanceof JavacTaskImpl impl && skip(impl, present) ? "skip" : "fallback";
+                } finally {
+                    routed[1].restore();
+                    routed[0].restore();
+                }
             } else {
                 if (probe) {
                     verdict(true);
@@ -681,6 +831,11 @@ public final class Host {
         if (status.equals("skip") && (errors(collector) || out.getBuffer().length() > 0
                 || werror(options, collector))) {
             status = "fallback";
+        }
+        if (status.equals("skip") && routed != null) {
+            for (Routed r : routed) {
+                r.replay();
+            }
         }
         if (status.equals("fallback")) {
             verdict(true);

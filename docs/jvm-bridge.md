@@ -189,13 +189,20 @@ host, on the JVM thread, while it parses natively:
   annotation set, which creates and initializes every processor as javac does when nothing is
   claimed, then `JavacFiler.warnIfUnclosedFiles` and `warnIfUnmatchedOptions`, so the
   `proc.annotations.without.processors` lint, the unrecognized `-A` warning and the processors'
-  `init` messages are javac's, and the host is skipped.
+  `init` messages are javac's, and the host is skipped. What the processors print on the
+  standard streams during that call is held back and printed only when the host is skipped.
+- Element lookups from `init` do not enter the sources: `JavacTaskImpl.ensureEntered` finds no
+  source left to enter, and the first lookup only sets up the modules
+  (`JavaCompiler.initModules` with no unit), so classes of the class path and the JDK resolve
+  as in javac. The root classes and packages then hold a completer that stops the probe, and
+  so do the `PARSE` and `ENTER` task events and every output file the Filer asks for, before
+  anything is written.
 
 Divergence, in the skipped case only: javac initializes the processors after parsing and
 entering the sources, the probe before, since entering them in javac would cost most of what the
-skip saves. When `init` looked up a root class or package, wrote with the Filer, reported an
-error, wrote to javac's output, or warned under `-Werror`, the probe falls back to a fresh host,
-which initializes the processors a second time.
+skip saves. When `init` looks up a root class or package, writes with the Filer, reports an
+error, writes to javac's output, or warns under `-Werror`, the probe falls back to a fresh host,
+which initializes the processors a second time; the output of the first `init` is dropped.
 
 `--times` shows `probe` for this step, and `processing` when the host runs.
 
