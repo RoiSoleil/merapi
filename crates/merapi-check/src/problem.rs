@@ -239,8 +239,69 @@ struct MethodSyntax {
     ret: Option<String>,
     params: Vec<String>,
     throws: Vec<String>,
+    throws_ranges: Vec<TextRange>,
+    has_throws: bool,
+    signature: Vec<TextRange>,
     bounds: FxHashMap<String, String>,
     diamond: bool,
+}
+
+impl MethodSyntax {
+    fn kept_throws(&self, info: &FileInfo) -> Vec<String> {
+        self.throws
+            .iter()
+            .zip(&self.throws_ranges)
+            .filter(|(_, r)| !info.arity_within(**r))
+            .map(|(t, _)| t.clone())
+            .collect()
+    }
+
+    fn arity_signature(&self, info: &FileInfo) -> bool {
+        self.signature.iter().any(|r| info.arity_within(*r))
+    }
+}
+
+fn signature_ranges(node: &SyntaxNode) -> Vec<TextRange> {
+    let mut out = Vec::new();
+    match node.kind() {
+        METHOD_DECL => {
+            if let Some(m) = ast::MethodDecl::cast(node.clone()) {
+                out.extend(m.return_type().map(|t| t.syntax().text_range()));
+                if let Some(list) = m.parameters() {
+                    out.extend(
+                        list.params()
+                            .filter_map(|p| p.ty())
+                            .map(|t| t.syntax().text_range()),
+                    );
+                }
+            }
+        }
+        CONSTRUCTOR_DECL => {
+            if let Some(m) = ast::ConstructorDecl::cast(node.clone())
+                && let Some(list) = m.parameters()
+            {
+                out.extend(
+                    list.params()
+                        .filter_map(|p| p.ty())
+                        .map(|t| t.syntax().text_range()),
+                );
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+fn throws_syntax(clause: Option<ast::ThrowsClause>) -> (Vec<String>, Vec<TextRange>, bool) {
+    let Some(clause) = clause else {
+        return (Vec::new(), Vec::new(), false);
+    };
+    let (texts, ranges) = clause
+        .types()
+        .filter(|t| !bound_has_diamond(t))
+        .map(|t| (t.syntax().text().to_string(), t.syntax().text_range()))
+        .unzip();
+    (texts, ranges, clause.types().next().is_some())
 }
 
 fn signature_diamond(node: &SyntaxNode) -> bool {
@@ -320,15 +381,7 @@ fn method_syntax(node: &SyntaxNode) -> MethodSyntax {
                             .collect()
                     })
                     .unwrap_or_default(),
-                m.as_ref()
-                    .and_then(|m| m.throws_clause())
-                    .map(|c| {
-                        c.types()
-                            .filter(|t| !bound_has_diamond(t))
-                            .map(|t| t.syntax().text().to_string())
-                            .collect()
-                    })
-                    .unwrap_or_default(),
+                throws_syntax(m.as_ref().and_then(|m| m.throws_clause())),
                 m.as_ref()
                     .and_then(|m| m.type_parameters())
                     .map(type_bounds),
@@ -350,15 +403,7 @@ fn method_syntax(node: &SyntaxNode) -> MethodSyntax {
                             .collect()
                     })
                     .unwrap_or_default(),
-                m.as_ref()
-                    .and_then(|m| m.throws_clause())
-                    .map(|c| {
-                        c.types()
-                            .filter(|t| !bound_has_diamond(t))
-                            .map(|t| t.syntax().text().to_string())
-                            .collect()
-                    })
-                    .unwrap_or_default(),
+                throws_syntax(m.as_ref().and_then(|m| m.throws_clause())),
                 m.as_ref()
                     .and_then(|m| m.type_parameters())
                     .map(type_bounds),
@@ -369,20 +414,24 @@ fn method_syntax(node: &SyntaxNode) -> MethodSyntax {
             (
                 None,
                 Vec::new(),
-                Vec::new(),
+                (Vec::new(), Vec::new(), false),
                 m.as_ref()
                     .and_then(|m| m.type_parameters())
                     .map(type_bounds),
             )
         }
-        _ => (None, Vec::new(), Vec::new(), None),
+        _ => (None, Vec::new(), (Vec::new(), Vec::new(), false), None),
     };
+    let (throws, throws_ranges, has_throws) = throws;
     MethodSyntax {
         pos: method_name_pos(node).unwrap_or_else(|| node.text_range().start()),
         range: node.text_range(),
         ret,
         params,
         throws,
+        throws_ranges,
+        has_throws,
+        signature: signature_ranges(node),
         bounds: bounds.unwrap_or_default(),
         diamond: signature_diamond(node),
     }
@@ -1318,9 +1367,14 @@ struct FileInfo {
     file_tagged: bool,
     ctor_implicit: FxHashSet<TextRange>,
     ctor_single: FxHashSet<TextRange>,
+    arity: Vec<TextRange>,
 }
 
 impl FileInfo {
+    fn arity_within(&self, range: TextRange) -> bool {
+        self.arity.iter().any(|r| range.contains_range(*r))
+    }
+
     fn in_range(&self, range: TextRange) -> Vec<String> {
         let start = u32::from(range.start());
         let end = u32::from(range.end());
@@ -1374,6 +1428,14 @@ pub fn stub_units(
             file_tagged: false,
             ctor_implicit: FxHashSet::default(),
             ctor_single: FxHashSet::default(),
+            arity: list
+                .iter()
+                .filter(|p| {
+                    p.key == messages::WRONG_NUMBER_TYPE_ARGS
+                        || p.key == messages::TYPE_DOESNT_TAKE_PARAMS
+                })
+                .map(|p| p.range)
+                .collect(),
         };
         for problem in &list {
             if !problem.mandatory && !fatal_optional {
@@ -1585,8 +1647,11 @@ pub fn stub_units(
             patch_method_descriptor(model, &imports, &package, m, ms, &class_bounds);
         }
         let methods_before = unit.methods.len();
-        unit.methods
-            .retain(|m| node_by_pos.get(&m.pos).is_none_or(|&ni| !nodes[ni].diamond));
+        unit.methods.retain(|m| {
+            node_by_pos
+                .get(&m.pos)
+                .is_none_or(|&ni| !nodes[ni].diamond && !nodes[ni].arity_signature(info))
+        });
         let diamond_method_dropped = unit.methods.len() != methods_before;
         if type_tainted_unit {
             unit.initializers.clear();
@@ -1629,9 +1694,12 @@ pub fn stub_units(
                     continue;
                 }
                 if let Some(&ni) = node_by_pos.get(&m.pos) {
-                    let texts = nodes[ni].throws.clone();
+                    let texts = nodes[ni].kept_throws(info);
                     if !texts.is_empty() || matched.is_some() {
                         m.throws = rebuild_throws(model, syms, &imports, &package, &texts);
+                        if m.throws.is_empty() && nodes[ni].has_throws {
+                            m.throws.push(Type::Error);
+                        }
                     }
                 }
                 if matched.is_some() && !seen_pos.insert(m.pos) {
@@ -1689,8 +1757,11 @@ pub fn stub_units(
                 }
                 clear_problem_flags(&mut m.flags);
                 if let Some(&ni) = node_by_pos.get(&m.pos) {
-                    let texts = nodes[ni].throws.clone();
+                    let texts = nodes[ni].kept_throws(info);
                     m.throws = rebuild_throws(model, syms, &imports, &package, &texts);
+                    if m.throws.is_empty() && nodes[ni].has_throws {
+                        m.throws.push(Type::Error);
+                    }
                 }
                 if is_ctor(m) {
                     let pos = info_view.first_pos(None, m.pos);

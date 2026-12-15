@@ -629,3 +629,60 @@ fn diamond_signature_members_are_dropped_from_problem_stubs() {
     let (_, methods) = members(&run.classes["C.class"]);
     assert!(methods.is_empty(), "{methods:?}");
 }
+
+fn exception_count(bytes: &[u8], name: &str) -> Option<usize> {
+    let cf = ClassFile::parse(bytes).unwrap();
+    let cp = &cf.constant_pool;
+    let m = cf
+        .methods
+        .iter()
+        .find(|m| m.name(cp).unwrap() == name)
+        .unwrap();
+    let raw = m.attribute(cp, "Exceptions")?;
+    match raw.decode(cp).unwrap() {
+        merapi_classfile::Attribute::Exceptions(table) => Some(table.len()),
+        _ => None,
+    }
+}
+
+#[test]
+fn arity_signature_members_are_dropped_from_problem_stubs() {
+    let Some(run) = compile_case(
+        &[
+            (
+                "Sub.java",
+                "class Sub { static class Inner<X> {} static class Plain {} }\nclass E1 extends Exception {}\nclass G<T> {}\n",
+            ),
+            (
+                "C.java",
+                "class C {\n  Sub.Inner<String,String> r() { return null; }\n  void p(int a, Sub.Inner<String,String> b, int c) {}\n  void t() throws E1, G<String,String> {}\n  void t2() throws G<String,String> {}\n  void t3() throws G<> {}\n  C(Sub.Plain<String> x) {}\n  C() {}\n  void ok() {}\n}\ninterface I { Sub.Inner<String,String> m(); }\n",
+            ),
+        ],
+        true,
+    ) else {
+        return;
+    };
+    assert!(!run.success);
+    let (_, methods) = members(&run.classes["C.class"]);
+    let names: Vec<(&str, &str)> = methods
+        .iter()
+        .map(|m| (m.0.as_str(), m.1.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("t", "()V"),
+            ("t2", "()V"),
+            ("t3", "()V"),
+            ("<init>", "()V"),
+            ("ok", "()V")
+        ]
+    );
+    let class = &run.classes["C.class"];
+    assert_eq!(exception_count(class, "t"), Some(1));
+    assert_eq!(exception_count(class, "t2"), Some(0));
+    assert_eq!(exception_count(class, "t3"), Some(0));
+    assert_eq!(exception_count(class, "ok"), None);
+    let (_, methods) = members(&run.classes["I.class"]);
+    assert!(methods.is_empty(), "{methods:?}");
+}

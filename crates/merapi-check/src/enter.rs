@@ -8905,7 +8905,14 @@ impl TypeScope<'_> {
         let types = Types::new(self.model, &self.sources.syms);
         let mut names = vec![types.simple_name(class)];
         let mut current = class;
-        while let Some(outer) = self.sources.outer_class(self.model, current) {
+        while match self.sources.class_index(current) {
+            Some(i) => self.sources.classes()[i].kind == NestKind::Member,
+            None => self
+                .model
+                .complete(current)
+                .is_ok_and(|info| matches!(info.nesting, Nesting::Member { .. })),
+        } && let Some(outer) = self.sources.outer_class(self.model, current)
+        {
             names.push(types.simple_name(outer));
             current = outer;
         }
@@ -9955,6 +9962,43 @@ impl TypeScope<'_> {
             .is_some_and(|a| a.kind() == NEW_EXPR)
     }
 
+    fn ecj_arg_name(&self, ty: &Type) -> String {
+        match ty {
+            Type::Class(c) => {
+                let mut out = match &c.outer {
+                    Some(o) => format!(
+                        "{}.{}",
+                        self.ecj_arg_name(o),
+                        Types::new(self.model, &self.sources.syms).simple_name(c.class)
+                    ),
+                    None if self.sources.class_index(c.class).is_some() => {
+                        self.ecj_short_class_name(c.class)
+                    }
+                    None => crate::unused::Short(self.model).raw_short(c.class),
+                };
+                if !c.args.is_empty() {
+                    out.push('<');
+                    out.push_str(
+                        &c.args
+                            .iter()
+                            .map(|a| self.ecj_arg_name(a))
+                            .collect::<Vec<_>>()
+                            .join(","),
+                    );
+                    out.push('>');
+                }
+                out
+            }
+            Type::Array(e) => format!("{}[]", self.ecj_arg_name(e)),
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Unbounded => "?".to_string(),
+                Wildcard::Extends(b) => format!("? extends {}", self.ecj_arg_name(b)),
+                Wildcard::Super(b) => format!("? super {}", self.ecj_arg_name(b)),
+            },
+            other => self.ecj_diamond_outer(other),
+        }
+    }
+
     fn ecj_diamond_outer(&self, ty: &Type) -> String {
         let types = Types::new(self.model, &self.sources.syms);
         match ty {
@@ -10015,6 +10059,7 @@ impl TypeScope<'_> {
         ct: &ast::ClassType,
         class: ClassId,
         outer: &Option<Type>,
+        shown_args: String,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
         let formals = self.param_count(class);
@@ -10059,12 +10104,12 @@ impl TypeScope<'_> {
         let error = if formals == 0 {
             Diagnostic::error(messages::TYPE_DOESNT_TAKE_PARAMS)
                 .arg(name)
-                .arg("")
+                .arg(shown_args)
         } else {
             Diagnostic::error(messages::WRONG_NUMBER_TYPE_ARGS)
                 .arg(formals.to_string())
                 .arg(name)
-                .arg("")
+                .arg(shown_args)
         };
         diagnostics.push(error.at(self.supertype_name_span(ct)));
     }
@@ -10535,7 +10580,7 @@ impl TypeScope<'_> {
                 && !self.is_unresolved_class(class)
                 && !Self::ecj_diamond_exempt(ct)
             {
-                self.ecj_diamond_diag(ct, class, &outer, diagnostics);
+                self.ecj_diamond_diag(ct, class, &outer, String::new(), diagnostics);
                 return (Type::Error, false);
             }
             return (Type::class(class), true);
@@ -10564,6 +10609,15 @@ impl TypeScope<'_> {
                     .children()
                     .any(|c| c.kind() == merapi_syntax::SyntaxKind::ERROR)
             {
+                return (Type::Error, false);
+            }
+            if self.sources.options.ecj.active {
+                let shown = actuals
+                    .iter()
+                    .map(|a| self.ecj_arg_name(a))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                self.ecj_diamond_diag(ct, class, &outer, shown, diagnostics);
                 return (Type::Error, false);
             }
             let at = node_span(

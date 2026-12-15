@@ -15431,3 +15431,91 @@ Nope cannot be resolved to a type
 "#
     );
 }
+
+#[test]
+fn explicit_type_argument_arity_reads_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[(
+            "C.java",
+            r#"import java.util.*;
+class Outer<T> { class In<U> {} static class SIn<U> {} }
+class C<T> {
+  List<Map.Entry<String,Integer>, T[]> a;
+  Map<? extends Number> b;
+  Outer<String>.In<String,String> c;
+  Outer.SIn<int[]> ok;
+  Outer.SIn<String, ? super T> d;
+  String<Integer> e;
+  Object f = new ArrayList<String, String>();
+  <M> void m(List<M, M> p) { class L<Z> {} L<String,String> l; }
+  Outer<String,String>.In<String> g;
+}
+class D extends ArrayList<String,String> implements Comparable<String,Integer> {}
+"#,
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. ERROR in C.java (at line 4)
+	List<Map.Entry<String,Integer>, T[]> a;
+	^^^^
+Incorrect number of arguments for type List<E>; it cannot be parameterized with arguments <Map.Entry<String,Integer>, T[]>
+----------
+2. ERROR in C.java (at line 5)
+	Map<? extends Number> b;
+	^^^
+Incorrect number of arguments for type Map<K,V>; it cannot be parameterized with arguments <? extends Number>
+----------
+3. ERROR in C.java (at line 6)
+	Outer<String>.In<String,String> c;
+	^^^^^^^^^^^^^^^^
+Incorrect number of arguments for type Outer<String>.In; it cannot be parameterized with arguments <String, String>
+----------
+4. ERROR in C.java (at line 8)
+	Outer.SIn<String, ? super T> d;
+	^^^^^^^^^
+Incorrect number of arguments for type Outer.SIn<U>; it cannot be parameterized with arguments <String, ? super T>
+----------
+5. ERROR in C.java (at line 9)
+	String<Integer> e;
+	^^^^^^
+The type String is not generic; it cannot be parameterized with arguments <Integer>
+----------
+6. ERROR in C.java (at line 10)
+	Object f = new ArrayList<String, String>();
+	               ^^^^^^^^^
+Incorrect number of arguments for type ArrayList<E>; it cannot be parameterized with arguments <String, String>
+----------
+7. ERROR in C.java (at line 11)
+	<M> void m(List<M, M> p) { class L<Z> {} L<String,String> l; }
+	           ^^^^
+Incorrect number of arguments for type List<E>; it cannot be parameterized with arguments <M, M>
+----------
+8. ERROR in C.java (at line 11)
+	<M> void m(List<M, M> p) { class L<Z> {} L<String,String> l; }
+	                                         ^
+Incorrect number of arguments for type L<Z>; it cannot be parameterized with arguments <String, String>
+----------
+9. ERROR in C.java (at line 12)
+	Outer<String,String>.In<String> g;
+	^^^^^
+Incorrect number of arguments for type Outer<T>; it cannot be parameterized with arguments <String, String>
+----------
+10. ERROR in C.java (at line 14)
+	class D extends ArrayList<String,String> implements Comparable<String,Integer> {}
+	                ^^^^^^^^^
+Incorrect number of arguments for type ArrayList<E>; it cannot be parameterized with arguments <String, String>
+----------
+11. ERROR in C.java (at line 14)
+	class D extends ArrayList<String,String> implements Comparable<String,Integer> {}
+	                                                    ^^^^^^^^^^
+Incorrect number of arguments for type Comparable<T>; it cannot be parameterized with arguments <String, Integer>
+----------
+11 problems (11 errors)
+"#
+    );
+}

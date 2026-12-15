@@ -616,7 +616,7 @@ fn generate_class(
             };
             thrown.push(cb.pool.class(model.class_name(c).as_str()));
         }
-        if !thrown.is_empty() {
+        if !thrown.is_empty() || m.throws.iter().any(|t| matches!(t, Type::Error)) {
             let mb = &mut cb.methods[mi];
             let at = usize::from(matches!(mb.attributes.first(), Some(Attr::Code(_))));
             mb.attributes.insert(at, Attr::Exceptions(thrown));
