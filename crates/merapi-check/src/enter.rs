@@ -10831,7 +10831,9 @@ impl TypeScope<'_> {
         {
             return None;
         }
-        if let Some(bad) = self.model.completed_bad(class) {
+        if self.model.bad_source(class).is_none()
+            && let Some(bad) = self.model.completed_bad(class)
+        {
             self.model.record_read_if_needed(class);
             if !bad {
                 return None;

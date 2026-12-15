@@ -1169,11 +1169,7 @@ fn bad_source_file_is_scoped_to_its_module() {
         name: "bad-source-module".to_string(),
         dir,
         sources: vec![z, u],
-        options: vec![
-            "-XDrawDiagnostics".to_string(),
-            "--module-source-path".to_string(),
-            module_path,
-        ],
+        options: vec!["--module-source-path".to_string(), module_path],
         main: None,
         program_args: Vec::new(),
         min_jdk: None,
