@@ -152,6 +152,8 @@ type ExternalCache = FxHashMap<ClassId, Option<Rc<FxHashMap<String, String>>>>;
 
 const TAG_NNBD: u8 = 4;
 
+type BoundAnnotation = (Vec<(u8, u8)>, u8, Option<ClassId>);
+
 fn simple(name: &str) -> String {
     name.rsplit(['.', '/', '$'])
         .next()
@@ -648,7 +650,7 @@ impl<'a> Nulls<'a> {
         &self,
         v: TypeVarId,
         sub: u8,
-    ) -> Vec<(Vec<(u8, u8)>, u8, Option<ClassId>)> {
+    ) -> Vec<BoundAnnotation> {
         let mut out = Vec::new();
         match self.model.type_var_info(v).map(|i| i.owner) {
             Some(TypeVarOwner::Class(c)) => {

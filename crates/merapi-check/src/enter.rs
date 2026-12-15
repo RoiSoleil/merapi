@@ -471,6 +471,7 @@ pub struct EcjIndirect {
     first: FxHashMap<ClassId, (EcjIndirectOrder, Diagnostic)>,
 }
 
+pub type EcjTypeRefs = FxHashMap<FileId, FxHashMap<TextSize, (TextSize, Type)>>;
 pub type EcjCallTypeArgs =
     FxHashMap<FileId, FxHashMap<TextSize, (ClassId, Symbol, Symbol, Vec<Type>)>>;
 
@@ -491,7 +492,7 @@ pub struct Sources {
     pub ecj_diags: parking_lot::Mutex<FxHashMap<(FileId, TextSize, &'static str), Diagnostic>>,
     pub ecj_capture_keys: parking_lot::Mutex<FxHashMap<(usize, u32), FxHashSet<u64>>>,
     pub ecj_indirect: parking_lot::Mutex<EcjIndirect>,
-    pub ecj_type_refs: parking_lot::Mutex<FxHashMap<FileId, FxHashMap<TextSize, (TextSize, Type)>>>,
+    pub ecj_type_refs: parking_lot::Mutex<EcjTypeRefs>,
     pub ecj_call_targs: parking_lot::Mutex<EcjCallTypeArgs>,
     pub assertion_holders: parking_lot::Mutex<FxHashMap<usize, crate::assertions::AssertionHolder>>,
     pub module_infos:
