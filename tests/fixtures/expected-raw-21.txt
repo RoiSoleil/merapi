@@ -1214,6 +1214,7 @@ processing/probe-package-info
 processing/probe-star
 processing/probe-star-sourcepath
 processing/probe-unclaimed-lint
+processing/probe-werror-parse-warning
 processing/proc-none
 processing/proc-only
 processing/processor-error

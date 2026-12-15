@@ -1214,6 +1214,12 @@ pub fn compile(
                         reporter.late =
                             Some(Box::new(move || crate::processing::late(pending, files)));
                     }
+                    if options.ecj.is_none()
+                        && reporter.error_count() > 0
+                        && options.should_stop.should_stop(CompileState::Attr, true)
+                    {
+                        return reporter.finish();
+                    }
                 }
             }
             explicit = files.len();
