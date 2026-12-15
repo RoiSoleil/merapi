@@ -265,3 +265,30 @@ fn javac_compiled_constructor_parameters(package: &str, target: &str, option: &s
         ]
     );
 }
+
+const F_BOUNDED: &str = r#"import org.eclipse.jdt.annotation.*;
+
+public class Q<R extends Q<R, ?>, T> {
+    @NonNull R root;
+
+    Q(@Nullable R r) {
+        root = r;
+    }
+}
+"#;
+
+#[test]
+fn f_bounded_type_variables_render_their_bound_once() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "Q", F_BOUNDED),
+        [
+            "\troot = r;",
+            "\t       ^",
+            "Null type mismatch (type annotations): required '@NonNull R extends Q<R extends Q<R,?>,?>' but this expression has type '@Nullable R extends Q<R extends Q<R,?>,?>'",
+        ]
+    );
+}

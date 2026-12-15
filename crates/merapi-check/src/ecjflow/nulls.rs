@@ -143,6 +143,7 @@ pub struct Nulls<'a> {
     class_defaults: RefCell<FxHashMap<ClassId, u32>>,
     var_defaults: RefCell<FxHashMap<TypeVarId, u8>>,
     external: RefCell<ExternalCache>,
+    rendering: RefCell<Vec<(TypeVarId, u8)>>,
 }
 
 type MethodCache = FxHashMap<(ClassId, Symbol, Symbol), Option<Rc<MethodNulls>>>;
@@ -189,6 +190,7 @@ impl<'a> Nulls<'a> {
             class_defaults: RefCell::default(),
             var_defaults: RefCell::default(),
             external: RefCell::default(),
+            rendering: RefCell::default(),
         };
         n.type_use = n.uses_type_annotations();
         n
@@ -1650,6 +1652,11 @@ impl<'a> Nulls<'a> {
                     return s;
                 };
                 s.push_str(info.name.as_str());
+                let key = (*v, nt.tag & MASK);
+                if self.rendering.borrow().contains(&key) {
+                    return s;
+                }
+                self.rendering.borrow_mut().push(key);
                 let class_bound = info.class_bound.as_ref().filter(
                     |b| !matches!(b, Type::Class(ct) if ct.class == self.model.object_class()),
                 );
@@ -1669,6 +1676,7 @@ impl<'a> Nulls<'a> {
                         s.push_str(&self.render_bound(i, short));
                     }
                 }
+                self.rendering.borrow_mut().pop();
                 s
             }
             NKind::Wildcard(k, b) => {
