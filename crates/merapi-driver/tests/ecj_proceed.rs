@@ -686,3 +686,21 @@ fn arity_signature_members_are_dropped_from_problem_stubs() {
     let (_, methods) = members(&run.classes["I.class"]);
     assert!(methods.is_empty(), "{methods:?}");
 }
+
+#[test]
+fn sealed_interface_without_members_gets_no_problem_clinit() {
+    let Some(run) = compile_case(
+        &[(
+            "C.java",
+            "sealed interface C permits D<> {}\nfinal class D<T> implements C {}\ninterface K extends Missing { int X = 1; }\n",
+        )],
+        true,
+    ) else {
+        return;
+    };
+    assert!(!run.success);
+    let (_, methods) = members(&run.classes["C.class"]);
+    assert!(methods.is_empty(), "{methods:?}");
+    let (_, methods) = members(&run.classes["K.class"]);
+    assert_eq!(method(&methods, "<clinit>").1, "()V");
+}

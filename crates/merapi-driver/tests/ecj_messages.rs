@@ -15691,3 +15691,77 @@ Syntax error on token ">", byte expected
 "#
     );
 }
+
+#[test]
+fn permitted_type_arguments_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[
+            ("P1.java", "sealed class P1 permits Sub.Inner<> {}\n"),
+            (
+                "P2.java",
+                "sealed interface C permits D<String>, E {}\nfinal class D<T> implements C {}\nfinal class E implements C {}\n",
+            ),
+            (
+                "P3.java",
+                "sealed interface F2 permits G2<>, H2 {}\nfinal class G2<T> implements F2 {}\nfinal class H2 implements F2 {}\n",
+            ),
+            (
+                "P4.java",
+                "sealed interface P4 permits D4<String,String> {}\nfinal class D4<T> implements P4 {}\n",
+            ),
+            ("Sub.java", "class Sub { static class Inner<X> {} }\n"),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. ERROR in P1.java (at line 1)
+	sealed class P1 permits Sub.Inner<> {}
+	                        ^^^^^^^^^
+Incorrect number of arguments for type Sub.Inner<X>; it cannot be parameterized with arguments <>
+----------
+2. ERROR in P1.java (at line 1)
+	sealed class P1 permits Sub.Inner<> {}
+	                        ^^^^^^^^^
+Permitted type Inner does not declare P1 as a direct supertype
+----------
+----------
+3. ERROR in P2.java (at line 1)
+	sealed interface C permits D<String>, E {}
+	                             ^^^^^^
+Type arguments are not allowed here
+----------
+----------
+4. ERROR in P3.java (at line 1)
+	sealed interface F2 permits G2<>, H2 {}
+	                            ^^
+Incorrect number of arguments for type G2<T>; it cannot be parameterized with arguments <>
+----------
+5. ERROR in P3.java (at line 2)
+	final class G2<T> implements F2 {}
+	                             ^^
+The type G2 that implements the sealed interface F2 should be a permitted subtype of F2
+----------
+----------
+6. ERROR in P4.java (at line 1)
+	sealed interface P4 permits D4<String,String> {}
+	                            ^^
+Incorrect number of arguments for type D4<T>; it cannot be parameterized with arguments <String, String>
+----------
+7. ERROR in P4.java (at line 1)
+	sealed interface P4 permits D4<String,String> {}
+	                               ^^^^^^^^^^^^^
+Type arguments are not allowed here
+----------
+8. ERROR in P4.java (at line 2)
+	final class D4<T> implements P4 {}
+	                             ^^
+The type D4 that implements the sealed interface P4 should be a permitted subtype of P4
+----------
+8 problems (8 errors)
+"#
+    );
+}

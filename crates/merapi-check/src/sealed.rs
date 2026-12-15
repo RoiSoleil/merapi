@@ -133,9 +133,6 @@ fn permits_segments(t: &ast::Type) -> Option<(Vec<String>, Vec<TextRange>)> {
     let mut segments = Vec::new();
     let mut ranges = Vec::new();
     while let Some(part) = current {
-        if part.type_arguments().is_some() {
-            return None;
-        }
         let tok = part.name()?;
         segments.push(ast::token_name(&tok).to_string());
         ranges.push(tok.text_range());
@@ -237,6 +234,40 @@ fn permits_typevar_diagnostic(
         }
         _ => None,
     }
+}
+
+fn ecj_permitted_type_arguments(cx: &ClassCx<'_>, t: &ast::Type, out: &mut Vec<Diagnostic>) {
+    let mut found = Vec::new();
+    let mut current = crate::cycles::class_type(t);
+    while let Some(part) = current {
+        if let Some(args) = part.type_arguments() {
+            let list: Vec<ast::Type> = args.args().collect();
+            if let (Some(first), Some(last)) = (list.first(), list.last()) {
+                found.push(node_span(
+                    cx.file,
+                    crate::attr::start(first.syntax()),
+                    last.syntax(),
+                ));
+            }
+        }
+        current = part.qualifier();
+    }
+    for at in found.into_iter().rev() {
+        out.push(Diagnostic::error(messages::ECJ_TYPE_ARGUMENTS_NOT_ALLOWED_HERE).at(at));
+    }
+}
+
+fn ecj_permitted_arity(scope: &TypeScope<'_>, t: &ast::Type, out: &mut Vec<Diagnostic>) -> bool {
+    let mut diagnostics = Vec::new();
+    scope.resolve_type(t, &mut diagnostics);
+    let mut found = false;
+    for d in diagnostics {
+        if d.key == messages::WRONG_NUMBER_TYPE_ARGS || d.key == messages::TYPE_DOESNT_TAKE_PARAMS {
+            out.push(d);
+            found = true;
+        }
+    }
+    found
 }
 
 pub(crate) fn type_ref_span(file: merapi_span::FileId, t: &ast::Type) -> Span {
@@ -605,6 +636,14 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
             let scope = sources.type_scope(model, index);
             let mut seen: Vec<ClassId> = Vec::new();
             for t in clause.types() {
+                let mut arity = false;
+                if ecj {
+                    ecj_permitted_type_arguments(cx, &t, &mut out);
+                    arity = ecj_permitted_arity(&scope, &t, &mut out);
+                    if arity && permits_segments(&t).is_some_and(|(s, _)| s.len() == 1) {
+                        continue;
+                    }
+                }
                 if ecj
                     && let Some(diagnostic) =
                         permits_typevar_diagnostic(cx, model, &scope, index, &t)
@@ -661,11 +700,18 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                     }
                     continue;
                 };
-                let at = node_span(cx.file, crate::attr::start(t.syntax()), t.syntax());
-                if ecj && let Some(diagnostic) = proximity_diagnostic(cx, sub, at) {
+                let at = if ecj {
+                    type_ref_span(cx.file, &t)
+                } else {
+                    node_span(cx.file, crate::attr::start(t.syntax()), t.syntax())
+                };
+                if ecj
+                    && !arity
+                    && let Some(diagnostic) = proximity_diagnostic(cx, sub, at)
+                {
                     out.push(diagnostic);
                 }
-                if seen.contains(&sub) {
+                if seen.contains(&sub) && !arity {
                     if ecj {
                         out.push(
                             Diagnostic::error(messages::DUPLICATE_PERMITTED_TYPE)
@@ -677,7 +723,7 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                                 .at(at),
                         );
                     }
-                } else {
+                } else if !arity {
                     seen.push(sub);
                 }
                 let direct = model.complete(sub).is_ok_and(|i| {
@@ -722,6 +768,10 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
     } else if ecj && let Some(clause) = sources.permits_clause(index) {
         let scope = sources.type_scope(model, index);
         for t in clause.types() {
+            ecj_permitted_type_arguments(cx, &t, &mut out);
+            if ecj_permitted_arity(&scope, &t, &mut out) {
+                continue;
+            }
             if let Some(diagnostic) = permits_typevar_diagnostic(cx, model, &scope, index, &t) {
                 out.push(diagnostic);
                 continue;

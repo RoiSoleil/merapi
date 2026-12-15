@@ -3850,3 +3850,11 @@ pub const ECJ_AMBIGUOUS_CONSTRUCTOR: MessageKey = MessageKey {
     ecj: "The constructor {0}({1}) is ambiguous",
     raw: "compiler.err.ref.ambiguous: {0}",
 };
+
+pub const ECJ_TYPE_ARGUMENTS_NOT_ALLOWED_HERE: MessageKey = MessageKey {
+    code: "M3140",
+    merapi: "type arguments are not allowed here",
+    javac: "Type arguments are not allowed here",
+    ecj: "Type arguments are not allowed here",
+    raw: "",
+};

@@ -1663,7 +1663,8 @@ pub fn stub_units(
                 });
             }
             let mut kept: Vec<MethodUnit> = Vec::new();
-            if is_iface {
+            let iface_clinit = is_iface && (!nodes.is_empty() || !fields_by_pos.is_empty());
+            if iface_clinit {
                 kept.push(MethodUnit {
                     name: merapi_span::Symbol::intern("<clinit>"),
                     descriptor: merapi_span::Symbol::intern("()V"),
@@ -1731,7 +1732,10 @@ pub fn stub_units(
                     kept.push(m);
                 }
             }
-            if is_iface && diamond_method_dropped && kept.iter().skip(1).all(|m| m.body.is_none()) {
+            if iface_clinit
+                && diamond_method_dropped
+                && kept.iter().skip(1).all(|m| m.body.is_none())
+            {
                 kept.remove(0);
             }
             unit.methods = kept;
