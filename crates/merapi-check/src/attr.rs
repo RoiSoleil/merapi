@@ -2615,12 +2615,19 @@ pub fn attribute_with<'a>(
     let header = cx.header;
     let mut diagnostics = Vec::new();
     if sources.classes()[index].kind == crate::enter::NestKind::Local
-        && let Some(d @ (ast::TypeDecl::ClassDecl(_) | ast::TypeDecl::InterfaceDecl(_))) =
-            sources.decl(index)
+        && let Some(d) = sources.decl(index)
+        && (matches!(
+            d,
+            ast::TypeDecl::ClassDecl(_) | ast::TypeDecl::InterfaceDecl(_)
+        ) || sources.options.ecj.active)
     {
-        let flags = crate::enter::modifier_flags(crate::enter::decl_modifiers(&d).as_ref());
+        let mods = crate::enter::decl_modifiers(&d);
+        let flags = crate::enter::modifier_flags(mods.as_ref());
         let pos = crate::enter::decl_keyword_pos(&d);
-        diagnostics.extend(crate::enter::strictfp_warning(
+        diagnostics.extend(crate::enter::strictfp_warnings(
+            sources.options.ecj.active,
+            sources.options.source,
+            mods.as_ref(),
             flags,
             crate::enter::node_span(cx.file, pos, d.syntax()),
         ));

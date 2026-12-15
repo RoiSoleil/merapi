@@ -14996,3 +14996,63 @@ The static field Y.A should be accessed in a static way
 "#,
     );
 }
+
+
+#[test]
+fn every_strictfp_keyword_is_reported_like_ecj() {
+    ecj_exact(
+        r#"public strictfp class T {
+	strictfp void f() {}
+	interface I { default strictfp void g() {} strictfp static void h() {} }
+	strictfp enum E { A }
+	strictfp record R() {}
+	void m() {
+		strictfp class L {}
+	}
+}
+"#,
+        r#"----------
+1. WARNING in T.java (at line 1)
+	public strictfp class T {
+	       ^^^^^^^^
+Floating-point expressions are always strictly evaluated from source level 17. Keyword 'strictfp' is not required.
+----------
+2. WARNING in T.java (at line 2)
+	strictfp void f() {}
+	^^^^^^^^
+Floating-point expressions are always strictly evaluated from source level 17. Keyword 'strictfp' is not required.
+----------
+3. WARNING in T.java (at line 3)
+	interface I { default strictfp void g() {} strictfp static void h() {} }
+	                      ^^^^^^^^
+Floating-point expressions are always strictly evaluated from source level 17. Keyword 'strictfp' is not required.
+----------
+4. WARNING in T.java (at line 3)
+	interface I { default strictfp void g() {} strictfp static void h() {} }
+	                                           ^^^^^^^^
+Floating-point expressions are always strictly evaluated from source level 17. Keyword 'strictfp' is not required.
+----------
+5. WARNING in T.java (at line 4)
+	strictfp enum E { A }
+	^^^^^^^^
+Floating-point expressions are always strictly evaluated from source level 17. Keyword 'strictfp' is not required.
+----------
+6. WARNING in T.java (at line 5)
+	strictfp record R() {}
+	^^^^^^^^
+Floating-point expressions are always strictly evaluated from source level 17. Keyword 'strictfp' is not required.
+----------
+7. WARNING in T.java (at line 7)
+	strictfp class L {}
+	^^^^^^^^
+Floating-point expressions are always strictly evaluated from source level 17. Keyword 'strictfp' is not required.
+----------
+8. WARNING in T.java (at line 7)
+	strictfp class L {}
+	               ^
+The type L is never used locally
+----------
+8 problems (8 warnings)
+"#,
+    );
+}

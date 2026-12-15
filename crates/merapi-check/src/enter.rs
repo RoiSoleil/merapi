@@ -904,6 +904,27 @@ pub fn strictfp_warning(flags: Flags, at: Span) -> Option<Diagnostic> {
     })
 }
 
+pub fn strictfp_warnings(
+    ecj: bool,
+    source: u32,
+    mods: Option<&ast::Modifiers>,
+    flags: Flags,
+    at: Span,
+) -> Vec<Diagnostic> {
+    if !ecj {
+        return strictfp_warning(flags, at).into_iter().collect();
+    }
+    if source < 17 {
+        return Vec::new();
+    }
+    mods.into_iter()
+        .flat_map(|m| m.syntax().children_with_tokens())
+        .filter_map(|e| e.into_token())
+        .filter(|t| t.kind() == STRICTFP_KW)
+        .map(|t| Diagnostic::warning(messages::STRICTFP).at(token_span(at.file, &t)))
+        .collect()
+}
+
 pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnostic> {
     let access = Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0;
     let f = flags.0;
@@ -1258,8 +1279,14 @@ impl Discover<'_> {
                 record: node.kind() == RECORD_DECL,
                 static_ok: !in_inner,
             };
-            if matches!(node.kind(), CLASS_DECL | INTERFACE_DECL) {
-                self.diagnostics.extend(strictfp_warning(flags, decl_span));
+            if matches!(node.kind(), CLASS_DECL | INTERFACE_DECL) || self.ecj {
+                self.diagnostics.extend(strictfp_warnings(
+                    self.ecj,
+                    self.source,
+                    decl.as_ref().and_then(decl_modifiers).as_ref(),
+                    flags,
+                    decl_span,
+                ));
             }
             self.diagnostics.extend(value_sealed_error(
                 decl.as_ref().and_then(decl_modifiers).as_ref(),
@@ -1808,10 +1835,15 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             if matches!(
                 decl,
                 ast::TypeDecl::ClassDecl(_) | ast::TypeDecl::InterfaceDecl(_)
-            ) {
-                discover
-                    .diagnostics
-                    .extend(strictfp_warning(flags, decl_span));
+            ) || options.ecj.active
+            {
+                discover.diagnostics.extend(strictfp_warnings(
+                    options.ecj.active,
+                    options.source,
+                    decl_modifiers(&decl).as_ref(),
+                    flags,
+                    decl_span,
+                ));
                 discover.diagnostics.extend(value_sealed_error(
                     decl_modifiers(&decl).as_ref(),
                     decl_span,
@@ -4698,7 +4730,10 @@ impl Sources {
                             None => Vec::new(),
                         };
                         let scope = &mscope;
-                        diagnostics.extend(strictfp_warning(
+                        diagnostics.extend(strictfp_warnings(
+                            self.options.ecj.active,
+                            self.options.source,
+                            m.modifiers().as_ref(),
                             raw_mflags,
                             token_span(file.file, &name_tok),
                         ));
