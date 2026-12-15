@@ -14785,3 +14785,54 @@ The constructor C(int, int) is undefined
 "#,
     );
 }
+
+#[test]
+fn ambiguous_invocations_show_the_receiver_type_like_ecj() {
+    ecj_exact(
+        r#"class X<T> {
+	X() {}
+	X(String s) {}
+	X(T t) {}
+	void foo(String s) {}
+	void foo(T t) {}
+}
+class NoErrorSubclass extends X<String> {}
+class StringOnlySubClass extends X<String> {
+	StringOnlySubClass(String s) { super(s); }
+	@Override void foo(String s) { super.foo(s); }
+}
+class Test {
+	Object o = new X<String>("xyz");
+	void test(X<String> x) { x.foo("xyz"); }
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 8)
+	class NoErrorSubclass extends X<String> {}
+	      ^^^^^^^^^^^^^^^
+Duplicate methods named foo with the parameters (T) and (String) are defined by the type X<String>
+----------
+2. ERROR in T.java (at line 10)
+	StringOnlySubClass(String s) { super(s); }
+	                               ^^^^^^^^^
+The constructor X<String>(String) is ambiguous
+----------
+3. ERROR in T.java (at line 11)
+	@Override void foo(String s) { super.foo(s); }
+	                                     ^^^
+The method foo(String) is ambiguous for the type X<String>
+----------
+4. ERROR in T.java (at line 14)
+	Object o = new X<String>("xyz");
+	           ^^^^^^^^^^^^^^^^^^^^
+The constructor X<String>(String) is ambiguous
+----------
+5. ERROR in T.java (at line 15)
+	void test(X<String> x) { x.foo("xyz"); }
+	                           ^^^
+The method foo(String) is ambiguous for the type X<String>
+----------
+5 problems (5 errors)
+"#,
+    );
+}

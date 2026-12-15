@@ -1529,6 +1529,16 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub fn call(&mut self, mc: &ast::MethodCall) -> Expr {
+        if !self.cx.sources.options.ecj.active {
+            return self.call_inner(mc);
+        }
+        let saved = self.ecj_site.take();
+        let out = self.call_inner(mc);
+        self.ecj_site = saved;
+        out
+    }
+
+    fn call_inner(&mut self, mc: &ast::MethodCall) -> Expr {
         let node = mc.syntax();
         let pos = pref(node);
         let Some(name_tok) = mc.name() else {
@@ -1928,6 +1938,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
             self.ecj_method_not_visible(&cand, receiver.as_ref(), &name, &name_tok);
             return Expr::error(pos);
+        }
+        if self.cx.sources.options.ecj.active {
+            self.ecj_site = Some(match &site {
+                Site::Value(v) => v.ty.clone(),
+                Site::Type => Type::class(site_class),
+                _ => site_ty.clone(),
+            });
         }
         if cands.is_empty() {
             if let Some(hidden) = &hidden
@@ -5491,6 +5508,28 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     #[allow(clippy::too_many_arguments)]
     pub fn resolve_ctor_call_typed(
+        &mut self,
+        site: ClassId,
+        site_ty: &Type,
+        cargs: crate::infer::CallArgs<'c>,
+        ctx: crate::infer::CallContext,
+        diamond: bool,
+        targs: Option<&[Type]>,
+        pos: TextSize,
+        at: Span,
+    ) -> (Expr, Type) {
+        if !self.cx.sources.options.ecj.active {
+            return self
+                .resolve_ctor_call_inner(site, site_ty, cargs, ctx, diamond, targs, pos, at);
+        }
+        let saved = self.ecj_site.replace(site_ty.clone());
+        let out = self.resolve_ctor_call_inner(site, site_ty, cargs, ctx, diamond, targs, pos, at);
+        self.ecj_site = saved;
+        out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_ctor_call_inner(
         &mut self,
         site: ClassId,
         site_ty: &Type,

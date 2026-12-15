@@ -3815,3 +3815,11 @@ pub const ECJ_CONSTRUCTOR_NOT_VISIBLE: MessageKey = MessageKey {
     ecj: "The constructor {0}({1}) is not visible",
     raw: "compiler.err.report.access: {0}({1}), private, {0}",
 };
+
+pub const ECJ_AMBIGUOUS_CONSTRUCTOR: MessageKey = MessageKey {
+    code: "M3099",
+    merapi: "call to constructor `{0}({1})` is ambiguous",
+    javac: "reference to {0} is ambiguous",
+    ecj: "The constructor {0}({1}) is ambiguous",
+    raw: "compiler.err.ref.ambiguous: {0}",
+};

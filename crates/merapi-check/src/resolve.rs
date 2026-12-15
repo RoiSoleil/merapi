@@ -3070,6 +3070,20 @@ impl Attr<'_, '_> {
             },
             types.where_clause(&shown_types),
         ];
+        if self.cx.sources.options.ecj.active
+            && let Some(site) = self.ecj_site.clone()
+        {
+            let params = args[5].clone();
+            if a.name.as_str() == "<init>" {
+                let owner = self.ecj_short_type(&site);
+                self.error(messages::ECJ_AMBIGUOUS_CONSTRUCTOR, at, &[owner, params]);
+                return;
+            }
+            let mut args = args;
+            args[2] = self.ecj_owner_display(&site, a.owner);
+            self.error(messages::REF_AMBIGUOUS, at, &args);
+            return;
+        }
         self.error(messages::REF_AMBIGUOUS, at, &args);
     }
 
