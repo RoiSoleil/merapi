@@ -660,7 +660,8 @@ pub fn check_member(cx: &ClassCx<'_>, index: usize, member: &ast::Member) -> Vec
             cx.file,
             merapi_span::TextRange::new(tok.text_range().start(), end),
         );
-        if minfo.ret != *ty
+        let unresolved = matches!(ty, Type::Error) || matches!(minfo.ret, Type::Error);
+        if (minfo.ret != *ty || unresolved)
             && let Some(ret) = m.return_type()
         {
             let node = ast::AstNode::syntax(&ret);
@@ -674,7 +675,7 @@ pub fn check_member(cx: &ClassCx<'_>, index: usize, member: &ast::Member) -> Vec
             }
             out.push(
                 Diagnostic::error(messages::ECJ_ACCESSOR_RETURN_TYPE)
-                    .arg(cx.types.display(ty))
+                    .arg(ecj_component_type_text(cx, member, minfo.name, ty))
                     .at(Span::new(cx.file, range)),
             );
         }
@@ -759,4 +760,34 @@ pub fn ecj_safe_varargs_components(
         }
     }
     out
+}
+
+fn ecj_component_type_text(
+    cx: &ClassCx<'_>,
+    member: &ast::Member,
+    name: Symbol,
+    ty: &Type,
+) -> String {
+    if !matches!(ty, Type::Error) {
+        return crate::unused::Short(cx.model).short_type(ty);
+    }
+    member
+        .syntax()
+        .ancestors()
+        .find_map(ast::RecordDecl::cast)
+        .and_then(|r| r.header())
+        .and_then(|h| {
+            h.components()
+                .find(|c| c.name().is_some_and(|n| n.text() == name.as_str()))
+        })
+        .and_then(|c| c.ty())
+        .map(|t| {
+            t.syntax()
+                .descendants_with_tokens()
+                .filter_map(|e| e.into_token())
+                .filter(|t| !t.kind().is_trivia())
+                .map(|t| t.text().to_string())
+                .collect::<String>()
+        })
+        .unwrap_or_default()
 }

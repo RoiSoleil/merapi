@@ -1371,12 +1371,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let ret = self.ret.clone();
         let at = self.span_at(start(node), node);
-        if self.compact_at.is_some() && self.cx.sources.options.ecj.active {
+        let ecj = self.cx.sources.options.ecj.active;
+        if self.compact_at.is_some() && ecj {
             self.diags
                 .push(Diagnostic::error(messages::ECJ_COMPACT_CONSTRUCTOR_RETURN).at(at));
-            return StmtKind::Return(None);
         }
-        if let Some(compact) = self.compact_at {
+        if let Some(compact) = self.compact_at.filter(|_| !ecj) {
             self.diags.push(
                 Diagnostic::error(messages::INVALID_CANONICAL_CONSTRUCTOR_IN_RECORD)
                     .arg("compact")
@@ -1388,7 +1388,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         match (r.expr(), ret) {
             (Some(e), Some(Type::Void)) => {
-                let _ = self.expr(&e);
+                let value = self.expr(&e);
+                if ecj && value.is_error() {
+                    return StmtKind::Return(None);
+                }
                 self.error(
                     messages::UNEXPECTED_RETURN_VALUE,
                     self.span_of(e.syntax()),
@@ -2097,8 +2100,22 @@ impl<'a, 'c> Attr<'a, 'c> {
         phase: u8,
         list: Option<&ast::ArgList>,
         fallback: TextSize,
+        created: Option<&Type>,
     ) -> bool {
-        if phase < 3 || !cand.flags.contains(Flags::VARARGS) {
+        let diamond = self.cx.sources.options.ecj.active
+            && created.is_some()
+            && list
+                .and_then(|l| l.syntax().parent())
+                .and_then(ast::NewExpr::cast)
+                .and_then(|n| n.ty())
+                .is_some_and(|t| {
+                    t.syntax()
+                        .descendants()
+                        .filter_map(ast::TypeArguments::cast)
+                        .last()
+                        .is_some_and(|a| a.is_diamond())
+                });
+        if (phase < 3 && !diamond) || !cand.flags.contains(Flags::VARARGS) {
             return false;
         }
         let Some(Type::Array(elem)) = cand.params.last() else {
@@ -2108,13 +2125,33 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.site_type_accessible(&erased) {
             return false;
         }
+        if diamond && let Some(site) = list.and_then(|l| l.syntax().parent()) {
+            let mut leaf = erased.clone();
+            while let Type::Array(e) = leaf {
+                leaf = (*e).clone();
+            }
+            let shown = leaf.class_id().map_or_else(
+                || self.display(&leaf),
+                |c| self.model().class_name(c).as_str().replace(['/', '$'], "."),
+            );
+            let at = Span::new(self.cx.file, crate::unused::trimmed_range(&site));
+            self.error(messages::ECJ_TYPE_NOT_VISIBLE, at, &[shown]);
+            return true;
+        }
         if self.cx.sources.options.ecj.active
             && let Some(site) = list.and_then(|l| l.syntax().parent())
         {
             let ctor = cand.name.as_str() == "<init>";
             let range = match ast::MethodCall::cast(site.clone()).and_then(|m| m.name()) {
                 Some(name) if !ctor => name.text_range(),
-                _ => crate::unused::trimmed_range(&site),
+                Some(_) => site
+                    .parent()
+                    .filter(|p| p.kind() == merapi_syntax::SyntaxKind::EXPR_STMT)
+                    .map_or_else(
+                        || crate::unused::trimmed_range(&site),
+                        |p| crate::unused::trimmed_range(&p),
+                    ),
+                None => crate::unused::trimmed_range(&site),
             };
             let params = if ctor {
                 cand.params.to_vec()
@@ -2139,7 +2176,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             let args = [
                 name,
                 shown.join(", "),
-                self.ecj_short_type(&Type::class(cand.owner)),
+                match created {
+                    Some(t) if ctor => self.ecj_short_type(t),
+                    _ if ctor => self.ecj_short_type(&Type::class(cand.owner)),
+                    _ => crate::unused::Short(self.model()).short_class(cand.owner),
+                },
                 self.ecj_short_type(&leaf),
             ];
             let key = if ctor {

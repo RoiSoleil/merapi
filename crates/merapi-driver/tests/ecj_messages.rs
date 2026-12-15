@@ -16850,3 +16850,251 @@ Type safety: Potential heap pollution via varargs parameter args
 "#,
     );
 }
+
+#[test]
+fn incompatible_operand_captures_are_numbered_like_ecj() {
+    ecj_exact(
+        r#"import java.util.List;
+public class T {
+	<U> boolean m(Class<U> clazz, T t, T u, List<? extends Number> ln, List<? extends String> ls) {
+		boolean a = t.getClass() == u.getClass().getSuperclass().getClass();
+		boolean b = clazz == t.getClass();
+		boolean c = ln == ls;
+		boolean d = ln.get(0) == ls.get(0);
+		return a;
+	}
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 4)
+	boolean a = t.getClass() == u.getClass().getSuperclass().getClass();
+	            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Incompatible operand types Class<capture#1-of ? extends T> and Class<capture#4-of ? extends Class>
+----------
+2. ERROR in T.java (at line 6)
+	boolean c = ln == ls;
+	            ^^^^^^^^
+Incompatible operand types List<capture#6-of ? extends Number> and List<capture#7-of ? extends String>
+----------
+3. ERROR in T.java (at line 7)
+	boolean d = ln.get(0) == ls.get(0);
+	            ^^^^^^^^^^^^^^^^^^^^^^
+Incompatible operand types capture#8-of ? extends Number and capture#9-of ? extends String
+----------
+3 problems (3 errors)
+"#,
+    );
+}
+
+#[test]
+fn compact_constructor_returns_resolve_their_expression_like_ecj() {
+    ecj_exact(
+        r#"record T(int x) {
+	T { return undefinedVar; }
+}
+record U(int y) {
+	U { if (y < 0) return 1; return; }
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 2)
+	T { return undefinedVar; }
+	    ^^^^^^^^^^^^^^^^^^^^
+The body of a compact constructor must not contain a return statement
+----------
+2. ERROR in T.java (at line 2)
+	T { return undefinedVar; }
+	           ^^^^^^^^^^^^
+undefinedVar cannot be resolved to a variable
+----------
+3. ERROR in T.java (at line 5)
+	U { if (y < 0) return 1; return; }
+	               ^^^^^^^^^
+The body of a compact constructor must not contain a return statement
+----------
+4. ERROR in T.java (at line 5)
+	U { if (y < 0) return 1; return; }
+	               ^^^^^^^^^
+Void methods cannot return a value
+----------
+5. ERROR in T.java (at line 5)
+	U { if (y < 0) return 1; return; }
+	                         ^^^^^^^
+The body of a compact constructor must not contain a return statement
+----------
+5 problems (5 errors)
+"#,
+    );
+}
+
+#[test]
+fn void_returns_of_unresolved_expressions_read_like_ecj() {
+    ecj_exact(
+        r#"class T { void m() { return undefinedVar; } }
+"#,
+        r#"----------
+1. ERROR in T.java (at line 1)
+	class T { void m() { return undefinedVar; } }
+	                            ^^^^^^^^^^^^
+undefinedVar cannot be resolved to a variable
+----------
+1 problem (1 error)
+"#,
+    );
+}
+
+#[test]
+fn accessor_return_types_use_ecj_names() {
+    ecj_exact(
+        r#"import java.util.*;
+record T<E>(Map.Entry<String, ? extends E> e, E[] a, List<? super Integer>[] l, int[][] i) {
+	public Object e() { return null; }
+	public Object a() { return null; }
+	public Object l() { return null; }
+	public Object i() { return null; }
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 3)
+	public Object e() { return null; }
+	       ^^^^^^
+Illegal return type of accessor; should be the same as the declared type Map.Entry<String,? extends E> of the record component
+----------
+2. ERROR in T.java (at line 4)
+	public Object a() { return null; }
+	       ^^^^^^
+Illegal return type of accessor; should be the same as the declared type E[] of the record component
+----------
+3. ERROR in T.java (at line 5)
+	public Object l() { return null; }
+	       ^^^^^^
+Illegal return type of accessor; should be the same as the declared type List<? super Integer>[] of the record component
+----------
+4. ERROR in T.java (at line 6)
+	public Object i() { return null; }
+	       ^^^^^^
+Illegal return type of accessor; should be the same as the declared type int[][] of the record component
+----------
+4 problems (4 errors)
+"#,
+    );
+}
+
+#[test]
+fn unresolved_accessor_return_types_read_like_ecj() {
+    ecj_exact(
+        r#"record T(Foo f, Foo g, int h) {
+	public Foo f() { return null; }
+	public Bar g() { return null; }
+	public Foo h() { return 0; }
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 1)
+	record T(Foo f, Foo g, int h) {
+	         ^^^
+Foo cannot be resolved to a type
+----------
+2. ERROR in T.java (at line 1)
+	record T(Foo f, Foo g, int h) {
+	                ^^^
+Foo cannot be resolved to a type
+----------
+3. ERROR in T.java (at line 2)
+	public Foo f() { return null; }
+	       ^^^
+Foo cannot be resolved to a type
+----------
+4. ERROR in T.java (at line 2)
+	public Foo f() { return null; }
+	       ^^^
+Illegal return type of accessor; should be the same as the declared type Foo of the record component
+----------
+5. ERROR in T.java (at line 3)
+	public Bar g() { return null; }
+	       ^^^
+Bar cannot be resolved to a type
+----------
+6. ERROR in T.java (at line 3)
+	public Bar g() { return null; }
+	       ^^^
+Illegal return type of accessor; should be the same as the declared type Foo of the record component
+----------
+7. ERROR in T.java (at line 4)
+	public Foo h() { return 0; }
+	       ^^^
+Foo cannot be resolved to a type
+----------
+8. ERROR in T.java (at line 4)
+	public Foo h() { return 0; }
+	       ^^^
+Illegal return type of accessor; should be the same as the declared type int of the record component
+----------
+8 problems (8 errors)
+"#,
+    );
+}
+
+#[test]
+fn inaccessible_varargs_element_types_name_ecj_declaring_types() {
+    let lib = r#"package p;
+interface A {}
+public class B<E> implements A {
+	public B() {}
+	public B(E e, A... a) {}
+	public <T extends A> void foo(T... o) {}
+	public void foo(Object... o) {}
+	public void bar(E e, A... a) {}
+	public static class C { public C(A... a) {} public C(int i, A... a) {} }
+}
+"#;
+    for (user, expected) in [
+        (
+            r#"import p.*;
+public class X extends B.C {
+	X() { super(null, null); }
+	X(int i) { this(); }
+	X(String s) { super(1, null, null); }
+	void m(B<String> b) {
+		new B<String>().foo(null, null);
+		b.bar("", null, null);
+		new B<String>("", null, null);
+		new B<>("", null, null);
+	}
+}
+enum Y {
+	K(null, null);
+	Y(p.B.C... c) {}
+}
+"#,
+            vec![
+                "The constructor C(A...) of type B.C is not applicable as the formal varargs element type A is not accessible here",
+                "The constructor C(int, A...) of type B.C is not applicable as the formal varargs element type A is not accessible here",
+                "The method foo(T...) of type B<E> is not applicable as the formal varargs element type T is not accessible here",
+                "The method bar(E, A...) of type B<E> is not applicable as the formal varargs element type A is not accessible here",
+                "The constructor B(String, A...) of type B<String> is not applicable as the formal varargs element type A is not accessible here",
+                "The type p.A is not visible",
+            ],
+        ),
+        (
+            r#"import p.*;
+public class X {
+	Object m() { return new B<>(""); }
+	Object n() { return new B<String>(""); }
+}
+"#,
+            vec![
+                "The type p.A is not visible",
+                "The constructor B(String, A...) of type B<String> is not applicable as the formal varargs element type A is not accessible here",
+            ],
+        ),
+    ] {
+        let Some(lines) = ecj_problems(
+            &[("X.java", user), ("B.java", lib)],
+            &["--release", "21", "-nowarn"],
+        ) else {
+            return;
+        };
+        assert_eq!(lines, expected);
+    }
+}

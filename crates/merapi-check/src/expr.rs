@@ -2542,7 +2542,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             cand.ret = ret;
             args
         } else {
-            if self.inaccessible_varargs(&cand, phase, mc.args().as_ref(), pos) {
+            if self.inaccessible_varargs(&cand, phase, mc.args().as_ref(), pos, None) {
                 return Expr::error(pos);
             }
             self.warn_inexact_varargs(&cand, phase, &args, mc.args().as_ref());
@@ -3425,6 +3425,16 @@ impl<'a, 'c> Attr<'a, 'c> {
         } else {
             self.ecj_captured_type_into(t, captures, seen)
         }
+    }
+
+    fn ecj_operand_display(&self, t: &Type, node: &SyntaxNode) -> String {
+        let fresh = self.ecj_direct_capture(t) != *t;
+        let anchor = if fresh {
+            pref(node)
+        } else {
+            crate::unused::trimmed_range(node).start()
+        };
+        crate::ecj_spans::anchor_captures(&self.ecj_found_display(t, node), anchor)
     }
 
     pub(crate) fn ecj_direct_capture(&self, t: &Type) -> Type {
@@ -5965,7 +5975,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if let Some(clazz) = &identity_new {
                     self.identity_type_node(&created, clazz);
                 }
-                if self.inaccessible_varargs(&cand, phase, arg_list.as_ref(), pos) {
+                if self.inaccessible_varargs(&cand, phase, arg_list.as_ref(), pos, Some(&created)) {
                     return (Expr::error(pos), created);
                 }
                 self.warn_inexact_varargs(&cand, phase, &args, arg_list.as_ref());
@@ -7439,8 +7449,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                             .and_then(|b| Some((b.lhs()?, b.rhs()?)))
                         {
                             Some((l, r)) if self.cx.sources.options.ecj.active => [
-                                self.ecj_found_display(&lhs.ty, l.syntax()),
-                                self.ecj_found_display(&rhs.ty, r.syntax()),
+                                self.ecj_operand_display(&lhs.ty, l.syntax()),
+                                self.ecj_operand_display(&rhs.ty, r.syntax()),
                             ],
                             _ => [self.display(&lhs.ty), self.display(&rhs.ty)],
                         };
