@@ -3440,6 +3440,40 @@ impl Sources {
         }
     }
 
+    fn raw_site(&self, model: &Model, t: &Type) -> String {
+        let types = Types::new(model, &self.syms);
+        match t {
+            Type::Class(c) => {
+                let name = types.display(&Type::class(c.class));
+                let base = match &c.outer {
+                    Some(o) => format!(
+                        "{}.{}",
+                        self.raw_site(model, o),
+                        name.rsplit('.').next().unwrap_or_default()
+                    ),
+                    None => name,
+                };
+                if c.args.is_empty() {
+                    return base;
+                }
+                let args: Vec<String> = c.args.iter().map(|a| self.raw_site(model, a)).collect();
+                format!("{base}<{}>", args.join(","))
+            }
+            Type::TypeVar(v) => self
+                .class_index(v.class)
+                .and_then(|i| self.class_vars(i).iter().find(|(_, id)| id == v))
+                .map_or_else(|| types.display(t), |(n, _)| n.to_string()),
+            Type::Wildcard(w) => match &**w {
+                merapi_model::Wildcard::Unbounded => "?".to_string(),
+                merapi_model::Wildcard::Extends(b) => {
+                    format!("? extends {}", self.raw_site(model, b))
+                }
+                merapi_model::Wildcard::Super(b) => format!("? super {}", self.raw_site(model, b)),
+            },
+            _ => types.display(t),
+        }
+    }
+
     fn raw_generic_location(&self, index: usize) -> String {
         let class = &self.classes()[index];
         let vars = self.class_vars(index);
@@ -10064,7 +10098,7 @@ impl TypeScope<'_> {
                             diagnostics.push(
                                 Diagnostic::error(messages::CANT_RESOLVE_TYPE)
                                     .arg(name)
-                                    .arg(self.sources.location(self.model, owner))
+                                    .arg(self.qualifier_location(&q, &qt, owner))
                                     .at(at),
                             );
                         }
@@ -10398,6 +10432,25 @@ impl TypeScope<'_> {
             return Some(d);
         }
         bad_class_file(self.model, class, at)
+    }
+
+    fn qualifier_location(&self, q: &ast::ClassType, qt: &Type, owner: ClassId) -> String {
+        let location = self.sources.location(self.model, owner);
+        if qt.class_id() != Some(owner)
+            || !q
+                .syntax()
+                .descendants()
+                .any(|n| n.kind() == merapi_syntax::SyntaxKind::TYPE_ARGUMENTS)
+        {
+            return location;
+        }
+        let kind = location.split(' ').next().unwrap_or_default();
+        let shown = if self.sources.syms.raw {
+            self.sources.raw_site(self.model, qt)
+        } else {
+            Types::new(self.model, &self.sources.syms).display(qt)
+        };
+        format!("{kind} {shown}")
     }
 
     fn type_or_package(
