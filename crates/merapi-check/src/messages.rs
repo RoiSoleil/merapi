@@ -3219,6 +3219,14 @@ pub const INCUBATING_MODULES: MessageKey = MessageKey {
     raw: "compiler.warn.incubating.modules: {0}",
 };
 
+pub const CANT_ACCESS_BAD_SOURCE_FILE: MessageKey = MessageKey {
+    code: "M3100",
+    merapi: "cannot access `{0}`: bad source file `{1}`: {2}",
+    javac: "cannot access {0}\n  bad source file: {1}\n    {2}\n    Please remove or make sure it appears in the correct subdirectory of the sourcepath.",
+    ecj: "cannot access {0}\n  bad source file: {1}\n    {2}",
+    raw: "compiler.err.cant.access: {3}, (compiler.misc.bad.source.file.header: {1:file}, {4})",
+};
+
 pub const CANT_ACCESS_BAD_CLASS_FILE: MessageKey = MessageKey {
     code: "M2664",
     merapi: "cannot access `{0}`: bad class file `{1}`: {2}",

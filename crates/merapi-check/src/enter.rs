@@ -3024,6 +3024,35 @@ impl Sources {
                         west: None,
                         east: None,
                     });
+                if class_segments >= 2
+                    && !self.options.ecj.active
+                    && let Some(d) = bad_class_file(
+                        model,
+                        model.enter_class(file.module, &texts[..class_segments].join("/")),
+                        at,
+                    )
+                {
+                    scope.diagnostics.push(d);
+                    if import.is_static() {
+                        if !import.is_on_demand() {
+                            scope.diagnostics.push(
+                                Diagnostic::error(messages::STATIC_IMPORT_ONLY_CLASSES).at(span(
+                                    fid,
+                                    import.syntax().text_range().start(),
+                                    import_end,
+                                )),
+                            );
+                        }
+                    } else if self.options.javac >= 27 {
+                        scope
+                            .single
+                            .entry(Symbol::intern(&texts[class_segments - 1]))
+                            .or_insert(
+                                model.enter_class(file.module, &texts[..class_segments].join("/")),
+                            );
+                    }
+                    continue;
+                }
                 let mut invisible_hit = false;
                 if class_segments >= 2
                     && let Some(d) = crate::modules::invisible_package(
@@ -10790,6 +10819,7 @@ impl TypeScope<'_> {
             self.model.source(class),
             merapi_model::ClassSource::ClassPath(_)
         ) && !platform_fail
+            && self.model.bad_source(class).is_none()
         {
             return None;
         }
@@ -11018,6 +11048,16 @@ impl TypeScope<'_> {
                         let internal = format!("{}/{}", p.replace('.', "/"), name);
                         let file_data = &self.sources.files[self.file_index];
                         let found = self.sources.find(self.model, self.file_index, &internal);
+                        if found.is_none()
+                            && let Some(d) = bad_class_file(
+                                self.model,
+                                self.model.enter_class(file_data.module, &internal),
+                                at,
+                            )
+                        {
+                            diagnostics.push(d);
+                            return TypeOrPackage::Missing;
+                        }
                         let nested = found.is_some_and(|c| match self.sources.class_index(c) {
                             Some(i) => self.sources.classes()[i].kind != NestKind::Top,
                             None => self.model.complete(c).is_ok_and(|i| {
@@ -11514,15 +11554,26 @@ pub fn missing_outer_access(
 ) -> Option<Diagnostic> {
     let mut all = owners.iter().map(|o| {
         let flat = o.flat.as_str().replace('/', ".");
-        Diagnostic::error(messages::CANT_ACCESS_MISSING_OUTER)
-            .arg(o.simple.clone())
-            .arg("")
-            .arg(format!("class file for {flat} not found"))
-            .arg(o.full.clone())
-            .arg(format!("(compiler.misc.class.file.not.found: {flat})"))
-            .arg(o.flat.as_str().to_string())
-            .arg(completed.as_str().to_string())
-            .at(at)
+        match &o.bad_source {
+            Some(path) => Diagnostic::error(messages::CANT_ACCESS_BAD_SOURCE_FILE)
+                .arg(o.simple.clone())
+                .arg(merapi_diag::display_path(path))
+                .arg(format!("file does not contain class {}", o.full))
+                .arg(o.full.clone())
+                .arg(format!(
+                    "(compiler.misc.file.doesnt.contain.class: {})",
+                    o.full
+                )),
+            None => Diagnostic::error(messages::CANT_ACCESS_MISSING_OUTER)
+                .arg(o.simple.clone())
+                .arg("")
+                .arg(format!("class file for {flat} not found"))
+                .arg(o.full.clone())
+                .arg(format!("(compiler.misc.class.file.not.found: {flat})")),
+        }
+        .arg(o.flat.as_str().to_string())
+        .arg(completed.as_str().to_string())
+        .at(at)
     });
     let mut first = all.next()?;
     first.fallback = all.collect();
@@ -11531,7 +11582,7 @@ pub fn missing_outer_access(
 
 pub fn is_bad_class_file(model: &Model, class: ClassId) -> bool {
     if !matches!(model.source(class), merapi_model::ClassSource::ClassPath(_)) {
-        return false;
+        return model.bad_source(class).is_some();
     }
     if let Some(bad) = model.completed_bad(class) {
         model.record_read_if_needed(class);
@@ -11577,7 +11628,19 @@ fn bad_class_file_with(
 
 pub fn bad_class_file(model: &Model, class: ClassId, at: Span) -> Option<Diagnostic> {
     if !matches!(model.source(class), merapi_model::ClassSource::ClassPath(_)) {
-        return None;
+        let path = model.bad_source(class)?;
+        let (simple, qualified) = class_file_names(model, class);
+        return Some(
+            Diagnostic::error(messages::CANT_ACCESS_BAD_SOURCE_FILE)
+                .arg(simple)
+                .arg(merapi_diag::display_path(&path))
+                .arg(format!("file does not contain class {qualified}"))
+                .arg(qualified.clone())
+                .arg(format!(
+                    "(compiler.misc.file.doesnt.contain.class: {qualified})"
+                ))
+                .at(at),
+        );
     }
     let error = model.complete(class).err()?;
     bad_class_file_with(model, class, at, &error)

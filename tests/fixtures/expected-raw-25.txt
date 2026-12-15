@@ -976,6 +976,10 @@ errors/source-level-8
 errors/source-level-8-attr
 errors/source-removed
 errors/source-target-conflict
+errors/sourcepath-bad-file-binary-owner
+errors/sourcepath-bad-file-imports
+errors/sourcepath-bad-file-qualified
+errors/sourcepath-bad-file-supertype
 errors/static-class-from-parameterized-qualifier
 errors/static-context-ctor
 errors/static-context-javac

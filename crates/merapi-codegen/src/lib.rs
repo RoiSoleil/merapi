@@ -190,6 +190,7 @@ fn missing_enclosing(
             if owners.is_empty() {
                 let dotted = completed.as_str().replace('/', ".");
                 owners.push(merapi_model::MissingOwner {
+                    bad_source: None,
                     flat: completed,
                     simple: dotted.rsplit('.').next().unwrap_or_default().to_string(),
                     full: dotted,

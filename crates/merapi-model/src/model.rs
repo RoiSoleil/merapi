@@ -36,6 +36,7 @@ pub struct MissingOwner {
     pub flat: Symbol,
     pub full: String,
     pub simple: String,
+    pub bad_source: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -250,6 +251,8 @@ pub struct Model {
     prefer_source: bool,
     known_file_names: FxHashSet<String>,
     requested_sources: parking_lot::Mutex<Vec<(Symbol, PathBuf)>>,
+    bad_sources: parking_lot::RwLock<FxHashMap<Symbol, PathBuf>>,
+    has_bad_sources: std::sync::atomic::AtomicBool,
     classfile_lint: std::sync::atomic::AtomicU8,
     read_phase: std::sync::atomic::AtomicU64,
     max_class_major: std::sync::atomic::AtomicU16,
@@ -497,6 +500,8 @@ impl Model {
             prefer_source: false,
             known_file_names: FxHashSet::default(),
             requested_sources: parking_lot::Mutex::new(Vec::new()),
+            bad_sources: parking_lot::RwLock::new(FxHashMap::default()),
+            has_bad_sources: std::sync::atomic::AtomicBool::new(false),
             classfile_lint: std::sync::atomic::AtomicU8::new(0),
             read_phase: std::sync::atomic::AtomicU64::new(0),
             max_class_major: std::sync::atomic::AtomicU16::new(0),
@@ -667,6 +672,23 @@ impl Model {
             .lock()
             .iter()
             .any(|(n, _)| n.as_str() == internal_name)
+    }
+
+    pub fn set_bad_sources(&self, bad: FxHashMap<Symbol, PathBuf>) {
+        self.has_bad_sources
+            .store(!bad.is_empty(), Ordering::Release);
+        *self.bad_sources.write() = bad;
+    }
+
+    pub fn bad_source(&self, class: ClassId) -> Option<PathBuf> {
+        self.bad_source_named(self.class_name(class))
+    }
+
+    pub fn bad_source_named(&self, name: Symbol) -> Option<PathBuf> {
+        if !self.has_bad_sources.load(Ordering::Acquire) {
+            return None;
+        }
+        self.bad_sources.read().get(&name).cloned()
     }
 
     pub fn request_source(&self, name: Symbol, path: PathBuf) {
@@ -3513,8 +3535,11 @@ impl Model {
             return Vec::new();
         };
         let module = self.class_module(class);
-        let available =
-            |name: &str| self.is_defined(module, name) || self.class_available(module, name);
+        let available = |name: &str| {
+            self.is_defined(module, name)
+                || (self.class_available(module, name)
+                    && self.bad_source_named(Symbol::intern(name)).is_none())
+        };
         let mut first = outer;
         for _ in 0..64 {
             if !self.exists(first) && !available(self.class_name(first).as_str()) {
@@ -3567,10 +3592,12 @@ impl Model {
             };
             full = full_name.clone();
             if !available(&flat) {
+                let flat = Symbol::intern(&flat);
                 out.push(MissingOwner {
-                    flat: Symbol::intern(&flat),
+                    flat,
                     full: full_name,
                     simple: simple_name,
+                    bad_source: self.bad_source_named(flat),
                 });
             }
         }

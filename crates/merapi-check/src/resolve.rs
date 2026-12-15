@@ -1363,6 +1363,18 @@ impl Attr<'_, '_> {
                 let file_index = self.cx.scope.file_index;
                 let module = self.cx.sources.files[file_index].module;
                 let found = self.cx.sources.find(model, file_index, &internal);
+                if found.is_none()
+                    && let Some(d) = crate::enter::bad_class_file(
+                        model,
+                        model.enter_class(module, &internal),
+                        at,
+                    )
+                {
+                    if !self.constant_only {
+                        self.diags.push(d);
+                    }
+                    return Resolved::Error;
+                }
                 let flat = found.filter(|&c| {
                     name.contains('$')
                         && match self.cx.sources.class_index(c) {

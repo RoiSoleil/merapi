@@ -1087,6 +1087,7 @@ pub fn compile(
     let mut known: Option<FxHashMap<PathBuf, Option<FileId>>> = None;
     let mut implicit_diagnostics: Vec<Diagnostic> = Vec::new();
     let mut requested_classes: Vec<(merapi_span::Symbol, FileId)> = Vec::new();
+    let mut bad_sources: FxHashMap<merapi_span::Symbol, PathBuf> = FxHashMap::default();
     let mut discovery: Option<FxHashSet<FileId>> = None;
     let text_blocks = reporter
         .lint
@@ -1482,6 +1483,7 @@ pub fn compile(
         if options.mode == merapi_diag::Mode::Ecj {
             model.set_known_file_names(&options.sources);
         }
+        model.set_bad_sources(bad_sources.clone());
         let model = std::sync::Arc::new(model);
         let classfile_lint = reporter
             .lint
@@ -1905,6 +1907,24 @@ pub fn compile(
             continue;
         }
         if discovery.take().is_some() {
+            if options.ecj.is_none() {
+                bad_sources.clear();
+                for (name, file) in &requested_classes {
+                    if name.as_str() == "module-info" {
+                        continue;
+                    }
+                    let module = file_modules
+                        .get(file)
+                        .copied()
+                        .unwrap_or(merapi_model::ModuleId::UNNAMED);
+                    let defined = model.find_class(module, name.as_str()).is_some_and(|c| {
+                        matches!(model.source(c), merapi_model::ClassSource::Source(_))
+                    });
+                    if !defined {
+                        bad_sources.insert(*name, sources.get(*file).path().to_path_buf());
+                    }
+                }
+            }
             continue;
         }
         let mut recovered_clashes = crate::modules::recovered_module_clash_diagnostics(
@@ -1914,7 +1934,7 @@ pub fn compile(
             &clash_spanned,
             lint_javac >= 26,
         );
-        let bad_sources: Vec<Diagnostic> = requested_classes
+        let bad_source_errors: Vec<(merapi_span::Symbol, String, Diagnostic)> = requested_classes
             .iter()
             .filter(|(name, file)| {
                 let module = file_modules
@@ -1927,10 +1947,12 @@ pub fn compile(
                     })
             })
             .map(|(name, file)| {
-                Diagnostic::error(messages::BAD_SOURCE_FILE)
+                let shown = merapi_diag::display_path(sources.get(*file).path());
+                let d = Diagnostic::error(messages::BAD_SOURCE_FILE)
                     .arg(name.as_str().rsplit('/').next().unwrap_or_default())
-                    .arg(merapi_diag::display_path(sources.get(*file).path()))
-                    .arg(name.as_str().replace('/', "."))
+                    .arg(shown.clone())
+                    .arg(name.as_str().replace('/', "."));
+                (*name, shown, d)
             })
             .collect();
         if let Some(pending) = probe.take() {
@@ -1942,7 +1964,7 @@ pub fn compile(
                         && !(werror && d.severity == merapi_diag::Severity::Warning)
                 })
             }) && recovered_clashes.is_empty()
-                && bad_sources.is_empty()
+                && bad_source_errors.is_empty()
                 && implicit_diagnostics.len() == emitted_implicit
                 && held_newer.is_empty()
                 && attributed.iter().flatten().all(|(_, a)| {
@@ -2002,7 +2024,14 @@ pub fn compile(
         }
         reporter.flush();
         reporter.error_count();
-        reporter.emit(&bad_sources);
+        let mut late_bad_sources: Vec<(String, Diagnostic)> = Vec::new();
+        for (name, shown, d) in bad_source_errors {
+            if bad_sources.contains_key(&name) {
+                late_bad_sources.push((shown, d));
+            } else {
+                reporter.emit(&[d]);
+            }
+        }
         let types = Types::with(&model, &sources_db.syms, Some(&mtypes));
         let mut todo = Vec::new();
         let mut attributed: Vec<_> = attributed.into_iter().flatten().collect();
@@ -2615,6 +2644,11 @@ pub fn compile(
                         }),
                     ));
                 }
+            }
+        }
+        for (shown, d) in late_bad_sources {
+            if !reporter.reported_bad_class(&shown) {
+                reporter.emit(&[d]);
             }
         }
         let leftovers: Vec<Diagnostic> = std::mem::take(&mut deferred_lints)

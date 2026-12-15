@@ -442,13 +442,17 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
                 }
                 continue;
             }
-            if d.key == cm::CANT_ACCESS_MISSING_OUTER {
+            if d.key == cm::CANT_ACCESS_MISSING_OUTER
+                || (d.key == cm::CANT_ACCESS_BAD_SOURCE_FILE && d.args.len() > 6)
+            {
                 let chosen = std::iter::once(d)
                     .chain(&d.fallback)
                     .find(|c| {
                         c.args
                             .get(5)
                             .is_some_and(|f| !self.missing_outers.contains(f))
+                            && (c.key != cm::CANT_ACCESS_BAD_SOURCE_FILE
+                                || c.args.get(1).is_some_and(|p| !self.bad_classes.contains(p)))
                     })
                     .cloned();
                 if let Some(completed) = d.args.get(6) {
@@ -460,8 +464,19 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
                 if let Some(flat) = chosen.args.get(5) {
                     self.missing_outers.insert(flat.clone());
                 }
+                if chosen.key == cm::CANT_ACCESS_BAD_SOURCE_FILE
+                    && let Some(path) = chosen.args.get(1)
+                {
+                    self.bad_classes.insert(path.clone());
+                }
                 chosen.fallback.clear();
                 self.error(&chosen);
+                continue;
+            }
+            if d.key == cm::CANT_ACCESS_BAD_SOURCE_FILE
+                && let Some(class) = d.args.get(1)
+                && !self.bad_classes.insert(class.clone())
+            {
                 continue;
             }
             if d.key == cm::CANT_ACCESS_BAD_CLASS_FILE
@@ -524,6 +539,10 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             Some(ecj) => ecj.error_files(),
             None => FxHashSet::default(),
         }
+    }
+
+    pub fn reported_bad_class(&self, path: &str) -> bool {
+        self.bad_classes.contains(path)
     }
 
     pub fn missing_outers(&self) -> &std::collections::HashSet<String> {
