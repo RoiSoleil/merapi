@@ -60,7 +60,12 @@ pub(super) fn check_unit(n: &Nulls<'_>, sources: &Sources, unit: &ClassUnit) -> 
             .token_at_offset(mu.pos)
             .right_biased()
             .and_then(|t| t.parent())
-            .filter(|p| matches!(p.kind(), METHOD_DECL | CONSTRUCTOR_DECL))
+            .filter(|p| {
+                matches!(
+                    p.kind(),
+                    METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL
+                )
+            })
         else {
             continue;
         };
@@ -570,7 +575,7 @@ impl Checker<'_, '_> {
                         return Some((b, Target::Field(name)));
                     }
                 }
-                METHOD_DECL | CONSTRUCTOR_DECL => {
+                METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL => {
                     if let Some((class, name, desc)) = self.method_of(&a)
                         && let Some(b) = self.n.method_default_own(class, name, desc)
                     {
@@ -659,7 +664,12 @@ impl Checker<'_, '_> {
         decl.kind() == PARAMETER
             && decl
                 .ancestors()
-                .find(|a| matches!(a.kind(), METHOD_DECL | CONSTRUCTOR_DECL))
+                .find(|a| {
+                    matches!(
+                        a.kind(),
+                        METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL
+                    )
+                })
                 .and_then(|m| self.method_of(&m))
                 == Some((c, name, desc))
     }
