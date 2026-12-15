@@ -350,6 +350,7 @@ basic/switch-arg-strict-phase
 basic/switch-expr-basic
 basic/switch-expr-stack
 basic/switch-expression-arg
+basic/switch-expression-end-line
 basic/switch-expression-poly-arg
 basic/switch-expression-poly-args
 basic/switch-int

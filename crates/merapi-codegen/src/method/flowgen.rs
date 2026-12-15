@@ -9,6 +9,8 @@ use super::{
 };
 use crate::state::{State, VT};
 
+const SWITCH_EXPR_END_LINE_SINCE: u32 = 22;
+
 #[derive(Clone, Copy)]
 enum TryBody<'u> {
     Block(&'u Block),
@@ -764,10 +766,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             }
         }
         self.resolve(breaks);
-        if self
-            .switch_exprs
-            .last()
-            .is_some_and(|c| c.target == sw.target)
+        if self.opts.javac >= SWITCH_EXPR_END_LINE_SINCE
+            && self
+                .switch_exprs
+                .last()
+                .is_some_and(|c| c.target == sw.target)
         {
             self.stat_begin(if sw.info.endpos_lost { sw.pos } else { sw.end });
         }
