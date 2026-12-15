@@ -959,6 +959,12 @@ fn javac_missing_enclosing_classes_do_not_depend_on_threads() {
     std::fs::create_dir_all(root.join("src/pc")).unwrap();
     let a = root.join("lib/pc/A.java");
     let outer = root.join("lib/pc/Outer.java");
+    let q = root.join("lib/pc/Q.java");
+    std::fs::write(
+        &q,
+        "package pc;\npublic class Q { public static class In {} }\n",
+    )
+    .unwrap();
     std::fs::write(
         &a,
         "package pc;\npublic class A { public static class B { public static class C {} } }\n",
@@ -970,13 +976,18 @@ fn javac_missing_enclosing_classes_do_not_depend_on_threads() {
     )
     .unwrap();
     let classes = root.join("classes");
-    compile(root, &[a, outer], &classes, &classes);
-    for name in ["A", "A$B", "Outer"] {
+    compile(root, &[a, outer, q], &classes, &classes);
+    for name in ["A", "A$B", "Outer", "Q"] {
         std::fs::remove_file(classes.join(format!("pc/{name}.class"))).unwrap();
     }
     std::fs::write(
         root.join("sp/pc/A.java"),
         "package pc;\npublic class A {}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("sp/pc/Q.java"),
+        "package pc;\npublic class Q { public static class In {} }\n",
     )
     .unwrap();
     let mut sources = Vec::new();
@@ -986,7 +997,7 @@ fn javac_missing_enclosing_classes_do_not_depend_on_threads() {
         std::fs::write(
             &path,
             format!(
-                "package pc;\nclass R{i} {{\n    Object a = new {base}() {{}};\n    Object b = new Outer$Q() {{}};\n    Object c = new A$B$C() {{}};\n}}\n"
+                "package pc;\nclass R{i} {{\n    Object q = new Q$In() {{}};\n    Object a = new {base}() {{}};\n    Object b = new Outer$Q() {{}};\n    Object c = new A$B$C() {{}};\n}}\n"
             ),
         )
         .unwrap();
@@ -1026,6 +1037,7 @@ fn javac_missing_enclosing_classes_do_not_depend_on_threads() {
             1,
             "{stderr}"
         );
+        assert!(!stderr.contains("pc.Q"), "{stderr}");
         match &first {
             None => first = Some(stderr),
             Some(f) => assert_eq!(f, &stderr, "{extra:?}"),

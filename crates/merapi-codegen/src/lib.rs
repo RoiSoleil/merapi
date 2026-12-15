@@ -184,7 +184,10 @@ fn missing_enclosing(
                 Ok(merapi_model::Nesting::Member { .. })
             );
             let mut owners = model.missing_owners(c);
-            if owners.is_empty() && member {
+            if owners.is_empty()
+                && member
+                && model.class_available(model.class_module(c), completed.as_str())
+            {
                 return None;
             }
             if owners.is_empty() {

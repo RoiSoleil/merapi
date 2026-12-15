@@ -3540,10 +3540,33 @@ impl Model {
                 || (self.class_available(module, name)
                     && self.bad_source_named(Symbol::intern(name)).is_none())
         };
+        let present = |c: ClassId| -> Option<bool> {
+            let entry = self.class_entry(c);
+            if entry.defined.get().is_some() {
+                return Some(true);
+            }
+            if entry
+                .located
+                .get()
+                .is_some_and(|l| !matches!(l, ClassSource::Missing))
+            {
+                return Some(true);
+            }
+            if self.bad_source_named(entry.name).is_some() {
+                return Some(false);
+            }
+            match self.locate_name(entry.module, entry.name) {
+                (_, Some(_)) => None,
+                (ClassSource::Missing, None) => Some(false),
+                _ => Some(true),
+            }
+        };
         let mut first = outer;
         for _ in 0..64 {
-            if !self.exists(first) && !available(self.class_name(first).as_str()) {
-                break;
+            match present(first) {
+                Some(true) => {}
+                Some(false) => break,
+                None => return Vec::new(),
             }
             match self.complete(first).map(|i| &i.nesting) {
                 Ok(crate::Nesting::Member { outer }) => first = *outer,
