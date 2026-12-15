@@ -179,7 +179,14 @@ fn missing_enclosing(
         Ok(_) => missing_enclosing(model, outer, failed),
         Err(e) if e.kind == merapi_model::ErrorKind::NotFound && e.detail.is_none() => {
             let completed = model.class_name(outer);
+            let member = matches!(
+                model.complete(c).map(|i| &i.nesting),
+                Ok(merapi_model::Nesting::Member { .. })
+            );
             let mut owners = model.missing_owners(c);
+            if owners.is_empty() && member {
+                return None;
+            }
             if owners.is_empty() {
                 let dotted = completed.as_str().replace('/', ".");
                 owners.push(merapi_model::MissingOwner {

@@ -8262,7 +8262,15 @@ impl TypeScope<'_> {
         else {
             return false;
         };
-        if self.model.missing_owners(c).is_empty() {
+        let merapi_model::Nesting::Member { outer } = info.nesting else {
+            return false;
+        };
+        if self
+            .model
+            .missing_owners(c)
+            .last()
+            .is_none_or(|o| o.flat != self.model.class_name(outer))
+        {
             return false;
         }
         if info.flags.contains(Flags::STATIC) {

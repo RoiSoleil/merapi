@@ -614,10 +614,12 @@ errors/bad-operands
 errors/binary-flat-name-bad-outer
 errors/binary-flat-name-inner-missing-outer
 errors/binary-flat-name-missing-dollar-outer
+errors/binary-flat-name-missing-intermediate-outer
 errors/binary-flat-name-missing-outer
 errors/binary-flat-name-missing-outer-code
 errors/binary-flat-name-missing-outer-dollar-top-level
 errors/binary-flat-name-missing-outer-field
+errors/binary-flat-name-missing-outer-of-present-owner
 errors/binary-flat-name-missing-outer-reported-once
 errors/binary-flat-name-missing-outer-source-owner
 errors/binary-flat-name-missing-outer-sourcepath

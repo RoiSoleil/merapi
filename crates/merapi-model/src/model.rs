@@ -3515,7 +3515,17 @@ impl Model {
         let module = self.class_module(class);
         let available =
             |name: &str| self.is_defined(module, name) || self.class_available(module, name);
-        let outer_name = self.class_name(outer);
+        let mut first = outer;
+        for _ in 0..64 {
+            if !self.exists(first) && !available(self.class_name(first).as_str()) {
+                break;
+            }
+            match self.complete(first).map(|i| &i.nesting) {
+                Ok(crate::Nesting::Member { outer }) => first = *outer,
+                _ => return Vec::new(),
+            }
+        }
+        let outer_name = self.class_name(first);
         if available(outer_name.as_str()) {
             return Vec::new();
         }
