@@ -718,3 +718,89 @@ fn redundant_null_defaults_name_the_enclosing_default() {
         ]
     );
 }
+
+const FIELD_REACH: &str = r#"import org.eclipse.jdt.annotation.*;
+public class B {
+	final Object zf;
+	@NonNull Object a;
+	final Object bf;
+	@NonNull Object c;
+	B(int x) {
+		if (x > 0) return;
+	}
+}
+class D {
+	final Object zf;
+	@NonNull Object a;
+}
+"#;
+
+const INITIALIZER_DEFAULTS: &str = r#"import org.eclipse.jdt.annotation.*;
+enum E { A, B }
+class Base { void m(Object o) {} }
+@NonNullByDefault
+public class S {
+	E e = E.A;
+	int k = switch (e) { case A -> 1; case B -> 2; };
+	@NonNull Object a;
+	S() { super(); }
+	{ @NonNullByDefault({}) Base b = new Base() { void m(Object o) {} }; b.m(null); }
+	java.util.function.Supplier<Base> s = () -> new Base() { void m(Object o) {} };
+	@NonNullByDefault({}) java.util.function.Supplier<Base> s2 = () -> new Base() { void m(Object o) {} };
+}
+"#;
+
+#[test]
+fn constructors_report_unassigned_fields_in_name_order_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let ctor = "\tB(int x) {";
+    let caret = "\t^^^^^^^^";
+    assert_eq!(
+        type_use_problems(&jdk, "B", FIELD_REACH),
+        [
+            ctor,
+            caret,
+            "The @NonNull field a may not have been initialized",
+            ctor,
+            caret,
+            "The blank final field bf may not have been initialized",
+            ctor,
+            caret,
+            "The @NonNull field c may not have been initialized",
+            ctor,
+            caret,
+            "The blank final field zf may not have been initialized",
+            "\tfinal Object zf;",
+            "\t             ^^",
+            "The blank final field zf may not have been initialized",
+            "\t@NonNull Object a;",
+            "\t                ^",
+            "The @NonNull field a may not have been initialized",
+        ]
+    );
+}
+
+#[test]
+fn initializers_keep_their_own_defaults_and_switches() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "S", INITIALIZER_DEFAULTS),
+        [
+            "\t@NonNull Object a;",
+            "\t^^^^^^^^^^^^^^^",
+            "The nullness annotation is redundant with a default that applies to this location",
+            "\tS() { super(); }",
+            "\t^^^",
+            "The @NonNull field a may not have been initialized",
+            "\tjava.util.function.Supplier<Base> s = () -> new Base() { void m(Object o) {} };",
+            "\t                                                                ^^^^^^",
+            "Illegal redefinition of parameter o, inherited method from Base does not constrain this parameter",
+        ]
+    );
+}

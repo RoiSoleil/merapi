@@ -916,6 +916,7 @@ impl<'u> Assign<'u> {
             return;
         }
         self.scanning_inits = true;
+        let missing_default = self.missing_default;
         let unit = self.unit;
         for init in unit.initializers.iter().filter(|i| !i.is_static()) {
             if self.strict_init(init) != early {
@@ -924,6 +925,7 @@ impl<'u> Assign<'u> {
             self.initializer(init);
             self.pending.clear();
         }
+        self.missing_default = missing_default;
         self.scanning_inits = false;
     }
 
@@ -1508,11 +1510,12 @@ impl<'u> Assign<'u> {
         }
         self.missing_default = false;
         self.block(body);
-        if ctor && self.null_fields.is_some() {
-            let missing: Vec<usize> = (self.firstadr..self.nextadr)
+        let ecj_fields = self.ecj && ctor && !generated;
+        if ecj_fields {
+            let mut missing: Vec<usize> = (self.firstadr..self.nextadr)
                 .filter(|&adr| {
                     self.vars[adr].field == Some(false)
-                        && self.null_var(adr)
+                        && (self.vars[adr].is_final || self.null_var(adr))
                         && (!self.inits.is_member(adr)
                             || self
                                 .pending
@@ -1520,11 +1523,31 @@ impl<'u> Assign<'u> {
                                 .any(|e| e.jump == Jump::Return && !e.inits.is_member(adr)))
                 })
                 .collect();
-            let range = (!generated).then(|| TextRange::new(m.pos, m.header_end.max(m.pos)));
-            let hint = !generated && self.missing_default;
-            self.report_null_fields(&missing, range, hint);
+            missing.sort_by(|a, b| self.vars[*a].name.as_str().cmp(self.vars[*b].name.as_str()));
+            let range = TextRange::new(m.pos, m.header_end.max(m.pos));
+            let hint = self.missing_default;
+            for adr in missing {
+                if self.vars[adr].is_final {
+                    self.diagnostics.push(
+                        Diagnostic::error(messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED)
+                            .arg(self.vars[adr].name.to_string())
+                            .at(Span::new(self.file, range)),
+                    );
+                } else {
+                    self.report_null_fields(&[adr], Some(range), hint);
+                }
+            }
+        } else if ctor && generated && self.null_fields.is_some() {
+            let missing: Vec<usize> = (self.firstadr..self.nextadr)
+                .filter(|&adr| {
+                    self.vars[adr].field == Some(false)
+                        && self.null_var(adr)
+                        && !self.inits.is_member(adr)
+                })
+                .collect();
+            self.report_null_fields(&missing, None, false);
         }
-        if ctor {
+        if ctor && !ecj_fields {
             for adr in self.firstadr..self.nextadr {
                 if self.vars[adr].field == Some(false) {
                     if generated {
@@ -1549,6 +1572,9 @@ impl<'u> Assign<'u> {
             if ctor {
                 self.inits = e.inits;
                 for adr in self.firstadr..self.nextadr {
+                    if ecj_fields && self.vars[adr].field.is_some() {
+                        continue;
+                    }
                     let key = if self.vars[adr].field.is_some() {
                         messages::FIELD_MIGHT_NOT_HAVE_BEEN_INITIALIZED
                     } else {

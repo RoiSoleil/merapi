@@ -983,17 +983,25 @@ impl<'a> Nulls<'a> {
                                 .find(|t| t.kind() == IDENT)
                         })?;
                     let sym = Symbol::intern(name.text());
-                    if a.kind() == FIELD_DECL {
-                        return self.field_default(enclosing, sym);
+                    let found = if a.kind() == FIELD_DECL {
+                        self.field_default(enclosing, sym)
+                    } else {
+                        let inits = unit.initializers.iter().flat_map(|i| match i {
+                            crate::ir::Initializer::Field { locals, .. }
+                            | crate::ir::Initializer::Block { locals, .. } => locals.iter(),
+                        });
+                        unit.methods
+                            .iter()
+                            .flat_map(|m| m.locals.iter())
+                            .chain(inits)
+                            .find(|l| l.name == sym && range.contains(l.pos))
+                            .and_then(|l| self.local_default(&l.decl_annos))
+                    };
+                    if found.is_some() {
+                        return found;
                     }
-                    return unit
-                        .methods
-                        .iter()
-                        .flat_map(|m| m.locals.iter())
-                        .find(|l| l.name == sym && range.contains(l.pos))
-                        .and_then(|l| self.local_default(&l.decl_annos));
                 }
-                METHOD_DECL | CONSTRUCTOR_DECL | CLASS_BODY | LAMBDA_EXPR => return None,
+                METHOD_DECL | CONSTRUCTOR_DECL | CLASS_BODY | ENUM_BODY => return None,
                 _ => {}
             }
         }
