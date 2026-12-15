@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use rustc_hash::{FxHashMap, FxHashSet};
+
 use merapi_check::ParsedFile;
 use merapi_diag::{Diagnostic, messages};
 use merapi_model::{ModuleInfo, ModuleOptions, SourceModule};
@@ -467,7 +469,7 @@ pub fn setup(
             SingleModule::Unparsable(parsed) => unparsable = Some(parsed),
         }
     } else if !patch_dirs.is_empty() {
-        let generated: std::collections::HashSet<&PathBuf> = generated.iter().collect();
+        let generated: FxHashSet<&PathBuf> = generated.iter().collect();
         let mut generated_units = vec![false; units.len()];
         for (i, unit) in units.iter().enumerate() {
             let path = absolute(&unit.path);
@@ -1125,10 +1127,10 @@ struct CompletionWalk<'a> {
     options: &'a Options,
     model: &'a merapi_model::Model,
     parts: &'a mut Vec<(merapi_model::ModuleId, Vec<Diagnostic>, Vec<Diagnostic>)>,
-    first: &'a std::collections::HashMap<merapi_model::ModuleId, usize>,
+    first: &'a FxHashMap<merapi_model::ModuleId, usize>,
     taken: &'a mut Vec<bool>,
-    seen: std::collections::HashSet<merapi_model::ModuleId>,
-    completed: &'a std::collections::HashSet<merapi_model::ModuleId>,
+    seen: FxHashSet<merapi_model::ModuleId>,
+    completed: &'a FxHashSet<merapi_model::ModuleId>,
     whole_graph: bool,
     out: Vec<Diagnostic>,
 }
@@ -1195,15 +1197,12 @@ pub fn structure_and_completed_diagnostics(
         roots.push(merapi_model::ModuleId::UNNAMED);
     }
     let completed_order = model.completed_modules(&roots, whole_graph);
-    let completed: std::collections::HashSet<merapi_model::ModuleId> =
-        completed_order.iter().copied().collect();
-    let mut first: std::collections::HashMap<merapi_model::ModuleId, usize> =
-        std::collections::HashMap::new();
+    let completed: FxHashSet<merapi_model::ModuleId> = completed_order.iter().copied().collect();
+    let mut first: FxHashMap<merapi_model::ModuleId, usize> = FxHashMap::default();
     for (index, part) in parts.iter().enumerate() {
         first.entry(part.0).or_insert(index);
     }
-    let spanned: std::collections::HashSet<merapi_model::ModuleId> =
-        parts.iter().map(|part| part.0).collect();
+    let spanned: FxHashSet<merapi_model::ModuleId> = parts.iter().map(|part| part.0).collect();
     let mut taken = vec![false; parts.len()];
     let walk_roots: Vec<merapi_model::ModuleId> =
         if whole_graph && !roots.contains(&merapi_model::ModuleId::UNNAMED) {
@@ -1220,7 +1219,7 @@ pub fn structure_and_completed_diagnostics(
             parts: &mut parts,
             first: &first,
             taken: &mut taken,
-            seen: std::collections::HashSet::new(),
+            seen: FxHashSet::default(),
             completed: &completed,
             whole_graph,
             out: Vec::new(),
@@ -1322,7 +1321,7 @@ pub fn module_sources(options: &Options, modules: &str) -> Result<Vec<PathBuf>, 
     } else {
         Vec::new()
     };
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = FxHashSet::default();
     for name in modules.split(',').filter(|m| !m.is_empty()) {
         let found: Vec<&PathBuf> = dirs
             .iter()

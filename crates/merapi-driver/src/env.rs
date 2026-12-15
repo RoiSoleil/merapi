@@ -1,8 +1,8 @@
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::ffi::{OsStr, OsString};
 use std::sync::{Arc, RwLock};
 
-type Vars = Arc<HashMap<OsString, OsString>>;
+type Vars = Arc<FxHashMap<OsString, OsString>>;
 
 static OVERRIDE: RwLock<Option<Vars>> = RwLock::new(None);
 
@@ -14,7 +14,7 @@ pub fn var_os(name: impl AsRef<OsStr>) -> Option<OsString> {
     }
 }
 
-pub(crate) fn set_override(vars: Option<HashMap<OsString, OsString>>) {
+pub(crate) fn set_override(vars: Option<FxHashMap<OsString, OsString>>) {
     if let Ok(mut slot) = OVERRIDE.write() {
         *slot = vars.map(Arc::new);
     }

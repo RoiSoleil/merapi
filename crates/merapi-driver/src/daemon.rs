@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::ffi::OsString;
 use std::fs::File;
 use std::hash::{Hash, Hasher};
@@ -279,7 +279,7 @@ struct Request {
     program: String,
     cwd: PathBuf,
     args: Vec<String>,
-    env: HashMap<OsString, OsString>,
+    env: FxHashMap<OsString, OsString>,
     terminal: bool,
 }
 
@@ -317,7 +317,7 @@ fn read_request(input: &mut impl Read) -> std::io::Result<Request> {
     for _ in 0..take_count(input)? {
         args.push(take_string(input)?);
     }
-    let mut env = HashMap::new();
+    let mut env = FxHashMap::default();
     for _ in 0..take_count(input)? {
         let name = OsString::from_vec(take(input)?);
         let value = OsString::from_vec(take(input)?);

@@ -3,8 +3,10 @@ pub mod report;
 #[rustfmt::skip]
 mod tables;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
+
+use rustc_hash::FxHashMap;
 
 pub use cli::{Config, configure};
 
@@ -111,10 +113,10 @@ fn template_key(template: &str) -> String {
         .replace("''", "'")
 }
 
-fn by_template() -> &'static HashMap<String, Vec<&'static Problem>> {
-    static MAP: OnceLock<HashMap<String, Vec<&'static Problem>>> = OnceLock::new();
+fn by_template() -> &'static FxHashMap<String, Vec<&'static Problem>> {
+    static MAP: OnceLock<FxHashMap<String, Vec<&'static Problem>>> = OnceLock::new();
     MAP.get_or_init(|| {
-        let mut map: HashMap<String, Vec<&'static Problem>> = HashMap::new();
+        let mut map: FxHashMap<String, Vec<&'static Problem>> = FxHashMap::default();
         for problem in tables::PROBLEMS {
             map.entry(template_key(problem.template))
                 .or_default()
@@ -144,7 +146,7 @@ pub fn problem_for_template(template: &str) -> Option<&'static Problem> {
 
 #[cfg(test)]
 pub fn problem_named(name: &str) -> Option<&'static Problem> {
-    static MAP: OnceLock<HashMap<&'static str, &'static Problem>> = OnceLock::new();
+    static MAP: OnceLock<FxHashMap<&'static str, &'static Problem>> = OnceLock::new();
     MAP.get_or_init(|| tables::PROBLEMS.iter().map(|p| (p.name, p)).collect())
         .get(name)
         .copied()

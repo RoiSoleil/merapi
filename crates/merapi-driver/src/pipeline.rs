@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use rustc_hash::{FxHashMap, FxHashSet};
+
 use merapi_check::{CheckOptions, ParsedFile, Types};
 use merapi_codegen::CodegenOptions;
 use merapi_diag::{Diagnostic, Emitter, messages};
@@ -770,7 +772,7 @@ fn classfile_warnings(
         name.rsplit('$').next().unwrap_or(name).to_string()
     };
     let qualified = |internal: &str| internal.replace(['/', '$'], ".");
-    let files: std::cell::RefCell<std::collections::HashMap<PathBuf, FileId>> = Default::default();
+    let files: std::cell::RefCell<FxHashMap<PathBuf, FileId>> = Default::default();
     let file = |path: &PathBuf| {
         *files
             .borrow_mut()
@@ -1028,8 +1030,7 @@ pub fn compile(
     reporter.times.mark("setup");
     let mut files: Vec<FileId> = files.to_vec();
     let mut generated_classes = false;
-    let mut implicit_rewritten: std::collections::HashMap<PathBuf, FileId> =
-        std::collections::HashMap::new();
+    let mut implicit_rewritten: FxHashMap<PathBuf, FileId> = FxHashMap::default();
     let source_level = levels.source;
     let mut lang = merapi_check::features::Lang::new(
         source_level,
@@ -1037,8 +1038,7 @@ pub fn compile(
         options.flags.iter().any(|f| f == "--enable-preview"),
     );
     lang.ecj = options.ecj.is_some();
-    let mut parsed_cache: std::collections::HashMap<FileId, (ParsedFile, Vec<Diagnostic>)> =
-        std::collections::HashMap::new();
+    let mut parsed_cache: FxHashMap<FileId, (ParsedFile, Vec<Diagnostic>)> = FxHashMap::default();
     let implicit = jdk < 23 && !options.processing_requested() && !options.proc_mode_is("none");
     let requested = options.processing_enabled() || !options.plugins.is_empty() || implicit;
     let search_path = || -> Vec<PathBuf> {
@@ -1157,12 +1157,12 @@ pub fn compile(
         }
     }
     let explicit = files.len();
-    let mut enter_phase: std::collections::HashSet<FileId> = std::collections::HashSet::new();
+    let mut enter_phase: FxHashSet<FileId> = FxHashSet::default();
     let mut last_all_enter = true;
-    let mut known: Option<std::collections::HashMap<PathBuf, Option<FileId>>> = None;
+    let mut known: Option<FxHashMap<PathBuf, Option<FileId>>> = None;
     let mut implicit_diagnostics: Vec<Diagnostic> = Vec::new();
     let mut requested_classes: Vec<(merapi_span::Symbol, FileId)> = Vec::new();
-    let mut discovery: Option<std::collections::HashSet<FileId>> = None;
+    let mut discovery: Option<FxHashSet<FileId>> = None;
     let text_blocks = reporter
         .lint
         .is_enabled(merapi_check::lint::category_bit("text-blocks"));
@@ -1170,8 +1170,8 @@ pub fn compile(
         && reporter
             .lint
             .is_enabled(merapi_check::lint::category_bit("dangling-doc-comments"));
-    let mut lint_cache: std::collections::HashMap<FileId, (Vec<Diagnostic>, Vec<Diagnostic>)> =
-        std::collections::HashMap::new();
+    let mut lint_cache: FxHashMap<FileId, (Vec<Diagnostic>, Vec<Diagnostic>)> =
+        FxHashMap::default();
     loop {
         reporter.buffer = Some(Vec::new());
         reporter.emit(&implicit_diagnostics);
@@ -1446,9 +1446,8 @@ pub fn compile(
             model.set_max_class_major((44 + jdk) as u16);
             model.enable_read_tracking();
         }
-        let mut output_modules: std::collections::HashMap<FileId, String> =
-            std::collections::HashMap::new();
-        let output_segments: std::collections::HashMap<&str, String> = setup
+        let mut output_modules: FxHashMap<FileId, String> = FxHashMap::default();
+        let output_segments: FxHashMap<&str, String> = setup
             .options
             .source_modules
             .iter()
@@ -1590,7 +1589,7 @@ pub fn compile(
                 model.request_source(merapi_span::Symbol::intern("module-info"), path.clone());
             }
         }
-        let file_modules: std::collections::HashMap<FileId, merapi_model::ModuleId> =
+        let file_modules: FxHashMap<FileId, merapi_model::ModuleId> =
             units.iter().map(|u| (u.file, u.module)).collect();
         reporter.times.mark("model");
         let null_annotations: Vec<String> = options
@@ -1724,7 +1723,7 @@ pub fn compile(
             reporter.emit(&held_newer.into_iter().map(|(_, d)| d).collect::<Vec<_>>());
             return reporter.finish();
         }
-        let header_requests: std::collections::HashSet<PathBuf> = model
+        let header_requests: FxHashSet<PathBuf> = model
             .requested_sources()
             .into_iter()
             .map(|(_, p)| canonical(&p))
@@ -1732,8 +1731,7 @@ pub fn compile(
         let count = sources_db.classes().len();
         let mut mtypes = merapi_types::Types::new(&model);
         mtypes.ecj = options.ecj.is_some();
-        let implicit: std::collections::HashSet<FileId> =
-            files[explicit..].iter().copied().collect();
+        let implicit: FxHashSet<FileId> = files[explicit..].iter().copied().collect();
         let implicit_none = options.implicit == Some(crate::options::Implicit::None);
         let skipped = if implicit_none {
             skipped_implicit(&model, &sources_db, &enter_phase)
@@ -1807,7 +1805,7 @@ pub fn compile(
             .map(|slot| slot.into_inner().flatten())
             .collect();
         reporter.times.mark("attribute");
-        let mut added = std::collections::HashSet::new();
+        let mut added = FxHashSet::default();
         let mut all_enter = true;
         for (name, path) in model.requested_sources() {
             let known = known.get_or_insert_with(|| {
@@ -2200,7 +2198,7 @@ pub fn compile(
             })
             .collect();
         reporter.times.mark("flow");
-        let mut attributed_files = std::collections::HashSet::new();
+        let mut attributed_files = FxHashSet::default();
         reporter.emit(&sources_db.take_ecj_diags());
         let ecj_warnings: Vec<Vec<Diagnostic>> = ecj_warnings
             .into_iter()
@@ -2589,8 +2587,7 @@ pub fn compile(
             u.preview = reporter.preview_files.contains(&u.file);
         }
         let mut nests: Vec<Vec<merapi_check::ir::ClassUnit>> = Vec::new();
-        let mut nest_of: std::collections::HashMap<merapi_model::ClassId, usize> =
-            std::collections::HashMap::new();
+        let mut nest_of: FxHashMap<merapi_model::ClassId, usize> = FxHashMap::default();
         for unit in todo {
             let key = unit.nest.host.unwrap_or(unit.class);
             let slot = *nest_of.entry(key).or_insert_with(|| {
@@ -2629,9 +2626,8 @@ pub fn compile(
         if let Some(dir) = header_dir(options) {
             let native = model.find("java/lang/annotation/Native");
             let all: Vec<&merapi_check::ir::ClassUnit> = todo.iter().collect();
-            let mut written_names: std::collections::HashMap<PathBuf, String> =
-                std::collections::HashMap::new();
-            let mut collided = std::collections::HashSet::new();
+            let mut written_names: FxHashMap<PathBuf, String> = FxHashMap::default();
+            let mut collided = FxHashSet::default();
             for unit in &todo {
                 if !crate::headers::needs_header(&model, unit, native) {
                     continue;
@@ -2679,8 +2675,8 @@ pub fn compile(
             (ecj.no_output() && !ecj.has_module_source_path())
                 || (ecj.has_module_source_path() && ecj.destination.is_none())
         });
-        let created_dirs: std::sync::Mutex<std::collections::HashSet<PathBuf>> =
-            std::sync::Mutex::new(std::collections::HashSet::new());
+        let created_dirs: std::sync::Mutex<FxHashSet<PathBuf>> =
+            std::sync::Mutex::new(FxHashSet::default());
         let results: Vec<_> = todo
             .par_iter()
             .map(|unit| {
@@ -2723,7 +2719,7 @@ pub fn compile(
         let clash = reporter
             .lint
             .is_enabled(merapi_check::lint::category_bit("output-file-clash"));
-        let mut written_paths = std::collections::HashSet::new();
+        let mut written_paths = FxHashSet::default();
         for (name, path, result) in results {
             match result {
                 Ok(Ok(())) => {
@@ -2796,7 +2792,7 @@ impl Drop for SkipTeardown {
 fn skipped_implicit(
     model: &Model,
     sources: &merapi_check::Sources,
-    enter_phase: &std::collections::HashSet<FileId>,
+    enter_phase: &FxHashSet<FileId>,
 ) -> Vec<bool> {
     let classes = sources.classes();
     let top = |mut i: usize| {
@@ -2981,14 +2977,12 @@ fn javac_schedule(
     sources: &merapi_check::Sources,
     classes: &[usize],
 ) -> Vec<(usize, bool)> {
-    let pos: std::collections::HashMap<usize, usize> =
-        classes.iter().enumerate().map(|(k, &i)| (i, k)).collect();
-    let rank: std::collections::HashMap<usize, usize> =
-        merapi_check::javac_todo_order(model, sources)
-            .into_iter()
-            .enumerate()
-            .map(|(r, i)| (i, r))
-            .collect();
+    let pos: FxHashMap<usize, usize> = classes.iter().enumerate().map(|(k, &i)| (i, k)).collect();
+    let rank: FxHashMap<usize, usize> = merapi_check::javac_todo_order(model, sources)
+        .into_iter()
+        .enumerate()
+        .map(|(r, i)| (i, r))
+        .collect();
     let mut envs: Vec<usize> = (0..classes.len()).collect();
     envs.sort_by_key(|&k| {
         let i = classes[k];
@@ -3064,7 +3058,7 @@ fn attrib_class_order(
     model: &merapi_model::Model,
     sources: &merapi_check::Sources,
     class: usize,
-    pos: &std::collections::HashMap<usize, usize>,
+    pos: &FxHashMap<usize, usize>,
     supers_done: &mut [bool],
     attributed: &mut [bool],
     schedule: &mut Vec<(usize, bool)>,

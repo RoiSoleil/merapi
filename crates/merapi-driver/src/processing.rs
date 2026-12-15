@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use rustc_hash::{FxHashMap, FxHashSet};
+
 use merapi_diag::{Diagnostic, Severity, messages};
 use merapi_jvm::{DiagnosticKind, HostDiagnostic, HostRequest, HostStatus, VmConfig};
 use merapi_span::{FileId, SourceMap, Span, TextRange, TextSize};
@@ -144,7 +146,7 @@ fn utf16_to_byte(text: &str, position: u64) -> TextSize {
 #[derive(Clone)]
 pub(crate) struct Files<'s> {
     sources: &'s SourceMap,
-    known: std::collections::HashMap<PathBuf, FileId>,
+    known: FxHashMap<PathBuf, FileId>,
     charset: crate::encoding::Charset,
 }
 
@@ -277,7 +279,7 @@ fn map_offset(rewritten: &str, original: &str, offset: usize) -> Option<usize> {
 
 pub(crate) fn to_original(
     d: &Diagnostic,
-    rewritten: &std::collections::HashMap<FileId, FileId>,
+    rewritten: &FxHashMap<FileId, FileId>,
     sources: &SourceMap,
 ) -> Diagnostic {
     let mut mapped = d.clone();
@@ -386,7 +388,7 @@ fn decode_url(entry: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn entry_lists_processors(path: &Path, seen: &mut std::collections::HashSet<PathBuf>) -> bool {
+fn entry_lists_processors(path: &Path, seen: &mut FxHashSet<PathBuf>) -> bool {
     if !seen.insert(path.to_path_buf()) {
         return false;
     }
@@ -444,7 +446,7 @@ pub(crate) fn processors_found(options: &Options, class_path: &[PathBuf]) -> boo
         }
     }
     let search = processor_path.unwrap_or_else(|| class_path.to_vec());
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = FxHashSet::default();
     search.iter().any(|p| entry_lists_processors(p, &mut seen))
 }
 

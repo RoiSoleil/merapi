@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 
 use merapi_diag::{Diagnostic, Severity};
@@ -10,7 +10,7 @@ use merapi_syntax::SyntaxKind::{
 use super::{Config, DISABLED, ENABLED, ERROR, IGNORE, INFO, WARNING, problem_for_template};
 
 type SuppressionTokens = Vec<(String, TextRange)>;
-type Suppressions = HashMap<FileId, Vec<(TextRange, SuppressionTokens)>>;
+type Suppressions = FxHashMap<FileId, Vec<(TextRange, SuppressionTokens)>>;
 
 fn severity_option(problem: &str) -> Option<&'static str> {
     match problem {
@@ -27,11 +27,10 @@ pub struct EcjReport {
     buffered_mandatory: Vec<bool>,
     errors: usize,
     suppressions: Suppressions,
-    used_suppressions: std::collections::HashSet<(FileId, TextRange)>,
-    module_info_files: std::collections::HashSet<FileId>,
-    empty_decl_starts: std::collections::HashSet<(FileId, TextSize)>,
-    restricted_seen:
-        std::collections::HashSet<(FileId, merapi_span::TextSize, &'static str, Vec<String>)>,
+    used_suppressions: FxHashSet<(FileId, TextRange)>,
+    module_info_files: FxHashSet<FileId>,
+    empty_decl_starts: FxHashSet<(FileId, TextSize)>,
+    restricted_seen: FxHashSet<(FileId, merapi_span::TextSize, &'static str, Vec<String>)>,
 }
 
 fn suppression_ranges(green: &merapi_check::Green) -> Vec<(TextRange, SuppressionTokens)> {
@@ -83,11 +82,11 @@ impl EcjReport {
             buffered: Vec::new(),
             buffered_mandatory: Vec::new(),
             errors: 0,
-            suppressions: HashMap::new(),
-            used_suppressions: std::collections::HashSet::new(),
-            module_info_files: std::collections::HashSet::new(),
-            empty_decl_starts: std::collections::HashSet::new(),
-            restricted_seen: std::collections::HashSet::new(),
+            suppressions: FxHashMap::default(),
+            used_suppressions: FxHashSet::default(),
+            module_info_files: FxHashSet::default(),
+            empty_decl_starts: FxHashSet::default(),
+            restricted_seen: FxHashSet::default(),
         }
     }
 
@@ -95,7 +94,7 @@ impl EcjReport {
         &self.config
     }
 
-    pub fn set_module_info_files(&mut self, files: std::collections::HashSet<FileId>) {
+    pub fn set_module_info_files(&mut self, files: FxHashSet<FileId>) {
         self.module_info_files = files;
     }
 
@@ -127,8 +126,8 @@ impl EcjReport {
         }
     }
 
-    pub fn error_files(&self) -> std::collections::HashSet<FileId> {
-        let mut out = std::collections::HashSet::new();
+    pub fn error_files(&self) -> FxHashSet<FileId> {
+        let mut out = FxHashSet::default();
         for d in &self.buffered {
             if self.severity(d) == Some(Severity::Error)
                 && let Some(file) = d
@@ -447,11 +446,7 @@ mod tests {
         ] {
             let config = super::super::configure(args).unwrap();
             let mut report = EcjReport::new(Arc::new(config));
-            report.set_module_info_files(
-                [module_info]
-                    .into_iter()
-                    .collect::<std::collections::HashSet<_>>(),
-            );
+            report.set_module_info_files([module_info].into_iter().collect::<FxHashSet<_>>());
             report.collect(&at(plain), None);
             report.collect(&at(module_info), None);
             let drained: Vec<FileId> = report

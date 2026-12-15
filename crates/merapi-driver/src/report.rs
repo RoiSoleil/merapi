@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use merapi_check::lint::{self, LintSet};
 use merapi_check::lint_messages as lm;
@@ -60,7 +60,7 @@ const UNCHECKED_NOTES: NoteKeys = NoteKeys {
 
 #[derive(Default)]
 struct Aggregator {
-    reported: HashSet<Option<FileId>>,
+    reported: FxHashSet<Option<FileId>>,
     kind: Option<Deferred>,
     source: Option<FileId>,
     single: bool,
@@ -217,29 +217,29 @@ pub struct Reporter<'e, 'o, 'w> {
     suppressed_warnings: usize,
     lint_warnings: LintSet,
     nonlint_warnings: usize,
-    reported: HashSet<(FileId, u32)>,
-    bad_classes: HashSet<String>,
+    reported: FxHashSet<(FileId, u32)>,
+    bad_classes: FxHashSet<String>,
     reifiable_reported: bool,
-    source_level: HashSet<(FileId, &'static str, String)>,
+    source_level: FxHashSet<(FileId, &'static str, String)>,
     deprecation: Aggregator,
     removal: Aggregator,
     unchecked: Aggregator,
     compressed: bool,
     decls: Vec<(FileId, TextRange, bool)>,
-    trees: std::collections::HashMap<FileId, merapi_check::Green>,
-    suppressed: std::collections::HashMap<FileId, Vec<(TextRange, LintSet)>>,
+    trees: FxHashMap<FileId, merapi_check::Green>,
+    suppressed: FxHashMap<FileId, Vec<(TextRange, LintSet)>>,
     pending: Vec<Diagnostic>,
     preview: Aggregator,
     preview_version: u32,
     pub preview_files: Vec<FileId>,
     pub buffer: Option<Vec<Diagnostic>>,
-    pub rewritten: std::collections::HashMap<FileId, FileId>,
+    pub rewritten: FxHashMap<FileId, FileId>,
     pub late: Option<LateHost<'e>>,
     late_exit: Option<ExitCode>,
     pub times: crate::times::Times,
     ecj: Option<crate::ecj::report::EcjReport>,
     expect_keys: Option<Vec<String>>,
-    seen_keys: HashSet<String>,
+    seen_keys: FxHashSet<String>,
 }
 
 impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
@@ -264,29 +264,29 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             suppressed_warnings: 0,
             lint_warnings: 0,
             nonlint_warnings: 0,
-            reported: HashSet::new(),
-            bad_classes: HashSet::new(),
+            reported: FxHashSet::default(),
+            bad_classes: FxHashSet::default(),
             reifiable_reported: false,
-            source_level: HashSet::new(),
+            source_level: FxHashSet::default(),
             deprecation: Aggregator::default(),
             removal: Aggregator::default(),
             unchecked: Aggregator::default(),
             compressed: false,
             decls: Vec::new(),
-            trees: std::collections::HashMap::new(),
-            suppressed: std::collections::HashMap::new(),
+            trees: FxHashMap::default(),
+            suppressed: FxHashMap::default(),
             pending: Vec::new(),
             preview: Aggregator::default(),
             preview_version: 0,
             preview_files: Vec::new(),
             buffer: None,
-            rewritten: std::collections::HashMap::new(),
+            rewritten: FxHashMap::default(),
             late: None,
             late_exit: None,
             times: crate::times::Times::new(options.times),
             ecj: options.ecj.clone().map(crate::ecj::report::EcjReport::new),
             expect_keys: options.expect_keys.clone(),
-            seen_keys: HashSet::new(),
+            seen_keys: FxHashSet::default(),
         }
     }
 
@@ -489,10 +489,10 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         }
     }
 
-    pub(crate) fn ecj_error_files(&self) -> std::collections::HashSet<FileId> {
+    pub(crate) fn ecj_error_files(&self) -> FxHashSet<FileId> {
         match &self.ecj {
             Some(ecj) => ecj.error_files(),
-            None => std::collections::HashSet::new(),
+            None => FxHashSet::default(),
         }
     }
 
@@ -724,7 +724,7 @@ impl Reporter<'_, '_, '_> {
         for (file, tree) in &self.trees {
             ecj.load_suppressions(*file, tree);
         }
-        let module_info_files: HashSet<FileId> = self
+        let module_info_files: FxHashSet<FileId> = self
             .trees
             .keys()
             .copied()
