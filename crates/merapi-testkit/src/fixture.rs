@@ -19,6 +19,14 @@ fn read_tokens(path: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn read_options(path: &Path) -> Vec<String> {
+    let separator = if cfg!(windows) { ";" } else { ":" };
+    read_tokens(path)
+        .into_iter()
+        .map(|option| option.replace("{pathsep}", separator))
+        .collect()
+}
+
 fn collect_java(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -51,7 +59,7 @@ impl Fixture {
             name,
             dir: dir.to_path_buf(),
             sources,
-            options: read_tokens(&dir.join("options")),
+            options: read_options(&dir.join("options")),
             main,
             program_args: read_tokens(&dir.join("args")),
             min_jdk: read_tokens(&dir.join("min-jdk"))

@@ -1,1 +1,1 @@
---patch-module java.base=src/patch:.
+--patch-module java.base=src/patch{pathsep}.
