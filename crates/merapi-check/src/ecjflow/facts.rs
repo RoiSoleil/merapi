@@ -89,6 +89,7 @@ pub struct NullFacts {
     pub functionals: FxHashMap<TextSize, (ClassId, merapi_span::Symbol, merapi_span::Symbol)>,
     pub method_refs: FxHashMap<TextSize, NullMethodRef>,
     pub array_initializers: FxHashMap<TextSize, NType>,
+    pub cast_types: FxHashMap<TextSize, NType>,
 }
 
 pub struct NullMethodRef {
@@ -1820,6 +1821,18 @@ impl Collect<'_> {
                 }
             }
             _ => {}
+        }
+        if let Some(n) = self.nulls.filter(|n| n.type_use)
+            && matches!(e.kind, ExprKind::MethodRef(_) | ExprKind::Lambda(_))
+            && e.annos.iter().any(|a| a.2 == 0x47)
+        {
+            let mut nt = n.from_type(&e.ty);
+            for (c, path, _, _) in e.annos.iter().filter(|a| a.2 == 0x47 && a.3 == 0) {
+                let tag = n.anno_tag(c.ty);
+                n.place(&mut nt, path, tag, Some(c.ty));
+            }
+            let nf = self.facts.nulls.get_or_insert_with(Default::default);
+            nf.cast_types.insert(e.pos, nt);
         }
         match &e.kind {
             ExprKind::Seq { first, then }

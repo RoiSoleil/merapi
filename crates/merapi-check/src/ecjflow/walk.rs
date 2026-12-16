@@ -3320,6 +3320,16 @@ impl<'a> Walker<'a> {
                     return flow;
                 };
                 let out = Flow::U(self.expr(&inner, flow.clone()).unconditional_inits());
+                if self.type_use()
+                    && strip(&inner).kind() == METHOD_REF
+                    && let Some(target) = self
+                        .nf()
+                        .and_then(|nf| nf.cast_types.get(&crate::attr::pref(&strip(&inner))))
+                        .cloned()
+                    && !super::nulls::mentions_other(&target)
+                {
+                    self.method_ref_checks_in(&inner, &target);
+                }
                 if ast::CastExpr::cast(node.clone())
                     .and_then(|c| c.ty())
                     .is_some_and(|t| t.syntax().kind() == PRIMITIVE_TYPE)

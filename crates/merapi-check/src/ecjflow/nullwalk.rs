@@ -136,7 +136,7 @@ impl<'a> Walker<'a> {
         self.nulls.is_some() && self.facts.nulls.is_some()
     }
 
-    fn nf(&self) -> Option<&'a NullFacts> {
+    pub(super) fn nf(&self) -> Option<&'a NullFacts> {
         self.nulls?;
         self.facts.nulls.as_deref()
     }
@@ -696,6 +696,23 @@ impl<'a> Walker<'a> {
         );
     }
 
+    pub(super) fn method_ref_checks_in(&mut self, e: &SyntaxNode, target: &NType) {
+        let s = strip(e);
+        match s.kind() {
+            CONDITIONAL_EXPR => {
+                for c in s
+                    .children()
+                    .filter(|c| ast::Expr::can_cast(c.kind()))
+                    .skip(1)
+                {
+                    self.method_ref_checks_in(&c, target);
+                }
+            }
+            METHOD_REF => self.functional_contradiction(e, target),
+            _ => {}
+        }
+    }
+
     pub(super) fn functional_contradiction(&mut self, e: &SyntaxNode, target: &NType) {
         let Some(n) = self.nulls.filter(|n| n.type_use) else {
             return;
@@ -716,7 +733,7 @@ impl<'a> Walker<'a> {
         };
         if !has_contradiction(&ret) && !ps.iter().any(has_contradiction) {
             if s.kind() == METHOD_REF && !has_contradiction(target) {
-                self.method_ref_null_checks(&s, target, (iface, name, desc), &ret, &ps);
+                self.method_ref_null_checks(&s, e, target, (iface, name, desc), &ret, &ps);
             }
             return;
         }
@@ -741,6 +758,7 @@ impl<'a> Walker<'a> {
     fn method_ref_null_checks(
         &mut self,
         s: &SyntaxNode,
+        outer: &SyntaxNode,
         target: &NType,
         sam: (ClassId, Symbol, Symbol),
         ret: &NType,
@@ -749,7 +767,7 @@ impl<'a> Walker<'a> {
         let Some(n) = self.nulls else {
             return;
         };
-        let range = trimmed_range(s);
+        let range = trimmed_range(outer);
         let span = merapi_span::Span::new(self.file, range);
         if [
             em::REFERENCE_EXPRESSION_PARAMETER_NULLITY_MISMATCH,
@@ -1175,6 +1193,9 @@ impl<'a> Walker<'a> {
     }
 
     pub(super) fn check_return(&mut self, e: &SyntaxNode, flow: &Flow) {
+        if let Some(required) = self.ret_type.clone().filter(|_| self.type_use()) {
+            self.method_ref_checks_in(e, &required);
+        }
         if flow.reach_mode() != REACHABLE {
             return;
         }
@@ -1245,7 +1266,11 @@ impl<'a> Walker<'a> {
     }
 
     pub(super) fn check_against(&mut self, required: &NType, e: &SyntaxNode, flow: &Flow) {
-        if flow.reach_mode() != REACHABLE || !required.is_reference() {
+        if !required.is_reference() {
+            return;
+        }
+        self.method_ref_checks_in(e, required);
+        if flow.reach_mode() != REACHABLE {
             return;
         }
         self.functional_contradiction(e, required);
