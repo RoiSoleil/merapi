@@ -87,6 +87,16 @@ pub struct NullFacts {
     pub field_decls: FxHashMap<TextSize, NullField>,
     pub lambda_returns: FxHashMap<TextSize, NType>,
     pub functionals: FxHashMap<TextSize, (ClassId, merapi_span::Symbol, merapi_span::Symbol)>,
+    pub method_refs: FxHashMap<TextSize, NullMethodRef>,
+}
+
+pub struct NullMethodRef {
+    pub owner: ClassId,
+    pub name: merapi_span::Symbol,
+    pub descriptor: merapi_span::Symbol,
+    pub unbound: bool,
+    pub receiver: Option<NType>,
+    pub array_clone: Option<NType>,
 }
 
 pub struct NullCall {
@@ -1804,7 +1814,38 @@ impl Collect<'_> {
             _ => {}
         }
         match &e.kind {
+            ExprKind::Seq { first, then }
+                if self.nulls.is_some_and(|n| n.type_use)
+                    && let ExprKind::Assign { value, .. } = &first.kind
+                    && let ExprKind::Lambda(l) = &then.kind
+                    && l.from_method_ref =>
+            {
+                if let Some(info) = lowered_method_ref(l) {
+                    let receiver = self.ntype(unwrap_null_check(value));
+                    let array_clone = info.2.map(|_| receiver.clone());
+                    let nf = self.facts.nulls.get_or_insert_with(Default::default);
+                    nf.method_refs.entry(then.pos).or_insert(NullMethodRef {
+                        receiver: info.1.map(|_| receiver),
+                        array_clone,
+                        ..info.0
+                    });
+                }
+                e.for_each_child(&mut |c| self.expr(c));
+            }
             ExprKind::Lambda(l) => {
+                if self.nulls.is_some_and(|n| n.type_use)
+                    && l.from_method_ref
+                    && let Some(info) = lowered_method_ref(l)
+                {
+                    let receiver = info.1.map(|r| self.ntype(r));
+                    let array_clone = info.2.and_then(|t| self.nulls.map(|n| n.from_type(t)));
+                    let nf = self.facts.nulls.get_or_insert_with(Default::default);
+                    nf.method_refs.entry(e.pos).or_insert(NullMethodRef {
+                        receiver,
+                        array_clone,
+                        ..info.0
+                    });
+                }
                 if self.nulls.is_some_and(|n| n.type_use) {
                     let nf = self.facts.nulls.get_or_insert_with(Default::default);
                     nf.functionals.entry(e.pos).or_insert((
@@ -2624,7 +2665,20 @@ impl Collect<'_> {
                 }
             }
             ExprKind::MethodRef(m) if n.type_use => {
+                let receiver = m
+                    .receiver
+                    .as_deref()
+                    .filter(|_| matches!(m.kind, crate::ir::RefKind::Bound))
+                    .map(|r| self.ntype(unwrap_null_check(r)));
                 let nf = self.facts.nulls.get_or_insert_with(Default::default);
+                nf.method_refs.entry(e.pos).or_insert(NullMethodRef {
+                    owner: m.method.owner,
+                    name: m.method.name,
+                    descriptor: m.method.descriptor,
+                    unbound: matches!(m.kind, crate::ir::RefKind::Unbound),
+                    receiver,
+                    array_clone: None,
+                });
                 nf.functionals.entry(e.pos).or_insert((
                     m.func.iface,
                     m.func.sam_name,
@@ -3183,6 +3237,89 @@ fn resolve_bindings(bindings: Vec<Binding>) -> Vec<(merapi_model::TypeVarId, NTy
             (b.var, ty)
         })
         .collect()
+}
+
+fn unwrap_null_check(e: &Expr) -> &Expr {
+    let mut e = e;
+    while let ExprKind::NullCheck(inner) | ExprKind::CheckCast(inner) = &e.kind {
+        e = inner;
+    }
+    e
+}
+
+fn lowered_method_ref(
+    l: &crate::ir::Lambda,
+) -> Option<(NullMethodRef, Option<&Expr>, Option<&Type>)> {
+    let mut body = match l.body.stmts.as_slice() {
+        [
+            Stmt {
+                kind: StmtKind::Return(Some(x)) | StmtKind::Expr(x),
+                ..
+            },
+        ] => x,
+        _ => return None,
+    };
+    while let ExprKind::CheckCast(inner) | ExprKind::Unbox { expr: inner, .. } = &body.kind {
+        body = inner;
+    }
+    let is_param = |r: &Expr, id: Option<&crate::ir::LocalId>| {
+        let mut r = r;
+        while let ExprKind::CheckCast(inner) = &r.kind {
+            r = inner;
+        }
+        matches!((&r.kind, id), (ExprKind::Local(a), Some(b)) if a == b)
+    };
+    match &body.kind {
+        ExprKind::Invoke {
+            kind,
+            receiver,
+            method,
+            ..
+        } => {
+            let unbound = receiver
+                .as_deref()
+                .is_some_and(|r| is_param(r, l.params.first()));
+            let bound = receiver
+                .as_deref()
+                .filter(|_| !unbound && !matches!(kind, InvokeKind::Static));
+            let mut array = receiver.as_deref();
+            while let Some(Expr {
+                kind: ExprKind::CheckCast(inner),
+                ..
+            }) = array
+            {
+                array = Some(inner);
+            }
+            let array = array
+                .map(|r| &r.ty)
+                .filter(|t| method.name.as_str() == "clone" && matches!(t, Type::Array(_)));
+            Some((
+                NullMethodRef {
+                    owner: method.owner,
+                    name: method.name,
+                    descriptor: method.descriptor,
+                    unbound,
+                    receiver: None,
+                    array_clone: None,
+                },
+                bound,
+                array,
+            ))
+        }
+        ExprKind::New { ctor, .. } => Some((
+            NullMethodRef {
+                owner: ctor.owner,
+                name: ctor.name,
+                descriptor: ctor.descriptor,
+                unbound: false,
+                receiver: None,
+                array_clone: None,
+            },
+            None,
+            None,
+        )),
+        _ => None,
+    }
 }
 
 fn has_type_var(nt: &NType) -> bool {

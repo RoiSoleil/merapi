@@ -224,6 +224,216 @@ public class W {
 }
 "#;
 
+const METHOD_REFERENCE_DESCRIPTORS: &str = r#"import java.util.*;
+import java.util.function.*;
+import org.eclipse.jdt.annotation.*;
+interface FI<T> { T @NonNull[] getArray(T[] orig); }
+interface FJ<T> { @NonNull T @NonNull[] getArray(T @NonNull[] orig); }
+interface Sup<T> { @NonNull T get(); }
+interface Mk { @NonNull Object make(@Nullable String s); }
+public class M {
+  static Object myWalk(Object p, @NonNull String... opts) { return p; }
+  static void f(int i) {}
+  static @Nullable String nul() { return null; }
+  static String leg() { return ""; }
+  static @NonNull String nn(@NonNull String s) { return s; }
+  String inst(@Nullable String s) { return ""; }
+  M(@NonNull String s) {}
+  static void consumer(FI<String> f) {}
+  static void consumer2(FJ<String> f) {}
+  void m() {
+    BiFunction<Object, @Nullable String, Object> m1 = M::myWalk;
+    BiFunction<Object, @Nullable String[], Object> m2 = M::myWalk;
+    BiFunction<Object, String[], Object> m3 = M::myWalk;
+    Consumer<@Nullable Integer> c1 = M::f;
+    Consumer<Integer> c2 = M::f;
+    Sup<String> s1 = M::nul;
+    Sup<String> s2 = M::leg;
+    Function<@Nullable String, String> f1 = M::nn;
+    Function<String, String> f2 = M::nn;
+    BiFunction<@Nullable M, String, String> f3 = M::inst;
+    Function<@Nullable String, M> f4 = M::new;
+    consumer(String[]::clone);
+    consumer2(String[]::clone);
+    Supplier<@NonNull M> s3 = () -> new M("");
+    Function<String, @NonNull String> f5 = this::inst;
+  }
+}
+"#;
+
+const METHOD_REFERENCE_SHAPES: &str = r#"import java.util.*;
+import java.util.function.*;
+import org.eclipse.jdt.annotation.*;
+interface Fv { void m(Foo f, String @Nullable [] xs); }
+interface Fi { void m(int[] a); }
+interface Fo { void m(@NonNull Foo f, int[] a); }
+class Foo {
+  void m(String @NonNull ... xs) {}
+  static void o(Object... xs) {}
+  void p(Object... xs) {}
+}
+public class V {
+  void t(List<? extends @NonNull String> l) {
+    IntFunction<@NonNull String> f = l::get;
+    Fv v = Foo::m;
+    Fi i = Foo::o;
+    Fo o = Foo::p;
+  }
+  <E extends List<String>> void w() { Function<@Nullable E, Object> h = E::size; }
+}
+"#;
+
+const BARE_ARRAY_INITIALIZERS: &str = r#"import static org.eclipse.jdt.annotation.DefaultLocation.ARRAY_CONTENTS;
+import org.eclipse.jdt.annotation.*;
+@NonNullByDefault({ ARRAY_CONTENTS })
+public class A {
+	public Integer[] x1 = { 1, 2, 3, null };
+	public Integer[][] x5 = { { 1, null }, null };
+	void m() {
+		Integer[] l1 = { 1, null };
+		l1 = new Integer[] { null };
+	}
+	public Integer[] x3 = new Integer[] { 1, 2, 3, null };
+}
+"#;
+
+const METHOD_REFERENCE_RECEIVERS: &str = r#"import java.util.*;
+import java.util.function.*;
+import org.eclipse.jdt.annotation.*;
+class Box<T> {
+  void m(T... xs) {}
+  T get(Object... o) { throw new RuntimeException(); }
+}
+interface A1 { void f(@NonNull String s); }
+interface A2 { void f(@Nullable String s); }
+interface AB extends A1, A2 {}
+class Gen { static <U> void take(Function<U, Integer> f, U u) {} }
+public class Q {
+  static void acc(String s) {}
+  static void accn(@NonNull String s) {}
+  void t(Box<@NonNull String> b, @NonNull String[] arr, List<@NonNull String> l) {
+    Consumer<@NonNull String[]> c = b::m;
+    Gen.take(String::length, "x");
+    AB ab = Q::accn;
+    Supplier<@NonNull Object> nl = l::getFirst;
+  }
+}
+"#;
+
+const BOUND_METHOD_REFERENCES: &str = r#"import java.util.function.*;
+import org.eclipse.jdt.annotation.*;
+class Box<T> {
+  T get(Object... o) { throw new RuntimeException(); }
+  @Nullable T maybe() { return null; }
+}
+public class S {
+  void t(Box<@NonNull String> b, @NonNull String[] arr, Box<String> raw) {
+    Function<Object, @NonNull String> f = b::get;
+    Supplier<@NonNull String[]> s = arr::clone;
+    Supplier<@NonNull String> m = b::maybe;
+    Supplier<@NonNull String> r = raw::get;
+  }
+}
+"#;
+
+const METHOD_REFERENCES_EVERYWHERE: &str = r#"import java.util.function.*;
+import org.eclipse.jdt.annotation.*;
+public class P {
+  static @Nullable String nul() { return null; }
+  Supplier<@NonNull String> r(boolean b) {
+    if (b) return b ? P::nul : () -> "";
+    return P::nul;
+  }
+  void x(boolean b, int k) {
+    Supplier<@NonNull String> s = b ? P::nul : P::nul;
+    Object o = (Supplier<@NonNull String>) P::nul;
+    if (false) { Supplier<@NonNull String> d = P::nul; }
+    Supplier<@NonNull String> w = switch (k) { case 1 -> P::nul; default -> { yield P::nul; } };
+    s = (b ? P::nul : (P::nul));
+    while (true) { }
+  }
+  Supplier<@NonNull String> y() {
+    throw new RuntimeException();
+  }
+  void z(Supplier<@NonNull String> s) {
+    return;
+  }
+  void dead() {
+    if (true) return;
+    Supplier<@NonNull String> d = P::nul;
+    z(P::nul);
+    Supplier<@NonNull String> e;
+    e = P::nul;
+  }
+}
+"#;
+
+const METHOD_REFERENCES_TO_OBJECT_AND_ARRAYS: &str = r#"import java.util.*;
+import java.util.function.*;
+import org.eclipse.jdt.annotation.*;
+class Foo {
+  String m() { return ""; }
+  class Inner { Inner(@NonNull String s) {} }
+  static class SInner<T> { SInner(T t) {} }
+}
+class Sup { @Nullable String sm() { return null; } String lm() { return ""; } }
+interface ArrFn { String @NonNull[] f(@NonNull String @NonNull[] a); }
+interface ArrFn2 { Object[] f(String[] a); }
+interface ArrFn3 { Object @NonNull[] f(String[] a); }
+public class W extends Sup {
+  @Nullable String sm() { return null; }
+  void t(Foo foo, List raw, @NonNull String @NonNull[] arr) {
+    Supplier<@NonNull Class<?>> s1 = foo::getClass;
+    Function<Foo, @NonNull Class<?>> s2 = Foo::getClass;
+    Supplier<@NonNull String> s3 = foo::toString;
+    ToIntFunction<Foo> s4 = Foo::hashCode;
+    BiPredicate<Foo, Object> s5 = Foo::equals;
+    Function<@NonNull Foo, @NonNull String> s6 = Foo::toString;
+    ArrFn a1 = String[]::clone;
+    ArrFn2 a2 = Object[]::clone;
+    ArrFn3 a3 = Object[]::clone;
+    Supplier<String @NonNull[]> a4 = arr::clone;
+    Supplier<@NonNull Object> r1 = raw::size;
+    Function<List, @NonNull Object> r2 = List::isEmpty;
+
+
+    Function<@Nullable String, Foo.SInner<String>> i3 = Foo.SInner::new;
+    Supplier<@NonNull String> sp1 = super::sm;
+    Supplier<@NonNull String> sp2 = super::lm;
+    Supplier<@NonNull String> th1 = this::sm;
+  }
+  <E extends @NonNull List<String>> void v() { Function<E, Object> h = E::size; }
+  <E extends List<String>> void v2() { Function<E, Object> h = E::size; }
+}
+"#;
+
+const METHOD_REFERENCES_TO_VARIABLES_AND_INNER_CLASSES: &str = r#"import java.util.*;
+import java.util.function.*;
+import org.eclipse.jdt.annotation.*;
+interface ArrN { @NonNull String @NonNull[] f(@NonNull String @NonNull[] a); }
+interface Dflt { default @Nullable String d() { return null; } String e(); }
+class Outer {
+  class Inner { Inner(@NonNull String s) {} Inner() {} }
+  void in() {
+    Function<@Nullable String, Inner> f = Inner::new;
+    Supplier<@NonNull Inner> g = Inner::new;
+    Runnable r = new Runnable() { public void run() { Supplier<@NonNull String> s = this::toString; } };
+  }
+}
+public class W2 {
+  <T extends Object> void tv(T t, @NonNull T nt) {
+    Supplier<@NonNull String> s2 = nt::toString;
+    Function<T, @NonNull String> f = T::toString;
+  }
+  void d(Dflt x) {
+    Supplier<@NonNull String> s = x::d;
+    Function<Dflt, @NonNull String> f = Dflt::e;
+    ArrN b = String[]::clone;
+    Function<Object @NonNull[], Object> c = Object[]::clone;
+  }
+}
+"#;
+
 fn write(root: &Path, path: &str, text: &str) {
     let file = root.join(path);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -2018,6 +2228,384 @@ fn captured_wildcard_names_and_varargs_functional_arguments_follow_ecj() {
             "\tl3.add(null);",
             "\t       ^^^^",
             "Null type mismatch (type annotations): 'null' is not compatible to the free type variable '? super String[]'",
+        ]
+    );
+}
+
+#[test]
+fn method_references_are_checked_against_the_descriptor_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "M", METHOD_REFERENCE_DESCRIPTORS),
+        [
+            "\tBiFunction<Object, @Nullable String, Object> m1 = M::myWalk;",
+            "\t                                                  ^^^^^^^^^",
+            "Null type mismatch at parameter 2: required '@NonNull String' but provided '@Nullable String' via method descriptor BiFunction<Object,String,Object>.apply(Object, String)",
+            "\tBiFunction<Object, @Nullable String[], Object> m2 = M::myWalk;",
+            "\t                                                    ^^^^^^^^^",
+            "Null type mismatch at parameter 2: required '@NonNull String []' but provided '@Nullable String []' via method descriptor BiFunction<Object,String[],Object>.apply(Object, String[])",
+            "\tBiFunction<Object, String[], Object> m3 = M::myWalk;",
+            "\t                                          ^^^^^^^^^",
+            "Null type safety: parameter 2 provided via method descriptor BiFunction<Object,String[],Object>.apply(Object, String[]) needs unchecked conversion to conform to '@NonNull String []'",
+            "\tConsumer<@Nullable Integer> c1 = M::f;",
+            "\t                                 ^^^^",
+            "Null type mismatch at parameter 1: required 'int' but provided '@Nullable Integer' via method descriptor Consumer<Integer>.accept(Integer)",
+            "\tConsumer<Integer> c2 = M::f;",
+            "\t                       ^^^^",
+            "Null type safety: parameter 1 provided via method descriptor Consumer<Integer>.accept(Integer) needs unchecked conversion to conform to 'int'",
+            "\tSup<String> s1 = M::nul;",
+            "\t                 ^^^^^^",
+            "Null type mismatch at method return type: Method descriptor Sup<String>.get() promises '@NonNull String' but referenced method provides '@Nullable String'",
+            "\tSup<String> s2 = M::leg;",
+            "\t                 ^^^^^^",
+            "Null type safety at method return type: Method descriptor Sup<String>.get() promises '@NonNull String' but referenced method provides 'String'",
+            "\tFunction<@Nullable String, String> f1 = M::nn;",
+            "\t                                        ^^^^^",
+            "Null type mismatch at parameter 1: required '@NonNull String' but provided '@Nullable String' via method descriptor Function<String,String>.apply(String)",
+            "\tFunction<String, String> f2 = M::nn;",
+            "\t                              ^^^^^",
+            "Null type safety: parameter 1 provided via method descriptor Function<String,String>.apply(String) needs unchecked conversion to conform to '@NonNull String'",
+            "\tBiFunction<@Nullable M, String, String> f3 = M::inst;",
+            "\t                                             ^^^^^^^",
+            "Null type mismatch at parameter 'this': required '@NonNull M' but provided '@Nullable M' via method descriptor BiFunction<M,String,String>.apply(M, String)",
+            "\tFunction<@Nullable String, M> f4 = M::new;",
+            "\t                                   ^^^^^^",
+            "Null type mismatch at parameter 1: required '@NonNull String' but provided '@Nullable String' via method descriptor Function<String,M>.apply(String)",
+            "\tconsumer(String[]::clone);",
+            "\t         ^^^^^^^^^^^^^^^",
+            "Null type safety: parameter 'this' provided via method descriptor FI<String>.getArray(String[]) needs unchecked conversion to conform to '@NonNull Object'",
+            "\tconsumer2(String[]::clone);",
+            "\t          ^^^^^^^^^^^^^^^",
+            "Null type safety at method return type: Method descriptor FJ<String>.getArray(String[]) promises '@NonNull String @NonNull[]' but referenced method provides 'String @NonNull[]'",
+            "\tFunction<String, @NonNull String> f5 = this::inst;",
+            "\t                                       ^^^^^^^^^^",
+            "Null type safety at method return type: Method descriptor Function<String,String>.apply(String) promises '@NonNull String' but referenced method provides 'String'",
+        ]
+    );
+}
+
+#[test]
+fn binary_members_combine_all_their_null_defaults() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let mut sources = write_annotations(work.path(), "lib", "org.foo", "ElementType.TYPE_USE");
+    let files = [
+        (
+            "lib/org/foo/DefaultLocation.java",
+            "package org.foo;\n\npublic enum DefaultLocation {\n    PARAMETER, RETURN_TYPE, \
+             FIELD, TYPE_PARAMETER, TYPE_BOUND, TYPE_ARGUMENT, ARRAY_CONTENTS\n}\n",
+        ),
+        (
+            "lib/org/foo/NonNullByDefault.java",
+            "package org.foo;\n\npublic @interface NonNullByDefault {\n    \
+             DefaultLocation[] value() default { DefaultLocation.PARAMETER };\n}\n",
+        ),
+        (
+            "lib/org/foo/NNBDParam.java",
+            "package org.foo;\n\npublic @interface NNBDParam {\n    \
+             DefaultLocation[] value() default { DefaultLocation.PARAMETER };\n}\n",
+        ),
+        (
+            "lib/org/foo/NNBDReturn.java",
+            "package org.foo;\n\npublic @interface NNBDReturn {\n    \
+             DefaultLocation[] value() default { DefaultLocation.RETURN_TYPE };\n}\n",
+        ),
+        (
+            "lib/p/X.java",
+            "package p;\n\nimport org.foo.*;\n\npublic abstract class X {\n    @NNBDParam\n    \
+             @NNBDReturn\n    public abstract Object m(Object p);\n}\n",
+        ),
+    ];
+    for (path, text) in files {
+        write(work.path(), path, text);
+        sources.push(path.into());
+    }
+    write(
+        work.path(),
+        "src/Y.java",
+        "import p.X;\n\npublic class Y extends X {\n    public Object m(Object p) {\n        \
+         return p;\n    }\n\n    void use(X x) {\n        x.m(null);\n    }\n}\n",
+    );
+    write(
+        work.path(),
+        "p.prefs",
+        "org.eclipse.jdt.core.compiler.annotation.nullanalysis=enabled\n\
+         org.eclipse.jdt.core.compiler.annotation.nullable=org.foo.Nullable\n\
+         org.eclipse.jdt.core.compiler.annotation.nonnull=org.foo.NonNull\n\
+         org.eclipse.jdt.core.compiler.annotation.nonnullbydefault=org.foo.NonNullByDefault\n\
+         org.eclipse.jdt.core.compiler.annotation.nonnullbydefault.secondary=\
+         org.foo.NNBDParam,org.foo.NNBDReturn\n",
+    );
+    let status = Command::new(jdk.javac())
+        .current_dir(work.path())
+        .args(["-d", "lib-out"])
+        .args(&sources)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_eq!(
+        ecj_problems(
+            &jdk,
+            work.path(),
+            &["-properties", "p.prefs", "-cp", "lib-out", "src/Y.java"]
+        ),
+        [
+            "\tpublic Object m(Object p) {",
+            "\t       ^^^^^^",
+            "The return type is incompatible with '@NonNull Object' returned from X.m(Object) (mismatching null constraints)",
+            "\tpublic Object m(Object p) {",
+            "\t                ^^^^^^",
+            "Missing non-null annotation: inherited method from X specifies this parameter as @NonNull",
+            "\tx.m(null);",
+            "\t    ^^^^",
+            "Null type mismatch: required '@NonNull Object' but the provided value is null",
+        ]
+    );
+}
+
+#[test]
+fn method_references_capture_wildcards_and_pick_varargs_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "V", METHOD_REFERENCE_SHAPES),
+        [
+            "\tFv v = Foo::m;",
+            "\t       ^^^^^^",
+            "Null type safety: parameter 'this' provided via method descriptor Fv.m(Foo, String[]) needs unchecked conversion to conform to '@NonNull Foo'",
+            "\t<E extends List<String>> void w() { Function<@Nullable E, Object> h = E::size; }",
+            "\t                                                                      ^^^^^^^",
+            "Null type mismatch at parameter 'this': required '@NonNull List<String>' but provided '@Nullable E extends List<String>' via method descriptor Function<E,Object>.apply(E)",
+        ]
+    );
+}
+
+#[test]
+fn bare_array_initializers_take_the_variable_type_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "A", BARE_ARRAY_INITIALIZERS),
+        [
+            "\tpublic Integer[] x1 = { 1, 2, 3, null };",
+            "\t                                 ^^^^",
+            "Null type mismatch: required '@NonNull Integer' but the provided value is null",
+            "\tpublic Integer[][] x5 = { { 1, null }, null };",
+            "\t                               ^^^^",
+            "Null type mismatch: required '@NonNull Integer' but the provided value is null",
+            "\tpublic Integer[][] x5 = { { 1, null }, null };",
+            "\t                                       ^^^^",
+            "Null type mismatch: required '@NonNull Integer @NonNull[]' but the provided value is null",
+            "\tInteger[] l1 = { 1, null };",
+            "\t               ^^^^^^^^^^^",
+            "Null type safety (type annotations): The expression of type 'Integer[]' needs unchecked conversion to conform to '@NonNull Integer []'",
+            "\tl1 = new Integer[] { null };",
+            "\t                     ^^^^",
+            "Null type mismatch: required '@NonNull Integer' but the provided value is null",
+            "\tpublic Integer[] x3 = new Integer[] { 1, 2, 3, null };",
+            "\t                                               ^^^^",
+            "Null type mismatch: required '@NonNull Integer' but the provided value is null",
+        ]
+    );
+}
+
+#[test]
+fn method_references_substitute_their_receiver_before_checking() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "Q", METHOD_REFERENCE_RECEIVERS),
+        [
+            "\tvoid m(T... xs) {}",
+            "\t            ^^",
+            "Type safety: Potential heap pollution via varargs parameter xs",
+            "\tGen.take(String::length, \"x\");",
+            "\t         ^^^^^^^^^^^^^^",
+            "Null type safety: parameter 'this' provided via method descriptor Function<String,Integer>.apply(String) needs unchecked conversion to conform to '@NonNull String'",
+            "\tAB ab = Q::accn;",
+            "\t        ^^^^^^^",
+            "Null type mismatch at parameter 1: required '@NonNull String' but provided '@Nullable String' via method descriptor A2.f(String)",
+        ]
+    );
+}
+
+#[test]
+fn bound_method_references_keep_their_receiver_nullness() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "S", BOUND_METHOD_REFERENCES),
+        [
+            "\tSupplier<@NonNull String> m = b::maybe;",
+            "\t                              ^^^^^^^^",
+            "Null type mismatch at method return type: Method descriptor Supplier<String>.get() promises '@NonNull String' but referenced method provides '@Nullable String'",
+            "\tSupplier<@NonNull String> r = raw::get;",
+            "\t                              ^^^^^^^^",
+            "Null type safety at method return type: Method descriptor Supplier<String>.get() promises '@NonNull String' but referenced method provides 'String'",
+        ]
+    );
+}
+
+#[test]
+fn method_references_are_checked_in_casts_conditionals_and_dead_code() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "P", METHOD_REFERENCES_EVERYWHERE),
+        [
+            "\tif (b) return b ? P::nul : () -> \"\";",
+            "\t                  ^^^^^^",
+            "Null type mismatch at method return type: Method descriptor Supplier<String>.get() promises '@NonNull String' but referenced method provides '@Nullable String'",
+            "\treturn P::nul;",
+            "\t       ^^^^^^",
+            "Null type mismatch at method return type: Method descriptor Supplier<String>.get() promises '@NonNull String' but referenced method provides '@Nullable String'",
+            "\tSupplier<@NonNull String> s = b ? P::nul : P::nul;",
+            "\t                                  ^^^^^^",
+            "Null type mismatch at method return type: Method descriptor Supplier<String>.get() promises '@NonNull String' but referenced method provides '@Nullable String'",
+            "\tSupplier<@NonNull String> s = b ? P::nul : P::nul;",
+            "\t                                           ^^^^^^",
+            "Null type mismatch at method return type: Method descriptor Supplier<String>.get() promises '@NonNull String' but referenced method provides '@Nullable String'",
+            "\tObject o = (Supplier<@NonNull String>) P::nul;",
+            "\t                                       ^^^^^^",
+            "Null type mismatch at method return type: Method descriptor Supplier<String>.get() promises '@NonNull String' but referenced method provides '@Nullable String'",
+            "\tif (false) { Supplier<@NonNull String> d = P::nul; }",
+            "\t                                           ^^^^^^",
+            "Null type mismatch at method return type: Method descriptor Supplier<String>.get() promises '@NonNull String' but referenced method provides '@Nullable String'",
+            "\tSupplier<@NonNull String> w = switch (k) { case 1 -> P::nul; default -> { yield P::nul; } };",
+            "\t                                                     ^^^^^^",
+            "Null type mismatch at method return type: Method descriptor Supplier<String>.get() promises '@NonNull String' but referenced method provides '@Nullable String'",
+            "\tSupplier<@NonNull String> w = switch (k) { case 1 -> P::nul; default -> { yield P::nul; } };",
+            "\t                                                                                ^^^^^^",
+            "Null type mismatch at method return type: Method descriptor Supplier<String>.get() promises '@NonNull String' but referenced method provides '@Nullable String'",
+            "\ts = (b ? P::nul : (P::nul));",
+            "\t         ^^^^^^",
+            "Null type mismatch at method return type: Method descriptor Supplier<String>.get() promises '@NonNull String' but referenced method provides '@Nullable String'",
+            "\ts = (b ? P::nul : (P::nul));",
+            "\t                  ^^^^^^^^",
+            "Null type mismatch at method return type: Method descriptor Supplier<String>.get() promises '@NonNull String' but referenced method provides '@Nullable String'",
+            "\tSupplier<@NonNull String> d = P::nul;",
+            "\t                              ^^^^^^",
+            "Null type mismatch at method return type: Method descriptor Supplier<String>.get() promises '@NonNull String' but referenced method provides '@Nullable String'",
+            "\tz(P::nul);",
+            "\t  ^^^^^^",
+            "Null type mismatch at method return type: Method descriptor Supplier<String>.get() promises '@NonNull String' but referenced method provides '@Nullable String'",
+            "\te = P::nul;",
+            "\t    ^^^^^^",
+            "Null type mismatch at method return type: Method descriptor Supplier<String>.get() promises '@NonNull String' but referenced method provides '@Nullable String'",
+        ]
+    );
+}
+
+#[test]
+fn method_references_to_object_methods_and_arrays_follow_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "W", METHOD_REFERENCES_TO_OBJECT_AND_ARRAYS),
+        [
+            "\tvoid t(Foo foo, List raw, @NonNull String @NonNull[] arr) {",
+            "\t                ^^^^",
+            "List is a raw type. References to generic type List<E> should be parameterized",
+            "\tFunction<Foo, @NonNull Class<?>> s2 = Foo::getClass;",
+            "\t                                      ^^^^^^^^^^^^^",
+            "Null type safety: parameter 'this' provided via method descriptor Function<Foo,Class<?>>.apply(Foo) needs unchecked conversion to conform to '@NonNull Object'",
+            "\tSupplier<@NonNull String> s3 = foo::toString;",
+            "\t                               ^^^^^^^^^^^^^",
+            "Null type safety at method return type: Method descriptor Supplier<String>.get() promises '@NonNull String' but referenced method provides 'String'",
+            "\tToIntFunction<Foo> s4 = Foo::hashCode;",
+            "\t                        ^^^^^^^^^^^^^",
+            "Null type safety: parameter 'this' provided via method descriptor ToIntFunction<Foo>.applyAsInt(Foo) needs unchecked conversion to conform to '@NonNull Object'",
+            "\tBiPredicate<Foo, Object> s5 = Foo::equals;",
+            "\t                              ^^^^^^^^^^^",
+            "Null type safety: parameter 'this' provided via method descriptor BiPredicate<Foo,Object>.test(Foo, Object) needs unchecked conversion to conform to '@NonNull Object'",
+            "\tFunction<@NonNull Foo, @NonNull String> s6 = Foo::toString;",
+            "\t                                             ^^^^^^^^^^^^^",
+            "Null type safety at method return type: Method descriptor Function<Foo,String>.apply(Foo) promises '@NonNull String' but referenced method provides 'String'",
+            "\tArrFn2 a2 = Object[]::clone;",
+            "\t            ^^^^^^^^^^^^^^^",
+            "Null type safety: parameter 'this' provided via method descriptor ArrFn2.f(String[]) needs unchecked conversion to conform to '@NonNull Object'",
+            "\tArrFn3 a3 = Object[]::clone;",
+            "\t            ^^^^^^^^^^^^^^^",
+            "Null type safety: parameter 'this' provided via method descriptor ArrFn3.f(String[]) needs unchecked conversion to conform to '@NonNull Object'",
+            "\tSupplier<String @NonNull[]> a4 = arr::clone;",
+            "\t                                 ^^^^^^^^^^",
+            "Null type safety at method return type: Method descriptor Supplier<String[]>.get() promises 'String @NonNull[]' but referenced method provides '@NonNull String @NonNull[]'",
+            "\tFunction<List, @NonNull Object> r2 = List::isEmpty;",
+            "\t         ^^^^",
+            "List is a raw type. References to generic type List<E> should be parameterized",
+            "\tFunction<List, @NonNull Object> r2 = List::isEmpty;",
+            "\t                                     ^^^^^^^^^^^^^",
+            "Null type safety: parameter 'this' provided via method descriptor Function<List,Object>.apply(List) needs unchecked conversion to conform to '@NonNull List'",
+            "\tSupplier<@NonNull String> sp1 = super::sm;",
+            "\t                                ^^^^^^^^^",
+            "Null type mismatch at method return type: Method descriptor Supplier<String>.get() promises '@NonNull String' but referenced method provides '@Nullable String'",
+            "\tSupplier<@NonNull String> sp2 = super::lm;",
+            "\t                                ^^^^^^^^^",
+            "Null type safety at method return type: Method descriptor Supplier<String>.get() promises '@NonNull String' but referenced method provides 'String'",
+            "\tSupplier<@NonNull String> th1 = this::sm;",
+            "\t                                ^^^^^^^^",
+            "Null type mismatch at method return type: Method descriptor Supplier<String>.get() promises '@NonNull String' but referenced method provides '@Nullable String'",
+            "\t<E extends List<String>> void v2() { Function<E, Object> h = E::size; }",
+            "\t                                                             ^^^^^^^",
+            "Null type safety: parameter 'this' provided via method descriptor Function<E,Object>.apply(E) needs unchecked conversion to conform to '@NonNull List<String>'",
+        ]
+    );
+}
+
+#[test]
+fn method_references_through_type_variables_and_inner_classes_follow_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "W2", METHOD_REFERENCES_TO_VARIABLES_AND_INNER_CLASSES),
+        [
+            "\tFunction<@Nullable String, Inner> f = Inner::new;",
+            "\t                                      ^^^^^^^^^^",
+            "Null type mismatch at parameter 1: required '@NonNull String' but provided '@Nullable String' via method descriptor Function<String,Outer.Inner>.apply(String)",
+            "\tRunnable r = new Runnable() { public void run() { Supplier<@NonNull String> s = this::toString; } };",
+            "\t                                                                                ^^^^^^^^^^^^^^",
+            "Null type safety at method return type: Method descriptor Supplier<String>.get() promises '@NonNull String' but referenced method provides 'String'",
+            "\tSupplier<@NonNull String> s2 = nt::toString;",
+            "\t                               ^^^^^^^^^^^^",
+            "Null type safety at method return type: Method descriptor Supplier<String>.get() promises '@NonNull String' but referenced method provides 'String'",
+            "\tFunction<T, @NonNull String> f = T::toString;",
+            "\t                                 ^^^^^^^^^^^",
+            "Null type safety: parameter 'this' provided via method descriptor Function<T,String>.apply(T) needs unchecked conversion to conform to '@NonNull Object'",
+            "\tFunction<T, @NonNull String> f = T::toString;",
+            "\t                                 ^^^^^^^^^^^",
+            "Null type safety at method return type: Method descriptor Function<T,String>.apply(T) promises '@NonNull String' but referenced method provides 'String'",
+            "\tSupplier<@NonNull String> s = x::d;",
+            "\t                              ^^^^",
+            "Null type mismatch at method return type: Method descriptor Supplier<String>.get() promises '@NonNull String' but referenced method provides '@Nullable String'",
+            "\tFunction<Dflt, @NonNull String> f = Dflt::e;",
+            "\t                                    ^^^^^^^",
+            "Null type safety: parameter 'this' provided via method descriptor Function<Dflt,String>.apply(Dflt) needs unchecked conversion to conform to '@NonNull Dflt'",
+            "\tFunction<Dflt, @NonNull String> f = Dflt::e;",
+            "\t                                    ^^^^^^^",
+            "Null type safety at method return type: Method descriptor Function<Dflt,String>.apply(Dflt) promises '@NonNull String' but referenced method provides 'String'",
+            "\tArrN b = String[]::clone;",
+            "\t         ^^^^^^^^^^^^^^^",
+            "Null type safety at method return type: Method descriptor ArrN.f(String[]) promises '@NonNull String @NonNull[]' but referenced method provides 'String @NonNull[]'",
         ]
     );
 }

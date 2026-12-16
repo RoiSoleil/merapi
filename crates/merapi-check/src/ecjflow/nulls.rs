@@ -2094,6 +2094,28 @@ impl<'a> Nulls<'a> {
         Some((declaring, original))
     }
 
+    pub fn boxed(&self, keyword: &str) -> Option<NType> {
+        use merapi_model::PrimitiveType as P;
+        let p = [
+            P::Boolean,
+            P::Byte,
+            P::Char,
+            P::Short,
+            P::Int,
+            P::Long,
+            P::Float,
+            P::Double,
+        ]
+        .into_iter()
+        .find(|p| p.keyword() == keyword)?;
+        let class = self.mt?.boxed_class(p);
+        Some(NType::plain(NKind::Class {
+            class,
+            args: Vec::new(),
+            outer: None,
+        }))
+    }
+
     pub fn non_wildcard_args(&self, owner: ClassId, args: &[NType]) -> Option<Vec<NType>> {
         let params = self.class_params(owner);
         if params.len() != args.len() {
@@ -2152,6 +2174,50 @@ impl<'a> Nulls<'a> {
         }
     }
 
+    pub fn sam_contract_params(
+        &self,
+        target: &NType,
+        iface: ClassId,
+        name: Symbol,
+    ) -> Vec<(ClassId, Symbol, Option<Vec<NType>>)> {
+        let mut contracts = Vec::new();
+        let mut seen = rustc_hash::FxHashSet::default();
+        self.collect_contracts(iface, name, &mut seen, &mut contracts);
+        let mut found: Vec<(ClassId, Symbol, bool, Option<Vec<NType>>)> = contracts
+            .into_iter()
+            .map(|(c, d, abs)| {
+                let params = self
+                    .method(c, name, d)
+                    .and_then(|mn| self.substituted_contract(Some(target), &mn, true))
+                    .map(|(_, p)| p);
+                (c, d, abs, params)
+            })
+            .collect();
+        let len = found.len();
+        let mut keep = vec![true; len];
+        for i in 0..len {
+            for j in i + 1..len {
+                let (a, b) = (&found[i], &found[j]);
+                if a.0 != b.0
+                    && self.is_subclass(b.0, a.0)
+                    && let (Some(x), Some(y)) = (&a.3, &b.3)
+                    && x.len() == y.len()
+                    && x.iter().zip(y).all(|(p, q)| same_shape(p, q))
+                {
+                    keep[i] = false;
+                    break;
+                }
+            }
+        }
+        let mut k = keep.into_iter();
+        found.retain(|_| k.next().unwrap_or(false));
+        found
+            .into_iter()
+            .filter(|f| f.2)
+            .map(|(c, d, _, p)| (c, d, p))
+            .collect()
+    }
+
     pub fn sam_types(
         &self,
         target: Option<&NType>,
@@ -2159,18 +2225,29 @@ impl<'a> Nulls<'a> {
         name: Symbol,
         desc: Symbol,
     ) -> Option<(NType, Vec<NType>)> {
+        self.sam_types_with(target, iface, name, desc, false)
+    }
+
+    pub fn sam_types_with(
+        &self,
+        target: Option<&NType>,
+        iface: ClassId,
+        name: Symbol,
+        desc: Symbol,
+        open: bool,
+    ) -> Option<(NType, Vec<NType>)> {
         let mut contracts = Vec::new();
         let mut seen = rustc_hash::FxHashSet::default();
         self.collect_contracts(iface, name, &mut seen, &mut contracts);
         if contracts.len() < 2 {
             let mn = self.method(iface, name, desc)?;
-            return self.substituted_contract(target, &mn);
+            return self.substituted_contract(target, &mn, open);
         }
         let mut types: Vec<Option<(NType, Vec<NType>, ClassId)>> = Vec::new();
         for (c, d, _) in &contracts {
             let t = self
                 .method(*c, name, *d)
-                .and_then(|mn| self.substituted_contract(target, &mn))
+                .and_then(|mn| self.substituted_contract(target, &mn, open))
                 .map(|(r, p)| (r, p, *c));
             types.push(Some(t?));
         }
@@ -2232,6 +2309,7 @@ impl<'a> Nulls<'a> {
         &self,
         target: Option<&NType>,
         mn: &MethodNulls,
+        open: bool,
     ) -> Option<(NType, Vec<NType>)> {
         let needs = has_var(&mn.ret) || mn.params.iter().any(has_var);
         if !needs {
@@ -2242,10 +2320,18 @@ impl<'a> Nulls<'a> {
             return None;
         };
         let args = self.non_wildcard_args(mn.owner, args)?;
-        let map: Vec<_> = self.class_params(mn.owner).into_iter().zip(args).collect();
+        let vars = self.class_params(mn.owner);
+        let map: Vec<_> = vars.iter().copied().zip(args).collect();
         let ret = self.subst(&mn.ret, &map);
         let params: Vec<NType> = mn.params.iter().map(|p| self.subst(p, &map)).collect();
-        if has_var(&ret) || params.iter().any(has_var) {
+        let unresolved = |t: &NType| {
+            if open {
+                has_var_in(t, &vars)
+            } else {
+                has_var(t)
+            }
+        };
+        if unresolved(&ret) || params.iter().any(unresolved) {
             return None;
         }
         Some((ret, params))
@@ -2981,6 +3067,35 @@ fn severity_of(
         };
     }
     Severity::Ok
+}
+
+pub fn mentions_other(nt: &NType) -> bool {
+    match &nt.kind {
+        NKind::Other => true,
+        NKind::Class { args, outer, .. } => {
+            args.iter().any(mentions_other) || outer.as_deref().is_some_and(mentions_other)
+        }
+        NKind::Array(c) => mentions_other(c),
+        NKind::Wildcard(_, b) => b.as_deref().is_some_and(mentions_other),
+        _ => false,
+    }
+}
+
+pub fn mentions_any_var(nt: &NType) -> bool {
+    has_var(nt)
+}
+
+fn has_var_in(nt: &NType, vars: &[TypeVarId]) -> bool {
+    match &nt.kind {
+        NKind::Var(v) => vars.contains(v),
+        NKind::Class { args, outer, .. } => {
+            args.iter().any(|a| has_var_in(a, vars))
+                || outer.as_deref().is_some_and(|o| has_var_in(o, vars))
+        }
+        NKind::Array(c) => has_var_in(c, vars),
+        NKind::Wildcard(_, b) => b.as_deref().is_some_and(|b| has_var_in(b, vars)),
+        _ => false,
+    }
 }
 
 fn has_var(nt: &NType) -> bool {

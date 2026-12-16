@@ -460,6 +460,22 @@ pub const CONTRADICTORY_NULL_ANNOTATIONS_INFERRED_FUNCTION_TYPE: MessageKey = ec
     "W4654",
     "Contradictory null annotations: function type was inferred as '{2} ({4})', but only one of '@{0}' and '@{1}' can be effective at any location",
 );
+pub const REFERENCE_EXPRESSION_PARAMETER_NULLITY_MISMATCH: MessageKey = ecj(
+    "W4655",
+    "Null type mismatch at parameter {0}: required '{1}' but provided '{2}' via method descriptor {3}",
+);
+pub const REFERENCE_EXPRESSION_PARAMETER_NULLITY_UNCHECKED: MessageKey = ecj(
+    "W4656",
+    "Null type safety: parameter {0} provided via method descriptor {3} needs unchecked conversion to conform to '{1}'",
+);
+pub const REFERENCE_EXPRESSION_RETURN_NULL_REDEF: MessageKey = ecj(
+    "W4657",
+    "Null type mismatch at method return type: Method descriptor {0} promises '{1}' but referenced method provides '{2}'",
+);
+pub const REFERENCE_EXPRESSION_RETURN_NULL_REDEF_UNCHECKED: MessageKey = ecj(
+    "W4658",
+    "Null type safety at method return type: Method descriptor {0} promises '{1}' but referenced method provides '{2}'",
+);
 pub const NULLITY_NULL_TO_FREE_TYPE_VARIABLE: MessageKey = ecj(
     "W4610",
     "Null type mismatch (type annotations): 'null' is not compatible to the free type variable '{0}'",

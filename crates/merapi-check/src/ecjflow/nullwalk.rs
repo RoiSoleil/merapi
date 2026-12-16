@@ -15,6 +15,8 @@ use super::nulls::{self, MASK, Matching, Mode, NKind, NONNULL, NType, NULLABLE};
 use super::walk::{Walker, strip};
 use crate::ecj_messages as em;
 use crate::unused::trimmed_range;
+use merapi_model::ClassId;
+use merapi_span::Symbol;
 
 const FREE_TYPEVARIABLE: u32 = POTENTIALLY_NULL | POTENTIALLY_NON_NULL;
 
@@ -85,6 +87,44 @@ fn has_contradiction(nt: &NType) -> bool {
         }
         _ => false,
     }
+}
+
+fn erasure_compatible(n: &nulls::Nulls<'_>, a: &NType, b: &NType) -> bool {
+    match (&a.kind, &b.kind) {
+        (NKind::Prim(x), NKind::Prim(y)) => x == y,
+        (NKind::Prim(_), _) | (_, NKind::Prim(_)) => false,
+        (_, NKind::Class { class, .. }) if *class == n.model.object_class() => true,
+        (NKind::Array(x), NKind::Array(y)) => erasure_compatible(n, x, y),
+        (NKind::Array(_), NKind::Class { class, .. }) => {
+            let name = n.model.class_name(*class);
+            matches!(
+                name.as_str(),
+                "java/lang/Cloneable" | "java/io/Serializable"
+            )
+        }
+        (NKind::Class { .. }, NKind::Class { class, .. }) => n.as_super(a, *class).is_some(),
+        (NKind::Null, _) => true,
+        (NKind::Var(v), _) => {
+            let (first, rest) = n.var_bounds(*v);
+            first
+                .into_iter()
+                .chain(rest)
+                .any(|t| erasure_compatible(n, &t, b))
+        }
+        _ => false,
+    }
+}
+
+fn receiver_class_type(n: &nulls::Nulls<'_>, owner: ClassId) -> NType {
+    NType::plain(NKind::Class {
+        class: owner,
+        args: n
+            .class_params(owner)
+            .into_iter()
+            .map(|v| NType::plain(NKind::Var(v)))
+            .collect(),
+        outer: None,
+    })
 }
 
 fn expr_range(e: &SyntaxNode) -> merapi_span::TextRange {
@@ -666,10 +706,14 @@ impl<'a> Walker<'a> {
         else {
             return;
         };
-        let Some((ret, ps)) = n.sam_types(Some(target), iface, name, desc) else {
+        let open = s.kind() == METHOD_REF;
+        let Some((ret, ps)) = n.sam_types_with(Some(target), iface, name, desc, open) else {
             return;
         };
         if !has_contradiction(&ret) && !ps.iter().any(has_contradiction) {
+            if s.kind() == METHOD_REF && !has_contradiction(target) {
+                self.method_ref_null_checks(&s, target, (iface, name, desc), &ret, &ps);
+            }
             return;
         }
         let ret = n.render(&ret, true);
@@ -688,6 +732,298 @@ impl<'a> Walker<'a> {
             &[&nonnull, &nullable, &ret, "", &ps.join(", ")],
             range,
         );
+    }
+
+    fn method_ref_null_checks(
+        &mut self,
+        s: &SyntaxNode,
+        target: &NType,
+        sam: (ClassId, Symbol, Symbol),
+        ret: &NType,
+        ps: &[NType],
+    ) {
+        let Some(n) = self.nulls else {
+            return;
+        };
+        let range = trimmed_range(s);
+        let span = merapi_span::Span::new(self.file, range);
+        if [
+            em::REFERENCE_EXPRESSION_PARAMETER_NULLITY_MISMATCH,
+            em::REFERENCE_EXPRESSION_PARAMETER_NULLITY_UNCHECKED,
+            em::REFERENCE_EXPRESSION_RETURN_NULL_REDEF,
+            em::REFERENCE_EXPRESSION_RETURN_NULL_REDEF_UNCHECKED,
+        ]
+        .into_iter()
+        .any(|k| self.has_diagnostic(k, span))
+        {
+            return;
+        }
+        if nulls::mentions_other(target)
+            || nulls::mentions_other(ret)
+            || ps.iter().any(nulls::mentions_other)
+        {
+            return;
+        }
+        let Some(info) = self
+            .nf()
+            .and_then(|nf| nf.method_refs.get(&crate::attr::pref(s)))
+        else {
+            return;
+        };
+        if info.array_clone.is_some()
+            && info.unbound
+            && ast::MethodRef::cast(s.clone())
+                .and_then(|m| m.qualifier())
+                .is_some_and(|q| q.syntax().descendants().any(|d| d.kind() == ANNOTATION))
+        {
+            return;
+        }
+        let bound_receiver = match &info.receiver {
+            Some(t) if nulls::mentions_other(t) => return,
+            r => r.clone(),
+        };
+        let array_clone = match (&info.array_clone, &bound_receiver) {
+            (Some(_), Some(t)) => Some(t.clone()),
+            (a, _) => a.clone(),
+        };
+        let (owner, mname, mdesc) = match &info.array_clone {
+            Some(_) => (n.model.object_class(), info.name, info.descriptor),
+            None => (info.owner, info.name, info.descriptor),
+        };
+        let Some(mn) = n.method(owner, mname, mdesc) else {
+            return;
+        };
+        let ctor = info.name.as_str() == "<init>";
+        let unbound = info.unbound;
+        let receiver = if unbound {
+            ps.first().cloned()
+        } else {
+            bound_receiver
+        };
+        let class_params = n.class_params(mn.owner);
+        let receiver_super = receiver.as_ref().and_then(|r| match &r.kind {
+            NKind::Var(v) => {
+                let (first, rest) = n.var_bounds(*v);
+                first
+                    .into_iter()
+                    .chain(rest)
+                    .find_map(|b| n.as_super(&b, mn.owner))
+            }
+            _ => n.as_super(r, mn.owner),
+        });
+        let map: Vec<_> = receiver_super
+            .clone()
+            .and_then(|sup| match sup.kind {
+                NKind::Class { args, .. } if args.len() == class_params.len() => {
+                    Some(class_params.iter().copied().zip(args).collect())
+                }
+                _ => None,
+            })
+            .unwrap_or_default();
+        let (iface, name, desc) = sam;
+        let Some(contract) = self.contract_signature(target, iface, name, desc) else {
+            return;
+        };
+        let contracts = n.sam_contract_params(target, iface, name);
+        let contract_for = |this: &Self, idx: usize, param: &NType| -> Option<String> {
+            if contracts.len() < 2 {
+                return Some(contract.clone());
+            }
+            let wanted = n.render(param, true);
+            contracts.iter().find_map(|(c, d, params)| {
+                let p = params.as_ref()?.get(idx)?;
+                if n.render(p, true) == wanted {
+                    this.contract_signature(target, *c, name, *d)
+                } else {
+                    None
+                }
+            })
+        };
+        let (nonnull, _) = self.null_names();
+        let first_nonnull = |t: &NType| {
+            t.tag & NONNULL != 0
+                || match &t.kind {
+                    NKind::Var(v) => {
+                        let (c, rest) = n.var_bounds(*v);
+                        c.into_iter()
+                            .chain(rest)
+                            .next()
+                            .is_some_and(|b| b.tag & NONNULL != 0)
+                    }
+                    _ => false,
+                }
+        };
+        if unbound
+            && let Some(first) = ps.first()
+            && !first_nonnull(first)
+        {
+            let declaring = match &receiver_super {
+                Some(t) => {
+                    let mut t = t.clone();
+                    t.tag = 0;
+                    t.anno = None;
+                    n.render(&t, true)
+                }
+                None => n.render_plain(
+                    &NType::plain(NKind::Class {
+                        class: mn.owner,
+                        args: Vec::new(),
+                        outer: None,
+                    }),
+                    true,
+                ),
+            };
+            let required = format!("@{nonnull} {declaring}");
+            let provided = n.render(first, true);
+            let key = if first.tag & NULLABLE != 0 {
+                em::REFERENCE_EXPRESSION_PARAMETER_NULLITY_MISMATCH
+            } else {
+                em::REFERENCE_EXPRESSION_PARAMETER_NULLITY_UNCHECKED
+            };
+            if let Some(c) = contract_for(self, 0, first) {
+                self.report(key, &["'this'", &required, &provided, &c], range);
+            }
+        }
+        let offset = usize::from(unbound);
+        let provided_len = ps.len().saturating_sub(offset);
+        let expected_len = mn.params.len();
+        let varargs = mn.varargs
+            && (provided_len != expected_len
+                || expected_len
+                    .checked_sub(1)
+                    .and_then(|i| ps.get(i).zip(mn.params.get(i)))
+                    .is_none_or(|(d, b)| !erasure_compatible(n, d, &n.subst(b, &map))));
+        let len = if mn.varargs {
+            provided_len
+        } else {
+            provided_len.min(expected_len)
+        };
+        for i in 0..len {
+            let Some(desc_param) = ps.get(i + offset) else {
+                break;
+            };
+            let binding = if varargs && i + 1 >= expected_len {
+                match mn.params.last().map(|p| &p.kind) {
+                    Some(NKind::Array(c)) => (**c).clone(),
+                    _ => continue,
+                }
+            } else {
+                match mn.params.get(i) {
+                    Some(p) => p.clone(),
+                    None => continue,
+                }
+            };
+            let binding = n.subst(&binding, &map);
+            if nulls::mentions_any_var(&binding) || matches!(binding.kind, NKind::Wildcard(..)) {
+                continue;
+            }
+            let to_check = match &binding.kind {
+                NKind::Prim(p) if !matches!(desc_param.kind, NKind::Prim(_)) => match n.boxed(p) {
+                    Some(mut b) => {
+                        b.tag = NONNULL;
+                        b
+                    }
+                    None => continue,
+                },
+                _ => binding.clone(),
+            };
+            let m = nulls::analyse(
+                &to_check,
+                desc_param,
+                UNKNOWN as i32,
+                Mode::Compatible,
+                true,
+                Some(n),
+                &[],
+            );
+            if m.is_any_mismatch() {
+                let index = (i + 1).to_string();
+                let required = n.render(&binding, true);
+                let provided = n.render(desc_param, true);
+                let key = if m.is_unchecked() {
+                    em::REFERENCE_EXPRESSION_PARAMETER_NULLITY_UNCHECKED
+                } else {
+                    em::REFERENCE_EXPRESSION_PARAMETER_NULLITY_MISMATCH
+                };
+                if let Some(c) = contract_for(self, i + offset, desc_param) {
+                    self.report(key, &[&index, &required, &provided, &c], range);
+                }
+            }
+        }
+        let provided_ret = if let Some(mut a) = array_clone {
+            a.tag = NONNULL;
+            a
+        } else if ctor {
+            let mut t = receiver_class_type(n, mn.owner);
+            t.tag = NONNULL;
+            t
+        } else {
+            n.subst(&mn.ret, &map)
+        };
+        if matches!(provided_ret.kind, NKind::Prim(_) | NKind::Void)
+            || matches!(ret.kind, NKind::Void)
+            || (mname.as_str() == "getClass" && mn.params.is_empty())
+            || nulls::mentions_any_var(&provided_ret)
+            || matches!(provided_ret.kind, NKind::Wildcard(..))
+        {
+            return;
+        }
+        let m = nulls::analyse(
+            ret,
+            &provided_ret,
+            UNKNOWN as i32,
+            Mode::Compatible,
+            true,
+            Some(n),
+            &[],
+        );
+        if m.is_any_mismatch() {
+            let key = if m.is_unchecked() {
+                em::REFERENCE_EXPRESSION_RETURN_NULL_REDEF_UNCHECKED
+            } else {
+                em::REFERENCE_EXPRESSION_RETURN_NULL_REDEF
+            };
+            let promised = n.render(ret, true);
+            let provided = n.render(&provided_ret, true);
+            self.report(key, &[&contract, &promised, &provided], range);
+        }
+    }
+
+    fn contract_signature(
+        &self,
+        target: &NType,
+        iface: ClassId,
+        name: Symbol,
+        desc: Symbol,
+    ) -> Option<String> {
+        let n = self.nulls?;
+        let mn = n.method(iface, name, desc)?;
+        let sup = n.as_super(target, mn.owner)?;
+        let NKind::Class { args, .. } = &sup.kind else {
+            return None;
+        };
+        let args = n.non_wildcard_args(mn.owner, args)?;
+        let map: Vec<_> = n
+            .class_params(mn.owner)
+            .into_iter()
+            .zip(args.iter().cloned())
+            .collect();
+        let owner = NType::plain(NKind::Class {
+            class: mn.owner,
+            args,
+            outer: None,
+        });
+        let params: Vec<String> = mn
+            .params
+            .iter()
+            .map(|p| n.render_plain(&n.subst(p, &map), true))
+            .collect();
+        Some(format!(
+            "{}.{}({})",
+            n.render_plain(&owner, true),
+            name.as_str(),
+            params.join(", ")
+        ))
     }
 
     pub(super) fn analyse_arguments(&mut self, node: &SyntaxNode, flow: &Flow) {
