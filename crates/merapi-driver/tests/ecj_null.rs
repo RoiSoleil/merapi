@@ -448,6 +448,20 @@ public class Outer {
 }
 "#;
 
+const MEMBER_TYPE_RECEIVERS: &str = r#"import java.util.*;
+import java.util.function.*;
+import org.eclipse.jdt.annotation.*;
+public class M {
+	void m() {
+		Function<Map.Entry<String, String>, String> f = Map.Entry::getKey;
+		Function<Map.Entry, Object> g = Map.Entry::getValue;
+		Function<List<String>, Object> h = List::size;
+		Function<Object, String> i = Object::toString;
+	}
+	<E extends List<String>> void v() { Function<E, Object> h = E::size; }
+}
+"#;
+
 fn write(root: &Path, path: &str, text: &str) {
     let file = root.join(path);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -2642,6 +2656,37 @@ fn inner_class_constructor_arguments_skip_the_enclosing_instance() {
             "\tnew Inner2().new Deep(id(x));",
             "\t                      ^^^^^",
             "Null type safety (type annotations): The expression of type 'String' needs unchecked conversion to conform to '@NonNull String'",
+        ]
+    );
+}
+
+#[test]
+fn unbound_receivers_of_member_types_annotate_the_simple_name_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "M", MEMBER_TYPE_RECEIVERS),
+        [
+            "\tFunction<Map.Entry<String, String>, String> f = Map.Entry::getKey;",
+            "\t                                                ^^^^^^^^^^^^^^^^^",
+            "Null type safety: parameter 'this' provided via method descriptor Function<Map.Entry<String,String>,String>.apply(Map.Entry<String,String>) needs unchecked conversion to conform to 'Map.@NonNull Entry<String,String>'",
+            "\tFunction<Map.Entry, Object> g = Map.Entry::getValue;",
+            "\t         ^^^^^^^^^",
+            "Map.Entry is a raw type. References to generic type Map.Entry<K,V> should be parameterized",
+            "\tFunction<Map.Entry, Object> g = Map.Entry::getValue;",
+            "\t                                ^^^^^^^^^^^^^^^^^^^",
+            "Null type safety: parameter 'this' provided via method descriptor Function<Map.Entry,Object>.apply(Map.Entry) needs unchecked conversion to conform to 'Map.@NonNull Entry'",
+            "\tFunction<List<String>, Object> h = List::size;",
+            "\t                                   ^^^^^^^^^^",
+            "Null type safety: parameter 'this' provided via method descriptor Function<List<String>,Object>.apply(List<String>) needs unchecked conversion to conform to '@NonNull List<String>'",
+            "\tFunction<Object, String> i = Object::toString;",
+            "\t                             ^^^^^^^^^^^^^^^^",
+            "Null type safety: parameter 'this' provided via method descriptor Function<Object,String>.apply(Object) needs unchecked conversion to conform to '@NonNull Object'",
+            "\t<E extends List<String>> void v() { Function<E, Object> h = E::size; }",
+            "\t                                                            ^^^^^^^",
+            "Null type safety: parameter 'this' provided via method descriptor Function<E,Object>.apply(E) needs unchecked conversion to conform to '@NonNull List<String>'",
         ]
     );
 }

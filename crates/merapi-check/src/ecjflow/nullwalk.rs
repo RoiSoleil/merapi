@@ -861,7 +861,6 @@ impl<'a> Walker<'a> {
                 }
             })
         };
-        let (nonnull, _) = self.null_names();
         let first_nonnull = |t: &NType| {
             t.tag & NONNULL != 0
                 || match &t.kind {
@@ -879,23 +878,17 @@ impl<'a> Walker<'a> {
             && let Some(first) = ps.first()
             && !first_nonnull(first)
         {
-            let declaring = match &receiver_super {
-                Some(t) => {
-                    let mut t = t.clone();
-                    t.tag = 0;
-                    t.anno = None;
-                    n.render(&t, true)
-                }
-                None => n.render_plain(
-                    &NType::plain(NKind::Class {
-                        class: mn.owner,
-                        args: Vec::new(),
-                        outer: None,
-                    }),
-                    true,
-                ),
+            let mut declaring = match &receiver_super {
+                Some(t) => t.clone(),
+                None => NType::plain(NKind::Class {
+                    class: mn.owner,
+                    args: Vec::new(),
+                    outer: None,
+                }),
             };
-            let required = format!("@{nonnull} {declaring}");
+            declaring.tag = NONNULL;
+            declaring.anno = None;
+            let required = n.render(&declaring, true);
             let provided = n.render(first, true);
             let key = if first.tag & NULLABLE != 0 {
                 em::REFERENCE_EXPRESSION_PARAMETER_NULLITY_MISMATCH
