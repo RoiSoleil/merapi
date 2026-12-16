@@ -2738,23 +2738,34 @@ impl Collect<'_> {
                             }
                         }
                     }
+                    let bound_problems = self
+                        .null_bound_problems
+                        .borrow_mut()
+                        .remove(&e.pos)
+                        .unwrap_or_default();
+                    let poly =
+                        !mn.type_params.is_empty() && mentions_vars(&mn.ret, &mn.type_params);
                     let nf = self.facts.nulls.get_or_insert_with(Default::default);
-                    nf.calls.entry(e.pos).or_insert(NullCall {
-                        params,
-                        ret,
-                        varargs: mn.varargs,
-                        decl_tag: mn.decl_tag,
-                        param_decl_tags: mn.param_decl_tags.clone(),
-                        readable,
-                        legacy,
-                        generic: !mn.type_params.is_empty(),
-                        bound_problems: self
-                            .null_bound_problems
-                            .borrow_mut()
-                            .remove(&e.pos)
-                            .unwrap_or_default(),
-                        poly: !mn.type_params.is_empty() && mentions_vars(&mn.ret, &mn.type_params),
-                    });
+                    if let Some(existing) = nf.calls.get_mut(&e.pos) {
+                        existing.bound_problems = bound_problems;
+                        existing.poly = poly;
+                    } else {
+                        nf.calls.insert(
+                            e.pos,
+                            NullCall {
+                                params,
+                                ret,
+                                varargs: mn.varargs,
+                                decl_tag: mn.decl_tag,
+                                param_decl_tags: mn.param_decl_tags.clone(),
+                                readable,
+                                legacy,
+                                generic: !mn.type_params.is_empty(),
+                                bound_problems,
+                                poly,
+                            },
+                        );
+                    }
                 }
             }
             ExprKind::MethodRef(m) if n.type_use => {

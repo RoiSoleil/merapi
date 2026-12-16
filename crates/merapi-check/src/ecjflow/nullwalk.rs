@@ -1065,7 +1065,20 @@ impl<'a> Walker<'a> {
                 && node
                     .ancestors()
                     .skip(1)
-                    .find(|a| a.kind() != PAREN_EXPR)
+                    .find(|a| {
+                        !matches!(
+                            a.kind(),
+                            PAREN_EXPR
+                                | CONDITIONAL_EXPR
+                                | SWITCH_EXPR
+                                | SWITCH_RULE
+                                | SWITCH_GROUP
+                                | SWITCH_BLOCK
+                                | EXPR_STMT
+                                | YIELD_STMT
+                                | BLOCK
+                        )
+                    })
                     .filter(|a| a.kind() == ARG_LIST)
                     .and_then(|l| l.parent())
                     .and_then(|c| self.null_call(&c))

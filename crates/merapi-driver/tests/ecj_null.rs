@@ -572,6 +572,8 @@ public class P1 {
 	static <R> void take(R r) {}
 	<U extends List<@Nullable String>> void a(U u) { take(nn(u)); }
 	<U extends List<@Nullable String>> void b(U u) { Object o = nn(u); }
+	<U extends List<@Nullable String>> void c(U u, boolean f) { take(f ? nn(u) : nn(u)); }
+	<U extends List<@Nullable String>> void d(U u, int i) { take(switch(i) { case 1 -> nn(u); default -> nn(u); }); }
 }
 "#;
 
