@@ -1952,6 +1952,17 @@ impl<'a> Nulls<'a> {
         bits: u32,
     ) -> NType {
         let bits = self.local_default(decl_annos).unwrap_or(bits);
+        let mut nt = self.local_explicit_type(ty, annos, decl_annos);
+        self.apply_nested_defaults(&mut nt, bits);
+        nt
+    }
+
+    pub fn local_explicit_type(
+        &self,
+        ty: &Type,
+        annos: &[crate::annotate::PathAnno],
+        decl_annos: &[Compound],
+    ) -> NType {
         let mut nt = self.from_type(ty);
         if self.type_use {
             for (c, path, _) in annos {
@@ -1967,7 +1978,6 @@ impl<'a> Nulls<'a> {
                 }
             }
         }
-        self.apply_nested_defaults(&mut nt, bits);
         nt
     }
 

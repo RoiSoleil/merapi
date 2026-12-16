@@ -214,7 +214,11 @@ impl<'a> Walker<'a> {
             return NType::plain(NKind::Null);
         }
         if s.kind() == ARRAY_INITIALIZER {
-            return NType::other();
+            return self
+                .nf()
+                .and_then(|nf| nf.array_initializers.get(&crate::attr::pref(&s)))
+                .cloned()
+                .unwrap_or_else(NType::other);
         }
         let key = match s.kind() {
             ARRAY_CREATION_EXPR => s
@@ -1222,6 +1226,20 @@ impl<'a> Walker<'a> {
                 NKind::Array(c) => Some(*c),
                 _ => None,
             },
+            VARIABLE_DECLARATOR
+                if let Some(t) = self
+                    .nf()
+                    .and_then(|nf| nf.array_initializers.get(&crate::attr::pref(node))) =>
+            {
+                Some(t.clone())
+            }
+            VARIABLE_DECLARATOR if parent.parent().is_some_and(|g| g.kind() == FIELD_DECL) => {
+                let name = ast::VariableDeclarator::cast(parent)?.name()?;
+                self.nf()?
+                    .field_decls
+                    .get(&name.text_range().start())
+                    .map(|fd| fd.ty.clone())
+            }
             _ => None,
         }
     }

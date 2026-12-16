@@ -88,6 +88,7 @@ pub struct NullFacts {
     pub lambda_returns: FxHashMap<TextSize, NType>,
     pub functionals: FxHashMap<TextSize, (ClassId, merapi_span::Symbol, merapi_span::Symbol)>,
     pub method_refs: FxHashMap<TextSize, NullMethodRef>,
+    pub array_initializers: FxHashMap<TextSize, NType>,
 }
 
 pub struct NullMethodRef {
@@ -1633,6 +1634,13 @@ impl Collect<'_> {
                     } else {
                         let target = self.null_local(self.frame, local.0);
                         self.null_targets.get_mut().insert(init.pos, target);
+                        if let ExprKind::ArrayLiteral { .. } = init.kind
+                            && let Some(l) = self.locals.get(local.0 as usize)
+                        {
+                            let explicit = n.local_explicit_type(&l.ty, &l.annos, &l.decl_annos);
+                            let nf = self.facts.nulls.get_or_insert_with(Default::default);
+                            nf.array_initializers.insert(init.pos, explicit);
+                        }
                     }
                 }
                 StmtKind::Return(Some(e)) => {
