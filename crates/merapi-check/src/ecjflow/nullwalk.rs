@@ -1070,13 +1070,13 @@ impl<'a> Walker<'a> {
                     .and_then(|l| l.parent())
                     .and_then(|c| self.null_call(&c))
                     .is_some_and(|c| c.generic);
+            self.call_contradictions(node, call, &args);
             for (var, arg) in call.bound_problems.iter().filter(|_| !nested_poly) {
                 let mut d = merapi_diag::Diagnostic::warning(em::NULLITY_MISMATCH_TYPE_ARGUMENT)
                     .at(merapi_span::Span::new(self.file_id(), expr_range(node)));
                 d.args = vec![var.clone(), arg.clone()];
                 self.push_diagnostic(d);
             }
-            self.call_contradictions(node, call, &args);
             let last = call.params.len().saturating_sub(1);
             for (i, a) in args.iter().enumerate() {
                 let p = match call.params.get(i.min(last)) {

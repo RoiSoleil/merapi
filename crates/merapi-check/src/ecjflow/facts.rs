@@ -2575,10 +2575,11 @@ impl Collect<'_> {
                         ))
                     })
                     .collect();
-                if !problems.is_empty() {
-                    self.null_bound_problems
-                        .borrow_mut()
-                        .insert(e.pos, problems);
+                let mut bound_problems = self.null_bound_problems.borrow_mut();
+                if problems.is_empty() {
+                    bound_problems.remove(&e.pos);
+                } else {
+                    bound_problems.insert(e.pos, problems);
                 }
             } else if explicit {
                 let mut bindings: Vec<Binding> = Vec::new();

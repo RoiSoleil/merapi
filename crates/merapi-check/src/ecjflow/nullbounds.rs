@@ -585,27 +585,13 @@ fn bound_severity(
     for b in class_bound.iter().chain(interfaces.iter()) {
         let req = n.subst(b, map);
         let prov = match &req.kind {
-            NKind::Class { class, .. } => match n.as_super(arg, *class) {
+            NKind::Class { class, .. } => match as_bound_super(n, arg, *class, &mut Vec::new()) {
                 Some(mut sup) => {
                     sup.tag = arg.tag;
                     sup.anno = arg.anno;
                     sup
                 }
-                None => match &arg.kind {
-                    NKind::Var(w) => {
-                        let (c, rest) = n.var_bounds(*w);
-                        c.into_iter()
-                            .chain(rest)
-                            .find_map(|wb| n.as_super(&wb, *class))
-                            .map(|mut sup| {
-                                sup.tag = arg.tag;
-                                sup.anno = arg.anno;
-                                sup
-                            })
-                            .unwrap_or_else(|| arg.clone())
-                    }
-                    _ => arg.clone(),
-                },
+                None => arg.clone(),
             },
             _ => arg.clone(),
         };
@@ -617,4 +603,26 @@ fn bound_severity(
     }
     let m = nulls::analyse(&required, arg, -1, Mode::BoundCheck, true, Some(n), &[]);
     severity.max(m.severity)
+}
+
+fn as_bound_super(
+    n: &Nulls<'_>,
+    arg: &NType,
+    class: ClassId,
+    seen: &mut Vec<TypeVarId>,
+) -> Option<NType> {
+    if let NKind::Var(w) = &arg.kind {
+        if seen.contains(w) {
+            return None;
+        }
+        seen.push(*w);
+        let (c, rest) = n.var_bounds(*w);
+        let found = c
+            .into_iter()
+            .chain(rest)
+            .find_map(|wb| as_bound_super(n, &wb, class, seen));
+        seen.pop();
+        return found;
+    }
+    n.as_super(arg, class)
 }

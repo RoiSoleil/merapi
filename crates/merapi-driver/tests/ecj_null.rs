@@ -565,6 +565,34 @@ public class SwitchArgs {
 }
 "#;
 
+const NESTED_POLY_INFERRED_BOUNDS: &str = r#"import java.util.*;
+import org.eclipse.jdt.annotation.*;
+public class P1 {
+	static <T extends List<@NonNull String>> T nn(T t) { return t; }
+	static <R> void take(R r) {}
+	<U extends List<@Nullable String>> void a(U u) { take(nn(u)); }
+	<U extends List<@Nullable String>> void b(U u) { Object o = nn(u); }
+}
+"#;
+
+const RAW_SUPER_TYPE_VARIABLE_CONSTRAINTS: &str = r#"import java.util.*;
+import org.eclipse.jdt.annotation.*;
+class RawSuper<S> {
+	<T extends List<@NonNull String>> void c(T t) {}
+}
+public class P2 extends RawSuper {
+	@Override <T extends List<@Nullable String>> void c(T t) {}
+}
+"#;
+
+const CHAINED_TYPE_VARIABLE_BOUNDS: &str = r#"import java.util.*;
+import org.eclipse.jdt.annotation.*;
+public class P3 {
+	static <T extends List<@NonNull String>> T nn(T t) { return t; }
+	<V extends List<@Nullable String>, U extends V> void m(U u) { Object o = nn(u); }
+}
+"#;
+
 fn write(root: &Path, path: &str, text: &str) {
     let file = root.join(path);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -2936,6 +2964,60 @@ fn switch_expression_arguments_check_each_result_like_ecj() {
             "\tdefault -> this::n2; });",
             "\t           ^^^^^^^^",
             "Null type safety at method return type: Method descriptor Supplier<IN0>.get() promises '@NonNull IN0' but referenced method provides 'IN2'",
+        ]
+    );
+}
+
+#[test]
+fn nested_poly_inferred_bounds_are_checked_only_at_final_inference_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "P1", NESTED_POLY_INFERRED_BOUNDS),
+        [
+            "\t<U extends List<@Nullable String>> void b(U u) { Object o = nn(u); }",
+            "\t                                                            ^^^^^",
+            "Null constraint mismatch: The type 'U extends List<@Nullable String>' is not a valid substitute for the type parameter 'T extends List<@NonNull String>'",
+        ]
+    );
+}
+
+#[test]
+fn type_variable_constraints_are_not_checked_through_raw_supertypes_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "P2", RAW_SUPER_TYPE_VARIABLE_CONSTRAINTS),
+        [
+            "\tpublic class P2 extends RawSuper {",
+            "\t                        ^^^^^^^^",
+            "RawSuper is a raw type. References to generic type RawSuper<S> should be parameterized",
+            "\t@Override <T extends List<@Nullable String>> void c(T t) {}",
+            "\t                                                  ^^^^^^",
+            "Name clash: The method c(T) of type P2 has the same erasure as c(List) of type RawSuper but does not override it",
+            "\t@Override <T extends List<@Nullable String>> void c(T t) {}",
+            "\t                                                  ^^^^^^",
+            "The method c(T) of type P2 must override or implement a supertype method",
+        ]
+    );
+}
+
+#[test]
+fn inferred_bounds_follow_type_variable_bound_chains_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "P3", CHAINED_TYPE_VARIABLE_BOUNDS),
+        [
+            "\t<V extends List<@Nullable String>, U extends V> void m(U u) { Object o = nn(u); }",
+            "\t                                                                         ^^^^^",
+            "Null constraint mismatch: The type 'U extends V extends List<@Nullable String>' is not a valid substitute for the type parameter 'T extends List<@NonNull String>'",
         ]
     );
 }
