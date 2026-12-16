@@ -1300,6 +1300,26 @@ impl Checker<'_> {
         if self.ecj_state[c] != 0 {
             return;
         }
+        let saved = (self.ecj_unit, self.ecj_local);
+        let classes = self.sources.classes();
+        let mut local = None;
+        let mut at = Some(c);
+        while let Some(i) = at {
+            if matches!(classes[i].kind, NestKind::Local | NestKind::Anonymous) {
+                local = Some(classes[i].node.range.start());
+                break;
+            }
+            at = classes[i].outer;
+        }
+        if local.is_some() || self.ecj_local.is_some() {
+            self.ecj_unit = classes[c].file;
+            self.ecj_local = local;
+        }
+        self.ecj_visit_class(c);
+        (self.ecj_unit, self.ecj_local) = saved;
+    }
+
+    fn ecj_visit_class(&mut self, c: usize) {
         self.ecj_state[c] = 1;
         let mut no_problems = true;
         let nodes = supertype_nodes(self.sources, c);
@@ -1572,19 +1592,7 @@ impl Sources {
             }
             for c in order {
                 checker.ecj_unit = self.classes()[c].file;
-                checker.ecj_local = {
-                    let classes = self.classes();
-                    let mut at = Some(c);
-                    let mut local = None;
-                    while let Some(i) = at {
-                        if matches!(classes[i].kind, NestKind::Local | NestKind::Anonymous) {
-                            local = Some(classes[c].node.range.start());
-                            break;
-                        }
-                        at = classes[i].outer;
-                    }
-                    local
-                };
+                checker.ecj_local = None;
                 if self.classes()[c].kind == NestKind::Local {
                     let _read = self.local_enter_unit(model, c);
                     checker.ecj_visit(c);

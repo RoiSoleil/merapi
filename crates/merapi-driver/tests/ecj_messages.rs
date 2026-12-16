@@ -18269,6 +18269,8 @@ fn missing_bound_ecj_output(units: &[(&str, &str)]) -> Option<String> {
             "package pd; public class B extends pc.M { public static class Inner {} }",
         ),
         ("pd/D.java", "package pd; public class D extends B {}"),
+        ("pc/N.java", "package pc; public class N {}"),
+        ("pd/E.java", "package pd; public class E extends pc.N {}"),
         (
             "pd/G.java",
             "package pd; public class G<T extends pc.M> { public static void use() {} }",
@@ -18287,6 +18289,7 @@ fn missing_bound_ecj_output(units: &[(&str, &str)]) -> Option<String> {
         .unwrap();
     assert!(status.success());
     std::fs::remove_file(root.join("lib/pc/M.class")).unwrap();
+    std::fs::remove_file(root.join("lib/pc/N.class")).unwrap();
     std::fs::create_dir_all(root.join("src")).unwrap();
     for (name, text) in units {
         std::fs::write(root.join("src").join(name), text).unwrap();
@@ -18537,6 +18540,279 @@ Bound mismatch: The type String is not a valid substitute for the bounded parame
 The hierarchy of the type L is inconsistent
 ----------
 3 problems (3 errors)
+"#;
+
+#[test]
+fn missing_supertypes_of_nested_local_and_qualified_classes_like_ecj() {
+    for (units, expected) in [
+        (
+            &[("Y1.java", MISSING_BOUND_Y1), ("X1.java", MISSING_BOUND_X1)][..],
+            MISSING_BOUND_OUT_Y1_X1,
+        ),
+        (
+            &[("X1.java", MISSING_BOUND_X1), ("Y1.java", MISSING_BOUND_Y1)][..],
+            MISSING_BOUND_OUT_X1_Y1,
+        ),
+        (
+            &[("Y2.java", MISSING_BOUND_Y2), ("X1.java", MISSING_BOUND_X1)][..],
+            MISSING_BOUND_OUT_Y2_X1,
+        ),
+        (&[("P1.java", MISSING_BOUND_P1)][..], MISSING_BOUND_OUT_P1),
+        (&[("P2.java", MISSING_BOUND_P2)][..], MISSING_BOUND_OUT_P2),
+        (
+            &[("P3.java", MISSING_BOUND_P3), ("P4.java", MISSING_BOUND_P4)][..],
+            MISSING_BOUND_OUT_P3_P4,
+        ),
+        (
+            &[("P4.java", MISSING_BOUND_P4), ("P3.java", MISSING_BOUND_P3)][..],
+            MISSING_BOUND_OUT_P4_P3,
+        ),
+        (&[("P5.java", MISSING_BOUND_P5)][..], MISSING_BOUND_OUT_P5),
+        (&[("P6.java", MISSING_BOUND_P6)][..], MISSING_BOUND_OUT_P6),
+    ] {
+        let Some(text) = missing_bound_ecj_output(units) else {
+            return;
+        };
+        assert_eq!(text, expected, "{units:?}");
+    }
+}
+
+const MISSING_BOUND_P1: &str = r#"class P1 {
+    void m() {
+        class L {
+            Object f = pd.G.use();
+            class Inner extends pd.B {}
+        }
+    }
+    int f() {
+    }
+}
+"#;
+
+const MISSING_BOUND_P2: &str = r#"class P2 {
+    void m() {
+        class L1 extends pd.B {}
+        class L2 extends pd.E {}
+    }
+    int f() {
+    }
+}
+"#;
+
+const MISSING_BOUND_P3: &str = r#"class P3 extends pd.D {}
+"#;
+
+const MISSING_BOUND_P4: &str = r#"class P4 extends pd.B.Inner {}
+"#;
+
+const MISSING_BOUND_P5: &str = r#"class P5 {
+    void m() {
+        class L1 {}
+        class L2 extends L1 {}
+        class L3 extends pd.B {}
+    }
+    int f() {
+    }
+}
+"#;
+
+const MISSING_BOUND_P6: &str = r#"class P6 {
+    void m() {
+        class L extends pd.D {}
+    }
+}
+class P7 extends pd.B {}
+"#;
+
+const MISSING_BOUND_OUT_P1: &str = r#"----------
+1. ERROR in P1.java (at line 1)
+	class P1 {
+	^
+The type pc.M cannot be resolved. It is indirectly referenced from required type pd.B
+----------
+2. ERROR in P1.java (at line 4)
+	Object f = pd.G.use();
+	           ^^^^^^^^^^
+Type mismatch: cannot convert from void to Object
+----------
+3. ERROR in P1.java (at line 5)
+	class Inner extends pd.B {}
+	      ^^^^^
+The hierarchy of the type Inner is inconsistent
+----------
+3 problems (3 errors)
+"#;
+
+const MISSING_BOUND_OUT_P2: &str = r#"----------
+1. ERROR in P2.java (at line 1)
+	class P2 {
+	^
+The type pc.M cannot be resolved. It is indirectly referenced from required type pd.B
+----------
+2. ERROR in P2.java (at line 1)
+	class P2 {
+	^
+The type pc.N cannot be resolved. It is indirectly referenced from required type pd.E
+----------
+3. ERROR in P2.java (at line 3)
+	class L1 extends pd.B {}
+	      ^^
+The hierarchy of the type L1 is inconsistent
+----------
+4. ERROR in P2.java (at line 4)
+	class L2 extends pd.E {}
+	      ^^
+The hierarchy of the type L2 is inconsistent
+----------
+4 problems (4 errors)
+"#;
+
+const MISSING_BOUND_OUT_P3_P4: &str = r#"----------
+1. ERROR in P3.java (at line 1)
+	class P3 extends pd.D {}
+	      ^^
+The hierarchy of the type P3 is inconsistent
+----------
+----------
+2. ERROR in P4.java (at line 1)
+	class P4 extends pd.B.Inner {}
+	      ^^
+The hierarchy of the type P4 is inconsistent
+----------
+2 problems (2 errors)
+"#;
+
+const MISSING_BOUND_OUT_P4_P3: &str = r#"----------
+1. ERROR in P4.java (at line 1)
+	class P4 extends pd.B.Inner {}
+	^
+The type pc.M cannot be resolved. It is indirectly referenced from required type pd.B
+----------
+2. ERROR in P4.java (at line 1)
+	class P4 extends pd.B.Inner {}
+	      ^^
+The hierarchy of the type P4 is inconsistent
+----------
+----------
+3. ERROR in P3.java (at line 1)
+	class P3 extends pd.D {}
+	      ^^
+The hierarchy of the type P3 is inconsistent
+----------
+3 problems (3 errors)
+"#;
+
+const MISSING_BOUND_OUT_P5: &str = r#"----------
+1. ERROR in P5.java (at line 1)
+	class P5 {
+	^
+The type pc.M cannot be resolved. It is indirectly referenced from required type pd.B
+----------
+2. ERROR in P5.java (at line 5)
+	class L3 extends pd.B {}
+	      ^^
+The hierarchy of the type L3 is inconsistent
+----------
+2 problems (2 errors)
+"#;
+
+const MISSING_BOUND_OUT_P6: &str = r#"----------
+1. ERROR in P6.java (at line 1)
+	class P6 {
+	^
+The type pc.M cannot be resolved. It is indirectly referenced from required type pd.B
+----------
+2. ERROR in P6.java (at line 3)
+	class L extends pd.D {}
+	      ^
+The hierarchy of the type L is inconsistent
+----------
+3. ERROR in P6.java (at line 6)
+	class P7 extends pd.B {}
+	      ^^
+The hierarchy of the type P7 is inconsistent
+----------
+3 problems (3 errors)
+"#;
+
+const MISSING_BOUND_Y1: &str = r#"class Y extends X {}
+"#;
+
+const MISSING_BOUND_X1: &str = r#"class X extends pd.B {}
+"#;
+
+const MISSING_BOUND_Y2: &str = r#"class Y2 {
+    void m() {
+        class L extends X {}
+    }
+    int f() {
+    }
+}
+"#;
+
+const MISSING_BOUND_OUT_Y1_X1: &str = r#"----------
+1. ERROR in Y1.java (at line 1)
+	class Y extends X {}
+	^
+The type pc.M cannot be resolved. It is indirectly referenced from required type pd.B
+----------
+2. ERROR in Y1.java (at line 1)
+	class Y extends X {}
+	      ^
+The hierarchy of the type Y is inconsistent
+----------
+----------
+3. ERROR in X1.java (at line 1)
+	class X extends pd.B {}
+	      ^
+The hierarchy of the type X is inconsistent
+----------
+3 problems (3 errors)
+"#;
+
+const MISSING_BOUND_OUT_X1_Y1: &str = r#"----------
+1. ERROR in X1.java (at line 1)
+	class X extends pd.B {}
+	^
+The type pc.M cannot be resolved. It is indirectly referenced from required type pd.B
+----------
+2. ERROR in X1.java (at line 1)
+	class X extends pd.B {}
+	      ^
+The hierarchy of the type X is inconsistent
+----------
+----------
+3. ERROR in Y1.java (at line 1)
+	class Y extends X {}
+	      ^
+The hierarchy of the type Y is inconsistent
+----------
+3 problems (3 errors)
+"#;
+
+const MISSING_BOUND_OUT_Y2_X1: &str = r#"----------
+1. ERROR in Y2.java (at line 3)
+	class L extends X {}
+	      ^
+The hierarchy of the type L is inconsistent
+----------
+2. ERROR in Y2.java (at line 5)
+	int f() {
+	    ^^^
+This method must return a result of type int
+----------
+----------
+3. ERROR in X1.java (at line 1)
+	class X extends pd.B {}
+	^
+The type pc.M cannot be resolved. It is indirectly referenced from required type pd.B
+----------
+4. ERROR in X1.java (at line 1)
+	class X extends pd.B {}
+	      ^
+The hierarchy of the type X is inconsistent
+----------
+4 problems (4 errors)
 "#;
 
 #[test]
