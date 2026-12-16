@@ -3484,7 +3484,12 @@ fn enclosing_receiver_map(
 ) {
     let mut cur = owner;
     let mut outer = outer;
+    let mut depth = 0;
     while n.sources.has_outer_instance(n.model, cur) {
+        depth += 1;
+        if depth > 64 {
+            break;
+        }
         let Some(o) = n.sources.outer_class(n.model, cur) else {
             return;
         };

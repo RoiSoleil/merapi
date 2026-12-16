@@ -1389,10 +1389,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let mark = self.diags.len();
                 let found_mark = crate::find::mark();
                 let nested_mark = self.cx.nested.borrow().len();
+                let saved_bindings = self.take_bindings();
                 let failed = self.javac_recover_mref(&m);
                 self.diags.truncate(mark);
                 crate::find::truncate(found_mark);
                 self.cx.nested.borrow_mut().truncate(nested_mark);
+                self.bindings = saved_bindings;
                 if failed {
                     return true;
                 }
@@ -1422,7 +1424,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.diags.extend(std::mem::take(&mut fork.diags));
                 }
                 ast::Expr::MethodRef(m) => {
+                    let saved_bindings = self.take_bindings();
                     let _ = self.javac_recover_mref(&m);
+                    self.bindings = saved_bindings;
                 }
                 ast::Expr::ConditionalExpr(c) => {
                     let saved = self.take_bindings();
