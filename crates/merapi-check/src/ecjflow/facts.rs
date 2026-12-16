@@ -2155,6 +2155,9 @@ impl Collect<'_> {
             }
             ExprKind::Assign { target, .. } => self.ntype(target),
             ExprKind::Let { expr, .. } => self.ntype_with(expr, inference),
+            ExprKind::Seq { then, .. } if matches!(then.kind, ExprKind::Lambda(_)) => {
+                NType::other()
+            }
             ExprKind::Lambda(_) | ExprKind::MethodRef(_) => NType::other(),
             ExprKind::ClassLit(_) => {
                 let mut nt = n.from_type(&e.ty);
