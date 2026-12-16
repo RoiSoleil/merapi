@@ -481,7 +481,7 @@ pub type EcjConcreteInherited = FxHashMap<ClassId, Vec<(MethodId, Type, Vec<(Met
 pub type EcjCallTypeArgs =
     FxHashMap<FileId, FxHashMap<TextSize, (ClassId, Symbol, Symbol, Vec<Type>)>>;
 
-type EcjIndirectOrder = (u64, u8, TextSize, u8, String, TextSize);
+pub(crate) type EcjIndirectOrder = (u64, u8, TextSize, u8, String, TextSize);
 
 pub(crate) const ECJ_INDIRECT_RESOLUTION: u8 = 3;
 pub(crate) const ECJ_INDIRECT_ANALYSIS: u8 = 4;

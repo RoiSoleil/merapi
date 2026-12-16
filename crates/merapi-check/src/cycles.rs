@@ -61,8 +61,9 @@ struct Checker<'a> {
     ecj_state: Vec<u8>,
     ecj_tag: Vec<bool>,
     ecj_tag_binaries: rustc_hash::FxHashSet<ClassId>,
-    ecj_parents_resolved: rustc_hash::FxHashSet<ClassId>,
+    ecj_parents_resolved: rustc_hash::FxHashSet<(ClassId, Option<usize>)>,
     ecj_unit: usize,
+    ecj_local: Option<merapi_span::TextSize>,
     out: Cycles,
 }
 
@@ -1228,7 +1229,8 @@ impl Checker<'_> {
     }
 
     fn ecj_resolve_parents(&mut self, class: ClassId, tolerate: bool) {
-        if !self.ecj_parents_resolved.insert(class) {
+        let unit = self.ecj_local.map(|_| self.ecj_unit);
+        if !self.ecj_parents_resolved.insert((class, unit)) {
             return;
         }
         let Ok(info) = self.model.complete(class) else {
@@ -1244,7 +1246,31 @@ impl Checker<'_> {
             let mut missing = Vec::new();
             crate::enter::collect_unresolved_classes(self.model, &parent, &mut missing);
             for m in missing {
-                if tolerate || crate::find::active() {
+                if let Some(pos) = self.ecj_local {
+                    let types = crate::types::Types::new(self.model, &self.sources.syms);
+                    let mut d = Diagnostic::error(messages::INDIRECTLY_REFERENCED_MISSING_TYPE)
+                        .arg(types.raw_class_name(m))
+                        .arg(types.raw_class_name(class));
+                    if !tolerate && !crate::find::active() {
+                        let file = self.sources.files[self.ecj_unit].file;
+                        d = d.at(merapi_span::Span::new(
+                            file,
+                            merapi_span::TextRange::new(
+                                merapi_span::TextSize::from(0),
+                                merapi_span::TextSize::from(0),
+                            ),
+                        ));
+                    }
+                    let order = (
+                        (1u64 << 60) | ((self.ecj_unit as u64) << 32),
+                        crate::enter::ECJ_INDIRECT_RESOLUTION,
+                        merapi_span::TextSize::from(0),
+                        0,
+                        String::new(),
+                        pos,
+                    );
+                    self.sources.ecj_indirect_first(m, order, d);
+                } else if tolerate || crate::find::active() {
                     self.sources.ecj_indirect_silence(m);
                 } else {
                     let types = crate::types::Types::new(self.model, &self.sources.syms);
@@ -1303,6 +1329,7 @@ impl Checker<'_> {
                         }
                     }
                     Res::Binary(bid) => {
+                        self.ecj_resolve_parents(bid, false);
                         if self.ecj_tag_binaries.contains(&bid) {
                             self.ecj_tag[c] = true;
                         } else {
@@ -1493,6 +1520,7 @@ impl Sources {
             ecj_tag_binaries: rustc_hash::FxHashSet::default(),
             ecj_parents_resolved: rustc_hash::FxHashSet::default(),
             ecj_unit: 0,
+            ecj_local: None,
             out: Cycles {
                 cyclic: vec![false; n],
                 bad_supertype: vec![false; n],
@@ -1544,6 +1572,19 @@ impl Sources {
             }
             for c in order {
                 checker.ecj_unit = self.classes()[c].file;
+                checker.ecj_local = {
+                    let classes = self.classes();
+                    let mut at = Some(c);
+                    let mut local = None;
+                    while let Some(i) = at {
+                        if matches!(classes[i].kind, NestKind::Local | NestKind::Anonymous) {
+                            local = Some(classes[c].node.range.start());
+                            break;
+                        }
+                        at = classes[i].outer;
+                    }
+                    local
+                };
                 if self.classes()[c].kind == NestKind::Local {
                     let _read = self.local_enter_unit(model, c);
                     checker.ecj_visit(c);

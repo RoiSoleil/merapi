@@ -18254,6 +18254,291 @@ The method bar() is undefined for the type G
 6 problems (6 errors)
 "#;
 
+fn missing_bound_ecj_output(units: &[(&str, &str)]) -> Option<String> {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return None;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let mut lib_files = Vec::new();
+    for (name, text) in [
+        ("pc/M.java", "package pc; public class M {}"),
+        (
+            "pd/B.java",
+            "package pd; public class B extends pc.M { public static class Inner {} }",
+        ),
+        ("pd/D.java", "package pd; public class D extends B {}"),
+        (
+            "pd/G.java",
+            "package pd; public class G<T extends pc.M> { public static void use() {} }",
+        ),
+    ] {
+        let path = root.join("ls").join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        lib_files.push(path);
+    }
+    let status = Command::new(jdk.javac())
+        .args(["-d", "lib"])
+        .args(&lib_files)
+        .current_dir(root)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::fs::remove_file(root.join("lib/pc/M.class")).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    for (name, text) in units {
+        std::fs::write(root.join("src").join(name), text).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(root.join("src"))
+        .env("JAVA_HOME", &jdk.home)
+        .args([
+            "--mode=ecj",
+            "-21",
+            "-cp",
+            "../lib",
+            "-d",
+            "none",
+            "-proceedOnError",
+        ])
+        .args(units.iter().map(|(name, _)| *name))
+        .output()
+        .unwrap();
+    let text = decode(&output.stdout) + &decode(&output.stderr);
+    Some(normalize_paths(text, &root.join("src")))
+}
+
+#[test]
+fn missing_supertype_of_binary_qualifier_is_reported_like_ecj() {
+    for (units, expected) in [
+        (&[("X.java", MISSING_BOUND_X)][..], MISSING_BOUND_OUT_X),
+        (&[("C2.java", MISSING_BOUND_C2)][..], MISSING_BOUND_OUT_C2),
+        (
+            &[("X.java", MISSING_BOUND_X), ("Y.java", MISSING_BOUND_Y)][..],
+            MISSING_BOUND_OUT_X_Y,
+        ),
+    ] {
+        let Some(text) = missing_bound_ecj_output(units) else {
+            return;
+        };
+        assert_eq!(text, expected, "{units:?}");
+    }
+}
+
+#[test]
+fn missing_supertypes_of_local_classes_follow_body_order_like_ecj() {
+    for (units, expected) in [
+        (
+            &[("L1.java", MISSING_BOUND_L1), ("L2.java", MISSING_BOUND_L2)][..],
+            MISSING_BOUND_OUT_L1_L2,
+        ),
+        (
+            &[("L2.java", MISSING_BOUND_L2), ("L1.java", MISSING_BOUND_L1)][..],
+            MISSING_BOUND_OUT_L2_L1,
+        ),
+        (&[("L3.java", MISSING_BOUND_L3)][..], MISSING_BOUND_OUT_L3),
+        (
+            &[("U1.java", MISSING_BOUND_U1), ("U2.java", MISSING_BOUND_U2)][..],
+            MISSING_BOUND_OUT_U1_U2,
+        ),
+    ] {
+        let Some(text) = missing_bound_ecj_output(units) else {
+            return;
+        };
+        assert_eq!(text, expected, "{units:?}");
+    }
+}
+
+const MISSING_BOUND_C2: &str = r#"class C2 extends pd.B.Inner {}
+"#;
+
+const MISSING_BOUND_L1: &str = r#"class L1 {
+    void m() {
+        class L extends pd.B {}
+        new L();
+    }
+    int f() {
+        int unused;
+    }
+}
+"#;
+
+const MISSING_BOUND_L2: &str = r#"class L2 {
+    void m() {
+        class L extends pd.B {}
+    }
+    int f() {
+    }
+}
+"#;
+
+const MISSING_BOUND_L3: &str = r#"class L3 {
+    void m() {
+        class L {
+            class N extends pd.B {}
+        }
+    }
+    int f() {
+    }
+}
+"#;
+
+const MISSING_BOUND_U1: &str = r#"class U1 {
+    void m() {
+        pd.G.use();
+        pd.G<String> g = null;
+    }
+}
+"#;
+
+const MISSING_BOUND_U2: &str = r#"class U2 {
+    void m() {
+        class L extends pd.B {}
+        new L();
+    }
+}
+"#;
+
+const MISSING_BOUND_X: &str = r#"class X extends pd.B.Inner {}
+"#;
+
+const MISSING_BOUND_Y: &str = r#"class Y extends pd.D {}
+"#;
+
+const MISSING_BOUND_OUT_X: &str = r#"----------
+1. ERROR in X.java (at line 1)
+	class X extends pd.B.Inner {}
+	^
+The type pc.M cannot be resolved. It is indirectly referenced from required type pd.B
+----------
+2. ERROR in X.java (at line 1)
+	class X extends pd.B.Inner {}
+	      ^
+The hierarchy of the type X is inconsistent
+----------
+2 problems (2 errors)
+"#;
+
+const MISSING_BOUND_OUT_C2: &str = r#"----------
+1. ERROR in C2.java (at line 1)
+	class C2 extends pd.B.Inner {}
+	^
+The type pc.M cannot be resolved. It is indirectly referenced from required type pd.B
+----------
+2. ERROR in C2.java (at line 1)
+	class C2 extends pd.B.Inner {}
+	      ^^
+The hierarchy of the type C2 is inconsistent
+----------
+2 problems (2 errors)
+"#;
+
+const MISSING_BOUND_OUT_X_Y: &str = r#"----------
+1. ERROR in X.java (at line 1)
+	class X extends pd.B.Inner {}
+	^
+The type pc.M cannot be resolved. It is indirectly referenced from required type pd.B
+----------
+2. ERROR in X.java (at line 1)
+	class X extends pd.B.Inner {}
+	      ^
+The hierarchy of the type X is inconsistent
+----------
+----------
+3. ERROR in Y.java (at line 1)
+	class Y extends pd.D {}
+	      ^
+The hierarchy of the type Y is inconsistent
+----------
+3 problems (3 errors)
+"#;
+
+const MISSING_BOUND_OUT_L1_L2: &str = r#"----------
+1. ERROR in L1.java (at line 1)
+	class L1 {
+	^
+The type pc.M cannot be resolved. It is indirectly referenced from required type pd.B
+----------
+2. ERROR in L1.java (at line 3)
+	class L extends pd.B {}
+	      ^
+The hierarchy of the type L is inconsistent
+----------
+----------
+3. ERROR in L2.java (at line 3)
+	class L extends pd.B {}
+	      ^
+The hierarchy of the type L is inconsistent
+----------
+4. ERROR in L2.java (at line 5)
+	int f() {
+	    ^^^
+This method must return a result of type int
+----------
+4 problems (4 errors)
+"#;
+
+const MISSING_BOUND_OUT_L2_L1: &str = r#"----------
+1. ERROR in L2.java (at line 1)
+	class L2 {
+	^
+The type pc.M cannot be resolved. It is indirectly referenced from required type pd.B
+----------
+2. ERROR in L2.java (at line 3)
+	class L extends pd.B {}
+	      ^
+The hierarchy of the type L is inconsistent
+----------
+----------
+3. ERROR in L1.java (at line 3)
+	class L extends pd.B {}
+	      ^
+The hierarchy of the type L is inconsistent
+----------
+4. ERROR in L1.java (at line 6)
+	int f() {
+	    ^^^
+This method must return a result of type int
+----------
+4 problems (4 errors)
+"#;
+
+const MISSING_BOUND_OUT_L3: &str = r#"----------
+1. ERROR in L3.java (at line 1)
+	class L3 {
+	^
+The type pc.M cannot be resolved. It is indirectly referenced from required type pd.B
+----------
+2. ERROR in L3.java (at line 4)
+	class N extends pd.B {}
+	      ^
+The hierarchy of the type N is inconsistent
+----------
+2 problems (2 errors)
+"#;
+
+const MISSING_BOUND_OUT_U1_U2: &str = r#"----------
+1. ERROR in U1.java (at line 1)
+	class U1 {
+	^
+The type pc.M cannot be resolved. It is indirectly referenced from required type pd.G
+----------
+2. ERROR in U1.java (at line 4)
+	pd.G<String> g = null;
+	     ^^^^^^
+Bound mismatch: The type String is not a valid substitute for the bounded parameter <T extends M> of the type G<T>
+----------
+----------
+3. ERROR in U2.java (at line 3)
+	class L extends pd.B {}
+	      ^
+The hierarchy of the type L is inconsistent
+----------
+3 problems (3 errors)
+"#;
+
 #[test]
 fn missing_binary_superclass_behind_found_member_is_silent_like_ecj() {
     for (first, first_text, expected) in [
