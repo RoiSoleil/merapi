@@ -189,6 +189,7 @@ impl<'a> Walker<'a> {
             .cloned()
             .unwrap_or_else(NType::other);
         if s.kind() == NEW_EXPR
+            && !self.type_use()
             && let NKind::Class { args, .. } = &mut nt.kind
             && !args.is_empty()
             && s.children()

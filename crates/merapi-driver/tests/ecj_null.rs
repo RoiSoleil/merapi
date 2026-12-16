@@ -158,6 +158,37 @@ public class P {
 }
 "#;
 
+const INFERRED_POLY_ARGUMENTS: &str = r#"import java.util.*;
+import java.util.function.*;
+import org.eclipse.jdt.annotation.*;
+
+class S2<@Nullable T> { S2(T t) {} }
+class Box<T> { Box(T t) {} }
+
+public class I {
+    static <T> @NonNull T req(@Nullable T obj) { if (obj == null) throw new NullPointerException(); return obj; }
+    static <T> List<T> of(T t) { return new ArrayList<>(); }
+    static <T, U> U apply(T t, Function<T, U> f) { return f.apply(t); }
+    static <U> U get(Supplier<U> s) { return s.get(); }
+    static @NonNull Integer nn(String s) { return 1; }
+    static @Nullable Integer nl(String s) { return null; }
+    @Nullable String inst() { return null; }
+
+    void m(@Nullable String ns) {
+        @NonNull List<@Nullable String> a = req(of("1"));
+        @NonNull List<@Nullable String> b = req(new ArrayList<>());
+        S2<@NonNull String> c = new S2<>("x");
+        Box<@NonNull String> d = new Box<>(ns);
+        var e = new Box<>(ns);
+        Box<@NonNull String> f = e;
+        @NonNull Integer g = apply("x", s -> nn(s));
+        @NonNull Integer h = apply("x", s -> nl(s));
+        @NonNull Integer i = apply("x", I::nl);
+        @NonNull String j = get(this::inst);
+    }
+}
+"#;
+
 const VARARGS_TARGETS: &str = r#"import java.util.*;
 import org.eclipse.jdt.annotation.*;
 @NonNullByDefault
@@ -1888,6 +1919,40 @@ fn null_against_captures_and_bounded_type_variables_follows_ecj() {
             "\t<T extends A> T a5() { return null; }",
             "\t                              ^^^^",
             "Null type mismatch (type annotations): 'null' is not compatible to the free type variable 'T'",
+        ]
+    );
+}
+
+#[test]
+fn diamonds_and_functional_arguments_infer_nullness_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "I", INFERRED_POLY_ARGUMENTS),
+        [
+            "\tS2<@NonNull String> c = new S2<>(\"x\");",
+            "\t   ^^^^^^^^^^^^^^^",
+            "Null constraint mismatch: The type '@NonNull String' is not a valid substitute for the type parameter '@Nullable T'",
+            "\tS2<@NonNull String> c = new S2<>(\"x\");",
+            "\t                        ^^^^^^^^^^^^^",
+            "Null type mismatch (type annotations): required 'S2<@NonNull String>' but this expression has type '@NonNull S2<@Nullable String>'",
+            "\tBox<@NonNull String> d = new Box<>(ns);",
+            "\t                                   ^^",
+            "Null type mismatch (type annotations): required '@NonNull String' but this expression has type '@Nullable String'",
+            "\tBox<@NonNull String> f = e;",
+            "\t                         ^",
+            "Null type mismatch (type annotations): required 'Box<@NonNull String>' but this expression has type '@NonNull Box<@Nullable String>'",
+            "\t@NonNull Integer h = apply(\"x\", s -> nl(s));",
+            "\t                     ^^^^^^^^^^^^^^^^^^^^^^",
+            "Null type safety (type annotations): The expression of type 'Integer' needs unchecked conversion to conform to '@NonNull Integer'",
+            "\t@NonNull Integer i = apply(\"x\", I::nl);",
+            "\t                     ^^^^^^^^^^^^^^^^^",
+            "Null type safety (type annotations): The expression of type 'Integer' needs unchecked conversion to conform to '@NonNull Integer'",
+            "\t@NonNull String j = get(this::inst);",
+            "\t                    ^^^^^^^^^^^^^^^",
+            "Null type safety (type annotations): The expression of type 'String' needs unchecked conversion to conform to '@NonNull String'",
         ]
     );
 }

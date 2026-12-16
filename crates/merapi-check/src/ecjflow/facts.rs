@@ -2050,6 +2050,15 @@ impl Collect<'_> {
                 None => n.from_type(&e.ty),
             },
             ExprKind::New { .. } | ExprKind::NewArray { .. } | ExprKind::ArrayLiteral { .. } => {
+                if n.type_use
+                    && self.is_diamond(e)
+                    && let Some((_, mut ret, _)) = self.null_call_types(e)
+                {
+                    if inference {
+                        ret.tag &= !NONNULL;
+                    }
+                    return ret;
+                }
                 let mut nt = n.from_type(&e.ty);
                 for (c, path, _, _) in &e.annos {
                     let tag = n.anno_tag(c.ty);
@@ -2137,6 +2146,98 @@ impl Collect<'_> {
             .and_then(ast::LocalVarDecl::cast)
             .and_then(|d| d.ty())
             .is_some_and(|t| matches!(t, ast::Type::ClassType(c) if crate::attr::is_var(&c)))
+    }
+
+    fn lambda_return_bound<'e>(
+        &self,
+        n: &Nulls<'_>,
+        l: &'e crate::ir::Lambda,
+        target: &NType,
+    ) -> Option<(NType, &'e Expr)> {
+        if !l.expression {
+            return None;
+        }
+        let body = match l.body.stmts.as_slice() {
+            [
+                Stmt {
+                    kind: StmtKind::Return(Some(x)) | StmtKind::Expr(x),
+                    ..
+                },
+            ] => x,
+            _ => return None,
+        };
+        let mn = n.method(l.func.iface, l.func.sam_name, l.func.sam_desc)?;
+        if matches!(mn.ret.kind, NKind::Void) {
+            return None;
+        }
+        let sup = n.as_super(target, mn.owner)?;
+        let NKind::Class { args, .. } = &sup.kind else {
+            return None;
+        };
+        let args = n.non_wildcard_args(mn.owner, args)?;
+        let map: Vec<_> = n.class_params(mn.owner).into_iter().zip(args).collect();
+        Some((n.subst(&mn.ret, &map), body))
+    }
+
+    fn mref_return_bound(
+        &self,
+        n: &Nulls<'_>,
+        m: &crate::ir::MethodRef,
+        target: &NType,
+    ) -> Option<(NType, NType)> {
+        if m.method.name.as_str() == "<init>" {
+            return None;
+        }
+        let provided = n
+            .method(m.method.owner, m.method.name, m.method.descriptor)?
+            .ret
+            .clone();
+        if has_type_var(&provided) || matches!(provided.kind, NKind::Void | NKind::Prim(_)) {
+            return None;
+        }
+        let mn = n.method(m.func.iface, m.func.sam_name, m.func.sam_desc)?;
+        if matches!(mn.ret.kind, NKind::Void) {
+            return None;
+        }
+        let sup = n.as_super(target, mn.owner)?;
+        let NKind::Class { args, .. } = &sup.kind else {
+            return None;
+        };
+        let args = n.non_wildcard_args(mn.owner, args)?;
+        let map: Vec<_> = n.class_params(mn.owner).into_iter().zip(args).collect();
+        Some((n.subst(&mn.ret, &map), provided))
+    }
+
+    fn is_diamond(&self, e: &Expr) -> bool {
+        use merapi_syntax::ast::{self, AstNode};
+        if !matches!(e.kind, ExprKind::New { .. }) {
+            return false;
+        }
+        let Some(n) = self.nulls else {
+            return false;
+        };
+        let Some(node) = n
+            .sources
+            .class_index(self.class)
+            .and_then(|i| n.sources.class_node(i))
+        else {
+            return false;
+        };
+        if !node.text_range().contains(e.pos) {
+            return false;
+        }
+        let Some(tok) = node.token_at_offset(e.pos).right_biased() else {
+            return false;
+        };
+        tok.parent_ancestors()
+            .filter_map(ast::NewExpr::cast)
+            .find(|c| {
+                crate::attr::pref(c.syntax()) == e.pos
+                    || crate::unused::trimmed_range(c.syntax()).start() == e.pos
+            })
+            .and_then(|c| c.ty())
+            .and_then(|t| t.type_arguments())
+            .is_some_and(|a| a.is_diamond())
     }
 
     fn explicit_type_args(&self, e: &Expr) -> bool {
@@ -2241,25 +2342,47 @@ impl Collect<'_> {
             }
             ExprKind::New { ctor, .. } => {
                 let mn = n.method(ctor.owner, ctor.name, ctor.descriptor)?;
-                let mut nt = n.from_type(&e.ty);
-                for (c, path, _, _) in &e.annos {
-                    let tag = n.anno_tag(c.ty);
-                    n.place(&mut nt, path, tag, Some(c.ty));
-                }
-                let params = n.class_params(mn.owner);
-                let map = match nt.kind {
-                    NKind::Class { args, .. } if args.len() == params.len() => {
-                        params.into_iter().zip(args).collect()
+                if n.type_use && self.is_diamond(e) {
+                    let params = n.class_params(mn.owner);
+                    let mut tparams = params.clone();
+                    tparams.extend(mn.type_params.iter().copied());
+                    let ret = NType {
+                        tag: NONNULL,
+                        anno: None,
+                        kind: NKind::Class {
+                            class: mn.owner,
+                            args: params
+                                .iter()
+                                .map(|v| n.from_type(&Type::TypeVar(*v)))
+                                .collect(),
+                            outer: None,
+                        },
+                    };
+                    let mut diamond = (*mn).clone();
+                    diamond.ret = ret;
+                    diamond.type_params = tparams;
+                    (std::rc::Rc::new(diamond), Vec::new())
+                } else {
+                    let mut nt = n.from_type(&e.ty);
+                    for (c, path, _, _) in &e.annos {
+                        let tag = n.anno_tag(c.ty);
+                        n.place(&mut nt, path, tag, Some(c.ty));
                     }
-                    _ => Vec::new(),
-                };
-                (mn, map)
+                    let params = n.class_params(mn.owner);
+                    let map = match nt.kind {
+                        NKind::Class { args, .. } if args.len() == params.len() => {
+                            params.into_iter().zip(args).collect()
+                        }
+                        _ => Vec::new(),
+                    };
+                    (mn, map)
+                }
             }
             _ => return None,
         };
         let mut map = map;
         if !mn.type_params.is_empty()
-            && let ExprKind::Invoke { args, .. } = &e.kind
+            && let ExprKind::Invoke { args, .. } | ExprKind::New { args, .. } = &e.kind
         {
             let explicit = self.explicit_type_args(e);
             let target = self.null_targets.borrow().get(&e.pos).cloned();
@@ -2298,6 +2421,23 @@ impl Collect<'_> {
                 }
                 for (p, a) in &pairs {
                     let p = n.subst(p, &map);
+                    if let ExprKind::Lambda(l) = &a.kind {
+                        if let Some((ret, body)) = self.lambda_return_bound(n, l, &p) {
+                            let provided = self.ntype_with(body, true);
+                            if !matches!(provided.kind, NKind::Other | NKind::Null) {
+                                inf.fixing = false;
+                                inf.reduce(&ret, &provided, Rel::Lower);
+                            }
+                        }
+                        continue;
+                    }
+                    if let ExprKind::MethodRef(m) = &a.kind {
+                        if let Some((ret, provided)) = self.mref_return_bound(n, m, &p) {
+                            inf.fixing = false;
+                            inf.reduce(&ret, &provided, Rel::Lower);
+                        }
+                        continue;
+                    }
                     let provided = self.ntype_with(a, true);
                     if let Some((lowers, contained)) = self.null_lowers.borrow().get(&a.pos) {
                         if !(*contained && matches!(p.kind, NKind::Var(_))) {
@@ -2461,6 +2601,10 @@ impl Collect<'_> {
                                 }
                             } else if !mentions_vars(d, &mn.type_params) {
                                 targets.entry(a.pos).or_insert_with(|| p.clone());
+                            } else if matches!(a.kind, ExprKind::Lambda(_) | ExprKind::MethodRef(_))
+                                && !mentions_vars(p, &mn.type_params)
+                            {
+                                targets.insert(a.pos, p.clone());
                             }
                         }
                     }
@@ -2812,12 +2956,23 @@ impl<'n, 'a> Inference<'n, 'a> {
             .iter()
             .map(|p| {
                 let p = match &p.kind {
-                    NKind::Var(v) if p.tag & MASK == 0 => self
+                    NKind::Var(v) => self
                         .vars
                         .iter()
                         .find(|s| s.var == *v)
+                        .filter(|_| !seeded.iter().any(|(sv, _)| sv == v) || p.tag & MASK == 0)
                         .and_then(|s| s.bounds[s.declared..].iter().find(|b| b.rel == Rel::Upper))
-                        .map_or_else(|| self.n.subst(p, &seeded), |b| b.ty.clone()),
+                        .map_or_else(
+                            || self.n.subst(p, &seeded),
+                            |b| {
+                                let mut t = b.ty.clone();
+                                if p.tag & MASK != 0 {
+                                    t.tag = p.tag;
+                                    t.anno = p.anno;
+                                }
+                                t
+                            },
+                        ),
                     _ => {
                         let mut open = seeded.clone();
                         for s in &self.vars {
