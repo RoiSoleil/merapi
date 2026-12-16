@@ -110,6 +110,8 @@ pub struct NullCall {
     pub readable: String,
     pub legacy: Option<(String, String)>,
     pub generic: bool,
+    pub bound_problems: Vec<(String, String)>,
+    pub poly: bool,
 }
 
 pub struct NullField {
@@ -972,6 +974,7 @@ struct Collect<'a> {
     null_bits: u32,
     null_targets: std::cell::RefCell<FxHashMap<TextSize, NType>>,
     null_lowers: std::cell::RefCell<FxHashMap<TextSize, (Vec<NType>, bool)>>,
+    null_bound_problems: std::cell::RefCell<FxHashMap<TextSize, Vec<(String, String)>>>,
     null_return: Option<NType>,
     null_yield: Option<NType>,
     class: ClassId,
@@ -2544,6 +2547,35 @@ impl Collect<'_> {
                     self.null_lowers.borrow_mut().insert(e.pos, lowers);
                 }
                 map.extend(inf.resolve());
+                let problems: Vec<(String, String)> = mn
+                    .type_params
+                    .iter()
+                    .filter_map(|v| {
+                        let (_, arg) = map.iter().find(|(w, _)| w == v)?;
+                        let NKind::Var(w) = arg.kind else {
+                            return None;
+                        };
+                        if mn.type_params.contains(&w)
+                            || !super::nullbounds::plain_bound_problem(n, *v, arg, &map)
+                        {
+                            return None;
+                        }
+                        let class_map: Vec<_> = map
+                            .iter()
+                            .filter(|(w, _)| !mn.type_params.contains(w))
+                            .cloned()
+                            .collect();
+                        Some((
+                            n.render_var_substituted(*v, &class_map, true),
+                            n.render(arg, true),
+                        ))
+                    })
+                    .collect();
+                if !problems.is_empty() {
+                    self.null_bound_problems
+                        .borrow_mut()
+                        .insert(e.pos, problems);
+                }
             } else if explicit {
                 let mut bindings: Vec<Binding> = Vec::new();
                 let ret = n.subst(&mn.ret, &map);
@@ -2705,6 +2737,12 @@ impl Collect<'_> {
                         readable,
                         legacy,
                         generic: !mn.type_params.is_empty(),
+                        bound_problems: self
+                            .null_bound_problems
+                            .borrow_mut()
+                            .remove(&e.pos)
+                            .unwrap_or_default(),
+                        poly: !mn.type_params.is_empty() && mentions_vars(&mn.ret, &mn.type_params),
                     });
                 }
             }
@@ -3613,6 +3651,7 @@ pub fn collect(
                 null_bits: 0,
                 null_targets: Default::default(),
                 null_lowers: Default::default(),
+                null_bound_problems: Default::default(),
                 null_return: None,
                 null_yield: None,
                 class: unit.class,
@@ -3652,6 +3691,7 @@ pub fn collect(
                         }),
                         null_targets: Default::default(),
                         null_lowers: Default::default(),
+                        null_bound_problems: Default::default(),
                         null_return: None,
                         null_yield: None,
                         class: unit.class,
@@ -3684,6 +3724,7 @@ pub fn collect(
                         null_bits: nulls.map_or(0, |n| n.class_default(unit.class)),
                         null_targets: Default::default(),
                         null_lowers: Default::default(),
+                        null_bound_problems: Default::default(),
                         null_return: None,
                         null_yield: None,
                         class: unit.class,

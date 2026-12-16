@@ -503,79 +503,15 @@ impl Bounds<'_, '_> {
     }
 
     fn plain_bound_problem(&self, v: TypeVarId, arg: &NType, map: &[(TypeVarId, NType)]) -> bool {
-        let (class_bound, interfaces) = self.n.var_bounds(v);
-        let mut problem = false;
-        if class_bound.as_ref().is_some_and(|c| !self.n.is_object(c)) {
-            problem |= self.null_bound_check(v, arg, map);
-        }
-        if !interfaces.is_empty() {
-            problem |= self.null_bound_check(v, arg, map);
-        }
-        if !problem {
-            let bits = self.n.var_tag(v) & MASK;
-            if bits != 0 && bits != MASK && bits != arg.tag & MASK {
-                problem = true;
-            }
-        }
-        problem
+        plain_bound_problem(self.n, v, arg, map)
     }
 
     fn null_bound_check(&self, v: TypeVarId, arg: &NType, map: &[(TypeVarId, NType)]) -> bool {
-        let severity = self.bound_severity(v, arg, map);
-        severity.is_any_mismatch() && severity != Severity::UncheckedToUnannotated
+        null_bound_check(self.n, v, arg, map)
     }
 
     fn bound_severity(&self, v: TypeVarId, arg: &NType, map: &[(TypeVarId, NType)]) -> Severity {
-        let required = NType {
-            tag: self.n.var_tag(v),
-            anno: None,
-            kind: NKind::Var(v),
-        };
-        if let NKind::Var(w) = &arg.kind
-            && *w == v
-            && arg.tag & MASK == required.tag & MASK
-        {
-            return Severity::Ok;
-        }
-        let mut severity = Severity::Ok;
-        let (class_bound, interfaces) = self.n.var_bounds(v);
-        for b in class_bound.iter().chain(interfaces.iter()) {
-            let req = self.n.subst(b, map);
-            let prov = match &req.kind {
-                NKind::Class { class, .. } => match self.n.as_super(arg, *class) {
-                    Some(mut sup) => {
-                        sup.tag = arg.tag;
-                        sup.anno = arg.anno;
-                        sup
-                    }
-                    None => arg.clone(),
-                },
-                _ => arg.clone(),
-            };
-            let m = nulls::analyse(
-                &req,
-                &prov,
-                -1,
-                Mode::BoundSuperCheck,
-                true,
-                Some(self.n),
-                &[],
-            );
-            severity = severity.max(m.severity);
-            if severity == Severity::Mismatch {
-                return severity;
-            }
-        }
-        let m = nulls::analyse(
-            &required,
-            arg,
-            -1,
-            Mode::BoundCheck,
-            true,
-            Some(self.n),
-            &[],
-        );
-        severity.max(m.severity)
+        bound_severity(self.n, v, arg, map)
     }
 
     fn report(&mut self, node: &SyntaxNode, v: TypeVarId, arg: &NType) {
@@ -597,4 +533,88 @@ impl Bounds<'_, '_> {
         d.args = vec![var, shown];
         self.out.push(d);
     }
+}
+
+pub(super) fn plain_bound_problem(
+    n: &Nulls<'_>,
+    v: TypeVarId,
+    arg: &NType,
+    map: &[(TypeVarId, NType)],
+) -> bool {
+    let (class_bound, interfaces) = n.var_bounds(v);
+    let mut problem = false;
+    if class_bound.as_ref().is_some_and(|c| !n.is_object(c)) {
+        problem |= null_bound_check(n, v, arg, map);
+    }
+    if !interfaces.is_empty() {
+        problem |= null_bound_check(n, v, arg, map);
+    }
+    if !problem {
+        let bits = n.var_tag(v) & MASK;
+        if bits != 0 && bits != MASK && bits != arg.tag & MASK {
+            problem = true;
+        }
+    }
+    problem
+}
+
+fn null_bound_check(n: &Nulls<'_>, v: TypeVarId, arg: &NType, map: &[(TypeVarId, NType)]) -> bool {
+    let severity = bound_severity(n, v, arg, map);
+    severity.is_any_mismatch() && severity != Severity::UncheckedToUnannotated
+}
+
+fn bound_severity(
+    n: &Nulls<'_>,
+    v: TypeVarId,
+    arg: &NType,
+    map: &[(TypeVarId, NType)],
+) -> Severity {
+    let required = NType {
+        tag: n.var_tag(v),
+        anno: None,
+        kind: NKind::Var(v),
+    };
+    if let NKind::Var(w) = &arg.kind
+        && *w == v
+        && arg.tag & MASK == required.tag & MASK
+    {
+        return Severity::Ok;
+    }
+    let mut severity = Severity::Ok;
+    let (class_bound, interfaces) = n.var_bounds(v);
+    for b in class_bound.iter().chain(interfaces.iter()) {
+        let req = n.subst(b, map);
+        let prov = match &req.kind {
+            NKind::Class { class, .. } => match n.as_super(arg, *class) {
+                Some(mut sup) => {
+                    sup.tag = arg.tag;
+                    sup.anno = arg.anno;
+                    sup
+                }
+                None => match &arg.kind {
+                    NKind::Var(w) => {
+                        let (c, rest) = n.var_bounds(*w);
+                        c.into_iter()
+                            .chain(rest)
+                            .find_map(|wb| n.as_super(&wb, *class))
+                            .map(|mut sup| {
+                                sup.tag = arg.tag;
+                                sup.anno = arg.anno;
+                                sup
+                            })
+                            .unwrap_or_else(|| arg.clone())
+                    }
+                    _ => arg.clone(),
+                },
+            },
+            _ => arg.clone(),
+        };
+        let m = nulls::analyse(&req, &prov, -1, Mode::BoundSuperCheck, true, Some(n), &[]);
+        severity = severity.max(m.severity);
+        if severity == Severity::Mismatch {
+            return severity;
+        }
+    }
+    let m = nulls::analyse(&required, arg, -1, Mode::BoundCheck, true, Some(n), &[]);
+    severity.max(m.severity)
 }

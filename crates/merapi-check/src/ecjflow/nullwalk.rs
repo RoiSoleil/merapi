@@ -1054,6 +1054,21 @@ impl<'a> Walker<'a> {
             .collect();
         let type_use = self.type_use();
         if type_use {
+            let nested_poly = call.poly
+                && node
+                    .ancestors()
+                    .skip(1)
+                    .find(|a| a.kind() != PAREN_EXPR)
+                    .filter(|a| a.kind() == ARG_LIST)
+                    .and_then(|l| l.parent())
+                    .and_then(|c| self.null_call(&c))
+                    .is_some_and(|c| c.generic);
+            for (var, arg) in call.bound_problems.iter().filter(|_| !nested_poly) {
+                let mut d = merapi_diag::Diagnostic::warning(em::NULLITY_MISMATCH_TYPE_ARGUMENT)
+                    .at(merapi_span::Span::new(self.file_id(), expr_range(node)));
+                d.args = vec![var.clone(), arg.clone()];
+                self.push_diagnostic(d);
+            }
             self.call_contradictions(node, call, &args);
             let last = call.params.len().saturating_sub(1);
             for (i, a) in args.iter().enumerate() {

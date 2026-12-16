@@ -500,6 +500,25 @@ class Q extends Super<String> {
 }
 "#;
 
+const INFERRED_TYPE_VARIABLE_ARGUMENTS: &str = r#"import java.util.*;
+import org.eclipse.jdt.annotation.*;
+public class I<C extends List<@Nullable String>> {
+	static <T extends List<@NonNull String>> void nn(T t) {}
+	static <T extends @NonNull Object> void nobj(T t) {}
+	static <T extends @Nullable Object> void nlobj(T t) {}
+	static <T> void any(T t) {}
+	static <T extends Comparable<T>> void cmp(T t) {}
+	static <@NonNull T> void decl(T t) {}
+	<U extends List<@Nullable String>> void a(U u, C c) { nn(u); nn(c); }
+	<U extends List<@NonNull String>> void b(U u) { nn(u); any(u); }
+	<U extends List<String>> void c(U u) { nn(u); }
+	<U> void d(U u, @NonNull U nu) { nobj(u); nobj(nu); nlobj(u); any(u); decl(u); decl(nu); }
+	<U extends @NonNull Object> void e(U u) { nobj(u); decl(u); }
+	<U extends Comparable<U>> void g(U u) { cmp(u); }
+	<U extends List<@Nullable String>> void i(U u) { I.<U>nn(u); }
+}
+"#;
+
 fn write(root: &Path, path: &str, text: &str) {
     let file = root.join(path);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -2778,6 +2797,37 @@ fn overriding_methods_keep_the_null_constraints_of_type_variables() {
             "\t@Override <@Nullable T> void e(T t) {}",
             "\t                     ^",
             "Cannot redefine null constraints of type variable 'T' declared in 'Super<String>.e(T)'",
+        ]
+    );
+}
+
+#[test]
+fn inferred_type_variable_arguments_are_checked_against_bounds_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "I", INFERRED_TYPE_VARIABLE_ARGUMENTS),
+        [
+            "\t<U extends List<@Nullable String>> void a(U u, C c) { nn(u); nn(c); }",
+            "\t                                                      ^^^^^",
+            "Null constraint mismatch: The type 'U extends List<@Nullable String>' is not a valid substitute for the type parameter 'T extends List<@NonNull String>'",
+            "\t<U extends List<@Nullable String>> void a(U u, C c) { nn(u); nn(c); }",
+            "\t                                                             ^^^^^",
+            "Null constraint mismatch: The type 'C extends List<@Nullable String>' is not a valid substitute for the type parameter 'T extends List<@NonNull String>'",
+            "\t<U extends List<String>> void c(U u) { nn(u); }",
+            "\t                                       ^^^^^",
+            "Null constraint mismatch: The type 'U extends List<String>' is not a valid substitute for the type parameter 'T extends List<@NonNull String>'",
+            "\t<U> void d(U u, @NonNull U nu) { nobj(u); nobj(nu); nlobj(u); any(u); decl(u); decl(nu); }",
+            "\t                                      ^",
+            "Null type safety: required '@NonNull' but this expression has type 'U', a free type variable that may represent a '@Nullable' type",
+            "\t<U> void d(U u, @NonNull U nu) { nobj(u); nobj(nu); nlobj(u); any(u); decl(u); decl(nu); }",
+            "\t                                                                           ^",
+            "Null type safety: required '@NonNull' but this expression has type 'U', a free type variable that may represent a '@Nullable' type",
+            "\t<U extends List<@Nullable String>> void i(U u) { I.<U>nn(u); }",
+            "\t                                                    ^",
+            "Null constraint mismatch: The type 'U extends List<@Nullable String>' is not a valid substitute for the type parameter 'T extends List<@NonNull String>'",
         ]
     );
 }
