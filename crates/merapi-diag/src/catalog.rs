@@ -204,18 +204,27 @@ fn match_template<'a>(template: &str, text: &'a str, captures: &mut Vec<(usize, 
         captures.truncate(depth);
         return false;
     }
+    let mut ends = Vec::new();
     let mut from = 0;
     while let Some(at) = prefix[from..].find(next_literal) {
         let end = from + at;
+        ends.push(end);
+        from = end + 1;
+        while !prefix.is_char_boundary(from) {
+            from += 1;
+        }
+    }
+    let balanced = |end: &usize| {
+        let capture = &prefix[..*end];
+        capture.matches('<').count() == capture.matches('>').count()
+    };
+    let (first, second): (Vec<usize>, Vec<usize>) = ends.into_iter().partition(balanced);
+    for end in first.into_iter().chain(second) {
         captures.push((index, &prefix[..end]));
         if match_template(rest, &prefix[end..], captures) {
             return true;
         }
         captures.truncate(depth);
-        from = end + 1;
-        while !prefix.is_char_boundary(from) {
-            from += 1;
-        }
     }
     false
 }

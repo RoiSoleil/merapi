@@ -1130,6 +1130,21 @@ impl<'a, 'c> Attr<'a, 'c> {
         m.name().map(|t| ast::token_name(&t).to_string())
     }
 
+    fn erroneous_mref_targs(&self, m: &ast::MethodRef) -> Option<String> {
+        let ta = m.type_arguments()?;
+        let shown: Vec<String> = ta
+            .args()
+            .map(|a| match &a {
+                ast::Type::WildcardType(_) => None,
+                other => match self.scope.resolve_type(other, &mut Vec::new()) {
+                    Type::Error => Some(a.syntax().text().to_string().split_whitespace().collect()),
+                    t => Some(self.types().display(&t)),
+                },
+            })
+            .collect::<Option<_>>()?;
+        Some(format!("<{}>", shown.join(",")))
+    }
+
     fn mref_targs(&mut self, m: &ast::MethodRef) -> Option<Vec<Type>> {
         let ta = m.type_arguments()?;
         let mut diags = Vec::new();
@@ -1383,7 +1398,21 @@ impl<'a, 'c> Attr<'a, 'c> {
                         diamond: false,
                     })
                 }
-                None => Err(self.lookup_error(&s, &name)),
+                None => {
+                    let mut e = self.lookup_error(&s, &name, targs);
+                    if targs.is_none()
+                        && !self.cx.sources.options.ecj.active
+                        && e.fragment.starts_with("cannot find symbol")
+                        && let Some(shown) = self.erroneous_mref_targs(m)
+                    {
+                        e.fragment = e.fragment.replacen(
+                            &format!(" {name}("),
+                            &format!(" {shown}{name}("),
+                            1,
+                        );
+                    }
+                    Err(e)
+                }
             },
             Err((s, bad)) => Err(self.bad_ref(&s, bad, &name)),
         }
@@ -1486,12 +1515,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                     res: Some(res),
                     private: None,
                 };
-                Err(self.lookup_error(&s, "<init>"))
+                Err(self.lookup_error(&s, "<init>", targs))
             }
         }
     }
 
-    fn lookup_error(&self, s: &Search, name: &str) -> LookupError {
+    fn lookup_error(&self, s: &Search, name: &str, targs: Option<&[Type]>) -> LookupError {
         let args = self.types().display_list(&s.args);
         let class = self.site_class(&s.site).unwrap_or(self.syms().object);
         let ctor = name == "<init>";
@@ -1637,12 +1666,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                     _ => self.types().location(class),
                 };
+                let shown_targs = match targs {
+                    Some(ts) if !ts.is_empty() => format!("<{}>", self.types().display_list(ts)),
+                    _ => String::new(),
+                };
                 LookupError {
                     fragment: if location.is_empty() {
-                        format!("cannot find symbol\n  symbol: {kind} {shown_name}({args})")
+                        format!(
+                            "cannot find symbol\n  symbol: {kind} {shown_targs}{shown_name}({args})"
+                        )
                     } else {
                         format!(
-                            "cannot find symbol\n  symbol:   {kind} {shown_name}({args})\n  location: {location}"
+                            "cannot find symbol\n  symbol:   {kind} {shown_targs}{shown_name}({args})\n  location: {location}"
                         )
                     },
                     target: false,
@@ -1912,6 +1947,31 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         }
         None
+    }
+
+    pub(crate) fn javac_recover_mref(&mut self, m: &ast::MethodRef) -> bool {
+        if self.types().mt.is_none() {
+            return false;
+        }
+        let Some(q) = self.mref_qualifier(m) else {
+            return true;
+        };
+        if crate::enter::is_erroneous_type(self.model(), q.ty()) {
+            return true;
+        }
+        if m.is_constructor_ref() {
+            return false;
+        }
+        let targs = m
+            .type_arguments()
+            .and_then(|ta| self.scope.type_args(&ta, &mut Vec::new()));
+        match self.mref_lookup(&q, m, &[], targs.as_deref()) {
+            Err(e) if !e.target && e.access.is_none() => {
+                self.mref_error(m, e);
+                true
+            }
+            _ => false,
+        }
     }
 
     fn mref_error(&mut self, m: &ast::MethodRef, e: LookupError) {
@@ -3724,7 +3784,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                         .to_string()
                         .split_whitespace()
                         .collect::<Vec<_>>()
-                        .join(""),
+                        .join(" ")
+                        .replace(" ::", "::")
+                        .replace(":: ", "::"),
                 )
             },
         })))

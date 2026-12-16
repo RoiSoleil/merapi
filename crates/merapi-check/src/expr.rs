@@ -1383,6 +1383,76 @@ impl<'a, 'c> Attr<'a, 'c> {
         None
     }
 
+    fn javac_mref_arg_fails(&mut self, cargs: &crate::infer::CallArgs) -> bool {
+        for node in cargs.poly.iter().flatten() {
+            if let ast::Expr::MethodRef(m) = crate::lambda::strip_parens(node) {
+                let mark = self.diags.len();
+                let found_mark = crate::find::mark();
+                let nested_mark = self.cx.nested.borrow().len();
+                let failed = self.javac_recover_mref(&m);
+                self.diags.truncate(mark);
+                crate::find::truncate(found_mark);
+                self.cx.nested.borrow_mut().truncate(nested_mark);
+                if failed {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn javac_recover_poly_args(&mut self, cargs: &crate::infer::CallArgs) {
+        if self.cx.sources.options.ecj.active {
+            return;
+        }
+        for node in cargs.poly.iter().flatten() {
+            self.javac_recover_poly_arg(node);
+        }
+    }
+
+    fn javac_recover_poly_arg(&mut self, node: &ast::Expr) {
+        {
+            match crate::lambda::strip_parens(node) {
+                ast::Expr::LambdaExpr(l) => {
+                    let params = self
+                        .explicit_lambda_params(&l)
+                        .unwrap_or_else(|| vec![Type::Error; l.parameters().len()]);
+                    let mut fork = self.fork();
+                    let _ = fork.lambda_body(&l, &params, &Type::Error, false);
+                    self.diags.extend(std::mem::take(&mut fork.diags));
+                }
+                ast::Expr::MethodRef(m) => {
+                    let _ = self.javac_recover_mref(&m);
+                }
+                ast::Expr::ConditionalExpr(c) => {
+                    let saved = self.take_bindings();
+                    if let Some(cond) = c.condition() {
+                        let _ = self.value(&cond);
+                    }
+                    let cb = self.take_bindings();
+                    for (branch, ids) in [
+                        (c.then_expr(), &cb.when_true),
+                        (c.else_expr(), &cb.when_false),
+                    ] {
+                        let Some(branch) = branch else {
+                            continue;
+                        };
+                        self.in_bindings(ids, |s| match crate::lambda::strip_parens(&branch) {
+                            ast::Expr::LambdaExpr(_)
+                            | ast::Expr::MethodRef(_)
+                            | ast::Expr::ConditionalExpr(_) => s.javac_recover_poly_arg(&branch),
+                            _ => {
+                                let _ = s.value(&branch);
+                            }
+                        });
+                    }
+                    self.bindings = saved;
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn ecj_call_args_text(&self, cargs: &crate::infer::CallArgs) -> String {
         let nodes: Vec<ast::Expr> = cargs
             .list
@@ -2418,6 +2488,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         .any(|t| crate::enter::is_erroneous_type(self.model(), t))
                 });
             if bad_arg || bad_targ {
+                self.javac_recover_poly_args(&cargs);
                 if ecj
                     && let Some(hidden) = &hidden
                     && let Some(cand) = hidden.ecj_first.as_ref().or(hidden.cands.first())
@@ -2445,6 +2516,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 )
             {
                 self.bad_arg_types.insert(pos, Type::class(class));
+                self.javac_recover_poly_args(&cargs);
                 return Expr::error(pos);
             }
             if let Some(hidden) = hidden {
@@ -2478,6 +2550,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                         .iter()
                         .any(|a| crate::enter::mentions_unresolved_class(self.model(), &a.ty))
                 {
+                    self.javac_recover_poly_args(&cargs);
+                    return Expr::error(pos);
+                }
+                if !self.cx.sources.options.ecj.active && self.javac_mref_arg_fails(&cargs) {
+                    self.javac_recover_poly_args(&cargs);
                     return Expr::error(pos);
                 }
                 let location = match &site {
@@ -2516,6 +2593,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     );
                 }
             }
+            self.javac_recover_poly_args(&cargs);
             return Expr::error(pos);
         }
         let combined_storage: Vec<crate::resolve::Cand> = match &hidden {

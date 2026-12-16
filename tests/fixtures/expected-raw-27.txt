@@ -1057,6 +1057,7 @@ errors/underscore-identifiers-release8
 errors/unobserved-parent-release8
 errors/unobserved-parent-release9
 errors/unreachable
+errors/unresolved-method-poly-arguments
 errors/value-classes-disabled
 errors/var-below-source-10
 errors/var-decl-not-allowed
