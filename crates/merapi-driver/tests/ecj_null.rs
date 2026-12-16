@@ -479,6 +479,27 @@ public class Y<Q> extends Sup<@NonNull Q> {
 }
 "#;
 
+const REDEFINED_TYPE_VARIABLE_BOUNDS: &str = r#"import java.util.*;
+import org.eclipse.jdt.annotation.*;
+class Super<S> {
+	<T extends List<S>> void pick(T list) {}
+	<T extends List<@NonNull String>> void c(T t) {}
+	<T extends Number & Comparable<@NonNull T>> void d(T t) {}
+	<@NonNull T> void e(T t) {}
+	<T> void g(List<T> t) {}
+}
+public class R extends Super<@NonNull String> {
+	@Override <T extends List<@Nullable String>> void pick(T list) {}
+	@Override <T extends List<String>> void c(T t) {}
+	@Override <T extends Number & Comparable<@Nullable T>> void d(T t) {}
+	@Override <@Nullable T> void e(T t) {}
+	@Override <T extends @NonNull Object> void g(List<T> t) {}
+}
+class Q extends Super<String> {
+	@Override <T extends List<@Nullable String>> void pick(T list) {}
+}
+"#;
+
 fn write(root: &Path, path: &str, text: &str) {
     let file = root.join(path);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -2732,6 +2753,31 @@ fn inherited_members_take_the_annotated_supertype_arguments_like_ecj() {
             "\tObject o = new Sup<@Nullable String>() { @NonNull String k() { return super.g; } };",
             "\t                                                                      ^^^^^^^",
             "Null type mismatch (type annotations): required '@NonNull String' but this expression has type '@Nullable String'",
+        ]
+    );
+}
+
+#[test]
+fn overriding_methods_keep_the_null_constraints_of_type_variables() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "R", REDEFINED_TYPE_VARIABLE_BOUNDS),
+        [
+            "\t@Override <T extends List<@Nullable String>> void pick(T list) {}",
+            "\t           ^",
+            "Cannot redefine null constraints of type variable 'T extends List<@NonNull String>' declared in 'Super<String>.pick(T)'",
+            "\t@Override <T extends List<String>> void c(T t) {}",
+            "\t           ^",
+            "Cannot redefine null constraints of type variable 'T extends List<@NonNull String>' declared in 'Super<String>.c(T)'",
+            "\t@Override <T extends Number & Comparable<@Nullable T>> void d(T t) {}",
+            "\t           ^",
+            "Cannot redefine null constraints of type variable 'T extends Number & Comparable<@NonNull T extends Number & Comparable<@NonNull T>>' declared in 'Super<String>.d(T)'",
+            "\t@Override <@Nullable T> void e(T t) {}",
+            "\t                     ^",
+            "Cannot redefine null constraints of type variable 'T' declared in 'Super<String>.e(T)'",
         ]
     );
 }

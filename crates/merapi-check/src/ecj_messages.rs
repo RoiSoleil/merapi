@@ -476,6 +476,10 @@ pub const REFERENCE_EXPRESSION_RETURN_NULL_REDEF_UNCHECKED: MessageKey = ecj(
     "W4658",
     "Null type safety at method return type: Method descriptor {0} promises '{1}' but referenced method provides '{2}'",
 );
+pub const ILLEGAL_REDEFINITION_OF_TYPE_VARIABLE: MessageKey = ecj(
+    "W4659",
+    "Cannot redefine null constraints of type variable '{0}' declared in '{1}'",
+);
 pub const NULLITY_NULL_TO_FREE_TYPE_VARIABLE: MessageKey = ecj(
     "W4610",
     "Null type mismatch (type annotations): 'null' is not compatible to the free type variable '{0}'",

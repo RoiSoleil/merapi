@@ -2663,6 +2663,44 @@ impl<'a> Nulls<'a> {
         }
     }
 
+    pub fn render_var_substituted(
+        &self,
+        v: TypeVarId,
+        map: &[(TypeVarId, NType)],
+        short: bool,
+    ) -> String {
+        let Some(info) = self.model.type_var_info(v) else {
+            return String::new();
+        };
+        let mut s = info.name.as_str().to_string();
+        let key = (v, self.var_tag(v) & MASK);
+        if self.rendering.borrow().contains(&key) {
+            return s;
+        }
+        self.rendering.borrow_mut().push(key);
+        let (class_bound, interfaces) = self.var_bounds(v);
+        let class_bound = class_bound.filter(|b| {
+            !self.is_object(b)
+                || b.tag & MASK != 0
+                || self.var_binary(v)
+                || self.var_explicit_bound(v)
+        });
+        if let Some(b) = &class_bound {
+            s.push_str(" extends ");
+            s.push_str(&self.render_annotated(&self.subst(b, map), short));
+        }
+        for (k, i) in interfaces.iter().enumerate() {
+            s.push_str(if k == 0 && class_bound.is_none() {
+                " extends "
+            } else {
+                " & "
+            });
+            s.push_str(&self.render_annotated(&self.subst(i, map), short));
+        }
+        self.rendering.borrow_mut().pop();
+        s
+    }
+
     pub fn render_plain(&self, nt: &NType, short: bool) -> String {
         let mut stripped = nt.clone();
         strip_tags(&mut stripped);

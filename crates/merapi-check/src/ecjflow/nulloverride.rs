@@ -21,6 +21,7 @@ struct Decl {
     ret: Option<TextRange>,
     nullable_start: Option<merapi_span::TextSize>,
     params: Vec<Param>,
+    type_params: Vec<TextRange>,
 }
 
 #[derive(Clone, Default)]
@@ -147,10 +148,26 @@ fn method_decl(n: &Nulls<'_>, sources: &Sources, file_index: usize, node: &Synta
             });
         }
     }
+    let type_params = node
+        .children()
+        .find(|c| c.kind() == TYPE_PARAMETERS)
+        .map(|list| {
+            list.children()
+                .filter(|c| c.kind() == TYPE_PARAMETER)
+                .filter_map(|p| {
+                    p.children_with_tokens()
+                        .filter_map(|e| e.into_token())
+                        .find(|t| t.kind() == IDENT)
+                        .map(|t| t.text_range())
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     Decl {
         ret,
         nullable_start,
         params,
+        type_params,
     }
 }
 
@@ -566,6 +583,42 @@ impl Verifier<'_, '_> {
                 );
             }
         }
+        let raw_super = matches!(&sup_nt.kind, NKind::Class { args, .. } if args.len() != n.class_params(sup).len());
+        if type_use
+            && !raw_super
+            && !type_params.is_empty()
+            && sm.type_params.len() == type_params.len()
+        {
+            let mut map: Vec<(TypeVarId, NType)> = match &sup_nt.kind {
+                NKind::Class { args, .. } => n
+                    .class_params(sup)
+                    .into_iter()
+                    .zip(args.iter().cloned())
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let class_map = map.clone();
+            for (a, b) in sm.type_params.iter().zip(type_params) {
+                map.push((*a, n.from_type(&merapi_model::Type::TypeVar(*b))));
+            }
+            for (i, (iv, cv)) in sm.type_params.iter().zip(type_params).enumerate() {
+                let Some(range) = decl.type_params.get(i) else {
+                    continue;
+                };
+                if redefines_bound(n, *iv, *cv, &map) {
+                    let sig = format!(
+                        "{declaring}.{}",
+                        self.method_name(sm.name.as_str(), &inh_params, sm.is_varargs())
+                    );
+                    let shown = n.render_var_substituted(*iv, &class_map, true);
+                    self.report(
+                        em::ILLEGAL_REDEFINITION_OF_TYPE_VARIABLE,
+                        *range,
+                        vec![shown, sig],
+                    );
+                }
+            }
+        }
     }
 
     fn conflicting_default(&mut self, range: TextRange, declaring: &str) {
@@ -846,4 +899,58 @@ impl Verifier<'_, '_> {
         d.args = args;
         self.out.push(d);
     }
+}
+
+fn redefines_bound(
+    n: &Nulls<'_>,
+    inherited: TypeVarId,
+    current: TypeVarId,
+    map: &[(TypeVarId, NType)],
+) -> bool {
+    let provided = NType {
+        tag: n.var_tag(current),
+        anno: None,
+        kind: NKind::Var(current),
+    };
+    let (cur_class, cur_ifaces) = n.var_bounds(current);
+    let cur_bounds: Vec<NType> = cur_class.into_iter().chain(cur_ifaces).collect();
+    let (class_bound, interfaces) = n.var_bounds(inherited);
+    let mut severity = nulls::Severity::Ok;
+    for b in class_bound.iter().chain(interfaces.iter()) {
+        let req = n.subst(b, map);
+        if !req.has_null_annotations() {
+            continue;
+        }
+        let prov = match &req.kind {
+            NKind::Class { class, .. } => cur_bounds
+                .iter()
+                .find_map(|cb| n.as_super(cb, *class))
+                .map(|mut sup| {
+                    sup.tag = provided.tag;
+                    sup
+                })
+                .unwrap_or_else(|| provided.clone()),
+            _ => provided.clone(),
+        };
+        let m = nulls::analyse(&req, &prov, -1, Mode::BoundSuperCheck, true, Some(n), &[]);
+        severity = severity.max(m.severity);
+        if severity == nulls::Severity::Mismatch {
+            return true;
+        }
+    }
+    let required = NType {
+        tag: n.var_tag(inherited),
+        anno: None,
+        kind: NKind::Var(inherited),
+    };
+    let m = nulls::analyse(
+        &required,
+        &provided,
+        -1,
+        Mode::BoundCheck,
+        true,
+        Some(n),
+        &[],
+    );
+    severity.max(m.severity).is_any_mismatch()
 }
