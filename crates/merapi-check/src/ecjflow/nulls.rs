@@ -528,18 +528,20 @@ impl<'a> Nulls<'a> {
     }
 
     fn default_from_summaries(&self, annos: &[merapi_model::AnnoSummary]) -> Option<u32> {
+        let mut bits = None;
         for a in annos {
             let (tag, class) = self.desc_tag(a.ty.as_str());
             if tag != TAG_NNBD {
                 continue;
             }
-            return Some(match &a.value {
+            let b = match &a.value {
                 Some(names) if names.is_empty() => UNSPECIFIED,
                 Some(names) => names.iter().fold(0, |b, n| b | location_bits(n.as_str())),
                 None => class.map_or(TRUE_VALUE, |c| self.declared_default_bits(c)),
-            });
+            };
+            bits = Some(bits.unwrap_or(0) | b);
         }
-        None
+        bits
     }
 
     fn declared_default_bits(&self, nnbd: ClassId) -> u32 {
