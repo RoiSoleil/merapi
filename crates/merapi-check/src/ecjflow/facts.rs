@@ -2065,12 +2065,32 @@ impl Collect<'_> {
         if params.is_empty() {
             return Vec::new();
         }
-        let rt = self.ntype(r);
+        let this_class = match r.kind {
+            ExprKind::This => Some(self.class),
+            ExprKind::OuterThis { class } => Some(class),
+            _ => None,
+        };
+        let rt = match this_class {
+            Some(c) if n.type_use && r.ty.class_id() != Some(c) => this_type(n, c),
+            _ => self.ntype(r),
+        };
         if let NKind::Class { class, args, .. } = &rt.kind
             && *class == owner
             && args.len() == params.len()
         {
             return params.into_iter().zip(args.iter().cloned()).collect();
+        }
+        if n.type_use
+            && this_class.is_some()
+            && let NKind::Class { class, .. } = &rt.kind
+            && *class != owner
+            && let Some(NType {
+                kind: NKind::Class { args, .. },
+                ..
+            }) = n.as_super(&rt, owner)
+            && args.len() == params.len()
+        {
+            return params.into_iter().zip(args).collect();
         }
         if let Some(mt) = self.types.mt
             && let Some(Type::Class(ct)) = mt.as_super(&r.ty, owner)
@@ -3370,6 +3390,28 @@ fn capture_top(nt: NType) -> NType {
         }
         NKind::Wildcard(..) => NType::other(),
         _ => nt,
+    }
+}
+
+fn this_type(n: &Nulls<'_>, class: ClassId) -> NType {
+    let outer = n
+        .sources
+        .has_outer_instance(n.model, class)
+        .then(|| n.sources.outer_class(n.model, class))
+        .flatten()
+        .map(|o| Box::new(this_type(n, o)));
+    NType {
+        tag: NONNULL,
+        anno: None,
+        kind: NKind::Class {
+            class,
+            args: n
+                .class_params(class)
+                .iter()
+                .map(|v| n.from_type(&Type::TypeVar(*v)))
+                .collect(),
+            outer,
+        },
     }
 }
 

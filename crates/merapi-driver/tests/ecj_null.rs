@@ -462,6 +462,23 @@ public class M {
 }
 "#;
 
+const INHERITED_MEMBERS_THROUGH_SUPER: &str = r#"import java.util.*;
+import org.eclipse.jdt.annotation.*;
+class Sup<S> { S pick() { return null; } @Nullable S f; S g; }
+public class Y<Q> extends Sup<@NonNull Q> {
+	@NonNull Q a() { return super.pick(); }
+	@NonNull Q b() { return super.g; }
+	@NonNull Q c() { return super.f; }
+	@NonNull Q d() { return Y.super.g; }
+	class In extends Sup<@Nullable String> {
+		@NonNull String e() { return super.g; }
+		@NonNull Q h() { return Y.super.g; }
+		@NonNull Q i() { return Y.this.g; }
+	}
+	Object o = new Sup<@Nullable String>() { @NonNull String k() { return super.g; } };
+}
+"#;
+
 fn write(root: &Path, path: &str, text: &str) {
     let file = root.join(path);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -2687,6 +2704,34 @@ fn unbound_receivers_of_member_types_annotate_the_simple_name_like_ecj() {
             "\t<E extends List<String>> void v() { Function<E, Object> h = E::size; }",
             "\t                                                            ^^^^^^^",
             "Null type safety: parameter 'this' provided via method descriptor Function<E,Object>.apply(E) needs unchecked conversion to conform to '@NonNull List<String>'",
+        ]
+    );
+}
+
+#[test]
+fn inherited_members_take_the_annotated_supertype_arguments_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "Y", INHERITED_MEMBERS_THROUGH_SUPER),
+        [
+            "\tclass Sup<S> { S pick() { return null; } @Nullable S f; S g; }",
+            "\t                                 ^^^^",
+            "Null type mismatch (type annotations): 'null' is not compatible to the free type variable 'S'",
+            "\tclass Sup<S> { S pick() { return null; } @Nullable S f; S g; }",
+            "\t                                                          ^",
+            "The field g may not have been initialized, whereas its type 'S' is a free type variable that may represent a '@NonNull' type",
+            "\t@NonNull Q c() { return super.f; }",
+            "\t                        ^^^^^^^",
+            "Null type mismatch (type annotations): required '@NonNull Q' but this expression has type '@Nullable Q'",
+            "\t@NonNull String e() { return super.g; }",
+            "\t                             ^^^^^^^",
+            "Null type mismatch (type annotations): required '@NonNull String' but this expression has type '@Nullable String'",
+            "\tObject o = new Sup<@Nullable String>() { @NonNull String k() { return super.g; } };",
+            "\t                                                                      ^^^^^^^",
+            "Null type mismatch (type annotations): required '@NonNull String' but this expression has type '@Nullable String'",
         ]
     );
 }
