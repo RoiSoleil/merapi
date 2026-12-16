@@ -61,6 +61,8 @@ struct Checker<'a> {
     ecj_state: Vec<u8>,
     ecj_tag: Vec<bool>,
     ecj_tag_binaries: rustc_hash::FxHashSet<ClassId>,
+    ecj_parents_resolved: rustc_hash::FxHashSet<ClassId>,
+    ecj_unit: usize,
     out: Cycles,
 }
 
@@ -1196,6 +1198,15 @@ impl Checker<'_> {
             let bid = frame.bid;
             let parent = frame.parents[frame.index].clone();
             frame.index += 1;
+            if let Res::Binary(p) = parent
+                && crate::enter::is_unresolved_class(self.model, p)
+            {
+                self.ecj_tag_binaries.insert(bid);
+                if matches!(frame.acc, EcjWalk::Clean) {
+                    frame.acc = EcjWalk::Tagged;
+                }
+                continue;
+            }
             if self.ecj_is_source(&parent, s) {
                 self.ecj_tag[s] = true;
                 self.ecj_tag_binaries.insert(bid);
@@ -1213,6 +1224,49 @@ impl Checker<'_> {
                 continue;
             }
             call = Some(parent);
+        }
+    }
+
+    fn ecj_resolve_parents(&mut self, class: ClassId, tolerate: bool) {
+        if !self.ecj_parents_resolved.insert(class) {
+            return;
+        }
+        let Ok(info) = self.model.complete(class) else {
+            return;
+        };
+        let parents: Vec<merapi_model::Type> = info
+            .superclass
+            .iter()
+            .chain(info.interfaces.iter().rev())
+            .cloned()
+            .collect();
+        for parent in parents {
+            let mut missing = Vec::new();
+            crate::enter::collect_unresolved_classes(self.model, &parent, &mut missing);
+            for m in missing {
+                if tolerate || crate::find::active() {
+                    self.sources.ecj_indirect_silence(m);
+                } else {
+                    let types = crate::types::Types::new(self.model, &self.sources.syms);
+                    let file = self.sources.files[self.ecj_unit].file;
+                    let d = Diagnostic::error(messages::INDIRECTLY_REFERENCED_MISSING_TYPE)
+                        .arg(types.raw_class_name(m))
+                        .arg(types.raw_class_name(class))
+                        .at(merapi_span::Span::new(
+                            file,
+                            merapi_span::TextRange::new(
+                                merapi_span::TextSize::from(0),
+                                merapi_span::TextSize::from(0),
+                            ),
+                        ));
+                    self.sources.ecj_indirect_report_once(m, d);
+                }
+            }
+            if let Some(p) = parent.class_id()
+                && crate::enter::is_binary_class(self.model, p)
+            {
+                self.ecj_resolve_parents(p, true);
+            }
         }
     }
 
@@ -1339,6 +1393,7 @@ impl Checker<'_> {
                     }
                 }
                 Res::Binary(b) => {
+                    self.ecj_resolve_parents(b, false);
                     if let Ok(info) = self.model.complete(b)
                         && want_interface != info.is_interface()
                     {
@@ -1436,6 +1491,8 @@ impl Sources {
             ecj_state: vec![0; n],
             ecj_tag: vec![false; n],
             ecj_tag_binaries: rustc_hash::FxHashSet::default(),
+            ecj_parents_resolved: rustc_hash::FxHashSet::default(),
+            ecj_unit: 0,
             out: Cycles {
                 cyclic: vec![false; n],
                 bad_supertype: vec![false; n],
@@ -1486,6 +1543,7 @@ impl Sources {
                 }
             }
             for c in order {
+                checker.ecj_unit = self.classes()[c].file;
                 if self.classes()[c].kind == NestKind::Local {
                     let _read = self.local_enter_unit(model, c);
                     checker.ecj_visit(c);

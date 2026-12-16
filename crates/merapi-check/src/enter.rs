@@ -469,6 +469,7 @@ pub struct SourceClass {
 #[derive(Default)]
 pub struct EcjIndirect {
     seen: FxHashSet<(FileId, ClassId)>,
+    silenced: FxHashSet<ClassId>,
     diagnostics: Vec<Diagnostic>,
     first: FxHashMap<(ClassId, u64), (EcjIndirectOrder, Diagnostic)>,
     resolution_files: FxHashSet<FileId>,
@@ -2164,6 +2165,21 @@ impl Sources {
         }
     }
 
+    pub(crate) fn ecj_indirect_report_once(&self, missing: ClassId, d: Diagnostic) {
+        let Some(label) = &d.primary else {
+            return;
+        };
+        let mut state = self.ecj_indirect.lock();
+        if !state.silenced.contains(&missing) && !state.seen.iter().any(|&(_, c)| c == missing) {
+            state.seen.insert((label.span.file, missing));
+            state.diagnostics.push(d);
+        }
+    }
+
+    pub(crate) fn ecj_indirect_silence(&self, missing: ClassId) {
+        self.ecj_indirect.lock().silenced.insert(missing);
+    }
+
     pub(crate) fn ecj_indirect_first(
         &self,
         missing: ClassId,
@@ -2186,7 +2202,8 @@ impl Sources {
         let mut diagnostics: Vec<Diagnostic> = out.into_iter().map(|(_, d)| d).collect();
         let mut state = self.ecj_indirect.lock();
         diagnostics.extend(std::mem::take(&mut state.diagnostics));
-        let reported: FxHashSet<ClassId> = state.seen.iter().map(|&(_, c)| c).collect();
+        let mut reported: FxHashSet<ClassId> = state.seen.iter().map(|&(_, c)| c).collect();
+        reported.extend(state.silenced.iter().copied());
         let mut candidates: Vec<(ClassId, EcjIndirectOrder, Diagnostic)> = state
             .first
             .drain()
@@ -10102,22 +10119,13 @@ impl TypeScope<'_> {
         if ct.type_arguments().is_none() && !is_top {
             return;
         }
-        let span = context.as_ref().map_or_else(
-            || {
-                Span::new(
-                    self.file_id(),
-                    TextRange::new(TextSize::from(0), TextSize::from(0)),
-                )
-            },
-            |(_, span)| *span,
+        let span = Span::new(
+            self.file_id(),
+            TextRange::new(TextSize::from(0), TextSize::from(0)),
         );
         let mut missing = Vec::new();
         if ct.type_arguments().is_some() || is_top {
             collect_bound_missing(self.model, class, &mut missing);
-        }
-        if is_top {
-            let mut visited = FxHashSet::default();
-            collect_hierarchy_missing(self.model, class, &mut missing, &mut visited);
         }
         if missing.is_empty() {
             return;
@@ -11484,7 +11492,7 @@ pub fn is_binary_origin_class(model: &Model, class: ClassId) -> bool {
     )
 }
 
-fn collect_unresolved_classes(model: &Model, t: &Type, out: &mut Vec<ClassId>) {
+pub(crate) fn collect_unresolved_classes(model: &Model, t: &Type, out: &mut Vec<ClassId>) {
     match t {
         Type::Class(c) => {
             if is_unresolved_class(model, c.class) {
@@ -11531,28 +11539,6 @@ fn collect_bound_missing(model: &Model, class: ClassId, out: &mut Vec<ClassId>) 
         }
         for b in info.interface_bounds.iter() {
             collect_unresolved_classes(model, b, out);
-        }
-    }
-}
-
-fn collect_hierarchy_missing(
-    model: &Model,
-    class: ClassId,
-    out: &mut Vec<ClassId>,
-    visited: &mut FxHashSet<ClassId>,
-) {
-    if !visited.insert(class) {
-        return;
-    }
-    let Ok(info) = model.complete(class) else {
-        return;
-    };
-    for sup in info.superclass.iter().chain(info.interfaces.iter()) {
-        collect_unresolved_classes(model, sup, out);
-        if let Some(sup) = sup.class_id()
-            && is_binary_class(model, sup)
-        {
-            collect_hierarchy_missing(model, sup, out, visited);
         }
     }
 }

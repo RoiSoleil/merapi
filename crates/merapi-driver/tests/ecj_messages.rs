@@ -18134,6 +18134,127 @@ The method foo() is undefined for the type E1
 "#;
 
 #[test]
+fn missing_binary_superclass_of_source_supertype_is_reported_like_ecj() {
+    for (indirect, expected) in [
+        ("H2.java", MISSING_HIERARCHY_DIRECT_FIRST_OUT),
+        ("G2.java", MISSING_HIERARCHY_INDIRECT_FIRST_OUT),
+    ] {
+        let Some(text) = missing_superclass_ecj_output(
+            "binary-missing-superclass-recovery",
+            &["lib/pd"],
+            &[
+                ("H1.java", MISSING_HIERARCHY_H1),
+                (indirect, MISSING_HIERARCHY_H2),
+                ("H4.java", MISSING_HIERARCHY_H4),
+            ],
+            &[],
+        ) else {
+            return;
+        };
+        assert_eq!(text, expected, "{indirect}");
+    }
+}
+
+const MISSING_HIERARCHY_H1: &str = r#"package q;
+
+class H1 extends pd.E1 { }
+"#;
+
+const MISSING_HIERARCHY_H2: &str = r#"package q;
+
+class H2 extends pd.C { }
+
+class H3 extends H2 { }
+"#;
+
+const MISSING_HIERARCHY_H4: &str = r#"package q;
+
+class H4 {
+    void m(pd.E1 e, pd.G g) {
+        e.foo();
+        g.bar();
+    }
+}
+"#;
+
+const MISSING_HIERARCHY_DIRECT_FIRST_OUT: &str = r#"----------
+1. ERROR in H1.java (at line 1)
+	package q;
+	^
+The type pc.M1 cannot be resolved. It is indirectly referenced from required type pd.E1
+----------
+2. ERROR in H1.java (at line 3)
+	class H1 extends pd.E1 { }
+	      ^^
+The hierarchy of the type H1 is inconsistent
+----------
+----------
+3. ERROR in H2.java (at line 3)
+	class H2 extends pd.C { }
+	      ^^
+The hierarchy of the type H2 is inconsistent
+----------
+4. ERROR in H2.java (at line 5)
+	class H3 extends H2 { }
+	      ^^
+The hierarchy of the type H3 is inconsistent
+----------
+----------
+5. ERROR in H4.java (at line 5)
+	e.foo();
+	  ^^^
+The method foo() is undefined for the type E1
+----------
+6. ERROR in H4.java (at line 6)
+	g.bar();
+	^^^^^^^
+The type pc.M2 cannot be resolved. It is indirectly referenced from required type pd.G
+----------
+7. ERROR in H4.java (at line 6)
+	g.bar();
+	  ^^^
+The method bar() is undefined for the type G
+----------
+7 problems (7 errors)
+"#;
+
+const MISSING_HIERARCHY_INDIRECT_FIRST_OUT: &str = r#"----------
+1. ERROR in G2.java (at line 3)
+	class H2 extends pd.C { }
+	      ^^
+The hierarchy of the type H2 is inconsistent
+----------
+2. ERROR in G2.java (at line 5)
+	class H3 extends H2 { }
+	      ^^
+The hierarchy of the type H3 is inconsistent
+----------
+----------
+3. ERROR in H1.java (at line 3)
+	class H1 extends pd.E1 { }
+	      ^^
+The hierarchy of the type H1 is inconsistent
+----------
+----------
+4. ERROR in H4.java (at line 5)
+	e.foo();
+	  ^^^
+The method foo() is undefined for the type E1
+----------
+5. ERROR in H4.java (at line 6)
+	g.bar();
+	^^^^^^^
+The type pc.M2 cannot be resolved. It is indirectly referenced from required type pd.G
+----------
+6. ERROR in H4.java (at line 6)
+	g.bar();
+	  ^^^
+The method bar() is undefined for the type G
+----------
+6 problems (6 errors)
+"#;
+
+#[test]
 fn missing_binary_superclass_behind_found_member_is_silent_like_ecj() {
     for (first, first_text, expected) in [
         ("X2c.java", MISSING_RECOVERY_X2C, MISSING_RECOVERY_X2C_OUT),
