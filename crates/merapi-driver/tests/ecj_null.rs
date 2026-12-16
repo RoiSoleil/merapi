@@ -434,6 +434,20 @@ public class W2 {
 }
 "#;
 
+const INNER_CLASS_CONSTRUCTOR_ARGUMENTS: &str = r#"import org.eclipse.jdt.annotation.*;
+public class Outer {
+	interface Foo { @Nullable String get(); }
+	class Bar { Bar(@NonNull String s, String... rest) {} }
+	static <T> T id(T t) { return t; }
+	Bar a(Foo foo) { return new Bar(id(foo.get())); }
+	Bar b(Foo foo) { return new Bar(id(foo.get()), "x", "y"); }
+	void c(@Nullable String x) {
+		class Inner2 { class Deep { Deep(@NonNull String s) {} } }
+		new Inner2().new Deep(id(x));
+	}
+}
+"#;
+
 fn write(root: &Path, path: &str, text: &str) {
     let file = root.join(path);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -2606,6 +2620,28 @@ fn method_references_through_type_variables_and_inner_classes_follow_ecj() {
             "\tArrN b = String[]::clone;",
             "\t         ^^^^^^^^^^^^^^^",
             "Null type safety at method return type: Method descriptor ArrN.f(String[]) promises '@NonNull String @NonNull[]' but referenced method provides 'String @NonNull[]'",
+        ]
+    );
+}
+
+#[test]
+fn inner_class_constructor_arguments_skip_the_enclosing_instance() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "Outer", INNER_CLASS_CONSTRUCTOR_ARGUMENTS),
+        [
+            "\tBar a(Foo foo) { return new Bar(id(foo.get())); }",
+            "\t                                ^^^^^^^^^^^^^",
+            "Null type safety (type annotations): The expression of type 'String' needs unchecked conversion to conform to '@NonNull String'",
+            "\tBar b(Foo foo) { return new Bar(id(foo.get()), \"x\", \"y\"); }",
+            "\t                                ^^^^^^^^^^^^^",
+            "Null type safety (type annotations): The expression of type 'String' needs unchecked conversion to conform to '@NonNull String'",
+            "\tnew Inner2().new Deep(id(x));",
+            "\t                      ^^^^^",
+            "Null type safety (type annotations): The expression of type 'String' needs unchecked conversion to conform to '@NonNull String'",
         ]
     );
 }

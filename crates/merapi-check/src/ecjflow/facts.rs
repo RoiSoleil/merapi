@@ -2449,7 +2449,7 @@ impl Collect<'_> {
         };
         let mut map = map;
         if !mn.type_params.is_empty()
-            && let ExprKind::Invoke { args, .. } | ExprKind::New { args, .. } = &e.kind
+            && let Some(args) = call_args(e, mn.params.len())
         {
             let explicit = self.explicit_type_args(e);
             let target = self.null_targets.borrow().get(&e.pos).cloned();
@@ -2649,7 +2649,7 @@ impl Collect<'_> {
                         None
                     };
                     if n.type_use
-                        && let ExprKind::Invoke { args, .. } | ExprKind::New { args, .. } = &e.kind
+                        && let Some(args) = call_args(e, mn.params.len())
                         && (args.len() == params.len() || mn.varargs)
                     {
                         let targets = self.null_targets.get_mut();
@@ -3371,6 +3371,39 @@ fn capture_top(nt: NType) -> NType {
         NKind::Wildcard(..) => NType::other(),
         _ => nt,
     }
+}
+
+fn call_args(e: &Expr, params: usize) -> Option<&[Expr]> {
+    match &e.kind {
+        ExprKind::Invoke { args, .. } => Some(args),
+        ExprKind::New { args, ctor, .. } => {
+            let declared = descriptor_param_count(ctor.descriptor.as_str());
+            let outer = declared.saturating_sub(params).min(args.len());
+            Some(&args[outer..])
+        }
+        _ => None,
+    }
+}
+
+fn descriptor_param_count(desc: &str) -> usize {
+    let mut count = 0;
+    let mut chars = desc.strip_prefix('(').unwrap_or(desc).chars();
+    while let Some(c) = chars.next() {
+        match c {
+            ')' => break,
+            '[' => continue,
+            'L' => {
+                for d in chars.by_ref() {
+                    if d == ';' {
+                        break;
+                    }
+                }
+                count += 1;
+            }
+            _ => count += 1,
+        }
+    }
+    count
 }
 
 fn arg_params(params: &[NType], args: &[Expr], varargs: bool) -> Vec<NType> {
