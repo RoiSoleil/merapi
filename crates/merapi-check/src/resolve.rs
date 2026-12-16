@@ -628,7 +628,10 @@ impl Attr<'_, '_> {
 
     pub(crate) fn call_receiver_qualifier(&mut self, r: &ast::Expr) -> Resolved {
         let prev = self.ecj_undefined_name;
-        self.ecj_undefined_name = matches!(r, ast::Expr::NameExpr(_));
+        self.ecj_undefined_name = match r {
+            ast::Expr::NameExpr(n) => n.name().map(|tok| (self.cx.file, tok.text_range().start())),
+            _ => None,
+        };
         let q = self.qualifier(r, true, false);
         self.ecj_undefined_name = prev;
         q
@@ -1342,7 +1345,9 @@ impl Attr<'_, '_> {
             let e = self.field_expr(site, f, None, pos, at, at, kind, at, false);
             return Resolved::Value(e);
         }
-        if (self.ecj_mref_lhs || self.ecj_undefined_name) && self.cx.sources.options.ecj.active {
+        if (self.ecj_mref_lhs || self.ecj_undefined_name == Some((self.cx.file, pos)))
+            && self.cx.sources.options.ecj.active
+        {
             self.error(messages::UNDEFINED_NAME, at, &[name]);
             return Resolved::Error;
         }

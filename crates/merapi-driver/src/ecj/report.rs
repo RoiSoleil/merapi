@@ -159,7 +159,7 @@ impl EcjReport {
         self.buffered.iter().any(|d| {
             self.severity(d) == Some(Severity::Error)
                 && UNRESOLVED.contains(&d.key.ecj)
-                && d.args.iter().any(|a| {
+                && d.args.first().is_some_and(|a| {
                     a == qualified
                         || (a == simple
                             && d.primary.as_ref().is_some_and(|l| in_context(l.span.file)))
@@ -168,19 +168,18 @@ impl EcjReport {
     }
 
     pub fn retract(&mut self, d: &Diagnostic) {
-        let Some(i) = self
+        while let Some(i) = self
             .buffered
             .iter()
             .position(|b| b.primary.is_none() && b.key == d.key && b.args == d.args)
-        else {
-            return;
-        };
-        let removed = self.buffered.remove(i);
-        if i < self.buffered_mandatory.len() {
-            self.buffered_mandatory.remove(i);
-        }
-        if removed.severity == Severity::Error {
-            self.errors = self.errors.saturating_sub(1);
+        {
+            let removed = self.buffered.remove(i);
+            if i < self.buffered_mandatory.len() {
+                self.buffered_mandatory.remove(i);
+            }
+            if removed.severity == Severity::Error {
+                self.errors = self.errors.saturating_sub(1);
+            }
         }
     }
 

@@ -18554,6 +18554,48 @@ A cannot be resolved to a variable\n\
 }
 
 #[test]
+fn lazily_attributed_names_inside_call_receivers_stay_variables_like_ecj() {
+    let Some(text) = ecj_output(LAZY_RECEIVER_NAMES, &[]) else {
+        return;
+    };
+    assert_eq!(text, LAZY_RECEIVER_NAMES_OUT);
+}
+
+const LAZY_RECEIVER_NAMES: &str = r#"class R {
+    void m() { X.length(); }
+    static final String X = "a" + Y;
+}
+class S {
+    void m() { R.X.length(); Q.m(); }
+}
+class T {
+    int k = U.X.length();
+}
+class U {
+    static final String X = "b" + Z;
+}
+"#;
+
+const LAZY_RECEIVER_NAMES_OUT: &str = r#"----------
+1. ERROR in R.java (at line 3)
+	static final String X = "a" + Y;
+	                              ^
+Y cannot be resolved to a variable
+----------
+2. ERROR in R.java (at line 6)
+	void m() { R.X.length(); Q.m(); }
+	                         ^
+Q cannot be resolved
+----------
+3. ERROR in R.java (at line 12)
+	static final String X = "b" + Z;
+	                              ^
+Z cannot be resolved to a variable
+----------
+3 problems (3 errors)
+"#;
+
+#[test]
 fn explicit_source_path_files_missing_their_class_are_unresolved_like_ecj() {
     let Some(jdk) = jdk::latest() else {
         return;
