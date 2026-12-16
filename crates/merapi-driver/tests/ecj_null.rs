@@ -519,6 +519,32 @@ public class I<C extends List<@Nullable String>> {
 }
 "#;
 
+const ENCLOSING_TYPE_ARGUMENTS: &str = r#"import org.eclipse.jdt.annotation.*;
+class A<X> {
+    public abstract class I<Y> {
+        public abstract X foo(Y l);
+        public X idX(X in) { return in; }
+        public Y idY(Y in) { return in; }
+        X fx;
+    }
+}
+public class N extends A<@NonNull Object> {
+    public class J extends I<@Nullable String> {
+        @Override
+        public @NonNull Object foo(@Nullable String l) {
+            System.out.print(idX(null));
+            System.out.print(this.idX(null));
+            Object o = super.idX(null);
+            @NonNull Object f = fx;
+            return idY(null);
+        }
+        class K {
+            void k() { J.this.idX(null); idX(null); }
+        }
+    }
+}
+"#;
+
 fn write(root: &Path, path: &str, text: &str) {
     let file = root.join(path);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -2828,6 +2854,40 @@ fn inferred_type_variable_arguments_are_checked_against_bounds_like_ecj() {
             "\t<U extends List<@Nullable String>> void i(U u) { I.<U>nn(u); }",
             "\t                                                    ^",
             "Null constraint mismatch: The type 'U extends List<@Nullable String>' is not a valid substitute for the type parameter 'T extends List<@NonNull String>'",
+        ]
+    );
+}
+
+#[test]
+fn inherited_members_of_inner_classes_take_the_enclosing_type_arguments_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "N", ENCLOSING_TYPE_ARGUMENTS),
+        [
+            "\tX fx;",
+            "\t  ^^",
+            "The field fx may not have been initialized, whereas its type 'X' is a free type variable that may represent a '@NonNull' type",
+            "\tSystem.out.print(idX(null));",
+            "\t                     ^^^^",
+            "Null type mismatch: required '@NonNull Object' but the provided value is null",
+            "\tSystem.out.print(this.idX(null));",
+            "\t                          ^^^^",
+            "Null type mismatch: required '@NonNull Object' but the provided value is null",
+            "\tObject o = super.idX(null);",
+            "\t                     ^^^^",
+            "Null type mismatch: required '@NonNull Object' but the provided value is null",
+            "\treturn idY(null);",
+            "\t       ^^^^^^^^^",
+            "Null type mismatch (type annotations): required '@NonNull Object' but this expression has type '@Nullable String'",
+            "\tvoid k() { J.this.idX(null); idX(null); }",
+            "\t                      ^^^^",
+            "Null type mismatch: required '@NonNull Object' but the provided value is null",
+            "\tvoid k() { J.this.idX(null); idX(null); }",
+            "\t                                 ^^^^",
+            "Null type mismatch: required '@NonNull Object' but the provided value is null",
         ]
     );
 }

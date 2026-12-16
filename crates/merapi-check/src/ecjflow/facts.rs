@@ -2088,12 +2088,16 @@ impl Collect<'_> {
             && let NKind::Class { class, .. } = &rt.kind
             && *class != owner
             && let Some(NType {
-                kind: NKind::Class { args, .. },
+                kind: NKind::Class { args, outer, .. },
                 ..
             }) = n.as_super(&rt, owner)
             && args.len() == params.len()
         {
-            return params.into_iter().zip(args).collect();
+            let mut map: Vec<_> = params.into_iter().zip(args).collect();
+            if let Some(ctx) = this_class {
+                enclosing_receiver_map(n, owner, outer.map(|o| *o), ctx, &mut map);
+            }
+            return map;
         }
         if let Some(mt) = self.types.mt
             && let Some(Type::Class(ct)) = mt.as_super(&r.ty, owner)
@@ -3450,6 +3454,58 @@ fn this_type(n: &Nulls<'_>, class: ClassId) -> NType {
                 .collect(),
             outer,
         },
+    }
+}
+
+fn enclosing_receiver_map(
+    n: &Nulls<'_>,
+    owner: ClassId,
+    outer: Option<NType>,
+    ctx: ClassId,
+    map: &mut Vec<(merapi_model::TypeVarId, NType)>,
+) {
+    let mut cur = owner;
+    let mut outer = outer;
+    while n.sources.has_outer_instance(n.model, cur) {
+        let Some(o) = n.sources.outer_class(n.model, cur) else {
+            return;
+        };
+        let params = n.class_params(o);
+        let given = outer.take();
+        let ot = given
+            .clone()
+            .filter(|g| g.has_null_annotations())
+            .or_else(|| {
+                if params.is_empty() {
+                    return given.clone();
+                }
+                let mut c = Some(ctx);
+                while let Some(k) = c {
+                    if let Some(t) = n.as_super(&this_type(n, k), o) {
+                        return match &given {
+                            Some(g) if n.render_plain(g, false) != n.render_plain(&t, false) => {
+                                Some(g.clone())
+                            }
+                            _ => Some(t),
+                        };
+                    }
+                    c = n.sources.outer_class(n.model, k);
+                }
+                given.clone()
+            });
+        if let Some(NType {
+            kind: NKind::Class {
+                args, outer: next, ..
+            },
+            ..
+        }) = ot
+        {
+            if args.len() == params.len() {
+                map.extend(params.into_iter().zip(args));
+            }
+            outer = next.map(|b| *b);
+        }
+        cur = o;
     }
 }
 
