@@ -545,6 +545,26 @@ public class N extends A<@NonNull Object> {
 }
 "#;
 
+const SWITCH_EXPRESSION_ARGUMENTS: &str = r#"import org.eclipse.jdt.annotation.*;
+import java.util.function.*;
+interface IN0 {}
+interface IN1 extends IN0 {}
+interface IN2 extends IN0 {}
+public class SwitchArgs {
+	@NonNull IN1 n1() { return new IN1() {}; }
+	IN2 n2() { return null; }
+	<M> void m(@NonNull Supplier<@NonNull M> m2) { }
+	void testSw(int i) {
+		m(this::n2); m(() -> n2()); m(switch(i) {
+			case 1 -> this::n1;
+			case 2 -> () -> n1();
+			case 3 -> null;
+			case 4 -> () -> n2();
+			default -> this::n2; });
+	}
+}
+"#;
+
 fn write(root: &Path, path: &str, text: &str) {
     let file = root.join(path);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -2888,6 +2908,34 @@ fn inherited_members_of_inner_classes_take_the_enclosing_type_arguments_like_ecj
             "\tvoid k() { J.this.idX(null); idX(null); }",
             "\t                                 ^^^^",
             "Null type mismatch: required '@NonNull Object' but the provided value is null",
+        ]
+    );
+}
+
+#[test]
+fn switch_expression_arguments_check_each_result_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    assert_eq!(
+        type_use_problems(&jdk, "SwitchArgs", SWITCH_EXPRESSION_ARGUMENTS),
+        [
+            "\tm(this::n2); m(() -> n2()); m(switch(i) {",
+            "\t  ^^^^^^^^",
+            "Null type safety at method return type: Method descriptor Supplier<IN2>.get() promises '@NonNull IN2' but referenced method provides 'IN2'",
+            "\tm(this::n2); m(() -> n2()); m(switch(i) {",
+            "\t                     ^^^^",
+            "Null type safety (type annotations): The expression of type 'IN2' needs unchecked conversion to conform to '@NonNull IN2'",
+            "\tcase 3 -> null;",
+            "\t          ^^^^",
+            "Null type mismatch: required '@NonNull Supplier<@NonNull IN0>' but the provided value is null",
+            "\tcase 4 -> () -> n2();",
+            "\t                ^^^^",
+            "Null type safety (type annotations): The expression of type 'IN2' needs unchecked conversion to conform to '@NonNull IN0'",
+            "\tdefault -> this::n2; });",
+            "\t           ^^^^^^^^",
+            "Null type safety at method return type: Method descriptor Supplier<IN0>.get() promises '@NonNull IN0' but referenced method provides 'IN2'",
         ]
     );
 }

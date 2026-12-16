@@ -708,6 +708,13 @@ impl<'a> Walker<'a> {
                     self.method_ref_checks_in(&c, target);
                 }
             }
+            SWITCH_EXPR => {
+                if let Some(block) = ast::SwitchExpr::cast(s.clone()).and_then(|x| x.block()) {
+                    for re in super::walk::switch_results(block.syntax()) {
+                        self.method_ref_checks_in(&re, target);
+                    }
+                }
+            }
             METHOD_REF => self.functional_contradiction(e, target),
             _ => {}
         }
@@ -1080,6 +1087,12 @@ impl<'a> Walker<'a> {
                     Some(p) => p.clone(),
                     None => continue,
                 };
+                if matches!(strip(a).kind(), CONDITIONAL_EXPR | SWITCH_EXPR) {
+                    if !nulls::mentions_other(&p) && !nulls::mentions_any_var(&p) {
+                        self.method_ref_checks_in(a, &p);
+                    }
+                    continue;
+                }
                 self.functional_contradiction(a, &p);
             }
         }
@@ -1143,6 +1156,15 @@ impl<'a> Walker<'a> {
             let (st, sf) = self.branch_statuses(&s);
             self.internal_analyse_one_argument(expected, &t, st, flow);
             self.internal_analyse_one_argument(expected, &f, sf, flow);
+            return;
+        }
+        if s.kind() == SWITCH_EXPR
+            && let Some(block) = ast::SwitchExpr::cast(s.clone()).and_then(|x| x.block())
+        {
+            for re in super::walk::switch_results(block.syntax()) {
+                let st = self.null_status_of(&re, flow);
+                self.internal_analyse_one_argument(expected, &re, st, flow);
+            }
             return;
         }
         let status = self.null_status_of(arg, flow);

@@ -2724,8 +2724,14 @@ impl Collect<'_> {
                                 }
                             } else if !mentions_vars(d, &mn.type_params) {
                                 targets.entry(a.pos).or_insert_with(|| p.clone());
-                            } else if matches!(a.kind, ExprKind::Lambda(_) | ExprKind::MethodRef(_))
-                                && !mentions_vars(p, &mn.type_params)
+                            } else if matches!(
+                                a.kind,
+                                ExprKind::Lambda(_)
+                                    | ExprKind::MethodRef(_)
+                                    | ExprKind::Conditional { .. }
+                                    | ExprKind::Switch(_)
+                            ) && !mentions_vars(p, &mn.type_params)
+                                && !super::nulls::mentions_other(p)
                             {
                                 targets.insert(a.pos, p.clone());
                             }
