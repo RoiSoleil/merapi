@@ -702,17 +702,78 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         }
     }
 
+    fn werror_applies(&self, warnings: usize, nonlint: usize, bits: LintSet) -> bool {
+        self.emitter.error_count() == 0
+            && warnings > 0
+            && ((self.lint.werror_nonlint && nonlint > 0) || self.lint.werror & bits != 0)
+    }
+
+    pub fn buffered_werror(&mut self) -> bool {
+        if self.ecj.is_some() || (!self.lint.werror_nonlint && self.lint.werror == 0) {
+            return false;
+        }
+        if self
+            .buffer
+            .iter()
+            .flatten()
+            .any(|d| d.severity == Severity::Error)
+        {
+            return false;
+        }
+        let buffered: Vec<Diagnostic> = self
+            .buffer
+            .iter()
+            .flatten()
+            .filter(|d| d.severity == Severity::Warning)
+            .cloned()
+            .collect();
+        let (mut warnings, mut nonlint, mut lint_bits) = (
+            self.emitter.warning_count(),
+            self.nonlint_warnings,
+            self.lint_warnings,
+        );
+        for d in &buffered {
+            let bit = d.lint.map_or(0, lint::category_bit);
+            let flags = lint::flags(d);
+            if (bit != 0 && !self.lint.is_enabled(bit) && !flags.default_enabled)
+                || self.awaits_lint(d)
+                || self.suppressed_at(d)
+                || !self.passes_lint(d)
+            {
+                continue;
+            }
+            let room = warnings < self.limits.max_warnings;
+            let aggregated = matches!(
+                d.lint,
+                Some("deprecation" | "removal" | "unchecked" | "preview")
+            );
+            if flags.aggregate && aggregated && !(self.lint.is_enabled(bit) && room) {
+                continue;
+            }
+            if !flags.strict && !((self.emit_warnings || flags.mandatory) && room) {
+                continue;
+            }
+            warnings += 1;
+            if bit == 0 {
+                nonlint += 1;
+            } else {
+                lint_bits |= bit;
+            }
+        }
+        self.werror_applies(warnings, nonlint, lint_bits)
+    }
+
     pub fn error_count(&mut self) -> usize {
         self.flush();
         if let Some(ecj) = &self.ecj {
             return ecj.error_count();
         }
         self.flush_pending();
-        if self.emitter.error_count() == 0
-            && self.emitter.warning_count() > 0
-            && ((self.lint.werror_nonlint && self.nonlint_warnings > 0)
-                || self.lint.werror & self.lint_warnings != 0)
-        {
+        if self.werror_applies(
+            self.emitter.warning_count(),
+            self.nonlint_warnings,
+            self.lint_warnings,
+        ) {
             self.write(&Diagnostic::error(messages::WARNINGS_AND_WERROR));
         }
         self.emitter.error_count()
@@ -747,6 +808,16 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
 
     pub fn late_failed(&self) -> bool {
         self.late_exit.is_some()
+    }
+
+    pub fn emitted_errors(&self) -> usize {
+        self.emitter.error_count()
+    }
+
+    pub fn discard_late(&mut self) {
+        if let Some(late) = self.late.take() {
+            late();
+        }
     }
 
     pub fn drain_late(&mut self) {

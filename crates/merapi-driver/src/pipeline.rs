@@ -1081,6 +1081,7 @@ pub fn compile(
     }
     let mut run_host = host && probe.is_none();
     let mut host_pending: Option<merapi_jvm::Pending> = None;
+    let mut parse_werror_checked = false;
     let roots = files.len();
     let mut explicit = files.len();
     let mut enter_phase: FxHashSet<FileId> = FxHashSet::default();
@@ -1214,11 +1215,16 @@ pub fn compile(
                         reporter.late =
                             Some(Box::new(move || crate::processing::late(pending, files)));
                     }
-                    if options.ecj.is_none()
-                        && reporter.error_count() > 0
-                        && options.should_stop.should_stop(CompileState::Attr, true)
-                    {
-                        return reporter.finish();
+                    if options.ecj.is_none() {
+                        let errors = reporter.emitted_errors();
+                        if reporter.error_count() > 0
+                            && options.should_stop.should_stop(CompileState::Attr, true)
+                        {
+                            if errors == 0 {
+                                reporter.discard_late();
+                            }
+                            return reporter.finish();
+                        }
                     }
                 }
             }
@@ -1337,6 +1343,19 @@ pub fn compile(
                 reporter.emit(&[Diagnostic::warning(messages::PROC_ONLY_NO_PROCESSORS)]);
             }
             return reporter.finish();
+        }
+        if !host
+            && !std::mem::replace(&mut parse_werror_checked, true)
+            && options.should_stop.should_stop(CompileState::Enter, true)
+            && reporter.buffered_werror()
+        {
+            if reporter.error_count() > 0 {
+                if enter_only {
+                    reporter.emit(&[Diagnostic::warning(messages::PROC_ONLY_NO_PROCESSORS)]);
+                }
+                return reporter.finish();
+            }
+            reporter.buffer = Some(Vec::new());
         }
         let Some(java_home) = java_home.clone() else {
             reporter.emit(&[Diagnostic::error(messages::NO_JDK)]);

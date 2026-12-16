@@ -1169,7 +1169,10 @@ lints/user-safevarargs-annotation
 lints/value-based-patched-sources
 lints/varargs
 lints/varargs-unsafe
+lints/werror-implicit-parse-warning
 lints/werror-keys
+lints/werror-maxwarns-zero
+lints/werror-parse-warning
 lints/werror-plain
 lints/where-numbering
 lints/xlint-basic
@@ -1217,7 +1220,9 @@ plugins/both
 plugins/error
 plugins/fallback
 plugins/front-error
+plugins/processor-error-late
 plugins/warning
+plugins/werror-late
 plugins/with-processor
 processing/edit-trees
 processing/edit-trees-cr
@@ -1235,6 +1240,7 @@ processing/no-processors-full
 processing/no-processors-only
 processing/no-processors-only-header
 processing/no-processors-only-syntax
+processing/no-processors-only-werror
 processing/probe-bad-source
 processing/probe-inherited-binary
 processing/probe-init
@@ -1261,3 +1267,4 @@ processing/rounds
 processing/unclaimed-mixed
 processing/werror
 processing/probe-lookup-reread-bad-source
+processing/werror-should-stop-flow
