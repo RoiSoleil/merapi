@@ -1383,6 +1383,101 @@ impl<'a, 'c> Attr<'a, 'c> {
         None
     }
 
+    fn ecj_call_args_text(&self, cargs: &crate::infer::CallArgs) -> String {
+        let nodes: Vec<ast::Expr> = cargs
+            .list
+            .as_ref()
+            .map(|l| l.args().collect())
+            .unwrap_or_default();
+        cargs
+            .exprs
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                nodes
+                    .get(i)
+                    .and_then(|n| Self::ecj_poly_text(n, &a.ty))
+                    .unwrap_or_else(|| self.types().display(&a.ty))
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn ecj_compact(text: &str) -> String {
+        let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        collapsed
+            .split(',')
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn ecj_poly_text(node: &ast::Expr, ty: &Type) -> Option<String> {
+        let mut e = node.clone();
+        let mut parens = 0;
+        while let ast::Expr::ParenExpr(p) = &e {
+            let inner = p.expr()?;
+            parens += 1;
+            e = inner;
+        }
+        match &e {
+            ast::Expr::LambdaExpr(l) => {
+                let params: Vec<String> = l
+                    .parameters()
+                    .iter()
+                    .map(|p| {
+                        let name = p.name().map(|t| t.text().to_string()).unwrap_or_default();
+                        let mut out = String::new();
+                        if let Some(m) = p.modifiers() {
+                            for k in m.keywords() {
+                                out.push_str(k.text());
+                                out.push(' ');
+                            }
+                            for a in m.annotations() {
+                                out.push_str(&Self::ecj_compact(&a.syntax().to_string()));
+                                out.push(' ');
+                            }
+                        }
+                        match p.ty() {
+                            Some(t) => {
+                                out.push_str(&Self::ecj_compact(&t.syntax().to_string()));
+                                if p.is_varargs() {
+                                    out.push_str("...");
+                                }
+                                out.push(' ');
+                            }
+                            None => out.push_str("<no type> "),
+                        }
+                        out.push_str(&name);
+                        out
+                    })
+                    .collect();
+                Some(format!(
+                    "{}({}) -> {{}}{}",
+                    "(".repeat(parens),
+                    params.join(", "),
+                    ")".repeat(parens)
+                ))
+            }
+            ast::Expr::MethodRef(m) => {
+                let lhs = Self::ecj_compact(&m.qualifier()?.syntax().to_string());
+                let targs = m
+                    .type_arguments()
+                    .map(|t| Self::ecj_compact(&t.syntax().to_string()))
+                    .unwrap_or_default();
+                let name = m.name()?.text().to_string();
+                Some(format!("{lhs}::{targs}{name}"))
+            }
+            ast::Expr::CastExpr(c) if matches!(ty, Type::Error) => {
+                let text = Self::ecj_compact(&c.ty()?.syntax().to_string());
+                let base = text.split('<').next().unwrap_or(&text);
+                let start = base.rfind('.').map_or(0, |i| i + 1);
+                Some(text[start..].to_string())
+            }
+            _ => None,
+        }
+    }
+
     fn ecj_method_not_visible(
         &mut self,
         cand: &crate::resolve::Cand,
@@ -2298,6 +2393,45 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         }
         if cands.is_empty() {
+            let ecj = self.cx.sources.options.ecj.active;
+            let arg_nodes: Vec<ast::Expr> = cargs
+                .list
+                .as_ref()
+                .map(|l| l.args().collect())
+                .unwrap_or_default();
+            let bad_arg = cargs
+                .exprs
+                .iter()
+                .zip(&cargs.types)
+                .enumerate()
+                .any(|(i, (a, t))| {
+                    !matches!(t, merapi_types::ArgType::Deferred(_))
+                        && crate::enter::is_erroneous_type(self.model(), &a.ty)
+                        && !(ecj
+                            && arg_nodes.get(i).is_some_and(|n| {
+                                matches!(crate::lambda::strip_parens(n), ast::Expr::CastExpr(_))
+                            }))
+                });
+            let bad_targ = !ecj
+                && targs.as_deref().is_some_and(|ts| {
+                    ts.iter()
+                        .any(|t| crate::enter::is_erroneous_type(self.model(), t))
+                });
+            if bad_arg || bad_targ {
+                if ecj
+                    && let Some(hidden) = &hidden
+                    && let Some(cand) = hidden.ecj_first.as_ref().or(hidden.cands.first())
+                    && let Some(m) = cand.method
+                    && cand.flags.contains(Flags::PRIVATE)
+                {
+                    self.cx.sources.record_use(
+                        crate::unused::Used::Method(m),
+                        self.cx.file,
+                        name_tok.text_range().start(),
+                    );
+                }
+                return Expr::error(pos);
+            }
             if let Some(hidden) = &hidden
                 && let Some(class) = self.bad_param_access(
                     &hidden.cands,
@@ -2359,7 +2493,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     _ => self.types().location(site_class),
                 };
                 let args_text = if self.cx.sources.options.ecj.active {
-                    self.arg_list(&cargs.exprs)
+                    self.ecj_call_args_text(&cargs)
                 } else {
                     self.call_args_text(&cargs)
                 };

@@ -155,7 +155,10 @@ pub(crate) fn pretty(node: &ast::Expr) -> String {
         }
         other => other.syntax().text().to_string(),
     };
-    let res = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    simple_string(raw.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+pub(crate) fn simple_string(res: String) -> String {
     let chars: Vec<char> = res.chars().collect();
     if chars.len() < 20 {
         res

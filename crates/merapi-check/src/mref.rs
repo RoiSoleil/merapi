@@ -3718,12 +3718,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             display: if self.types().syms.raw {
                 merapi_diag::raw_position(u32::from(crate::attr::pref(m.syntax())))
             } else {
-                m.syntax()
-                    .text()
-                    .to_string()
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join("")
+                crate::lambda::simple_string(
+                    m.syntax()
+                        .text()
+                        .to_string()
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(""),
+                )
             },
         })))
     }

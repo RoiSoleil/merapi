@@ -18881,6 +18881,345 @@ Z cannot be resolved to a variable
 "#;
 
 #[test]
+fn erroneous_call_arguments_skip_method_lookup_errors_like_ecj() {
+    let Some(text) = ecj_output(ERRONEOUS_CALL_ARGUMENTS, &[]) else {
+        return;
+    };
+    assert_eq!(text, ERRONEOUS_CALL_ARGUMENTS_OUT);
+}
+
+const ERRONEOUS_CALL_ARGUMENTS: &str = r#"import java.util.*;
+
+class R {
+    void m(String s) {}
+
+    private void priv(String s) {}
+
+    void t(Nope x, List<Nope> l, Nope[] a) {
+        foo(nope);
+        foo(nope, 1);
+        m(nope);
+        this.bar(nope.x);
+        new R().baz(1, nope);
+        R.qux(nope);
+        new R(nope);
+        new Undef2(nope);
+        m(nope, 2);
+        foo(x);
+        foo(l);
+        foo(a);
+        int y = undefined(1) + foo(nope);
+        foo(undefined2(1));
+        foo(new Nope());
+        foo((Nope) null);
+        foo((List<Nope>) null, 1, "a");
+        this.<Nope>foo();
+        this.<List<Nope>>foo();
+        this.<String>gen2(nope);
+        foo(String::valueOf, java.util.List::<String>of, ArrayList::new);
+    }
+}
+
+class C {
+    void t() {
+        new R().priv(nope);
+    }
+}
+"#;
+
+const ERRONEOUS_CALL_ARGUMENTS_OUT: &str = r#"----------
+1. ERROR in R.java (at line 8)
+	void t(Nope x, List<Nope> l, Nope[] a) {
+	       ^^^^
+Nope cannot be resolved to a type
+----------
+2. ERROR in R.java (at line 8)
+	void t(Nope x, List<Nope> l, Nope[] a) {
+	                    ^^^^
+Nope cannot be resolved to a type
+----------
+3. ERROR in R.java (at line 8)
+	void t(Nope x, List<Nope> l, Nope[] a) {
+	                             ^^^^
+Nope cannot be resolved to a type
+----------
+4. ERROR in R.java (at line 9)
+	foo(nope);
+	    ^^^^
+nope cannot be resolved to a variable
+----------
+5. ERROR in R.java (at line 10)
+	foo(nope, 1);
+	    ^^^^
+nope cannot be resolved to a variable
+----------
+6. ERROR in R.java (at line 11)
+	m(nope);
+	  ^^^^
+nope cannot be resolved to a variable
+----------
+7. ERROR in R.java (at line 12)
+	this.bar(nope.x);
+	         ^^^^
+nope cannot be resolved to a variable
+----------
+8. ERROR in R.java (at line 13)
+	new R().baz(1, nope);
+	               ^^^^
+nope cannot be resolved to a variable
+----------
+9. ERROR in R.java (at line 14)
+	R.qux(nope);
+	      ^^^^
+nope cannot be resolved to a variable
+----------
+10. ERROR in R.java (at line 15)
+	new R(nope);
+	      ^^^^
+nope cannot be resolved to a variable
+----------
+11. ERROR in R.java (at line 16)
+	new Undef2(nope);
+	    ^^^^^^
+Undef2 cannot be resolved to a type
+----------
+12. ERROR in R.java (at line 16)
+	new Undef2(nope);
+	           ^^^^
+nope cannot be resolved to a variable
+----------
+13. ERROR in R.java (at line 17)
+	m(nope, 2);
+	  ^^^^
+nope cannot be resolved to a variable
+----------
+14. ERROR in R.java (at line 21)
+	int y = undefined(1) + foo(nope);
+	        ^^^^^^^^^
+The method undefined(int) is undefined for the type R
+----------
+15. ERROR in R.java (at line 21)
+	int y = undefined(1) + foo(nope);
+	                           ^^^^
+nope cannot be resolved to a variable
+----------
+16. ERROR in R.java (at line 22)
+	foo(undefined2(1));
+	    ^^^^^^^^^^
+The method undefined2(int) is undefined for the type R
+----------
+17. ERROR in R.java (at line 23)
+	foo(new Nope());
+	        ^^^^
+Nope cannot be resolved to a type
+----------
+18. ERROR in R.java (at line 24)
+	foo((Nope) null);
+	^^^
+The method foo(Nope) is undefined for the type R
+----------
+19. ERROR in R.java (at line 24)
+	foo((Nope) null);
+	     ^^^^
+Nope cannot be resolved to a type
+----------
+20. ERROR in R.java (at line 25)
+	foo((List<Nope>) null, 1, "a");
+	^^^
+The method foo(List<Nope>, int, String) is undefined for the type R
+----------
+21. ERROR in R.java (at line 25)
+	foo((List<Nope>) null, 1, "a");
+	          ^^^^
+Nope cannot be resolved to a type
+----------
+22. ERROR in R.java (at line 26)
+	this.<Nope>foo();
+	      ^^^^
+Nope cannot be resolved to a type
+----------
+23. ERROR in R.java (at line 26)
+	this.<Nope>foo();
+	           ^^^
+The method foo() is undefined for the type R
+----------
+24. ERROR in R.java (at line 27)
+	this.<List<Nope>>foo();
+	           ^^^^
+Nope cannot be resolved to a type
+----------
+25. ERROR in R.java (at line 27)
+	this.<List<Nope>>foo();
+	                 ^^^
+The method foo() is undefined for the type R
+----------
+26. ERROR in R.java (at line 28)
+	this.<String>gen2(nope);
+	                  ^^^^
+nope cannot be resolved to a variable
+----------
+27. ERROR in R.java (at line 29)
+	foo(String::valueOf, java.util.List::<String>of, ArrayList::new);
+	^^^
+The method foo(String::valueOf, java.util.List::<String>of, ArrayList::new) is undefined for the type R
+----------
+28. ERROR in R.java (at line 35)
+	new R().priv(nope);
+	             ^^^^
+nope cannot be resolved to a variable
+----------
+28 problems (28 errors)
+"#;
+
+#[test]
+fn undefined_method_arguments_print_like_ecj() {
+    let Some(text) = ecj_output(UNDEFINED_METHOD_ARGUMENTS, &[]) else {
+        return;
+    };
+    assert_eq!(text, UNDEFINED_METHOD_ARGUMENTS_OUT);
+}
+
+const UNDEFINED_METHOD_ARGUMENTS: &str = r#"import java.util.*;
+@interface Ann {}
+class R {
+    void t(boolean b, Object x) {
+        foo((List<? extends Number> l) -> 1);
+        foo(new R()::bar);
+        foo(((Object) x)::toString);
+        foo((final String s) -> 1);
+        foo((@Ann String s) -> 1);
+        foo((final @Ann String s, int i) -> 1);
+        foo(((Nope) null));
+        foo((Nope[]) null);
+        foo((Nope) (Nope) null);
+        foo(nope2 == null ? null : null);
+        foo(java.util.List :: of);
+        foo(int[]::clone);
+        foo(String[]::new);
+        foo(super::toString);
+        foo(this::toString);
+        foo((x1, y1) -> 1);
+        foo((var x2) -> 1);
+        foo((int[] a, String... r) -> 1);
+    }
+}
+"#;
+
+const UNDEFINED_METHOD_ARGUMENTS_OUT: &str = r#"----------
+1. ERROR in R.java (at line 5)
+	foo((List<? extends Number> l) -> 1);
+	^^^
+The method foo((List<? extends Number> l) -> {}) is undefined for the type R
+----------
+2. ERROR in R.java (at line 6)
+	foo(new R()::bar);
+	^^^
+The method foo(new R()::bar) is undefined for the type R
+----------
+3. ERROR in R.java (at line 7)
+	foo(((Object) x)::toString);
+	^^^
+The method foo(((Object) x)::toString) is undefined for the type R
+----------
+4. ERROR in R.java (at line 8)
+	foo((final String s) -> 1);
+	^^^
+The method foo((final String s) -> {}) is undefined for the type R
+----------
+5. ERROR in R.java (at line 9)
+	foo((@Ann String s) -> 1);
+	^^^
+The method foo((@Ann String s) -> {}) is undefined for the type R
+----------
+6. ERROR in R.java (at line 10)
+	foo((final @Ann String s, int i) -> 1);
+	^^^
+The method foo((final @Ann String s, int i) -> {}) is undefined for the type R
+----------
+7. ERROR in R.java (at line 11)
+	foo(((Nope) null));
+	^^^
+The method foo(Nope) is undefined for the type R
+----------
+8. ERROR in R.java (at line 11)
+	foo(((Nope) null));
+	      ^^^^
+Nope cannot be resolved to a type
+----------
+9. ERROR in R.java (at line 12)
+	foo((Nope[]) null);
+	^^^
+The method foo(Nope[]) is undefined for the type R
+----------
+10. ERROR in R.java (at line 12)
+	foo((Nope[]) null);
+	     ^^^^
+Nope cannot be resolved to a type
+----------
+11. ERROR in R.java (at line 13)
+	foo((Nope) (Nope) null);
+	^^^
+The method foo(Nope) is undefined for the type R
+----------
+12. ERROR in R.java (at line 13)
+	foo((Nope) (Nope) null);
+	     ^^^^
+Nope cannot be resolved to a type
+----------
+13. ERROR in R.java (at line 13)
+	foo((Nope) (Nope) null);
+	            ^^^^
+Nope cannot be resolved to a type
+----------
+14. ERROR in R.java (at line 14)
+	foo(nope2 == null ? null : null);
+	    ^^^^^
+nope2 cannot be resolved to a variable
+----------
+15. ERROR in R.java (at line 15)
+	foo(java.util.List :: of);
+	^^^
+The method foo(java.util.List::of) is undefined for the type R
+----------
+16. ERROR in R.java (at line 16)
+	foo(int[]::clone);
+	^^^
+The method foo(int[]::clone) is undefined for the type R
+----------
+17. ERROR in R.java (at line 17)
+	foo(String[]::new);
+	^^^
+The method foo(String[]::new) is undefined for the type R
+----------
+18. ERROR in R.java (at line 18)
+	foo(super::toString);
+	^^^
+The method foo(super::toString) is undefined for the type R
+----------
+19. ERROR in R.java (at line 19)
+	foo(this::toString);
+	^^^
+The method foo(this::toString) is undefined for the type R
+----------
+20. ERROR in R.java (at line 20)
+	foo((x1, y1) -> 1);
+	^^^
+The method foo((<no type> x1, <no type> y1) -> {}) is undefined for the type R
+----------
+21. ERROR in R.java (at line 21)
+	foo((var x2) -> 1);
+	^^^
+The method foo((var x2) -> {}) is undefined for the type R
+----------
+22. ERROR in R.java (at line 22)
+	foo((int[] a, String... r) -> 1);
+	^^^
+The method foo((int[] a, String... r) -> {}) is undefined for the type R
+----------
+22 problems (22 errors)
+"#;
+
+#[test]
 fn explicit_source_path_files_missing_their_class_are_unresolved_like_ecj() {
     let Some(jdk) = jdk::latest() else {
         return;
