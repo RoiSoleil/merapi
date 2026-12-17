@@ -156,6 +156,7 @@ basic/intersection-bound-static-interface-methods
 basic/intersection-bound-thrown
 basic/intersection-thrown-substituted
 basic/intersection-typevar-covariant-bound
+basic/javac-abstract-overload-specificity
 basic/jump-threading
 basic/lambda-abstract-clone-target
 basic/lambda-access-order-release8

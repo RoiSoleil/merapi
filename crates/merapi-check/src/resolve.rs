@@ -3165,15 +3165,28 @@ impl Attr<'_, '_> {
                     return Pick::Found(m2);
                 }
             }
-            let a_abstract = a.flags.contains(Flags::ABSTRACT);
-            let b_abstract = b.flags.contains(Flags::ABSTRACT);
-            if a_abstract != b_abstract && !self.same_declared_erasure(a, b) {
+            let ecj = self.cx.sources.options.ecj.active;
+            let abstractish = |flags: Flags| {
+                flags.contains(Flags::ABSTRACT) || (!ecj && flags.contains(Flags::DEFAULT))
+            };
+            let a_abstract = abstractish(a.flags);
+            let b_abstract = abstractish(b.flags);
+            if ecj && a_abstract != b_abstract && !self.same_declared_erasure(a, b) {
+                return ambiguity(cands, m1, m2);
+            }
+            if !ecj && a_abstract != b_abstract {
+                return if a_abstract {
+                    Pick::Found(m2)
+                } else {
+                    Pick::Found(m1)
+                };
+            }
+            if a_abstract && !self.same_declared_erasure(a, b) {
                 return ambiguity(cands, m1, m2);
             }
             return match (a_abstract, b_abstract) {
                 (true, false) => Pick::Found(m2),
                 (false, true) => Pick::Found(m1),
-                (true, true) if !self.same_declared_erasure(a, b) => ambiguity(cands, m1, m2),
                 (true, true)
                     if !a.flags.contains(Flags::CLASH) && !b.flags.contains(Flags::CLASH) =>
                 {

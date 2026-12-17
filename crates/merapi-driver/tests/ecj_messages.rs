@@ -19528,3 +19528,30 @@ Q cannot be resolved to a type\n\
 1 problem (1 error)\n"
     );
 }
+
+#[test]
+fn abstract_overload_with_substituted_parameter_stays_ambiguous_in_ecj_mode() {
+    let source = "import java.util.Map;
+class PermissionHelper {}
+abstract class Tool<P, O> {
+    public O apply(PermissionHelper h, Map<String, Object> m) { return null; }
+    public abstract O apply(PermissionHelper h, P p);
+}
+class T {
+    static <X> X any() { return null; }
+    static PermissionHelper eq(PermissionHelper p) { return p; }
+    void test(Tool<Map<String, Object>, String> t) {
+        String s = t.apply(eq(new PermissionHelper()), any());
+    }
+}
+";
+    let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "The method apply(PermissionHelper, Map<String,Object>) is ambiguous for the type Tool<Map<String,Object>,String>"
+        ]
+    );
+}

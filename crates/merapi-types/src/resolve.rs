@@ -3061,9 +3061,12 @@ impl Types<'_> {
                     return Best::Found(m2);
                 }
             }
-            let a1 = f1.contains(Flags::ABSTRACT);
-            let a2 = f2.contains(Flags::ABSTRACT);
-            if a1 != a2 && !self.same_erased_params(m1, m2) {
+            let abstractish = |flags: Flags| {
+                flags.contains(Flags::ABSTRACT) || (!self.ecj && flags.contains(Flags::DEFAULT))
+            };
+            let a1 = abstractish(f1);
+            let a2 = abstractish(f2);
+            if self.ecj && a1 != a2 && !self.same_erased_params(m1, m2) {
                 return ambiguity();
             }
             if a1 && !a2 {
@@ -3071,6 +3074,15 @@ impl Types<'_> {
             }
             if a2 && !a1 {
                 return Best::Found(m1);
+            }
+            if !self.ecj
+                && a1
+                && a2
+                && self.same_erased_params(m1, m2)
+                && !f1.contains(Flags::CLASH)
+                && !f2.contains(Flags::CLASH)
+            {
+                return Best::Found(m2);
             }
             return ambiguity();
         }
