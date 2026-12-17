@@ -255,6 +255,13 @@ pub fn method_with<'a>(
                     }
                 }
             }
+            if cx.sources.options.ecj.active
+                && let Some(clause) = m.throws_clause()
+            {
+                for t in clause.types() {
+                    attr.validate_node(&t, true);
+                }
+            }
             attr.check_varargs_decl(minfo, m.parameters(), m.modifiers());
         }
         ast::Member::ConstructorDecl(c) => {
@@ -264,6 +271,13 @@ pub fn method_with<'a>(
                     if let Some(t) = p.ty() {
                         attr.validate_node(&t, true);
                     }
+                }
+            }
+            if cx.sources.options.ecj.active
+                && let Some(clause) = c.throws_clause()
+            {
+                for t in clause.types() {
+                    attr.validate_node(&t, true);
                 }
             }
             attr.check_varargs_decl(minfo, c.parameters(), c.modifiers());

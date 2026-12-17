@@ -1322,7 +1322,19 @@ fn qualified_member_missing(model: &Model, imports: &Imports, package: &str, tex
     if !package.is_empty() {
         candidates.push(format!("{package}/{internal}"));
     }
-    if candidates.iter().any(|c| model.find(c).is_some()) {
+    let member_exists = |candidate: &str| {
+        let parts: Vec<&str> = candidate.split('/').collect();
+        (1..parts.len()).any(|cut| {
+            let mut name = parts[..cut].join("/");
+            name.push('/');
+            name.push_str(&parts[cut..].join("$"));
+            model.find(&name).is_some()
+        })
+    };
+    if candidates
+        .iter()
+        .any(|c| model.find(c).is_some() || member_exists(c))
+    {
         return false;
     }
     for candidate in &candidates {

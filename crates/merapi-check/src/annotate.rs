@@ -399,6 +399,10 @@ impl Attr<'_, '_> {
                 self.diags.push(d);
                 return None;
             }
+            if ecj && self.scope.inaccessible_member_type(&Type::class(c)) {
+                let at = node_span(self.cx.file, tokens[0].text_range().start(), name.syntax());
+                self.error(messages::ECJ_TYPE_NOT_VISIBLE, at, &[segments.join(".")]);
+            }
             return Some(c);
         }
         let first = tokens.first()?;
@@ -562,13 +566,17 @@ impl Attr<'_, '_> {
         }
         if !self.is_annotation_type(ty) {
             let shown = self.display(&Type::class(ty));
-            let annotation = self.model().find("java/lang/annotation/Annotation");
-            let subtype = annotation.is_some_and(|a| self.types().is_subclass(ty, a));
-            if subtype {
+            if self.cx.sources.options.ecj.active {
                 self.error(messages::NOT_ANNOTATION_TYPE, name_at, &[shown]);
             } else {
-                let args = [shown, "Annotation".to_string()];
-                self.error(messages::INCOMPATIBLE_TYPES, name_at, &args);
+                let annotation = self.model().find("java/lang/annotation/Annotation");
+                let subtype = annotation.is_some_and(|a| self.types().is_subclass(ty, a));
+                if subtype {
+                    self.error(messages::NOT_ANNOTATION_TYPE, name_at, &[shown]);
+                } else {
+                    let args = [shown, "Annotation".to_string()];
+                    self.error(messages::INCOMPATIBLE_TYPES, name_at, &args);
+                }
             }
             return None;
         }

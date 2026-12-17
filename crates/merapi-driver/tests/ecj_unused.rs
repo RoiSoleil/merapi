@@ -568,3 +568,42 @@ fn resource_leaks_and_unlikely_casts_read_like_ecj() {
         ]
     );
 }
+
+#[test]
+fn hidden_constructor_with_errored_call_argument_keeps_unused_warning() {
+    for id in [
+        "static String id(String s) { return s; }",
+        "static <T> T id(T t) { return t; }",
+    ] {
+        let source = format!(
+            r#"class A {{
+    private class H {{
+        H(String s) {{}}
+    }}
+}}
+class U {{
+    {id}
+    Object o = new A().new H(id(undefined));
+}}
+"#
+        );
+        let Some(lines) = problems(&source) else {
+            return;
+        };
+        assert_eq!(
+            lines,
+            [
+                "\tH(String s) {}",
+                "\t^^^^^^^^^^^",
+                "The constructor A.H(String) is never used locally",
+                "\tObject o = new A().new H(id(undefined));",
+                "\t                       ^",
+                "The type A.H is not visible",
+                "\tObject o = new A().new H(id(undefined));",
+                "\t                            ^^^^^^^^^",
+                "undefined cannot be resolved to a variable",
+            ],
+            "{id}"
+        );
+    }
+}

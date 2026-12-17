@@ -918,3 +918,29 @@ fn bound_stub_arrays_visibility_and_arity_match_ecj() {
     let (_, methods) = members(&run.classes["Imp.class"]);
     assert_eq!(method(&methods, "m").1, "(Lp/Missing;)V");
 }
+
+#[test]
+fn inaccessible_member_type_fields_stay_in_problem_stubs() {
+    let a = "package p; public class A { private static class Hidden {} }\n";
+    let b = "package q; class B { p.A.Hidden f; int y; p.A.Hidden[] arr; void ok() {} }\n";
+    let Some(run) = compile_case(&[("A.java", a), ("B.java", b)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    let (fields, methods) = members(&run.classes["q/B.class"]);
+    assert_eq!(
+        fields,
+        [
+            ("f".to_string(), "Lp/A$Hidden;".to_string()),
+            ("y".to_string(), "I".to_string()),
+            ("arr".to_string(), "[Lp/A$Hidden;".to_string()),
+        ]
+    );
+    assert_eq!(
+        method(&methods, "<init>").3.as_deref(),
+        Some(
+            "Unresolved compilation problems: \n\tThe type p.A.Hidden is not visible\n\tThe type p.A.Hidden is not visible\n"
+        )
+    );
+    assert_eq!(method(&methods, "ok").3.as_deref(), Some(EMPTY_PROBLEM));
+}

@@ -261,8 +261,27 @@ impl Attr<'_, '_> {
             let multi = type_nodes.len() > 1;
             let mut alts: Vec<(Type, TextSize)> = Vec::new();
             let mut alt_annos: Vec<Vec<crate::annotate::PathAnno>> = Vec::new();
+            let mut ecj_stopped = false;
             for tn in &type_nodes {
+                if ecj_stopped {
+                    alts.push((Type::Error, start(tn.syntax())));
+                    alt_annos.push(Vec::new());
+                    continue;
+                }
                 let ty = self.resolve_type_node(tn);
+                if self.cx.sources.options.ecj.active
+                    && multi
+                    && matches!(tn, ast::Type::ClassType(ct) if ct.type_arguments().is_some())
+                    && (matches!(ty, Type::Error) || self.scope.inaccessible_member_type(&ty))
+                {
+                    alts.push((Type::Error, start(tn.syntax())));
+                    alt_annos.push(Vec::new());
+                    ecj_stopped = true;
+                    continue;
+                }
+                if self.cx.sources.options.ecj.active {
+                    self.validate_type(tn, &ty, true);
+                }
                 let annos = self.collect_type_annos(param.syntax(), tn, &ty);
                 let tpos = start(tn.syntax());
                 let at = node_span(self.cx.file, tpos, tn.syntax());

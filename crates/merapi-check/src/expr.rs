@@ -6248,6 +6248,29 @@ impl<'a, 'c> Attr<'a, 'c> {
         let identity_new = self.identity_new.take();
         let ecj_decl_ctor = self.ecj_decl_ctor.take();
         let ecj_missing_ctor = self.ecj_missing_ctor.take();
+        let ecj_args_bail = self.cx.sources.options.ecj.active
+            && self.inaccessible_member_class(site_ty).is_some()
+            && cargs.list.as_ref().is_some_and(|list| {
+                list.args().zip(&cargs.exprs).any(|(node, expr)| {
+                    let node = crate::lambda::strip_parens(&node);
+                    let composite = matches!(
+                        node,
+                        ast::Expr::MethodCall(_)
+                            | ast::Expr::FieldAccess(_)
+                            | ast::Expr::BinaryExpr(_)
+                    );
+                    if !composite {
+                        return false;
+                    }
+                    let mut found = false;
+                    crate::nested::walk_expr(expr, false, &mut |e, _| {
+                        if e.is_error() {
+                            found = true;
+                        }
+                    });
+                    found
+                })
+            });
         let (cands, hidden) = if diamond && self.types().is_interface(site) {
             let object = self.syms().object;
             self.ctor_candidates(&self.syms().object_type(), object, targs)
@@ -6475,6 +6498,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                     && cand.erased_params_changed
                 {
                     self.warn_unchecked_call(&cand, raw, at);
+                    if self.cx.sources.options.ecj.active
+                        && let Some((true, Some(anon_at), true)) = ecj_decl_ctor
+                    {
+                        self.warn_unchecked_call(&cand, raw, anon_at);
+                    }
                 }
                 let param_types: Box<[Type]> = cand.params.iter().cloned().collect();
                 if self.cx.sources.options.ecj.active
@@ -6541,7 +6569,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                         &args,
                     );
                 }
-                self.check_deprecated_cand(&cand, at);
+                if !ecj_args_bail {
+                    self.check_deprecated_cand(&cand, at);
+                }
                 self.check_call_args(
                     &cand,
                     phase,

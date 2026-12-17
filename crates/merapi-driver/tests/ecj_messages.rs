@@ -2312,7 +2312,12 @@ The serializable class Inner does not declare a static final serialVersionUID fi
 	                    ^^^^^^^^^
 The generic class A<T>.Inner may not subclass java.lang.Throwable
 ----------
-3 problems (1 error, 2 warnings)
+4. WARNING in T.java (at line 5)
+	void m() throws A.Inner {}
+	                ^^^^^^^
+A.Inner is a raw type. References to generic type A<T>.Inner should be parameterized
+----------
+4 problems (1 error, 3 warnings)
 "#,
     );
     ecj_exact(
@@ -2333,7 +2338,12 @@ The serializable class Inner does not declare a static final serialVersionUID fi
 	                    ^^^^^^^^^^^^^^^^^^^^^
 The generic class A<T>.Inner may not subclass java.lang.Throwable
 ----------
-3 problems (1 error, 2 warnings)
+4. WARNING in T.java (at line 5)
+	void m() throws A.Inner {}
+	                ^^^^^^^
+A.Inner is a raw type. References to generic type A<T>.Inner should be parameterized
+----------
+4 problems (1 error, 3 warnings)
 "#,
     );
     ecj_exact(
@@ -2344,12 +2354,17 @@ The generic class A<T>.Inner may not subclass java.lang.Throwable
 	        ^
 The type parameter T is hiding the type T
 ----------
-2. ERROR in T.java (at line 5)
+2. WARNING in T.java (at line 5)
+	void m() throws A.Inner {}
+	                ^^^^^^^
+A.Inner is a raw type. References to generic type A<T>.Inner should be parameterized
+----------
+3. ERROR in T.java (at line 5)
 	void m() throws A.Inner {}
 	                ^^^^^^^
 No exception of type A.Inner can be thrown; an exception type must be a subclass of Throwable
 ----------
-2 problems (1 error, 1 warning)
+3 problems (1 error, 2 warnings)
 "#,
     );
     ecj_exact(
@@ -22234,5 +22249,265 @@ fn residual_parenthesized_conditional_operands_read_like_ecj() {
     ecj_exact(
         "class T {\n  interface I {}\n  final class C {}\n  void m(C c) {\n    if ((c instanceof I i)) {}\n  }\n}\n",
         "----------\n1. ERROR in T.java (at line 5)\n\tif ((c instanceof I i)) {}\n\t    ^^^^^^^^^^^^^^^^^^\nIncompatible conditional operand types T.C and T.I\n----------\n1 problem (1 error)\n",
+    );
+}
+
+#[test]
+fn raw_anonymous_allocation_duplicates_constructor_warning_like_ecj() {
+    ecj_exact(
+        r#"class A {
+    static class Gen<T> {
+        Gen(T t) {}
+    }
+    private static class Hidden<T> {
+        Hidden(T t) {}
+    }
+}
+class B {
+    Object a = new A.Gen(1) {};
+    Object b = new A.Hidden(1) {};
+}
+"#,
+        r#"----------
+1. WARNING in T.java (at line 5)
+	private static class Hidden<T> {
+	                     ^^^^^^
+The type A.Hidden<T> is never used locally
+----------
+2. WARNING in T.java (at line 10)
+	Object a = new A.Gen(1) {};
+	           ^^^^^^^^^^^^^^^
+Type safety: The constructor A.Gen(Object) belongs to the raw type A.Gen. References to generic type A.Gen<T> should be parameterized
+----------
+3. WARNING in T.java (at line 10)
+	Object a = new A.Gen(1) {};
+	               ^^^^^
+A.Gen is a raw type. References to generic type A.Gen<T> should be parameterized
+----------
+4. WARNING in T.java (at line 10)
+	Object a = new A.Gen(1) {};
+	               ^^^^^^^^
+Type safety: The constructor A.Gen(Object) belongs to the raw type A.Gen. References to generic type A.Gen<T> should be parameterized
+----------
+5. WARNING in T.java (at line 11)
+	Object b = new A.Hidden(1) {};
+	           ^^^^^^^^^^^^^^^^^^
+Type safety: The constructor A.Hidden(Object) belongs to the raw type A.Hidden. References to generic type A.Hidden<T> should be parameterized
+----------
+6. ERROR in T.java (at line 11)
+	Object b = new A.Hidden(1) {};
+	               ^^^^^^^^
+The type A.Hidden is not visible
+----------
+7. WARNING in T.java (at line 11)
+	Object b = new A.Hidden(1) {};
+	               ^^^^^^^^
+A.Hidden is a raw type. References to generic type A.Hidden<T> should be parameterized
+----------
+8. WARNING in T.java (at line 11)
+	Object b = new A.Hidden(1) {};
+	               ^^^^^^^^^^^
+Type safety: The constructor A.Hidden(Object) belongs to the raw type A.Hidden. References to generic type A.Hidden<T> should be parameterized
+----------
+8 problems (1 error, 7 warnings)
+"#,
+    );
+}
+
+#[test]
+fn raw_generic_throws_and_bounds_warn_like_ecj() {
+    ecj_exact(
+        r#"class A {
+    private static class G<T> extends Exception {}
+    public static class PG<T> extends Exception {}
+}
+class B {
+    void a() throws A.G {}
+    void b() throws A.G<String> {}
+    void c() throws A.PG {}
+    void d() throws A.PG<String> {}
+}
+class C<T extends A.G> {
+    void e() throws T {}
+}
+class D<T extends A.PG> {
+    void e() throws T {}
+}
+"#,
+        r#"----------
+1. WARNING in T.java (at line 2)
+	private static class G<T> extends Exception {}
+	                     ^
+The serializable class G does not declare a static final serialVersionUID field of type long
+----------
+2. ERROR in T.java (at line 2)
+	private static class G<T> extends Exception {}
+	                                  ^^^^^^^^^
+The generic class A.G<T> may not subclass java.lang.Throwable
+----------
+3. WARNING in T.java (at line 3)
+	public static class PG<T> extends Exception {}
+	                    ^^
+The serializable class PG does not declare a static final serialVersionUID field of type long
+----------
+4. ERROR in T.java (at line 3)
+	public static class PG<T> extends Exception {}
+	                                  ^^^^^^^^^
+The generic class A.PG<T> may not subclass java.lang.Throwable
+----------
+5. ERROR in T.java (at line 6)
+	void a() throws A.G {}
+	                ^^^
+The type A.G is not visible
+----------
+6. WARNING in T.java (at line 6)
+	void a() throws A.G {}
+	                ^^^
+A.G is a raw type. References to generic type A.G<T> should be parameterized
+----------
+7. ERROR in T.java (at line 7)
+	void b() throws A.G<String> {}
+	                ^^^
+The type A.G is not visible
+----------
+8. WARNING in T.java (at line 8)
+	void c() throws A.PG {}
+	                ^^^^
+A.PG is a raw type. References to generic type A.PG<T> should be parameterized
+----------
+9. ERROR in T.java (at line 9)
+	void d() throws A.PG<String> {}
+	                ^^^^
+Cannot use the parameterized type A.PG<String> either in catch block or throws clause
+----------
+10. ERROR in T.java (at line 11)
+	class C<T extends A.G> {
+	                  ^^^
+The type A.G is not visible
+----------
+11. WARNING in T.java (at line 11)
+	class C<T extends A.G> {
+	                  ^^^
+A.G is a raw type. References to generic type A.G<T> should be parameterized
+----------
+12. WARNING in T.java (at line 14)
+	class D<T extends A.PG> {
+	                  ^^^^
+A.PG is a raw type. References to generic type A.PG<T> should be parameterized
+----------
+12 problems (6 errors, 6 warnings)
+"#,
+    );
+}
+
+#[test]
+fn inaccessible_parameterized_multicatch_stops_alternative_resolution_like_ecj() {
+    ecj_exact(
+        r#"class A {
+    private static class G<T> extends Exception {}
+    private static class H extends Exception {}
+}
+class B {
+    void m() throws Exception {
+        try {} catch (A.G<String> | A.H e) {}
+    }
+    void n() throws Exception {
+        try {} catch (A.G | A.H e) {}
+    }
+}
+"#,
+        r#"----------
+1. WARNING in T.java (at line 2)
+	private static class G<T> extends Exception {}
+	                     ^
+The serializable class G does not declare a static final serialVersionUID field of type long
+----------
+2. ERROR in T.java (at line 2)
+	private static class G<T> extends Exception {}
+	                                  ^^^^^^^^^
+The generic class A.G<T> may not subclass java.lang.Throwable
+----------
+3. WARNING in T.java (at line 3)
+	private static class H extends Exception {}
+	                     ^
+The serializable class H does not declare a static final serialVersionUID field of type long
+----------
+4. WARNING in T.java (at line 3)
+	private static class H extends Exception {}
+	                     ^
+The type A.H is never used locally
+----------
+5. ERROR in T.java (at line 7)
+	try {} catch (A.G<String> | A.H e) {}
+	              ^^^
+The type A.G is not visible
+----------
+6. ERROR in T.java (at line 10)
+	try {} catch (A.G | A.H e) {}
+	              ^^^
+The type A.G is not visible
+----------
+7. WARNING in T.java (at line 10)
+	try {} catch (A.G | A.H e) {}
+	              ^^^
+A.G is a raw type. References to generic type A.G<T> should be parameterized
+----------
+8. ERROR in T.java (at line 10)
+	try {} catch (A.G | A.H e) {}
+	                    ^^^
+The type A.H is not visible
+----------
+8 problems (4 errors, 4 warnings)
+"#,
+    );
+}
+
+#[test]
+fn inaccessible_member_annotations_report_visibility_and_kind_like_ecj() {
+    ecj_exact(
+        r#"class A {
+    private static @interface HiddenAnn {}
+    private static class HiddenType {}
+    public static class PublicType {}
+}
+class B {
+    @A.HiddenAnn Object a;
+    @A.HiddenType Object b;
+    @A.PublicType Object c;
+}
+"#,
+        r#"----------
+1. WARNING in T.java (at line 2)
+	private static @interface HiddenAnn {}
+	                          ^^^^^^^^^
+The type A.HiddenAnn is never used locally
+----------
+2. WARNING in T.java (at line 3)
+	private static class HiddenType {}
+	                     ^^^^^^^^^^
+The type A.HiddenType is never used locally
+----------
+3. ERROR in T.java (at line 7)
+	@A.HiddenAnn Object a;
+	 ^^^^^^^^^^^
+The type A.HiddenAnn is not visible
+----------
+4. ERROR in T.java (at line 8)
+	@A.HiddenType Object b;
+	 ^^^^^^^^^^^^
+The type A.HiddenType is not visible
+----------
+5. ERROR in T.java (at line 8)
+	@A.HiddenType Object b;
+	 ^^^^^^^^^^^^
+A.HiddenType is not an annotation type
+----------
+6. ERROR in T.java (at line 9)
+	@A.PublicType Object c;
+	 ^^^^^^^^^^^^
+A.PublicType is not an annotation type
+----------
+6 problems (4 errors, 2 warnings)
+"#,
     );
 }
