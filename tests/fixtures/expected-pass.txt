@@ -48,6 +48,7 @@ basic/concat-split
 basic/conditional-arg-captured-branch
 basic/conditional-arg-pattern-binding
 basic/conditional-poly-classification
+basic/constant-field-receiver
 basic/constant-true-assert-dropped
 basic/constants
 basic/control-flow
@@ -719,6 +720,7 @@ errors/condition-types
 errors/conditional-arg-captured-branch
 errors/conditional-arg-most-specific
 errors/conditional-poly-classification
+errors/constant-field-case-label
 errors/ctor-explicit-type-args
 errors/ctor-explicit-type-args-anon
 errors/ctor-prologue

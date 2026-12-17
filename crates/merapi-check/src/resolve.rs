@@ -944,7 +944,7 @@ impl Attr<'_, '_> {
             );
             e.constant = constant;
             match receiver {
-                Some(r) if !matches!(r.kind, ExprKind::This) => Expr::new(
+                Some(r) if !is_super => Expr::new(
                     ExprKind::Seq {
                         first: Box::new(r),
                         then: Box::new(e.clone()),
@@ -960,6 +960,7 @@ impl Attr<'_, '_> {
                 return Expr::error(pos);
             }
             let mut blocked = false;
+            let qualified = receiver.is_some();
             let receiver = match receiver {
                 Some(r) => r,
                 None => {
@@ -1007,20 +1008,22 @@ impl Attr<'_, '_> {
                     .sources
                     .record_ecj_capture(self.cx.scope.file_index, u32::from(pos), &keys);
             }
+            let (inline, constant) = if qualified {
+                (constant.map(Box::new), None)
+            } else {
+                (None, constant)
+            };
             let mut e = Expr::new(
                 ExprKind::Field {
                     receiver: Box::new(receiver),
                     field: member,
                     named,
+                    inline,
                 },
                 ty,
                 pos,
             );
-            if constant.is_some()
-                && matches!(e.kind, ExprKind::Field { ref receiver, .. } if matches!(receiver.kind, ExprKind::This))
-            {
-                e.constant = constant;
-            }
+            e.constant = constant;
             e
         }
     }

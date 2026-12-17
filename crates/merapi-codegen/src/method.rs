@@ -1860,6 +1860,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 CondOp::Never
             });
         }
+        if let Some(c) = self.inline_constant_cond(e) {
+            return c;
+        }
         match &e.kind {
             ExprKind::Not(inner) => self.gen_cond(inner).negate(),
             ExprKind::CondAnd(a, b) => {
@@ -2624,9 +2627,19 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.op_const(Opcode::Getstatic, i, 0, Some(vt));
             }
             ExprKind::Field {
-                receiver, field, ..
+                receiver,
+                field,
+                inline,
+                ..
             } => {
                 self.gen_expr(receiver);
+                if let Some(c) = inline {
+                    self.null_check_consuming(receiver.pos);
+                    self.push_const(c, &e.ty);
+                    let at = self.here();
+                    self.record_annos(e, at);
+                    return;
+                }
                 let i = self.member_ref(field, true);
                 let vt = self.vt(&e.ty);
                 self.op_const(Opcode::Getfield, i, 1, Some(vt));
@@ -2960,6 +2973,64 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             Some(VT::Ref(Symbol::intern("java/lang/Object"))),
         );
         self.op(Opcode::Pop, 1, None);
+    }
+
+    fn null_check_consuming(&mut self, pos: TextSize) {
+        self.stat_begin(pos);
+        let i = self.pool.method_ref(
+            "java/util/Objects",
+            "requireNonNull",
+            "(Ljava/lang/Object;)Ljava/lang/Object;",
+        );
+        self.op_const(
+            Opcode::Invokestatic,
+            i,
+            1,
+            Some(VT::Ref(Symbol::intern("java/lang/Object"))),
+        );
+        self.op(Opcode::Pop, 1, None);
+    }
+
+    fn inline_constant_cond(&mut self, e: &'u Expr) -> Option<Cond> {
+        match &e.kind {
+            ExprKind::Field {
+                receiver,
+                field,
+                inline: Some(c),
+                ..
+            } => {
+                if matches!(receiver.kind, ExprKind::This) && self.redirect(field, true).is_some() {
+                    return None;
+                }
+                let cond = Cond::new(if c.as_bool() == Some(true) {
+                    CondOp::Always
+                } else {
+                    CondOp::Never
+                });
+                if self.alive {
+                    self.gen_expr(receiver);
+                    self.null_check_consuming(receiver.pos);
+                }
+                Some(cond)
+            }
+            ExprKind::Seq { first, then } => {
+                let ExprKind::StaticField { .. } = &then.kind else {
+                    return None;
+                };
+                let c = then.constant.as_ref()?;
+                let cond = Cond::new(if c.as_bool() == Some(true) {
+                    CondOp::Always
+                } else {
+                    CondOp::Never
+                });
+                if self.alive {
+                    self.gen_expr(first);
+                    self.pop_value(&first.ty);
+                }
+                Some(cond)
+            }
+            _ => None,
+        }
     }
 
     fn gen_indy(&mut self, indy: &'u Indy) {

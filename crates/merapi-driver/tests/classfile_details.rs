@@ -73,24 +73,16 @@ fn javap(jdk: &jdk::Jdk, class: &Path, keep_pool: bool) -> Vec<String> {
     normalize(&String::from_utf8_lossy(&output.stdout), keep_pool)
 }
 
-#[test]
-fn class_file_details_match_javac() {
-    let Some(jdk) = jdk::latest() else {
-        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
-        return;
-    };
-    if jdk.feature < 25 {
-        return;
-    }
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/classfile_details");
+fn compare_details(jdk: &jdk::Jdk, fixture: &Path, args: &[&str]) -> tempfile::TempDir {
     let mut sources = Vec::new();
-    collect(&fixture, &fixture, "java", &mut sources);
+    collect(fixture, fixture, "java", &mut sources);
     sources.sort();
     let work = tempfile::tempdir().unwrap();
     let root = work.path();
     let compile = |out: &str, command: &mut Command| {
         command
-            .current_dir(&fixture)
+            .current_dir(fixture)
+            .args(args)
             .arg("-g")
             .arg("-d")
             .arg(root.join(out))
@@ -129,8 +121,8 @@ fn class_file_details_match_javac() {
     let mut mismatches = Vec::new();
     for class in &classes {
         let keep_pool = class.starts_with("pool");
-        let expected = javap(&jdk, &root.join("javac-out").join(class), keep_pool);
-        let actual = javap(&jdk, &root.join("merapi-out").join(class), keep_pool);
+        let expected = javap(jdk, &root.join("javac-out").join(class), keep_pool);
+        let actual = javap(jdk, &root.join("merapi-out").join(class), keep_pool);
         if expected != actual {
             let at = expected
                 .iter()
@@ -147,11 +139,35 @@ fn class_file_details_match_javac() {
         }
     }
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n\n"));
+    work
+}
+
+#[test]
+fn class_file_details_match_javac() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    if jdk.feature < 25 {
+        return;
+    }
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/classfile_details");
+    let work = compare_details(&jdk, &fixture, &[]);
     let run = Command::new(jdk.java())
         .arg("-cp")
-        .arg(root.join("merapi-out"))
+        .arg(work.path().join("merapi-out"))
         .arg("castcheck.Q")
         .output()
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "CCE");
+}
+
+#[test]
+fn release8_details_match_javac() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/release8_details");
+    let _work = compare_details(&jdk, &fixture, &["--release", "8"]);
 }

@@ -58,6 +58,7 @@ pub fn anon_outer_reads(units: &[ClassUnit]) -> AnonReads {
             field,
             named,
             receiver,
+            ..
         } = &e.kind
             && field.owner != class
             && (*named
@@ -700,6 +701,7 @@ impl<'u> Assign<'u> {
                 receiver,
                 field,
                 named,
+                ..
             } => {
                 if *named {
                     if let Some(i) = self.field_index(field) {

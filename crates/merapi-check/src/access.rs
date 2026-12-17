@@ -163,6 +163,7 @@ struct Scan<'a> {
     found: Vec<(TextSize, Key, u32, Extra)>,
     after: Vec<Deferred>,
     prunes: bool,
+    rewrites: bool,
 }
 
 struct Deferred {
@@ -355,14 +356,33 @@ impl Scan<'_> {
         }
         match &e.kind {
             ExprKind::Field {
-                receiver, field, ..
+                receiver,
+                field,
+                inline,
+                ..
             } => {
-                if e.constant.is_none()
-                    && let Some(k) = self.needs(field, false, Some(receiver), false)
+                let key = self.needs(field, false, Some(receiver), false);
+                if inline.is_some() && key.is_some() {
+                    self.prunes = true;
+                    self.rewrites = true;
+                    return;
+                }
+                if inline.is_none()
+                    && e.constant.is_none()
+                    && let Some(k) = key
                 {
                     self.found.push((e.pos, k.at(e.pos, 0), DEREF, Extra::None));
                 }
                 self.expr(receiver);
+                return;
+            }
+            ExprKind::Seq { first: _, then }
+                if let ExprKind::StaticField { field, .. } = &then.kind
+                    && then.constant.is_some()
+                    && self.needs(field, false, None, false).is_some() =>
+            {
+                self.prunes = true;
+                self.rewrites = true;
                 return;
             }
             ExprKind::StaticField { field, .. } => {
@@ -757,6 +777,7 @@ impl Rewrite<'_> {
                 receiver,
                 field,
                 named,
+                inline,
             } => match self.key(&field, false, Some(receiver.as_ref()), false) {
                 Some(k) => (Some(k), vec![*receiver], ty, Expr::error(target.pos)),
                 None => (
@@ -768,6 +789,7 @@ impl Rewrite<'_> {
                             receiver,
                             field,
                             named,
+                            inline,
                         },
                         ty,
                         constant: target.constant,
@@ -830,28 +852,62 @@ impl Rewrite<'_> {
                 receiver,
                 field,
                 named,
+                inline,
             } if e.constant.is_none() => {
-                match self.key(&field, false, Some(receiver.as_ref()), false) {
-                    Some(k) => self.call(k, DEREF, vec![*receiver], ty, pos),
-                    None => {
-                        let mut out = Expr {
-                            kind: ExprKind::Field {
-                                receiver,
-                                field,
-                                named,
-                            },
-                            ty,
-                            constant: None,
-                            pos,
-                            annos: Vec::new(),
-                            literal: false,
-                        };
-                        if let ExprKind::Field { receiver, .. } = &mut out.kind {
-                            self.expr(receiver);
-                        }
-                        out
+                if inline.is_some()
+                    && access_key(
+                        self.env,
+                        self.current,
+                        &field,
+                        false,
+                        Some(&receiver),
+                        false,
+                    )
+                    .is_some()
+                {
+                    Expr {
+                        kind: ExprKind::Field {
+                            receiver,
+                            field,
+                            named,
+                            inline: None,
+                        },
+                        ty,
+                        constant: inline.map(|c| *c),
+                        pos,
+                        annos: Vec::new(),
+                        literal: false,
                     }
+                } else if inline.is_none()
+                    && let Some(k) = self.key(&field, false, Some(receiver.as_ref()), false)
+                {
+                    self.call(k, DEREF, vec![*receiver], ty, pos)
+                } else {
+                    let mut out = Expr {
+                        kind: ExprKind::Field {
+                            receiver,
+                            field,
+                            named,
+                            inline,
+                        },
+                        ty,
+                        constant: None,
+                        pos,
+                        annos: Vec::new(),
+                        literal: false,
+                    };
+                    if let ExprKind::Field { receiver, .. } = &mut out.kind {
+                        self.expr(receiver);
+                    }
+                    out
                 }
+            }
+            ExprKind::Seq { first: _, then }
+                if let ExprKind::StaticField { field, .. } = &then.kind
+                    && then.constant.is_some()
+                    && access_key(self.env, self.current, field, false, None, false).is_some() =>
+            {
+                *then
             }
             ExprKind::StaticField {
                 field,
@@ -1151,12 +1207,16 @@ fn accessor_body(model: &Model, a: &Accessor, pos: TextSize) -> MethodUnit {
         );
         let skip = usize::from(!key.is_static);
         let args: Vec<Expr> = (skip..params.len()).map(local).collect();
+        let private =
+            member_flags(model, &key.member, true).is_some_and(|f| f.contains(Flags::PRIVATE));
         Expr::new(
             ExprKind::Invoke {
                 kind: if key.is_static {
                     InvokeKind::Static
-                } else {
+                } else if private {
                     InvokeKind::Special
+                } else {
+                    InvokeKind::Virtual
                 },
                 receiver: (!key.is_static).then(|| Box::new(local(0))),
                 method: key.member,
@@ -1185,6 +1245,7 @@ fn accessor_body(model: &Model, a: &Accessor, pos: TextSize) -> MethodUnit {
                     receiver: Box::new(local(0)),
                     field: key.member,
                     named: false,
+                    inline: None,
                 },
                 fty.clone(),
                 pos,
@@ -1346,6 +1407,7 @@ pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: 
     let mut found = Vec::new();
     let mut unit_ranges = Vec::with_capacity(units.len());
     let mut prunes = Vec::with_capacity(units.len());
+    let mut rewrites = false;
     let mut after: Vec<Deferred> = Vec::new();
     let mut last_event: FxHashMap<ClassId, TextSize> = FxHashMap::default();
     let mut lambda_ranges: FxHashMap<LambdaKey, (std::ops::Range<usize>, usize, usize)> =
@@ -1357,6 +1419,7 @@ pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: 
             found: Vec::new(),
             after: Vec::new(),
             prunes: false,
+            rewrites: false,
         };
         let offset = found.len();
         for init in &u.initializers {
@@ -1387,11 +1450,12 @@ pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: 
         found.extend(scan.found);
         unit_ranges.push(offset..found.len());
         prunes.push(scan.prunes);
+        rewrites |= scan.rewrites;
     }
     for (u, p) in units.iter_mut().zip(prunes) {
         u.pruned_refs = p;
     }
-    if found.is_empty() && ctor_bodies.is_empty() {
+    if found.is_empty() && ctor_bodies.is_empty() && !rewrites {
         return;
     }
     let outer_of: FxHashMap<ClassId, ClassId> = units
@@ -1567,7 +1631,7 @@ pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: 
         (a.0.owner, a.0.descriptor.as_str()).cmp(&(b.0.owner, b.0.descriptor.as_str()))
     });
     entered.extend(leftover.into_iter().map(|(m, body)| (m.owner, Err(body))));
-    for u in units.iter_mut().filter(|_| !names.is_empty()) {
+    for u in units.iter_mut().filter(|_| !names.is_empty() || rewrites) {
         let rw = Rewrite {
             model,
             env: &env,

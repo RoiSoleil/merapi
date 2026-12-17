@@ -173,6 +173,7 @@ pub enum ExprKind {
         receiver: Box<Expr>,
         field: MemberRef,
         named: bool,
+        inline: Option<Box<Const>>,
     },
     ArrayLength(Box<Expr>),
     ArrayElement {
