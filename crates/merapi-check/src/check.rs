@@ -16,6 +16,12 @@ use crate::messages;
 use merapi_types::{MethodType, Warner};
 use rustc_hash::FxHashSet;
 
+#[derive(Clone, Copy)]
+struct OverrideCheck {
+    unchecked_warning: bool,
+    ecj_unsafe_return: bool,
+}
+
 struct Meth<'m> {
     owner: ClassId,
     index: usize,
@@ -481,11 +487,14 @@ impl ClassCx<'_> {
         };
         if m.owner == self.class {
             let range = self.ecj_return_type_range(pos);
-            out.push(
+            let non_inherited =
+                self.is_interface_class(m.owner) && !other.info.flags.contains(Flags::PUBLIC);
+            let d = if non_inherited {
+                Diagnostic::warning(crate::ecj_messages::INCOMPATIBLE_RETURN_TYPE_NON_INHERITED)
+            } else {
                 Diagnostic::error(crate::ecj_messages::INCOMPATIBLE_RETURN_TYPE)
-                    .arg(shown(other))
-                    .at(Span::new(self.file, range)),
-            );
+            };
+            out.push(d.arg(shown(other)).at(Span::new(self.file, range)));
         }
     }
 
@@ -518,7 +527,17 @@ impl ClassCx<'_> {
         other: &Meth<'_>,
         site: Option<&Type>,
     ) {
-        self.check_override_pair_with(out, pos, m, other, site, true);
+        self.check_override_pair_with(
+            out,
+            pos,
+            m,
+            other,
+            site,
+            OverrideCheck {
+                unchecked_warning: true,
+                ecj_unsafe_return: false,
+            },
+        );
     }
 
     fn ecj_replay_plan(
@@ -539,7 +558,21 @@ impl ClassCx<'_> {
                     index: c.id.index as usize,
                     info,
                 };
-                self.check_override_pair_with(out, pos, m, &other, Some(&c.decl), false);
+                let ecj_unsafe_return = c
+                    .bridge
+                    .iter()
+                    .any(|d| d.key == crate::lint_messages::OVERRIDE_UNCHECKED_RET);
+                self.check_override_pair_with(
+                    out,
+                    pos,
+                    m,
+                    &other,
+                    Some(&c.decl),
+                    OverrideCheck {
+                        unchecked_warning: false,
+                        ecj_unsafe_return,
+                    },
+                );
             }
             out.extend(c.bridge.iter().cloned());
         }
@@ -552,7 +585,7 @@ impl ClassCx<'_> {
         m: &Meth<'_>,
         other: &Meth<'_>,
         site: Option<&Type>,
-        unchecked_warning: bool,
+        check: OverrideCheck,
     ) {
         let mf = m.info.flags;
         let of = other.info.flags;
@@ -623,7 +656,7 @@ impl ClassCx<'_> {
             return;
         }
         let (ok, unchecked, mres, ores) = self.result_check_warned(m, other, site);
-        if ok && unchecked && unchecked_warning {
+        if ok && unchecked && check.unchecked_warning {
             let verb = if !self.is_interface_class(other.owner) || self.is_interface_class(m.owner)
             {
                 "overrides"
@@ -680,7 +713,7 @@ impl ClassCx<'_> {
             );
         }
         if ecj {
-            if !ok {
+            if !ok && !check.ecj_unsafe_return {
                 self.ecj_incompatible_return(out, pos, m, other);
                 return;
             }
@@ -3098,7 +3131,11 @@ impl ClassCx<'_> {
         let oty = mt.method_type(&site, other.id());
         let otres = mt.subst(&oty.ret, &oty.tvar_types(), &mty.tvar_types());
         let mut warn = Warner::new();
-        let ok = mt.return_type_substitutable_with(&mty, &oty, &otres, &mut warn);
+        let ok = if self.sources.options.ecj.active {
+            mt.return_type_substitutable_with_ecj(&mty, &oty, &otres, &mut warn)
+        } else {
+            mt.return_type_substitutable_with(&mty, &oty, &otres, &mut warn)
+        };
         (ok, warn.has_non_silent_unchecked(), mty.ret.clone(), otres)
     }
 

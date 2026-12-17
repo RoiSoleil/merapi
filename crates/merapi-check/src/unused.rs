@@ -321,6 +321,34 @@ impl Tainted {
                 nonexempt.insert((file, range));
             }
         }
+        let mut promoted: Vec<(FileId, TextRange)> = Vec::new();
+        for &(file, range) in &ranges {
+            let Some(root) = roots.get(&file) else {
+                continue;
+            };
+            if range.start() >= root.text_range().end() {
+                continue;
+            }
+            let Some(token) = root.token_at_offset(range.start()).right_biased() else {
+                continue;
+            };
+            let Some(node) = token.parent_ancestors().find(|n| n.text_range() == range) else {
+                continue;
+            };
+            if !crate::enter::class_decl_kind(node.kind()) {
+                continue;
+            }
+            for ancestor in node.ancestors().skip(1) {
+                if crate::enter::class_decl_kind(ancestor.kind())
+                    && ancestor
+                        .parent()
+                        .is_some_and(|p| p.kind() != merapi_syntax::SyntaxKind::COMPILATION_UNIT)
+                {
+                    promoted.push((file, ancestor.text_range()));
+                }
+            }
+        }
+        ranges.extend(promoted);
         for (file, pos) in tagged_errors {
             let Some(root) = roots.get(&file) else {
                 continue;
@@ -1428,7 +1456,11 @@ impl Unused<'_> {
             {
                 continue;
             }
-            if !m.flags.contains(Flags::PRIVATE) && (!private_scope || self.overrides(id, mid, m)) {
+            if !m.flags.contains(Flags::PRIVATE)
+                && (!private_scope
+                    || self.overrides(id, mid, m)
+                    || self.inherited_implementation(id, mid, m))
+            {
                 continue;
             }
             if self.serial_method(m) {
@@ -1583,6 +1615,53 @@ impl Unused<'_> {
                 };
                 if self.mtypes.overrides(mid, oid, class, false) {
                     return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn inherited_implementation(
+        &self,
+        class: ClassId,
+        mid: MethodId,
+        m: &merapi_model::MethodInfo,
+    ) -> bool {
+        if m.flags.contains(Flags::STATIC) || m.flags.contains(Flags::ABSTRACT) {
+            return false;
+        }
+        for sub in self.sources.classes() {
+            if sub.id == class || !self.mtypes.is_subclass(sub.id, class) {
+                continue;
+            }
+            let site = self.mtypes.declared_type(sub.id);
+            for sup in self.mtypes.closure(&site).iter() {
+                let Some(sc) = sup.class_id() else {
+                    continue;
+                };
+                if sc == class {
+                    continue;
+                }
+                let Ok(info) = self.model.complete(sc) else {
+                    continue;
+                };
+                for (j, other) in info.methods.iter().enumerate() {
+                    if other.name != m.name
+                        || other.params.len() != m.params.len()
+                        || other.flags.contains(Flags::PRIVATE)
+                        || other.flags.contains(Flags::STATIC)
+                        || !(other.flags.contains(Flags::ABSTRACT)
+                            || other.flags.contains(Flags::DEFAULT))
+                    {
+                        continue;
+                    }
+                    let oid = MethodId {
+                        class: sc,
+                        index: j as u32,
+                    };
+                    if self.mtypes.overrides(mid, oid, sub.id, false) {
+                        return true;
+                    }
                 }
             }
         }

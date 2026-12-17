@@ -986,9 +986,18 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         }
         if !failed && !self.types().is_castable(&expr_ty, &target) {
-            let at = self.span_of(e.syntax());
-            let args = [self.display(&expr_ty), self.display(&target)];
-            self.error(messages::INCOMPATIBLE_TYPES, at, &args);
+            if self.cx.sources.options.ecj.active {
+                let at = Span::new(self.cx.file, crate::expr::ecj_instanceof_range(node));
+                let args = [
+                    self.ecj_operand_display(&expr_ty, e.syntax()),
+                    self.display(&target),
+                ];
+                self.error(messages::INCOMPATIBLE_TYPES_CONDITIONAL, at, &args);
+            } else {
+                let at = self.span_of(e.syntax());
+                let args = [self.display(&expr_ty), self.display(&target)];
+                self.error(messages::INCOMPATIBLE_TYPES, at, &args);
+            }
             failed = true;
         }
         self.bindings = Bindings {

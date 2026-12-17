@@ -20168,3 +20168,168 @@ The type String is not generic; it cannot be parameterized with arguments <Strin
 "#,
     );
 }
+
+#[test]
+fn residual_conditional_operands_read_like_ecj() {
+    ecj_exact_args(
+        "class T {\n  interface I {}\n  final class C {}\n  void test(C c) { if (c instanceof I) {} }\n}\n",
+        &["-warn:+unusedPrivate"],
+        r#"----------
+1. ERROR in T.java (at line 4)
+	void test(C c) { if (c instanceof I) {} }
+	                     ^^^^^^^^^^^^^^
+Incompatible conditional operand types T.C and T.I
+----------
+1 problem (1 error)
+"#,
+    );
+    ecj_exact_args(
+        "interface SuperInt {}\nclass T {\n  abstract class Maybe<N> { final class Maybe1 extends Maybe<Long> implements SuperInt {} }\n  void test(Maybe<?> maybe) {\n    if (maybe == null) return;\n    if (maybe instanceof SuperInt sup) {}\n  }\n}\n",
+        &["-warn:+unusedPrivate"],
+        r#"----------
+1. WARNING in T.java (at line 6)
+	if (maybe instanceof SuperInt sup) {}
+	                              ^^^
+The value of the local variable sup is not used
+----------
+1 problem (1 warning)
+"#,
+    );
+}
+
+#[test]
+fn residual_unsafe_return_overrides_and_incompatible_returns_read_like_ecj() {
+    ecj_exact(
+        "class T extends DoubleHash<String> {\n  public static T create() { return null; }\n}\nclass DoubleHash<U> { public static <V> DoubleHash<V> create() { return null; } }\n",
+        r#"----------
+1. WARNING in T.java (at line 2)
+	public static T create() { return null; }
+	              ^
+Type safety: The return type T for create() from the type T needs unchecked conversion to conform to DoubleHash<Object> from the type DoubleHash<String>
+----------
+1 problem (1 warning)
+"#,
+    );
+    ecj_exact(
+        "interface I<U, V> { Z<U> foo(Object o, V v); }\nclass T<U, V> implements I<U, V> {\n  public Z<Object> foo(Object o, Object v) { return null; }\n}\nclass Z<W> {}\n",
+        r#"----------
+1. ERROR in T.java (at line 3)
+	public Z<Object> foo(Object o, Object v) { return null; }
+	       ^^^^^^^^^
+The return type is incompatible with I<U,V>.foo(Object, V)
+----------
+1 problem (1 error)
+"#,
+    );
+}
+
+#[test]
+fn residual_non_inherited_interface_return_types_read_like_ecj() {
+    ecj_exact(
+        "interface I { int finalize(); float hashCode(); }\nabstract class T implements I {}\n",
+        r#"----------
+1. WARNING in T.java (at line 1)
+	interface I { int finalize(); float hashCode(); }
+	              ^^^
+The return type is incompatible with Object.finalize(), thus this interface cannot be implemented
+----------
+2. ERROR in T.java (at line 1)
+	interface I { int finalize(); float hashCode(); }
+	                              ^^^^^
+The return type is incompatible with Object.hashCode()
+----------
+3. ERROR in T.java (at line 2)
+	abstract class T implements I {}
+	               ^
+The return types are incompatible for the inherited methods I.hashCode(), Object.hashCode()
+----------
+4. ERROR in T.java (at line 2)
+	abstract class T implements I {}
+	               ^
+The return types are incompatible for the inherited methods I.finalize(), Object.finalize()
+----------
+4 problems (3 errors, 1 warning)
+"#,
+    );
+}
+
+#[test]
+fn residual_hash_code_and_unused_member_suppression_read_like_ecj() {
+    ecj_exact_args(
+        "class T {\n  @Override public boolean equals(Object o) { return true; }\n}\n",
+        &["-warn:+hashCode"],
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class T {
+	      ^
+The type T should also implement hashCode() since it overrides Object.equals()
+----------
+1 problem (1 warning)
+"#,
+    );
+    ecj_exact_args(
+        "class T {\n  void m() {\n    class Outer { non-sealed class Local {} }\n  }\n}\n",
+        &["-warn:+unusedPrivate"],
+        r#"----------
+1. ERROR in T.java (at line 3)
+	class Outer { non-sealed class Local {} }
+	                               ^^^^^
+The non-sealed class Local must have a sealed direct supertype
+----------
+1 problem (1 error)
+"#,
+    );
+    ecj_exact_args(
+        "class T {\n  private interface I { Object bar(); }\n  private static class Impl { public final String bar() { return null; } }\n  private static class Child extends Impl implements I {}\n  void m() { new Child(); }\n}\n",
+        &["-warn:+unusedPrivate"],
+        "",
+    );
+}
+
+#[test]
+fn residual_functional_interface_cannot_be_sealed_like_ecj() {
+    ecj_exact(
+        "@FunctionalInterface\npublic sealed interface T { void doit(); }\nfinal class Y implements T { public void doit() {} }\n",
+        r#"----------
+1. ERROR in T.java (at line 2)
+	public sealed interface T { void doit(); }
+	                        ^
+A functional interface may not be declared sealed
+----------
+1 problem (1 error)
+"#,
+    );
+}
+
+#[test]
+fn residual_inherited_method_substitution_and_bounds_read_like_ecj() {
+    ecj_exact(
+        "public class T implements I { public <U extends Object & Data> void copyData(U data) {} }\ninterface I { <A extends Data> void copyData(A data); }\ninterface Data {}\n",
+        "----------\n1. ERROR in T.java (at line 1)\n\tpublic class T implements I { public <U extends Object & Data> void copyData(U data) {} }\n\t             ^\nThe type T must implement the inherited abstract method I.copyData(A)\n----------\n1 problem (1 error)\n",
+    );
+    ecj_exact(
+        "abstract class T implements J {}\ninterface I {\n  <V extends Exception & Cloneable> A<V> foo(Number n);\n}\ninterface J extends I {\n  A<XX> foo(Number n);\n}\nclass A<W> { }\nabstract class XX extends Exception implements Cloneable {\n\tprivate static final long serialVersionUID = 1L;\n}\n",
+        "----------\n1. WARNING in T.java (at line 6)\n\tA<XX> foo(Number n);\n\t^\nType safety: The return type A<XX> for foo(Number) from the type J needs unchecked conversion to conform to A<Exception&Cloneable> from the type I\n----------\n1 problem (1 warning)\n",
+    );
+}
+
+#[test]
+fn residual_nested_type_resolution_taint_is_limited_like_ecj() {
+    ecj_exact_args(
+        "class T {\n    void m() {\n        class Outer { non-sealed class Local {} }\n    }\n    int f() {}\n}\n",
+        &["-warn:+unusedPrivate"],
+        "----------\n1. ERROR in T.java (at line 3)\n\tclass Outer { non-sealed class Local {} }\n\t                               ^^^^^\nThe non-sealed class Local must have a sealed direct supertype\n----------\n2. ERROR in T.java (at line 5)\n\tint f() {}\n\t    ^^^\nThis method must return a result of type int\n----------\n2 problems (2 errors)\n",
+    );
+}
+
+#[test]
+fn residual_parenthesized_conditional_operands_read_like_ecj() {
+    ecj_exact(
+        "class T {\n  interface I {}\n  final class C {}\n  void m(C c) {\n    if ((c instanceof I)) {}\n    if (!(c instanceof I)) {}\n  }\n}\n",
+        "----------\n1. ERROR in T.java (at line 5)\n\tif ((c instanceof I)) {}\n\t    ^^^^^^^^^^^^^^^^\nIncompatible conditional operand types T.C and T.I\n----------\n2. ERROR in T.java (at line 6)\n\tif (!(c instanceof I)) {}\n\t     ^^^^^^^^^^^^^^^^\nIncompatible conditional operand types T.C and T.I\n----------\n2 problems (2 errors)\n",
+    );
+    ecj_exact(
+        "class T {\n  interface I {}\n  final class C {}\n  void m(C c) {\n    if ((c instanceof I i)) {}\n  }\n}\n",
+        "----------\n1. ERROR in T.java (at line 5)\n\tif ((c instanceof I i)) {}\n\t    ^^^^^^^^^^^^^^^^^^\nIncompatible conditional operand types T.C and T.I\n----------\n1 problem (1 error)\n",
+    );
+}

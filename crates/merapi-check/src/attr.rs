@@ -2983,19 +2983,30 @@ pub fn attribute_with<'a>(
         && let Some(anno) = sources.functional_interface_annotation(model, index)
         && info.is_interface()
         && !info.flags.contains(Flags::ANNOTATION)
-        && let Err(e) = mt.find_descriptor_symbol(cx.class)
     {
-        let attr = Attr::new(&cx, false);
-        let shown = cx.types.class_symbol(cx.class);
-        let detail = attr.not_functional(&Type::class(cx.class), &e);
-        let pos = start(anno.syntax());
-        let mut d = Diagnostic::error(messages::BAD_FUNCTIONAL_INTF_ANNO).at(node_span(
-            cx.file,
-            pos,
-            anno.syntax(),
-        ));
-        d.args = vec![crate::lambda::indent(&detail, 2), shown];
-        diagnostics.push(d);
+        if cx.sources.options.ecj.active && info.flags.contains(Flags::SEALED) {
+            let at = sources
+                .class_node(index)
+                .and_then(ast::TypeDecl::cast)
+                .and_then(|d| crate::enter::decl_name(&d))
+                .map(|n| Span::new(cx.file, n.text_range()))
+                .unwrap_or_else(|| node_span(cx.file, start(anno.syntax()), anno.syntax()));
+            diagnostics.push(
+                Diagnostic::error(crate::ecj_messages::FUNCTIONAL_INTERFACE_NOT_SEALED).at(at),
+            );
+        } else if let Err(e) = mt.find_descriptor_symbol(cx.class) {
+            let attr = Attr::new(&cx, false);
+            let shown = cx.types.class_symbol(cx.class);
+            let detail = attr.not_functional(&Type::class(cx.class), &e);
+            let pos = start(anno.syntax());
+            let mut d = Diagnostic::error(messages::BAD_FUNCTIONAL_INTF_ANNO).at(node_span(
+                cx.file,
+                pos,
+                anno.syntax(),
+            ));
+            d.args = vec![crate::lambda::indent(&detail, 2), shown];
+            diagnostics.push(d);
+        }
     }
     if let Some(decl) = &decl {
         let mut attr = Attr::new(&cx, false);

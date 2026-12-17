@@ -438,6 +438,27 @@ impl Types<'_> {
         r2res: &Type,
         warn: &mut Warner,
     ) -> bool {
+        self.return_type_substitutable_with_policy(r1, r2, r2res, warn, false)
+    }
+
+    pub fn return_type_substitutable_with_ecj(
+        &self,
+        r1: &MethodType,
+        r2: &MethodType,
+        r2res: &Type,
+        warn: &mut Warner,
+    ) -> bool {
+        self.return_type_substitutable_with_policy(r1, r2, r2res, warn, true)
+    }
+
+    fn return_type_substitutable_with_policy(
+        &self,
+        r1: &MethodType,
+        r2: &MethodType,
+        r2res: &Type,
+        warn: &mut Warner,
+        require_raw_fallback: bool,
+    ) -> bool {
         if self.is_same_type(&r1.ret, r2res) {
             return true;
         }
@@ -451,6 +472,9 @@ impl Types<'_> {
             return true;
         }
         if !self.is_subtype(&r1.ret, &self.erasure(r2res)) {
+            return false;
+        }
+        if require_raw_fallback && !self.is_raw(&r1.ret) {
             return false;
         }
         warn.warn_unchecked();

@@ -189,6 +189,12 @@ pub const ENUM_CONSTANT_MUST_IMPLEMENT_ABSTRACT: MessageKey = ecj(
 
 pub const INCOMPATIBLE_RETURN_TYPE: MessageKey =
     ecj("W4553", "The return type is incompatible with {0}");
+pub const INCOMPATIBLE_RETURN_TYPE_NON_INHERITED: MessageKey = ecj(
+    "W4660",
+    "The return type is incompatible with {0}, thus this interface cannot be implemented",
+);
+pub const FUNCTIONAL_INTERFACE_NOT_SEALED: MessageKey =
+    ecj("W4661", "A functional interface may not be declared sealed");
 
 pub const SUPERINTERFACES_COLLIDE: MessageKey = ecj(
     "W4584",
@@ -660,6 +666,28 @@ pub const ILLEGAL_TYPE_ANNOTATION_FOR_VOID_METHOD: MessageKey = ecj(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ecj_message_codes_are_unique() {
+        let source = include_str!("ecj_messages.rs");
+        let before_tests = source.split("#[cfg(test)]").next().unwrap_or(source);
+        let mut codes = std::collections::HashSet::new();
+        let mut rest = before_tests;
+        while let Some(pos) = rest.find("\"W") {
+            rest = &rest[pos + 1..];
+            let Some(end) = rest.find('"') else {
+                break;
+            };
+            let code = &rest[..end];
+            if code.len() == 5 && code[1..].bytes().all(|b| b.is_ascii_digit()) {
+                assert!(codes.insert(code.to_string()), "duplicate ECJ code {code}");
+            }
+            rest = &rest[end + 1..];
+        }
+        assert!(codes.contains("W4648"));
+        assert!(codes.contains("W4660"));
+        assert!(codes.contains("W4661"));
+    }
 
     #[test]
     fn local_type_hiding_codes() {

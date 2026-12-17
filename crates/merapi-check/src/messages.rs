@@ -91,6 +91,14 @@ pub const INCOMPATIBLE_TYPES: MessageKey = MessageKey {
     raw: "compiler.err.prob.found.req: (compiler.misc.inconvertible.types: {0}, {1})",
 };
 
+pub const INCOMPATIBLE_TYPES_CONDITIONAL: MessageKey = MessageKey {
+    code: "M3146",
+    merapi: "mismatched types: `{0}` cannot be converted to `{1}`",
+    javac: "incompatible types: {0} cannot be converted to {1}",
+    ecj: "Incompatible conditional operand types {0} and {1}",
+    raw: "compiler.err.prob.found.req: (compiler.misc.inconvertible.types: {0}, {1})",
+};
+
 pub const POSSIBLE_LOSS: MessageKey = MessageKey {
     code: "M2006",
     merapi: "mismatched types: converting `{0}` to `{1}` may lose precision",

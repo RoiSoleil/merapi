@@ -18,6 +18,28 @@ use crate::messages;
 use crate::resolve::{Resolved, Selection};
 use crate::types::{binary_promote, fits, is_integral, is_numeric, unary_promote};
 
+pub(crate) fn ecj_instanceof_range(node: &SyntaxNode) -> TextRange {
+    let mut outer = node.clone();
+    while let Some(parent) = outer.parent().filter(|p| p.kind() == PAREN_EXPR) {
+        if parent.parent().is_some_and(|p| {
+            matches!(
+                p.kind(),
+                IF_STMT
+                    | WHILE_STMT
+                    | DO_STMT
+                    | FOR_STMT
+                    | SWITCH_STMT
+                    | SWITCH_EXPR
+                    | SYNCHRONIZED_STMT
+            )
+        }) {
+            break;
+        }
+        outer = parent;
+    }
+    crate::unused::trimmed_range(&outer)
+}
+
 fn bool_ty() -> Type {
     Type::Primitive(PrimitiveType::Boolean)
 }
@@ -3965,7 +3987,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
-    fn ecj_operand_display(&self, t: &Type, node: &SyntaxNode) -> String {
+    pub(crate) fn ecj_operand_display(&self, t: &Type, node: &SyntaxNode) -> String {
         let fresh = self.ecj_direct_capture(t) != *t;
         let anchor = if fresh {
             pref(node)
@@ -7454,18 +7476,19 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::new(ExprKind::Error, bool_ty(), pos);
         }
         if !v.ty.is_reference() || !self.types().is_castable(&v.ty, &target) {
-            let at = if self.cx.sources.options.ecj.active {
-                self.span_at(pos, node)
+            if self.cx.sources.options.ecj.active {
+                let at = Span::new(self.cx.file, ecj_instanceof_range(node));
+                let args = [
+                    self.ecj_operand_display(&v.ty, e.syntax()),
+                    self.display(&target),
+                ];
+                self.error(messages::INCOMPATIBLE_TYPES_CONDITIONAL, at, &args);
             } else {
-                self.span_of(e.syntax())
-            };
-            let found = if self.cx.sources.options.ecj.active {
-                v.ty.clone()
-            } else {
-                self.arg_capture(&v)
-            };
-            let args = [self.display(&found), self.display(&target)];
-            self.error(messages::INCOMPATIBLE_TYPES, at, &args);
+                let at = self.span_of(e.syntax());
+                let found = self.arg_capture(&v);
+                let args = [self.display(&found), self.display(&target)];
+                self.error(messages::INCOMPATIBLE_TYPES, at, &args);
+            }
             return Expr::new(ExprKind::Error, bool_ty(), pos);
         }
         let mut out = Expr::new(

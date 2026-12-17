@@ -1070,6 +1070,16 @@ impl Attr<'_, '_> {
         let info = self.cx.info;
         let anonymous =
             self.cx.sources.classes()[self.cx.index].kind == crate::enter::NestKind::Anonymous;
+        let at = if self.cx.sources.options.ecj.active
+            && !anonymous
+            && let Some(node) = self.cx.sources.class_node(self.cx.index)
+            && let Some(decl) = ast::TypeDecl::cast(node)
+            && let Some(name) = crate::enter::decl_name(&decl)
+        {
+            Span::new(self.cx.file, name.text_range())
+        } else {
+            at
+        };
         if info.is_interface()
             || info.flags.contains(Flags::ENUM)
             || info.flags.contains(Flags::ANNOTATION)

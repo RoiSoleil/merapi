@@ -464,24 +464,32 @@ fn method_nodes(decl: &SyntaxNode) -> Vec<MethodSyntax> {
     out
 }
 
-fn import_map(root: &SyntaxNode) -> FxHashMap<String, String> {
-    let mut out = FxHashMap::default();
+#[derive(Default)]
+struct Imports {
+    single: FxHashMap<String, String>,
+    wildcard: Vec<String>,
+}
+
+fn import_map(root: &SyntaxNode) -> Imports {
+    let mut out = Imports::default();
     for node in root.descendants().filter(|n| n.kind() == IMPORT_DECL) {
         let text = node.text().to_string();
         let text = text.trim().trim_end_matches(';').trim();
         let text = text.strip_prefix("import").unwrap_or(text).trim();
         let text = text.strip_prefix("static ").unwrap_or(text).trim();
-        if text.ends_with(".*") {
+        if let Some(pkg) = text.strip_suffix(".*") {
+            out.wildcard.push(pkg.replace('.', "/"));
             continue;
         }
         if let Some(simple) = text.rsplit('.').next() {
-            out.insert(simple.to_string(), text.replace('.', "/"));
+            out.single
+                .insert(simple.to_string(), text.replace('.', "/"));
         }
     }
     out
 }
 
-fn base_type_text(text: &str, imports: &FxHashMap<String, String>) -> Option<String> {
+fn base_type_text(text: &str, imports: &Imports) -> Option<String> {
     let mut cleaned = String::new();
     let chars: Vec<char> = text.chars().collect();
     let mut i = 0;
@@ -557,18 +565,18 @@ fn base_type_text(text: &str, imports: &FxHashMap<String, String>) -> Option<Str
         return None;
     }
     let expanded = if !base.contains('.') {
-        imports.get(&base).cloned().unwrap_or_else(|| base.clone())
+        imports
+            .single
+            .get(&base)
+            .cloned()
+            .unwrap_or_else(|| base.clone())
     } else {
         base.replace('.', "/")
     };
     Some(format!("{}|{expanded}", "[".repeat(dims)))
 }
 
-fn syntax_erasure(
-    imports: &FxHashMap<String, String>,
-    text: &str,
-    extra_dims: usize,
-) -> Option<String> {
+fn syntax_erasure(imports: &Imports, text: &str, extra_dims: usize) -> Option<String> {
     let raw = base_type_text(text, imports)?;
     let (dims, internal) = raw.split_once('|')?;
     let dims = dims.len() + extra_dims;
@@ -659,7 +667,7 @@ fn bound_chain<'a>(name: &str, bounds: &'a FxHashMap<String, String>) -> Option<
 
 fn needs_patch(
     model: &Model,
-    imports: &FxHashMap<String, String>,
+    imports: &Imports,
     package: &str,
     ty: &Type,
     bounds: &FxHashMap<String, String>,
@@ -688,12 +696,102 @@ fn needs_patch(
     ) {
         return false;
     }
+    if let Some(head) = bound_head_segments(bound_text)
+        && !matches!(
+            head.segments[0].as_str(),
+            "boolean" | "byte" | "char" | "short" | "int" | "long" | "float" | "double" | "void"
+        )
+    {
+        if head.dims > 0 {
+            return true;
+        }
+        if head.segments.len() == 1 && imports.single.contains_key(&head.segments[0]) {
+            let Some(class) = simple_bound_class(model, imports, package, &head.segments[0]) else {
+                return true;
+            };
+            if head.parameterized {
+                let args = head.arg_counts.last().copied().flatten().unwrap_or(0);
+                let params = model
+                    .complete(class)
+                    .map(|i| i.type_params.len())
+                    .unwrap_or(0);
+                if args != params {
+                    return true;
+                }
+            }
+        }
+        if head.segments.len() >= 2
+            && qualified_invisible_prefix(model, imports, package, &head.segments).is_some()
+        {
+            return true;
+        }
+        if head.parameterized
+            && head.segments.len() >= 2
+            && resolved_qualified_internal(model, imports, package, bound_text).is_none()
+            && bound_candidate_groups(&head.segments, imports, package)
+                .iter()
+                .any(|group| {
+                    name_combinations(group).into_iter().any(|candidate| {
+                        model.find(&candidate).is_some()
+                            && visible_from_package(model, &candidate, package)
+                    })
+                })
+        {
+            return true;
+        }
+    }
     model.find(internal).is_none()
         && (package.is_empty() || model.find(&format!("{package}/{internal}")).is_none())
         && model.find(&format!("java/lang/{internal}")).is_none()
 }
 
-fn bound_head_segments(text: &str) -> Option<(Vec<String>, bool, Vec<Option<usize>>)> {
+fn simple_bound_class(
+    model: &Model,
+    imports: &Imports,
+    package: &str,
+    name: &str,
+) -> Option<merapi_model::ClassId> {
+    if let Some(imported) = imports.single.get(name) {
+        let parts: Vec<String> = imported
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
+        for candidate in name_combinations(&parts) {
+            if let Some(class) = model.find(&candidate) {
+                let canonical = model.class_name(class);
+                if visible_from_package(model, canonical.as_str(), package) {
+                    return Some(class);
+                }
+                return None;
+            }
+        }
+    }
+    let mut candidates = Vec::new();
+    if package.is_empty() {
+        candidates.push(name.to_string());
+    } else {
+        candidates.push(format!("{package}/{name}"));
+    }
+    candidates.push(format!("java/lang/{name}"));
+    for pkg in &imports.wildcard {
+        candidates.push(format!("{pkg}/{name}"));
+    }
+    for candidate in candidates {
+        if let Some(class) = model.find(&candidate) {
+            return Some(class);
+        }
+    }
+    None
+}
+struct BoundHead {
+    segments: Vec<String>,
+    parameterized: bool,
+    arg_counts: Vec<Option<usize>>,
+    dims: usize,
+}
+
+fn bound_head_segments(text: &str) -> Option<BoundHead> {
     let chars: Vec<char> = text.chars().collect();
     let mut cleaned = String::new();
     let mut i = 0;
@@ -744,6 +842,7 @@ fn bound_head_segments(text: &str) -> Option<(Vec<String>, bool, Vec<Option<usiz
         }
     }
     let mut head = cleaned[..end].trim().to_string();
+    let mut head_dims = 0usize;
     loop {
         let trimmed = head.trim_end();
         if !trimmed.ends_with(']') {
@@ -767,6 +866,7 @@ fn bound_head_segments(text: &str) -> Option<(Vec<String>, bool, Vec<Option<usiz
         let Some(open) = open else {
             break;
         };
+        head_dims += 1;
         head = trimmed[..open].trim_end().to_string();
     }
     let chars: Vec<char> = head.chars().collect();
@@ -818,7 +918,12 @@ fn bound_head_segments(text: &str) -> Option<(Vec<String>, bool, Vec<Option<usiz
     }
     segments.push(current);
     arg_counts.push(current_args);
-    Some((segments, parameterized, arg_counts))
+    Some(BoundHead {
+        segments,
+        parameterized,
+        arg_counts,
+        dims: head_dims,
+    })
 }
 
 fn model_bound_internal(model: &Model, id: TypeVarId) -> Option<String> {
@@ -905,7 +1010,7 @@ fn visible_from_package(model: &Model, candidate: &str, package: &str) -> bool {
 
 fn bound_candidate_groups(
     segments: &[String],
-    imports: &FxHashMap<String, String>,
+    imports: &Imports,
     package: &str,
 ) -> Vec<Vec<String>> {
     let mut groups: Vec<Vec<String>> = vec![segments.to_vec()];
@@ -917,7 +1022,7 @@ fn bound_candidate_groups(
     let mut lang = vec!["java/lang".to_string()];
     lang.extend(segments.iter().cloned());
     groups.push(lang);
-    if let Some(imported) = imports.get(&segments[0]) {
+    if let Some(imported) = imports.single.get(&segments[0]) {
         let mut group = vec![imported.clone()];
         group.extend(segments[1..].iter().cloned());
         groups.push(group);
@@ -927,7 +1032,7 @@ fn bound_candidate_groups(
 
 fn qualified_invisible_prefix(
     model: &Model,
-    imports: &FxHashMap<String, String>,
+    imports: &Imports,
     package: &str,
     segments: &[String],
 ) -> Option<String> {
@@ -947,7 +1052,7 @@ fn qualified_invisible_prefix(
 
 fn qualified_visible_prefix(
     model: &Model,
-    imports: &FxHashMap<String, String>,
+    imports: &Imports,
     package: &str,
     segments: &[String],
 ) -> bool {
@@ -967,15 +1072,15 @@ fn qualified_visible_prefix(
 
 fn resolved_qualified_internal(
     model: &Model,
-    imports: &FxHashMap<String, String>,
+    imports: &Imports,
     package: &str,
     text: &str,
 ) -> Option<String> {
-    let (segments, _, arg_counts) = bound_head_segments(text)?;
-    if segments.len() < 2 {
+    let head = bound_head_segments(text)?;
+    if head.segments.len() < 2 {
         return None;
     }
-    let groups = bound_candidate_groups(&segments, imports, package);
+    let groups = bound_candidate_groups(&head.segments, imports, package);
     for group in &groups {
         for candidate in name_combinations(group) {
             let Some(class) = model.find(&candidate) else {
@@ -984,7 +1089,7 @@ fn resolved_qualified_internal(
             if !visible_from_package(model, &candidate, package) {
                 continue;
             }
-            if let Some(Some(count)) = arg_counts.last()
+            if let Some(Some(count)) = head.arg_counts.last()
                 && *count > 0
                 && let Ok(info) = model.complete(class)
             {
@@ -1001,7 +1106,7 @@ fn resolved_qualified_internal(
 
 fn slot_erasure(
     model: &Model,
-    imports: &FxHashMap<String, String>,
+    imports: &Imports,
     package: &str,
     ty: &Type,
     text: &str,
@@ -1015,7 +1120,12 @@ fn slot_erasure(
         let base = base_type_text(text, imports)?;
         let (dims, _) = base.split_once('|')?;
         let prefix = "[".repeat(dims.len() + extra_dims);
-        if let Some((segments, parameterized, _)) = bound_head_segments(bound_text)
+        if let Some(BoundHead {
+            segments,
+            parameterized,
+            arg_counts,
+            dims: bound_dims,
+        }) = bound_head_segments(bound_text)
             && !matches!(
                 segments[0].as_str(),
                 "boolean"
@@ -1029,36 +1139,56 @@ fn slot_erasure(
                     | "void"
             )
         {
+            if bound_dims > 0 {
+                return Some(format!("{prefix}Ljava/lang/Object;"));
+            }
+            if segments.len() == 1
+                && imports.single.contains_key(&segments[0])
+                && simple_bound_class(model, imports, package, &segments[0]).is_none()
+            {
+                return Some(format!("{prefix}L{};", segments[0]));
+            }
             if let Some(internal) = model_bound_internal(model, *id) {
                 return Some(format!("{prefix}L{internal};"));
             }
-            if parameterized {
-                if segments.len() >= 2 {
-                    if let Some(internal) =
-                        resolved_qualified_internal(model, imports, package, bound_text)
-                    {
-                        return Some(format!("{prefix}L{internal};"));
-                    }
-                    return Some(format!("{prefix}Ljava/lang/Object;"));
-                }
-                return Some(format!("{prefix}L{};", segments[0]));
+            if segments.len() == 1 {
+                return Some(
+                    match simple_bound_class(model, imports, package, &segments[0]) {
+                        Some(class) => {
+                            if parameterized {
+                                let args = arg_counts.last().copied().flatten().unwrap_or(0);
+                                let params = model
+                                    .complete(class)
+                                    .map(|i| i.type_params.len())
+                                    .unwrap_or(0);
+                                if args != params {
+                                    return Some(format!("{prefix}Ljava/lang/Object;"));
+                                }
+                            }
+                            let internal = model.class_name(class);
+                            format!("{prefix}L{internal};")
+                        }
+                        None => format!("{prefix}L{};", segments[0]),
+                    },
+                );
             }
-            if segments.len() >= 2 {
+            if parameterized {
                 if let Some(internal) =
                     resolved_qualified_internal(model, imports, package, bound_text)
                 {
                     return Some(format!("{prefix}L{internal};"));
                 }
-                if let Some(internal) =
-                    qualified_invisible_prefix(model, imports, package, &segments)
-                {
-                    return Some(format!("{prefix}L{internal};"));
-                }
-                if qualified_visible_prefix(model, imports, package, &segments) {
-                    return Some(format!("{prefix}Ljava/lang/Object;"));
-                }
-            } else {
-                return Some(format!("{prefix}L{};", segments[0]));
+                return Some(format!("{prefix}Ljava/lang/Object;"));
+            }
+            if let Some(internal) = resolved_qualified_internal(model, imports, package, bound_text)
+            {
+                return Some(format!("{prefix}L{internal};"));
+            }
+            if let Some(internal) = qualified_invisible_prefix(model, imports, package, &segments) {
+                return Some(format!("{prefix}L{internal};"));
+            }
+            if qualified_visible_prefix(model, imports, package, &segments) {
+                return Some(format!("{prefix}Ljava/lang/Object;"));
             }
         }
         let bound_erasure = syntax_erasure(imports, bound_text, 0)?;
@@ -1178,12 +1308,7 @@ fn field_syntax(decl: &SyntaxNode) -> FxHashMap<TextSize, (String, usize, bool)>
     out
 }
 
-fn qualified_member_missing(
-    model: &Model,
-    imports: &FxHashMap<String, String>,
-    package: &str,
-    text: &str,
-) -> bool {
+fn qualified_member_missing(model: &Model, imports: &Imports, package: &str, text: &str) -> bool {
     let Some(raw) = base_type_text(text, imports) else {
         return false;
     };
@@ -1214,7 +1339,7 @@ fn qualified_member_missing(
 fn rebuild_throws(
     model: &Model,
     syms: &Symtab,
-    imports: &FxHashMap<String, String>,
+    imports: &Imports,
     package: &str,
     texts: &[String],
 ) -> Vec<Type> {
@@ -1258,7 +1383,7 @@ fn rebuild_throws(
 
 fn patch_method_descriptor(
     model: &Model,
-    imports: &FxHashMap<String, String>,
+    imports: &Imports,
     package: &str,
     m: &mut MethodUnit,
     ms: &MethodSyntax,

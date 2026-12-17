@@ -537,9 +537,20 @@ impl Verifier<'_, '_> {
         })
     }
 
+    fn raw_argument(&self, t: &Type) -> Type {
+        if let Type::TypeVar(v) = t {
+            let bounds = self.mt.type_var_bounds(*v);
+            if bounds.len() > 1 {
+                let components: Vec<Type> = bounds.iter().map(|b| self.raw_argument(b)).collect();
+                return self.mt.make_intersection(components);
+            }
+        }
+        self.mt.erasure(t)
+    }
+
     fn as_raw_method(&self, m: &Mb) -> Mb {
         let from = m.sig.tvar_types();
-        let to: Vec<Type> = from.iter().map(|t| self.mt.erasure(t)).collect();
+        let to: Vec<Type> = from.iter().map(|t| self.raw_argument(t)).collect();
         self.substituted(m, &from, &to)
     }
 
@@ -585,15 +596,29 @@ impl Verifier<'_, '_> {
         }
         let from = inherited.sig.tvar_types();
         let to = current.sig.tvar_types();
+        let object = Type::class(self.cx.syms.object);
         for i in 0..itv.len() {
-            let ib: Vec<Type> = self
-                .mt
-                .tvar_bounds_in(&inherited.sig, i)
+            let inherited_bounds = self.mt.tvar_bounds_in(&inherited.sig, i);
+            let current_bounds = self.mt.tvar_bounds_in(&current.sig, i);
+            let first_kind = |bounds: &[Type]| -> Option<bool> {
+                if bounds.len() == 1 && bounds[0] == object {
+                    return None;
+                }
+                match &bounds[0] {
+                    Type::Class(_) => Some(self.is_iface(bounds[0].class_id()?)),
+                    _ => None,
+                }
+            };
+            if let (Some(a), Some(b)) = (first_kind(&inherited_bounds), first_kind(&current_bounds))
+                && a != b
+            {
+                return Some(inherited.clone());
+            }
+            let ib: Vec<Type> = inherited_bounds
                 .iter()
                 .map(|b| self.mt.subst(b, &from, &to))
                 .collect();
-            let cb = self.mt.tvar_bounds_in(&current.sig, i);
-            let object = Type::class(self.cx.syms.object);
+            let cb = current_bounds;
             let norm =
                 |v: Vec<Type>| -> Vec<Type> { v.into_iter().filter(|t| *t != object).collect() };
             let (ib, cb) = (norm(ib), norm(cb));
@@ -923,6 +948,18 @@ impl Verifier<'_, '_> {
                             &non_matching,
                             &current,
                             &mut bridges,
+                        ));
+                    }
+                    if !overridden
+                        && !conflict
+                        && Self::static_(cm) == Self::static_(m)
+                        && !self.return_types_compatible(cm, m)
+                        && self.unsafe_return_override(cm, m)
+                    {
+                        bridge.push(self.unsafe_return(
+                            cm,
+                            m,
+                            self.ecj_return_span(cm.id.index as usize),
                         ));
                     }
                     checked.push(Checked {
@@ -1846,7 +1883,16 @@ impl Verifier<'_, '_> {
                 return None;
             };
             match self.cx.members().get(member)? {
-                ast::Member::MethodDecl(d) => Some(AstNode::syntax(&d.return_type()?).text_range()),
+                ast::Member::MethodDecl(d) => {
+                    let ty = d.return_type()?;
+                    let syntax = ty.syntax();
+                    let range = crate::unused::trimmed_range(syntax);
+                    let text = syntax.text().to_string();
+                    let end = text.find('<').map_or(range.end(), |at| {
+                        range.start() + merapi_span::TextSize::from(at as u32)
+                    });
+                    Some(TextRange::new(range.start(), end))
+                }
                 _ => None,
             }
         })();

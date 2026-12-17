@@ -783,3 +783,121 @@ fn missing_intersection_bounds_keep_their_names_in_problem_stubs() {
         Some("<T:LMissing;:Ljava/lang/Runnable;:Ljava/io/Serializable;>Ljava/lang/Object;")
     );
 }
+
+#[test]
+fn bound_stub_arrays_visibility_and_arity_match_ecj() {
+    let array =
+        "class K<T extends Unknown[]> { void m(T t) {} T[] a; T fld; T ret() { return null; } }\n";
+    let Some(run) = compile_case(&[("K.java", array)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    let (fields, methods) = members(&run.classes["K.class"]);
+    assert_eq!(method(&methods, "m").1, "(Ljava/lang/Object;)V");
+    assert_eq!(method(&methods, "ret").1, "()Ljava/lang/Object;");
+    assert_eq!(
+        fields
+            .iter()
+            .find(|(name, _)| name == "a")
+            .map(|(_, descriptor)| descriptor.as_str()),
+        Some("[Ljava/lang/Object;")
+    );
+    assert_eq!(
+        fields
+            .iter()
+            .find(|(name, _)| name == "fld")
+            .map(|(_, descriptor)| descriptor.as_str()),
+        Some("Ljava/lang/Object;")
+    );
+    let sub = "package q; class Sub { static class Inner<X> {} }\n";
+    let member_array = "package q; class QM<T extends Sub.Inner[]> { void m(T t) {} T[] a; T[] ret() { return null; } void bad() { int x = \"s\"; } }\n";
+    let Some(run) = compile_case(&[("Sub.java", sub), ("QM.java", member_array)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    let (fields, methods) = members(&run.classes["q/QM.class"]);
+    assert_eq!(method(&methods, "m").1, "(Ljava/lang/Object;)V");
+    assert_eq!(method(&methods, "ret").1, "()[Ljava/lang/Object;");
+    assert_eq!(
+        fields
+            .iter()
+            .find(|(name, _)| name == "a")
+            .map(|(_, descriptor)| descriptor.as_str()),
+        Some("[Ljava/lang/Object;")
+    );
+    let missing = "package p; interface Missing<X> {}\n";
+    let explicit = "import p.Missing; class Imp<T extends Missing> { void m(T t) {} void bad() { int x = \"s\"; } }\n";
+    let Some(run) = compile_case(&[("Missing.java", missing), ("Imp.java", explicit)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    let (_, methods) = members(&run.classes["Imp.class"]);
+    assert_eq!(method(&methods, "m").1, "(LMissing;)V");
+    let explicit_param = "import p.Missing; class Imp<T extends Missing<T>> { void m(T t) {} void bad() { int x = \"s\"; } }\n";
+    let Some(run) = compile_case(
+        &[("Missing.java", missing), ("Imp.java", explicit_param)],
+        true,
+    ) else {
+        return;
+    };
+    assert!(!run.success);
+    let (_, methods) = members(&run.classes["Imp.class"]);
+    assert_eq!(method(&methods, "m").1, "(LMissing;)V");
+    let ondemand_raw = "import p.*; class Imp<T extends Missing> { void m(T t) {} void bad() { int x = \"s\"; } }\n";
+    let Some(run) = compile_case(
+        &[("Missing.java", missing), ("Imp.java", ondemand_raw)],
+        true,
+    ) else {
+        return;
+    };
+    assert!(!run.success);
+    let (_, methods) = members(&run.classes["Imp.class"]);
+    assert_eq!(method(&methods, "m").1, "(Lp/Missing;)V");
+    let ondemand_param = "import p.*; class Imp<T extends Missing<T>> { void m(T t) {} void bad() { int x = \"s\"; } }\n";
+    let Some(run) = compile_case(
+        &[("Missing.java", missing), ("Imp.java", ondemand_param)],
+        true,
+    ) else {
+        return;
+    };
+    assert!(!run.success);
+    let (_, methods) = members(&run.classes["Imp.class"]);
+    assert_eq!(method(&methods, "m").1, "(Lp/Missing;)V");
+    let nongeneric = "package p; public interface Missing {}\n";
+    let ondemand_bad_arity = "import p.*; class Imp<T extends Missing<String>> { void m(T t) {} void bad() { int x = \"s\"; } }\n";
+    let Some(run) = compile_case(
+        &[
+            ("Missing.java", nongeneric),
+            ("Imp.java", ondemand_bad_arity),
+        ],
+        true,
+    ) else {
+        return;
+    };
+    assert!(!run.success);
+    let (_, methods) = members(&run.classes["Imp.class"]);
+    assert_eq!(method(&methods, "m").1, "(Ljava/lang/Object;)V");
+    let same_pkg = "package p; interface Missing<X> {}\n";
+    let broken_import =
+        "package p; import a.b.Missing; class Imp<T extends Missing<T>> { void m(T t) {} }\n";
+    let Some(run) = compile_case(
+        &[("Missing.java", same_pkg), ("Imp.java", broken_import)],
+        true,
+    ) else {
+        return;
+    };
+    assert!(!run.success);
+    let (_, methods) = members(&run.classes["p/Imp.class"]);
+    assert_eq!(method(&methods, "m").1, "(Lp/Missing;)V");
+    let qualified_invisible =
+        "class Imp<T extends p.Missing> { void m(T t) {} void bad() { int x = \"s\"; } }\n";
+    let Some(run) = compile_case(
+        &[("Missing.java", missing), ("Imp.java", qualified_invisible)],
+        true,
+    ) else {
+        return;
+    };
+    assert!(!run.success);
+    let (_, methods) = members(&run.classes["Imp.class"]);
+    assert_eq!(method(&methods, "m").1, "(Lp/Missing;)V");
+}
