@@ -2467,6 +2467,51 @@ The type A.P is not visible
 }
 
 #[test]
+fn throws_missing_qualified_arguments_stay_unrecovered_like_ecj() {
+    ecj_exact(
+        "class A { private static class P {} static class S {} static Object keep() { return P.class; } }\nclass G<T> {}\nclass C {\n  void m() throws G<A.S.Missing> {}\n  void n() throws G<java.util.List.Missing> {}\n  void o() throws G<A.Nope.Nope> {}\n  void p() throws G<java.lang.Nope> {}\n  void q() throws G<Nope.Inner> {}\n}\n",
+        r#"----------
+1. ERROR in T.java (at line 4)
+	void m() throws G<A.S.Missing> {}
+	                  ^^^^^^^^^^^
+A.S.Missing cannot be resolved to a type
+----------
+2. ERROR in T.java (at line 5)
+	void n() throws G<java.util.List.Missing> {}
+	                  ^^^^^^^^^^^^^^^^^^^^^^
+java.util.List.Missing cannot be resolved to a type
+----------
+3. ERROR in T.java (at line 6)
+	void o() throws G<A.Nope.Nope> {}
+	                  ^^^^^^
+A.Nope cannot be resolved to a type
+----------
+4. ERROR in T.java (at line 7)
+	void p() throws G<java.lang.Nope> {}
+	                ^
+Cannot use the parameterized type G<Nope> either in catch block or throws clause
+----------
+5. ERROR in T.java (at line 7)
+	void p() throws G<java.lang.Nope> {}
+	                  ^^^^^^^^^^^^^^
+java.lang.Nope cannot be resolved to a type
+----------
+6. ERROR in T.java (at line 8)
+	void q() throws G<Nope.Inner> {}
+	                ^
+Cannot use the parameterized type G<Inner> either in catch block or throws clause
+----------
+7. ERROR in T.java (at line 8)
+	void q() throws G<Nope.Inner> {}
+	                  ^^^^
+Nope cannot be resolved to a type
+----------
+7 problems (7 errors)
+"#,
+    );
+}
+
+#[test]
 fn throws_annotated_inaccessible_type_reads_like_ecj() {
     ecj_exact(
         "import java.lang.annotation.*;\n@Target(ElementType.TYPE_USE) @interface TA {}\nclass A { private static class P {} static Object keep() { return P.class; } }\nclass T1 { void m() throws @TA A.P {} }\n",

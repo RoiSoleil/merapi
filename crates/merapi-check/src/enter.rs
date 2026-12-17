@@ -41,7 +41,8 @@ thread_local! {
     static RESOLVE_POS: std::cell::Cell<Option<(usize, u32)>> = const { std::cell::Cell::new(None) };
     static RESOLVE_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static SUPERTYPE_RAW_ARGS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    static SUPERTYPE_STRIP_ARGS: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+    static SUPERTYPE_STRIP_ARGS: std::cell::Cell<Option<(u32, u32)>> =
+        const { std::cell::Cell::new(None) };
     static ECJ_THROWS_ARGS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static ECJ_INVISIBLE_CLASS: std::cell::Cell<Option<ClassId>> = const { std::cell::Cell::new(None) };
 }
@@ -4507,19 +4508,37 @@ impl Sources {
                     let ok = check_super(&ty, t, want_interface, diagnostics);
                     return (ty, ok);
                 }
-                let mut full = Vec::new();
-                let ty = scope.resolve_super_type(t, &mut full);
-                let header = match ty.class_id() {
+                let head_args =
+                    matches!(t, ast::Type::ClassType(ct) if ct.type_arguments().is_some());
+                let mut header_diags = Vec::new();
+                let header_ty = if head_args {
+                    scope
+                        .resolve_supertype_header(t, &mut header_diags)
+                        .unwrap_or(Type::Error)
+                } else {
+                    scope.resolve_super_type(t, &mut header_diags)
+                };
+                let checked = match header_ty.class_id() {
                     Some(id) => Type::class(id),
-                    None if matches!(ty, Type::Error) => scope
-                        .resolve_supertype_header(t)
-                        .unwrap_or_else(|| ty.clone()),
-                    None => ty.clone(),
+                    None => header_ty.clone(),
                 };
                 let mut sup = Vec::new();
-                let ok = check_super(&header, t, want_interface, &mut sup);
+                let ok = check_super(&checked, t, want_interface, &mut sup);
+                let (ty, rest) = if head_args {
+                    let mut full = Vec::new();
+                    let ty = scope.resolve_super_type(t, &mut full);
+                    for h in &header_diags {
+                        if let Some(pos) = full.iter().position(|d| d == h) {
+                            full.remove(pos);
+                        }
+                    }
+                    (ty, full)
+                } else {
+                    (header_ty, Vec::new())
+                };
+                diagnostics.extend(header_diags);
                 diagnostics.extend(sup);
-                diagnostics.extend(full);
+                diagnostics.extend(rest);
                 let ok = ok && !matches!(ty, Type::Error);
                 (ty, ok)
             };
@@ -9971,16 +9990,21 @@ impl TypeScope<'_> {
         t
     }
 
-    fn resolve_supertype_header(&self, ty: &ast::Type) -> Option<Type> {
+    fn resolve_supertype_header(
+        &self,
+        ty: &ast::Type,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Option<Type> {
         let ast::Type::ClassType(ct) = ty else {
             return None;
         };
         let _ = ct.type_arguments()?;
-        let start = u32::from(ct.syntax().text_range().start());
-        let prev = SUPERTYPE_STRIP_ARGS.with(|s| s.replace(Some(start)));
-        let t = self.resolve_type(ty, &mut Vec::new());
+        let range = ct.syntax().text_range();
+        let key = (u32::from(range.start()), u32::from(range.end()));
+        let prev = SUPERTYPE_STRIP_ARGS.with(|s| s.replace(Some(key)));
+        let t = self.resolve_type(ty, diagnostics);
         SUPERTYPE_STRIP_ARGS.with(|s| s.set(prev));
-        t.class_id().map(Type::class)
+        Some(t)
     }
 
     pub fn resolve_type(&self, ty: &ast::Type, diagnostics: &mut Vec<Diagnostic>) -> Type {
@@ -10216,6 +10240,12 @@ impl TypeScope<'_> {
                 let name = Self::qualified_type_name(ct);
                 if name.is_empty() {
                     return None;
+                }
+                let segments: Vec<String> = name.split('.').map(str::to_string).collect();
+                for i in 1..segments.len() {
+                    if self.resolve_dotted(&segments[..i], ct.syntax()).is_some() {
+                        return None;
+                    }
                 }
                 let class = self.missing_throws_class(&name)?;
                 Some(Type::class(class))
@@ -10928,8 +10958,12 @@ impl TypeScope<'_> {
         denied: &mut bool,
     ) -> (Type, bool) {
         let strip_args = !self.sources.options.ecj.active
-            && SUPERTYPE_STRIP_ARGS
-                .with(|s| s.get() == Some(u32::from(ct.syntax().text_range().start())));
+            && SUPERTYPE_STRIP_ARGS.with(|s| {
+                s.get().is_some_and(|(start, end)| {
+                    let range = ct.syntax().text_range();
+                    start == u32::from(range.start()) && end == u32::from(range.end())
+                })
+            });
         if self.sources.options.ecj.active
             && ct.qualifier().is_some()
             && !ct.syntax().ancestors().any(|a| a.kind() == PERMITS_CLAUSE)
