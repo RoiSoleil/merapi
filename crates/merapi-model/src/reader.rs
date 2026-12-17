@@ -404,6 +404,7 @@ impl<'m> Reader<'m> {
                 interface_bounds: Box::new([]),
                 requires_identity: false,
                 bound_diagnosed: false,
+                no_first_bound: false,
             });
         }
         (start, self.type_vars.len())

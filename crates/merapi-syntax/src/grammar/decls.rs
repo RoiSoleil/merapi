@@ -1538,6 +1538,49 @@ fn ecj_is_modified_ctor(p: &Parser<'_>) -> bool {
     modifier && is_lax_ident(p.nth(n)) && p.nth_at(n + 1, L_PAREN) && starts_ecj_constructor(p, n)
 }
 
+fn ecj_throws_class_body_recovery(p: &Parser<'_>, next: usize) -> bool {
+    if !p.ecj {
+        return false;
+    }
+    if p.nth_at(next, AT) && p.nth_at(next + 1, INTERFACE_KW) {
+        return false;
+    }
+    let mut n = next;
+    let mut other_modifier = false;
+    loop {
+        if p.nth_at(n, AT) && !p.nth_at(n + 1, INTERFACE_KW) {
+            let after = super::types::skip_annotations(p, n);
+            if after == n {
+                break;
+            }
+            n = after;
+            continue;
+        }
+        let kind = p.nth(n);
+        if !super::MODIFIER_KEYWORDS.contains(kind) {
+            break;
+        }
+        if kind != FINAL_KW {
+            other_modifier = true;
+        }
+        n += 1;
+    }
+    let kind = p.nth(n);
+    if matches!(kind, CLASS_KW | ENUM_KW) || p.nth_at_ckw(n, RECORD_KW) {
+        return true;
+    }
+    if kind == INTERFACE_KW {
+        return false;
+    }
+    if kind == L_BRACE {
+        return !other_modifier;
+    }
+    if other_modifier || starts_ecj_method_member_at(p, next) {
+        return false;
+    }
+    true
+}
+
 fn ecj_skip_braces(p: &Parser<'_>, open: usize) -> Option<usize> {
     let mut depth = 0usize;
     let mut n = open;
@@ -2608,23 +2651,32 @@ fn method_declarator_rest(
         && !is_constructor
         && p.at(L_BRACE)
         && let Some(next) = ecj_skip_braces(p, 0)
-        && !starts_ecj_method_member_at(p, next)
         && !starts_ecj_method_member_at(p, 1)
-        && let Some(anchor) = member_prev.or(p.ecj_class_brace)
-        && let Some(scope) = body_insert_name(body_kind)
     {
-        p.push_error_force_args(
-            anchor,
-            messages::INSERT_TO_COMPLETE,
-            vec!["}".to_string(), scope.to_string()],
-        );
         let body_close = next - 1;
-        let del_idx = if p.nth(next) == R_BRACE {
-            next
-        } else {
-            body_close
-        };
-        push_delete_token(p, p.nth_range(del_idx), "}");
+        if p.nth(next) == STATIC_KW && p.nth_at(next + 1, L_BRACE) && p.nth_at(next + 2, R_BRACE) {
+            p.push_error_force_args(
+                p.nth_range(0),
+                messages::INSERT_TO_COMPLETE,
+                vec!["}".to_string(), "MethodBody".to_string()],
+            );
+            push_delete_token(p, p.nth_range(next + 2), "}");
+        } else if ecj_throws_class_body_recovery(p, next)
+            && let Some(anchor) = member_prev.or(p.ecj_class_brace)
+            && let Some(scope) = body_insert_name(body_kind)
+        {
+            p.push_error_force_args(
+                anchor,
+                messages::INSERT_TO_COMPLETE,
+                vec!["}".to_string(), scope.to_string()],
+            );
+            let del_idx = if p.nth(next) == R_BRACE {
+                next
+            } else {
+                body_close
+            };
+            push_delete_token(p, p.nth_range(del_idx), "}");
+        }
     }
     if p.at(L_BRACE) {
         block_named(p, "MethodBody", "MethodBody");

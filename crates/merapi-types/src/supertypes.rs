@@ -509,6 +509,7 @@ mod tests {
                     interface_bounds: Box::new([]),
                     requires_identity: false,
                     bound_diagnosed: false,
+                    no_first_bound: false,
                 })
                 .collect();
             Ok(ClassInfo {

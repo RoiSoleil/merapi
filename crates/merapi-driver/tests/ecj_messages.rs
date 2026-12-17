@@ -19826,3 +19826,236 @@ Type mismatch: cannot convert from element type String to U
 "#,
     );
 }
+
+#[test]
+fn foreach_error_types_name_package_and_missing_prefixes_like_ecj() {
+    ecj_exact(
+        r#"class Sub { static class Inner<X> {} }
+class T {
+    void m(Iterable<String> it) {
+        for (java.lang.String<> s : it) {}
+        for (java.util.ArrayList<> a : it) {}
+        for (java.util.List<> b : it) {}
+        for (Missing.Inner x : it) {}
+        for (Sub.Missing.Inner<> y : it) {}
+        for (Sub.Inner<> c[] : it) {}
+        for (Sub.Inner<>[] d[] : it) {}
+    }
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 4)
+	for (java.lang.String<> s : it) {}
+	     ^^^^^^^^^^^^^^^^
+The type String is not generic; it cannot be parameterized with arguments <>
+----------
+2. ERROR in T.java (at line 5)
+	for (java.util.ArrayList<> a : it) {}
+	     ^^^^^^^^^^^^^^^^^^^
+Incorrect number of arguments for type ArrayList<E>; it cannot be parameterized with arguments <>
+----------
+3. ERROR in T.java (at line 5)
+	for (java.util.ArrayList<> a : it) {}
+	                               ^^
+Type mismatch: cannot convert from element type String to ArrayList<E>
+----------
+4. ERROR in T.java (at line 6)
+	for (java.util.List<> b : it) {}
+	     ^^^^^^^^^^^^^^
+Incorrect number of arguments for type List<E>; it cannot be parameterized with arguments <>
+----------
+5. ERROR in T.java (at line 6)
+	for (java.util.List<> b : it) {}
+	                          ^^
+Type mismatch: cannot convert from element type String to List<E>
+----------
+6. ERROR in T.java (at line 7)
+	for (Missing.Inner x : it) {}
+	     ^^^^^^^
+Missing cannot be resolved to a type
+----------
+7. ERROR in T.java (at line 7)
+	for (Missing.Inner x : it) {}
+	                       ^^
+Type mismatch: cannot convert from element type String to Missing
+----------
+8. ERROR in T.java (at line 8)
+	for (Sub.Missing.Inner<> y : it) {}
+	     ^^^^^^^^^^^
+Sub.Missing cannot be resolved to a type
+----------
+9. ERROR in T.java (at line 8)
+	for (Sub.Missing.Inner<> y : it) {}
+	                             ^^
+Type mismatch: cannot convert from element type String to Sub.Missing
+----------
+10. ERROR in T.java (at line 9)
+	for (Sub.Inner<> c[] : it) {}
+	     ^^^^^^^^^
+Incorrect number of arguments for type Sub.Inner<X>; it cannot be parameterized with arguments <>
+----------
+11. ERROR in T.java (at line 9)
+	for (Sub.Inner<> c[] : it) {}
+	                       ^^
+Type mismatch: cannot convert from element type String to Sub.Inner<X>[]
+----------
+12. ERROR in T.java (at line 10)
+	for (Sub.Inner<>[] d[] : it) {}
+	     ^^^^^^^^^
+Incorrect number of arguments for type Sub.Inner<X>; it cannot be parameterized with arguments <>
+----------
+13. ERROR in T.java (at line 10)
+	for (Sub.Inner<>[] d[] : it) {}
+	                         ^^
+Type mismatch: cannot convert from element type String to Sub.Inner<X>[][]
+----------
+13 problems (13 errors)
+"#,
+    );
+}
+
+#[test]
+fn fused_throws_clause_recovery_follows_the_next_member() {
+    let sub = "class Sub { static class Inner<X> {} }\n";
+    let compile = |member: &str| {
+        let source =
+            format!("class T {{ void m() throws java.util.List<Sub.Inner<>> {{}} {member} }}\n");
+        ecj_problems(
+            &[("Sub.java", sub), ("T.java", &source)],
+            &["--release", "21"],
+        )
+    };
+    let syntax = "Syntax error on token \"<\", ? expected after this token";
+    let insert_class = "Syntax error, insert \"}\" to complete ClassBody";
+    let delete = "Syntax error on token \"}\", delete this token";
+    for member in [
+        "",
+        "int x;",
+        "final int x;",
+        "@Deprecated int x;",
+        "int x = 1;",
+        "int[] x;",
+        "String x;",
+        "class N {}",
+        "enum N { A }",
+        "record N() {}",
+        "{}",
+        ";",
+    ] {
+        let Some(lines) = compile(member) else {
+            return;
+        };
+        assert!(lines.iter().any(|l| l == syntax), "{member}: {lines:?}");
+        assert!(
+            lines.iter().any(|l| l == insert_class),
+            "{member}: {lines:?}"
+        );
+        assert!(lines.iter().any(|l| l == delete), "{member}: {lines:?}");
+    }
+    for member in [
+        "public int x;",
+        "private int x;",
+        "protected int x;",
+        "static int x;",
+        "volatile int x;",
+        "transient int x;",
+        "abstract int x;",
+        "native int x;",
+        "synchronized int x;",
+        "strictfp int x;",
+        "public static final int x;",
+        "@Deprecated static int x;",
+        "static @Deprecated int x;",
+        "interface N {}",
+        "void n() {}",
+        "int n() { return 0; }",
+        "@interface N {}",
+        "T() {}",
+    ] {
+        let Some(lines) = compile(member) else {
+            return;
+        };
+        assert!(lines.iter().any(|l| l == syntax), "{member}: {lines:?}");
+        assert!(
+            !lines.iter().any(|l| l == insert_class),
+            "{member}: {lines:?}"
+        );
+        assert!(!lines.iter().any(|l| l == delete), "{member}: {lines:?}");
+    }
+    let Some(lines) = compile("static {}") else {
+        return;
+    };
+    assert!(lines.iter().any(|l| l == syntax), "{lines:?}");
+    assert!(
+        lines
+            .iter()
+            .any(|l| l == "Syntax error, insert \"}\" to complete MethodBody"),
+        "{lines:?}"
+    );
+    assert!(lines.iter().any(|l| l == delete), "{lines:?}");
+    assert!(!lines.iter().any(|l| l == insert_class), "{lines:?}");
+}
+
+#[test]
+fn fused_bound_annotation_method_target_skips_empty_decls_and_records() {
+    let ann = "import java.lang.annotation.*;\n@Target(ElementType.TYPE_USE) @interface TA {}\n";
+    let sub = "class Sub { static class Inner<X> {} }\n";
+    let Some(lines) = ecj_problems(
+        &[
+            ("Ann.java", ann),
+            ("Sub.java", sub),
+            (
+                "T.java",
+                "class T<U extends @TA Sub.Inner<>> { ; void m() {} }\n",
+            ),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "Type annotation is illegal for a method that returns void",
+            "Syntax error on token \"<\", ? expected after this token",
+        ]
+    );
+    let Some(lines) = ecj_problems(
+        &[
+            ("Ann.java", ann),
+            ("Sub.java", sub),
+            (
+                "T.java",
+                "class T<U extends @TA Sub.Inner<>> { ; int x; void m() {} }\n",
+            ),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert!(
+        !lines
+            .iter()
+            .any(|l| l == "Type annotation is illegal for a method that returns void"),
+        "{lines:?}"
+    );
+    let Some(lines) = ecj_problems(
+        &[
+            ("Ann.java", ann),
+            ("Sub.java", sub),
+            (
+                "T.java",
+                "record T<U extends @TA Sub.Inner<>>(int x) { void m() {} }\n",
+            ),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert!(
+        !lines
+            .iter()
+            .any(|l| l == "Type annotation is illegal for a method that returns void"),
+        "{lines:?}"
+    );
+}

@@ -261,6 +261,7 @@ pub struct TypeVarInfo {
     pub interface_bounds: Box<[Type]>,
     pub requires_identity: bool,
     pub bound_diagnosed: bool,
+    pub no_first_bound: bool,
 }
 
 impl TypeVarInfo {
@@ -629,12 +630,7 @@ pub fn write_type_parameters(vars: &[TypeVarId], cx: &dyn TypeContext, out: &mut
         out.push_str(info.name.as_str());
         out.push(':');
         if let Some(bound) = &info.class_bound
-            && !(info.bound_diagnosed
-                && !info.interface_bounds.is_empty()
-                && matches!(bound, Type::Class(c)
-                    if c.class == cx.object_class()
-                        && c.args.is_empty()
-                        && c.outer.is_none()))
+            && !(info.no_first_bound && !info.interface_bounds.is_empty())
         {
             bound.write_signature(cx, out);
         }
@@ -701,6 +697,7 @@ mod tests {
             interface_bounds: Box::new([]),
             requires_identity: false,
             bound_diagnosed: false,
+            no_first_bound: false,
         };
         let cx = Cyclic(vec![info("T", 1), info("U", 0)]);
         assert_eq!(Type::TypeVar(var(0)).erasure(&cx), Type::class(ClassId(0)));

@@ -757,3 +757,31 @@ fn diamond_intersection_bound_problem_stub_signature_like_ecj() {
     let (_, methods) = members(d);
     assert_eq!(method(&methods, "m").1, "(Ljava/lang/Object;)V");
 }
+
+#[test]
+fn missing_intersection_bound_keeps_its_class_bound_in_problem_stubs() {
+    let Some(run) = compile_case(
+        &[(
+            "C.java",
+            "class Sub { static class Inner<X> {} }\nclass C<T extends Sub.Inner<> & java.io.Serializable> { void m(T t) {} }\nclass D<T extends Missing & java.io.Serializable> { void m(T t) {} }\nclass E<T extends Missing & java.lang.Runnable & java.io.Serializable> { void m(T t) {} }\n",
+        )],
+        true,
+    ) else {
+        return;
+    };
+    assert!(!run.success);
+    assert_eq!(
+        class_signature(&run.classes["C.class"]).as_deref(),
+        Some("<T::Ljava/io/Serializable;>Ljava/lang/Object;")
+    );
+    assert_eq!(
+        class_signature(&run.classes["D.class"]).as_deref(),
+        Some("<T:Ljava/lang/Object;:Ljava/io/Serializable;>Ljava/lang/Object;")
+    );
+    assert_eq!(
+        class_signature(&run.classes["E.class"]).as_deref(),
+        Some(
+            "<T:Ljava/lang/Object;:Ljava/lang/Runnable;:Ljava/io/Serializable;>Ljava/lang/Object;"
+        )
+    );
+}
