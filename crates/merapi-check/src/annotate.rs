@@ -373,7 +373,7 @@ impl Attr<'_, '_> {
                     self.error(messages::AMBIGUOUS_TYPE, at, &[shown]);
                     return None;
                 }
-                crate::enter::EcjTypeVarPath::NotVisible { shown, end } => {
+                crate::enter::EcjTypeVarPath::NotVisible { shown, end, .. } => {
                     let at = crate::enter::span(self.cx.file, tokens[0].text_range().start(), end);
                     self.error(messages::ECJ_TYPE_NOT_VISIBLE, at, &[shown]);
                     return None;

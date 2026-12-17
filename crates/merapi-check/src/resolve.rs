@@ -220,7 +220,7 @@ pub fn first_unimplemented(cx: &ClassCx<'_>) -> Option<(String, ClassId)> {
         let Ok(info) = model.complete(s) else {
             continue;
         };
-        for (index, m) in info.methods.iter().enumerate() {
+        for (index, m) in info.methods.iter().enumerate().rev() {
             if !m.flags.contains(Flags::ABSTRACT)
                 || m.flags.contains(Flags::STATIC)
                 || crate::check::is_unentered_synthetic(m)
@@ -306,6 +306,13 @@ fn erroneous_param_names(cx: &ClassCx<'_>, id: MethodId) -> Option<Vec<Option<St
                     .is_some_and(|p| p.params().count() == m.params.len())
         })
         .nth(ordinal)?;
+    let type_vars: Vec<String> = info
+        .type_params
+        .iter()
+        .chain(m.type_params.iter())
+        .filter_map(|v| cx.model.type_var_info(*v))
+        .map(|i| i.name.to_string())
+        .collect();
     Some(
         method
             .parameters()?
@@ -314,7 +321,11 @@ fn erroneous_param_names(cx: &ClassCx<'_>, id: MethodId) -> Option<Vec<Option<St
                 Some(ast::Type::ClassType(ct))
                     if p.dims() == 0
                         && !p.is_varargs()
-                        && (cx.sources.options.javac >= 22 || ct.type_arguments().is_none()) =>
+                        && (cx.sources.options.javac >= 22 || ct.type_arguments().is_none())
+                        && !(ct.qualifier().is_none()
+                            && ct.name().is_some_and(|n| {
+                                type_vars.contains(&ast::token_name(&n).to_string())
+                            })) =>
                 {
                     ct.name().map(|n| ast::token_name(&n).to_string())
                 }

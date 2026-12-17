@@ -99,7 +99,11 @@ fn ecj_problems(files: &[(&str, &str)], args: &[&str]) -> Option<Vec<String>> {
     };
     let work = tempfile::tempdir().unwrap();
     for (name, text) in files {
-        std::fs::write(work.path().join(name), text).unwrap();
+        let path = work.path().join(name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(path, text).unwrap();
     }
     let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
         .current_dir(work.path())
@@ -2305,8 +2309,8 @@ The serializable class Inner does not declare a static final serialVersionUID fi
 ----------
 3. ERROR in T.java (at line 2)
 	class Inner extends Exception {}
-	                    ^^^^^^^^^^^^
-The generic class  may not subclass java.lang.Throwable
+	                    ^^^^^^^^^
+The generic class A<T>.Inner may not subclass java.lang.Throwable
 ----------
 3 problems (1 error, 2 warnings)
 "#,
@@ -2326,8 +2330,8 @@ The serializable class Inner does not declare a static final serialVersionUID fi
 ----------
 3. ERROR in T.java (at line 2)
 	class Inner extends IllegalStateException {}
-	                    ^^^^^^^^^^^^^^^^^^^^^^^^
-The generic class  may not subclass java.lang.Throwable
+	                    ^^^^^^^^^^^^^^^^^^^^^
+The generic class A<T>.Inner may not subclass java.lang.Throwable
 ----------
 3 problems (1 error, 2 warnings)
 "#,
@@ -10964,6 +10968,156 @@ No exception of type String can be thrown; an exception type must be a subclass 
 ----------
 1 problem (1 error)
 "#,
+    );
+}
+
+#[test]
+fn throws_parameterized_and_invisible_members_read_like_ecj() {
+    ecj_exact_args(
+        "class A {\n    private static class P {}\n    private static class B {\n        static class C {}\n    }\n    private static class ThrowP extends Exception {}\n    static class Q {}\n}\nclass Gen<T> {}\nclass Ex<T> extends Exception {}\nclass NotGen {}\nclass C {\n    void m() throws A.P {}\n    void n() throws Gen<A.P> {}\n    void o() throws java.util.List<A.P> {}\n    void p() throws Ex<A.P> {}\n    void q() throws A.ThrowP {}\n    void r() throws A.B.C {}\n    void s() throws A.P, Gen<A.Q>, A.B.C {}\n    void u() throws A.P<> {}\n    void v() throws Gen<> {}\n    void w() throws NotGen<> {}\n}\nclass D<T extends A> { void t() throws T.P {} void t2() throws T.P<> {} }\n",
+        &["-nowarn"],
+        r#"----------
+1. ERROR in T.java (at line 10)
+	class Ex<T> extends Exception {}
+	                    ^^^^^^^^^
+The generic class Ex<T> may not subclass java.lang.Throwable
+----------
+2. ERROR in T.java (at line 13)
+	void m() throws A.P {}
+	                ^^^
+The type A.P is not visible
+----------
+3. ERROR in T.java (at line 13)
+	void m() throws A.P {}
+	                ^^^
+No exception of type A.P can be thrown; an exception type must be a subclass of Throwable
+----------
+4. ERROR in T.java (at line 14)
+	void n() throws Gen<A.P> {}
+	                ^^^
+Cannot use the parameterized type Gen<A.P> either in catch block or throws clause
+----------
+5. ERROR in T.java (at line 14)
+	void n() throws Gen<A.P> {}
+	                    ^^^
+The type A.P is not visible
+----------
+6. ERROR in T.java (at line 15)
+	void o() throws java.util.List<A.P> {}
+	                ^^^^^^^^^^^^^^
+Cannot use the parameterized type List<A.P> either in catch block or throws clause
+----------
+7. ERROR in T.java (at line 15)
+	void o() throws java.util.List<A.P> {}
+	                               ^^^
+The type A.P is not visible
+----------
+8. ERROR in T.java (at line 16)
+	void p() throws Ex<A.P> {}
+	                ^^
+Cannot use the parameterized type Ex<A.P> either in catch block or throws clause
+----------
+9. ERROR in T.java (at line 16)
+	void p() throws Ex<A.P> {}
+	                   ^^^
+The type A.P is not visible
+----------
+10. ERROR in T.java (at line 17)
+	void q() throws A.ThrowP {}
+	                ^^^^^^^^
+The type A.ThrowP is not visible
+----------
+11. ERROR in T.java (at line 18)
+	void r() throws A.B.C {}
+	                ^^^
+The type A.B is not visible
+----------
+12. ERROR in T.java (at line 18)
+	void r() throws A.B.C {}
+	                ^^^^^
+No exception of type A.B can be thrown; an exception type must be a subclass of Throwable
+----------
+13. ERROR in T.java (at line 19)
+	void s() throws A.P, Gen<A.Q>, A.B.C {}
+	                ^^^
+The type A.P is not visible
+----------
+14. ERROR in T.java (at line 19)
+	void s() throws A.P, Gen<A.Q>, A.B.C {}
+	                ^^^
+No exception of type A.P can be thrown; an exception type must be a subclass of Throwable
+----------
+15. ERROR in T.java (at line 19)
+	void s() throws A.P, Gen<A.Q>, A.B.C {}
+	                     ^^^
+Cannot use the parameterized type Gen<A.Q> either in catch block or throws clause
+----------
+16. ERROR in T.java (at line 19)
+	void s() throws A.P, Gen<A.Q>, A.B.C {}
+	                               ^^^
+The type A.B is not visible
+----------
+17. ERROR in T.java (at line 19)
+	void s() throws A.P, Gen<A.Q>, A.B.C {}
+	                               ^^^^^
+No exception of type A.B can be thrown; an exception type must be a subclass of Throwable
+----------
+18. ERROR in T.java (at line 20)
+	void u() throws A.P<> {}
+	                ^^^
+The type A.P is not visible
+----------
+19. ERROR in T.java (at line 21)
+	void v() throws Gen<> {}
+	                ^^^
+Incorrect number of arguments for type Gen<T>; it cannot be parameterized with arguments <>
+----------
+20. ERROR in T.java (at line 22)
+	void w() throws NotGen<> {}
+	                ^^^^^^
+The type NotGen is not generic; it cannot be parameterized with arguments <>
+----------
+21. ERROR in T.java (at line 24)
+	class D<T extends A> { void t() throws T.P {} void t2() throws T.P<> {} }
+	                                       ^^^
+The type T.P is not visible
+----------
+22. ERROR in T.java (at line 24)
+	class D<T extends A> { void t() throws T.P {} void t2() throws T.P<> {} }
+	                                       ^^^
+No exception of type A.P can be thrown; an exception type must be a subclass of Throwable
+----------
+23. ERROR in T.java (at line 24)
+	class D<T extends A> { void t() throws T.P {} void t2() throws T.P<> {} }
+	                                                               ^^^
+The type T.P is not visible
+----------
+23 problems (23 errors)
+"#,
+    );
+}
+
+#[test]
+fn throws_top_level_package_private_type_reports_non_throwable_like_ecj() {
+    let Some(lines) = ecj_problems(
+        &[
+            ("p/H.java", "package p;\nclass H {}\n"),
+            (
+                "T.java",
+                "class T { void h() throws p.H {} void h2() throws p.H<> {} }\n",
+            ),
+        ],
+        &["--release", "21", "-nowarn"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "The type p.H is not visible",
+            "No exception of type H can be thrown; an exception type must be a subclass of Throwable",
+            "The type p.H is not visible",
+        ]
     );
 }
 

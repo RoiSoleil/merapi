@@ -40,6 +40,9 @@ thread_local! {
     static ANON_MODE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
     static RESOLVE_POS: std::cell::Cell<Option<(usize, u32)>> = const { std::cell::Cell::new(None) };
     static RESOLVE_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static SUPERTYPE_RAW_ARGS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static ECJ_THROWS_ARGS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static ECJ_INVISIBLE_CLASS: std::cell::Cell<Option<ClassId>> = const { std::cell::Cell::new(None) };
 }
 
 pub(crate) const ANON_BYPASS: u8 = 1;
@@ -53,6 +56,13 @@ pub(crate) fn with_lenient_type_args<R>(f: impl FnOnce() -> R) -> R {
     LENIENT_TYPE_ARGS.with(|d| d.set(d.get() + 1));
     let r = f();
     LENIENT_TYPE_ARGS.with(|d| d.set(d.get().saturating_sub(1)));
+    r
+}
+
+fn with_ecj_throws_args<R>(f: impl FnOnce() -> R) -> R {
+    ECJ_THROWS_ARGS.with(|d| d.set(d.get() + 1));
+    let r = f();
+    ECJ_THROWS_ARGS.with(|d| d.set(d.get().saturating_sub(1)));
     r
 }
 
@@ -4489,7 +4499,7 @@ impl Sources {
             if class.is_interface {
                 if let Some(ext) = extends {
                     for t in ext.types() {
-                        let ty = scope.resolve_type(&t, &mut diagnostics);
+                        let ty = scope.resolve_super_type(&t, &mut diagnostics);
                         if check_super(&ty, &t, true, &mut diagnostics)
                             && !repeated(&interfaces, &ty, t.syntax(), &mut diagnostics)
                         {
@@ -4501,7 +4511,7 @@ impl Sources {
                 if let Some(ext) = extends
                     && let Some(t) = ext.types().next()
                 {
-                    let ty = scope.resolve_type(&t, &mut diagnostics);
+                    let ty = scope.resolve_super_type(&t, &mut diagnostics);
                     erroneous_superclass = matches!(ty, Type::Error);
                     if check_super(&ty, &t, false, &mut diagnostics) {
                         superclass = Some(ty);
@@ -4511,7 +4521,7 @@ impl Sources {
                 }
                 if let Some(imp) = implements {
                     for t in imp.types() {
-                        let ty = scope.resolve_type(&t, &mut diagnostics);
+                        let ty = scope.resolve_super_type(&t, &mut diagnostics);
                         if check_super(&ty, &t, true, &mut diagnostics)
                             && !repeated(&interfaces, &ty, t.syntax(), &mut diagnostics)
                         {
@@ -6548,8 +6558,29 @@ impl Sources {
         let throwable = self.syms.throwable_type();
         let mut out = Vec::new();
         for t in clause.types() {
-            let ty = scope.resolve_type(&t, diagnostics);
+            let _ = ECJ_INVISIBLE_CLASS.with(|slot| slot.take());
+            let ty = if self.options.ecj.active {
+                with_ecj_throws_args(|| scope.resolve_type(&t, diagnostics))
+            } else {
+                scope.resolve_type(&t, diagnostics)
+            };
             if matches!(ty, Type::Error) {
+                if self.options.ecj.active
+                    && !has_type_arguments(&t)
+                    && let Some(c) = ECJ_INVISIBLE_CLASS.with(|slot| slot.take())
+                {
+                    let recovered = Type::class(c);
+                    if !types.is_subtype(&recovered, &throwable) {
+                        let at = node_span(file, crate::attr::start(t.syntax()), t.syntax());
+                        diagnostics.push(
+                            Diagnostic::error(messages::CANNOT_THROW_TYPE)
+                                .arg(crate::unused::Short(scope.model).short_type(&recovered))
+                                .at(at),
+                        );
+                    }
+                } else {
+                    let _ = ECJ_INVISIBLE_CLASS.with(|slot| slot.take());
+                }
                 continue;
             }
             let erased = match &ty {
@@ -7262,9 +7293,19 @@ pub enum TypeOrPackage {
 pub(crate) enum EcjTypeVarPath {
     Not,
     Unbounded(String),
-    Missing { shown: String, end: TextSize },
-    Ambiguous { shown: String, end: TextSize },
-    NotVisible { shown: String, end: TextSize },
+    Missing {
+        shown: String,
+        end: TextSize,
+    },
+    Ambiguous {
+        shown: String,
+        end: TextSize,
+    },
+    NotVisible {
+        shown: String,
+        end: TextSize,
+        class: Option<ClassId>,
+    },
     Resolved(Type, String),
 }
 
@@ -7346,6 +7387,38 @@ fn ecj_local_display(types: &Types<'_>, vars: &[TypeVarInfo], class: ClassId, t:
         },
         Type::Array(c) => format!("{}[]", ecj_local_display(types, vars, class, c)),
         other => local_display(types, vars, class, other),
+    }
+}
+
+fn recover_throws_arg(ty: &ast::Type, class: ClassId) -> Type {
+    match ty {
+        ast::Type::ArrayType(a) => a.element().map_or(Type::class(class), |e| {
+            Type::array(recover_throws_arg(&e, class))
+        }),
+        ast::Type::WildcardType(w) => {
+            let inner = w
+                .bound()
+                .map_or(Type::class(class), |b| recover_throws_arg(&b, class));
+            Type::Wildcard(std::sync::Arc::new(match w.bound_kind() {
+                Some(SUPER_KW) => Wildcard::Super(inner),
+                _ => Wildcard::Extends(inner),
+            }))
+        }
+        _ => Type::class(class),
+    }
+}
+
+fn has_type_arguments(ty: &ast::Type) -> bool {
+    match ty {
+        ast::Type::ClassType(ct) => {
+            ct.type_arguments().is_some()
+                || ct
+                    .qualifier()
+                    .is_some_and(|q| has_type_arguments(&ast::Type::ClassType(q)))
+        }
+        ast::Type::ArrayType(a) => a.element().is_some_and(|e| has_type_arguments(&e)),
+        ast::Type::WildcardType(w) => w.bound().is_some_and(|b| has_type_arguments(&b)),
+        _ => false,
     }
 }
 
@@ -8644,6 +8717,7 @@ impl TypeScope<'_> {
             }
             let types = Types::new(self.model, &self.sources.syms);
             if self.sources.options.ecj.active {
+                ECJ_INVISIBLE_CLASS.with(|slot| slot.set(Some(c)));
                 return Some(
                     Diagnostic::error(messages::ECJ_TYPE_NOT_VISIBLE)
                         .arg(Self::qualified_type_name(ct))
@@ -8673,6 +8747,7 @@ impl TypeScope<'_> {
                 return None;
             }
             if self.sources.options.ecj.active {
+                ECJ_INVISIBLE_CLASS.with(|slot| slot.set(Some(c)));
                 return Some(
                     Diagnostic::error(messages::ECJ_TYPE_NOT_VISIBLE)
                         .arg(Self::qualified_type_name(ct))
@@ -8713,6 +8788,7 @@ impl TypeScope<'_> {
             return None;
         }
         if self.sources.options.ecj.active {
+            ECJ_INVISIBLE_CLASS.with(|slot| slot.set(Some(c)));
             return Some(
                 Diagnostic::error(messages::ECJ_TYPE_NOT_VISIBLE)
                     .arg(Self::qualified_type_name(ct))
@@ -8832,6 +8908,7 @@ impl TypeScope<'_> {
                     return EcjTypeVarPath::NotVisible {
                         shown: segments[..=i].join("."),
                         end: ranges[i].end(),
+                        class: None,
                     };
                 }
                 return EcjTypeVarPath::Missing {
@@ -8840,6 +8917,7 @@ impl TypeScope<'_> {
                 };
             }
             let typevar_receiver = receiver.is_none();
+            let candidate = found.first().map(|(member, _)| *member);
             let visible: Vec<(ClassId, Type)> = found
                 .into_iter()
                 .filter(|(member, outer)| {
@@ -8856,6 +8934,7 @@ impl TypeScope<'_> {
                 return EcjTypeVarPath::NotVisible {
                     shown: segments[..=i].join("."),
                     end: ranges[i].end(),
+                    class: candidate,
                 };
             }
             let (next, outer) = visible.into_iter().next().unwrap();
@@ -9746,6 +9825,16 @@ impl TypeScope<'_> {
                 .lookup_package(file.module, file.package.as_str())
     }
 
+    fn resolve_super_type(&self, ty: &ast::Type, diagnostics: &mut Vec<Diagnostic>) -> Type {
+        if self.sources.options.ecj.active {
+            return self.resolve_type(ty, diagnostics);
+        }
+        SUPERTYPE_RAW_ARGS.with(|d| d.set(d.get() + 1));
+        let t = self.resolve_type(ty, diagnostics);
+        SUPERTYPE_RAW_ARGS.with(|d| d.set(d.get().saturating_sub(1)));
+        t
+    }
+
     pub fn resolve_type(&self, ty: &ast::Type, diagnostics: &mut Vec<Diagnostic>) -> Type {
         match ty {
             ast::Type::PrimitiveType(p) => match p.kind() {
@@ -10029,6 +10118,9 @@ impl TypeScope<'_> {
         let mut out = Vec::new();
         let mut ok = true;
         for a in args.args() {
+            if self.sources.options.ecj.active && ECJ_THROWS_ARGS.with(|d| d.get() > 0) {
+                let _ = ECJ_INVISIBLE_CLASS.with(|slot| slot.take());
+            }
             let t = match &a {
                 ast::Type::WildcardType(w) => self.wildcard(w, diagnostics),
                 other => {
@@ -10040,6 +10132,15 @@ impl TypeScope<'_> {
                         t
                     }
                 }
+            };
+            let t = if matches!(t, Type::Error)
+                && self.sources.options.ecj.active
+                && ECJ_THROWS_ARGS.with(|d| d.get() > 0)
+                && let Some(c) = ECJ_INVISIBLE_CLASS.with(|slot| slot.take())
+            {
+                recover_throws_arg(&a, c)
+            } else {
+                t
             };
             if matches!(t, Type::Error) {
                 ok = false;
@@ -10652,7 +10753,10 @@ impl TypeScope<'_> {
                         );
                         return (Type::Error, false);
                     }
-                    EcjTypeVarPath::NotVisible { shown, end } => {
+                    EcjTypeVarPath::NotVisible { shown, end, class } => {
+                        if let Some(class) = class {
+                            ECJ_INVISIBLE_CLASS.with(|slot| slot.set(Some(class)));
+                        }
                         diagnostics.push(
                             Diagnostic::error(messages::ECJ_TYPE_NOT_VISIBLE)
                                 .arg(shown)
@@ -11074,13 +11178,35 @@ impl TypeScope<'_> {
             }
             return (Type::class(class), true);
         }
-        let Some(actuals) = (if self.lenient_type_args_active() {
-            self.with_force_preserve(|| self.type_args_ecj_lenient(&args, diagnostics))
+        let (actuals, actuals_ok) = if self.lenient_type_args_active() {
+            match self.with_force_preserve(|| self.type_args_ecj_lenient(&args, diagnostics)) {
+                Some(actuals) => (actuals, true),
+                None => (Vec::new(), false),
+            }
         } else {
-            self.with_preserve(|| self.type_args(&args, diagnostics))
-        }) else {
-            return (Type::Error, false);
+            self.with_preserve(|| self.type_args_inner(&args, diagnostics))
         };
+        if !actuals_ok {
+            if !self.sources.options.ecj.active && SUPERTYPE_RAW_ARGS.with(|d| d.get() > 0) {
+                let formals = self.param_count(class);
+                if actuals.len() == formals {
+                    return (Type::parameterized(class, actuals, outer), false);
+                }
+                let at = node_span(
+                    self.file_id(),
+                    args.syntax().text_range().start(),
+                    ct.syntax(),
+                );
+                let d = if formals != 0 {
+                    Diagnostic::error(messages::WRONG_NUMBER_TYPE_ARGS).arg(formals.to_string())
+                } else {
+                    Diagnostic::error(messages::TYPE_DOESNT_TAKE_PARAMS)
+                        .arg(self.sources.class_symbol(self.model, class))
+                };
+                diagnostics.push(d.at(at));
+            }
+            return (Type::Error, false);
+        }
         if bad {
             return (Type::class(class), false);
         }
@@ -11575,6 +11701,9 @@ impl TypeScope<'_> {
                                 )
                             {
                                 let ecj = self.sources.options.ecj.active;
+                                if ecj && !erroneous {
+                                    ECJ_INVISIBLE_CLASS.with(|slot| slot.set(Some(c)));
+                                }
                                 let at = if ecj {
                                     span(
                                         file,

@@ -3907,6 +3907,18 @@ fn generic_throwable(cx: &ClassCx<'_>, class_node: &SyntaxNode) -> Option<Diagno
     {
         return None;
     }
+    if cx.sources.options.ecj.active {
+        let at = node_span(
+            cx.file,
+            crate::attr::start(ty_node.syntax()),
+            ty_node.syntax(),
+        );
+        return Some(
+            Diagnostic::error(messages::GENERIC_THROWABLE)
+                .arg(cx.types.display(&mt.declared_type(cx.class)))
+                .at(at),
+        );
+    }
     let pos = crate::enter::javac_type_pos(ty_node.syntax());
     Some(Diagnostic::error(messages::GENERIC_THROWABLE).at(node_span(cx.file, pos, class_node)))
 }

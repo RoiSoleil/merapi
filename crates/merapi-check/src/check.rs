@@ -1424,7 +1424,7 @@ impl ClassCx<'_> {
             return None;
         }
         let kinds = Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0 | Flags::PRIVATE.0);
-        for (index, m) in info.methods.iter().enumerate() {
+        for (index, m) in info.methods.iter().enumerate().rev() {
             if m.flags.0 & kinds.0 != Flags::ABSTRACT.0
                 || m.flags.contains(Flags::STATIC)
                 || is_unentered_synthetic(m)

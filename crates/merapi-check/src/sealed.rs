@@ -206,7 +206,7 @@ fn permits_typevar_diagnostic(
                             crate::enter::span(cx.file, crate::attr::start(t.syntax()), end),
                         ))
                     }
-                    crate::enter::EcjTypeVarPath::NotVisible { shown, end } => Some(
+                    crate::enter::EcjTypeVarPath::NotVisible { shown, end, .. } => Some(
                         Diagnostic::error(messages::ECJ_TYPE_NOT_VISIBLE)
                             .arg(shown)
                             .at(crate::enter::span(
