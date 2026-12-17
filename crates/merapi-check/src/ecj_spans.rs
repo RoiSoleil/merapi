@@ -111,6 +111,18 @@ fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> O
         let block = clause.children().find(|n| n.kind() == BLOCK)?;
         return Some(block.text_range());
     }
+    if key == messages::CANNOT_THROW_TYPE
+        && let Some(union) = root
+            .token_at_offset(range.start())
+            .right_biased()
+            .and_then(|token| {
+                token
+                    .parent_ancestors()
+                    .find(|n| n.kind() == UNION_TYPE && n.text_range() == range)
+            })
+    {
+        return Some(trimmed_range(&union));
+    }
     if matches!(
         key,
         messages::EXCEPT_ALREADY_CAUGHT

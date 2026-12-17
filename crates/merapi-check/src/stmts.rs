@@ -271,9 +271,19 @@ impl Attr<'_, '_> {
                 let ty = self.resolve_type_node(tn);
                 if self.cx.sources.options.ecj.active
                     && multi
-                    && (matches!(ty, Type::Error)
-                        || (matches!(tn, ast::Type::ClassType(ct) if ct.type_arguments().is_some())
-                            && self.scope.inaccessible_member_type(&ty)))
+                    && (match &ty {
+                        Type::Error => match tn {
+                            ast::Type::ClassType(ct) if ct.type_arguments().is_some() => true,
+                            ast::Type::ClassType(_) => {
+                                self.scope.ecj_unresolved_member_qualifier(tn)
+                            }
+                            _ => false,
+                        },
+                        _ => {
+                            matches!(tn, ast::Type::ClassType(ct) if ct.type_arguments().is_some())
+                                && self.scope.inaccessible_member_type(&ty)
+                        }
+                    })
                 {
                     alts.push((Type::Error, start(tn.syntax())));
                     alt_annos.push(Vec::new());
@@ -328,6 +338,18 @@ impl Attr<'_, '_> {
                 }
                 alts.push((ty, tpos));
                 alt_annos.push(annos);
+            }
+            if self.cx.sources.options.ecj.active
+                && multi
+                && !ecj_stopped
+                && !alts.is_empty()
+                && alts.iter().all(|(t, _)| matches!(t, Type::Error))
+            {
+                let last = type_nodes
+                    .last()
+                    .map_or_else(|| param.syntax(), |t| t.syntax());
+                let at = node_span(self.cx.file, start(type_nodes[0].syntax()), last);
+                self.error(messages::CANNOT_THROW_TYPE, at, &["Object".to_string()]);
             }
             let good: Vec<Type> = alts
                 .iter()

@@ -8097,6 +8097,38 @@ impl TypeScope<'_> {
         Some(current)
     }
 
+    pub(crate) fn ecj_unresolved_member_qualifier(&self, ty: &ast::Type) -> bool {
+        let ast::Type::ClassType(ct) = ty else {
+            return false;
+        };
+        if ct.qualifier().is_none() {
+            return false;
+        }
+        let segments: Vec<String> = Self::qualified_type_name(ct)
+            .split('.')
+            .map(str::to_string)
+            .collect();
+        let Some(first) = segments.first() else {
+            return false;
+        };
+        let (found, next) = match self.lookup_type_in_scope(first, ct.syntax()) {
+            Lookup::Found(c) => (Some(c), 1),
+            _ => (1..segments.len())
+                .find_map(|i| {
+                    let internal = segments[..=i].join("/");
+                    self.sources
+                        .find(self.model, self.file_index, &internal)
+                        .or_else(|| {
+                            self.sources
+                                .class_named(self.sources.files[self.file_index].module, &internal)
+                        })
+                        .map(|c| (Some(c), i + 1))
+                })
+                .unwrap_or((None, segments.len())),
+        };
+        found.is_some() && next < segments.len()
+    }
+
     pub fn file_id(&self) -> FileId {
         self.sources.files[self.file_index].file
     }

@@ -1935,7 +1935,7 @@ impl Attr<'_, '_> {
                             );
                         }
                         for (n, a) in nodes.iter().zip(c.args.iter()) {
-                            self.validate_type_in(n, a, args_raw, false, false);
+                            self.validate_type_in(n, a, args_raw, false, ecj_clause);
                         }
                     }
                 } else if check_raw
@@ -1981,7 +1981,7 @@ impl Attr<'_, '_> {
                 if let Some((q, qt)) = qualifier.unwrap_or_else(|| self.parameterized_qualifier(ct))
                 {
                     let saved = std::mem::replace(&mut self.signature_types, true);
-                    self.validate_type_in(&q, &qt, false, false, false);
+                    self.validate_type_in(&q, &qt, false, false, ecj_clause);
                     self.signature_types = saved;
                 }
             }
@@ -1991,7 +1991,7 @@ impl Attr<'_, '_> {
                     merapi_model::Wildcard::Extends(t) | merapi_model::Wildcard::Super(t),
                 ) = (w.bound(), &**wt)
                 {
-                    self.validate_type_in(&b, t, true, is_outer, false);
+                    self.validate_type_in(&b, t, true, is_outer, ecj_clause);
                 }
             }
             _ => {}

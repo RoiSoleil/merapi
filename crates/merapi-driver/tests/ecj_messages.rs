@@ -22674,3 +22674,149 @@ Bound mismatch: The type String is not a valid substitute for the bounded parame
 "#,
     );
 }
+
+#[test]
+fn ecj_clause_nested_hidden_member_arguments_keep_clause_filtering_like_ecj() {
+    ecj_exact(
+        r#"class A<T> {
+    private static class P<X> extends Exception {}
+    private static class Q<Y extends Number> extends Exception {}
+    private class Inner extends Exception {}
+}
+class B {
+    void a() throws A.P<A.Q<String>> {}
+    void b() throws A.P<A.Inner> {}
+    void c() throws Exception { try {} catch (A.P<A.Q<String>> e) {} }
+    void d() throws Exception { try {} catch (A.P<? extends A.Q<String>> e) {} }
+}
+"#,
+        r#"----------
+1. WARNING in T.java (at line 2)
+	private static class P<X> extends Exception {}
+	                     ^
+The serializable class P does not declare a static final serialVersionUID field of type long
+----------
+2. ERROR in T.java (at line 2)
+	private static class P<X> extends Exception {}
+	                                  ^^^^^^^^^
+The generic class A.P<X> may not subclass java.lang.Throwable
+----------
+3. WARNING in T.java (at line 3)
+	private static class Q<Y extends Number> extends Exception {}
+	                     ^
+The serializable class Q does not declare a static final serialVersionUID field of type long
+----------
+4. ERROR in T.java (at line 3)
+	private static class Q<Y extends Number> extends Exception {}
+	                                                 ^^^^^^^^^
+The generic class A.Q<Y> may not subclass java.lang.Throwable
+----------
+5. WARNING in T.java (at line 4)
+	private class Inner extends Exception {}
+	              ^^^^^
+The serializable class Inner does not declare a static final serialVersionUID field of type long
+----------
+6. ERROR in T.java (at line 4)
+	private class Inner extends Exception {}
+	                            ^^^^^^^^^
+The generic class A<T>.Inner may not subclass java.lang.Throwable
+----------
+7. ERROR in T.java (at line 7)
+	void a() throws A.P<A.Q<String>> {}
+	                ^^^
+The type A.P is not visible
+----------
+8. ERROR in T.java (at line 7)
+	void a() throws A.P<A.Q<String>> {}
+	                    ^^^
+The type A.Q is not visible
+----------
+9. ERROR in T.java (at line 8)
+	void b() throws A.P<A.Inner> {}
+	                ^^^
+The type A.P is not visible
+----------
+10. ERROR in T.java (at line 8)
+	void b() throws A.P<A.Inner> {}
+	                    ^^^^^^^
+The type A.Inner is not visible
+----------
+11. ERROR in T.java (at line 9)
+	void c() throws Exception { try {} catch (A.P<A.Q<String>> e) {} }
+	                                          ^^^
+The type A.P is not visible
+----------
+12. ERROR in T.java (at line 9)
+	void c() throws Exception { try {} catch (A.P<A.Q<String>> e) {} }
+	                                              ^^^
+The type A.Q is not visible
+----------
+13. ERROR in T.java (at line 10)
+	void d() throws Exception { try {} catch (A.P<? extends A.Q<String>> e) {} }
+	                                          ^^^
+The type A.P is not visible
+----------
+14. ERROR in T.java (at line 10)
+	void d() throws Exception { try {} catch (A.P<? extends A.Q<String>> e) {} }
+	                                                        ^^^
+The type A.Q is not visible
+----------
+14 problems (11 errors, 3 warnings)
+"#,
+    );
+}
+
+#[test]
+fn ecj_multicatch_keeps_simple_and_package_missing_names_like_ecj() {
+    ecj_exact(
+        r#"class A {
+    static class H extends Exception {}
+}
+class B {
+    void m() throws Exception {
+        try {} catch (Missing | AlsoMissing e) {}
+        try {} catch (java.lang.Missing | A.AlsoMissing e) {}
+        try {} catch (A.Missing | A.AlsoMissing e) {}
+    }
+}
+"#,
+        r#"----------
+1. WARNING in T.java (at line 2)
+	static class H extends Exception {}
+	             ^
+The serializable class H does not declare a static final serialVersionUID field of type long
+----------
+2. ERROR in T.java (at line 6)
+	try {} catch (Missing | AlsoMissing e) {}
+	              ^^^^^^^
+Missing cannot be resolved to a type
+----------
+3. ERROR in T.java (at line 6)
+	try {} catch (Missing | AlsoMissing e) {}
+	              ^^^^^^^^^^^^^^^^^^^^^
+No exception of type Object can be thrown; an exception type must be a subclass of Throwable
+----------
+4. ERROR in T.java (at line 6)
+	try {} catch (Missing | AlsoMissing e) {}
+	                        ^^^^^^^^^^^
+AlsoMissing cannot be resolved to a type
+----------
+5. ERROR in T.java (at line 7)
+	try {} catch (java.lang.Missing | A.AlsoMissing e) {}
+	              ^^^^^^^^^^^^^^^^^
+java.lang.Missing cannot be resolved to a type
+----------
+6. ERROR in T.java (at line 7)
+	try {} catch (java.lang.Missing | A.AlsoMissing e) {}
+	                                  ^^^^^^^^^^^^^
+A.AlsoMissing cannot be resolved to a type
+----------
+7. ERROR in T.java (at line 8)
+	try {} catch (A.Missing | A.AlsoMissing e) {}
+	              ^^^^^^^^^
+A.Missing cannot be resolved to a type
+----------
+7 problems (6 errors, 1 warning)
+"#,
+    );
+}
