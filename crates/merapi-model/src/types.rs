@@ -628,7 +628,14 @@ pub fn write_type_parameters(vars: &[TypeVarId], cx: &dyn TypeContext, out: &mut
         };
         out.push_str(info.name.as_str());
         out.push(':');
-        if let Some(bound) = &info.class_bound {
+        if let Some(bound) = &info.class_bound
+            && !(info.bound_diagnosed
+                && !info.interface_bounds.is_empty()
+                && matches!(bound, Type::Class(c)
+                    if c.class == cx.object_class()
+                        && c.args.is_empty()
+                        && c.outer.is_none()))
+        {
             bound.write_signature(cx, out);
         }
         for bound in info.interface_bounds.iter() {

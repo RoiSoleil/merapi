@@ -17,7 +17,7 @@ pub(crate) fn type_annotations(p: &mut Parser<'_>) -> bool {
     any
 }
 
-fn fused_diamond_error(error: &crate::SyntaxError) -> bool {
+pub(crate) fn fused_diamond_error(error: &crate::SyntaxError) -> bool {
     error.key == messages::EXPECTED_AFTER_THIS_TOKEN
         && error.args.len() == 2
         && error.args[0] == "<"

@@ -1933,7 +1933,19 @@ impl Attr<'_, '_> {
                     segments.push(q);
                 }
                 let chain: Vec<ClassId> = match ty.class_id() {
-                    Some(leaf) if self.cx.sources.options.ecj.active => self.static_chain(leaf),
+                    Some(leaf) if self.cx.sources.options.ecj.active => {
+                        let resolved = self.static_chain(leaf);
+                        if self.ecj_static_access_open() && !self.no_static_fallback {
+                            let syntax = self.syntax_chain(ct);
+                            if !syntax.is_empty() && syntax != resolved {
+                                syntax
+                            } else {
+                                resolved
+                            }
+                        } else {
+                            resolved
+                        }
+                    }
                     None if self.ecj_static_access_open() && !self.no_static_fallback => {
                         self.syntax_chain(ct)
                     }

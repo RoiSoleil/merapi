@@ -652,6 +652,10 @@ pub const REDUNDANT_NULL_ANNOTATION: MessageKey = ecj(
     "W4647",
     "The nullness annotation is redundant with a default that applies to this location",
 );
+pub const ILLEGAL_TYPE_ANNOTATION_FOR_VOID_METHOD: MessageKey = ecj(
+    "M3147",
+    "Type annotation is illegal for a method that returns void",
+);
 
 #[cfg(test)]
 mod tests {

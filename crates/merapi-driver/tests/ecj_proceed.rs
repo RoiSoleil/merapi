@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::process::Command;
 
-use merapi_classfile::{ClassFile, Constant, Instruction};
+use merapi_classfile::{Attribute, ClassFile, Constant, Instruction};
 use merapi_testkit::jdk;
 
 struct Run {
@@ -703,4 +703,57 @@ fn sealed_interface_without_members_gets_no_problem_clinit() {
     assert!(methods.is_empty(), "{methods:?}");
     let (_, methods) = members(&run.classes["K.class"]);
     assert_eq!(method(&methods, "<clinit>").1, "()V");
+}
+
+fn raw_signature(
+    attrs: merapi_classfile::Attributes<'_>,
+    cp: &merapi_classfile::ConstantPool<'_>,
+) -> Option<String> {
+    attrs.iter().find_map(|a| match a.decode(cp).unwrap() {
+        Attribute::Signature(i) => Some(cp.utf8(i).unwrap().to_str_lossy().into_owned()),
+        _ => None,
+    })
+}
+
+fn class_signature(bytes: &[u8]) -> Option<String> {
+    let cf = ClassFile::parse(bytes).unwrap();
+    raw_signature(cf.attributes, &cf.constant_pool)
+}
+
+fn method_signature(bytes: &[u8], name: &str) -> Option<String> {
+    let cf = ClassFile::parse(bytes).unwrap();
+    let cp = &cf.constant_pool;
+    cf.methods
+        .iter()
+        .find(|m| m.name(cp).unwrap().to_string() == name)
+        .and_then(|m| raw_signature(m.attributes, cp))
+}
+
+#[test]
+fn diamond_intersection_bound_problem_stub_signature_like_ecj() {
+    let sub = "class Sub { static class Inner<X> {} }\n";
+    let class_case = "class C<T extends Sub.Inner<> & java.io.Serializable> { void m(T t) {} }\n";
+    let Some(run) = compile_case(&[("Sub.java", sub), ("C.java", class_case)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    let c = &run.classes["C.class"];
+    assert_eq!(
+        class_signature(c).as_deref(),
+        Some("<T::Ljava/io/Serializable;>Ljava/lang/Object;")
+    );
+    let (_, methods) = members(c);
+    assert_eq!(method(&methods, "m").1, "(Ljava/lang/Object;)V");
+    let method_case = "class D { <T extends Sub.Inner<> & java.io.Serializable> void m(T t) {} }\n";
+    let Some(run) = compile_case(&[("Sub.java", sub), ("D.java", method_case)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    let d = &run.classes["D.class"];
+    assert_eq!(
+        method_signature(d, "m").as_deref(),
+        Some("<T::Ljava/io/Serializable;>(TT;)V")
+    );
+    let (_, methods) = members(d);
+    assert_eq!(method(&methods, "m").1, "(Ljava/lang/Object;)V");
 }

@@ -10272,6 +10272,36 @@ impl TypeScope<'_> {
         }
     }
 
+    fn ecj_diamond_name(
+        &self,
+        ct: &ast::ClassType,
+        class: ClassId,
+        outer: &Option<Type>,
+        vars: &[String],
+    ) -> String {
+        let types = Types::new(self.model, &self.sources.syms);
+        let formals = self.param_count(class);
+        if let Some(outer) = outer {
+            let mut name = format!(
+                "{}.{}",
+                self.ecj_diamond_outer(outer),
+                types.simple_name(class)
+            );
+            if ct.qualifier().is_none() && formals != 0 {
+                name.push_str(&format!("<{}>", vars.join(",")));
+            }
+            name
+        } else if self.sources.class_index(class).is_some() {
+            let mut name = self.ecj_short_class_name(class);
+            if formals != 0 {
+                name.push_str(&format!("<{}>", vars.join(",")));
+            }
+            name
+        } else {
+            crate::unused::Short(self.model).short_class(class)
+        }
+    }
+
     fn ecj_diamond_diag(
         &self,
         ct: &ast::ClassType,
@@ -10281,7 +10311,6 @@ impl TypeScope<'_> {
         diagnostics: &mut Vec<Diagnostic>,
     ) {
         let formals = self.param_count(class);
-        let types = Types::new(self.model, &self.sources.syms);
         let vars: Vec<String> = if let Some(index) = self.sources.class_index(class) {
             self.sources
                 .class_vars(index)
@@ -10300,25 +10329,7 @@ impl TypeScope<'_> {
                 })
                 .unwrap_or_default()
         };
-        let name = if let Some(outer) = outer {
-            let mut name = format!(
-                "{}.{}",
-                self.ecj_diamond_outer(outer),
-                types.simple_name(class)
-            );
-            if ct.qualifier().is_none() && formals != 0 {
-                name.push_str(&format!("<{}>", vars.join(",")));
-            }
-            name
-        } else if self.sources.class_index(class).is_some() {
-            let mut name = self.ecj_short_class_name(class);
-            if formals != 0 {
-                name.push_str(&format!("<{}>", vars.join(",")));
-            }
-            name
-        } else {
-            crate::unused::Short(self.model).short_class(class)
-        };
+        let name = self.ecj_diamond_name(ct, class, outer, &vars);
         let error = if formals == 0 {
             Diagnostic::error(messages::TYPE_DOESNT_TAKE_PARAMS)
                 .arg(name)
@@ -10329,7 +10340,97 @@ impl TypeScope<'_> {
                 .arg(name)
                 .arg(shown_args)
         };
-        diagnostics.push(error.at(self.supertype_name_span(ct)));
+        let start = if formals != 0 || ct.qualifier().is_none() {
+            ct.syntax().text_range().start()
+        } else {
+            Self::class_type_span_start(ct)
+        };
+        let end = Self::class_type_name_end(ct).max(start);
+        diagnostics.push(error.at(Span::new(self.file_id(), TextRange::new(start, end))));
+    }
+
+    fn ecj_error_class_type(&self, ct: &ast::ClassType) -> Option<(Type, String, bool)> {
+        let name_tok = ct.name()?;
+        let name = ast::token_name(&name_tok).to_string();
+        let (class, mut outer) = match ct.qualifier() {
+            None => match self.lookup_type_in_scope(&name, ct.syntax()) {
+                Lookup::TypeVar(var, _) => {
+                    let shown = self.type_var_name(var).unwrap_or(name);
+                    return Some((Type::TypeVar(var), shown, false));
+                }
+                Lookup::Found(class) => (class, None),
+                _ => {
+                    let shown = Self::qualified_type_name(ct);
+                    return Some((Type::Error, shown, true));
+                }
+            },
+            Some(q) => {
+                let q_ty = self.resolve_type(&ast::Type::ClassType(q.clone()), &mut Vec::new());
+                let Some(owner) = q_ty.class_id() else {
+                    let shown = Self::qualified_type_name(ct);
+                    return Some((Type::Error, shown, true));
+                };
+                let Some(class) = self.member_type(owner, &name) else {
+                    let shown = Self::qualified_type_name(ct);
+                    return Some((Type::Error, shown, true));
+                };
+                let outer = if self.sources.has_outer_instance(self.model, class) {
+                    let declared = self.sources.outer_class(self.model, class);
+                    let adjusted = match declared {
+                        Some(o) if Some(o) != q_ty.class_id() => {
+                            let types = Types::new(self.model, &self.sources.syms);
+                            crate::generics::TypeOps::as_super(&types, &q_ty, o).unwrap_or(q_ty)
+                        }
+                        _ => q_ty,
+                    };
+                    Some(adjusted)
+                } else {
+                    None
+                };
+                (class, outer)
+            }
+        };
+        if ct.qualifier().is_none() && self.sources.has_outer_instance(self.model, class) {
+            outer = self.implicit_outer(class, ct.syntax(), true);
+        }
+        let vars: Vec<String> = if let Some(index) = self.sources.class_index(class) {
+            self.sources
+                .class_vars(index)
+                .iter()
+                .map(|(n, _)| n.as_str().to_string())
+                .collect()
+        } else {
+            self.model
+                .complete(class)
+                .map(|info| {
+                    info.type_params
+                        .iter()
+                        .filter_map(|v| self.model.type_var_info(*v))
+                        .map(|info| info.name.to_string())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let shown = self.ecj_diamond_name(ct, class, &outer, &vars);
+        let ty = match &outer {
+            Some(o) if self.sources.has_outer_instance(self.model, class) => {
+                Type::parameterized(class, Vec::new(), Some(o.clone()))
+            }
+            _ => Type::class(class),
+        };
+        Some((ty, shown, false))
+    }
+
+    pub(crate) fn ecj_error_type(&self, ty: &ast::Type) -> Option<(Type, String, bool)> {
+        match ty {
+            ast::Type::ArrayType(a) => {
+                let elem = a.element()?;
+                let (inner, shown, missing) = self.ecj_error_type(&elem)?;
+                Some((Type::array(inner), format!("{shown}[]"), missing))
+            }
+            ast::Type::ClassType(ct) => self.ecj_error_class_type(ct),
+            _ => None,
+        }
     }
 
     fn resolve_generic_class_inner(
@@ -10670,7 +10771,7 @@ impl TypeScope<'_> {
                                         .arg(self.sources.location(self.model, owner))
                                         .at(node_span(
                                             self.file_id(),
-                                            ct.syntax().text_range().start(),
+                                            Self::class_type_span_start(ct),
                                             ct.syntax(),
                                         )),
                                 );
@@ -11187,7 +11288,7 @@ impl TypeScope<'_> {
                                                 .arg(self.sources.location(self.model, owner))
                                                 .at(span(
                                                     file,
-                                                    ct.syntax().text_range().start(),
+                                                    Self::class_type_span_start(ct),
                                                     name_tok.text_range().end(),
                                                 )),
                                         );
@@ -11384,7 +11485,7 @@ impl TypeScope<'_> {
                                         .arg(format!("package {p}"))
                                         .at(span(
                                             file,
-                                            ct.syntax().text_range().start(),
+                                            Self::class_type_span_start(ct),
                                             name_tok.text_range().end(),
                                         )),
                                 );

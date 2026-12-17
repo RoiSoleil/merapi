@@ -1434,6 +1434,9 @@ impl Attr<'_, '_> {
         };
         for p in tps.params() {
             for b in p.bounds() {
+                if self.cx.sources.options.ecj.active {
+                    self.check_bound_package_annotations(&b);
+                }
                 self.validate_node(&b, true);
             }
             let bounds = p.bounds();
@@ -1451,6 +1454,163 @@ impl Attr<'_, '_> {
                     let found = self.cx.intersection_conflicts(&tys, name);
                     self.diags.extend(found);
                 }
+            }
+        }
+    }
+
+    pub fn note_fused_bound_annotation_errors(
+        &mut self,
+        tps: Option<ast::TypeParameters>,
+        target_void: bool,
+    ) {
+        if !self.cx.sources.options.ecj.active || !target_void {
+            return;
+        }
+        let Some(tps) = tps else {
+            return;
+        };
+        for p in tps.params() {
+            let Some(bound) = p.syntax().children().find(|n| {
+                (n.kind() == merapi_syntax::SyntaxKind::TYPE_BOUND
+                    || n.kind() == merapi_syntax::SyntaxKind::ERROR)
+                    && n.descendants()
+                        .any(|d| d.kind() == merapi_syntax::SyntaxKind::ERROR && d.text() == "<>")
+            }) else {
+                continue;
+            };
+            for a in bound.descendants().filter_map(ast::Annotation::cast) {
+                let Some(name) = a.name() else {
+                    continue;
+                };
+                let segments: Vec<String> = name
+                    .segments()
+                    .map(|t| ast::token_name(&t).to_string())
+                    .collect();
+                let Some(c) = self.scope.resolve_dotted(&segments, a.syntax()) else {
+                    continue;
+                };
+                let Some(targets) = self
+                    .cx
+                    .model
+                    .complete(c)
+                    .ok()
+                    .and_then(|i| i.annotation_meta.targets.as_ref().map(|t| t.to_vec()))
+                else {
+                    continue;
+                };
+                let has_type_use = targets.iter().any(|t| t.as_str() == "TYPE_USE");
+                let has_method = targets.iter().any(|t| t.as_str() == "METHOD");
+                if has_type_use && !has_method {
+                    let at = self.span_at(start(a.syntax()), a.syntax());
+                    self.error(
+                        crate::ecj_messages::ILLEGAL_TYPE_ANNOTATION_FOR_VOID_METHOD,
+                        at,
+                        &[],
+                    );
+                }
+            }
+        }
+    }
+
+    fn check_bound_package_annotations(&mut self, ty: &ast::Type) {
+        match ty {
+            ast::Type::ArrayType(a) => {
+                if let Some(e) = a.element() {
+                    self.check_bound_package_annotations(&e);
+                }
+            }
+            ast::Type::WildcardType(w) => {
+                if let Some(b) = w.bound() {
+                    self.check_bound_package_annotations(&b);
+                }
+            }
+            ast::Type::IntersectionType(i) => {
+                for t in i.types() {
+                    self.check_bound_package_annotations(&t);
+                }
+            }
+            ast::Type::UnionType(u) => {
+                for t in u.types() {
+                    self.check_bound_package_annotations(&t);
+                }
+            }
+            ast::Type::ClassType(ct) => self.check_class_bound_package_annotations(ct),
+            _ => {}
+        }
+    }
+
+    fn check_class_bound_package_annotations(&mut self, ct: &ast::ClassType) {
+        let mut segments = vec![ct.clone()];
+        while let Some(q) = segments.last().and_then(|s| s.qualifier()) {
+            segments.push(q);
+        }
+        for seg in &segments {
+            if let Some(args) = seg.type_arguments() {
+                for a in args.args() {
+                    self.check_bound_package_annotations(&a);
+                }
+            }
+        }
+        if segments.len() < 2 {
+            return;
+        }
+        let mut names = Vec::with_capacity(segments.len());
+        for seg in segments.iter().rev() {
+            let Some(tok) = seg.name() else {
+                return;
+            };
+            names.push(ast::token_name(&tok).to_string());
+        }
+        let Some(class) = self.scope.resolve_dotted(&names, ct.syntax()) else {
+            return;
+        };
+        let pkg = self
+            .cx
+            .model
+            .package_name(self.cx.model.class_package(class));
+        let pkg_parts: Vec<&str> = pkg
+            .as_str()
+            .split(['.', '/'])
+            .filter(|p| !p.is_empty())
+            .collect();
+        if pkg_parts.is_empty()
+            || names.len() <= pkg_parts.len()
+            || !names[..pkg_parts.len()]
+                .iter()
+                .zip(pkg_parts.iter())
+                .all(|(a, b)| a == b)
+        {
+            return;
+        }
+        for j in 0..pkg_parts.len() {
+            let seg = &segments[segments.len() - 1 - j];
+            let annos: Vec<ast::Annotation> = seg
+                .syntax()
+                .children()
+                .filter_map(ast::Annotation::cast)
+                .collect();
+            if annos.is_empty() {
+                continue;
+            }
+            if j == 0 {
+                for a in annos {
+                    let at = self.span_at(start(a.syntax()), a.syntax());
+                    let mut d = Diagnostic::error(messages::TYPE_ANNOTATION_INADMISSIBLE).at(at);
+                    d.args = vec![String::new(), String::new(), String::new()];
+                    self.diags.push(d);
+                }
+            } else {
+                let at = Span::new(
+                    self.cx.file,
+                    merapi_span::TextRange::new(
+                        start(annos[0].syntax()),
+                        annos[annos.len() - 1].syntax().text_range().end(),
+                    ),
+                );
+                self.diags.push(
+                    Diagnostic::error(merapi_syntax::messages::TYPE_ANNOTATIONS_ILLEGAL_HERE)
+                        .at(at),
+                );
             }
         }
     }

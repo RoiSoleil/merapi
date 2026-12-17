@@ -19555,3 +19555,274 @@ class T {
         ]
     );
 }
+
+#[test]
+fn diamond_annotated_type_parameter_bounds_read_like_ecj() {
+    ecj_exact(
+        r#"import java.lang.annotation.*;
+@Target(ElementType.TYPE_USE) @interface TA {}
+class Sub { static class Inner<X> {} static class Plain {} }
+class A<T extends @TA Sub.Inner<> > { void m(T t) {} }
+class B<T extends @TA Sub.Inner<String,String>> { void m(T t) {} }
+class C<T extends @TA Sub.Plain<> > { void m(T t) {} }
+class D<T extends @TA java.util.List<String>> { void m(T t) {} }
+class E<T extends java.util.List<@TA Sub.Inner<> >> { void m(T t) {} }
+class F<T extends @TA Sub.Inner<>> { void m(T t) {} }
+class G<@TA T extends Sub.Inner<>> { void m() {} }
+class H { <T extends @TA Sub.Inner<>> void m() {} }
+class I { <T extends @TA Sub.Inner<>> int m() { return 0; } }
+class J<T extends java.@TA util.List<String>> { void m(T t) {} }
+class K<T extends java.@TA util.List<Sub.Inner<> > > { void m(T t) {} }
+class L<T extends @TA java.lang.String<String>> { void m(T t) {} }
+class M<T extends @TA Missing<> > { void m(T t) {} }
+"#,
+        r#"----------
+1. ERROR in T.java (at line 4)
+	class A<T extends @TA Sub.Inner<> > { void m(T t) {} }
+	                  ^^^
+Type annotations are not allowed on type names used to access static members
+----------
+2. ERROR in T.java (at line 4)
+	class A<T extends @TA Sub.Inner<> > { void m(T t) {} }
+	                  ^^^^^^^^^^^^^
+Incorrect number of arguments for type Sub.Inner<X>; it cannot be parameterized with arguments <>
+----------
+3. ERROR in T.java (at line 5)
+	class B<T extends @TA Sub.Inner<String,String>> { void m(T t) {} }
+	                  ^^^
+Type annotations are not allowed on type names used to access static members
+----------
+4. ERROR in T.java (at line 5)
+	class B<T extends @TA Sub.Inner<String,String>> { void m(T t) {} }
+	                  ^^^^^^^^^^^^^
+Incorrect number of arguments for type Sub.Inner<X>; it cannot be parameterized with arguments <String, String>
+----------
+5. ERROR in T.java (at line 6)
+	class C<T extends @TA Sub.Plain<> > { void m(T t) {} }
+	                  ^^^
+Type annotations are not allowed on type names used to access static members
+----------
+6. ERROR in T.java (at line 6)
+	class C<T extends @TA Sub.Plain<> > { void m(T t) {} }
+	                      ^^^^^^^^^
+The type Sub.Plain is not generic; it cannot be parameterized with arguments <>
+----------
+7. ERROR in T.java (at line 7)
+	class D<T extends @TA java.util.List<String>> { void m(T t) {} }
+	                  ^^^
+Illegally placed annotation: type annotations must directly precede the simple name of the type they are meant to affect (or the [] for arrays)
+----------
+8. ERROR in T.java (at line 8)
+	class E<T extends java.util.List<@TA Sub.Inner<> >> { void m(T t) {} }
+	                                 ^^^
+Type annotations are not allowed on type names used to access static members
+----------
+9. ERROR in T.java (at line 8)
+	class E<T extends java.util.List<@TA Sub.Inner<> >> { void m(T t) {} }
+	                                 ^^^^^^^^^^^^^
+Incorrect number of arguments for type Sub.Inner<X>; it cannot be parameterized with arguments <>
+----------
+10. ERROR in T.java (at line 9)
+	class F<T extends @TA Sub.Inner<>> { void m(T t) {} }
+	                  ^^^
+Type annotation is illegal for a method that returns void
+----------
+11. ERROR in T.java (at line 9)
+	class F<T extends @TA Sub.Inner<>> { void m(T t) {} }
+	                               ^
+Syntax error on token "<", ? expected after this token
+----------
+12. ERROR in T.java (at line 10)
+	class G<@TA T extends Sub.Inner<>> { void m() {} }
+	                               ^
+Syntax error on token "<", ? expected after this token
+----------
+13. ERROR in T.java (at line 11)
+	class H { <T extends @TA Sub.Inner<>> void m() {} }
+	                     ^^^
+Type annotation is illegal for a method that returns void
+----------
+14. ERROR in T.java (at line 11)
+	class H { <T extends @TA Sub.Inner<>> void m() {} }
+	                                  ^
+Syntax error on token "<", ? expected after this token
+----------
+15. ERROR in T.java (at line 12)
+	class I { <T extends @TA Sub.Inner<>> int m() { return 0; } }
+	                                  ^
+Syntax error on token "<", ? expected after this token
+----------
+16. ERROR in T.java (at line 13)
+	class J<T extends java.@TA util.List<String>> { void m(T t) {} }
+	                       ^^^
+Syntax error, type annotations are illegal here
+----------
+17. ERROR in T.java (at line 14)
+	class K<T extends java.@TA util.List<Sub.Inner<> > > { void m(T t) {} }
+	                       ^^^
+Syntax error, type annotations are illegal here
+----------
+18. ERROR in T.java (at line 14)
+	class K<T extends java.@TA util.List<Sub.Inner<> > > { void m(T t) {} }
+	                                     ^^^^^^^^^
+Incorrect number of arguments for type Sub.Inner<X>; it cannot be parameterized with arguments <>
+----------
+19. ERROR in T.java (at line 15)
+	class L<T extends @TA java.lang.String<String>> { void m(T t) {} }
+	                  ^^^
+Illegally placed annotation: type annotations must directly precede the simple name of the type they are meant to affect (or the [] for arrays)
+----------
+20. ERROR in T.java (at line 15)
+	class L<T extends @TA java.lang.String<String>> { void m(T t) {} }
+	                      ^^^^^^^^^^^^^^^^
+The type String is not generic; it cannot be parameterized with arguments <String>
+----------
+21. ERROR in T.java (at line 16)
+	class M<T extends @TA Missing<> > { void m(T t) {} }
+	                      ^^^^^^^
+Missing cannot be resolved to a type
+----------
+21 problems (21 errors)
+"#,
+    );
+}
+
+#[test]
+fn fused_throws_clause_recovers_like_ecj() {
+    ecj_exact(
+        r#"class Sub { static class Inner<X> {} }
+class T {
+    void m() throws java.util.List<Sub.Inner<>> {}
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 2)
+	class T {
+	        ^
+Syntax error, insert "}" to complete ClassBody
+----------
+2. ERROR in T.java (at line 3)
+	void m() throws java.util.List<Sub.Inner<>> {}
+	                                        ^
+Syntax error on token "<", ? expected after this token
+----------
+3. ERROR in T.java (at line 4)
+	}
+	^
+Syntax error on token "}", delete this token
+----------
+3 problems (3 errors)
+"#,
+    );
+}
+
+#[test]
+fn diamond_foreach_conversion_mismatch_reads_like_ecj() {
+    ecj_exact(
+        r#"class Sub { static class Inner<X> {} static class Plain {} }
+class Outer<A> { class Inner<B> {} }
+class T {
+    void m(Iterable<String> it, Outer<Integer> o) {
+        for (Sub.Inner<> x : it) {}
+        for (Sub.Inner<String,String> y : it) {}
+        for (Sub.Plain<> z : it) {}
+        for (Sub.Inner<>[] a : it) {}
+        for (Outer<Integer>.Inner<> b : it) {}
+    }
+    void n(Iterable<String> it) {
+        for (Object<> o : it) {}
+        for (String<> s : it) {}
+        for (Missing<> q : it) {}
+    }
+}
+class V<U> {
+    void m(Iterable<String> it) {
+        for (U<> x : it) {}
+    }
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 5)
+	for (Sub.Inner<> x : it) {}
+	     ^^^^^^^^^
+Incorrect number of arguments for type Sub.Inner<X>; it cannot be parameterized with arguments <>
+----------
+2. ERROR in T.java (at line 5)
+	for (Sub.Inner<> x : it) {}
+	                     ^^
+Type mismatch: cannot convert from element type String to Sub.Inner<X>
+----------
+3. ERROR in T.java (at line 6)
+	for (Sub.Inner<String,String> y : it) {}
+	     ^^^^^^^^^
+Incorrect number of arguments for type Sub.Inner<X>; it cannot be parameterized with arguments <String, String>
+----------
+4. ERROR in T.java (at line 6)
+	for (Sub.Inner<String,String> y : it) {}
+	                                  ^^
+Type mismatch: cannot convert from element type String to Sub.Inner<X>
+----------
+5. ERROR in T.java (at line 7)
+	for (Sub.Plain<> z : it) {}
+	     ^^^^^^^^^
+The type Sub.Plain is not generic; it cannot be parameterized with arguments <>
+----------
+6. ERROR in T.java (at line 7)
+	for (Sub.Plain<> z : it) {}
+	                     ^^
+Type mismatch: cannot convert from element type String to Sub.Plain
+----------
+7. ERROR in T.java (at line 8)
+	for (Sub.Inner<>[] a : it) {}
+	     ^^^^^^^^^
+Incorrect number of arguments for type Sub.Inner<X>; it cannot be parameterized with arguments <>
+----------
+8. ERROR in T.java (at line 8)
+	for (Sub.Inner<>[] a : it) {}
+	                       ^^
+Type mismatch: cannot convert from element type String to Sub.Inner<X>[]
+----------
+9. ERROR in T.java (at line 9)
+	for (Outer<Integer>.Inner<> b : it) {}
+	     ^^^^^^^^^^^^^^^^^^^^
+Incorrect number of arguments for type Outer<Integer>.Inner; it cannot be parameterized with arguments <>
+----------
+10. ERROR in T.java (at line 9)
+	for (Outer<Integer>.Inner<> b : it) {}
+	                                ^^
+Type mismatch: cannot convert from element type String to Outer<Integer>.Inner
+----------
+11. ERROR in T.java (at line 12)
+	for (Object<> o : it) {}
+	     ^^^^^^
+The type Object is not generic; it cannot be parameterized with arguments <>
+----------
+12. ERROR in T.java (at line 13)
+	for (String<> s : it) {}
+	     ^^^^^^
+The type String is not generic; it cannot be parameterized with arguments <>
+----------
+13. ERROR in T.java (at line 14)
+	for (Missing<> q : it) {}
+	     ^^^^^^^
+Missing cannot be resolved to a type
+----------
+14. ERROR in T.java (at line 14)
+	for (Missing<> q : it) {}
+	                   ^^
+Type mismatch: cannot convert from element type String to Missing
+----------
+15. ERROR in T.java (at line 19)
+	for (U<> x : it) {}
+	     ^
+The type U is not generic; it cannot be parameterized with arguments <>
+----------
+16. ERROR in T.java (at line 19)
+	for (U<> x : it) {}
+	             ^^
+Type mismatch: cannot convert from element type String to U
+----------
+16 problems (16 errors)
+"#,
+    );
+}

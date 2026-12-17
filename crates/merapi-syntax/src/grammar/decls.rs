@@ -2583,6 +2583,7 @@ fn method_declarator_rest(
         }
         return true;
     }
+    let mut fused_throws = false;
     if recovery == ParamRecovery::Throws
         && let Some(scan) = scan_broken_throws(p)
     {
@@ -2592,10 +2593,38 @@ fn method_declarator_rest(
         }
         t.complete(p, ERROR);
     } else if p.at(THROWS_KW) {
+        let err_start = p.errors.len();
         let t = p.start();
         p.bump(THROWS_KW);
         super::types::qualident_list(p, true);
         t.complete(p, THROWS_CLAUSE);
+        fused_throws = p.ecj
+            && p.errors[err_start..]
+                .iter()
+                .any(|(_, error)| super::types::fused_diamond_error(error));
+    }
+    if fused_throws
+        && p.ecj
+        && !is_constructor
+        && p.at(L_BRACE)
+        && let Some(next) = ecj_skip_braces(p, 0)
+        && !starts_ecj_method_member_at(p, next)
+        && !starts_ecj_method_member_at(p, 1)
+        && let Some(anchor) = member_prev.or(p.ecj_class_brace)
+        && let Some(scope) = body_insert_name(body_kind)
+    {
+        p.push_error_force_args(
+            anchor,
+            messages::INSERT_TO_COMPLETE,
+            vec!["}".to_string(), scope.to_string()],
+        );
+        let body_close = next - 1;
+        let del_idx = if p.nth(next) == R_BRACE {
+            next
+        } else {
+            body_close
+        };
+        push_delete_token(p, p.nth_range(del_idx), "}");
     }
     if p.at(L_BRACE) {
         block_named(p, "MethodBody", "MethodBody");

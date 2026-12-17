@@ -1576,7 +1576,27 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         if let (Some(component), Some(tok)) = (&component, &name_tok) {
             let probe = Expr::new(ExprKind::Error, component.clone(), pos);
-            if !matches!(declared, Type::Error) && !self.assignable(&probe, &declared) {
+            let ecj_fallback =
+                if self.cx.sources.options.ecj.active && matches!(declared, Type::Error) {
+                    decl.as_ref()
+                        .and_then(|d| d.ty())
+                        .and_then(|t| self.scope.ecj_error_type(&t))
+                        .map(|(mut ty, mut shown, missing)| {
+                            for _ in 0..declarator.as_ref().map_or(0, |d| d.dims()) {
+                                ty = Type::array(ty);
+                                shown.push_str("[]");
+                            }
+                            (ty, shown, missing)
+                        })
+                } else {
+                    None
+                };
+            let incompatible = match &ecj_fallback {
+                Some((_, _, true)) => !matches!(component, Type::Error),
+                Some((ty, _, false)) => !self.assignable(&probe, ty),
+                None => !matches!(declared, Type::Error) && !self.assignable(&probe, &declared),
+            };
+            if incompatible {
                 let at = match f.iterable() {
                     Some(e) => self.span_of(e.syntax()),
                     None => node_span(self.cx.file, tok.text_range().start(), node),
@@ -1586,8 +1606,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                 } else {
                     messages::INCOMPATIBLE_TYPES
                 };
-                self.error(key, at, &[self.display(component), self.display(&declared)]);
+                let shown = ecj_fallback
+                    .as_ref()
+                    .map(|(_, shown, _)| shown.clone())
+                    .unwrap_or_else(|| self.display(&declared));
+                self.error(key, at, &[self.display(component), shown]);
             } else if self.cx.sources.options.ecj.active
+                && ecj_fallback.is_none()
                 && self.is_unchecked_conversion(component, &declared)
             {
                 let at = match f.iterable() {
@@ -2965,7 +2990,16 @@ pub fn attribute_with<'a>(
     }
     if let Some(decl) = &decl {
         let mut attr = Attr::new(&cx, false);
+        let target_void = members.first().is_some_and(|m| {
+            matches!(
+                m,
+                ast::Member::MethodDecl(d)
+                    if d.return_type()
+                        .is_some_and(|t| matches!(t, ast::Type::VoidType(_)))
+            )
+        });
         attr.validate_type_params(sources.decl_type_params(index));
+        attr.note_fused_bound_annotation_errors(sources.decl_type_params(index), target_void);
         let (extends, implements) = match decl {
             ast::TypeDecl::ClassDecl(d) => (d.extends_clause(), d.implements_clause()),
             ast::TypeDecl::InterfaceDecl(d) => (d.extends_clause(), None),
