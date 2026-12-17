@@ -1795,29 +1795,43 @@ impl ClassCx<'_> {
                     })
                 });
                 let imp = desc_imp.or_else(|| {
-                    chain.iter().find_map(|&c| {
-                        let info = self.model.complete(c).ok()?;
-                        info.methods.iter().enumerate().find_map(|(index, m)| {
+                    for &c in &chain {
+                        let Ok(info) = self.model.complete(c) else {
+                            continue;
+                        };
+                        let mut best: Option<Meth<'_>> = None;
+                        for (index, m) in info.methods.iter().enumerate() {
                             let cand = Meth {
                                 owner: c,
                                 index,
                                 info: m,
                             };
-                            (m.name == absm.name
+                            if m.name == absm.name
                                 && !m.is_constructor()
                                 && !m.is_static_init()
-                                && !m.flags.intersects(Flags(
-                                    Flags::SYNTHETIC.0 | Flags::BRIDGE.0 | Flags::ABSTRACT.0,
-                                ))
+                                && !m
+                                    .flags
+                                    .intersects(Flags(Flags::SYNTHETIC.0 | Flags::BRIDGE.0))
                                 && !m.flags.contains(Flags::PRIVATE)
                                 && (c == sup || self.is_member_of(&cand, sup))
-                                && {
-                                    let params = seen(&cand);
-                                    params == abs_params || params == abs_erased
-                                })
-                            .then_some(cand)
-                        })
-                    })
+                            {
+                                let params = seen(&cand);
+                                if params == abs_params || params == abs_erased {
+                                    if !m.flags.contains(Flags::ABSTRACT) {
+                                        best = Some(cand);
+                                        break;
+                                    }
+                                    if best.is_none() {
+                                        best = Some(cand);
+                                    }
+                                }
+                            }
+                        }
+                        if best.is_some() {
+                            return best;
+                        }
+                    }
+                    None
                 });
                 let Some(imp) = imp else {
                     continue;

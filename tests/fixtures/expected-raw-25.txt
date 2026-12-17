@@ -102,6 +102,7 @@ basic/foreach-typevar-wildcard-formal-bound
 basic/frames
 basic/functional-thrown-nested-generic
 basic/functional-thrown-poly-arg
+basic/generic-bound-clone-override
 basic/generic-call-wildcard-arg
 basic/generic-ctor-arg
 basic/generics-basic
