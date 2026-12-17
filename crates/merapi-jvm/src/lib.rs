@@ -19,6 +19,7 @@ const VM_OPTIONS: &[&str] = &[
     "--add-opens=jdk.compiler/com.sun.tools.javac.processing=ALL-UNNAMED",
     "--add-exports=jdk.compiler/com.sun.tools.javac.resources=ALL-UNNAMED",
     "--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED",
+    "--add-exports=jdk.compiler/com.sun.tools.javac.jvm=ALL-UNNAMED",
     "--add-opens=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED",
     "--add-opens=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED",
     "--add-opens=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED",
@@ -328,41 +329,12 @@ fn compiler_packages() -> impl Iterator<Item = &'static str> {
     })
 }
 
+static ATTACHED_BRIDGE: OnceLock<Mutex<Option<(usize, GlobalRef)>>> = OnceLock::new();
+
 fn attached_bridge(
     env: &mut JNIEnv,
     context: Option<&GlobalRef>,
 ) -> jni::errors::Result<GlobalRef> {
-    let system = system_loader(env)?;
-    let defining = env.new_object(
-        "java/security/SecureClassLoader",
-        "(Ljava/lang/ClassLoader;)V",
-        &[JValue::Object(&system)],
-    )?;
-    let loader = bridge_loader(env, &defining, &system)?;
-    native_debug_log("attached_bridge define_bridge done");
-    let bridge = env
-        .call_method(
-            loader.as_obj(),
-            "getUnnamedModule",
-            "()Ljava/lang/Module;",
-            &[],
-        )?
-        .l()?;
-    let tool = env.find_class("com/sun/tools/javac/api/JavacTool")?;
-    native_debug_log("attached_bridge find_class JavacTool done");
-    let compiler = env
-        .call_method(&tool, "getModule", "()Ljava/lang/Module;", &[])?
-        .l()?;
-    for package in compiler_packages() {
-        let name = env.new_string(package)?;
-        env.call_method(
-            &compiler,
-            "implAddOpens",
-            "(Ljava/lang/String;Ljava/lang/Module;)V",
-            &[JValue::Object(&name), JValue::Object(&bridge)],
-        )?;
-        env.delete_local_ref(name)?;
-    }
     let thread = env
         .call_static_method(
             "java/lang/Thread",
@@ -386,8 +358,50 @@ fn attached_bridge(
             &[JValue::Object(context.as_obj())],
         )?;
     }
+    let vm = env.get_java_vm()?;
+    let id = vm.get_java_vm_pointer() as usize;
+    let cache = ATTACHED_BRIDGE.get_or_init(|| Mutex::new(None));
+    let mut held = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((cached, loader)) = held.as_ref()
+        && *cached == id
+    {
+        return env.new_global_ref(loader.as_obj());
+    }
+    let system = system_loader(env)?;
+    let defining = env.new_object(
+        "java/security/SecureClassLoader",
+        "(Ljava/lang/ClassLoader;)V",
+        &[JValue::Object(&system)],
+    )?;
+    let loader = bridge_loader(env, &defining, &system)?;
+    native_debug_log("attached_bridge define_bridge done");
+    let bridge = env
+        .call_method(
+            loader.as_obj(),
+            "getUnnamedModule",
+            "()Ljava/lang/Module;",
+            &[],
+        )?
+        .l()?;
+    let tool = env.find_class("com/sun/tools/javac/api/JavacTool")?;
+    native_debug_log("attached_bridge find_class JavacTool done");
+    let compiler = env
+        .call_method(&tool, "getModule", "()Ljava/lang/Module;", &[])?
+        .l()?;
+    for package in compiler_packages() {
+        let package_name = env.new_string(package)?;
+        env.call_method(
+            &compiler,
+            "implAddOpens",
+            "(Ljava/lang/String;Ljava/lang/Module;)V",
+            &[JValue::Object(&package_name), JValue::Object(&bridge)],
+        )?;
+        env.delete_local_ref(package_name)?;
+    }
     register_callbacks(env, &loader)?;
-    Ok(loader)
+    let result = env.new_global_ref(loader.as_obj())?;
+    *held = Some((id, loader));
+    Ok(result)
 }
 
 fn load_class<'l>(

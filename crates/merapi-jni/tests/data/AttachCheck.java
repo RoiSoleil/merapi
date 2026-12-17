@@ -13,10 +13,13 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import javax.tools.DiagnosticCollector;
 import javax.tools.JavaCompiler;
 import javax.tools.JavaFileObject;
 import javax.tools.StandardJavaFileManager;
+import javax.tools.ToolProvider;
 
 public class AttachCheck {
     static JavaCompiler merapi(ClassLoader loader) {
@@ -38,6 +41,46 @@ public class AttachCheck {
         String text = err.toString(StandardCharsets.UTF_8).strip().replace(System.lineSeparator(), " | ");
         return label + " " + code + " " + Files.isRegularFile(out.resolve("p/AGen.class")) + " "
                 + Files.isRegularFile(out.resolve("p/B.class")) + " " + text;
+    }
+
+    static byte[] compileClass(Path root, String name, String source) throws Exception {
+        Path src = root.resolve("cache-src/dep").resolve(name + ".java");
+        Path classes = root.resolve("cache-classes");
+        Files.createDirectories(src.getParent());
+        Files.createDirectories(classes);
+        Files.writeString(src, source);
+        int code = ToolProvider.getSystemJavaCompiler().run(null, null, null, "-proc:none", "-d",
+                classes.toString(), src.toString());
+        if (code != 0) {
+            throw new AssertionError("cannot compile " + name);
+        }
+        return Files.readAllBytes(classes.resolve("dep").resolve(name + ".class"));
+    }
+
+    static void writeJar(Path jar, String entry, byte[] bytes) throws Exception {
+        try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(jar))) {
+            out.putNextEntry(new ZipEntry(entry));
+            out.write(bytes);
+            out.closeEntry();
+        }
+    }
+
+    static String runCacheProbe(JavaCompiler compiler, Path root, Path processors, Path out, String classPath) throws Exception {
+        Files.createDirectories(out);
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        int code = compiler.run(null, null, err,
+                "-cp", classPath,
+                "-processorpath", processors.toString(),
+                "-processor", "org.merapi.testproc.TagProcessor",
+                "-Atag.lookup=dep.Type",
+                "-proc:full",
+                "--times",
+                "-d", out.toString(),
+                root.resolve("src/p/C.java").toString());
+        if (code != 0) {
+            throw new AssertionError("cache probe failed: " + code + " " + err.toString(StandardCharsets.UTF_8));
+        }
+        return err.toString(StandardCharsets.UTF_8).replace("\r\n", "\n");
     }
 
     public static void main(String[] args) throws Exception {
@@ -96,16 +139,50 @@ public class AttachCheck {
         if (!"false".equals(System.getProperty("merapi.attach"))) {
             Path probeOut = root.resolve("out-probe");
             Files.createDirectories(probeOut);
-            StringWriter probeText = new StringWriter();
-            try (StandardJavaFileManager fm = compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8)) {
-                boolean ok = compiler.getTask(probeText, fm, null,
-                        List.of("-cp", processors.toString(), "-proc:full", "-XDuseUnsharedTable=true", "--times",
-                                "-d", probeOut.toString()),
-                        null, fm.getJavaFileObjects(root.resolve("src/p/C.java"))).call();
-                String text = probeText.toString();
-                System.out.println("probe " + ok + " " + text.contains(" probe ") + " "
-                        + text.contains(" processing ") + " " + Files.isRegularFile(probeOut.resolve("p/C.class")));
+            List<String> lines = new ArrayList<>();
+            PrintStream savedErr = System.err;
+            ByteArrayOutputStream markerErr = new ByteArrayOutputStream();
+            System.setProperty("merapi.probe.test", "true");
+            System.setErr(new PrintStream(markerErr, true));
+            try {
+                for (int i = 0; i < 2; i++) {
+                    StringWriter probeText = new StringWriter();
+                    try (StandardJavaFileManager fm = compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8)) {
+                        boolean ok = compiler.getTask(probeText, fm, null,
+                                List.of("-cp", processors.toString(), "-proc:full", "-XDuseUnsharedTable=true",
+                                        "-processor", "org.merapi.testproc.TagProcessor",
+                                        "-Atag.lookup=org.merapi.testproc.Gen", "--times",
+                                        "-d", probeOut.toString()),
+                                null, fm.getJavaFileObjects(root.resolve("src/p/C.java"))).call();
+                        String text = probeText.toString();
+                        boolean good = ok && text.contains(" probe ") && !text.contains(" processing ")
+                                && Files.isRegularFile(probeOut.resolve("p/C.class"))
+                                && text.contains("tag lookup org.merapi.testproc.Gen true");
+                        if (!good) {
+                            throw new AssertionError("probe " + i + " failed: " + text);
+                        }
+                        lines.add("probe" + i + " true true false true true");
+                    }
+                }
+            } finally {
+                System.setErr(savedErr);
+                System.clearProperty("merapi.probe.test");
             }
+            String markers = markerErr.toString(StandardCharsets.UTF_8);
+            int hits = markers.split(java.util.regex.Pattern.quote("[merapi-probe] fast-elements fast=true"), -1).length - 1;
+            Path jar = root.resolve("cache-probe.jar");
+            byte[] type = compileClass(root, "Type", "package dep; public class Type { public void t() {} }");
+            byte[] other = compileClass(root, "Other",
+                    "package dep; public class Other { public void o() {} public void p() {} }");
+            writeJar(jar, "dep/Type.class", type);
+            String classPath = jar + java.io.File.pathSeparator + processors;
+            Path cacheOut = root.resolve("out-cache");
+            String first = runCacheProbe(compiler, root, processors, cacheOut, classPath);
+            writeJar(jar, "dep/Other.class", other);
+            String second = runCacheProbe(compiler, root, processors, cacheOut, classPath);
+            boolean cache = first.contains("tag lookup dep.Type true") && !first.contains(" processing ")
+                    && second.contains("tag lookup dep.Type false") && !second.contains(" processing ");
+            System.out.println(String.join(" ", lines) + " marker " + (hits >= 2) + " cache " + cache);
         }
         diagnostics.getDiagnostics().forEach(d -> System.out.println("diagnostic " + d.getKind() + " "
                 + (d.getSource() == null ? "-" : Path.of(d.getSource().toUri()).getFileName()) + " "

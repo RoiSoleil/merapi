@@ -1,9 +1,16 @@
 package org.merapi.bridge;
 
 import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.PrintStream;
 import java.io.PrintWriter;
+import java.io.Reader;
 import java.io.StringWriter;
+import java.io.Writer;
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -12,13 +19,20 @@ import com.sun.source.util.JavacTask;
 import com.sun.source.util.TaskEvent;
 import com.sun.source.util.TaskListener;
 import com.sun.tools.javac.api.JavacTaskImpl;
+import com.sun.tools.javac.code.Source;
+import com.sun.tools.javac.code.Symbol;
+import com.sun.tools.javac.jvm.Target;
 import com.sun.tools.javac.main.Main;
+import com.sun.tools.javac.model.JavacElements;
 import java.util.Set;
+import javax.lang.model.element.Modifier;
+import javax.lang.model.element.NestingKind;
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticListener;
 import javax.tools.JavaCompiler;
 import javax.tools.JavaFileObject;
 import javax.tools.StandardJavaFileManager;
+import javax.tools.StandardLocation;
 import javax.tools.ToolProvider;
 
 public final class Host {
@@ -603,9 +617,19 @@ public final class Host {
         }
     }
 
-    private static boolean skip(JavacTaskImpl impl, String[] present) {
+    private static boolean skip(JavacTaskImpl impl, StandardJavaFileManager standard, String[] present) {
         com.sun.tools.javac.util.Context context = impl.getContext();
         Tripwire trip = new Tripwire();
+        try {
+            context.put(JavacElements.class, (com.sun.tools.javac.util.Context.Factory<JavacElements>) c -> {
+                FastElements elements = new FastElements(c, standard, present);
+                if (Boolean.getBoolean("merapi.probe.test")) {
+                    System.err.println("[merapi-probe] fast-elements fast=" + elements.fast);
+                }
+                return elements;
+            });
+        } catch (Throwable e) {
+        }
         try {
             method(JavacTaskImpl.class, "prepareCompiler", boolean.class).invoke(impl, true);
             java.lang.reflect.Field pending = JavacTaskImpl.class.getDeclaredField("notYetEntered");
@@ -653,6 +677,454 @@ public final class Host {
             com.sun.tools.javac.code.Symbol guard = entry.startsWith("C:") ? syms.enterClass(module, name)
                     : syms.enterPackage(module, name);
             guard.completer = sym -> trip.trip();
+            if (entry.startsWith("C:")
+                    && guard.owner instanceof com.sun.tools.javac.code.Symbol.PackageSymbol) {
+                guard.owner.completer = sym -> trip.trip();
+            }
+        }
+    }
+
+    static final class ClassFileObject implements JavaFileObject {
+        private final ClasspathIndex.Entry entry;
+
+        ClassFileObject(ClasspathIndex.Entry entry) {
+            this.entry = entry;
+        }
+
+        @Override
+        public URI toUri() {
+            return entry.uri;
+        }
+
+        @Override
+        public String getName() {
+            return entry.qualifiedName;
+        }
+
+        @Override
+        public InputStream openInputStream() throws java.io.IOException {
+            return entry.openStream();
+        }
+
+        @Override
+        public OutputStream openOutputStream() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Reader openReader(boolean ignoreEncodingErrors) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public CharSequence getCharContent(boolean ignoreEncodingErrors) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Writer openWriter() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public long getLastModified() {
+            return entry.modified;
+        }
+
+        @Override
+        public boolean delete() {
+            return false;
+        }
+
+        @Override
+        public Kind getKind() {
+            return Kind.CLASS;
+        }
+
+        @Override
+        public boolean isNameCompatible(String simpleName, Kind kind) {
+            if (kind != Kind.CLASS) {
+                return false;
+            }
+            return entry.qualifiedName.equals(simpleName)
+                    || entry.qualifiedName.endsWith("." + simpleName);
+        }
+
+        @Override
+        public NestingKind getNestingKind() {
+            return null;
+        }
+
+        @Override
+        public Modifier getAccessLevel() {
+            return null;
+        }
+    }
+
+    static final class FastElements extends JavacElements {
+        private final com.sun.tools.javac.util.Context context;
+        private final com.sun.tools.javac.code.Symtab syms;
+        private final com.sun.tools.javac.util.Names names;
+        private final StandardJavaFileManager standard;
+        private final java.util.Set<String> guardedClasses = new java.util.HashSet<>();
+        private final java.util.Set<String> guardedPackages = new java.util.HashSet<>();
+        private final boolean fast;
+        private final boolean release;
+        private final int version;
+        private final Path ctSym;
+        private List<Path> classpath;
+        private boolean loaded;
+        private boolean entered;
+
+        FastElements(com.sun.tools.javac.util.Context context, StandardJavaFileManager standard, String[] present) {
+            super(context);
+            this.context = context;
+            this.syms = com.sun.tools.javac.code.Symtab.instance(context);
+            this.names = com.sun.tools.javac.util.Names.instance(context);
+            this.standard = standard;
+            boolean ok = standard != null && present != null;
+            if (ok) {
+                try {
+                    int count = Integer.parseInt(present[0]);
+                    for (int i = 1 + 2 * count; i < present.length; i++) {
+                        String entry = present[i];
+                        if (entry.startsWith("C:")) {
+                            guardedClasses.add(entry.substring(2));
+                        } else if (entry.startsWith("P:")) {
+                            String pkg = entry.substring(2);
+                            if (pkg.isEmpty()) {
+                                ok = false;
+                            } else {
+                                guardedPackages.add(pkg);
+                            }
+                        } else {
+                            ok = false;
+                        }
+                    }
+                } catch (RuntimeException e) {
+                    ok = false;
+                }
+            }
+            ok = ok && Source.Feature.MODULES.allowedInSource(Source.instance(context));
+            ok = ok && moduleFree();
+            int target = 0;
+            boolean hasRelease = true;
+            Path ctSymPath = null;
+            try {
+                com.sun.tools.javac.util.Options options =
+                        com.sun.tools.javac.util.Options.instance(context);
+                if (options.isSet(com.sun.tools.javac.main.Option.SYSTEM)
+                        || options.isSet(com.sun.tools.javac.main.Option.MODULE)
+                        || options.isSet(com.sun.tools.javac.main.Option.ADD_MODULES)
+                        || options.isSet(com.sun.tools.javac.main.Option.LIMIT_MODULES)
+                        || options.isSet(com.sun.tools.javac.main.Option.BOOT_CLASS_PATH)
+                        || options.isSet(com.sun.tools.javac.main.Option.XBOOTCLASSPATH)
+                        || options.isSet(com.sun.tools.javac.main.Option.XBOOTCLASSPATH_PREPEND)
+                        || options.isSet(com.sun.tools.javac.main.Option.XBOOTCLASSPATH_APPEND)
+                        || options.isSet(com.sun.tools.javac.main.Option.EXTDIRS)
+                        || options.isSet(com.sun.tools.javac.main.Option.ENDORSEDDIRS)
+                        || options.isSet(com.sun.tools.javac.main.Option.PROFILE)) {
+                    ok = false;
+                }
+                target = Integer.parseInt(Target.instance(context).multiReleaseValue());
+                hasRelease = options.isSet(com.sun.tools.javac.main.Option.RELEASE);
+                if (hasRelease) {
+                    String system = options.get(com.sun.tools.javac.main.Option.SYSTEM);
+                    String home = system != null ? system : System.getProperty("java.home");
+                    if (home != null && !home.equals("none")) {
+                        ctSymPath = Path.of(home).resolve("lib").resolve("ct.sym");
+                    }
+                    if (ctSymPath == null || !Files.isRegularFile(ctSymPath)) {
+                        ok = false;
+                    }
+                }
+            } catch (RuntimeException e) {
+                ok = false;
+            }
+            this.version = target;
+            this.release = hasRelease;
+            this.ctSym = ctSymPath;
+            this.fast = ok;
+        }
+
+        private boolean moduleFree() {
+            try {
+                StandardLocation[] locations = {
+                    StandardLocation.MODULE_PATH,
+                    StandardLocation.UPGRADE_MODULE_PATH,
+                    StandardLocation.PATCH_MODULE_PATH,
+                    StandardLocation.MODULE_SOURCE_PATH,
+                    StandardLocation.ANNOTATION_PROCESSOR_MODULE_PATH,
+                    StandardLocation.SOURCE_PATH,
+                };
+                for (StandardLocation location : locations) {
+                    if (standard.hasLocation(location)) {
+                        return false;
+                    }
+                }
+                return true;
+            } catch (Throwable e) {
+                return false;
+            }
+        }
+
+        private List<Path> classpath() {
+            if (!loaded) {
+                loaded = true;
+                try {
+                    Iterable<? extends Path> paths = standard.getLocationAsPaths(StandardLocation.CLASS_PATH);
+                    if (paths != null) {
+                        List<Path> list = new ArrayList<>();
+                        for (Path path : paths) {
+                            list.add(path);
+                        }
+                        classpath = list;
+                    }
+                } catch (Throwable e) {
+                    classpath = null;
+                }
+            }
+            return classpath;
+        }
+
+        private boolean guarded(String name) {
+            if (guardedClasses.contains(name)) {
+                return true;
+            }
+            for (String type : guardedClasses) {
+                if (name.startsWith(type + ".")) {
+                    return true;
+                }
+            }
+            for (String pkg : guardedPackages) {
+                if (name.equals(pkg) || name.startsWith(pkg + ".")) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void ensureEntered() {
+            if (entered) {
+                return;
+            }
+            entered = true;
+            com.sun.source.util.JavacTask task = context.get(com.sun.source.util.JavacTask.class);
+            if (task instanceof JavacTaskImpl impl) {
+                impl.ensureEntered();
+            }
+        }
+
+        private static List<String> binaryNames(String name) {
+            String[] parts = name.split("\\.");
+            List<String> out = new ArrayList<>();
+            out.add(name);
+            for (int split = 0; split < parts.length - 1; split++) {
+                StringBuilder binary = new StringBuilder();
+                for (int i = 0; i < split; i++) {
+                    if (i > 0) {
+                        binary.append('.');
+                    }
+                    binary.append(parts[i]);
+                }
+                if (split > 0) {
+                    binary.append('.');
+                }
+                for (int i = split; i < parts.length; i++) {
+                    if (i > split) {
+                        binary.append('$');
+                    }
+                    binary.append(parts[i]);
+                }
+                out.add(binary.toString());
+            }
+            return out;
+        }
+
+        private boolean platformClass(String name) {
+            for (String binary : binaryNames(name)) {
+                try {
+                    Class.forName(binary, false, ClassLoader.getSystemClassLoader());
+                    return true;
+                } catch (ClassNotFoundException | LinkageError | RuntimeException e) {
+                }
+            }
+            return release && ctSym != null && ClasspathIndex.ctSymContains(ctSym, name);
+        }
+
+        private static String packageName(String name) {
+            int dot = name.lastIndexOf('.');
+            return dot < 0 ? "" : name.substring(0, dot);
+        }
+
+        private boolean platformPackage(String packageName) {
+            if (packageName.isEmpty()) {
+                return false;
+            }
+            if (ClasspathIndex.bootPackage(packageName)) {
+                return true;
+            }
+            return release && ctSym != null && ClasspathIndex.ctSymContainsPackage(ctSym, packageName);
+        }
+
+        private void ensurePackageCompleter(Symbol.PackageSymbol pkg) {
+            Symbol.Completer original = pkg.completer;
+            if (original == null || original == Symbol.Completer.NULL_COMPLETER) {
+                return;
+            }
+            pkg.completer = owner -> {
+                if (!(owner instanceof Symbol.PackageSymbol p)) {
+                    original.complete(owner);
+                    return;
+                }
+                boolean done = false;
+                List<Path> paths = classpath();
+                if (paths != null && fast) {
+                    try {
+                        ClasspathIndex.PackageResult result =
+                                ClasspathIndex.packageClasses(paths, p.fullname.toString(), version);
+                        if (!result.fallback) {
+                            populatePackage(p, result);
+                            done = true;
+                        }
+                    } catch (Throwable e) {
+                    }
+                }
+                if (!done) {
+                    original.complete(p);
+                }
+            };
+        }
+
+        private void populatePackage(Symbol.PackageSymbol pkg, ClasspathIndex.PackageResult result) {
+            if (pkg.members_field == null) {
+                pkg.members_field = com.sun.tools.javac.code.Scope.WriteableScope.create(pkg);
+            }
+            Symbol.ModuleSymbol module = syms.unnamedModule;
+            for (Symbol current = pkg; current instanceof Symbol.PackageSymbol p; current = p.owner) {
+                p.flags_field |= com.sun.tools.javac.code.Flags.EXISTS;
+            }
+            for (ClasspathIndex.Entry member : result.classes) {
+                com.sun.tools.javac.util.Name flat = names.fromString(member.qualifiedName);
+                Symbol.ClassSymbol symbol = syms.getClass(module, flat);
+                if (symbol == null) {
+                    try {
+                        symbol = syms.enterClass(module, flat);
+                    } catch (Throwable e) {
+                        continue;
+                    }
+                }
+                if (symbol.classfile == null) {
+                    symbol.classfile = new ClassFileObject(member);
+                }
+                if (symbol.owner == pkg) {
+                    pkg.members_field.enterIfAbsent(symbol);
+                }
+            }
+            if (result.packageInfo != null) {
+                com.sun.tools.javac.util.Name flat = names.fromString(result.packageInfo.qualifiedName);
+                Symbol.ClassSymbol symbol = syms.getClass(module, flat);
+                if (symbol == null) {
+                    try {
+                        symbol = syms.enterClass(module, flat);
+                    } catch (Throwable e) {
+                        symbol = null;
+                    }
+                }
+                if (symbol != null) {
+                    if (symbol.classfile == null) {
+                        symbol.classfile = new ClassFileObject(result.packageInfo);
+                    }
+                    pkg.package_info = symbol;
+                }
+            }
+            pkg.flags_field |= com.sun.tools.javac.code.Flags.EXISTS;
+        }
+
+        private Symbol.ClassSymbol symbol(String name, ClasspathIndex.Entry entry) {
+            Symbol.ModuleSymbol module = syms.unnamedModule;
+            com.sun.tools.javac.util.Name flat = names.fromString(name);
+            Symbol.ClassSymbol symbol = syms.getClass(module, flat);
+            if (symbol == null) {
+                symbol = syms.enterClass(module, flat);
+            }
+            if (symbol.classfile == null && symbol.members_field == null) {
+                symbol.classfile = new ClassFileObject(entry);
+            }
+            if (symbol.owner instanceof Symbol.PackageSymbol pkg) {
+                ensurePackageCompleter(pkg);
+            }
+            if (symbol.members_field == null) {
+                symbol.complete();
+            }
+            if (symbol.exists() && name.equals(symbol.getQualifiedName().toString())) {
+                return symbol;
+            }
+            return null;
+        }
+
+        private Symbol.ClassSymbol fallback(javax.lang.model.element.ModuleElement module,
+                CharSequence name, boolean unbound) {
+            return unbound ? super.getTypeElement(name) : super.getTypeElement(module, name);
+        }
+
+        @Override
+        public Symbol.ClassSymbol getTypeElement(CharSequence name) {
+            return lookup(null, name, true);
+        }
+
+        @Override
+        public Symbol.ClassSymbol getTypeElement(javax.lang.model.element.ModuleElement module, CharSequence name) {
+            module.getClass();
+            return lookup(module, name, false);
+        }
+
+        private Symbol.ClassSymbol lookup(javax.lang.model.element.ModuleElement module,
+                CharSequence name, boolean unbound) {
+            if (!fast || name == null) {
+                return fallback(module, name, unbound);
+            }
+            String text = name.toString();
+            if (text.indexOf('$') >= 0
+                    || !javax.lang.model.SourceVersion.isName(text)
+                    || guarded(text)) {
+                return fallback(module, name, unbound);
+            }
+            if (!unbound && module != syms.unnamedModule) {
+                return fallback(module, name, unbound);
+            }
+            ensureEntered();
+            if (platformClass(text) || platformPackage(packageName(text))) {
+                return fallback(module, name, unbound);
+            }
+            List<Path> paths = classpath();
+            if (paths != null) {
+                try {
+                    ClasspathIndex.Lookup lookup = ClasspathIndex.find(paths, text, version);
+                    if (lookup.entry != null) {
+                        Symbol.ClassSymbol symbol = symbol(text, lookup.entry);
+                        if (symbol != null) {
+                            return symbol;
+                        }
+                        return fallback(module, name, unbound);
+                    }
+                    if (!lookup.complete) {
+                        return fallback(module, name, unbound);
+                    }
+                } catch (Symbol.CompletionFailure failure) {
+                    failure.dcfh.handleAPICompletionFailure(failure);
+                    return null;
+                } catch (Throwable e) {
+                    return fallback(module, name, unbound);
+                }
+            }
+            if (paths != null && !release && unbound) {
+                ClasspathIndex.Existence nested = ClasspathIndex.nestedExists(paths, text, version);
+                if (nested == ClasspathIndex.Existence.ABSENT) {
+                    return null;
+                }
+            }
+            return fallback(module, name, unbound);
         }
     }
 
@@ -808,7 +1280,7 @@ public final class Host {
             } else if (present != null) {
                 routed = new Routed[] {new Routed(true, capture ? savedOut : null), new Routed(false, null)};
                 try {
-                    status = task instanceof JavacTaskImpl impl && skip(impl, present) ? "skip" : "fallback";
+                    status = task instanceof JavacTaskImpl impl && skip(impl, standard, present) ? "skip" : "fallback";
                 } finally {
                     routed[1].restore();
                     routed[0].restore();

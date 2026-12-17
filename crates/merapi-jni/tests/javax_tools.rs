@@ -206,6 +206,7 @@ fn processors_run_in_the_calling_jvm() {
         .arg(sources.join("Gen.java"))
         .arg(sources.join("GenProcessor.java"))
         .arg(sources.join("InternalPlugin.java"))
+        .arg(sources.join("TagProcessor.java"))
         .status()
         .unwrap();
     assert!(status.success());
@@ -285,7 +286,9 @@ fn processors_run_in_the_calling_jvm() {
         "{attached}"
     );
     assert!(
-        attached.contains("probe true true false true\n"),
+        attached.contains(
+            "probe0 true true false true true probe1 true true false true true marker true cache true\n"
+        ),
         "{attached}"
     );
     let copies: Vec<_> = std::fs::read_dir(dir.path().join("cache").join("jni"))

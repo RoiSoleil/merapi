@@ -12,7 +12,7 @@ import javax.lang.model.element.TypeElement;
 import javax.tools.Diagnostic;
 
 @SupportedAnnotationTypes({"org.merapi.testproc.Tag", "org.merapi.testproc.TypeTag"})
-@SupportedOptions({"tag.init", "tag.old", "tag.banner", "tag.lookup", "tag.write", "tag.log", "tag.tee", "tag.read", "tag.reopen"})
+@SupportedOptions({"tag.init", "tag.old", "tag.banner", "tag.lookup", "tag.inspect", "tag.package", "tag.write", "tag.log", "tag.tee", "tag.read", "tag.reopen"})
 public final class TagProcessor extends AbstractProcessor {
     @Override
     public synchronized void init(ProcessingEnvironment env) {
@@ -42,6 +42,40 @@ public final class TagProcessor extends AbstractProcessor {
         if (lookup != null) {
             env.getMessager().printMessage(Diagnostic.Kind.NOTE,
                     "tag lookup " + lookup + " " + (env.getElementUtils().getTypeElement(lookup) != null));
+        }
+        String inspect = env.getOptions().get("tag.inspect");
+        if (inspect != null) {
+            TypeElement type = env.getElementUtils().getTypeElement(inspect);
+            if (type == null) {
+                env.getMessager().printMessage(Diagnostic.Kind.NOTE, "tag inspect " + inspect + " null");
+            } else {
+                StringBuilder members = new StringBuilder();
+                for (Element member : type.getEnclosedElements()) {
+                    if (members.length() > 0) {
+                        members.append(',');
+                    }
+                    members.append(member.getSimpleName());
+                }
+                env.getMessager().printMessage(Diagnostic.Kind.NOTE,
+                        "tag inspect " + inspect + " " + type.getQualifiedName() + " [" + members + "]");
+            }
+        }
+        String pkg = env.getOptions().get("tag.package");
+        if (pkg != null) {
+            javax.lang.model.element.PackageElement element = env.getElementUtils().getPackageElement(pkg);
+            if (element == null) {
+                env.getMessager().printMessage(Diagnostic.Kind.NOTE, "tag package " + pkg + " null");
+            } else {
+                StringBuilder members = new StringBuilder();
+                for (Element member : element.getEnclosedElements()) {
+                    if (members.length() > 0) {
+                        members.append(',');
+                    }
+                    members.append(member.getSimpleName());
+                }
+                env.getMessager().printMessage(Diagnostic.Kind.NOTE,
+                        "tag package " + pkg + " " + element.getQualifiedName() + " [" + members + "]");
+            }
         }
         if (env.getOptions().containsKey("tag.read")) {
             boolean found;

@@ -202,6 +202,25 @@ host, on the JVM thread, while it parses natively:
   so do the `PARSE` and `ENTER` task events and every output file the Filer asks for, before
   anything is written.
 
+In the skipped case the probe registers a `FastElements` subclass of `JavacElements` in the
+`Context` before `JavacProcessingEnvironment` is created (so its `elementUtils` is that instance
+without mutating a final field). It resolves processor `init()` type lookups on the class path
+from bounded per-jar entry, source-name and class-byte caches, keyed by the jar path, size,
+modification time, file key and change time (`unix:ctime` where available), plus the target
+release. A class found in a jar or directory has its package completed from the cached
+package listing (including nested class files so `ClassReader` finds their class files);
+multi-release selection follows `Target.multiReleaseValue()` only for names ending in lowercase
+`.jar`, as `JavacFileManager.ArchiveContainer` does. Module options (`--module-path`,
+`--module-source-path`, `--processor-module-path`, `--system`, `--module`,
+`--add-modules`/`--limit-modules`, boot class paths), an explicit `--sourcepath`, sources
+(`.java`) on the class path or in the package, non-archive class path entries, root classes and
+packages, platform and nested JDK types, class path packages owned by platform modules, and
+malformed archives fall back to javac; under `--release` JDK types and packages are also
+checked in the target's `ct.sym` before the fast path. The
+attached in-process bridge class loader is created once per `JavaVM` and reused, so the bridge
+and these caches persist across compilations in the Maven JVM; the probe still instantiates and
+initializes processors for every compilation.
+
 Divergence, in the skipped case only: javac initializes the processors after parsing and
 entering the sources, the probe before, since entering them in javac would cost most of what the
 skip saves. When `init` looks up a root class or package, writes with the Filer, reports an
