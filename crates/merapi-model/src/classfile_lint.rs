@@ -1215,6 +1215,9 @@ impl Model {
             }
             return;
         }
+        if a.pairs.is_empty() {
+            return;
+        }
         let id = self.enter_class(ModuleId::UNNAMED, &a.ty);
         let info = self.complete(id).ok();
         let mut reason = info.is_none() && !check.walk.failed.contains(&a.ty);

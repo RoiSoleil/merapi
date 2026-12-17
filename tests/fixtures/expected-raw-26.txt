@@ -1071,6 +1071,7 @@ lints/capture-fbound-where
 lints/cast-polymorphic
 lints/cast-redundant-javac-only
 lints/classfile
+lints/classfile-annotation-no-elements
 lints/classfile-annotation-type
 lints/classfile-bad-param-annotations
 lints/classfile-bad-param-annotations-dollar-class
