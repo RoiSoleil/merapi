@@ -22511,3 +22511,166 @@ A.PublicType is not an annotation type
 "#,
     );
 }
+
+#[test]
+fn ecj_clause_hidden_bound_member_skips_type_argument_checks_like_ecj() {
+    ecj_exact(
+        r#"class A {
+    private static class P<T extends Number> extends Exception {}
+}
+class B {
+    void a() throws A.P<String> {}
+    void m() throws Exception {
+        try { throw new RuntimeException(); } catch (A.P<String> e) {}
+    }
+}
+"#,
+        r#"----------
+1. WARNING in T.java (at line 2)
+	private static class P<T extends Number> extends Exception {}
+	                     ^
+The serializable class P does not declare a static final serialVersionUID field of type long
+----------
+2. ERROR in T.java (at line 2)
+	private static class P<T extends Number> extends Exception {}
+	                                                 ^^^^^^^^^
+The generic class A.P<T> may not subclass java.lang.Throwable
+----------
+3. ERROR in T.java (at line 5)
+	void a() throws A.P<String> {}
+	                ^^^
+The type A.P is not visible
+----------
+4. ERROR in T.java (at line 7)
+	try { throw new RuntimeException(); } catch (A.P<String> e) {}
+	                                             ^^^
+The type A.P is not visible
+----------
+4 problems (3 errors, 1 warning)
+"#,
+    );
+}
+
+#[test]
+fn ecj_clause_hidden_raw_inner_of_generic_outer_warns_like_ecj() {
+    ecj_exact(
+        r#"class A<T> {
+    private class Inner extends Exception {}
+}
+class B {
+    void m() throws A.Inner {}
+    void n() throws Exception {
+        try {} catch (A.Inner e) {}
+        try {} catch (A.G | A.Inner e) {}
+    }
+}
+"#,
+        r#"----------
+1. WARNING in T.java (at line 2)
+	private class Inner extends Exception {}
+	              ^^^^^
+The serializable class Inner does not declare a static final serialVersionUID field of type long
+----------
+2. ERROR in T.java (at line 2)
+	private class Inner extends Exception {}
+	                            ^^^^^^^^^
+The generic class A<T>.Inner may not subclass java.lang.Throwable
+----------
+3. ERROR in T.java (at line 5)
+	void m() throws A.Inner {}
+	                ^^^^^^^
+The type A.Inner is not visible
+----------
+4. ERROR in T.java (at line 7)
+	try {} catch (A.Inner e) {}
+	              ^^^^^^^
+The type A.Inner is not visible
+----------
+5. ERROR in T.java (at line 8)
+	try {} catch (A.G | A.Inner e) {}
+	              ^^^
+A.G cannot be resolved to a type
+----------
+5 problems (4 errors, 1 warning)
+"#,
+    );
+}
+
+#[test]
+fn ecj_clause_visible_member_raw_and_bounds_keep_warnings_like_ecj() {
+    ecj_exact(
+        r#"class A<T> {
+    class Inner extends Exception {}
+    private class Inner2<U> extends Exception {}
+}
+class B {
+    void a() throws A.Inner {}
+    void b() throws A.Inner2 {}
+}
+class C {
+    public static class P<T extends Number> extends Exception {}
+}
+class D {
+    void c() throws C.P<String> {}
+}
+"#,
+        r#"----------
+1. WARNING in T.java (at line 2)
+	class Inner extends Exception {}
+	      ^^^^^
+The serializable class Inner does not declare a static final serialVersionUID field of type long
+----------
+2. ERROR in T.java (at line 2)
+	class Inner extends Exception {}
+	                    ^^^^^^^^^
+The generic class A<T>.Inner may not subclass java.lang.Throwable
+----------
+3. WARNING in T.java (at line 3)
+	private class Inner2<U> extends Exception {}
+	              ^^^^^^
+The serializable class Inner2 does not declare a static final serialVersionUID field of type long
+----------
+4. ERROR in T.java (at line 3)
+	private class Inner2<U> extends Exception {}
+	                                ^^^^^^^^^
+The generic class A<T>.Inner2<U> may not subclass java.lang.Throwable
+----------
+5. WARNING in T.java (at line 6)
+	void a() throws A.Inner {}
+	                ^^^^^^^
+A.Inner is a raw type. References to generic type A<T>.Inner should be parameterized
+----------
+6. ERROR in T.java (at line 7)
+	void b() throws A.Inner2 {}
+	                ^^^^^^^^
+The type A.Inner2 is not visible
+----------
+7. WARNING in T.java (at line 7)
+	void b() throws A.Inner2 {}
+	                ^^^^^^^^
+A.Inner2 is a raw type. References to generic type A<T>.Inner2<U> should be parameterized
+----------
+8. WARNING in T.java (at line 10)
+	public static class P<T extends Number> extends Exception {}
+	                    ^
+The serializable class P does not declare a static final serialVersionUID field of type long
+----------
+9. ERROR in T.java (at line 10)
+	public static class P<T extends Number> extends Exception {}
+	                                                ^^^^^^^^^
+The generic class C.P<T> may not subclass java.lang.Throwable
+----------
+10. ERROR in T.java (at line 13)
+	void c() throws C.P<String> {}
+	                ^^^
+Cannot use the parameterized type C.P<String> either in catch block or throws clause
+----------
+11. ERROR in T.java (at line 13)
+	void c() throws C.P<String> {}
+	                    ^^^^^^
+Bound mismatch: The type String is not a valid substitute for the bounded parameter <T extends Number> of the type C.P<T>
+----------
+11 problems (6 errors, 5 warnings)
+"#,
+    );
+}

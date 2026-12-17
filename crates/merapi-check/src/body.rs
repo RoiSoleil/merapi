@@ -259,7 +259,7 @@ pub fn method_with<'a>(
                 && let Some(clause) = m.throws_clause()
             {
                 for t in clause.types() {
-                    attr.validate_node(&t, true);
+                    attr.validate_ecj_clause_node(&t);
                 }
             }
             attr.check_varargs_decl(minfo, m.parameters(), m.modifiers());
@@ -277,7 +277,7 @@ pub fn method_with<'a>(
                 && let Some(clause) = c.throws_clause()
             {
                 for t in clause.types() {
-                    attr.validate_node(&t, true);
+                    attr.validate_ecj_clause_node(&t);
                 }
             }
             attr.check_varargs_decl(minfo, c.parameters(), c.modifiers());

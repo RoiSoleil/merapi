@@ -271,8 +271,9 @@ impl Attr<'_, '_> {
                 let ty = self.resolve_type_node(tn);
                 if self.cx.sources.options.ecj.active
                     && multi
-                    && matches!(tn, ast::Type::ClassType(ct) if ct.type_arguments().is_some())
-                    && (matches!(ty, Type::Error) || self.scope.inaccessible_member_type(&ty))
+                    && (matches!(ty, Type::Error)
+                        || (matches!(tn, ast::Type::ClassType(ct) if ct.type_arguments().is_some())
+                            && self.scope.inaccessible_member_type(&ty)))
                 {
                     alts.push((Type::Error, start(tn.syntax())));
                     alt_annos.push(Vec::new());
@@ -280,7 +281,7 @@ impl Attr<'_, '_> {
                     continue;
                 }
                 if self.cx.sources.options.ecj.active {
-                    self.validate_type(tn, &ty, true);
+                    self.validate_ecj_clause_type(tn, &ty);
                 }
                 let annos = self.collect_type_annos(param.syntax(), tn, &ty);
                 let tpos = start(tn.syntax());

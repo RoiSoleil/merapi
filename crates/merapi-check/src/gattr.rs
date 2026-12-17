@@ -1615,7 +1615,7 @@ impl Attr<'_, '_> {
         }
     }
 
-    pub fn validate_type(&mut self, node: &ast::Type, ty: &Type, check_raw: bool) {
+    fn record_ecj_type_ref(&mut self, node: &ast::Type, ty: &Type) {
         if self.cx.sources.options.ecj.null_types {
             let range = node.syntax().text_range();
             self.cx
@@ -1627,7 +1627,22 @@ impl Attr<'_, '_> {
                 .entry(range.start())
                 .or_insert((range.end(), ty.clone()));
         }
-        self.validate_type_in(node, ty, check_raw, true);
+    }
+
+    pub fn validate_type(&mut self, node: &ast::Type, ty: &Type, check_raw: bool) {
+        self.record_ecj_type_ref(node, ty);
+        self.validate_type_in(node, ty, check_raw, true, false);
+    }
+
+    pub fn validate_ecj_clause_type(&mut self, node: &ast::Type, ty: &Type) {
+        self.record_ecj_type_ref(node, ty);
+        self.validate_type_in(node, ty, true, true, true);
+    }
+
+    pub fn validate_ecj_clause_node(&mut self, node: &ast::Type) {
+        let mut ignored = Vec::new();
+        let ty = self.scope.resolve_type(node, &mut ignored);
+        self.validate_ecj_clause_type(node, &ty);
     }
 
     fn raw_qualified_inner(&self, ct: &ast::ClassType, class: ClassId) -> bool {
@@ -1741,14 +1756,24 @@ impl Attr<'_, '_> {
                 .is_some_and(|o| self.all_params_nonempty(o))
     }
 
-    fn validate_type_in(&mut self, node: &ast::Type, ty: &Type, check_raw: bool, is_outer: bool) {
+    fn validate_type_in(
+        &mut self,
+        node: &ast::Type,
+        ty: &Type,
+        check_raw: bool,
+        is_outer: bool,
+        ecj_clause: bool,
+    ) {
         match (node, ty) {
             (ast::Type::ArrayType(a), Type::Array(c)) => {
                 if let Some(e) = a.element() {
-                    self.validate_type_in(&e, c, check_raw, is_outer);
+                    self.validate_type_in(&e, c, check_raw, is_outer, ecj_clause);
                 }
             }
             (ast::Type::ClassType(ct), Type::Class(c)) => {
+                let hidden_clause = ecj_clause
+                    && self.cx.sources.options.ecj.active
+                    && self.scope.inaccessible_member_type(ty);
                 let mut qualifier = None;
                 if !self.signature_types {
                     if let Some((q, qt)) = qualifier.insert(self.parameterized_qualifier(ct)) {
@@ -1831,33 +1856,37 @@ impl Attr<'_, '_> {
                         all_args.extend(c.args.iter().cloned());
                         let declared_binary =
                             crate::enter::is_binary_origin_class(self.model(), c.class);
-                        let bad = (0..params.len())
-                            .find(|&i| {
-                                !self.within_bounds(
-                                    &c.args[i],
-                                    params[i],
-                                    &all_params,
-                                    &all_args,
-                                    declared_binary,
-                                )
-                            })
-                            .or_else(|| {
-                                if !c.args.iter().any(|a| matches!(a, Type::Wildcard(_))) {
-                                    return None;
-                                }
-                                let mt = self.types().mt?;
-                                let bounds: Vec<Type> = params
-                                    .iter()
-                                    .map(|&v| {
-                                        self.types().subst(
-                                            &mt.type_var_upper(v),
-                                            &all_params,
-                                            &all_args,
-                                        )
-                                    })
-                                    .collect();
-                                mt.first_erroneous_capture(ty, &bounds)
-                            });
+                        let bad = if hidden_clause {
+                            None
+                        } else {
+                            (0..params.len())
+                                .find(|&i| {
+                                    !self.within_bounds(
+                                        &c.args[i],
+                                        params[i],
+                                        &all_params,
+                                        &all_args,
+                                        declared_binary,
+                                    )
+                                })
+                                .or_else(|| {
+                                    if !c.args.iter().any(|a| matches!(a, Type::Wildcard(_))) {
+                                        return None;
+                                    }
+                                    let mt = self.types().mt?;
+                                    let bounds: Vec<Type> = params
+                                        .iter()
+                                        .map(|&v| {
+                                            self.types().subst(
+                                                &mt.type_var_upper(v),
+                                                &all_params,
+                                                &all_args,
+                                            )
+                                        })
+                                        .collect();
+                                    mt.first_erroneous_capture(ty, &bounds)
+                                })
+                        };
                         if let Some(i) = bad {
                             let (n, a) = (&nodes[i], &c.args[i]);
                             let at = self.span_at(start(n.syntax()), n.syntax());
@@ -1906,10 +1935,14 @@ impl Attr<'_, '_> {
                             );
                         }
                         for (n, a) in nodes.iter().zip(c.args.iter()) {
-                            self.validate_type_in(n, a, args_raw, false);
+                            self.validate_type_in(n, a, args_raw, false, false);
                         }
                     }
-                } else if check_raw {
+                } else if check_raw
+                    && !(hidden_clause
+                        && self.raw_qualified_inner(ct, c.class)
+                        && self.types().type_params(c.class).is_empty())
+                {
                     self.check_raw_type(ty, node.syntax());
                 }
                 if let Some(args) = inner_raw {
@@ -1948,7 +1981,7 @@ impl Attr<'_, '_> {
                 if let Some((q, qt)) = qualifier.unwrap_or_else(|| self.parameterized_qualifier(ct))
                 {
                     let saved = std::mem::replace(&mut self.signature_types, true);
-                    self.validate_type_in(&q, &qt, false, false);
+                    self.validate_type_in(&q, &qt, false, false, false);
                     self.signature_types = saved;
                 }
             }
@@ -1958,7 +1991,7 @@ impl Attr<'_, '_> {
                     merapi_model::Wildcard::Extends(t) | merapi_model::Wildcard::Super(t),
                 ) = (w.bound(), &**wt)
                 {
-                    self.validate_type_in(&b, t, true, is_outer);
+                    self.validate_type_in(&b, t, true, is_outer, false);
                 }
             }
             _ => {}
