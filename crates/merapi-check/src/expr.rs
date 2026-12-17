@@ -3052,11 +3052,31 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         self.check_deprecated_cand(&cand, at);
         if via_static_import {
-            self.cx.sources.record_static_import(
-                self.cx.scope.file_index,
-                site_class,
-                merapi_span::Symbol::intern(&name),
-            );
+            let sym = merapi_span::Symbol::intern(&name);
+            if self.cx.sources.options.ecj.active {
+                let mut classes: Vec<ClassId> = Vec::new();
+                for c in &cands {
+                    if let Some(v) = c.via
+                        && !classes.contains(&v)
+                    {
+                        classes.push(v);
+                    }
+                }
+                let import_class = cand.via.unwrap_or(site_class);
+                if !classes.contains(&import_class) {
+                    classes.push(import_class);
+                }
+                for c in classes {
+                    self.cx
+                        .sources
+                        .record_static_import(self.cx.scope.file_index, c, sym);
+                }
+            } else {
+                let import_class = cand.via.unwrap_or(site_class);
+                self.cx
+                    .sources
+                    .record_static_import(self.cx.scope.file_index, import_class, sym);
+            }
         }
         if cand.flags.contains(Flags::RESTRICTED) {
             let (desc, _) = self.method_desc(&cand);
