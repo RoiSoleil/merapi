@@ -1103,11 +1103,33 @@ impl<'a, 'c> Attr<'a, 'c> {
                 Outcome::Failed
             }
             Selection::Ambiguous(v) => {
-                if let (Some(a), Some(b)) = (
-                    v.first().copied().and_then(cand_of),
-                    v.get(1).copied().and_then(cand_of),
-                ) {
-                    self.report_ambiguous(&a, &b, name, at);
+                let mut list: Vec<Cand> = v.iter().filter_map(|&m| cand_of(m)).collect();
+                if self.cx.sources.options.ecj.active {
+                    for c in &mut list {
+                        if let Some(m) = c.method
+                            && let Ok(Instantiation::Done(i)) = mt.check_method(
+                                &site,
+                                m,
+                                &cargs.types,
+                                targs,
+                                res.phase,
+                                Target::None,
+                            )
+                        {
+                            c.params = i.method_type.params.iter().cloned().collect();
+                            c.ret = i.method_type.ret.clone();
+                            c.thrown = i.method_type.throws.clone();
+                        }
+                    }
+                    list.sort_by_key(|c| {
+                        cands
+                            .iter()
+                            .position(|x| x.method == c.method)
+                            .unwrap_or(usize::MAX)
+                    });
+                }
+                if let (Some(a), Some(b)) = (list.first(), list.get(1)) {
+                    self.report_ambiguous(a, b, name, at);
                 }
                 self.finish_failed_call(None, false, cargs);
                 Outcome::Failed

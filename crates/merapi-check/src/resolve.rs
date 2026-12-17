@@ -2340,6 +2340,28 @@ impl Attr<'_, '_> {
                 .collect();
             let key = (key, info.name);
             let same_key = keys.get(&key).and_then(|indices| {
+                if self.cx.sources.options.ecj.active {
+                    let mut fallback = None;
+                    for &i in indices {
+                        if out[i].owner == id.class
+                            && (out[i].flags.contains(Flags::CLASH)
+                                || info.flags.contains(Flags::CLASH))
+                        {
+                            continue;
+                        }
+                        if fallback.is_none() {
+                            fallback = Some(i);
+                        }
+                        if let Some(old) = out[i].method
+                            && (old == id
+                                || self.ecj_param_subsignature(old, id)
+                                || self.ecj_param_subsignature(id, old))
+                        {
+                            return Some(i);
+                        }
+                    }
+                    return fallback;
+                }
                 indices.iter().copied().find(|&i| {
                     if out[i].owner == id.class
                         && (out[i].flags.contains(Flags::CLASH)
@@ -2356,7 +2378,59 @@ impl Attr<'_, '_> {
                     )
                 })
             });
-            if let Some(i) = same_key {
+            if let Some(i) = same_key
+                && self.cx.sources.options.ecj.active
+            {
+                let old_method = out[i].method;
+                if old_method == Some(id) {
+                    continue;
+                }
+                let old_over = old_method.is_some_and(|old| self.ecj_param_subsignature(old, id));
+                let new_over = old_method.is_some_and(|old| self.ecj_param_subsignature(id, old));
+                if !old_over && new_over && self.accessible(id.class, info.flags, site) {
+                    let mut candidate = self.member_cand(site_ty, id.class, info, targs);
+                    candidate.method = Some(id);
+                    if diag_active {
+                        diag[out_diag[i]] = candidate.clone();
+                    }
+                    out[i] = candidate;
+                }
+                if old_over || new_over {
+                    continue;
+                }
+                let both_abstract =
+                    out[i].flags.contains(Flags::ABSTRACT) && info.flags.contains(Flags::ABSTRACT);
+                if both_abstract {
+                    let mut candidate = self.member_cand(site_ty, id.class, info, targs);
+                    candidate.method = Some(id);
+                    if self.same_declared_erasure(&out[i], &candidate) {
+                        let merged = self.intersect_thrown(&out[i].thrown, &candidate.thrown);
+                        let types = self.types();
+                        let sub = |a: &[Type], b: &[Type]| {
+                            a.len() == b.len()
+                                && a.iter().zip(b).all(|(x, y)| types.is_subtype(x, y))
+                        };
+                        let new_params = sub(&candidate.params, &out[i].params);
+                        let old_params = sub(&out[i].params, &candidate.params);
+                        let better = if new_params != old_params {
+                            new_params
+                        } else {
+                            self.more_specific_return(&candidate.ret, &out[i].ret)
+                        };
+                        if better && self.accessible(id.class, info.flags, site) {
+                            if diag_active {
+                                diag[out_diag[i]] = candidate.clone();
+                            }
+                            out[i] = candidate;
+                        }
+                        out[i].thrown = merged.into_boxed_slice();
+                        continue;
+                    }
+                }
+            }
+            if let Some(i) = same_key
+                && !self.cx.sources.options.ecj.active
+            {
                 let both_abstract =
                     out[i].flags.contains(Flags::ABSTRACT) && info.flags.contains(Flags::ABSTRACT);
                 if !both_abstract
@@ -2928,6 +3002,183 @@ impl Attr<'_, '_> {
         Selection::None
     }
 
+    fn ecj_has_generic_parameter(&self, m: MethodId) -> bool {
+        let Some(mt) = self.types().mt else {
+            return false;
+        };
+        let Some(d) = mt.declared_method_type(m) else {
+            return false;
+        };
+        fn leaf(t: &Type) -> &Type {
+            match t {
+                Type::Array(e) => leaf(e),
+                _ => t,
+            }
+        }
+        fn has_params(t: &Type) -> bool {
+            match t {
+                Type::Class(c) => !c.args.is_empty() || c.outer.as_ref().is_some_and(has_params),
+                _ => false,
+            }
+        }
+        let generic = |t: &Type| match leaf(t) {
+            Type::TypeVar(_) => true,
+            t @ Type::Class(_) => has_params(t),
+            _ => false,
+        };
+        let sig = !d.tvars.is_empty()
+            || d.params.iter().any(generic)
+            || generic(&d.ret)
+            || d.throws.iter().any(generic);
+        sig && d.params.iter().any(generic)
+    }
+
+    fn ecj_raw_argument(&self, t: &Type) -> Type {
+        let types = self.types();
+        let Some(mt) = types.mt else {
+            return t.clone();
+        };
+        if let Type::TypeVar(v) = t {
+            let bounds = mt.type_var_bounds(*v);
+            if bounds.len() > 1 {
+                let components: Vec<Type> =
+                    bounds.iter().map(|b| self.ecj_raw_argument(b)).collect();
+                return mt.make_intersection(components);
+            }
+            if let Some(first) = bounds.first() {
+                return self.ecj_raw_argument(first);
+            }
+        }
+        mt.erasure(t)
+    }
+
+    fn ecj_param_subsignature(&self, method: MethodId, inherited: MethodId) -> bool {
+        let Some(mt) = self.types().mt else {
+            return false;
+        };
+        let model = self.model();
+        let (Some(minfo), Some(iinfo)) = (model.method(method), model.method(inherited)) else {
+            return false;
+        };
+        if minfo.name != iinfo.name || minfo.params.len() != iinfo.params.len() {
+            return false;
+        }
+        if method.class == inherited.class
+            || !self.types().is_subclass(method.class, inherited.class)
+        {
+            return false;
+        }
+        let site = mt.declared_type(method.class);
+        let msig = mt.method_type(&site, method);
+        let isig = mt.method_type(&site, inherited);
+        let itv = &isig.tvars;
+        let ctv = &msig.tvars;
+        let sub_params: Box<[Type]>;
+        let pgen: bool;
+        let has_sub: bool;
+        if itv.is_empty() {
+            sub_params = isig.params.clone();
+            pgen = false;
+            has_sub = false;
+        } else if ctv.is_empty() {
+            let from = isig.tvar_types();
+            let to: Vec<Type> = itv
+                .iter()
+                .map(|&v| self.ecj_raw_argument(&Type::TypeVar(v)))
+                .collect();
+            sub_params = isig
+                .params
+                .iter()
+                .map(|p| mt.subst(p, &from, &to))
+                .collect();
+            pgen = true;
+            has_sub = sub_params
+                .iter()
+                .zip(isig.params.iter())
+                .any(|(a, b)| !mt.is_same_type(a, b));
+        } else if ctv.len() != itv.len() {
+            sub_params = isig.params.clone();
+            pgen = false;
+            has_sub = false;
+        } else {
+            let from = isig.tvar_types();
+            let to = msig.tvar_types();
+            let object = mt.object_type();
+            let mut bounds_ok = true;
+            for i in 0..itv.len() {
+                let ib: Vec<Type> = mt
+                    .tvar_bounds_in(&isig, i)
+                    .into_iter()
+                    .map(|b| mt.subst(&b, &from, &to))
+                    .collect();
+                let cb = mt.tvar_bounds_in(&msig, i);
+                let first_kind = |b: &Type| match b {
+                    Type::Class(c) => Some(self.types().is_interface(c.class)),
+                    _ => None,
+                };
+                if let (Some(a), Some(b)) = (
+                    ib.first().and_then(first_kind),
+                    cb.first().and_then(first_kind),
+                ) && a != b
+                {
+                    bounds_ok = false;
+                    break;
+                }
+                let ib: Vec<Type> = ib.into_iter().filter(|t| *t != object).collect();
+                let cb: Vec<Type> = cb.into_iter().filter(|t| *t != object).collect();
+                if ib.len() != cb.len()
+                    || !ib.iter().all(|x| cb.iter().any(|y| mt.is_same_type(x, y)))
+                {
+                    bounds_ok = false;
+                    break;
+                }
+            }
+            if bounds_ok {
+                sub_params = isig
+                    .params
+                    .iter()
+                    .map(|p| mt.subst(p, &from, &to))
+                    .collect();
+                pgen = true;
+                has_sub = sub_params
+                    .iter()
+                    .zip(isig.params.iter())
+                    .any(|(a, b)| !mt.is_same_type(a, b));
+            } else {
+                sub_params = isig.params.clone();
+                pgen = false;
+                has_sub = false;
+            }
+        }
+        let params_equal = msig.params.len() == sub_params.len()
+            && msig
+                .params
+                .iter()
+                .zip(sub_params.iter())
+                .all(|(a, b)| mt.is_same_type(a, b));
+        if !params_equal {
+            if has_sub {
+                let erasures_equal = msig.params.len() == sub_params.len()
+                    && msig
+                        .params
+                        .iter()
+                        .zip(sub_params.iter())
+                        .all(|(a, b)| mt.is_same_type(&mt.erasure(a), &mt.erasure(b)));
+                if erasures_equal {
+                    return ctv.is_empty() && !self.ecj_has_generic_parameter(method);
+                }
+            }
+            return false;
+        }
+        if pgen {
+            if !ctv.is_empty() {
+                return true;
+            }
+            return !self.ecj_has_generic_parameter(method);
+        }
+        ctv.is_empty()
+    }
+
     fn same_declared_erasure(&self, a: &Cand, b: &Cand) -> bool {
         let model = self.model();
         let (Some(x), Some(y)) = (
@@ -3220,27 +3471,71 @@ impl Attr<'_, '_> {
         if m1_more && m2_more {
             let (a, b) = (&cands[m1], &cands[m2]);
             let types = self.types();
+            let ecj = self.cx.sources.options.ecj.active;
             let erased =
                 |c: &Cand| -> Vec<Type> { c.params.iter().map(|p| types.erasure(p)).collect() };
+            if ecj {
+                if let (Some(am), Some(bm)) = (a.method, b.method) {
+                    let ab = self.ecj_param_subsignature(am, bm);
+                    let ba = self.ecj_param_subsignature(bm, am);
+                    if ab && !ba {
+                        return Pick::Found(m1);
+                    }
+                    if ba && !ab {
+                        return Pick::Found(m2);
+                    }
+                }
+                let site_parameterized = matches!(
+                    &self.ecj_site,
+                    Some(Type::Class(c)) if !c.args.is_empty()
+                );
+                if a.owner == b.owner && a.params == b.params && !site_parameterized {
+                    let ai = a.method.map_or(u32::MAX, |m| m.index);
+                    let bi = b.method.map_or(u32::MAX, |m| m.index);
+                    if ai != bi {
+                        return Pick::Found(if ai < bi { m1 } else { m2 });
+                    }
+                }
+            }
             if a.params != b.params && erased(a) != erased(b) {
                 return ambiguity(cands, m1, m2);
             }
             if a.owner != b.owner {
-                if types.is_subclass(a.owner, b.owner) {
-                    return Pick::Found(m1);
-                }
-                if types.is_subclass(b.owner, a.owner) {
-                    return Pick::Found(m2);
+                if ecj {
+                    let overrides = match (a.method, b.method) {
+                        (Some(am), Some(bm)) => self.ecj_param_subsignature(am, bm),
+                        _ => false,
+                    };
+                    let reverse = match (a.method, b.method) {
+                        (Some(am), Some(bm)) => self.ecj_param_subsignature(bm, am),
+                        _ => false,
+                    };
+                    if overrides && !reverse {
+                        return Pick::Found(m1);
+                    }
+                    if reverse && !overrides {
+                        return Pick::Found(m2);
+                    }
+                } else {
+                    if types.is_subclass(a.owner, b.owner) {
+                        return Pick::Found(m1);
+                    }
+                    if types.is_subclass(b.owner, a.owner) {
+                        return Pick::Found(m2);
+                    }
                 }
             }
-            let ecj = self.cx.sources.options.ecj.active;
             let abstractish = |flags: Flags| {
                 flags.contains(Flags::ABSTRACT) || (!ecj && flags.contains(Flags::DEFAULT))
             };
             let a_abstract = abstractish(a.flags);
             let b_abstract = abstractish(b.flags);
-            if ecj && a_abstract != b_abstract && !self.same_declared_erasure(a, b) {
-                return ambiguity(cands, m1, m2);
+            if ecj && a_abstract != b_abstract {
+                return if a_abstract {
+                    Pick::Found(m2)
+                } else {
+                    Pick::Found(m1)
+                };
             }
             if !ecj && a_abstract != b_abstract {
                 return if a_abstract {
@@ -3673,7 +3968,7 @@ impl Attr<'_, '_> {
                 return;
             }
             let mut args = args;
-            args[2] = self.ecj_owner_display(&site, a.owner);
+            args[2] = self.ecj_short_type(&site);
             self.error(messages::REF_AMBIGUOUS, at, &args);
             return;
         }
