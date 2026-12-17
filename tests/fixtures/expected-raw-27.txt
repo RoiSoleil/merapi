@@ -329,6 +329,7 @@ basic/serializable-lambda-collisions
 basic/serializable-lambda-many
 basic/serializable-lambda-nested
 basic/serializable-lambda-roundtrip
+basic/serializable-lambda-switch
 basic/sieve
 basic/signature-polymorphic
 basic/source8-target8

@@ -403,7 +403,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
                     self.expr(otherwise, cx);
                 }
             }
-            ExprKind::Switch(sw) if self.prune_dead => {
+            ExprKind::Switch(sw) => {
                 self.expr(&mut sw.selector, cx);
                 for c in sw.cases.iter_mut() {
                     if let Some(g) = &mut c.guard {
