@@ -6584,7 +6584,10 @@ impl Sources {
                 continue;
             }
             let parameterized = matches!(&ty, Type::Class(c) if !c.args.is_empty());
-            if self.options.ecj.active && parameterized && scope.inaccessible_member_type(&ty) {
+            if self.options.ecj.active
+                && (parameterized || has_type_arguments(&t))
+                && scope.inaccessible_member_type(&ty)
+            {
                 out.push(ty);
                 continue;
             }
