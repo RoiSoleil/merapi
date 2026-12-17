@@ -568,6 +568,49 @@ fn generated_sources_sorted_before_existing_ones_keep_their_classes() {
 }
 
 #[test]
+fn probe_skips_the_host_with_mavens_unshared_table_option() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    std::fs::write(dir.path().join("src/p/B.java"), "package p;\nclass B {}\n").unwrap();
+    let args = |out: &str| -> Vec<String> {
+        vec![
+            "-d".into(),
+            out.into(),
+            "-cp".into(),
+            processors.display().to_string(),
+            "-proc:full".into(),
+            "-XDuseUnsharedTable=true".into(),
+            "src/p/B.java".into(),
+        ]
+    };
+    let expected = Command::new(jdk.javac())
+        .current_dir(dir.path())
+        .args(args("javac-out"))
+        .output()
+        .unwrap();
+    let actual = merapi(dir.path(), &jdk, &["--mode=javac", "--times"])
+        .args(args("merapi-out"))
+        .output()
+        .unwrap();
+    assert_eq!(expected.status.code(), actual.status.code());
+    let stderr = text(&actual.stderr);
+    let (times, rest): (Vec<&str>, Vec<&str>) = stderr
+        .lines()
+        .partition(|l| l.starts_with("[merapi times]"));
+    assert_eq!(
+        text(&expected.stderr),
+        rest.iter().map(|l| format!("{l}\n")).collect::<String>()
+    );
+    assert!(times.iter().any(|t| t.contains(" probe ")), "{times:?}");
+    assert!(
+        times.iter().all(|t| !t.contains(" processing ")),
+        "{times:?}"
+    );
+    assert!(dir.path().join("merapi-out/p/B.class").is_file());
+}
+
+#[test]
 fn probe_matches_javac_at_each_annotation_position() {
     let Some((dir, processors, jdk)) = setup() else {
         return;

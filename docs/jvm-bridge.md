@@ -186,7 +186,9 @@ host, on the JVM thread, while it parses natively:
   Warnings of the parsing and entering phases stay: javac reports them before what processing
   prints, so the probe's diagnostics follow them.
   `-XprintRounds`, `-XprintProcessorInfo`, `-verbose`, `-XD` options, plug-ins, class names,
-  `-proc:only` and the ECJ mode keep the host without a probe.
+  `-proc:only` and the ECJ mode keep the host without a probe. `-XDuseUnsharedTable`, which
+  maven-compiler-plugin's in-process javac arguments add (`JavacCompiler.buildCompilerArguments`
+  of plexus-compiler-javac), only selects javac's name table implementation and keeps the probe.
 - When no processor matches, the probe runs javac's `discoverAndRunProcs` itself on the same
   annotation set, which creates and initializes every processor as javac does when nothing is
   claimed, then `JavacFiler.warnIfUnclosedFiles` and `warnIfUnmatchedOptions`, so the

@@ -600,6 +600,9 @@ fn convert(d: &HostDiagnostic, files: &mut Files<'_>) -> Diagnostic {
 }
 
 fn probe_flag(flag: &str) -> bool {
+    if flag == "-XDuseUnsharedTable=true" || flag == "-XDuseUnsharedTable=false" {
+        return false;
+    }
     matches!(
         flag,
         "-Xprint" | "-XprintRounds" | "-XprintProcessorInfo" | "-verbose" | "-proc:only"
@@ -958,5 +961,37 @@ mod tests {
         };
         assert!(!kept(&attr, false, true));
         assert!(kept(&attr, false, false));
+    }
+
+    #[test]
+    fn probe_ignores_the_maven_unshared_name_table() {
+        let parse = |list: &[&str]| {
+            let args = list.iter().map(|s| s.to_string()).collect();
+            crate::options::parse(merapi_diag::Mode::Javac, args).unwrap()
+        };
+        let options = parse(&[
+            "-processorpath",
+            "procs",
+            "-proc:full",
+            "-XDuseUnsharedTable=true",
+            "A.java",
+        ]);
+        assert!(probe_eligible(&options));
+        let options = parse(&[
+            "-processorpath",
+            "procs",
+            "-proc:full",
+            "-XDuseUnsharedTable=false",
+            "A.java",
+        ]);
+        assert!(probe_eligible(&options));
+        let options = parse(&[
+            "-processorpath",
+            "procs",
+            "-proc:full",
+            "-XDfoo=bar",
+            "A.java",
+        ]);
+        assert!(!probe_eligible(&options));
     }
 }

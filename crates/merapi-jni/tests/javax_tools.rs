@@ -284,6 +284,10 @@ fn processors_run_in_the_calling_jvm() {
         attached.contains("plugin false false true IllegalAccessError\n"),
         "{attached}"
     );
+    assert!(
+        attached.contains("probe true true false true\n"),
+        "{attached}"
+    );
     let copies: Vec<_> = std::fs::read_dir(dir.path().join("cache").join("jni"))
         .unwrap()
         .flatten()

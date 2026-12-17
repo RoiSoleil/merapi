@@ -93,6 +93,20 @@ public class AttachCheck {
                     + pluginText.contains("An exception has occurred in the compiler") + " "
                     + (pluginText.contains("java.lang.IllegalAccessError") ? "IllegalAccessError" : pluginText));
         }
+        if (!"false".equals(System.getProperty("merapi.attach"))) {
+            Path probeOut = root.resolve("out-probe");
+            Files.createDirectories(probeOut);
+            StringWriter probeText = new StringWriter();
+            try (StandardJavaFileManager fm = compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8)) {
+                boolean ok = compiler.getTask(probeText, fm, null,
+                        List.of("-cp", processors.toString(), "-proc:full", "-XDuseUnsharedTable=true", "--times",
+                                "-d", probeOut.toString()),
+                        null, fm.getJavaFileObjects(root.resolve("src/p/C.java"))).call();
+                String text = probeText.toString();
+                System.out.println("probe " + ok + " " + text.contains(" probe ") + " "
+                        + text.contains(" processing ") + " " + Files.isRegularFile(probeOut.resolve("p/C.class")));
+            }
+        }
         diagnostics.getDiagnostics().forEach(d -> System.out.println("diagnostic " + d.getKind() + " "
                 + (d.getSource() == null ? "-" : Path.of(d.getSource().toUri()).getFileName()) + " "
                 + d.getLineNumber() + " " + d.getMessage(null)));
