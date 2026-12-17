@@ -1607,6 +1607,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
             let incompatible = match &ecj_fallback {
                 Some((_, _, true)) => !matches!(component, Type::Error),
+                Some((ty, _, false))
+                    if crate::enter::mentions_unresolved_class(self.model(), &probe.ty)
+                        || crate::enter::mentions_unresolved_class(self.model(), ty) =>
+                {
+                    self.types().is_subtype_unchecked(&probe.ty, ty)
+                        == crate::generics::Conversion::No
+                }
                 Some((ty, _, false)) => !self.assignable(&probe, ty),
                 None => !matches!(declared, Type::Error) && !self.assignable(&probe, &declared),
             };

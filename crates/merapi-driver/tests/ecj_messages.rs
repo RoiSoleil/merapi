@@ -22109,6 +22109,164 @@ fn fused_throws_clause_recovery_follows_the_next_member() {
 }
 
 #[test]
+fn fused_throws_residual_recovery_spans_like_ecj() {
+    ecj_exact(
+        r#"class Sub { static class Inner<X> {} }
+class T {
+    void m() throws java.util.List<Sub.Inner<>> {} static { int z = 0; } void n() {}
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 3)
+	void m() throws java.util.List<Sub.Inner<>> {} static { int z = 0; } void n() {}
+	                                        ^
+Syntax error on token "<", ? expected after this token
+----------
+2. ERROR in T.java (at line 3)
+	void m() throws java.util.List<Sub.Inner<>> {} static { int z = 0; } void n() {}
+	                                             ^^^^^^^^
+Syntax error on tokens, delete these tokens
+----------
+3. ERROR in T.java (at line 3)
+	void m() throws java.util.List<Sub.Inner<>> {} static { int z = 0; } void n() {}
+	                                                                   ^
+Syntax error, insert "}" to complete MethodBody
+----------
+4. ERROR in T.java (at line 3)
+	void m() throws java.util.List<Sub.Inner<>> {} static { int z = 0; } void n() {}
+	                                                                   ^
+Syntax error on token "}", delete this token
+----------
+5. ERROR in T.java (at line 3)
+	void m() throws java.util.List<Sub.Inner<>> {} static { int z = 0; } void n() {}
+	                                                                   ^
+Syntax error on token "}", delete this token
+----------
+5 problems (5 errors)
+"#,
+    );
+    ecj_exact(
+        r#"class Sub { static class Inner<X> {} }
+class T {
+    void m() throws java.util.List<Sub.Inner<>> {} int x; static {}
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 3)
+	void m() throws java.util.List<Sub.Inner<>> {} int x; static {}
+	                                        ^
+Syntax error on token "<", ? expected after this token
+----------
+2. ERROR in T.java (at line 3)
+	void m() throws java.util.List<Sub.Inner<>> {} int x; static {}
+	                                             ^
+Syntax error on token "}", delete this token
+----------
+3. ERROR in T.java (at line 3)
+	void m() throws java.util.List<Sub.Inner<>> {} int x; static {}
+	                                                    ^
+Syntax error, insert "}" to complete MethodBody
+----------
+4. ERROR in T.java (at line 3)
+	void m() throws java.util.List<Sub.Inner<>> {} int x; static {}
+	                                                              ^
+Syntax error on token "}", delete this token
+----------
+4 problems (4 errors)
+"#,
+    );
+    ecj_exact(
+        r#"class Sub { static class Inner<X> {} }
+class T {
+    void m() throws java.util.List<Sub.Inner<>> {} final {}
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 2)
+	class T {
+	        ^
+Syntax error, insert "}" to complete ClassBody
+----------
+2. ERROR in T.java (at line 3)
+	void m() throws java.util.List<Sub.Inner<>> {} final {}
+	                                        ^
+Syntax error on token "<", ? expected after this token
+----------
+3. ERROR in T.java (at line 3)
+	void m() throws java.util.List<Sub.Inner<>> {} final {}
+	                                             ^^^^^^^
+Syntax error on tokens, delete these tokens
+----------
+3 problems (3 errors)
+"#,
+    );
+}
+
+#[test]
+fn foreach_missing_type_arguments_fallback_like_ecj() {
+    ecj_exact(
+        r#"import java.util.ArrayList;
+class Sub { static class Inner<X> {} }
+class T {
+    void a(Iterable<Sub.Inner<String>> it) { for (Sub.Inner<Missing> x : it) {} }
+    void b(Iterable<String> it) { for (java.util.ArrayList<Missing> y : it) {} }
+    void c(Iterable<String> it) { for (ArrayList<Missing> z : it) {} }
+    void d(Iterable<Sub.Inner<String>> it) { for (Sub.Inner<Missing<String>> w : it) {} }
+    void e(Iterable<Sub.Inner<String>> it) { for (Sub.Inner<Sub.Missing> q : it) {} }
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 4)
+	void a(Iterable<Sub.Inner<String>> it) { for (Sub.Inner<Missing> x : it) {} }
+	                                                        ^^^^^^^
+Missing cannot be resolved to a type
+----------
+2. ERROR in T.java (at line 4)
+	void a(Iterable<Sub.Inner<String>> it) { for (Sub.Inner<Missing> x : it) {} }
+	                                                                     ^^
+Type mismatch: cannot convert from element type Sub.Inner<String> to Sub.Inner<Missing>
+----------
+3. ERROR in T.java (at line 5)
+	void b(Iterable<String> it) { for (java.util.ArrayList<Missing> y : it) {} }
+	                                                       ^^^^^^^
+Missing cannot be resolved to a type
+----------
+4. ERROR in T.java (at line 5)
+	void b(Iterable<String> it) { for (java.util.ArrayList<Missing> y : it) {} }
+	                                                                    ^^
+Type mismatch: cannot convert from element type String to ArrayList<Missing>
+----------
+5. ERROR in T.java (at line 6)
+	void c(Iterable<String> it) { for (ArrayList<Missing> z : it) {} }
+	                                             ^^^^^^^
+Missing cannot be resolved to a type
+----------
+6. ERROR in T.java (at line 6)
+	void c(Iterable<String> it) { for (ArrayList<Missing> z : it) {} }
+	                                                          ^^
+Type mismatch: cannot convert from element type String to ArrayList<Missing>
+----------
+7. ERROR in T.java (at line 7)
+	void d(Iterable<Sub.Inner<String>> it) { for (Sub.Inner<Missing<String>> w : it) {} }
+	                                                        ^^^^^^^
+Missing cannot be resolved to a type
+----------
+8. ERROR in T.java (at line 7)
+	void d(Iterable<Sub.Inner<String>> it) { for (Sub.Inner<Missing<String>> w : it) {} }
+	                                                                             ^^
+Type mismatch: cannot convert from element type Sub.Inner<String> to Sub.Inner<Missing<String>>
+----------
+9. ERROR in T.java (at line 8)
+	void e(Iterable<Sub.Inner<String>> it) { for (Sub.Inner<Sub.Missing> q : it) {} }
+	                                                        ^^^^^^^^^^^
+Sub.Missing cannot be resolved to a type
+----------
+9 problems (9 errors)
+"#,
+    );
+}
+
+#[test]
 fn fused_bound_annotation_method_target_skips_empty_decls_and_records() {
     let ann = "import java.lang.annotation.*;\n@Target(ElementType.TYPE_USE) @interface TA {}\n";
     let sub = "class Sub { static class Inner<X> {} }\n";

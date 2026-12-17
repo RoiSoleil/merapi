@@ -1581,6 +1581,118 @@ fn ecj_throws_class_body_recovery(p: &Parser<'_>, next: usize) -> bool {
     true
 }
 
+struct EcjThrowsBodyRecovery {
+    anchor: usize,
+    static_block: Option<(usize, usize)>,
+}
+
+fn ecj_throws_local_statement_end(p: &Parser<'_>, n: usize) -> Option<usize> {
+    match p.nth(n) {
+        SEMICOLON => return Some(n + 1),
+        L_BRACE => return ecj_skip_braces(p, n),
+        _ => {}
+    }
+    let mut m = n;
+    loop {
+        if p.nth_at(m, AT) && !p.nth_at(m + 1, INTERFACE_KW) {
+            let after = skip_annotations(p, m);
+            if after == m {
+                return None;
+            }
+            m = after;
+            continue;
+        }
+        if p.nth_at(m, FINAL_KW) {
+            m += 1;
+            continue;
+        }
+        break;
+    }
+    if matches!(p.nth(m), CLASS_KW | ENUM_KW) || p.nth_at_ckw(m, RECORD_KW) {
+        let mut open = m + 1;
+        loop {
+            match p.nth(open) {
+                L_BRACE => return ecj_skip_braces(p, open),
+                EOF | SEMICOLON | R_BRACE => return None,
+                _ => open += 1,
+            }
+        }
+    }
+    let end = scan_type(p, m)?;
+    if !is_lax_ident(p.nth(end)) {
+        return None;
+    }
+    let start = end + 1;
+    if !matches!(p.nth(start), EQ | COMMA | SEMICOLON | L_BRACK | AT) {
+        return None;
+    }
+    let mut paren = 0i32;
+    let mut brace = 0i32;
+    let mut bracket = 0i32;
+    let mut t = start;
+    loop {
+        match p.nth(t) {
+            EOF => return None,
+            SEMICOLON if paren == 0 && brace == 0 && bracket == 0 => return Some(t + 1),
+            L_PAREN => paren += 1,
+            R_PAREN => {
+                paren -= 1;
+                if paren < 0 {
+                    return None;
+                }
+            }
+            L_BRACE => brace += 1,
+            R_BRACE => {
+                if brace == 0 {
+                    return None;
+                }
+                brace -= 1;
+            }
+            L_BRACK => bracket += 1,
+            R_BRACK => {
+                bracket -= 1;
+                if bracket < 0 {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+        t += 1;
+    }
+}
+
+fn ecj_throws_method_body_recovery(p: &Parser<'_>, next: usize) -> Option<EcjThrowsBodyRecovery> {
+    let mut n = next;
+    let mut last_semi = None;
+    loop {
+        match p.nth(n) {
+            EOF | R_BRACE => return None,
+            _ => {}
+        }
+        let Some(after) = ecj_throws_local_statement_end(p, n) else {
+            let anchor = last_semi?;
+            let static_block = if p.nth_at(n, STATIC_KW)
+                && p.nth_at(n + 1, L_BRACE)
+                && let Some(after_static) = ecj_skip_braces(p, n + 1)
+            {
+                Some((after_static, after_static - 1))
+            } else {
+                None
+            };
+            return Some(EcjThrowsBodyRecovery {
+                anchor,
+                static_block,
+            });
+        };
+        last_semi = (p.nth(after - 1) == SEMICOLON).then_some(after - 1);
+        n = after;
+    }
+}
+
+fn ecj_throws_static_method_duplicate(p: &Parser<'_>, after_static: usize) -> bool {
+    p.nth(after_static) != AT && starts_ecj_method_member_at(p, after_static)
+}
+
 fn ecj_skip_braces(p: &Parser<'_>, open: usize) -> Option<usize> {
     let mut depth = 0usize;
     let mut n = open;
@@ -2646,6 +2758,7 @@ fn method_declarator_rest(
                 .iter()
                 .any(|(_, error)| super::types::fused_diamond_error(error));
     }
+    let mut skip_final_block = false;
     if fused_throws
         && p.ecj
         && !is_constructor
@@ -2681,6 +2794,42 @@ fn method_declarator_rest(
                 );
                 push_delete_token(p, p.nth_range(static_close), "}");
             }
+            if ecj_throws_static_method_duplicate(p, after_static) {
+                push_delete_token(p, p.nth_range(static_close), "}");
+            }
+        } else if let Some(recovery) = ecj_throws_method_body_recovery(p, next) {
+            push_delete_token(p, p.nth_range(body_close), "}");
+            p.push_error_force_args(
+                p.nth_range(recovery.anchor),
+                messages::INSERT_TO_COMPLETE,
+                vec!["}".to_string(), "MethodBody".to_string()],
+            );
+            if let Some((after_static, static_close)) = recovery.static_block {
+                push_delete_token(p, p.nth_range(static_close), "}");
+                if ecj_throws_static_method_duplicate(p, after_static) {
+                    push_delete_token(p, p.nth_range(static_close), "}");
+                }
+            }
+        } else if p.nth(next) == FINAL_KW
+            && p.nth_at(next + 1, L_BRACE)
+            && let Some(after_final) = ecj_skip_braces(p, next + 1)
+            && !ecj_throws_static_method_duplicate(p, after_final)
+            && let Some(anchor) = member_prev.or(p.ecj_class_brace)
+            && let Some(scope) = body_insert_name(body_kind)
+        {
+            p.push_error_force_args(
+                anchor,
+                messages::INSERT_TO_COMPLETE,
+                vec!["}".to_string(), scope.to_string()],
+            );
+            p.push_error_force(
+                merapi_span::TextRange::new(
+                    p.nth_range(body_close).start(),
+                    p.nth_range(next).end(),
+                ),
+                messages::DELETE_TOKENS,
+            );
+            skip_final_block = true;
         } else if ecj_throws_class_body_recovery(p, next)
             && let Some(anchor) = member_prev.or(p.ecj_class_brace)
             && let Some(scope) = body_insert_name(body_kind)
@@ -2700,6 +2849,11 @@ fn method_declarator_rest(
     }
     if p.at(L_BRACE) {
         block_named(p, "MethodBody", "MethodBody");
+        if skip_final_block && p.at(FINAL_KW) && p.nth_at(1, L_BRACE) {
+            let t = p.start();
+            p.bump(FINAL_KW);
+            t.complete(p, ERROR);
+        }
         if abandon && p.at(EOF) {
             p.note_error(p.current_range());
         }

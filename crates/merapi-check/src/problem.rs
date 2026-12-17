@@ -344,6 +344,17 @@ fn bound_has_diamond(ty: &ast::Type) -> bool {
     })
 }
 
+fn bound_kept_for_stub(ty: &ast::Type) -> bool {
+    if !bound_has_diamond(ty) {
+        return true;
+    }
+    matches!(
+        ty,
+        ast::Type::ClassType(ct)
+            if ct.type_arguments().is_some_and(|args| args.is_diamond())
+    )
+}
+
 fn type_bounds(params: ast::TypeParameters) -> FxHashMap<String, String> {
     let mut out = FxHashMap::default();
     for param in params.params() {
@@ -351,7 +362,7 @@ fn type_bounds(params: ast::TypeParameters) -> FxHashMap<String, String> {
             let bound = param
                 .bounds()
                 .into_iter()
-                .find(|ty| !bound_has_diamond(ty))
+                .find(bound_kept_for_stub)
                 .map(|t| t.syntax().text().to_string());
             if let Some(bound) = bound {
                 out.insert(name.text().to_string(), bound);
@@ -1089,13 +1100,15 @@ fn resolved_qualified_internal(
             if !visible_from_package(model, &candidate, package) {
                 continue;
             }
-            if let Some(Some(count)) = head.arg_counts.last()
-                && *count > 0
-                && let Ok(info) = model.complete(class)
-            {
-                let params = info.type_params.len();
-                if params == 0 || params != *count {
+            if let Some(Some(count)) = head.arg_counts.last() {
+                if *count == 0 {
                     return None;
+                }
+                if let Ok(info) = model.complete(class) {
+                    let params = info.type_params.len();
+                    if params == 0 || params != *count {
+                        return None;
+                    }
                 }
             }
             return Some(candidate);
@@ -1156,7 +1169,11 @@ fn slot_erasure(
                     match simple_bound_class(model, imports, package, &segments[0]) {
                         Some(class) => {
                             if parameterized {
-                                let args = arg_counts.last().copied().flatten().unwrap_or(0);
+                                let count = arg_counts.last().copied().flatten();
+                                if count == Some(0) {
+                                    return Some(format!("{prefix}Ljava/lang/Object;"));
+                                }
+                                let args = count.unwrap_or(0);
                                 let params = model
                                     .complete(class)
                                     .map(|i| i.type_params.len())

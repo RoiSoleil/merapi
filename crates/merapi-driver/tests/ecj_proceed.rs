@@ -780,7 +780,7 @@ fn missing_intersection_bounds_keep_their_names_in_problem_stubs() {
     let Some(run) = compile_case(
         &[(
             "C.java",
-            "class Sub { static class Inner<X> {} }\nclass C<T extends Sub.Inner<> & java.io.Serializable> { void m(T t) {} }\nclass D<T extends Missing & java.io.Serializable> { void m(T t) {} }\nclass E<T extends Missing & java.lang.Runnable & java.io.Serializable> { void m(T t) {} }\n",
+            "class Sub { static class Inner<X> {} }\nclass C<T extends Sub.Inner<> & java.io.Serializable> { void m(T t) {} }\nclass D<T extends Missing & java.io.Serializable> { void m(T t) {} }\nclass E<T extends Missing & java.lang.Runnable & java.io.Serializable> { void m(T t) {} }\nclass F<T extends Sub.Missing & java.io.Serializable> { void m(T t) {} }\nclass G<T extends java.lang.Missing & java.io.Serializable> { void m(T t) {} }\nclass H<T extends Missing.Inner & java.io.Serializable> { void m(T t) {} }\nclass I<T extends Missing<> & java.io.Serializable> { void m(T t) {} }\nclass J<T extends java.lang.Missing.Inner & java.io.Serializable> { void m(T t) {} }\nclass K<T extends java.Missing & java.io.Serializable> { void m(T t) {} }\nclass L<T extends Sub.Missing> { void m(T t) {} }\nclass M<T extends java.lang.Missing> { void m(T t) {} }\nclass N<T extends Missing.Inner> { void m(T t) {} }\nclass O<T extends Missing<> > { void m(T t) {} }\nclass P { <T extends Missing<> & java.io.Serializable> void m(T t) {} }\n",
         )],
         true,
     ) else {
@@ -799,6 +799,67 @@ fn missing_intersection_bounds_keep_their_names_in_problem_stubs() {
         class_signature(&run.classes["E.class"]).as_deref(),
         Some("<T:LMissing;:Ljava/lang/Runnable;:Ljava/io/Serializable;>Ljava/lang/Object;")
     );
+    assert_eq!(
+        class_signature(&run.classes["F.class"]).as_deref(),
+        Some("<T::Ljava/io/Serializable;>Ljava/lang/Object;")
+    );
+    assert_eq!(
+        class_signature(&run.classes["G.class"]).as_deref(),
+        Some("<T:Ljava/lang/Missing;:Ljava/io/Serializable;>Ljava/lang/Object;")
+    );
+    assert_eq!(
+        class_signature(&run.classes["H.class"]).as_deref(),
+        Some("<T:LMissing/Inner;:Ljava/io/Serializable;>Ljava/lang/Object;")
+    );
+    assert_eq!(
+        class_signature(&run.classes["I.class"]).as_deref(),
+        Some("<T:LMissing<>;:Ljava/io/Serializable;>Ljava/lang/Object;")
+    );
+    assert_eq!(
+        class_signature(&run.classes["J.class"]).as_deref(),
+        Some("<T:Ljava/lang/Missing/Inner;:Ljava/io/Serializable;>Ljava/lang/Object;")
+    );
+    assert_eq!(
+        class_signature(&run.classes["K.class"]).as_deref(),
+        Some("<T:Ljava/Missing;:Ljava/io/Serializable;>Ljava/lang/Object;")
+    );
+    assert_eq!(
+        class_signature(&run.classes["L.class"]).as_deref(),
+        Some("<T:Ljava/lang/Object;>Ljava/lang/Object;")
+    );
+    assert_eq!(
+        class_signature(&run.classes["M.class"]).as_deref(),
+        Some("<T:Ljava/lang/Missing;>Ljava/lang/Object;")
+    );
+    assert_eq!(
+        class_signature(&run.classes["N.class"]).as_deref(),
+        Some("<T:LMissing/Inner;>Ljava/lang/Object;")
+    );
+    assert_eq!(
+        class_signature(&run.classes["O.class"]).as_deref(),
+        Some("<T:LMissing<>;>Ljava/lang/Object;")
+    );
+    for (class, descriptor) in [
+        ("F.class", "(Ljava/lang/Object;)V"),
+        ("G.class", "(Ljava/lang/Missing;)V"),
+        ("H.class", "(LMissing/Inner;)V"),
+        ("I.class", "(LMissing;)V"),
+        ("J.class", "(Ljava/lang/Missing/Inner;)V"),
+        ("K.class", "(Ljava/Missing;)V"),
+        ("L.class", "(Ljava/lang/Object;)V"),
+        ("M.class", "(Ljava/lang/Missing;)V"),
+        ("N.class", "(LMissing/Inner;)V"),
+        ("O.class", "(LMissing;)V"),
+    ] {
+        let (_, methods) = members(&run.classes[class]);
+        assert_eq!(method(&methods, "m").1, descriptor, "{class}");
+    }
+    assert_eq!(
+        method_signature(&run.classes["P.class"], "m").as_deref(),
+        Some("<T:LMissing<>;:Ljava/io/Serializable;>(TT;)V")
+    );
+    let (_, methods) = members(&run.classes["P.class"]);
+    assert_eq!(method(&methods, "m").1, "(LMissing;)V");
 }
 
 #[test]

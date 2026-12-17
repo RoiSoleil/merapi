@@ -6332,16 +6332,12 @@ impl Sources {
                         if self.options.ecj.active
                             && !no_first_bound
                             && let ast::Type::ClassType(ct) = b
-                            && ct.qualifier().is_none()
-                            && ct.type_arguments().is_none()
-                            && let Some(tok) = ct.name()
                         {
-                            let name = ast::token_name(&tok).to_string();
-                            if !matches!(
-                                scope.lookup_type_in_scope(&name, ct.syntax()),
-                                Lookup::Found(_) | Lookup::TypeVar(..)
-                            ) {
-                                missing_first_bound = Some(Symbol::intern(&name));
+                            let (omit, missing) = scope.ecj_error_first_bound(ct);
+                            if omit {
+                                no_first_bound = true;
+                            } else if let Some(missing) = missing {
+                                missing_first_bound = Some(Symbol::intern(&missing));
                             }
                         }
                     }
@@ -10778,7 +10774,236 @@ impl TypeScope<'_> {
         first.clone()
     }
 
-    fn ecj_error_segment_type(&self, segs: &[&ast::ClassType], classes: &[ClassId]) -> Type {
+    fn ecj_error_first_bound(&self, ct: &ast::ClassType) -> (bool, Option<String>) {
+        let mut chain = vec![ct.clone()];
+        while let Some(q) = chain.last().and_then(|c| c.qualifier()) {
+            chain.push(q);
+        }
+        chain.reverse();
+        let mut names = Vec::with_capacity(chain.len());
+        for seg in &chain {
+            let Some(tok) = seg.name() else {
+                return (false, None);
+            };
+            names.push(ast::token_name(&tok).to_string());
+        }
+        let has_args = chain.iter().any(|seg| seg.type_arguments().is_some());
+        if chain.len() == 1 {
+            let seg = &chain[0];
+            let found = matches!(
+                self.lookup_type_in_scope(&names[0], ct.syntax()),
+                Lookup::Found(_) | Lookup::TypeVar(..)
+            );
+            if !has_args {
+                if found {
+                    return (false, None);
+                }
+                return (false, Some(names[0].clone()));
+            }
+            let Some(args) = seg.type_arguments() else {
+                return (false, None);
+            };
+            if args.is_diamond() {
+                if found {
+                    return (true, None);
+                }
+                return (false, Some(format!("{}<>", names[0])));
+            }
+            if found {
+                return (true, None);
+            }
+            return (false, None);
+        }
+        if has_args {
+            return (true, None);
+        }
+        let module = self.sources.files[self.file_index].module;
+        let first_is_type = matches!(
+            self.lookup_type_in_scope(&names[0], ct.syntax()),
+            Lookup::Found(_) | Lookup::TypeVar(..)
+        );
+        if first_is_type {
+            return (true, None);
+        }
+        let has_class_prefix = (1..=names.len()).any(|i| {
+            let internal = names[..i].join("/");
+            self.sources
+                .find(self.model, self.file_index, &internal)
+                .or_else(|| self.sources.class_named(module, &internal))
+                .is_some()
+        });
+        if has_class_prefix {
+            return (true, None);
+        }
+        let internal = names.join("/");
+        if self.model.package_prefix_exists(module, &internal) {
+            return (true, None);
+        }
+        (false, Some(internal))
+    }
+
+    fn ecj_error_missing_type(&self, internal: &str) -> Type {
+        let module = self.sources.files[self.file_index].module;
+        Type::class(self.model.enter_class(module, internal))
+    }
+
+    fn ecj_error_arg_type(&self, ty: &ast::Type) -> Option<Type> {
+        let resolved = self.resolve_type(ty, &mut Vec::new());
+        if !matches!(resolved, Type::Error) {
+            if matches!(resolved, Type::Primitive(_) | Type::Void) {
+                return None;
+            }
+            return Some(resolved);
+        }
+        match ty {
+            ast::Type::ArrayType(a) => {
+                let elem = a.element()?;
+                Some(Type::array(self.ecj_error_arg_type(&elem)?))
+            }
+            ast::Type::WildcardType(w) => {
+                let Some(bound) = w.bound() else {
+                    return Some(Type::Wildcard(std::sync::Arc::new(Wildcard::Unbounded)));
+                };
+                let bound = self.ecj_error_arg_type(&bound)?;
+                let wildcard = match w.bound_kind() {
+                    Some(SUPER_KW) => Wildcard::Super(bound),
+                    _ => Wildcard::Extends(bound),
+                };
+                Some(Type::Wildcard(std::sync::Arc::new(wildcard)))
+            }
+            ast::Type::ClassType(ct) => self.ecj_error_arg_class_type(ct),
+            _ => None,
+        }
+    }
+
+    fn ecj_error_arg_class_type(&self, ct: &ast::ClassType) -> Option<Type> {
+        let mut chain = vec![ct.clone()];
+        while let Some(q) = chain.last().and_then(|c| c.qualifier()) {
+            chain.push(q);
+        }
+        chain.reverse();
+        let mut names = Vec::with_capacity(chain.len());
+        for seg in &chain {
+            let tok = seg.name()?;
+            names.push(ast::token_name(&tok).to_string());
+        }
+        let has_args = chain.iter().any(|seg| seg.type_arguments().is_some());
+        let module = self.sources.files[self.file_index].module;
+        if chain.len() == 1 {
+            let seg = &chain[0];
+            return match self.lookup_type_in_scope(&names[0], ct.syntax()) {
+                Lookup::Found(class) => {
+                    let args = self.ecj_error_segment_args(seg, class)?;
+                    let outer = if self.sources.has_outer_instance(self.model, class) {
+                        self.implicit_outer(class, ct.syntax(), true)
+                    } else {
+                        None
+                    };
+                    Some(Type::parameterized(class, args, outer))
+                }
+                Lookup::TypeVar(..) => None,
+                _ => {
+                    let phantom = self
+                        .with_force_preserve(|| self.resolve_generic_class(ct, &mut Vec::new()).0);
+                    let class = phantom.class_id()?;
+                    let Some(args) = seg.type_arguments() else {
+                        return Some(Type::class(class));
+                    };
+                    if args.is_diamond() {
+                        return Some(Type::class(class));
+                    }
+                    let mut out = Vec::new();
+                    for arg in args.args() {
+                        out.push(self.ecj_error_arg_type(&arg)?);
+                    }
+                    if out.is_empty() {
+                        Some(Type::class(class))
+                    } else {
+                        Some(Type::parameterized(class, out, None))
+                    }
+                }
+            };
+        }
+        let first_is_type = matches!(
+            self.lookup_type_in_scope(&names[0], ct.syntax()),
+            Lookup::Found(_) | Lookup::TypeVar(..)
+        );
+        let mut pkg_len = 0usize;
+        if !first_is_type {
+            for i in 1..=names.len() {
+                if self
+                    .model
+                    .package_prefix_exists(module, &names[..i].join("/"))
+                {
+                    pkg_len = i;
+                } else {
+                    break;
+                }
+            }
+        }
+        let class_start = if first_is_type {
+            let Lookup::Found(class) = self.lookup_type_in_scope(&names[0], ct.syntax()) else {
+                return None;
+            };
+            Some((0usize, class))
+        } else if pkg_len > 0 && pkg_len < names.len() {
+            (pkg_len + 1..=names.len()).find_map(|k| {
+                let internal = names[..k].join("/");
+                self.sources
+                    .find(self.model, self.file_index, &internal)
+                    .or_else(|| self.sources.class_named(module, &internal))
+                    .map(|class| (k - 1, class))
+            })
+        } else {
+            None
+        };
+        match class_start {
+            Some((start, first)) => {
+                if !has_args {
+                    return None;
+                }
+                let segs: Vec<ast::ClassType> = chain[start..].to_vec();
+                let mut classes = vec![first];
+                for seg in segs.iter().skip(1) {
+                    let tok = seg.name()?;
+                    let seg_name = ast::token_name(&tok).to_string();
+                    let class = self.member_type(*classes.last()?, &seg_name)?;
+                    classes.push(class);
+                }
+                let seg_refs: Vec<&ast::ClassType> = segs.iter().collect();
+                self.ecj_error_segment_type_opt(&seg_refs, &classes, true)
+            }
+            None => {
+                if has_args || pkg_len == names.len() {
+                    return None;
+                }
+                Some(self.ecj_error_missing_type(&names.join("/")))
+            }
+        }
+    }
+
+    fn ecj_error_segment_args(&self, seg: &ast::ClassType, class: ClassId) -> Option<Vec<Type>> {
+        let args = seg.type_arguments()?;
+        if args.is_diamond() {
+            return None;
+        }
+        let nodes: Vec<ast::Type> = args.args().collect();
+        if nodes.is_empty() || nodes.len() != self.param_count(class) {
+            return None;
+        }
+        let mut out = Vec::with_capacity(nodes.len());
+        for node in &nodes {
+            out.push(self.ecj_error_arg_type(node)?);
+        }
+        Some(out)
+    }
+
+    fn ecj_error_segment_type_opt(
+        &self,
+        segs: &[&ast::ClassType],
+        classes: &[ClassId],
+        strict: bool,
+    ) -> Option<Type> {
         let mut current = Type::Error;
         for (idx, seg) in segs.iter().enumerate() {
             let class = classes[idx];
@@ -10795,12 +11020,14 @@ impl TypeScope<'_> {
             } else {
                 None
             };
-            let args = match seg.type_arguments() {
-                Some(args) if !args.is_diamond() => self
-                    .type_args(&args, &mut Vec::new())
-                    .filter(|args| args.len() == self.param_count(class))
-                    .unwrap_or_default(),
-                _ => Vec::new(),
+            let args = match self.ecj_error_segment_args(seg, class) {
+                Some(args) => args,
+                None => {
+                    if strict && seg.type_arguments().is_some() {
+                        return None;
+                    }
+                    Vec::new()
+                }
             };
             current = match (args.is_empty(), outer) {
                 (true, None) => Type::class(class),
@@ -10809,7 +11036,45 @@ impl TypeScope<'_> {
                 (false, Some(o)) => Type::parameterized(class, args, Some(o)),
             };
         }
-        current
+        Some(current)
+    }
+
+    fn ecj_error_segment_type(&self, segs: &[&ast::ClassType], classes: &[ClassId]) -> Type {
+        self.ecj_error_segment_type_opt(segs, classes, false)
+            .unwrap_or(Type::Error)
+    }
+
+    fn ecj_error_display_base(&self, class: ClassId, outer: &Option<Type>) -> String {
+        if let Some(outer) = outer {
+            let types = Types::new(self.model, &self.sources.syms);
+            format!(
+                "{}.{}",
+                self.ecj_diamond_outer(outer),
+                types.simple_name(class)
+            )
+        } else if self.sources.class_index(class).is_some() {
+            self.ecj_short_class_name(class)
+        } else {
+            crate::unused::Short(self.model).raw_short(class)
+        }
+    }
+
+    fn ecj_error_shown(
+        &self,
+        ct: &ast::ClassType,
+        class: ClassId,
+        outer: &Option<Type>,
+        vars: &[String],
+        ty: &Type,
+    ) -> String {
+        if let Some(c) = ty.as_class().filter(|c| !c.args.is_empty()) {
+            let base = self.ecj_error_display_base(class, outer);
+            let short = crate::unused::Short(self.model);
+            let args: Vec<String> = c.args.iter().map(|a| short.short_type(a)).collect();
+            format!("{base}<{}>", args.join(","))
+        } else {
+            self.ecj_diamond_name(ct, class, outer, vars)
+        }
     }
 
     fn ecj_error_class_type(&self, ct: &ast::ClassType) -> Option<(Type, String, bool)> {
@@ -10845,13 +11110,23 @@ impl TypeScope<'_> {
                             })
                             .unwrap_or_default()
                     };
-                    let shown = self.ecj_diamond_name(ct, class, &outer, &vars);
-                    let ty = match &outer {
-                        Some(o) if self.sources.has_outer_instance(self.model, class) => {
-                            Type::parameterized(class, Vec::new(), Some(o.clone()))
+                    let args = self.ecj_error_segment_args(ct, class).unwrap_or_default();
+                    let ty = if !args.is_empty() {
+                        match &outer {
+                            Some(o) if self.sources.has_outer_instance(self.model, class) => {
+                                Type::parameterized(class, args, Some(o.clone()))
+                            }
+                            _ => Type::parameterized(class, args, None),
                         }
-                        _ => Type::class(class),
+                    } else {
+                        match &outer {
+                            Some(o) if self.sources.has_outer_instance(self.model, class) => {
+                                Type::parameterized(class, Vec::new(), Some(o.clone()))
+                            }
+                            _ => Type::class(class),
+                        }
                     };
+                    let shown = self.ecj_error_shown(ct, class, &outer, &vars, &ty);
                     Some((ty, shown, false))
                 }
                 _ => Some((Type::Error, name, true)),
@@ -10937,7 +11212,7 @@ impl TypeScope<'_> {
                 })
                 .unwrap_or_default()
         };
-        let shown = self.ecj_diamond_name(ct, leaf, &outer, &vars);
+        let shown = self.ecj_error_shown(ct, leaf, &outer, &vars, &ty);
         Some((ty, shown, false))
     }
 
