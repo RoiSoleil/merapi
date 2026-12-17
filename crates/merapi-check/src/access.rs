@@ -360,6 +360,7 @@ impl Scan<'_> {
                 self.env
                     .lower
                     .get(&(method.owner, method.name, method.descriptor))
+            && code > 1
         {
             self.found.push((
                 pos,
@@ -450,6 +451,24 @@ impl Scan<'_> {
                     *kind == InvokeKind::Special,
                 ) {
                     self.found.push((e.pos, k.at(e.pos, 0), DEREF, Extra::None));
+                }
+                if let Some(&(code, pos)) =
+                    self.env
+                        .lower
+                        .get(&(method.owner, method.name, method.descriptor))
+                    && code == 1
+                {
+                    self.found.push((
+                        pos,
+                        Key {
+                            member: *method,
+                            method: true,
+                            is_static: true,
+                            site: None,
+                        },
+                        code,
+                        Extra::None,
+                    ));
                 }
                 self.defer(args, start..after_args, e.pos, false);
                 return;
@@ -1077,17 +1096,8 @@ impl Rewrite<'_> {
                         let mut args = recv;
                         let value = *value;
                         let value = match (operand, &value.ty) {
-                            (Operand::String, Type::Primitive(p)) => {
-                                let p = *p;
-                                let vpos = value.pos;
-                                Expr::new(
-                                    ExprKind::Box {
-                                        expr: Box::new(value),
-                                        prim: p,
-                                    },
-                                    Type::class(self.box_class(p)),
-                                    vpos,
-                                )
+                            (Operand::String, Type::Primitive(_)) => {
+                                crate::lower::string_value_of(self.model, value)
                             }
                             _ => value,
                         };

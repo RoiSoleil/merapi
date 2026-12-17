@@ -135,6 +135,7 @@ struct Access {
 enum AccessKind {
     Method,
     Read,
+    StaticRead,
     Assign,
     Compound(BinaryOp, Operand),
     IncDec(bool, bool, PrimitiveType),
@@ -184,6 +185,34 @@ pub fn descriptor_types(model: &Model, owner: Option<ClassId>, desc: &str) -> (V
     }
     let ret = one(model, owner, desc.get(i + 1..).unwrap_or("V")).0;
     (params, ret)
+}
+
+pub(crate) fn string_value_of(model: &Model, v: Expr) -> Expr {
+    let Type::Primitive(p) = v.ty else {
+        return v;
+    };
+    let string = model
+        .find("java/lang/String")
+        .unwrap_or_else(|| model.object_class());
+    let pos = v.pos;
+    let descriptor = format!("({})Ljava/lang/String;", p.descriptor());
+    Expr::new(
+        ExprKind::Invoke {
+            kind: InvokeKind::Static,
+            receiver: None,
+            method: MemberRef {
+                owner: string,
+                name: Symbol::intern("valueOf"),
+                descriptor: Symbol::intern(&descriptor),
+                owner_is_interface: false,
+            },
+            args: vec![v],
+            thrown: Box::new([]),
+            param_types: vec![Type::Primitive(p)].into_boxed_slice(),
+        },
+        Type::class(string),
+        pos,
+    )
 }
 
 struct Alias {
@@ -442,6 +471,26 @@ impl Rewriter<'_> {
         Some((class, owner, *field))
     }
 
+    fn qualified_super_static_field(&self, e: &Expr) -> Option<(ClassId, usize, MemberRef)> {
+        let ExprKind::Seq { first, then } = &e.kind else {
+            return None;
+        };
+        let ExprKind::OuterThis { class } = first.kind else {
+            return None;
+        };
+        if first.ty.class_id() == Some(class) {
+            return None;
+        }
+        let ExprKind::StaticField { field, .. } = &then.kind else {
+            return None;
+        };
+        if then.constant.is_some() {
+            return None;
+        }
+        let owner = *self.index.get(&class)?;
+        Some((class, owner, *field))
+    }
+
     fn is_super_receiver(&self, ctx: &Ctx<'_>, r: &Expr) -> bool {
         match &r.kind {
             ExprKind::This => r.ty != self.class_type(ctx.class),
@@ -550,6 +599,57 @@ impl Rewriter<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn qualified_super_static_access(
+        &mut self,
+        ctx: &Ctx<'_>,
+        e: &mut Expr,
+        class: ClassId,
+        owner: usize,
+        target: MemberRef,
+        pos: TextSize,
+        mut receiver: Expr,
+    ) {
+        let n = self.access_count[owner];
+        self.access_count[owner] += 1;
+        let name = Symbol::intern(&format!("access${n}01"));
+        let descriptor = Symbol::intern(&format!("(){}", target.descriptor));
+        let ret = e.ty.clone();
+        self.accesses.push(Access {
+            owner,
+            name,
+            pos,
+            code: 1,
+            descriptor,
+            target,
+            params: Vec::new(),
+            ret: ret.clone(),
+            kind: AccessKind::StaticRead,
+        });
+        self.expr(ctx, &mut receiver);
+        let call = Expr::new(
+            ExprKind::Invoke {
+                kind: InvokeKind::Static,
+                receiver: None,
+                method: MemberRef {
+                    owner: class,
+                    name,
+                    descriptor,
+                    owner_is_interface: false,
+                },
+                args: Vec::new(),
+                thrown: Box::new([]),
+                param_types: Box::new([]),
+            },
+            ret,
+            pos,
+        );
+        e.kind = ExprKind::Seq {
+            first: Box::new(receiver),
+            then: Box::new(call),
+        };
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn qualified_super_access(
         &mut self,
         ctx: &Ctx<'_>,
@@ -595,7 +695,9 @@ impl Rewriter<'_> {
                 }
                 _ => e.ty.clone(),
             };
-            if let (Type::Class(_), Type::Primitive(prim)) = (&ty, &v.ty) {
+            if matches!(kind, AccessKind::Compound(_, Operand::String)) {
+                v = string_value_of(self.model, v);
+            } else if let (Type::Class(_), Type::Primitive(prim)) = (&ty, &v.ty) {
                 let prim = *prim;
                 let boxed = self
                     .model
@@ -801,6 +903,17 @@ impl Rewriter<'_> {
                 r,
                 None,
             );
+            return;
+        }
+        if !lvalue
+            && e.constant.is_none()
+            && let Some((class, owner, target)) = self.qualified_super_static_field(e)
+        {
+            let pos = e.pos;
+            let ExprKind::Seq { first, .. } = std::mem::replace(&mut e.kind, ExprKind::Null) else {
+                unreachable!();
+            };
+            self.qualified_super_static_access(ctx, e, class, owner, target, pos, *first);
             return;
         }
         if !lvalue && self.in_lambda == 0 {
@@ -1958,16 +2071,19 @@ pub fn lower_nest(
         let unit = &mut units[a.owner];
         let pos = unit.decl_pos;
         let owner_ty = Type::class(unit.class);
-        let mut locals = vec![LocalVar {
-            name: Symbol::intern("x0"),
-            ty: owner_ty.clone(),
-            pos,
-            synthetic: false,
-            is_final: false,
-            kind: VarKind::Param,
-            annos: Vec::new(),
-            decl_annos: Vec::new(),
-        }];
+        let mut locals = Vec::new();
+        if !matches!(a.kind, AccessKind::StaticRead) {
+            locals.push(LocalVar {
+                name: Symbol::intern("x0"),
+                ty: owner_ty.clone(),
+                pos,
+                synthetic: false,
+                is_final: false,
+                kind: VarKind::Param,
+                annos: Vec::new(),
+                decl_annos: Vec::new(),
+            });
+        }
         for (i, p) in a.params.iter().enumerate() {
             locals.push(LocalVar {
                 name: Symbol::intern(&format!("x{}", i + 1)),
@@ -2024,6 +2140,15 @@ pub fn lower_nest(
             ))
         };
         let call = match a.kind {
+            AccessKind::StaticRead => Expr::new(
+                ExprKind::StaticField {
+                    field: a.target,
+                    named: false,
+                    simple: false,
+                },
+                a.ret.clone(),
+                pos,
+            ),
             AccessKind::Read => field(receiver),
             AccessKind::Assign => Expr::new(
                 ExprKind::Assign {

@@ -172,6 +172,14 @@ fn class_file_details_match_javac() {
         .unwrap();
     assert!(run.status.success());
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "5 fc 8 5 fc");
+    let run = Command::new(jdk.java())
+        .arg("-cp")
+        .arg(work.path().join("merapi-out"))
+        .arg("pool.superstatic.Sub")
+        .output()
+        .unwrap();
+    assert!(run.status.success());
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "5 6 o7");
 }
 
 #[test]

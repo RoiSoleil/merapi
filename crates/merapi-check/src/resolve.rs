@@ -978,14 +978,20 @@ impl Attr<'_, '_> {
             let has_constant = constant.is_some();
             e.constant = constant;
             match receiver {
-                Some(r) if !is_super || has_constant => Expr::new(
-                    ExprKind::Seq {
-                        first: Box::new(r),
-                        then: Box::new(e.clone()),
-                    },
-                    e.ty.clone(),
-                    pos,
-                ),
+                Some(r)
+                    if !is_super
+                        || has_constant
+                        || matches!(r.kind, ExprKind::OuterThis { .. }) =>
+                {
+                    Expr::new(
+                        ExprKind::Seq {
+                            first: Box::new(r),
+                            then: Box::new(e.clone()),
+                        },
+                        e.ty.clone(),
+                        pos,
+                    )
+                }
                 _ => e,
             }
         } else {

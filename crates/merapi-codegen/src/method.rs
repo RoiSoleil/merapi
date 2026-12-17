@@ -2942,7 +2942,17 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 } else {
                     self.gen_expr(first);
                     self.pop_value(&first.ty);
-                    self.gen_expr(then);
+                    if let ExprKind::StaticField { .. } = &then.kind
+                        && let Some(c) = &then.constant
+                    {
+                        self.push_const(c, &then.ty);
+                        if !then.annos.is_empty() {
+                            let at = self.here();
+                            self.record_annos(then, at);
+                        }
+                    } else {
+                        self.gen_expr(then);
+                    }
                 }
             }
             ExprKind::Assign { .. } | ExprKind::CompoundAssign { .. } | ExprKind::IncDec { .. } => {
