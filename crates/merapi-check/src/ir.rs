@@ -725,6 +725,14 @@ impl Initializer {
 }
 
 #[derive(Clone, Debug)]
+pub struct LowerAccess {
+    pub name: Symbol,
+    pub descriptor: Symbol,
+    pub code: u32,
+    pub pos: TextSize,
+}
+
+#[derive(Clone, Debug)]
 pub struct ClassUnit {
     pub class: ClassId,
     pub name: Symbol,
@@ -736,6 +744,7 @@ pub struct ClassUnit {
     pub initializers: Vec<Initializer>,
     pub constant_inits: Vec<(TextSize, Expr)>,
     pub pruned_refs: bool,
+    pub lower_accesses: Vec<LowerAccess>,
     pub init_order: Vec<InitEntry>,
     pub uses_assert: bool,
     pub assertions: Option<InterfaceAssertions>,

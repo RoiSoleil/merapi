@@ -331,6 +331,7 @@ impl Sources {
             }],
             constant_inits: Vec::new(),
             pruned_refs: true,
+            lower_accesses: Vec::new(),
             init_order: vec![InitEntry {
                 is_static: true,
                 pos: end_pos,

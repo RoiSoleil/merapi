@@ -140,6 +140,7 @@ struct Env<'a> {
     private: bool,
     access_ctors: &'a FxHashMap<MemberRef, MemberRef>,
     outer_this: rustc_hash::FxHashSet<ClassId>,
+    lower: FxHashMap<(ClassId, Symbol, Symbol), (u32, TextSize)>,
     decls: std::cell::RefCell<FxHashMap<(MemberRef, bool), Declared>>,
 }
 
@@ -353,6 +354,24 @@ impl Scan<'_> {
         if e.constant.is_some() && !self.prunes {
             self.prunes =
                 crate::lower::may_prune(e, self.current, Some(self.env.nest), !self.env.private);
+        }
+        if let ExprKind::Invoke { method, .. } = &e.kind
+            && let Some(&(code, pos)) =
+                self.env
+                    .lower
+                    .get(&(method.owner, method.name, method.descriptor))
+        {
+            self.found.push((
+                pos,
+                Key {
+                    member: *method,
+                    method: true,
+                    is_static: true,
+                    site: None,
+                },
+                code,
+                Extra::None,
+            ));
         }
         match &e.kind {
             ExprKind::Field {
@@ -1217,6 +1236,55 @@ impl Rewrite<'_> {
     }
 }
 
+fn rename_access_expr(e: &mut Expr, rename: &FxHashMap<(ClassId, Symbol, Symbol), Symbol>) {
+    match &mut e.kind {
+        ExprKind::Invoke {
+            method,
+            receiver,
+            args,
+            ..
+        } => {
+            if let Some(name) = rename.get(&(method.owner, method.name, method.descriptor)) {
+                method.name = *name;
+            }
+            if let Some(receiver) = receiver {
+                rename_access_expr(receiver, rename);
+            }
+            for a in args {
+                rename_access_expr(a, rename);
+            }
+        }
+        ExprKind::Lambda(l) => {
+            l.body
+                .stmts
+                .iter_mut()
+                .for_each(|s| rename_access_stmt(s, rename));
+        }
+        ExprKind::Switch(sw) => {
+            rename_access_expr(&mut sw.selector, rename);
+            for c in &mut sw.cases {
+                if let Some(g) = &mut c.guard {
+                    rename_access_expr(g, rename);
+                }
+                c.stmts
+                    .iter_mut()
+                    .for_each(|s| rename_access_stmt(s, rename));
+            }
+        }
+        ExprKind::Let { stmts, expr } => {
+            stmts.iter_mut().for_each(|s| rename_access_stmt(s, rename));
+            rename_access_expr(expr, rename);
+        }
+        _ => e.for_each_child_mut(&mut |c| rename_access_expr(c, rename)),
+    }
+}
+
+fn rename_access_stmt(s: &mut Stmt, rename: &FxHashMap<(ClassId, Symbol, Symbol), Symbol>) {
+    s.for_each_part_mut(&mut |e| rename_access_expr(e, rename), &mut |st| {
+        rename_access_stmt(st, rename)
+    });
+}
+
 fn accessor_body(model: &Model, a: &Accessor, pos: TextSize) -> MethodUnit {
     let key = a.key;
     let (params, ret) = descriptor_types(model, Some(a.owner), a.descriptor.as_str());
@@ -1428,6 +1496,12 @@ pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: 
     } else {
         Default::default()
     };
+    let mut lower: FxHashMap<(ClassId, Symbol, Symbol), (u32, TextSize)> = FxHashMap::default();
+    for u in units.iter() {
+        for a in &u.lower_accesses {
+            lower.insert((u.class, a.name, a.descriptor), (a.code, a.pos));
+        }
+    }
     let nest: Vec<ClassId> = units.iter().map(|u| u.class).collect();
     let env = Env {
         model,
@@ -1439,6 +1513,7 @@ pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: 
             .filter(|u| u.nest.has_outer_this)
             .map(|u| u.class)
             .collect(),
+        lower,
         decls: std::cell::RefCell::new(FxHashMap::default()),
     };
     let mut found = Vec::new();
@@ -1614,9 +1689,36 @@ pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: 
     let mut entered: Vec<(ClassId, Result<usize, MethodUnit>)> = Vec::new();
     let mut names: FxHashMap<(Key, u32), (Symbol, Symbol)> = FxHashMap::default();
     let mut bases: rustc_hash::FxHashSet<(MemberRef, bool, bool)> = Default::default();
+    let mut lower_renames: FxHashMap<(ClassId, Symbol, Symbol), Symbol> = FxHashMap::default();
+    let mut lower_seen: rustc_hash::FxHashSet<Key> = Default::default();
     for (_, key, code, extra) in found {
         let next = nums.len();
         let anum = *nums.entry(key).or_insert(next);
+        if env
+            .lower
+            .contains_key(&(key.member.owner, key.member.name, key.member.descriptor))
+        {
+            if !lower_seen.insert(key) {
+                continue;
+            }
+            let name = Symbol::intern(&format!("access${anum}{}{}", code / 10, code % 10));
+            lower_renames.insert(
+                (key.member.owner, key.member.name, key.member.descriptor),
+                name,
+            );
+            if let Some(unit) = units.iter_mut().find(|u| u.class == key.member.owner)
+                && let Some(idx) = unit.methods.iter().position(|m| {
+                    m.name == key.member.name
+                        && m.descriptor == key.member.descriptor
+                        && m.flags.contains(Flags::SYNTHETIC)
+                })
+            {
+                let mut body = unit.methods.remove(idx);
+                body.name = name;
+                entered.push((key.member.owner, Err(body)));
+            }
+            continue;
+        }
         if code == CTOR {
             if let Some(body) = ctor_bodies.remove(&key.member) {
                 entered.push((key.member.owner, Err(body)));
@@ -1698,6 +1800,26 @@ pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: 
                 b.stmts.iter_mut().for_each(|s| rw.stmt(s));
             }
             m.locals.extend(rw.temps.borrow_mut().drain(..));
+        }
+    }
+    if !lower_renames.is_empty() {
+        for u in units.iter_mut() {
+            for init in u.initializers.iter_mut() {
+                match init {
+                    Initializer::Field { value, .. } => rename_access_expr(value, &lower_renames),
+                    Initializer::Block { body, .. } => body
+                        .stmts
+                        .iter_mut()
+                        .for_each(|s| rename_access_stmt(s, &lower_renames)),
+                }
+            }
+            for m in u.methods.iter_mut() {
+                if let Some(b) = &mut m.body {
+                    b.stmts
+                        .iter_mut()
+                        .for_each(|s| rename_access_stmt(s, &lower_renames));
+                }
+            }
         }
     }
     let index: FxHashMap<ClassId, usize> = units

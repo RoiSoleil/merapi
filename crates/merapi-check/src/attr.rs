@@ -3522,6 +3522,7 @@ pub fn attribute_with<'a>(
         initializers,
         constant_inits,
         pruned_refs: true,
+        lower_accesses: Vec::new(),
         init_order,
         uses_assert: cx.uses_assert.get(),
         assertions: None,
