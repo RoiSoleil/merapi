@@ -3363,6 +3363,7 @@ fn lowered_method_ref(
         ] => x,
         _ => return None,
     };
+    let result_ty = &body.ty;
     while let ExprKind::CheckCast(inner) | ExprKind::Unbox { expr: inner, .. } = &body.kind {
         body = inner;
     }
@@ -3396,7 +3397,14 @@ fn lowered_method_ref(
             }
             let array = array
                 .map(|r| &r.ty)
-                .filter(|t| method.name.as_str() == "clone" && matches!(t, Type::Array(_)));
+                .filter(|t| method.name.as_str() == "clone" && matches!(t, Type::Array(_)))
+                .map(|t| {
+                    if matches!(result_ty, Type::Array(_)) {
+                        result_ty
+                    } else {
+                        t
+                    }
+                });
             Some((
                 NullMethodRef {
                     owner: method.owner,
