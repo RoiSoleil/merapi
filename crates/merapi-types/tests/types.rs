@@ -755,6 +755,7 @@ impl merapi_model::SourceCompleter for Nested {
                 requires_identity: false,
                 bound_diagnosed: false,
                 no_first_bound: false,
+                missing_first_bound: None,
             }]),
             generic_signature: true,
             fields: Box::new([]),

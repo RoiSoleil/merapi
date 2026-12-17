@@ -510,6 +510,7 @@ mod tests {
                     requires_identity: false,
                     bound_diagnosed: false,
                     no_first_bound: false,
+                    missing_first_bound: None,
                 })
                 .collect();
             Ok(ClassInfo {

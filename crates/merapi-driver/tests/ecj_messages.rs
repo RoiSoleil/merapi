@@ -19994,6 +19994,29 @@ fn fused_throws_clause_recovery_follows_the_next_member() {
     );
     assert!(lines.iter().any(|l| l == delete), "{lines:?}");
     assert!(!lines.iter().any(|l| l == insert_class), "{lines:?}");
+    for member in ["static { int z = 0; }", "static { int z = 0; } int y;"] {
+        let Some(lines) = compile(member) else {
+            return;
+        };
+        assert!(lines.iter().any(|l| l == syntax), "{member}: {lines:?}");
+        assert!(
+            lines
+                .iter()
+                .any(|l| l == "Syntax error on tokens, delete these tokens"),
+            "{member}: {lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l == "Syntax error, insert \"}\" to complete MethodBody"),
+            "{member}: {lines:?}"
+        );
+        assert!(lines.iter().any(|l| l == delete), "{member}: {lines:?}");
+        assert!(
+            !lines.iter().any(|l| l == insert_class),
+            "{member}: {lines:?}"
+        );
+    }
 }
 
 #[test]
@@ -20057,5 +20080,91 @@ fn fused_bound_annotation_method_target_skips_empty_decls_and_records() {
             .iter()
             .any(|l| l == "Type annotation is illegal for a method that returns void"),
         "{lines:?}"
+    );
+    let Some(lines) = ecj_problems(
+        &[
+            ("Ann.java", ann),
+            ("Sub.java", sub),
+            (
+                "T.java",
+                "record T(int x) { <U extends @TA Sub.Inner<>> void m() {} }\n",
+            ),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "Type annotation is illegal for a method that returns void",
+            "Syntax error on token \"<\", ? expected after this token",
+        ]
+    );
+}
+
+#[test]
+fn foreach_missing_package_and_invalid_argument_types_read_like_ecj() {
+    ecj_exact(
+        r#"class Sub { static class Plain {} static class Inner<X> {} }
+class T {
+    void m(Iterable<String> it) {
+        for (java.lang.Missing<> x : it) {}
+        for (java.lang.Missing.Inner<> y : it) {}
+        for (javax.Missing z : it) {}
+    }
+    void n(Iterable<Sub.Plain> it) { for (Sub.Plain<String> a : it) {} }
+    void o(Iterable<Sub.Inner<String>> it) { for (Sub.Inner<String,String> c : it) {} }
+    void p(Iterable<String> it) { for (java.lang.String<String> s : it) {} }
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 4)
+	for (java.lang.Missing<> x : it) {}
+	     ^^^^^^^^^^^^^^^^^
+java.lang.Missing cannot be resolved to a type
+----------
+2. ERROR in T.java (at line 4)
+	for (java.lang.Missing<> x : it) {}
+	                             ^^
+Type mismatch: cannot convert from element type String to java.lang.Missing
+----------
+3. ERROR in T.java (at line 5)
+	for (java.lang.Missing.Inner<> y : it) {}
+	     ^^^^^^^^^^^^^^^^^
+java.lang.Missing cannot be resolved to a type
+----------
+4. ERROR in T.java (at line 5)
+	for (java.lang.Missing.Inner<> y : it) {}
+	                                   ^^
+Type mismatch: cannot convert from element type String to java.lang.Missing
+----------
+5. ERROR in T.java (at line 6)
+	for (javax.Missing z : it) {}
+	     ^^^^^^^^^^^^^
+javax.Missing cannot be resolved to a type
+----------
+6. ERROR in T.java (at line 6)
+	for (javax.Missing z : it) {}
+	                       ^^
+Type mismatch: cannot convert from element type String to javax.Missing
+----------
+7. ERROR in T.java (at line 8)
+	void n(Iterable<Sub.Plain> it) { for (Sub.Plain<String> a : it) {} }
+	                                      ^^^^^^^^^
+The type Sub.Plain is not generic; it cannot be parameterized with arguments <String>
+----------
+8. ERROR in T.java (at line 9)
+	void o(Iterable<Sub.Inner<String>> it) { for (Sub.Inner<String,String> c : it) {} }
+	                                              ^^^^^^^^^
+Incorrect number of arguments for type Sub.Inner<X>; it cannot be parameterized with arguments <String, String>
+----------
+9. ERROR in T.java (at line 10)
+	void p(Iterable<String> it) { for (java.lang.String<String> s : it) {} }
+	                                   ^^^^^^^^^^^^^^^^
+The type String is not generic; it cannot be parameterized with arguments <String>
+----------
+9 problems (9 errors)
+"#,
     );
 }

@@ -2654,13 +2654,33 @@ fn method_declarator_rest(
         && !starts_ecj_method_member_at(p, 1)
     {
         let body_close = next - 1;
-        if p.nth(next) == STATIC_KW && p.nth_at(next + 1, L_BRACE) && p.nth_at(next + 2, R_BRACE) {
-            p.push_error_force_args(
-                p.nth_range(0),
-                messages::INSERT_TO_COMPLETE,
-                vec!["}".to_string(), "MethodBody".to_string()],
-            );
-            push_delete_token(p, p.nth_range(next + 2), "}");
+        if p.nth(next) == STATIC_KW
+            && p.nth_at(next + 1, L_BRACE)
+            && let Some(after_static) = ecj_skip_braces(p, next + 1)
+        {
+            let static_close = after_static - 1;
+            if static_close == next + 2 {
+                p.push_error_force_args(
+                    p.nth_range(0),
+                    messages::INSERT_TO_COMPLETE,
+                    vec!["}".to_string(), "MethodBody".to_string()],
+                );
+                push_delete_token(p, p.nth_range(static_close), "}");
+            } else {
+                p.push_error_force(
+                    merapi_span::TextRange::new(
+                        p.nth_range(body_close).start(),
+                        p.nth_range(next).end(),
+                    ),
+                    messages::DELETE_TOKENS,
+                );
+                p.push_error_force_args(
+                    p.nth_range(static_close),
+                    messages::INSERT_TO_COMPLETE,
+                    vec!["}".to_string(), "MethodBody".to_string()],
+                );
+                push_delete_token(p, p.nth_range(static_close), "}");
+            }
         } else if ecj_throws_class_body_recovery(p, next)
             && let Some(anchor) = member_prev.or(p.ecj_class_brace)
             && let Some(scope) = body_insert_name(body_kind)

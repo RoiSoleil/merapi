@@ -309,6 +309,7 @@ impl Types<'_> {
                     requires_identity: false,
                     bound_diagnosed: false,
                     no_first_bound: false,
+                    missing_first_bound: None,
                 });
             let class_bound = info.class_bound.as_ref().map(&rename);
             let interface_bounds = info
@@ -327,6 +328,7 @@ impl Types<'_> {
                     requires_identity: info.requires_identity,
                     bound_diagnosed: info.bound_diagnosed,
                     no_first_bound: info.no_first_bound,
+                    missing_first_bound: info.missing_first_bound,
                 },
             );
         }

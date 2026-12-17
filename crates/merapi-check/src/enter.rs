@@ -6215,6 +6215,7 @@ impl Sources {
                 requires_identity: false,
                 bound_diagnosed: false,
                 no_first_bound: false,
+                missing_first_bound: None,
             });
             if push_names {
                 scope.vars.push((name, id, false));
@@ -6228,6 +6229,7 @@ impl Sources {
             let mut interface_bounds = Vec::new();
             let mut bound_diagnosed = false;
             let mut no_first_bound = false;
+            let mut missing_first_bound = None;
             if bounds.is_empty() {
                 class_bound = Some(self.syms.object_type());
             }
@@ -6246,6 +6248,21 @@ impl Sources {
                                         | messages::TYPE_DOESNT_TAKE_PARAMS
                                 )
                             });
+                        if self.options.ecj.active
+                            && !no_first_bound
+                            && let ast::Type::ClassType(ct) = b
+                            && ct.qualifier().is_none()
+                            && ct.type_arguments().is_none()
+                            && let Some(tok) = ct.name()
+                        {
+                            let name = ast::token_name(&tok).to_string();
+                            if !matches!(
+                                scope.lookup_type_in_scope(&name, ct.syntax()),
+                                Lookup::Found(_) | Lookup::TypeVar(..)
+                            ) {
+                                missing_first_bound = Some(Symbol::intern(&name));
+                            }
+                        }
                     }
                     continue;
                 }
@@ -6371,6 +6388,7 @@ impl Sources {
             info.interface_bounds = interface_bounds.into_boxed_slice();
             info.bound_diagnosed = bound_diagnosed;
             info.no_first_bound = no_first_bound;
+            info.missing_first_bound = missing_first_bound;
         }
         ids
     }
@@ -10391,6 +10409,18 @@ impl TypeScope<'_> {
                 return names[..=i].join(".");
             }
         }
+        let mut pkg_len = 0;
+        for i in 1..=names.len() {
+            let package = names[..i].join("/");
+            if self.model.package_prefix_exists(module, &package) {
+                pkg_len = i;
+            } else {
+                break;
+            }
+        }
+        if pkg_len > 0 && names.len() > pkg_len {
+            return names[..=pkg_len].join(".");
+        }
         first.clone()
     }
 
@@ -10412,9 +10442,10 @@ impl TypeScope<'_> {
                 None
             };
             let args = match seg.type_arguments() {
-                Some(args) if !args.is_diamond() => {
-                    self.type_args(&args, &mut Vec::new()).unwrap_or_default()
-                }
+                Some(args) if !args.is_diamond() => self
+                    .type_args(&args, &mut Vec::new())
+                    .filter(|args| args.len() == self.param_count(class))
+                    .unwrap_or_default(),
                 _ => Vec::new(),
             };
             current = match (args.is_empty(), outer) {

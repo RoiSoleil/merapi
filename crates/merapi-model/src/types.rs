@@ -262,6 +262,7 @@ pub struct TypeVarInfo {
     pub requires_identity: bool,
     pub bound_diagnosed: bool,
     pub no_first_bound: bool,
+    pub missing_first_bound: Option<Symbol>,
 }
 
 impl TypeVarInfo {
@@ -629,7 +630,11 @@ pub fn write_type_parameters(vars: &[TypeVarId], cx: &dyn TypeContext, out: &mut
         };
         out.push_str(info.name.as_str());
         out.push(':');
-        if let Some(bound) = &info.class_bound
+        if let Some(missing) = &info.missing_first_bound {
+            out.push('L');
+            out.push_str(missing.as_str());
+            out.push(';');
+        } else if let Some(bound) = &info.class_bound
             && !(info.no_first_bound && !info.interface_bounds.is_empty())
         {
             bound.write_signature(cx, out);
@@ -698,6 +703,7 @@ mod tests {
             requires_identity: false,
             bound_diagnosed: false,
             no_first_bound: false,
+            missing_first_bound: None,
         };
         let cx = Cyclic(vec![info("T", 1), info("U", 0)]);
         assert_eq!(Type::TypeVar(var(0)).erasure(&cx), Type::class(ClassId(0)));

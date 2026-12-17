@@ -405,6 +405,7 @@ impl<'m> Reader<'m> {
                 requires_identity: false,
                 bound_diagnosed: false,
                 no_first_bound: false,
+                missing_first_bound: None,
             });
         }
         (start, self.type_vars.len())

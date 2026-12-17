@@ -759,7 +759,7 @@ fn diamond_intersection_bound_problem_stub_signature_like_ecj() {
 }
 
 #[test]
-fn missing_intersection_bound_keeps_its_class_bound_in_problem_stubs() {
+fn missing_intersection_bounds_keep_their_names_in_problem_stubs() {
     let Some(run) = compile_case(
         &[(
             "C.java",
@@ -776,12 +776,10 @@ fn missing_intersection_bound_keeps_its_class_bound_in_problem_stubs() {
     );
     assert_eq!(
         class_signature(&run.classes["D.class"]).as_deref(),
-        Some("<T:Ljava/lang/Object;:Ljava/io/Serializable;>Ljava/lang/Object;")
+        Some("<T:LMissing;:Ljava/io/Serializable;>Ljava/lang/Object;")
     );
     assert_eq!(
         class_signature(&run.classes["E.class"]).as_deref(),
-        Some(
-            "<T:Ljava/lang/Object;:Ljava/lang/Runnable;:Ljava/io/Serializable;>Ljava/lang/Object;"
-        )
+        Some("<T:LMissing;:Ljava/lang/Runnable;:Ljava/io/Serializable;>Ljava/lang/Object;")
     );
 }

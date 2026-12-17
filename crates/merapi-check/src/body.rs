@@ -240,9 +240,9 @@ pub fn method_with<'a>(
     attr.signature_types = true;
     match member {
         ast::Member::MethodDecl(m) => {
-            let target_void = !cx.info.flags.contains(Flags::RECORD)
-                && m.return_type()
-                    .is_some_and(|t| matches!(t, ast::Type::VoidType(_)));
+            let target_void = m
+                .return_type()
+                .is_some_and(|t| matches!(t, ast::Type::VoidType(_)));
             attr.validate_type_params(m.type_parameters());
             attr.note_fused_bound_annotation_errors(m.type_parameters(), target_void);
             if let Some(t) = m.return_type() {
