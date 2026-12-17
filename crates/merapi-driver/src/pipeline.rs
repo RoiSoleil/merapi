@@ -1335,6 +1335,9 @@ pub fn compile(
             host_pending = Some(pending);
             restart_with_host!();
         }
+        if probe.is_some() {
+            reporter.times.mark("probe");
+        }
         if syntax_errors
             && options.ecj.is_none()
             && options.should_stop.should_stop(CompileState::Enter, true)
