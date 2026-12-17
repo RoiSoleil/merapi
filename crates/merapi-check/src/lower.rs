@@ -129,13 +129,13 @@ struct Access {
     params: Vec<Type>,
     ret: Type,
     kind: AccessKind,
+    static_field: bool,
 }
 
 #[derive(Clone, Copy)]
 enum AccessKind {
     Method,
     Read,
-    StaticRead,
     Assign,
     Compound(BinaryOp, Operand),
     IncDec(bool, bool, PrimitiveType),
@@ -191,11 +191,15 @@ pub(crate) fn string_value_of(model: &Model, v: Expr) -> Expr {
     let Type::Primitive(p) = v.ty else {
         return v;
     };
+    let widened = match p {
+        PrimitiveType::Byte | PrimitiveType::Short => PrimitiveType::Int,
+        other => other,
+    };
     let string = model
         .find("java/lang/String")
         .unwrap_or_else(|| model.object_class());
     let pos = v.pos;
-    let descriptor = format!("({})Ljava/lang/String;", p.descriptor());
+    let descriptor = format!("({})Ljava/lang/String;", widened.descriptor());
     Expr::new(
         ExprKind::Invoke {
             kind: InvokeKind::Static,
@@ -208,7 +212,7 @@ pub(crate) fn string_value_of(model: &Model, v: Expr) -> Expr {
             },
             args: vec![v],
             thrown: Box::new([]),
-            param_types: vec![Type::Primitive(p)].into_boxed_slice(),
+            param_types: vec![Type::Primitive(widened)].into_boxed_slice(),
         },
         Type::class(string),
         pos,
@@ -491,6 +495,14 @@ impl Rewriter<'_> {
         Some((class, owner, *field))
     }
 
+    fn qualified_super_target(&self, target: &Expr) -> Option<(ClassId, usize, MemberRef, bool)> {
+        if let Some((class, owner, target)) = self.qualified_super_field(target) {
+            return Some((class, owner, target, false));
+        }
+        self.qualified_super_static_field(target)
+            .map(|(class, owner, target)| (class, owner, target, true))
+    }
+
     fn is_super_receiver(&self, ctx: &Ctx<'_>, r: &Expr) -> bool {
         match &r.kind {
             ExprKind::This => r.ty != self.class_type(ctx.class),
@@ -599,57 +611,6 @@ impl Rewriter<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn qualified_super_static_access(
-        &mut self,
-        ctx: &Ctx<'_>,
-        e: &mut Expr,
-        class: ClassId,
-        owner: usize,
-        target: MemberRef,
-        pos: TextSize,
-        mut receiver: Expr,
-    ) {
-        let n = self.access_count[owner];
-        self.access_count[owner] += 1;
-        let name = Symbol::intern(&format!("access${n}01"));
-        let descriptor = Symbol::intern(&format!("(){}", target.descriptor));
-        let ret = e.ty.clone();
-        self.accesses.push(Access {
-            owner,
-            name,
-            pos,
-            code: 1,
-            descriptor,
-            target,
-            params: Vec::new(),
-            ret: ret.clone(),
-            kind: AccessKind::StaticRead,
-        });
-        self.expr(ctx, &mut receiver);
-        let call = Expr::new(
-            ExprKind::Invoke {
-                kind: InvokeKind::Static,
-                receiver: None,
-                method: MemberRef {
-                    owner: class,
-                    name,
-                    descriptor,
-                    owner_is_interface: false,
-                },
-                args: Vec::new(),
-                thrown: Box::new([]),
-                param_types: Box::new([]),
-            },
-            ret,
-            pos,
-        );
-        e.kind = ExprKind::Seq {
-            first: Box::new(receiver),
-            then: Box::new(call),
-        };
-    }
-
-    #[allow(clippy::too_many_arguments)]
     fn qualified_super_access(
         &mut self,
         ctx: &Ctx<'_>,
@@ -662,6 +623,7 @@ impl Rewriter<'_> {
         pos: TextSize,
         mut receiver: Expr,
         value: Option<Expr>,
+        static_field: bool,
     ) {
         let n = self.access_count[owner];
         self.access_count[owner] += 1;
@@ -677,12 +639,12 @@ impl Rewriter<'_> {
             params: Vec::new(),
             ret: e.ty.clone(),
             kind,
+            static_field,
         });
         let class_ty = Type::class(class);
         let mut params = Vec::new();
-        let mut args = Vec::new();
+        let mut value_args = Vec::new();
         self.expr(ctx, &mut receiver);
-        args.push(receiver);
         if let Some(mut v) = value {
             self.expr(ctx, &mut v);
             let ty = match kind {
@@ -714,9 +676,12 @@ impl Rewriter<'_> {
                 );
             }
             params.push(ty);
-            args.push(v);
+            value_args.push(v);
         }
-        let mut descriptor = format!("(L{};", self.model.class_name(class));
+        let mut descriptor = String::from("(");
+        if !static_field {
+            descriptor.push_str(&format!("L{};", self.model.class_name(class)));
+        }
         for p in &params {
             descriptor.push_str(p.erasure(self.model).descriptor(self.model).as_str());
         }
@@ -733,22 +698,45 @@ impl Rewriter<'_> {
             params: params.clone(),
             ret: e.ty.clone(),
             kind,
+            static_field,
         };
-        let mut param_types = vec![class_ty];
+        let mut param_types = Vec::new();
+        if !static_field {
+            param_types.push(class_ty);
+        }
         param_types.extend(params);
-        e.kind = ExprKind::Invoke {
-            kind: InvokeKind::Static,
-            receiver: None,
-            method: MemberRef {
-                owner: class,
-                name,
-                descriptor,
-                owner_is_interface: false,
-            },
-            args,
-            thrown: Box::new([]),
-            param_types: param_types.into_boxed_slice(),
+        let mut args = value_args;
+        let seq_receiver = if static_field {
+            Some(receiver)
+        } else {
+            args.insert(0, receiver);
+            None
         };
+        let call = Expr::new(
+            ExprKind::Invoke {
+                kind: InvokeKind::Static,
+                receiver: None,
+                method: MemberRef {
+                    owner: class,
+                    name,
+                    descriptor,
+                    owner_is_interface: false,
+                },
+                args,
+                thrown: Box::new([]),
+                param_types: param_types.into_boxed_slice(),
+            },
+            e.ty.clone(),
+            pos,
+        );
+        if let Some(first) = seq_receiver {
+            e.kind = ExprKind::Seq {
+                first: Box::new(first),
+                then: Box::new(call),
+            };
+        } else {
+            e.kind = call.kind;
+        }
         if !matches!(kind, AccessKind::Method) && !e.ty.is_primitive() {
             let stored = descriptor_types(
                 self.model,
@@ -902,6 +890,7 @@ impl Rewriter<'_> {
                 pos,
                 r,
                 None,
+                false,
             );
             return;
         }
@@ -913,7 +902,19 @@ impl Rewriter<'_> {
             let ExprKind::Seq { first, .. } = std::mem::replace(&mut e.kind, ExprKind::Null) else {
                 unreachable!();
             };
-            self.qualified_super_static_access(ctx, e, class, owner, target, pos, *first);
+            self.qualified_super_access(
+                ctx,
+                e,
+                class,
+                owner,
+                target,
+                AccessKind::Read,
+                1,
+                pos,
+                *first,
+                None,
+                true,
+            );
             return;
         }
         if !lvalue && self.in_lambda == 0 {
@@ -1029,14 +1030,14 @@ impl Rewriter<'_> {
         }
         let write = match &e.kind {
             ExprKind::Assign { target, .. } => self
-                .qualified_super_field(target)
+                .qualified_super_target(target)
                 .map(|t| (t, AccessKind::Assign, ASSIGN_CODE + 1)),
             ExprKind::CompoundAssign {
                 op,
                 operand,
                 target,
                 value,
-            } => self.qualified_super_field(target).map(|t| {
+            } => self.qualified_super_target(target).map(|t| {
                 let long = crate::access::long_count(*op, value);
                 let code = crate::access::compound_code(*op, *operand, long) + 1;
                 (t, AccessKind::Compound(*op, *operand), code)
@@ -1046,7 +1047,7 @@ impl Rewriter<'_> {
                 increment,
                 prefix,
                 operand,
-            } => self.qualified_super_field(target).map(|t| {
+            } => self.qualified_super_target(target).map(|t| {
                 let code = match (*prefix, *increment) {
                     (true, true) => 4,
                     (true, false) => 6,
@@ -1061,7 +1062,7 @@ impl Rewriter<'_> {
             }),
             _ => None,
         };
-        if let Some(((class, owner, target), kind, code)) = write {
+        if let Some(((class, owner, target, static_field), kind, code)) = write {
             let (target_expr, value) = match std::mem::replace(&mut e.kind, ExprKind::Null) {
                 ExprKind::Assign { target, value }
                 | ExprKind::CompoundAssign { target, value, .. } => (*target, Some(*value)),
@@ -1071,9 +1072,22 @@ impl Rewriter<'_> {
             let pos = target_expr.pos;
             let r = match target_expr.kind {
                 ExprKind::Field { receiver, .. } => *receiver,
+                ExprKind::Seq { first, .. } => *first,
                 _ => unreachable!(),
             };
-            self.qualified_super_access(ctx, e, class, owner, target, kind, code, pos, r, value);
+            self.qualified_super_access(
+                ctx,
+                e,
+                class,
+                owner,
+                target,
+                kind,
+                code,
+                pos,
+                r,
+                value,
+                static_field,
+            );
             return;
         }
         if let ExprKind::Invoke {
@@ -1108,6 +1122,7 @@ impl Rewriter<'_> {
                     params,
                     ret,
                     kind: AccessKind::Method,
+                    static_field: false,
                 });
                 name
             };
@@ -2071,8 +2086,9 @@ pub fn lower_nest(
         let unit = &mut units[a.owner];
         let pos = unit.decl_pos;
         let owner_ty = Type::class(unit.class);
+        let static_field = a.static_field;
         let mut locals = Vec::new();
-        if !matches!(a.kind, AccessKind::StaticRead) {
+        if !static_field {
             locals.push(LocalVar {
                 name: Symbol::intern("x0"),
                 ty: owner_ty.clone(),
@@ -2085,8 +2101,9 @@ pub fn lower_nest(
             });
         }
         for (i, p) in a.params.iter().enumerate() {
+            let slot = if static_field { i } else { i + 1 };
             locals.push(LocalVar {
-                name: Symbol::intern(&format!("x{}", i + 1)),
+                name: Symbol::intern(&format!("x{}", slot)),
                 ty: p.clone(),
                 pos,
                 synthetic: false,
@@ -2132,64 +2149,115 @@ pub fn lower_nest(
             }
             Box::new(f)
         };
-        let local1 = || {
-            Box::new(Expr::new(
-                ExprKind::Local(LocalId(1)),
-                a.params[0].clone(),
-                pos,
-            ))
-        };
-        let call = match a.kind {
-            AccessKind::StaticRead => Expr::new(
+        let static_target = |ty: Type| {
+            Expr::new(
                 ExprKind::StaticField {
                     field: a.target,
                     named: false,
                     simple: false,
                 },
-                a.ret.clone(),
+                ty,
                 pos,
-            ),
-            AccessKind::Read => field(receiver),
-            AccessKind::Assign => Expr::new(
-                ExprKind::Assign {
-                    target: Box::new(field(receiver)),
-                    value: local1(),
-                },
-                a.ret.clone(),
+            )
+        };
+        let static_stored = || {
+            let ty = if a.ret.is_primitive() {
+                a.ret.clone()
+            } else {
+                descriptor_types(
+                    model,
+                    Some(a.target.owner),
+                    &format!("(){}", a.target.descriptor),
+                )
+                .1
+            };
+            Box::new(static_target(ty))
+        };
+        let local1 = || {
+            let slot = if static_field { 0 } else { 1 };
+            Box::new(Expr::new(
+                ExprKind::Local(LocalId(slot)),
+                a.params[0].clone(),
                 pos,
-            ),
-            AccessKind::Compound(op, operand) => Expr::new(
-                ExprKind::CompoundAssign {
-                    op,
-                    operand,
-                    target: stored(receiver),
-                    value: local1(),
-                },
-                a.ret.clone(),
-                pos,
-            ),
-            AccessKind::IncDec(increment, prefix, operand) => Expr::new(
-                ExprKind::IncDec {
-                    target: stored(receiver),
-                    increment,
-                    prefix,
-                    operand,
-                },
-                a.ret.clone(),
-                pos,
-            ),
-            AccessKind::Method => Expr::new(
-                ExprKind::Invoke {
-                    kind: InvokeKind::Special,
-                    receiver: Some(receiver),
-                    method: a.target,
-                    args,
-                    thrown: Box::new([]),
-                    param_types: a.params.clone().into_boxed_slice(),
-                },
-                a.ret.clone(),
-                pos,
-            ),
+            ))
+        };
+        let call = if static_field {
+            match a.kind {
+                AccessKind::Read => static_target(a.ret.clone()),
+                AccessKind::Assign => Expr::new(
+                    ExprKind::Assign {
+                        target: Box::new(static_target(a.ret.clone())),
+                        value: local1(),
+                    },
+                    a.ret.clone(),
+                    pos,
+                ),
+                AccessKind::Compound(op, operand) => Expr::new(
+                    ExprKind::CompoundAssign {
+                        op,
+                        operand,
+                        target: static_stored(),
+                        value: local1(),
+                    },
+                    a.ret.clone(),
+                    pos,
+                ),
+                AccessKind::IncDec(increment, prefix, operand) => Expr::new(
+                    ExprKind::IncDec {
+                        target: static_stored(),
+                        increment,
+                        prefix,
+                        operand,
+                    },
+                    a.ret.clone(),
+                    pos,
+                ),
+                AccessKind::Method => unreachable!(),
+            }
+        } else {
+            match a.kind {
+                AccessKind::Read => field(receiver),
+                AccessKind::Assign => Expr::new(
+                    ExprKind::Assign {
+                        target: Box::new(field(receiver)),
+                        value: local1(),
+                    },
+                    a.ret.clone(),
+                    pos,
+                ),
+                AccessKind::Compound(op, operand) => Expr::new(
+                    ExprKind::CompoundAssign {
+                        op,
+                        operand,
+                        target: stored(receiver),
+                        value: local1(),
+                    },
+                    a.ret.clone(),
+                    pos,
+                ),
+                AccessKind::IncDec(increment, prefix, operand) => Expr::new(
+                    ExprKind::IncDec {
+                        target: stored(receiver),
+                        increment,
+                        prefix,
+                        operand,
+                    },
+                    a.ret.clone(),
+                    pos,
+                ),
+                AccessKind::Method => Expr::new(
+                    ExprKind::Invoke {
+                        kind: InvokeKind::Special,
+                        receiver: Some(receiver),
+                        method: a.target,
+                        args,
+                        thrown: Box::new([]),
+                        param_types: a.params.clone().into_boxed_slice(),
+                    },
+                    a.ret.clone(),
+                    pos,
+                ),
+            }
         };
         let stmt = if matches!(a.ret, Type::Void) {
             vec![

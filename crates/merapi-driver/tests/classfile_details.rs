@@ -180,6 +180,17 @@ fn class_file_details_match_javac() {
         .unwrap();
     assert!(run.status.success());
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "5 6 o7");
+    let run = Command::new(jdk.java())
+        .arg("-cp")
+        .arg(work.path().join("merapi-out"))
+        .arg("pool.qualsub.Sub")
+        .output()
+        .unwrap();
+    assert!(run.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "2 st sty 6\n7 7 5 20\ntrue sty45 67 5"
+    );
 }
 
 #[test]
