@@ -11,6 +11,7 @@ basic/anon-in-inner-ctor-captures
 basic/anon-init-exceptions
 basic/anon-nested-inner-of-super
 basic/anonymous-extends-type-annotations
+basic/anonymous-inherited-member-types
 basic/anonymous-inner-qualified-owner
 basic/anonymous-local-super-in-constructor-prologue
 basic/arith-int

@@ -512,6 +512,7 @@ pub struct Sources {
     pub(crate) anon_claims: parking_lot::Mutex<FxHashMap<usize, AnonClaim>>,
     pub(crate) anon_created: parking_lot::Mutex<FxHashMap<usize, AnonCreated>>,
     pub(crate) anon_supers: parking_lot::Mutex<FxHashMap<usize, ClassId>>,
+    pub(crate) anon_type_supers: parking_lot::Mutex<FxHashMap<usize, Type>>,
     pub anon_first_sites: parking_lot::Mutex<FxHashMap<ClassId, (usize, u32)>>,
     pub anon_next: FxHashMap<usize, u32>,
     pub binary_flat_names: std::sync::atomic::AtomicBool,
@@ -2070,6 +2071,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         anon_claims: parking_lot::Mutex::new(FxHashMap::default()),
         anon_created: parking_lot::Mutex::new(FxHashMap::default()),
         anon_supers: parking_lot::Mutex::new(FxHashMap::default()),
+        anon_type_supers: parking_lot::Mutex::new(FxHashMap::default()),
         anon_first_sites: parking_lot::Mutex::new(FxHashMap::default()),
         anon_next,
         binary_flat_names: std::sync::atomic::AtomicBool::new(false),
@@ -6870,6 +6872,10 @@ impl Sources {
         self.anon_supers.lock().get(&index).copied()
     }
 
+    pub(crate) fn anon_type_super(&self, index: usize) -> Option<Type> {
+        self.anon_type_supers.lock().get(&index).cloned()
+    }
+
     fn claim_anon_supertypes(&self, model: &Model) {
         let ecj = self.options.ecj.active;
         for index in 0..self.classes().len() {
@@ -6901,6 +6907,7 @@ impl Sources {
             };
             if parent.kind() == ENUM_CONSTANT {
                 let sup = self.classes()[enclosing].id;
+                self.anon_type_supers.lock().insert(index, Type::class(sup));
                 if !self.source_flags(model, sup).0 {
                     self.anon_supers.lock().insert(index, sup);
                 }
@@ -6964,6 +6971,7 @@ impl Sources {
                 }
             }
             let mut reusable = None;
+            let mut early_type = None;
             let sup = if let Some(qexpr) = new_expr.outer() {
                 let Some(owner) = self.qualifier_class(model, enclosing, &scope, &qexpr, &node)
                 else {
@@ -6982,6 +6990,7 @@ impl Sources {
                 let Some(sup) = created.class_id() else {
                     continue;
                 };
+                early_type = Some(created.clone());
                 if !qualified
                     && diags.is_empty()
                     && created_type_reusable(model, &created)
@@ -6994,6 +7003,9 @@ impl Sources {
                 }
                 sup
             };
+            self.anon_type_supers
+                .lock()
+                .insert(index, early_type.unwrap_or_else(|| Type::class(sup)));
             if !self.source_flags(model, sup).0 {
                 self.anon_supers.lock().insert(index, sup);
             }
@@ -7540,6 +7552,14 @@ impl Sources {
             };
         }
         let s = self.supers(model, i);
+        if s.superclass.is_none()
+            && s.interfaces.is_empty()
+            && self.classes()[i].kind == NestKind::Anonymous
+            && self.classes()[i].anon_info().is_none()
+            && let Some(early) = self.anon_type_super(i)
+        {
+            return self.source_as_super_in(model, &early, target, seen);
+        }
         for st in s.superclass.iter().chain(s.interfaces.iter()) {
             let st = if raw {
                 st.erasure(model)
@@ -7734,6 +7754,15 @@ impl Sources {
                 return None;
             }
             let class = &self.classes()[i];
+            if class.supers.get().is_none()
+                && class.kind == NestKind::Anonymous
+                && class.anon_info().is_none()
+            {
+                return self
+                    .anon_type_super(i)
+                    .and_then(|sup| sup.class_id())
+                    .and_then(|sup| self.member_type_in(model, sup, name, visited, true));
+            }
             if class.supers.get().is_none()
                 && IMPORTS.with(|s| s.borrow().contains(&self.supers_key(class.file)))
             {
