@@ -1188,7 +1188,7 @@ fn probe_multi_release_jars_match_javac() {
         .unwrap();
     assert!(status.success());
     let zip = root.join("mr.zip");
-    let upper = root.join("mr.JAR");
+    let upper = root.join("mr-upper.JAR");
     std::fs::copy(&jar, &zip).unwrap();
     std::fs::copy(&jar, &upper).unwrap();
     for (archive, expected_mr) in [(&jar, true), (&zip, false), (&upper, false)] {
