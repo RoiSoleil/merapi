@@ -22820,3 +22820,28 @@ A.Missing cannot be resolved to a type
 "#,
     );
 }
+
+#[test]
+fn ecj_multicatch_non_throwable_types_do_not_add_object_union_error() {
+    ecj_exact(
+        r#"class B {
+    void m() throws Exception {
+        try {} catch (java.lang.String | java.lang.Integer e) {}
+    }
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 3)
+	try {} catch (java.lang.String | java.lang.Integer e) {}
+	              ^^^^^^^^^^^^^^^^
+No exception of type String can be thrown; an exception type must be a subclass of Throwable
+----------
+2. ERROR in T.java (at line 3)
+	try {} catch (java.lang.String | java.lang.Integer e) {}
+	                                 ^^^^^^^^^^^^^^^^^
+No exception of type Integer can be thrown; an exception type must be a subclass of Throwable
+----------
+2 problems (2 errors)
+"#,
+    );
+}

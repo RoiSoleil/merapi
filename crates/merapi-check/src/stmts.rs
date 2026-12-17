@@ -262,6 +262,7 @@ impl Attr<'_, '_> {
             let mut alts: Vec<(Type, TextSize)> = Vec::new();
             let mut alt_annos: Vec<Vec<crate::annotate::PathAnno>> = Vec::new();
             let mut ecj_stopped = false;
+            let mut ecj_problem_bindings = true;
             for tn in &type_nodes {
                 if ecj_stopped {
                     alts.push((Type::Error, start(tn.syntax())));
@@ -288,6 +289,7 @@ impl Attr<'_, '_> {
                     alts.push((Type::Error, start(tn.syntax())));
                     alt_annos.push(Vec::new());
                     ecj_stopped = true;
+                    ecj_problem_bindings = false;
                     continue;
                 }
                 if self.cx.sources.options.ecj.active {
@@ -306,6 +308,7 @@ impl Attr<'_, '_> {
                     self.diags.push(d);
                     alts.push((Type::Error, tpos));
                     alt_annos.push(annos);
+                    ecj_problem_bindings = false;
                     continue;
                 }
                 if !self.types().is_subtype(&ty, &throwable) {
@@ -318,6 +321,7 @@ impl Attr<'_, '_> {
                     }
                     alts.push((Type::Error, tpos));
                     alt_annos.push(annos);
+                    ecj_problem_bindings = false;
                     continue;
                 }
                 if multi {
@@ -338,12 +342,13 @@ impl Attr<'_, '_> {
                 }
                 alts.push((ty, tpos));
                 alt_annos.push(annos);
+                ecj_problem_bindings = false;
             }
             if self.cx.sources.options.ecj.active
                 && multi
                 && !ecj_stopped
                 && !alts.is_empty()
-                && alts.iter().all(|(t, _)| matches!(t, Type::Error))
+                && ecj_problem_bindings
             {
                 let last = type_nodes
                     .last()
