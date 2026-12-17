@@ -120,7 +120,11 @@ fn compare_details(jdk: &jdk::Jdk, fixture: &Path, args: &[&str]) -> tempfile::T
     assert_eq!(produced, classes);
     let mut mismatches = Vec::new();
     for class in &classes {
-        let keep_pool = class.starts_with("pool");
+        let keep_pool = class.starts_with("pool")
+            || class.starts_with("p/")
+            || class.starts_with("q/")
+            || class.starts_with("misc/ConstField")
+            || fixture.ends_with("release8_details");
         let expected = javap(jdk, &root.join("javac-out").join(class), keep_pool);
         let actual = javap(jdk, &root.join("merapi-out").join(class), keep_pool);
         if expected != actual {

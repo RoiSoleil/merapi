@@ -1,0 +1,5 @@
+package p;
+
+public class Base {
+    public static final int SK = 5;
+}

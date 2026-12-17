@@ -720,6 +720,7 @@ errors/condition-types
 errors/conditional-arg-captured-branch
 errors/conditional-arg-most-specific
 errors/conditional-poly-classification
+errors/constant-expression-super-qualified
 errors/constant-field-case-label
 errors/ctor-explicit-type-args
 errors/ctor-explicit-type-args-anon

@@ -305,6 +305,17 @@ impl<'u, 'a> Pruned<'u, 'a> {
             self.events.push(e);
             return;
         }
+        if matches!(
+            &e.kind,
+            ExprKind::Field {
+                inline: Some(_),
+                ..
+            }
+        ) && e.constant.is_some()
+        {
+            self.events.push(e);
+            return;
+        }
         match &e.kind {
             ExprKind::Conditional {
                 cond,

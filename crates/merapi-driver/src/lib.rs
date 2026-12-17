@@ -615,7 +615,7 @@ fn compile(
                 return ExitCode::CommandLine;
             }
         }
-    } else if options.mode == Mode::Javac && options.sources.len() > 1 {
+    } else if options.mode != Mode::Ecj && options.sources.len() > 1 {
         let mut unique = std::collections::HashSet::new();
         options
             .sources

@@ -8,8 +8,10 @@ fn merapi(jdk: &jdk::Jdk, root: &Path, mode: &str) -> Command {
     command
         .current_dir(root)
         .env("JAVA_HOME", &jdk.home)
-        .env_remove("JDK_JAVAC_OPTIONS")
-        .arg(format!("--mode={mode}"));
+        .env_remove("JDK_JAVAC_OPTIONS");
+    if !mode.is_empty() {
+        command.arg(format!("--mode={mode}"));
+    }
     command
 }
 
@@ -42,6 +44,27 @@ fn duplicate_source_argument_compiles_once() {
     );
     assert!(root.join("out/Duplicate.class").is_file());
     assert_eq!(std::fs::read_dir(root.join("out")).unwrap().count(), 1);
+}
+
+#[test]
+fn duplicate_source_argument_compiles_once_by_default() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    std::fs::write(root.join("Duplicate.java"), "public class Duplicate { }\n").unwrap();
+    let output = merapi(&jdk, root, "")
+        .args(["-d", "out", "Duplicate.java", "./Duplicate.java"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(root.join("out/Duplicate.class").is_file());
 }
 
 #[test]

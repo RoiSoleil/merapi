@@ -122,6 +122,8 @@ struct Ctx<'c> {
 struct Access {
     owner: usize,
     name: Symbol,
+    pos: TextSize,
+    code: u32,
     descriptor: Symbol,
     target: MemberRef,
     params: Vec<Type>,
@@ -198,6 +200,7 @@ struct Rewriter<'a> {
     aliases: Vec<Alias>,
     accesses: Vec<Access>,
     access_count: Vec<u32>,
+    member_pos: TextSize,
     lvalue: bool,
     model: &'a Model,
     index: FxHashMap<ClassId, usize>,
@@ -411,13 +414,12 @@ impl Rewriter<'_> {
             .collect()
     }
 
-    fn qualified_super_field(
-        &self,
-        ctx: &Ctx<'_>,
-        e: &Expr,
-    ) -> Option<(ClassId, usize, MemberRef)> {
+    fn qualified_super_field(&self, e: &Expr) -> Option<(ClassId, usize, MemberRef)> {
         let ExprKind::Field {
-            receiver, field, ..
+            receiver,
+            field,
+            inline,
+            ..
         } = &e.kind
         else {
             return None;
@@ -429,7 +431,7 @@ impl Rewriter<'_> {
             return None;
         }
         let owner = *self.index.get(&class)?;
-        if owner == ctx.class
+        if inline.is_some()
             || self.model.complete(field.owner).is_ok_and(|i| {
                 i.fields
                     .iter()
@@ -439,6 +441,95 @@ impl Rewriter<'_> {
             return None;
         }
         Some((class, owner, *field))
+    }
+
+    fn is_super_receiver(&self, ctx: &Ctx<'_>, r: &Expr) -> bool {
+        match &r.kind {
+            ExprKind::This => r.ty != self.class_type(ctx.class),
+            ExprKind::OuterThis { class } => r.ty.class_id() != Some(*class),
+            _ => false,
+        }
+    }
+
+    fn fold_super_constant(&mut self, ctx: &Ctx<'_>, e: &mut Expr) {
+        let static_constant = matches!(&e.kind, ExprKind::Seq { first, then }
+            if matches!(&then.kind, ExprKind::StaticField { .. })
+                && then.constant.is_some()
+                && self.is_super_receiver(ctx, first));
+        let instance_constant = matches!(&e.kind, ExprKind::Field { receiver, inline: Some(_), .. }
+            if matches!(receiver.kind, ExprKind::OuterThis { class } if receiver.ty.class_id() != Some(class)));
+        if !static_constant && !instance_constant {
+            return;
+        }
+        let ty = e.ty.clone();
+        let pos = e.pos;
+        let annos = std::mem::take(&mut e.annos);
+        let literal = e.literal;
+        let old = std::mem::replace(&mut e.kind, ExprKind::Null);
+        let mut out = match old {
+            ExprKind::Seq { first, then } => {
+                let mut first = *first;
+                let constant = then.constant.expect("static super constant");
+                let qualifier = match &first.kind {
+                    ExprKind::OuterThis { class } => Some(*class),
+                    _ => None,
+                };
+                if let Some(class) = qualifier {
+                    self.expr(ctx, &mut first);
+                    first.ty = Type::class(class);
+                    let ExprKind::StaticField { field, .. } = then.kind else {
+                        unreachable!();
+                    };
+                    let mut out = Expr::new(
+                        ExprKind::Field {
+                            receiver: Box::new(first),
+                            field,
+                            named: false,
+                            inline: Some(Box::new(constant.clone())),
+                        },
+                        ty,
+                        pos,
+                    );
+                    out.constant = Some(constant);
+                    out
+                } else {
+                    Expr::constant(constant, ty, pos)
+                }
+            }
+            ExprKind::Field {
+                mut receiver,
+                field,
+                named,
+                inline,
+                ..
+            } => {
+                let constant = *inline.expect("instance super constant");
+                let qualifier = match &receiver.kind {
+                    ExprKind::OuterThis { class } => Some(*class),
+                    _ => None,
+                };
+                self.expr(ctx, &mut receiver);
+                if let Some(class) = qualifier {
+                    receiver.ty = Type::class(class);
+                }
+                let mut out = Expr::new(
+                    ExprKind::Field {
+                        receiver,
+                        field,
+                        named,
+                        inline: Some(Box::new(constant.clone())),
+                    },
+                    ty,
+                    pos,
+                );
+                out.constant = Some(constant);
+                out
+            }
+            _ => unreachable!(),
+        };
+        out.annos = annos;
+        out.literal = literal;
+        *e = out;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -457,10 +548,13 @@ impl Rewriter<'_> {
         let n = self.access_count[owner];
         self.access_count[owner] += 1;
         let name = Symbol::intern(&format!("access${n}{}{}", code / 10, code % 10));
+        let pos = self.member_pos;
         let slot = self.accesses.len();
         self.accesses.push(Access {
             owner,
             name,
+            pos,
+            code,
             descriptor: Symbol::intern(""),
             target,
             params: Vec::new(),
@@ -513,6 +607,8 @@ impl Rewriter<'_> {
         self.accesses[slot] = Access {
             owner,
             name,
+            pos,
+            code,
             descriptor,
             target,
             params: params.clone(),
@@ -664,9 +760,12 @@ impl Rewriter<'_> {
 
     fn expr(&mut self, ctx: &Ctx<'_>, e: &mut Expr) {
         let lvalue = std::mem::take(&mut self.lvalue);
+        if !lvalue {
+            self.fold_super_constant(ctx, e);
+        }
         if !lvalue
             && e.constant.is_none()
-            && let Some((class, owner, target)) = self.qualified_super_field(ctx, e)
+            && let Some((class, owner, target)) = self.qualified_super_field(e)
         {
             let r = match std::mem::replace(&mut e.kind, ExprKind::Null) {
                 ExprKind::Field { receiver, .. } => *receiver,
@@ -683,7 +782,7 @@ impl Rewriter<'_> {
                     prefix: false,
                     operand,
                 } if matches!(target.ty, Type::Class(_))
-                    && self.qualified_super_field(ctx, target).is_some() =>
+                    && self.qualified_super_field(target).is_some() =>
                 {
                     Some((*increment, *operand, (**target).clone()))
                 }
@@ -788,14 +887,14 @@ impl Rewriter<'_> {
         }
         let write = match &e.kind {
             ExprKind::Assign { target, .. } => self
-                .qualified_super_field(ctx, target)
+                .qualified_super_field(target)
                 .map(|t| (t, AccessKind::Assign, ASSIGN_CODE + 1)),
             ExprKind::CompoundAssign {
                 op,
                 operand,
                 target,
                 value,
-            } => self.qualified_super_field(ctx, target).map(|t| {
+            } => self.qualified_super_field(target).map(|t| {
                 let long = crate::access::long_count(*op, value);
                 let code = crate::access::compound_code(*op, *operand, long) + 1;
                 (t, AccessKind::Compound(*op, *operand), code)
@@ -805,7 +904,7 @@ impl Rewriter<'_> {
                 increment,
                 prefix,
                 operand,
-            } => self.qualified_super_field(ctx, target).map(|t| {
+            } => self.qualified_super_field(target).map(|t| {
                 let code = match (*prefix, *increment) {
                     (true, true) => 4,
                     (true, false) => 6,
@@ -858,6 +957,8 @@ impl Rewriter<'_> {
                 self.accesses.push(Access {
                     owner,
                     name,
+                    pos: self.member_pos,
+                    code: 1,
                     descriptor,
                     target,
                     params,
@@ -1492,6 +1593,7 @@ pub fn lower_nest(
         aliases: Vec::new(),
         accesses: Vec::new(),
         access_count: vec![0; units.len()],
+        member_pos: TextSize::default(),
         lvalue: false,
         model,
         index,
@@ -1568,10 +1670,15 @@ pub fn lower_nest(
             }
         }
         for (ii, init) in unit.initializers.iter_mut().enumerate() {
-            let (frame, locals) = match init {
-                Initializer::Field { frame, locals, .. }
-                | Initializer::Block { frame, locals, .. } => (*frame, locals),
+            let (frame, locals, pos) = match init {
+                Initializer::Field {
+                    frame, locals, pos, ..
+                }
+                | Initializer::Block {
+                    frame, locals, pos, ..
+                } => (*frame, locals, *pos),
             };
+            rw.member_pos = pos;
             let ctx = Ctx {
                 class: c,
                 frame,
@@ -1610,6 +1717,7 @@ pub fn lower_nest(
                 Some((_, o, cps)) => (*o, cps.as_slice()),
                 None => (None, &[]),
             };
+            rw.member_pos = m.pos;
             let ctx = Ctx {
                 class: c,
                 frame: m.frame,
@@ -1822,7 +1930,41 @@ pub fn lower_nest(
         }
     }
     let _ = rw.ctor_extra;
-    for a in std::mem::take(&mut rw.accesses) {
+    let mut accesses = std::mem::take(&mut rw.accesses);
+    accesses.sort_by_key(|a| a.pos);
+    let mut counts = vec![0u32; units.len()];
+    let mut rename: FxHashMap<(ClassId, Symbol), Symbol> = FxHashMap::default();
+    for a in &mut accesses {
+        let n = counts[a.owner];
+        counts[a.owner] += 1;
+        let new_name = Symbol::intern(&format!("access${n}{}{}", a.code / 10, a.code % 10));
+        if a.name != new_name {
+            rename.insert((units[a.owner].class, a.name), new_name);
+            a.name = new_name;
+        }
+    }
+    if !rename.is_empty() {
+        for unit in units.iter_mut() {
+            for init in unit.initializers.iter_mut() {
+                match init {
+                    Initializer::Field { value, .. } => rename_access_expr(value, &rename),
+                    Initializer::Block { body, .. } => {
+                        body.stmts
+                            .iter_mut()
+                            .for_each(|s| rename_access_stmt(s, &rename));
+                    }
+                }
+            }
+            for m in unit.methods.iter_mut() {
+                if let Some(b) = &mut m.body {
+                    b.stmts
+                        .iter_mut()
+                        .for_each(|s| rename_access_stmt(s, &rename));
+                }
+            }
+        }
+    }
+    for a in accesses {
         let unit = &mut units[a.owner];
         let pos = unit.decl_pos;
         let owner_ty = Type::class(unit.class);
@@ -1982,6 +2124,55 @@ pub fn lower_nest(
     }
 }
 
+fn rename_access_expr(e: &mut Expr, rename: &FxHashMap<(ClassId, Symbol), Symbol>) {
+    match &mut e.kind {
+        ExprKind::Invoke {
+            method,
+            receiver,
+            args,
+            ..
+        } => {
+            if let Some(name) = rename.get(&(method.owner, method.name)) {
+                method.name = *name;
+            }
+            if let Some(receiver) = receiver {
+                rename_access_expr(receiver, rename);
+            }
+            for a in args {
+                rename_access_expr(a, rename);
+            }
+        }
+        ExprKind::Lambda(l) => {
+            l.body
+                .stmts
+                .iter_mut()
+                .for_each(|s| rename_access_stmt(s, rename));
+        }
+        ExprKind::Switch(sw) => {
+            rename_access_expr(&mut sw.selector, rename);
+            for c in &mut sw.cases {
+                if let Some(g) = &mut c.guard {
+                    rename_access_expr(g, rename);
+                }
+                c.stmts
+                    .iter_mut()
+                    .for_each(|s| rename_access_stmt(s, rename));
+            }
+        }
+        ExprKind::Let { stmts, expr } => {
+            stmts.iter_mut().for_each(|s| rename_access_stmt(s, rename));
+            rename_access_expr(expr, rename);
+        }
+        _ => e.for_each_child_mut(&mut |c| rename_access_expr(c, rename)),
+    }
+}
+
+fn rename_access_stmt(s: &mut Stmt, rename: &FxHashMap<(ClassId, Symbol), Symbol>) {
+    s.for_each_part_mut(&mut |e| rename_access_expr(e, rename), &mut |st| {
+        rename_access_stmt(st, rename)
+    });
+}
+
 type MemberKey = (Symbol, bool, Symbol);
 
 pub fn synthetic_conflicts(
@@ -2128,6 +2319,17 @@ pub fn constant_field_ref(e: &Expr) -> Option<(&MemberRef, bool)> {
 
 pub fn may_prune(e: &Expr, current: ClassId, nest: Option<&[ClassId]>, nestmates: bool) -> bool {
     if !matches!(e.kind, ExprKind::Const) && matches!(e.ty, Type::Primitive(PrimitiveType::Boolean))
+    {
+        return true;
+    }
+    if e.constant.is_some()
+        && matches!(
+            &e.kind,
+            ExprKind::Field {
+                inline: Some(_),
+                ..
+            }
+        )
     {
         return true;
     }

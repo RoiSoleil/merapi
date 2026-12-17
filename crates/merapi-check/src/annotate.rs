@@ -733,7 +733,10 @@ impl Attr<'_, '_> {
     fn allowed_value_tree(e: &ast::Expr) -> bool {
         match e {
             ast::Expr::Literal(_) | ast::Expr::NameExpr(_) | ast::Expr::ClassLiteral(_) => true,
-            ast::Expr::FieldAccess(f) => f.receiver().is_none_or(|r| Self::allowed_value_tree(&r)),
+            ast::Expr::FieldAccess(f) => f.receiver().is_none_or(|r| {
+                matches!(&r, ast::Expr::ThisExpr(_) | ast::Expr::SuperExpr(_))
+                    || Self::allowed_value_tree(&r)
+            }),
             ast::Expr::ParenExpr(p) => p.expr().is_none_or(|e| Self::allowed_value_tree(&e)),
             ast::Expr::CastExpr(c) => c.expr().is_none_or(|e| Self::allowed_value_tree(&e)),
             ast::Expr::PrefixExpr(p) => {

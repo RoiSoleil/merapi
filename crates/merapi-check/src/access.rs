@@ -362,10 +362,9 @@ impl Scan<'_> {
                 ..
             } => {
                 let key = self.needs(field, false, Some(receiver), false);
-                if inline.is_some() && key.is_some() {
+                if inline.is_some() && e.constant.is_none() && key.is_some() {
                     self.prunes = true;
                     self.rewrites = true;
-                    return;
                 }
                 if inline.is_none()
                     && e.constant.is_none()
@@ -376,13 +375,14 @@ impl Scan<'_> {
                 self.expr(receiver);
                 return;
             }
-            ExprKind::Seq { first: _, then }
+            ExprKind::Seq { first, then }
                 if let ExprKind::StaticField { field, .. } = &then.kind
                     && then.constant.is_some()
                     && self.needs(field, false, None, false).is_some() =>
             {
                 self.prunes = true;
                 self.rewrites = true;
+                self.expr(first);
                 return;
             }
             ExprKind::StaticField { field, .. } => {
@@ -639,6 +639,13 @@ fn seq(first: Option<Expr>, then: Expr) -> Expr {
     }
 }
 
+fn keep_annos(mut e: Expr, annos: Vec<crate::annotate::TypeAnno>) -> Expr {
+    if !annos.is_empty() {
+        e.annos.extend(annos);
+    }
+    e
+}
+
 fn pure(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::This | ExprKind::Local(_) | ExprKind::Const | ExprKind::Null => true,
@@ -772,6 +779,7 @@ impl Rewrite<'_> {
 
     fn split(&self, target: Expr) -> (Option<Key>, Vec<Expr>, Type, Expr) {
         let ty = target.ty.clone();
+        let annos = target.annos;
         match target.kind {
             ExprKind::Field {
                 receiver,
@@ -794,7 +802,7 @@ impl Rewrite<'_> {
                         ty,
                         constant: target.constant,
                         pos: target.pos,
-                        annos: Vec::new(),
+                        annos,
                         literal: target.literal,
                     },
                 ),
@@ -818,7 +826,7 @@ impl Rewrite<'_> {
                         ty,
                         constant: target.constant,
                         pos: target.pos,
-                        annos: Vec::new(),
+                        annos,
                         literal: target.literal,
                     },
                 ),
@@ -832,7 +840,7 @@ impl Rewrite<'_> {
                     ty,
                     constant: target.constant,
                     pos: target.pos,
-                    annos: Vec::new(),
+                    annos,
                     literal: target.literal,
                 },
             ),
@@ -847,6 +855,7 @@ impl Rewrite<'_> {
     }
 
     fn rewrite(&self, e: Expr, ty: Type, pos: TextSize) -> Expr {
+        let annos = e.annos;
         match e.kind {
             ExprKind::Field {
                 receiver,
@@ -865,23 +874,24 @@ impl Rewrite<'_> {
                     )
                     .is_some()
                 {
+                    let constant = inline.as_ref().map(|c| (**c).clone());
                     Expr {
                         kind: ExprKind::Field {
                             receiver,
                             field,
                             named,
-                            inline: None,
+                            inline,
                         },
                         ty,
-                        constant: inline.map(|c| *c),
+                        constant,
                         pos,
-                        annos: Vec::new(),
+                        annos,
                         literal: false,
                     }
                 } else if inline.is_none()
                     && let Some(k) = self.key(&field, false, Some(receiver.as_ref()), false)
                 {
-                    self.call(k, DEREF, vec![*receiver], ty, pos)
+                    keep_annos(self.call(k, DEREF, vec![*receiver], ty, pos), annos)
                 } else {
                     let mut out = Expr {
                         kind: ExprKind::Field {
@@ -893,7 +903,7 @@ impl Rewrite<'_> {
                         ty,
                         constant: None,
                         pos,
-                        annos: Vec::new(),
+                        annos,
                         literal: false,
                     };
                     if let ExprKind::Field { receiver, .. } = &mut out.kind {
@@ -902,19 +912,34 @@ impl Rewrite<'_> {
                     out
                 }
             }
-            ExprKind::Seq { first: _, then }
+            ExprKind::Seq { first, then }
                 if let ExprKind::StaticField { field, .. } = &then.kind
                     && then.constant.is_some()
                     && access_key(self.env, self.current, field, false, None, false).is_some() =>
             {
-                *then
+                let ExprKind::StaticField { field, .. } = then.kind else {
+                    unreachable!();
+                };
+                let constant = then.constant.expect("static super constant");
+                let mut out = Expr::new(
+                    ExprKind::Field {
+                        receiver: first,
+                        field,
+                        named: false,
+                        inline: Some(Box::new(constant.clone())),
+                    },
+                    ty,
+                    pos,
+                );
+                out.constant = Some(constant);
+                keep_annos(out, annos)
             }
             ExprKind::StaticField {
                 field,
                 named,
                 simple,
             } if e.constant.is_none() => match self.key(&field, false, None, false) {
-                Some(k) => self.call(k, DEREF, Vec::new(), ty, pos),
+                Some(k) => keep_annos(self.call(k, DEREF, Vec::new(), ty, pos), annos),
                 None => Expr {
                     kind: ExprKind::StaticField {
                         field,
@@ -924,7 +949,7 @@ impl Rewrite<'_> {
                     ty,
                     constant: None,
                     pos,
-                    annos: Vec::new(),
+                    annos,
                     literal: false,
                 },
             },
@@ -963,7 +988,7 @@ impl Rewrite<'_> {
                 }
                 all.extend(args);
                 let _ = (kind, thrown, param_types);
-                self.call(k, DEREF, all, ty, pos)
+                keep_annos(self.call(k, DEREF, all, ty, pos), annos)
             }
             ExprKind::Assign { target, value } => {
                 let (k, recv, fty, target) = self.split(*target);
@@ -971,20 +996,23 @@ impl Rewrite<'_> {
                     Some(k) => {
                         let mut args = recv;
                         args.push(*value);
-                        self.call(k, ASSIGN, args, fty, pos)
+                        keep_annos(self.call(k, ASSIGN, args, fty, pos), annos)
                     }
                     None => {
                         let mut t = target;
                         self.inner(&mut t);
                         let mut v = *value;
                         self.expr(&mut v);
-                        Expr::new(
-                            ExprKind::Assign {
-                                target: Box::new(t),
-                                value: Box::new(v),
-                            },
-                            ty,
-                            pos,
+                        keep_annos(
+                            Expr::new(
+                                ExprKind::Assign {
+                                    target: Box::new(t),
+                                    value: Box::new(v),
+                                },
+                                ty,
+                                pos,
+                            ),
+                            annos,
                         )
                     }
                 }
@@ -1021,7 +1049,10 @@ impl Rewrite<'_> {
                         let mut args = recv;
                         args.push(combined);
                         let update = self.invoke(k.at(pos, 0), ASSIGN, args, fty, pos);
-                        seq(store, if erased { cast(update, ty) } else { update })
+                        keep_annos(
+                            seq(store, if erased { cast(update, ty) } else { update }),
+                            annos,
+                        )
                     }
                     Some(k) => {
                         let mut args = recv;
@@ -1048,22 +1079,25 @@ impl Rewrite<'_> {
                             kind => Expr { kind, ..value },
                         };
                         args.push(value);
-                        self.call(k, code, args, fty, pos)
+                        keep_annos(self.call(k, code, args, fty, pos), annos)
                     }
                     None => {
                         let mut t = target;
                         self.inner(&mut t);
                         let mut v = *value;
                         self.expr(&mut v);
-                        Expr::new(
-                            ExprKind::CompoundAssign {
-                                op,
-                                operand,
-                                target: Box::new(t),
-                                value: Box::new(v),
-                            },
-                            ty,
-                            pos,
+                        keep_annos(
+                            Expr::new(
+                                ExprKind::CompoundAssign {
+                                    op,
+                                    operand,
+                                    target: Box::new(t),
+                                    value: Box::new(v),
+                                },
+                                ty,
+                                pos,
+                            ),
+                            annos,
                         )
                     }
                 }
@@ -1115,14 +1149,14 @@ impl Rewrite<'_> {
                             pos,
                         ));
                         if prefix {
-                            seq(store, update)
+                            keep_annos(seq(store, update), annos)
                         } else {
                             let old_ty = if erased { ty.clone() } else { fty.clone() };
                             let old = self.temp(old_ty, pos);
                             let read =
                                 as_view(self.invoke(k.at(pos, 0), DEREF, recv, fty.clone(), pos));
                             let rest = seq(Some(update), old.clone());
-                            seq(store, seq(Some(assign(old, read)), rest))
+                            keep_annos(seq(store, seq(Some(assign(old, read)), rest)), annos)
                         }
                     }
                     Some(k) => {
@@ -1132,20 +1166,23 @@ impl Rewrite<'_> {
                             (false, true) => POSTINC,
                             (false, false) => POSTDEC,
                         };
-                        self.call(k, code, recv, fty, pos)
+                        keep_annos(self.call(k, code, recv, fty, pos), annos)
                     }
                     None => {
                         let mut t = target;
                         self.inner(&mut t);
-                        Expr::new(
-                            ExprKind::IncDec {
-                                target: Box::new(t),
-                                increment,
-                                prefix,
-                                operand,
-                            },
-                            ty,
-                            pos,
+                        keep_annos(
+                            Expr::new(
+                                ExprKind::IncDec {
+                                    target: Box::new(t),
+                                    increment,
+                                    prefix,
+                                    operand,
+                                },
+                                ty,
+                                pos,
+                            ),
+                            annos,
                         )
                     }
                 }
@@ -1156,7 +1193,7 @@ impl Rewrite<'_> {
                     ty,
                     constant: e.constant,
                     pos,
-                    annos: Vec::new(),
+                    annos,
                     literal: e.literal,
                 };
                 self.inner(&mut out);
