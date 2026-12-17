@@ -615,6 +615,14 @@ fn compile(
                 return ExitCode::CommandLine;
             }
         }
+    } else if options.mode == Mode::Javac && options.sources.len() > 1 {
+        let mut unique = std::collections::HashSet::new();
+        options
+            .sources
+            .iter()
+            .filter(|path| unique.insert(crate::pipeline::canonical(path)))
+            .cloned()
+            .collect()
     } else {
         options.sources.clone()
     };
