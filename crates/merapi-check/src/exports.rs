@@ -410,6 +410,14 @@ impl Attr<'_, '_> {
                         ),
                         _ => continue,
                     };
+                    let vars_len = self.scope.vars.len();
+                    if let Some(minfo) = cx.info.methods.get(index) {
+                        for v in minfo.type_params.iter() {
+                            if let Some(info) = cx.model.type_var_info(*v) {
+                                self.scope.vars.push((info.name, *v, false));
+                            }
+                        }
+                    }
                     self.suppress |= crate::lint::decl_suppressions(member.syntax(), mods.as_ref());
                     self.exported_annotations(&ex, mods.iter().flat_map(|m| m.annotations()));
                     if let Some(r) = ret {
@@ -449,6 +457,7 @@ impl Attr<'_, '_> {
                         let node = d.syntax().clone();
                         self.exported_expr_types(&ex, &node);
                     }
+                    self.scope.vars.truncate(vars_len);
                 }
                 _ => {}
             }
