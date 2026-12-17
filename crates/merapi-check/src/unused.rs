@@ -36,6 +36,7 @@ pub struct Use {
 
 pub struct UseIndex {
     sites: FxHashMap<Used, Vec<(FileId, TextSize)>>,
+    order: FxHashMap<FileId, usize>,
 }
 
 impl Sources {
@@ -70,7 +71,13 @@ impl UseIndex {
         for u in sources.uses.lock().iter() {
             sites.entry(u.what).or_default().push((u.file, u.pos));
         }
-        UseIndex { sites }
+        let order = sources
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.file, i))
+            .collect();
+        UseIndex { sites, order }
     }
 
     fn used_outside(
@@ -80,9 +87,11 @@ impl UseIndex {
         inside: TextRange,
         ignored: &FxHashSet<(FileId, TextSize)>,
     ) -> bool {
+        let limit = self.order.get(&file).copied().unwrap_or(usize::MAX);
         self.sites.get(&what).is_some_and(|sites| {
             sites.iter().any(|&(f, pos)| {
-                !(f == file && (inside.contains(pos) || inside.start() == pos))
+                self.order.get(&f).is_some_and(|&i| i <= limit)
+                    && !(f == file && (inside.contains(pos) || inside.start() == pos))
                     && !ignored.contains(&(f, pos))
             })
         })

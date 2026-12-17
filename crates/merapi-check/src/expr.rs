@@ -2550,7 +2550,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let owner = self.types().class_symbol(site_class);
                 let desc = format!("{name}({})", self.arg_list(&cargs.exprs));
                 let key = match &site {
-                    Site::Value(v) if !self.site_type_accessible(&v.ty) => {
+                    Site::Value(v)
+                        if !(if self.cx.sources.options.ecj.active {
+                            self.receiver_type_accessible(&v.ty)
+                        } else {
+                            self.site_type_accessible(&v.ty)
+                        }) =>
+                    {
                         messages::NOT_DEF_ACCESS_CLASS_INTF
                     }
                     _ => Self::access_error_key(flags),
@@ -2565,6 +2571,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                         _ => Some(site_ty.clone()),
                     };
                     self.ecj_method_not_visible(cand, receiver.as_ref(), &name, &name_tok);
+                    return Expr::error(pos);
+                }
+                if key == messages::NOT_DEF_ACCESS_CLASS_INTF
+                    && let Site::Value(v) = &site
+                    && self.hidden_cast_receiver(v)
+                {
                     return Expr::error(pos);
                 }
                 self.error(key, at, &[desc, owner]);
@@ -2962,8 +2974,15 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if let Site::Value(v) = &site
             && !cand.flags.contains(Flags::PRIVATE)
-            && !self.site_type_accessible(&v.ty)
+            && !(if self.cx.sources.options.ecj.active {
+                self.receiver_type_accessible(&v.ty)
+            } else {
+                self.site_type_accessible(&v.ty)
+            })
         {
+            if self.hidden_cast_receiver(v) {
+                return Expr::error(pos);
+            }
             let desc = format!("{}({})", name, self.types().display_list(&cand.params));
             if self.cx.sources.options.ecj.active
                 && let Some(r) = &receiver_node
@@ -6252,9 +6271,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.ecj_hidden_applies(hidden.as_ref(), &cands, &cargs.exprs)
             };
             if let Some(cand) = shown {
-                let owner = self.ecj_short_type(site_ty);
-                let params = self.ecj_orig_params(&cand);
-                self.error(messages::ECJ_CONSTRUCTOR_NOT_VISIBLE, at, &[owner, params]);
+                if self.inaccessible_member_class(site_ty).is_none() {
+                    let owner = self.ecj_short_type(site_ty);
+                    let params = self.ecj_orig_params(&cand);
+                    self.error(messages::ECJ_CONSTRUCTOR_NOT_VISIBLE, at, &[owner, params]);
+                }
                 return (Expr::error(pos), Type::Error);
             }
         }
@@ -6604,6 +6625,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             None => self.scope.resolve_generic_class(&ct, &mut diags),
         });
         self.diags.extend(diags);
+        if self.syms().ecj
+            && ct.type_arguments().is_some()
+            && self.inaccessible_member_class(&created).is_some()
+        {
+            let _ = self.call_args(n.args());
+            return Expr::error(pos);
+        }
         let new_annos: Vec<_> = self
             .collect_type_annos(node, &ast::Type::ClassType(ct.clone()), &created)
             .into_iter()
@@ -6650,14 +6678,27 @@ impl<'a, 'c> Attr<'a, 'c> {
             .complete(class)
             .map(|i| i.flags)
             .unwrap_or(Flags(0));
-        if self.enum_instantiation_error(class, at) {
+        let enum_at = if self.syms().ecj {
+            crate::sealed::type_ref_span(self.cx.file, &ast::Type::ClassType(ct.clone()))
+        } else {
+            at
+        };
+        if self.enum_instantiation_error(class, enum_at, &created) {
             return Expr::error(pos);
         }
         if flags.intersects(Flags(Flags::ABSTRACT.0 | Flags::INTERFACE.0)) {
-            let name = self.types().class_symbol(class);
-            self.error(messages::ABSTRACT_INSTANTIATION, at, &[name]);
+            if self.syms().ecj {
+                let name = crate::unused::Short(self.model()).short_type(&created);
+                let at =
+                    crate::sealed::type_ref_span(self.cx.file, &ast::Type::ClassType(ct.clone()));
+                self.error(messages::ABSTRACT_INSTANTIATION, at, &[name]);
+            } else {
+                let name = self.types().class_symbol(class);
+                self.error(messages::ABSTRACT_INSTANTIATION, at, &[name]);
+            }
             return Expr::error(pos);
         }
+        let hidden_site = self.syms().ecj && self.inaccessible_member_class(&created).is_some();
         let site_ty = if diamond {
             self.diamond_at = Some(self.diamond_span(&ct));
             self.diamond_site(class, qualifier.as_ref(), &ct)
@@ -6679,6 +6720,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 ));
             }
         }
+        let prev_suppress = std::mem::replace(&mut self.suppress_ctor_errors, hidden_site);
         let (call, created) = self.resolve_ctor_call_typed(
             class,
             &site_ty,
@@ -6689,6 +6731,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             pos,
             at,
         );
+        self.suppress_ctor_errors = prev_suppress;
         self.find_new_probe(node, &created);
 
         if matches!(call.kind, ExprKind::Error) && !call.is_error() {
@@ -6860,7 +6903,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             .into_iter()
             .map(|(c, p, _)| (c, p, 0x44, 0))
             .collect();
-        if !matches!(elem, Type::Error) && !self.types().is_reifiable(&elem) {
+        let hidden_elem = self.syms().ecj && self.inaccessible_member_class(&elem).is_some();
+        if !hidden_elem && !matches!(elem, Type::Error) && !self.types().is_reifiable(&elem) {
             let at = self.span_at(pos, node);
             self.error(messages::GENERIC_ARRAY_CREATION, at, &[]);
             return Expr::error(pos);
@@ -7152,7 +7196,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::error(pos);
         }
         self.warn_unsafe_varargs_use(&v, &target);
-        if v.ty.is_reference()
+        let hidden_cast_type = self.syms().ecj
+            && (self.inaccessible_member_class(&target).is_some()
+                || self.inaccessible_member_class(&v.ty).is_some());
+        if !hidden_cast_type
+            && v.ty.is_reference()
             && target.is_reference()
             && !crate::enter::mentions_unresolved_class(self.model(), &v.ty)
             && !crate::enter::mentions_unresolved_class(self.model(), &target)
@@ -7452,14 +7500,17 @@ impl<'a, 'c> Attr<'a, 'c> {
                 pos,
             );
         }
-        if v.ty.is_reference()
+        let hidden_target = self.syms().ecj && self.inaccessible_member_class(&target).is_some();
+        if !hidden_target
+            && v.ty.is_reference()
             && !self.types().is_reifiable(&target)
             && self.reifiable_instanceof(node, self.span_of(e.syntax()), &v.ty.clone(), &target)
                 == Some(false)
         {
             return Expr::new(ExprKind::Error, bool_ty(), pos);
         }
-        if v.ty.is_reference()
+        if !hidden_target
+            && v.ty.is_reference()
             && !crate::enter::mentions_unresolved_class(self.model(), &target)
             && !self.types().is_reifiable(&target)
             && self.types().is_castable_conv(&v.ty, &target)

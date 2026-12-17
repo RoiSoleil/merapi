@@ -430,13 +430,18 @@ impl Attr<'_, '_> {
         e
     }
 
-    pub fn enum_instantiation_error(&mut self, class: ClassId, at: Span) -> bool {
+    pub fn enum_instantiation_error(&mut self, class: ClassId, at: Span, ty: &Type) -> bool {
         let is_enum = self
             .model()
             .complete(class)
             .is_ok_and(|i| i.flags.contains(Flags::ENUM));
         if is_enum {
-            self.error(messages::ENUM_CANT_BE_INSTANTIATED, at, &[]);
+            if self.syms().ecj {
+                let shown = crate::unused::Short(self.model()).short_type(ty);
+                self.error(messages::ENUM_CANT_BE_INSTANTIATED, at, &[shown]);
+            } else {
+                self.error(messages::ENUM_CANT_BE_INSTANTIATED, at, &[]);
+            }
         }
         is_enum
     }

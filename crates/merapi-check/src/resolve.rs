@@ -685,6 +685,20 @@ impl Attr<'_, '_> {
         true
     }
 
+    pub fn receiver_type_accessible(&self, ty: &Type) -> bool {
+        match ty {
+            Type::TypeVar(_) | Type::Captured(_) | Type::Intersection(_) => true,
+            _ => self.site_type_accessible(ty),
+        }
+    }
+
+    pub fn hidden_cast_receiver(&self, receiver: &crate::ir::Expr) -> bool {
+        self.cx.sources.options.ecj.active
+            && matches!(receiver.kind, crate::ir::ExprKind::CheckCast(_))
+            && receiver.ty.is_parameterized()
+            && self.inaccessible_member_class(&receiver.ty).is_some()
+    }
+
     pub fn site_class_accessible(&self, class: ClassId) -> bool {
         let model = self.model();
         let Ok(info) = model.complete(class) else {
@@ -798,6 +812,7 @@ impl Attr<'_, '_> {
         kind: FieldProblemKind,
         name_at: Span,
         explicit_type: bool,
+        receiver_at: Option<Span>,
     ) -> Expr {
         let model = self.model();
         let Some(info) = model.field(field) else {
@@ -822,7 +837,25 @@ impl Attr<'_, '_> {
             );
             problem_reported = true;
         }
+        if self.cx.sources.options.ecj.active
+            && !missing_type_problem
+            && let Some(r) = &receiver
+            && !self.receiver_type_accessible(&r.ty)
+        {
+            if self.hidden_cast_receiver(r) {
+                return Expr::error(pos);
+            }
+            let shown = self.ecj_site_name(&r.ty, field.class);
+            let at = receiver_at.unwrap_or(at);
+            self.error(
+                messages::NOT_DEF_ACCESS_CLASS_INTF,
+                at,
+                &[name.to_string(), shown],
+            );
+            return Expr::error(pos);
+        }
         if let Some(r) = &receiver
+            && !self.cx.sources.options.ecj.active
             && !flags.contains(Flags::PRIVATE)
             && !missing_type_problem
             && !self.site_type_accessible(&r.ty)
@@ -1186,7 +1219,7 @@ impl Attr<'_, '_> {
                 .is_some_and(|i| self.accessible(f.class, i.flags, self.cx.class));
             if !inherited_private && visible {
                 let problem = model.field(f).is_some_and(|i| i.missing_type_problem);
-                let e = self.field_expr(self.cx.class, f, None, pos, at, at, kind, at, false);
+                let e = self.field_expr(self.cx.class, f, None, pos, at, at, kind, at, false, None);
                 if !problem {
                     self.check_field_init(f, e.constant.is_some(), true, tok, pos, at);
                 }
@@ -1224,7 +1257,7 @@ impl Attr<'_, '_> {
         let mut ambiguous: Option<FieldId> = None;
         for (c, on_demand) in statics {
             if on_demand && let Some((sc, sf)) = single {
-                let mut e = self.field_expr(sc, sf, None, pos, at, at, kind, at, true);
+                let mut e = self.field_expr(sc, sf, None, pos, at, at, kind, at, true, None);
                 mark_simple(&mut e);
                 return Resolved::Value(e);
             }
@@ -1284,7 +1317,7 @@ impl Attr<'_, '_> {
             }
         }
         if let Some((c, f)) = single {
-            let mut e = self.field_expr(c, f, None, pos, at, at, kind, at, true);
+            let mut e = self.field_expr(c, f, None, pos, at, at, kind, at, true, None);
             mark_simple(&mut e);
             return Resolved::Value(e);
         }
@@ -1292,14 +1325,14 @@ impl Attr<'_, '_> {
             self.cx
                 .sources
                 .record_static_import(self.cx.scope.file_index, c, Symbol::intern("*"));
-            let mut e = self.field_expr(c, f, None, pos, at, at, kind, at, true);
+            let mut e = self.field_expr(c, f, None, pos, at, at, kind, at, true, None);
             mark_simple(&mut e);
             return Resolved::Value(e);
         }
         if !(allow_type || allow_pkg)
             && let Some((site, f)) = inaccessible
         {
-            let e = self.field_expr(site, f, None, pos, at, at, kind, at, false);
+            let e = self.field_expr(site, f, None, pos, at, at, kind, at, false, None);
             return Resolved::Value(e);
         }
         if allow_type {
@@ -1357,7 +1390,7 @@ impl Attr<'_, '_> {
             return Resolved::Package(name);
         }
         if let Some((site, f)) = inaccessible {
-            let e = self.field_expr(site, f, None, pos, at, at, kind, at, false);
+            let e = self.field_expr(site, f, None, pos, at, at, kind, at, false, None);
             return Resolved::Value(e);
         }
         if (self.ecj_mref_lhs || self.ecj_undefined_name == Some((self.cx.file, pos)))
@@ -1607,6 +1640,7 @@ impl Attr<'_, '_> {
                         FieldProblemKind::UndefinedField,
                         field_name_at,
                         true,
+                        None,
                     );
                     if !problem {
                         self.check_field_init(f, e.constant.is_some(), false, tok, pos, at);
@@ -1715,6 +1749,7 @@ impl Attr<'_, '_> {
                             FieldProblemKind::UndefinedField,
                             field_name_at,
                             true,
+                            None,
                         ));
                     }
                 }
@@ -1744,6 +1779,21 @@ impl Attr<'_, '_> {
                 let e = array_bounded_site(e);
                 match &e.ty {
                     Type::Array(_) if name == "length" && !self.site_type_accessible(&e.ty) => {
+                        if self.cx.sources.options.ecj.active {
+                            let mut element = e.ty.clone();
+                            while let Type::Array(inner) = element {
+                                element = (*inner).clone();
+                            }
+                            let shown = crate::unused::Short(self.model()).short_type(&element);
+                            let at =
+                                Span::new(self.cx.file, crate::unused::trimmed_range(&site_node));
+                            self.error(
+                                messages::NOT_DEF_ACCESS_CLASS_INTF,
+                                at,
+                                &[name.to_string(), shown],
+                            );
+                            return Resolved::Error;
+                        }
                         let args = ["length".to_string(), "Array".to_string()];
                         self.error(messages::NOT_DEF_ACCESS_CLASS_INTF, at, &args);
                         Resolved::Error
@@ -1805,6 +1855,8 @@ impl Attr<'_, '_> {
                                 tok.text_range().end(),
                             );
                             let field_name_at = Span::new(self.cx.file, tok.text_range());
+                            let receiver_at =
+                                Span::new(self.cx.file, crate::unused::trimmed_range(&site_node));
                             let mut fe = self.field_expr(
                                 class,
                                 f,
@@ -1815,6 +1867,7 @@ impl Attr<'_, '_> {
                                 FieldProblemKind::UndefinedField,
                                 field_name_at,
                                 false,
+                                Some(receiver_at),
                             );
                             if !ecj && !model.field(f).is_some_and(|i| i.missing_type_problem) {
                                 let constant = fe.constant.is_some()

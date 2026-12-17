@@ -2060,6 +2060,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Some(q) = self.mref_qualifier(m) else {
             return Expr::error(pos);
         };
+        if self.syms().ecj
+            && let Qual::Type(ty) = &q
+            && self.inaccessible_member_class(ty).is_some()
+        {
+            return Expr::error(pos);
+        }
         let targs = self.mref_targs(m);
         let mut mref_annos: Vec<crate::annotate::TypeAnno> = Vec::new();
         {

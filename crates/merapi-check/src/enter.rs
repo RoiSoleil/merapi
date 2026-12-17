@@ -6583,11 +6583,27 @@ impl Sources {
                 }
                 continue;
             }
+            let parameterized = matches!(&ty, Type::Class(c) if !c.args.is_empty());
+            if self.options.ecj.active && parameterized && scope.inaccessible_member_type(&ty) {
+                out.push(ty);
+                continue;
+            }
             let erased = match &ty {
                 Type::TypeVar(_) => ty.erasure(cx),
                 _ => ty.clone(),
             };
-            let parameterized = matches!(&ty, Type::Class(c) if !c.args.is_empty());
+            let erased = if self.options.ecj.active
+                && let Type::TypeVar(v) = &ty
+                && cx
+                    .type_var(*v)
+                    .and_then(|info| info.bounds().next())
+                    .is_some_and(|bound| {
+                        bound.is_parameterized() && scope.inaccessible_member_type(bound)
+                    }) {
+                Type::class(self.syms.object)
+            } else {
+                erased
+            };
             if parameterized || !types.is_subtype(&erased, &throwable) {
                 let mut span = node_span(file, crate::attr::start(t.syntax()), t.syntax());
                 if parameterized
@@ -7286,6 +7302,7 @@ impl Sources {
 
 pub enum TypeOrPackage {
     Type(ClassId),
+    Denied(ClassId, bool),
     Package(String),
     Missing,
 }
@@ -8595,6 +8612,38 @@ impl TypeScope<'_> {
             },
         };
         (kind != NestKind::Top).then_some(kind)
+    }
+
+    pub(crate) fn inaccessible_member_type(&self, t: &Type) -> bool {
+        let c = match t {
+            Type::Array(e) => return self.inaccessible_member_type(e),
+            Type::Class(c) => c.class,
+            _ => return false,
+        };
+        let Ok(info) = self.model.complete(c) else {
+            return false;
+        };
+        let merapi_model::Nesting::Member { outer } = info.nesting else {
+            return false;
+        };
+        let top = |mut x: ClassId| {
+            for _ in 0..64 {
+                match self.sources.outer_class(self.model, x) {
+                    Some(o) => x = o,
+                    None => break,
+                }
+            }
+            x
+        };
+        let same_package = self.same_package_class(c);
+        let accessible = if info.flags.contains(Flags::PRIVATE) {
+            self.class.is_some_and(|here| top(here) == top(outer))
+        } else if info.flags.contains(Flags::PROTECTED) {
+            same_package || self.protected_type_accessible(outer)
+        } else {
+            info.flags.contains(Flags::PUBLIC) || same_package
+        };
+        !accessible
     }
 
     pub(crate) fn flat_name_access_error(&self, c: ClassId, at: Span) -> Option<Diagnostic> {
@@ -10155,9 +10204,19 @@ impl TypeScope<'_> {
         ct: &ast::ClassType,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> (Type, bool) {
+        let mut denied = false;
+        self.resolve_generic_class_denied(ct, diagnostics, &mut denied)
+    }
+
+    fn resolve_generic_class_denied(
+        &self,
+        ct: &ast::ClassType,
+        diagnostics: &mut Vec<Diagnostic>,
+        denied: &mut bool,
+    ) -> (Type, bool) {
         let _pos_guard =
             ResolvePosGuard::new(self.file_index, u32::from(ct.syntax().text_range().start()));
-        let resolved = self.resolve_generic_class_inner(ct, diagnostics);
+        let resolved = self.resolve_generic_class_inner(ct, diagnostics, denied);
         self.report_indirect_missing(ct, &resolved.0);
         let restricted = match ct
             .name()
@@ -10704,6 +10763,7 @@ impl TypeScope<'_> {
         &self,
         ct: &ast::ClassType,
         diagnostics: &mut Vec<Diagnostic>,
+        denied: &mut bool,
     ) -> (Type, bool) {
         if self.sources.options.ecj.active
             && ct.qualifier().is_some()
@@ -10872,7 +10932,14 @@ impl TypeScope<'_> {
                             )
                         })) =>
             {
-                let (qt, _) = self.with_preserve(|| self.resolve_generic_class(&q, diagnostics));
+                let mut qual_denied = false;
+                let (qt, _) = self.with_preserve(|| {
+                    self.resolve_generic_class_denied(&q, diagnostics, &mut qual_denied)
+                });
+                if qual_denied {
+                    *denied = true;
+                    return (Type::Error, false);
+                }
                 let Some(tok) = name_tok.clone() else {
                     return (Type::Error, false);
                 };
@@ -10960,6 +11027,7 @@ impl TypeScope<'_> {
                         c
                     }
                     Some(c) => {
+                        let mut access_denied = false;
                         if let Some(dot) = first_token(ct.syntax(), DOT)
                             && let Some(d) = self.member_type_access_error(
                                 ct,
@@ -10974,9 +11042,15 @@ impl TypeScope<'_> {
                             )
                         {
                             diagnostics.push(d);
-                            return (Type::Error, false);
+                            if !self.sources.options.ecj.active {
+                                return (Type::Error, false);
+                            }
+                            access_denied = true;
+                            *denied = true;
                         }
-                        self.record_member_type_use(c, ct.syntax());
+                        if !access_denied {
+                            self.record_member_type_use(c, ct.syntax());
+                        }
                         if self.sources.has_outer_instance(self.model, c) {
                             let declared = self.sources.outer_class(self.model, c);
                             let qt = match declared {
@@ -10987,7 +11061,8 @@ impl TypeScope<'_> {
                                 _ => qt,
                             };
                             explicit_outer = Some(qt);
-                        } else if !via_type_var
+                        } else if !access_denied
+                            && !via_type_var
                             && (ct.type_arguments().is_none() || ct.annotations().next().is_none())
                             && !(self.sources.syms.ecj && q.type_arguments().is_none())
                         {
@@ -11113,6 +11188,14 @@ impl TypeScope<'_> {
                             .or_else(|| self.raw_enclosing(c));
                         c
                     }
+                    TypeOrPackage::Denied(c, leaf) => {
+                        *denied = true;
+                        if !leaf {
+                            return (Type::Error, false);
+                        }
+                        explicit_outer = self.raw_enclosing(c);
+                        c
+                    }
                     _ => {
                         let leaf = ct
                             .name()
@@ -11168,6 +11251,7 @@ impl TypeScope<'_> {
         };
         if args.is_diamond() {
             if self.sources.options.ecj.active
+                && !*denied
                 && !bad
                 && !missing
                 && !self.is_unresolved_class(class)
@@ -11218,6 +11302,9 @@ impl TypeScope<'_> {
         }
         let formals = self.param_count(class);
         if actuals.len() != formals {
+            if *denied {
+                return (Type::parameterized(class, actuals, outer), false);
+            }
             if self.sources.options.ecj.active
                 && args
                     .syntax()
@@ -11544,6 +11631,7 @@ impl TypeScope<'_> {
                     None => token_span(file, &name_tok),
                 };
                 match self.type_or_package(&q, diagnostics, true) {
+                    TypeOrPackage::Denied(owner, _) => TypeOrPackage::Denied(owner, false),
                     TypeOrPackage::Type(owner) if self.erroneous_applies(owner) => {
                         TypeOrPackage::Missing
                     }
@@ -11566,6 +11654,9 @@ impl TypeScope<'_> {
                                     self.member_type_access_error(ct, owner, c, at, false)
                                 {
                                     diagnostics.push(d);
+                                    if self.sources.options.ecj.active {
+                                        return TypeOrPackage::Denied(c, true);
+                                    }
                                     return TypeOrPackage::Missing;
                                 }
                                 self.record_member_type_use(c, ct.syntax());

@@ -244,6 +244,7 @@ pub struct Attr<'a, 'c> {
     pub init_field: Option<Option<u32>>,
     pub(crate) find_local: Option<TextSize>,
     pub(crate) find_probe: Option<Type>,
+    pub(crate) suppress_ctor_errors: bool,
 }
 
 fn labels_loop(l: &ast::LabeledStmt) -> bool {
@@ -378,6 +379,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             ecj_mref_lhs: false,
             ecj_undefined_name: None,
             ecj_missing_ctor: None,
+            suppress_ctor_errors: false,
             missing_lookup: None,
             last_missing: None,
             arg_missing: 0,
@@ -453,6 +455,9 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub fn error_where(&mut self, key: MessageKey, at: Span, args: &[String], where_: &str) {
+        if self.suppress_ctor_errors {
+            return;
+        }
         let mut caps = self.types().take_capture_where();
         caps.insert_str(0, where_);
         if self.constant_only {
@@ -3921,6 +3926,18 @@ fn generic_throwable(cx: &ClassCx<'_>, class_node: &SyntaxNode) -> Option<Diagno
         );
     }
     let pos = crate::enter::javac_type_pos(ty_node.syntax());
+    if cx.sources.options.ecj.active {
+        let shown = crate::unused::Short(cx.model).short_type(&cx.types.this_type(cx.class));
+        return Some(
+            Diagnostic::error(messages::GENERIC_THROWABLE)
+                .arg(shown)
+                .at(node_span(
+                    cx.file,
+                    start(ty_node.syntax()),
+                    ty_node.syntax(),
+                )),
+        );
+    }
     Some(Diagnostic::error(messages::GENERIC_THROWABLE).at(node_span(cx.file, pos, class_node)))
 }
 

@@ -475,6 +475,23 @@ fn resolved_qualified_member_and_broken_import_bound_erasures_in_problem_stubs()
 }
 
 #[test]
+fn inaccessible_member_type_erasures_in_problem_stubs() {
+    let a = "package p; public class A { private static class Hidden {} public static Hidden get() { return null; } }\n";
+    let b = "package q; class B { p.A.Hidden m() { return null; } }\n";
+    let Some(run) = compile_case(&[("A.java", a), ("B.java", b)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    let (_, methods) = members(&run.classes["q/B.class"]);
+    let m = method(&methods, "m");
+    assert_eq!(m.1, "()Lp/A$Hidden;");
+    assert_eq!(
+        m.3.as_deref(),
+        Some("Unresolved compilation problem: \n\tThe type p.A.Hidden is not visible\n")
+    );
+}
+
+#[test]
 fn raw_bound_erasures_in_problem_stubs() {
     let sub = "package q; class Sub { static class Inner<X> {} }\n";
     let qm = "package q; class QM<T extends Sub.Inner> { T fld; T[] arr; void m(T t) {} T ret() { return null; } void bad() { int x = \"s\"; } }\n";

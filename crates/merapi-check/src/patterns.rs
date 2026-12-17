@@ -969,7 +969,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 crate::features::Feature::UnconditionalPatternsInInstanceof,
             );
         }
+        let hidden_target = self.syms().ecj && self.inaccessible_member_class(&target).is_some();
         if !failed
+            && !hidden_target
             && !target.is_primitive()
             && !self.types().is_reifiable(&target)
             && self.reifiable_instanceof(node, self.span_of(e.syntax()), &expr_ty, &target)
@@ -978,7 +980,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             target = Type::Error;
             failed = true;
         }
-        if !failed && !target.is_primitive() && !self.types().is_reifiable(&target) {
+        if !failed
+            && !hidden_target
+            && !target.is_primitive()
+            && !self.types().is_reifiable(&target)
+        {
             let at = self.span_of(e.syntax());
             if !self.castable_pattern(at, &expr_ty, &target) {
                 target = Type::Error;

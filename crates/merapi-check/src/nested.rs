@@ -1109,7 +1109,8 @@ impl<'a> Attr<'a, '_> {
                     .field(f)
                     .is_some_and(|i| i.flags.contains(Flags::STATIC));
                 if is_static {
-                    let mut e = self.field_expr(level.class, f, None, pos, at, at, kind, at, true);
+                    let mut e =
+                        self.field_expr(level.class, f, None, pos, at, at, kind, at, true, None);
                     crate::resolve::mark_simple(&mut e);
                     return Some(Resolved::Value(e));
                 }
@@ -1131,8 +1132,18 @@ impl<'a> Attr<'a, '_> {
                     level.this_type.clone(),
                     pos,
                 );
-                let mut e =
-                    self.field_expr(level.class, f, Some(receiver), pos, at, at, kind, at, false);
+                let mut e = self.field_expr(
+                    level.class,
+                    f,
+                    Some(receiver),
+                    pos,
+                    at,
+                    at,
+                    kind,
+                    at,
+                    false,
+                    None,
+                );
                 if e.constant.is_none()
                     && matches!(e.kind, ExprKind::Field { .. })
                     && let Some(ty) = self.model().field(f).map(|i| i.ty.clone())
@@ -1319,6 +1330,11 @@ impl<'a> Attr<'a, '_> {
         });
         set_anon_mode(prev_mode);
         self.diags.extend(diags);
+        let inaccessible = self.syms().ecj && self.inaccessible_member_class(&created).is_some();
+        if inaccessible && ct.type_arguments().is_some() {
+            let _ = self.call_args(n.args());
+            return Expr::error(pos);
+        }
         let inner_annos: Vec<_> = self
             .collect_type_annos(node, &ast::Type::ClassType(ct.clone()), &created)
             .into_iter()
@@ -1435,6 +1451,12 @@ impl<'a> Attr<'a, '_> {
             diamond,
         };
         let mut user_args = Vec::new();
+        if self.syms().ecj && sup_info.flags.contains(Flags::ENUM) {
+            let shown = crate::unused::Short(self.model()).short_type(&created);
+            let at = crate::sealed::type_ref_span(self.cx.file, &ast::Type::ClassType(ct.clone()));
+            self.error(messages::ENUM_CANT_BE_INSTANTIATED, at, &[shown]);
+            return Expr::error(pos);
+        }
         if sup_info.is_interface()
             && let Some(first) = n.args().and_then(|l| l.args().next())
         {
@@ -1575,6 +1597,7 @@ impl<'a> Attr<'a, '_> {
                 info.super_has_outer = self.cx.sources.has_outer_instance(model, sup);
                 if info.super_has_outer
                     && qualifier.is_none()
+                    && !inaccessible
                     && self.anon_super_outer_missing(sup, at, pos)
                 {
                     return Expr::error(pos);
@@ -1623,6 +1646,7 @@ impl<'a> Attr<'a, '_> {
             let prev = std::mem::replace(&mut self.select_super, true);
             self.identity_new = self.identity_on().then(|| ct.syntax().clone());
             self.ecj_decl_ctor = Some((true, Some(anon_at), true));
+            let prev_suppress = std::mem::replace(&mut self.suppress_ctor_errors, inaccessible);
             let (call, _) = self.resolve_ctor_call_typed(
                 sup,
                 &created,
@@ -1633,6 +1657,7 @@ impl<'a> Attr<'a, '_> {
                 pos,
                 at,
             );
+            self.suppress_ctor_errors = prev_suppress;
             self.select_super = prev;
             let ExprKind::Invoke {
                 method,
@@ -1667,6 +1692,7 @@ impl<'a> Attr<'a, '_> {
             info.super_has_outer = self.cx.sources.has_outer_instance(model, sup);
             if info.super_has_outer
                 && qualifier.is_none()
+                && !inaccessible
                 && self.anon_super_outer_missing(sup, at, pos)
             {
                 return Expr::error(pos);
@@ -1878,7 +1904,9 @@ impl<'a> Attr<'a, '_> {
                 merapi_model::Wildcard::Unbounded => {}
             },
             Type::Class(c) if c.args.is_empty() => {
-                if self.inaccessible_member_class(t).is_some() {
+                if crate::generics::TypeOps::type_params(self.types(), c.class).is_empty()
+                    && self.inaccessible_member_class(t).is_some()
+                {
                     out.push(c.class);
                 }
             }
@@ -1894,7 +1922,7 @@ impl<'a> Attr<'a, '_> {
         }
     }
 
-    fn inaccessible_member_class(&self, t: &Type) -> Option<(ClassId, ClassId, Flags)> {
+    pub(crate) fn inaccessible_member_class(&self, t: &Type) -> Option<(ClassId, ClassId, Flags)> {
         let c = match t {
             Type::Array(e) => return self.inaccessible_member_class(e),
             Type::Class(c) => c.class,

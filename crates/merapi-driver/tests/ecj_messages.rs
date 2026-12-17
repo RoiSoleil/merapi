@@ -16194,6 +16194,1755 @@ The type A.Hidden from the descriptor computed for the target context is not vis
 }
 
 #[test]
+fn invisible_member_type_imports_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[
+            (
+                "p/A.java",
+                "package p; public class A { private static class Hidden {} }\n",
+            ),
+            (
+                "q/B.java",
+                "package q;\nimport p.A.Hidden;\nclass B { Hidden h; }\n",
+            ),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in p/A.java (at line 1)
+	package p; public class A { private static class Hidden {} }
+	                                                 ^^^^^^
+The type A.Hidden is never used locally
+----------
+----------
+2. ERROR in q/B.java (at line 2)
+	import p.A.Hidden;
+	       ^^^^^^^^^^
+The type p.A.Hidden is not visible
+----------
+3. ERROR in q/B.java (at line 3)
+	class B { Hidden h; }
+	          ^^^^^^
+Hidden cannot be resolved to a type
+----------
+3 problems (2 errors, 1 warning)
+"#
+    );
+}
+
+#[test]
+fn invisible_member_type_functional_targets_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[
+            (
+                "p/A.java",
+                "package p;\n\npublic class A {\n    private static class Hidden {}\n\n    public static Hidden h() {\n        return null;\n    }\n}\n",
+            ),
+            (
+                "q/User.java",
+                "package q;\n\nimport p.A;\n\ninterface Sup<T> {\n    Sup<T> apply();\n}\n\nclass User {\n    Sup<A.Hidden> a = A.Hidden::new;\n    Sup<A.Hidden> b = () -> new A.Hidden();\n}\n",
+            ),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. ERROR in q/User.java (at line 10)
+	Sup<A.Hidden> a = A.Hidden::new;
+	    ^^^^^^^^
+The type A.Hidden is not visible
+----------
+2. ERROR in q/User.java (at line 10)
+	Sup<A.Hidden> a = A.Hidden::new;
+	                  ^^^^^^^^
+The type A.Hidden is not visible
+----------
+3. ERROR in q/User.java (at line 11)
+	Sup<A.Hidden> b = () -> new A.Hidden();
+	    ^^^^^^^^
+The type A.Hidden is not visible
+----------
+4. ERROR in q/User.java (at line 11)
+	Sup<A.Hidden> b = () -> new A.Hidden();
+	                  ^^^^^^^^^^^^^^^^^^^^
+The type A.Hidden from the descriptor computed for the target context is not visible here.  
+----------
+5. ERROR in q/User.java (at line 11)
+	Sup<A.Hidden> b = () -> new A.Hidden();
+	                            ^^^^^^^^
+The type A.Hidden is not visible
+----------
+5 problems (5 errors)
+"#
+    );
+}
+
+#[test]
+fn invisible_member_type_anonymous_diamond_targets_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[
+            (
+                "A.java",
+                "class A {\n    private static class Hidden {}\n\n    public Hidden get() {\n        return null;\n    }\n}\n",
+            ),
+            (
+                "B.java",
+                "class Sup<T> {\n    Sup(T t) {}\n}\n\nclass B {\n    Sup<A.Hidden> a = new Sup<>(null) {};\n    Object b = new Sup<>(new A().get()) {};\n}\n",
+            ),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. ERROR in B.java (at line 6)
+	Sup<A.Hidden> a = new Sup<>(null) {};
+	    ^^^^^^^^
+The type A.Hidden is not visible
+----------
+2. ERROR in B.java (at line 6)
+	Sup<A.Hidden> a = new Sup<>(null) {};
+	                      ^^^^^^^^^^^
+The type A$Hidden is not visible
+----------
+3. ERROR in B.java (at line 7)
+	Object b = new Sup<>(new A().get()) {};
+	               ^^^^^^^^^^^^^^^^^^^^
+The type A$Hidden is not visible
+----------
+3 problems (3 errors)
+"#
+    );
+}
+
+#[test]
+fn inaccessible_member_type_allocations_skip_constructor_errors_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[
+            (
+                "p/A.java",
+                "package p;\n\npublic class A {\n    private class HiddenNS {}\n\n    private static class Static {}\n\n    public HiddenNS get() {\n        return null;\n    }\n\n    public Static getStatic() {\n        return null;\n    }\n}\n",
+            ),
+            (
+                "q/User.java",
+                "package q;\n\nimport p.A;\n\nclass User {\n    Object a = new A().new HiddenNS();\n    Object b = new A.Static();\n}\n",
+            ),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. ERROR in q/User.java (at line 6)
+	Object a = new A().new HiddenNS();
+	                       ^^^^^^^^
+The type A.HiddenNS is not visible
+----------
+2. ERROR in q/User.java (at line 7)
+	Object b = new A.Static();
+	               ^^^^^^^^
+The type A.Static is not visible
+----------
+2 problems (2 errors)
+"#
+    );
+}
+
+#[test]
+fn invisible_raw_generic_diamond_arguments_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[(
+            "C.java",
+            "class A {\n    private static class Hidden<T> {}\n\n    public Hidden<String> getParam() {\n        return null;\n    }\n\n    @SuppressWarnings(\"rawtypes\")\n    public Hidden getRaw() {\n        return null;\n    }\n}\n\nclass Sup<T> {\n    Sup(T t) {}\n}\n\nclass B {\n    Object p = new Sup<>(new A().getParam()) {};\n    Object r = new Sup<>(new A().getRaw()) {};\n}\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(text, "");
+}
+
+#[test]
+fn invisible_generic_member_allocations_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[(
+            "T.java",
+            "class A {\n    private static class Hidden<T> {\n        Hidden() {}\n    }\n}\n\nclass B {\n    Object a = new A.Hidden<>() {};\n    Object b = new A.Hidden<>();\n}\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in T.java (at line 2)
+	private static class Hidden<T> {
+	                     ^^^^^^
+The type A.Hidden<T> is never used locally
+----------
+2. WARNING in T.java (at line 3)
+	Hidden() {}
+	^^^^^^^^
+The constructor A.Hidden<T>() is never used locally
+----------
+3. ERROR in T.java (at line 8)
+	Object a = new A.Hidden<>() {};
+	               ^^^^^^^^
+The type A.Hidden is not visible
+----------
+4. ERROR in T.java (at line 9)
+	Object b = new A.Hidden<>();
+	               ^^^^^^^^
+The type A.Hidden is not visible
+----------
+4 problems (2 errors, 2 warnings)
+"#
+    );
+}
+
+#[test]
+fn inaccessible_member_type_allocations_hide_constructor_diagnostics_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[(
+            "T.java",
+            "class A {\n    private static class H {\n        public H(int x) {}\n    }\n\n    private static class Def {}\n\n    private static class NoCtor {\n        private NoCtor() {}\n    }\n\n    private static class Gen<T> {\n        public Gen(T t) {}\n    }\n}\n\nclass B {\n    Object bad = new A.H();\n    Object missing = new A.Def(1);\n    Object anon = new A.H() {};\n    Object anonDef = new A.Def() {};\n    Object noCtor = new A.NoCtor();\n    Object raw = new A.Gen(1);\n    Object dia = new A.Gen<>();\n    Object anonDia = new A.Gen<>(1) {};\n    Object explicit = new A.Gen<String>(1);\n    Object anonExplicit = new A.Gen<String>(1) {};\n}\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in T.java (at line 2)
+	private static class H {
+	                     ^
+The type A.H is never used locally
+----------
+2. WARNING in T.java (at line 3)
+	public H(int x) {}
+	       ^^^^^^^^
+The constructor A.H(int) is never used locally
+----------
+3. WARNING in T.java (at line 6)
+	private static class Def {}
+	                     ^^^
+The type A.Def is never used locally
+----------
+4. WARNING in T.java (at line 8)
+	private static class NoCtor {
+	                     ^^^^^^
+The type A.NoCtor is never used locally
+----------
+5. WARNING in T.java (at line 12)
+	private static class Gen<T> {
+	                     ^^^
+The type A.Gen<T> is never used locally
+----------
+6. ERROR in T.java (at line 18)
+	Object bad = new A.H();
+	                 ^^^
+The type A.H is not visible
+----------
+7. ERROR in T.java (at line 19)
+	Object missing = new A.Def(1);
+	                     ^^^^^
+The type A.Def is not visible
+----------
+8. ERROR in T.java (at line 20)
+	Object anon = new A.H() {};
+	                  ^^^
+The type A.H is not visible
+----------
+9. ERROR in T.java (at line 21)
+	Object anonDef = new A.Def() {};
+	                     ^^^^^
+The type A.Def is not visible
+----------
+10. ERROR in T.java (at line 22)
+	Object noCtor = new A.NoCtor();
+	                    ^^^^^^^^
+The type A.NoCtor is not visible
+----------
+11. WARNING in T.java (at line 23)
+	Object raw = new A.Gen(1);
+	             ^^^^^^^^^^^^
+Type safety: The constructor A.Gen(Object) belongs to the raw type A.Gen. References to generic type A.Gen<T> should be parameterized
+----------
+12. ERROR in T.java (at line 23)
+	Object raw = new A.Gen(1);
+	                 ^^^^^
+The type A.Gen is not visible
+----------
+13. WARNING in T.java (at line 23)
+	Object raw = new A.Gen(1);
+	                 ^^^^^
+A.Gen is a raw type. References to generic type A.Gen<T> should be parameterized
+----------
+14. ERROR in T.java (at line 24)
+	Object dia = new A.Gen<>();
+	                 ^^^^^
+The type A.Gen is not visible
+----------
+15. ERROR in T.java (at line 25)
+	Object anonDia = new A.Gen<>(1) {};
+	                     ^^^^^
+The type A.Gen is not visible
+----------
+16. ERROR in T.java (at line 26)
+	Object explicit = new A.Gen<String>(1);
+	                      ^^^^^
+The type A.Gen is not visible
+----------
+17. ERROR in T.java (at line 27)
+	Object anonExplicit = new A.Gen<String>(1) {};
+	                          ^^^^^
+The type A.Gen is not visible
+----------
+17 problems (10 errors, 7 warnings)
+"#
+    );
+}
+
+#[test]
+fn inaccessible_member_type_constructor_use_follows_unit_order_like_ecj() {
+    let a = "package p; public class A { private static class Hidden { public Hidden() {} } }\n";
+    let b = "package q; class B { Object o = new p.A.Hidden(); }\n";
+    let Some(text) = ecj_files_text(&[("p/A.java", a), ("q/B.java", b)], &["--release", "21"])
+    else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in p/A.java (at line 1)
+	package p; public class A { private static class Hidden { public Hidden() {} } }
+	                                                 ^^^^^^
+The type A.Hidden is never used locally
+----------
+2. WARNING in p/A.java (at line 1)
+	package p; public class A { private static class Hidden { public Hidden() {} } }
+	                                                                 ^^^^^^^^
+The constructor A.Hidden() is never used locally
+----------
+----------
+3. ERROR in q/B.java (at line 1)
+	package q; class B { Object o = new p.A.Hidden(); }
+	                                    ^^^^^^^^^^
+The type p.A.Hidden is not visible
+----------
+3 problems (1 error, 2 warnings)
+"#
+    );
+    let Some(text) = ecj_files_text(&[("q/B.java", b), ("p/A.java", a)], &["--release", "21"])
+    else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. ERROR in q/B.java (at line 1)
+	package q; class B { Object o = new p.A.Hidden(); }
+	                                    ^^^^^^^^^^
+The type p.A.Hidden is not visible
+----------
+----------
+2. WARNING in p/A.java (at line 1)
+	package p; public class A { private static class Hidden { public Hidden() {} } }
+	                                                 ^^^^^^
+The type A.Hidden is never used locally
+----------
+2 problems (1 error, 1 warning)
+"#
+    );
+    let same = "class A { private static class Hidden { public Hidden() {} } }\nclass B { Object o = new A.Hidden(); }\n";
+    let Some(text) = ecj_files_text(&[("T.java", same)], &["--release", "21"]) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class A { private static class Hidden { public Hidden() {} } }
+	                               ^^^^^^
+The type A.Hidden is never used locally
+----------
+2. ERROR in T.java (at line 2)
+	class B { Object o = new A.Hidden(); }
+	                         ^^^^^^^^
+The type A.Hidden is not visible
+----------
+2 problems (1 error, 1 warning)
+"#
+    );
+}
+
+#[test]
+fn inaccessible_member_type_qualified_chains_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[(
+            "T.java",
+            "class A { private static class Gen<U> { private static class Deep {} } }\nclass B { A.Gen<String>.Deep f; Object o = new A.Gen<String>.Deep(); }\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class A { private static class Gen<U> { private static class Deep {} } }
+	                               ^^^
+The type A.Gen<U> is never used locally
+----------
+2. WARNING in T.java (at line 1)
+	class A { private static class Gen<U> { private static class Deep {} } }
+	                                                             ^^^^
+The type A.Gen.Deep is never used locally
+----------
+3. ERROR in T.java (at line 2)
+	class B { A.Gen<String>.Deep f; Object o = new A.Gen<String>.Deep(); }
+	          ^^^^^
+The type A.Gen is not visible
+----------
+4. ERROR in T.java (at line 2)
+	class B { A.Gen<String>.Deep f; Object o = new A.Gen<String>.Deep(); }
+	                                               ^^^^^
+The type A.Gen is not visible
+----------
+4 problems (2 errors, 2 warnings)
+"#
+    );
+    let Some(text) = ecj_files_text(
+        &[(
+            "T.java",
+            "class A { private static class Hidden { public static class Deep {} } }\nclass B { A.Hidden.Deep f; Object o = new A.Hidden.Deep(); }\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class A { private static class Hidden { public static class Deep {} } }
+	                               ^^^^^^
+The type A.Hidden is never used locally
+----------
+2. WARNING in T.java (at line 1)
+	class A { private static class Hidden { public static class Deep {} } }
+	                                                            ^^^^
+The type A.Hidden.Deep is never used locally
+----------
+3. ERROR in T.java (at line 2)
+	class B { A.Hidden.Deep f; Object o = new A.Hidden.Deep(); }
+	          ^^^^^^^^
+The type A.Hidden is not visible
+----------
+4. ERROR in T.java (at line 2)
+	class B { A.Hidden.Deep f; Object o = new A.Hidden.Deep(); }
+	                                          ^^^^^^^^
+The type A.Hidden is not visible
+----------
+4 problems (2 errors, 2 warnings)
+"#
+    );
+}
+
+#[test]
+fn invisible_member_type_receiver_accesses_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[(
+            "T.java",
+            "class A {\n    private static class Hidden {\n        int x;\n        void m() {}\n    }\n}\n\nclass B {\n    int f(A.Hidden h) { return h.x; }\n    void g(A.Hidden h) { h.m(); }\n}\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in T.java (at line 2)
+	private static class Hidden {
+	                     ^^^^^^
+The type A.Hidden is never used locally
+----------
+2. WARNING in T.java (at line 3)
+	int x;
+	    ^
+The value of the field A.Hidden.x is not used
+----------
+3. WARNING in T.java (at line 4)
+	void m() {}
+	     ^^^
+The method m() from the type A.Hidden is never used locally
+----------
+4. ERROR in T.java (at line 9)
+	int f(A.Hidden h) { return h.x; }
+	      ^^^^^^^^
+The type A.Hidden is not visible
+----------
+5. ERROR in T.java (at line 9)
+	int f(A.Hidden h) { return h.x; }
+	                           ^
+The type A.Hidden is not visible
+----------
+6. ERROR in T.java (at line 10)
+	void g(A.Hidden h) { h.m(); }
+	       ^^^^^^^^
+The type A.Hidden is not visible
+----------
+7. ERROR in T.java (at line 10)
+	void g(A.Hidden h) { h.m(); }
+	                     ^
+The type A.Hidden is not visible
+----------
+7 problems (4 errors, 3 warnings)
+"#
+    );
+}
+
+#[test]
+fn invisible_generic_member_raw_warning_order_reads_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[(
+            "T.java",
+            "class A { private static class H<T> {} }\nclass B { A.H<Object> f; A.H g; A.H[] arr; Object o = new A.H(); }\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class A { private static class H<T> {} }
+	                               ^
+The type A.H<T> is never used locally
+----------
+2. ERROR in T.java (at line 2)
+	class B { A.H<Object> f; A.H g; A.H[] arr; Object o = new A.H(); }
+	          ^^^
+The type A.H is not visible
+----------
+3. ERROR in T.java (at line 2)
+	class B { A.H<Object> f; A.H g; A.H[] arr; Object o = new A.H(); }
+	                         ^^^
+The type A.H is not visible
+----------
+4. WARNING in T.java (at line 2)
+	class B { A.H<Object> f; A.H g; A.H[] arr; Object o = new A.H(); }
+	                         ^^^
+A.H is a raw type. References to generic type A.H<T> should be parameterized
+----------
+5. ERROR in T.java (at line 2)
+	class B { A.H<Object> f; A.H g; A.H[] arr; Object o = new A.H(); }
+	                                ^^^
+The type A.H is not visible
+----------
+6. WARNING in T.java (at line 2)
+	class B { A.H<Object> f; A.H g; A.H[] arr; Object o = new A.H(); }
+	                                ^^^
+A.H is a raw type. References to generic type A.H<T> should be parameterized
+----------
+7. ERROR in T.java (at line 2)
+	class B { A.H<Object> f; A.H g; A.H[] arr; Object o = new A.H(); }
+	                                                          ^^^
+The type A.H is not visible
+----------
+8. WARNING in T.java (at line 2)
+	class B { A.H<Object> f; A.H g; A.H[] arr; Object o = new A.H(); }
+	                                                          ^^^
+A.H is a raw type. References to generic type A.H<T> should be parameterized
+----------
+8 problems (4 errors, 4 warnings)
+"#
+    );
+}
+
+#[test]
+fn invisible_enum_member_instantiation_reads_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[(
+            "T.java",
+            "class A { private enum En { X } enum Pub { Y } }\nclass B { Object a = new A.En() {}; Object b = new A.Pub() {}; Object c = new A.En(); Object d = new A.Pub(); }\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class A { private enum En { X } enum Pub { Y } }
+	                       ^^
+The type A.En is never used locally
+----------
+2. ERROR in T.java (at line 2)
+	class B { Object a = new A.En() {}; Object b = new A.Pub() {}; Object c = new A.En(); Object d = new A.Pub(); }
+	                         ^^^^
+The type A.En is not visible
+----------
+3. ERROR in T.java (at line 2)
+	class B { Object a = new A.En() {}; Object b = new A.Pub() {}; Object c = new A.En(); Object d = new A.Pub(); }
+	                         ^^^^
+Cannot instantiate the type A.En
+----------
+4. ERROR in T.java (at line 2)
+	class B { Object a = new A.En() {}; Object b = new A.Pub() {}; Object c = new A.En(); Object d = new A.Pub(); }
+	                                                   ^^^^^
+Cannot instantiate the type A.Pub
+----------
+5. ERROR in T.java (at line 2)
+	class B { Object a = new A.En() {}; Object b = new A.Pub() {}; Object c = new A.En(); Object d = new A.Pub(); }
+	                                                                              ^^^^
+The type A.En is not visible
+----------
+6. ERROR in T.java (at line 2)
+	class B { Object a = new A.En() {}; Object b = new A.Pub() {}; Object c = new A.En(); Object d = new A.Pub(); }
+	                                                                              ^^^^
+Cannot instantiate the type A.En
+----------
+7. ERROR in T.java (at line 2)
+	class B { Object a = new A.En() {}; Object b = new A.Pub() {}; Object c = new A.En(); Object d = new A.Pub(); }
+	                                                                                                     ^^^^^
+Cannot instantiate the type A.Pub
+----------
+7 problems (6 errors, 1 warning)
+"#
+    );
+}
+
+#[test]
+fn inaccessible_member_type_type_arguments_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[(
+            "T.java",
+            "class A {\n    private static class H {}\n    private static class G<T> {}\n    private enum En { X }\n}\nclass B {\n    A.H<String> f;\n    Object a = new A.H<String>();\n    Object b = new A.H<String>() {};\n    Object c = new A.G<String, Integer>();\n    Object d = new A.En<String>();\n}\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in T.java (at line 2)
+	private static class H {}
+	                     ^
+The type A.H is never used locally
+----------
+2. WARNING in T.java (at line 3)
+	private static class G<T> {}
+	                     ^
+The type A.G<T> is never used locally
+----------
+3. WARNING in T.java (at line 4)
+	private enum En { X }
+	             ^^
+The type A.En is never used locally
+----------
+4. ERROR in T.java (at line 7)
+	A.H<String> f;
+	^^^
+The type A.H is not visible
+----------
+5. ERROR in T.java (at line 8)
+	Object a = new A.H<String>();
+	               ^^^
+The type A.H is not visible
+----------
+6. ERROR in T.java (at line 9)
+	Object b = new A.H<String>() {};
+	               ^^^
+The type A.H is not visible
+----------
+7. ERROR in T.java (at line 10)
+	Object c = new A.G<String, Integer>();
+	               ^^^
+The type A.G is not visible
+----------
+8. ERROR in T.java (at line 11)
+	Object d = new A.En<String>();
+	               ^^^^
+The type A.En is not visible
+----------
+8 problems (5 errors, 3 warnings)
+"#
+    );
+}
+
+#[test]
+fn inaccessible_qualifier_allocation_keeps_constructor_unused_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[(
+            "T.java",
+            "class A {\n    private static class Gen<U> {\n        private static class Deep { public Deep() {} }\n        public Gen() {}\n    }\n}\nclass B { Object f = new A.Gen<String>.Deep(); }\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in T.java (at line 2)
+	private static class Gen<U> {
+	                     ^^^
+The type A.Gen<U> is never used locally
+----------
+2. WARNING in T.java (at line 3)
+	private static class Deep { public Deep() {} }
+	                     ^^^^
+The type A.Gen.Deep is never used locally
+----------
+3. WARNING in T.java (at line 3)
+	private static class Deep { public Deep() {} }
+	                                   ^^^^^^
+The constructor A.Gen.Deep() is never used locally
+----------
+4. WARNING in T.java (at line 4)
+	public Gen() {}
+	       ^^^^^
+The constructor A.Gen<U>() is never used locally
+----------
+5. ERROR in T.java (at line 7)
+	class B { Object f = new A.Gen<String>.Deep(); }
+	                         ^^^^^
+The type A.Gen is not visible
+----------
+5 problems (1 error, 4 warnings)
+"#
+    );
+}
+
+#[test]
+fn inaccessible_member_type_lambda_body_errors_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[(
+            "T.java",
+            "class A {\n    private class Inner { Inner(Runnable r) {} }\n    private static class Static { Static(Runnable r) {} }\n}\nclass B {\n    Object q = new A().new Inner(() -> { int y = undefined; });\n    Object qa = new A().new Inner(() -> { int y = undefined; }) {};\n    Object u = new A.Static(() -> { int y = undefined; });\n    Object ua = new A.Static(() -> { int y = undefined; }) {};\n}\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in T.java (at line 3)
+	private static class Static { Static(Runnable r) {} }
+	                     ^^^^^^
+The type A.Static is never used locally
+----------
+2. ERROR in T.java (at line 6)
+	Object q = new A().new Inner(() -> { int y = undefined; });
+	                       ^^^^^
+The type A.Inner is not visible
+----------
+3. ERROR in T.java (at line 6)
+	Object q = new A().new Inner(() -> { int y = undefined; });
+	                                             ^^^^^^^^^
+undefined cannot be resolved to a variable
+----------
+4. ERROR in T.java (at line 7)
+	Object qa = new A().new Inner(() -> { int y = undefined; }) {};
+	                        ^^^^^
+The type A.Inner is not visible
+----------
+5. ERROR in T.java (at line 7)
+	Object qa = new A().new Inner(() -> { int y = undefined; }) {};
+	                                              ^^^^^^^^^
+undefined cannot be resolved to a variable
+----------
+6. ERROR in T.java (at line 8)
+	Object u = new A.Static(() -> { int y = undefined; });
+	               ^^^^^^^^
+The type A.Static is not visible
+----------
+7. ERROR in T.java (at line 8)
+	Object u = new A.Static(() -> { int y = undefined; });
+	                                        ^^^^^^^^^
+undefined cannot be resolved to a variable
+----------
+8. ERROR in T.java (at line 9)
+	Object ua = new A.Static(() -> { int y = undefined; }) {};
+	                ^^^^^^^^
+The type A.Static is not visible
+----------
+9. ERROR in T.java (at line 9)
+	Object ua = new A.Static(() -> { int y = undefined; }) {};
+	                                         ^^^^^^^^^
+undefined cannot be resolved to a variable
+----------
+9 problems (8 errors, 1 warning)
+"#
+    );
+}
+
+#[test]
+fn inaccessible_member_type_nonfunctional_lambda_targets_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[(
+            "T.java",
+            "class A {\n    private class Inner { Inner(Object r) {} }\n    private static class Static { Static(Object r) {} }\n}\nclass B {\n    Object q = new A().new Inner(() -> 1);\n    Object qa = new A().new Inner(() -> 1) {};\n    Object u = new A.Static(() -> 1);\n    Object ua = new A.Static(() -> 1) {};\n}\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in T.java (at line 2)
+	private class Inner { Inner(Object r) {} }
+	                      ^^^^^^^^^^^^^^^
+The constructor A.Inner(Object) is never used locally
+----------
+2. WARNING in T.java (at line 3)
+	private static class Static { Static(Object r) {} }
+	                     ^^^^^^
+The type A.Static is never used locally
+----------
+3. WARNING in T.java (at line 3)
+	private static class Static { Static(Object r) {} }
+	                              ^^^^^^^^^^^^^^^^
+The constructor A.Static(Object) is never used locally
+----------
+4. ERROR in T.java (at line 6)
+	Object q = new A().new Inner(() -> 1);
+	                       ^^^^^
+The type A.Inner is not visible
+----------
+5. ERROR in T.java (at line 6)
+	Object q = new A().new Inner(() -> 1);
+	                             ^^^^^^^
+The target type of this expression must be a functional interface
+----------
+6. ERROR in T.java (at line 7)
+	Object qa = new A().new Inner(() -> 1) {};
+	                        ^^^^^
+The type A.Inner is not visible
+----------
+7. ERROR in T.java (at line 7)
+	Object qa = new A().new Inner(() -> 1) {};
+	                              ^^^^^^^
+The target type of this expression must be a functional interface
+----------
+8. ERROR in T.java (at line 8)
+	Object u = new A.Static(() -> 1);
+	               ^^^^^^^^
+The type A.Static is not visible
+----------
+9. ERROR in T.java (at line 8)
+	Object u = new A.Static(() -> 1);
+	                        ^^^^^^^
+The target type of this expression must be a functional interface
+----------
+10. ERROR in T.java (at line 9)
+	Object ua = new A.Static(() -> 1) {};
+	                ^^^^^^^^
+The type A.Static is not visible
+----------
+11. ERROR in T.java (at line 9)
+	Object ua = new A.Static(() -> 1) {};
+	                         ^^^^^^^
+The target type of this expression must be a functional interface
+----------
+11 problems (8 errors, 3 warnings)
+"#
+    );
+}
+
+#[test]
+fn inaccessible_member_type_void_lambda_returns_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[(
+            "T.java",
+            "class A {\n    private class Inner { Inner(Runnable r) {} }\n    private static class Static { Static(Runnable r) {} }\n}\nclass B {\n    Object q = new A().new Inner(() -> 1);\n    Object qa = new A().new Inner(() -> 1) {};\n    Object u = new A.Static(() -> 1);\n    Object ua = new A.Static(() -> 1) {};\n}\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in T.java (at line 2)
+	private class Inner { Inner(Runnable r) {} }
+	                      ^^^^^^^^^^^^^^^^^
+The constructor A.Inner(Runnable) is never used locally
+----------
+2. WARNING in T.java (at line 3)
+	private static class Static { Static(Runnable r) {} }
+	                     ^^^^^^
+The type A.Static is never used locally
+----------
+3. WARNING in T.java (at line 3)
+	private static class Static { Static(Runnable r) {} }
+	                              ^^^^^^^^^^^^^^^^^^
+The constructor A.Static(Runnable) is never used locally
+----------
+4. ERROR in T.java (at line 6)
+	Object q = new A().new Inner(() -> 1);
+	                       ^^^^^
+The type A.Inner is not visible
+----------
+5. ERROR in T.java (at line 6)
+	Object q = new A().new Inner(() -> 1);
+	                                   ^
+Void methods cannot return a value
+----------
+6. ERROR in T.java (at line 7)
+	Object qa = new A().new Inner(() -> 1) {};
+	                        ^^^^^
+The type A.Inner is not visible
+----------
+7. ERROR in T.java (at line 7)
+	Object qa = new A().new Inner(() -> 1) {};
+	                                    ^
+Void methods cannot return a value
+----------
+8. ERROR in T.java (at line 8)
+	Object u = new A.Static(() -> 1);
+	               ^^^^^^^^
+The type A.Static is not visible
+----------
+9. ERROR in T.java (at line 8)
+	Object u = new A.Static(() -> 1);
+	                              ^
+Void methods cannot return a value
+----------
+10. ERROR in T.java (at line 9)
+	Object ua = new A.Static(() -> 1) {};
+	                ^^^^^^^^
+The type A.Static is not visible
+----------
+11. ERROR in T.java (at line 9)
+	Object ua = new A.Static(() -> 1) {};
+	                               ^
+Void methods cannot return a value
+----------
+11 problems (8 errors, 3 warnings)
+"#
+    );
+}
+
+#[test]
+fn inaccessible_member_type_array_and_type_variable_receivers_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[(
+            "T.java",
+            "class A { private static class Hidden { int x; void m() {} } }\nclass B { int f(A.Hidden[] a) { return a.length; } }\nclass C<T extends A.Hidden> { int g(T t) { return t.x; } void h(T t) { t.m(); } }\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class A { private static class Hidden { int x; void m() {} } }
+	                               ^^^^^^
+The type A.Hidden is never used locally
+----------
+2. ERROR in T.java (at line 2)
+	class B { int f(A.Hidden[] a) { return a.length; } }
+	                ^^^^^^^^
+The type A.Hidden is not visible
+----------
+3. ERROR in T.java (at line 2)
+	class B { int f(A.Hidden[] a) { return a.length; } }
+	                                       ^
+The type A.Hidden is not visible
+----------
+4. ERROR in T.java (at line 3)
+	class C<T extends A.Hidden> { int g(T t) { return t.x; } void h(T t) { t.m(); } }
+	                  ^^^^^^^^
+The type A.Hidden is not visible
+----------
+4 problems (3 errors, 1 warning)
+"#
+    );
+}
+
+#[test]
+fn inaccessible_member_type_abstract_and_interface_instantiation_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[(
+            "T.java",
+            "class A {\n    private static abstract class Abs { public Abs() {} }\n    private interface I {}\n    static abstract class PubAbs { PubAbs() {} }\n    static interface PubI {}\n}\nclass B {\n    Object a = new A.Abs();\n    Object b = new A.I();\n    Object c = new A.PubAbs();\n    Object d = new A.PubI();\n}\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in T.java (at line 2)
+	private static abstract class Abs { public Abs() {} }
+	                              ^^^
+The type A.Abs is never used locally
+----------
+2. WARNING in T.java (at line 2)
+	private static abstract class Abs { public Abs() {} }
+	                                           ^^^^^
+The constructor A.Abs() is never used locally
+----------
+3. WARNING in T.java (at line 3)
+	private interface I {}
+	                  ^
+The type A.I is never used locally
+----------
+4. ERROR in T.java (at line 8)
+	Object a = new A.Abs();
+	               ^^^^^
+The type A.Abs is not visible
+----------
+5. ERROR in T.java (at line 8)
+	Object a = new A.Abs();
+	               ^^^^^
+Cannot instantiate the type A.Abs
+----------
+6. ERROR in T.java (at line 9)
+	Object b = new A.I();
+	               ^^^
+The type A.I is not visible
+----------
+7. ERROR in T.java (at line 9)
+	Object b = new A.I();
+	               ^^^
+Cannot instantiate the type A.I
+----------
+8. ERROR in T.java (at line 10)
+	Object c = new A.PubAbs();
+	               ^^^^^^^^
+Cannot instantiate the type A.PubAbs
+----------
+9. ERROR in T.java (at line 11)
+	Object d = new A.PubI();
+	               ^^^^^^
+Cannot instantiate the type A.PubI
+----------
+9 problems (6 errors, 3 warnings)
+"#
+    );
+}
+
+#[test]
+fn inaccessible_member_type_cast_warnings_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[(
+            "T.java",
+            "class A { private static class G<T> {} }\nclass B {\n    Object f(Object o) { return (A.G<String>) o; }\n    Object g(Object o) { return (A.G<String,Integer>) o; }\n    Object raw(Object o) { return (A.G) o; }\n    <T> T id(T t) { return t; }\n    Object h() { return this.<A.G<String,Integer>>id(null); }\n}\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class A { private static class G<T> {} }
+	                               ^
+The type A.G<T> is never used locally
+----------
+2. ERROR in T.java (at line 3)
+	Object f(Object o) { return (A.G<String>) o; }
+	                             ^^^
+The type A.G is not visible
+----------
+3. ERROR in T.java (at line 4)
+	Object g(Object o) { return (A.G<String,Integer>) o; }
+	                             ^^^
+The type A.G is not visible
+----------
+4. ERROR in T.java (at line 5)
+	Object raw(Object o) { return (A.G) o; }
+	                               ^^^
+The type A.G is not visible
+----------
+5. WARNING in T.java (at line 5)
+	Object raw(Object o) { return (A.G) o; }
+	                               ^^^
+A.G is a raw type. References to generic type A.G<T> should be parameterized
+----------
+6. ERROR in T.java (at line 7)
+	Object h() { return this.<A.G<String,Integer>>id(null); }
+	                          ^^^
+The type A.G is not visible
+----------
+6 problems (4 errors, 2 warnings)
+"#
+    );
+}
+
+#[test]
+fn inaccessible_member_type_cast_receiver_accesses_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[(
+            "T.java",
+            "class A { private static class G<T> { int x; void m() {} } }\nclass B {\n    int f(Object o) { return ((A.G<String>) o).x; }\n    void g(Object o) { ((A.G<String>) o).m(); }\n}\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class A { private static class G<T> { int x; void m() {} } }
+	                               ^
+The type A.G<T> is never used locally
+----------
+2. WARNING in T.java (at line 1)
+	class A { private static class G<T> { int x; void m() {} } }
+	                                          ^
+The value of the field A.G<T>.x is not used
+----------
+3. WARNING in T.java (at line 1)
+	class A { private static class G<T> { int x; void m() {} } }
+	                                                  ^^^
+The method m() from the type A.G<T> is never used locally
+----------
+4. ERROR in T.java (at line 3)
+	int f(Object o) { return ((A.G<String>) o).x; }
+	                           ^^^
+The type A.G is not visible
+----------
+5. ERROR in T.java (at line 4)
+	void g(Object o) { ((A.G<String>) o).m(); }
+	                     ^^^
+The type A.G is not visible
+----------
+5 problems (2 errors, 3 warnings)
+"#
+    );
+}
+
+#[test]
+fn inaccessible_member_type_parameterized_diagnostics_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[(
+            "T.java",
+            "class A1 { private static class G<T> {} }\nclass B1 { boolean f(Object o) { return o instanceof A1.G<String>; } }\nclass A2 { private static class G<T> {} }\nclass B2 { boolean f(Object o) { return o instanceof A2.G<String,Integer> g; } }\nclass A3 { private static class G<T> extends Exception {} }\nclass B3 { void m() throws A3.G<String> {} }\nclass A4 { private static class G<T> extends Exception {} }\nclass B4 { void m() { try {} catch (A4.G<String> e) {} } }\nclass A5 { private static class H {} private static class G<T> {} }\nclass B5 { Object a = new A5.H[1]; Object b = new A5.H<String>[1]; Object c = new A5.G<String>[1]; Object d = new A5.G<String,Integer>[1]; }\nclass A6 { private static class G<T> { G() {} } }\nclass B6 { Object a = A6.G<String>::new; Object b = A6.G<String,Integer>::toString; }\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class A1 { private static class G<T> {} }
+	                                ^
+The type A1.G<T> is never used locally
+----------
+2. ERROR in T.java (at line 2)
+	class B1 { boolean f(Object o) { return o instanceof A1.G<String>; } }
+	                                                     ^^^^
+The type A1.G is not visible
+----------
+3. WARNING in T.java (at line 3)
+	class A2 { private static class G<T> {} }
+	                                ^
+The type A2.G<T> is never used locally
+----------
+4. ERROR in T.java (at line 4)
+	class B2 { boolean f(Object o) { return o instanceof A2.G<String,Integer> g; } }
+	                                                     ^^^^
+The type A2.G is not visible
+----------
+5. WARNING in T.java (at line 5)
+	class A3 { private static class G<T> extends Exception {} }
+	                                ^
+The serializable class G does not declare a static final serialVersionUID field of type long
+----------
+6. ERROR in T.java (at line 5)
+	class A3 { private static class G<T> extends Exception {} }
+	                                             ^^^^^^^^^
+The generic class A3.G<T> may not subclass java.lang.Throwable
+----------
+7. ERROR in T.java (at line 6)
+	class B3 { void m() throws A3.G<String> {} }
+	                           ^^^^
+The type A3.G is not visible
+----------
+8. WARNING in T.java (at line 7)
+	class A4 { private static class G<T> extends Exception {} }
+	                                ^
+The serializable class G does not declare a static final serialVersionUID field of type long
+----------
+9. ERROR in T.java (at line 7)
+	class A4 { private static class G<T> extends Exception {} }
+	                                             ^^^^^^^^^
+The generic class A4.G<T> may not subclass java.lang.Throwable
+----------
+10. ERROR in T.java (at line 8)
+	class B4 { void m() { try {} catch (A4.G<String> e) {} } }
+	                                    ^^^^
+The type A4.G is not visible
+----------
+11. WARNING in T.java (at line 9)
+	class A5 { private static class H {} private static class G<T> {} }
+	                                ^
+The type A5.H is never used locally
+----------
+12. WARNING in T.java (at line 9)
+	class A5 { private static class H {} private static class G<T> {} }
+	                                                          ^
+The type A5.G<T> is never used locally
+----------
+13. ERROR in T.java (at line 10)
+	class B5 { Object a = new A5.H[1]; Object b = new A5.H<String>[1]; Object c = new A5.G<String>[1]; Object d = new A5.G<String,Integer>[1]; }
+	                          ^^^^
+The type A5.H is not visible
+----------
+14. ERROR in T.java (at line 10)
+	class B5 { Object a = new A5.H[1]; Object b = new A5.H<String>[1]; Object c = new A5.G<String>[1]; Object d = new A5.G<String,Integer>[1]; }
+	                                                  ^^^^
+The type A5.H is not visible
+----------
+15. ERROR in T.java (at line 10)
+	class B5 { Object a = new A5.H[1]; Object b = new A5.H<String>[1]; Object c = new A5.G<String>[1]; Object d = new A5.G<String,Integer>[1]; }
+	                                                                                  ^^^^
+The type A5.G is not visible
+----------
+16. ERROR in T.java (at line 10)
+	class B5 { Object a = new A5.H[1]; Object b = new A5.H<String>[1]; Object c = new A5.G<String>[1]; Object d = new A5.G<String,Integer>[1]; }
+	                                                                                                                  ^^^^
+The type A5.G is not visible
+----------
+17. WARNING in T.java (at line 11)
+	class A6 { private static class G<T> { G() {} } }
+	                                ^
+The type A6.G<T> is never used locally
+----------
+18. WARNING in T.java (at line 11)
+	class A6 { private static class G<T> { G() {} } }
+	                                       ^^^
+The constructor A6.G<T>() is never used locally
+----------
+19. ERROR in T.java (at line 12)
+	class B6 { Object a = A6.G<String>::new; Object b = A6.G<String,Integer>::toString; }
+	                      ^^^^
+The type A6.G is not visible
+----------
+20. ERROR in T.java (at line 12)
+	class B6 { Object a = A6.G<String>::new; Object b = A6.G<String,Integer>::toString; }
+	                                                    ^^^^
+The type A6.G is not visible
+----------
+20 problems (12 errors, 8 warnings)
+"#
+    );
+}
+
+#[test]
+fn inaccessible_member_type_non_generic_cast_receiver_access_reads_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[(
+            "T.java",
+            "class A { private static class H { int x; } }\nclass B { int f(Object o) { return ((A.H) o).x; } }\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class A { private static class H { int x; } }
+	                               ^
+The type A.H is never used locally
+----------
+2. WARNING in T.java (at line 1)
+	class A { private static class H { int x; } }
+	                                       ^
+The value of the field A.H.x is not used
+----------
+3. ERROR in T.java (at line 2)
+	class B { int f(Object o) { return ((A.H) o).x; } }
+	                                   ^^^^^^^^^
+The type A.H is not visible
+----------
+4. ERROR in T.java (at line 2)
+	class B { int f(Object o) { return ((A.H) o).x; } }
+	                                     ^^^
+The type A.H is not visible
+----------
+4 problems (2 errors, 2 warnings)
+"#
+    );
+}
+
+#[test]
+fn inaccessible_member_type_constructor_argument_errors_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[(
+            "T.java",
+            "class A1 { private class H { H(Runnable r, int x) {} } }\nclass B1 { Object o = new A1().new H(() -> { int y = undefined; }); }\nclass A2 { private class H { H(Runnable r) {} } }\nclass B2 { Object o = new A2().new H(() -> { int y = undefined; }, 1); }\nclass A3 { private class H { H(String s, Runnable r) {} } }\nclass B3 { Object o = new A3().new H(1, () -> { int y = undefined; }); }\nclass A4 { private static class H { H(String s, Runnable r) {} } }\nclass B4 { Object o = new A4.H(1, () -> { int y = undefined; }); }\nclass A5 { private class H { H(Runnable r, int i) {} } }\nclass B5 { Object o = new A5().new H(true ? () -> { int y = undefined; } : () -> {}); }\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class A1 { private class H { H(Runnable r, int x) {} } }
+	                             ^^^^^^^^^^^^^^^^^^^^
+The constructor A1.H(Runnable, int) is never used locally
+----------
+2. ERROR in T.java (at line 2)
+	class B1 { Object o = new A1().new H(() -> { int y = undefined; }); }
+	                                   ^
+The type A1.H is not visible
+----------
+3. ERROR in T.java (at line 2)
+	class B1 { Object o = new A1().new H(() -> { int y = undefined; }); }
+	                                                     ^^^^^^^^^
+undefined cannot be resolved to a variable
+----------
+4. WARNING in T.java (at line 3)
+	class A2 { private class H { H(Runnable r) {} } }
+	                             ^^^^^^^^^^^^^
+The constructor A2.H(Runnable) is never used locally
+----------
+5. ERROR in T.java (at line 4)
+	class B2 { Object o = new A2().new H(() -> { int y = undefined; }, 1); }
+	                                   ^
+The type A2.H is not visible
+----------
+6. ERROR in T.java (at line 4)
+	class B2 { Object o = new A2().new H(() -> { int y = undefined; }, 1); }
+	                                                     ^^^^^^^^^
+undefined cannot be resolved to a variable
+----------
+7. WARNING in T.java (at line 5)
+	class A3 { private class H { H(String s, Runnable r) {} } }
+	                             ^^^^^^^^^^^^^^^^^^^^^^^
+The constructor A3.H(String, Runnable) is never used locally
+----------
+8. ERROR in T.java (at line 6)
+	class B3 { Object o = new A3().new H(1, () -> { int y = undefined; }); }
+	                                   ^
+The type A3.H is not visible
+----------
+9. ERROR in T.java (at line 6)
+	class B3 { Object o = new A3().new H(1, () -> { int y = undefined; }); }
+	                                                        ^^^^^^^^^
+undefined cannot be resolved to a variable
+----------
+10. WARNING in T.java (at line 7)
+	class A4 { private static class H { H(String s, Runnable r) {} } }
+	                                ^
+The type A4.H is never used locally
+----------
+11. WARNING in T.java (at line 7)
+	class A4 { private static class H { H(String s, Runnable r) {} } }
+	                                    ^^^^^^^^^^^^^^^^^^^^^^^
+The constructor A4.H(String, Runnable) is never used locally
+----------
+12. ERROR in T.java (at line 8)
+	class B4 { Object o = new A4.H(1, () -> { int y = undefined; }); }
+	                          ^^^^
+The type A4.H is not visible
+----------
+13. ERROR in T.java (at line 8)
+	class B4 { Object o = new A4.H(1, () -> { int y = undefined; }); }
+	                                                  ^^^^^^^^^
+undefined cannot be resolved to a variable
+----------
+14. WARNING in T.java (at line 9)
+	class A5 { private class H { H(Runnable r, int i) {} } }
+	                             ^^^^^^^^^^^^^^^^^^^^
+The constructor A5.H(Runnable, int) is never used locally
+----------
+15. ERROR in T.java (at line 10)
+	class B5 { Object o = new A5().new H(true ? () -> { int y = undefined; } : () -> {}); }
+	                                   ^
+The type A5.H is not visible
+----------
+16. ERROR in T.java (at line 10)
+	class B5 { Object o = new A5().new H(true ? () -> { int y = undefined; } : () -> {}); }
+	                                                            ^^^^^^^^^
+undefined cannot be resolved to a variable
+----------
+16 problems (10 errors, 6 warnings)
+"#
+    );
+}
+
+#[test]
+fn inaccessible_member_type_lambda_return_spans_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[(
+            "T.java",
+            "class A { private class H { H(Runnable r) {} } }\nclass B {\n    Object a = new A().new H(() -> { return 1; });\n    Object b = new A().new H(() -> { return undefined; });\n}\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class A { private class H { H(Runnable r) {} } }
+	                            ^^^^^^^^^^^^^
+The constructor A.H(Runnable) is never used locally
+----------
+2. ERROR in T.java (at line 3)
+	Object a = new A().new H(() -> { return 1; });
+	                       ^
+The type A.H is not visible
+----------
+3. ERROR in T.java (at line 3)
+	Object a = new A().new H(() -> { return 1; });
+	                                 ^^^^^^^^^
+Void methods cannot return a value
+----------
+4. ERROR in T.java (at line 4)
+	Object b = new A().new H(() -> { return undefined; });
+	                       ^
+The type A.H is not visible
+----------
+5. ERROR in T.java (at line 4)
+	Object b = new A().new H(() -> { return undefined; });
+	                                        ^^^^^^^^^
+undefined cannot be resolved to a variable
+----------
+5 problems (4 errors, 1 warning)
+"#
+    );
+}
+
+#[test]
+fn lambda_void_return_spans_read_like_javac_in_javac_modes() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(
+        work.path().join("T.java"),
+        "class T { Runnable r = () -> { return 1; }; Runnable s = () -> { return \"x\"; }; }\n",
+    )
+    .unwrap();
+    for (mode, expected) in [
+        (
+            "--mode=javac",
+            "T.java:1: error: incompatible types: bad return type in lambda expression\nclass T { Runnable r = () -> { return 1; }; Runnable s = () -> { return \"x\"; }; }\n                                      ^\n    unexpected return value\nT.java:1: error: incompatible types: bad return type in lambda expression\nclass T { Runnable r = () -> { return 1; }; Runnable s = () -> { return \"x\"; }; }\n                                                                        ^\n    unexpected return value\n2 errors\n",
+        ),
+        (
+            "--mode=merapi",
+            "T.java:1: error: mismatched types: bad return type in lambda expression\nclass T { Runnable r = () -> { return 1; }; Runnable s = () -> { return \"x\"; }; }\n                                      ^\n    unexpected return value\nT.java:1: error: mismatched types: bad return type in lambda expression\nclass T { Runnable r = () -> { return 1; }; Runnable s = () -> { return \"x\"; }; }\n                                                                        ^\n    unexpected return value\n2 errors\n",
+        ),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .env("CLASSPATH", ".")
+            .args([mode, "--release", "21", "-d", "none", "T.java"])
+            .output()
+            .unwrap();
+        let text = decode(&output.stdout) + &decode(&output.stderr);
+        assert_eq!(text, expected, "{mode}");
+    }
+}
+
+#[test]
+fn inaccessible_member_type_method_references_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[(
+            "T.java",
+            "import java.util.function.Function;\nimport java.util.function.Supplier;\nclass A1 { private static class G<T> { G() {} } }\nclass B1 { Supplier<Object> s = A1.G<String>::new; }\nclass A2 { private static class G<T> { G() {} } }\nclass B2 { Supplier<Object> s = A2.G<String>::bad; }\nclass A3 { private static class G<T> { G(int x) {} } }\nclass B3 { Function<Object,Object> f = A3.G<String>::new; }\nclass A4 { private static class G<T> { static int x; } }\nclass B4 { Supplier<Object> s = A4.G<String>::missing; }\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in T.java (at line 3)
+	class A1 { private static class G<T> { G() {} } }
+	                                ^
+The type A1.G<T> is never used locally
+----------
+2. WARNING in T.java (at line 3)
+	class A1 { private static class G<T> { G() {} } }
+	                                       ^^^
+The constructor A1.G<T>() is never used locally
+----------
+3. ERROR in T.java (at line 4)
+	class B1 { Supplier<Object> s = A1.G<String>::new; }
+	                                ^^^^
+The type A1.G is not visible
+----------
+4. WARNING in T.java (at line 5)
+	class A2 { private static class G<T> { G() {} } }
+	                                ^
+The type A2.G<T> is never used locally
+----------
+5. WARNING in T.java (at line 5)
+	class A2 { private static class G<T> { G() {} } }
+	                                       ^^^
+The constructor A2.G<T>() is never used locally
+----------
+6. ERROR in T.java (at line 6)
+	class B2 { Supplier<Object> s = A2.G<String>::bad; }
+	                                ^^^^
+The type A2.G is not visible
+----------
+7. WARNING in T.java (at line 7)
+	class A3 { private static class G<T> { G(int x) {} } }
+	                                ^
+The type A3.G<T> is never used locally
+----------
+8. WARNING in T.java (at line 7)
+	class A3 { private static class G<T> { G(int x) {} } }
+	                                       ^^^^^^^^
+The constructor A3.G<T>(int) is never used locally
+----------
+9. ERROR in T.java (at line 8)
+	class B3 { Function<Object,Object> f = A3.G<String>::new; }
+	                                       ^^^^
+The type A3.G is not visible
+----------
+10. WARNING in T.java (at line 9)
+	class A4 { private static class G<T> { static int x; } }
+	                                ^
+The type A4.G<T> is never used locally
+----------
+11. WARNING in T.java (at line 9)
+	class A4 { private static class G<T> { static int x; } }
+	                                                  ^
+The value of the field A4.G<T>.x is not used
+----------
+12. ERROR in T.java (at line 10)
+	class B4 { Supplier<Object> s = A4.G<String>::missing; }
+	                                ^^^^
+The type A4.G is not visible
+----------
+12 problems (4 errors, 8 warnings)
+"#
+    );
+}
+
+#[test]
+fn inaccessible_member_type_throws_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[(
+            "T.java",
+            "class A1 { private static class H {} }\nclass B1 { void m() throws A1.H {} }\nclass A2 { private static class NotEx {} private static class G<T> {} }\nclass B2 { void m() throws A2.NotEx {} void n() throws A2.G<String> {} }\n@SuppressWarnings(\"rawtypes\")\nclass A3 { private static class G<T> {} }\n@SuppressWarnings(\"rawtypes\")\nclass B3 { void m() throws A3.G {} }\nclass A4 { private static class G<T> extends Exception {} }\nclass B4 { void m() throws A4.G<String> {} }\n@SuppressWarnings(\"rawtypes\")\nclass A5 { private static class G<T> extends Exception {} }\n@SuppressWarnings(\"rawtypes\")\nclass B5 { void m() throws A5.G {} }\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class A1 { private static class H {} }
+	                                ^
+The type A1.H is never used locally
+----------
+2. ERROR in T.java (at line 2)
+	class B1 { void m() throws A1.H {} }
+	                           ^^^^
+The type A1.H is not visible
+----------
+3. ERROR in T.java (at line 2)
+	class B1 { void m() throws A1.H {} }
+	                           ^^^^
+No exception of type A1.H can be thrown; an exception type must be a subclass of Throwable
+----------
+4. WARNING in T.java (at line 3)
+	class A2 { private static class NotEx {} private static class G<T> {} }
+	                                ^^^^^
+The type A2.NotEx is never used locally
+----------
+5. WARNING in T.java (at line 3)
+	class A2 { private static class NotEx {} private static class G<T> {} }
+	                                                              ^
+The type A2.G<T> is never used locally
+----------
+6. ERROR in T.java (at line 4)
+	class B2 { void m() throws A2.NotEx {} void n() throws A2.G<String> {} }
+	                           ^^^^^^^^
+The type A2.NotEx is not visible
+----------
+7. ERROR in T.java (at line 4)
+	class B2 { void m() throws A2.NotEx {} void n() throws A2.G<String> {} }
+	                           ^^^^^^^^
+No exception of type A2.NotEx can be thrown; an exception type must be a subclass of Throwable
+----------
+8. ERROR in T.java (at line 4)
+	class B2 { void m() throws A2.NotEx {} void n() throws A2.G<String> {} }
+	                                                       ^^^^
+The type A2.G is not visible
+----------
+9. WARNING in T.java (at line 6)
+	class A3 { private static class G<T> {} }
+	                                ^
+The type A3.G<T> is never used locally
+----------
+10. ERROR in T.java (at line 8)
+	class B3 { void m() throws A3.G {} }
+	                           ^^^^
+The type A3.G is not visible
+----------
+11. ERROR in T.java (at line 8)
+	class B3 { void m() throws A3.G {} }
+	                           ^^^^
+No exception of type A3.G can be thrown; an exception type must be a subclass of Throwable
+----------
+12. WARNING in T.java (at line 9)
+	class A4 { private static class G<T> extends Exception {} }
+	                                ^
+The serializable class G does not declare a static final serialVersionUID field of type long
+----------
+13. ERROR in T.java (at line 9)
+	class A4 { private static class G<T> extends Exception {} }
+	                                             ^^^^^^^^^
+The generic class A4.G<T> may not subclass java.lang.Throwable
+----------
+14. ERROR in T.java (at line 10)
+	class B4 { void m() throws A4.G<String> {} }
+	                           ^^^^
+The type A4.G is not visible
+----------
+15. WARNING in T.java (at line 12)
+	class A5 { private static class G<T> extends Exception {} }
+	                                ^
+The serializable class G does not declare a static final serialVersionUID field of type long
+----------
+16. ERROR in T.java (at line 12)
+	class A5 { private static class G<T> extends Exception {} }
+	                                             ^^^^^^^^^
+The generic class A5.G<T> may not subclass java.lang.Throwable
+----------
+17. ERROR in T.java (at line 14)
+	class B5 { void m() throws A5.G {} }
+	                           ^^^^
+The type A5.G is not visible
+----------
+17 problems (11 errors, 6 warnings)
+"#
+    );
+}
+
+#[test]
+fn type_variable_with_inaccessible_member_bound_throws_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[(
+            "T.java",
+            "class A1 { private static class G<T> extends Exception {} }\nclass B1<T extends A1.G<String>> { void m() throws T {} }\nclass A2 { private static class H extends Exception {} }\nclass B2<T extends A2.H> { void m() throws T {} }\n@SuppressWarnings(\"rawtypes\")\nclass A3 { private static class G<T> extends Exception {} }\n@SuppressWarnings(\"rawtypes\")\nclass B3<T extends A3.G> { void m() throws T {} }\nclass A4 { private static class H {} }\nclass B4<T extends A4.H> { void m() throws T {} }\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class A1 { private static class G<T> extends Exception {} }
+	                                ^
+The serializable class G does not declare a static final serialVersionUID field of type long
+----------
+2. ERROR in T.java (at line 1)
+	class A1 { private static class G<T> extends Exception {} }
+	                                             ^^^^^^^^^
+The generic class A1.G<T> may not subclass java.lang.Throwable
+----------
+3. ERROR in T.java (at line 2)
+	class B1<T extends A1.G<String>> { void m() throws T {} }
+	                   ^^^^
+The type A1.G is not visible
+----------
+4. ERROR in T.java (at line 2)
+	class B1<T extends A1.G<String>> { void m() throws T {} }
+	                                                   ^
+No exception of type T can be thrown; an exception type must be a subclass of Throwable
+----------
+5. WARNING in T.java (at line 3)
+	class A2 { private static class H extends Exception {} }
+	                                ^
+The serializable class H does not declare a static final serialVersionUID field of type long
+----------
+6. WARNING in T.java (at line 3)
+	class A2 { private static class H extends Exception {} }
+	                                ^
+The type A2.H is never used locally
+----------
+7. ERROR in T.java (at line 4)
+	class B2<T extends A2.H> { void m() throws T {} }
+	                   ^^^^
+The type A2.H is not visible
+----------
+8. WARNING in T.java (at line 6)
+	class A3 { private static class G<T> extends Exception {} }
+	                                ^
+The serializable class G does not declare a static final serialVersionUID field of type long
+----------
+9. ERROR in T.java (at line 6)
+	class A3 { private static class G<T> extends Exception {} }
+	                                             ^^^^^^^^^
+The generic class A3.G<T> may not subclass java.lang.Throwable
+----------
+10. ERROR in T.java (at line 8)
+	class B3<T extends A3.G> { void m() throws T {} }
+	                   ^^^^
+The type A3.G is not visible
+----------
+11. WARNING in T.java (at line 9)
+	class A4 { private static class H {} }
+	                                ^
+The type A4.H is never used locally
+----------
+12. ERROR in T.java (at line 10)
+	class B4<T extends A4.H> { void m() throws T {} }
+	                   ^^^^
+The type A4.H is not visible
+----------
+13. ERROR in T.java (at line 10)
+	class B4<T extends A4.H> { void m() throws T {} }
+	                                           ^
+No exception of type T can be thrown; an exception type must be a subclass of Throwable
+----------
+13 problems (8 errors, 5 warnings)
+"#
+    );
+}
+#[test]
 fn interface_method_modifiers_are_checked_like_ecj() {
     ecj_exact(
         r#"interface T {

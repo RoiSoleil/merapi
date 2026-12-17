@@ -950,6 +950,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                         Outcome::Partial(ret)
                     }
                     Err(e) => {
+                        if self.suppress_ctor_errors && cargs.has_poly() {
+                            let phase = phase_number(res.phase);
+                            self.report_hidden_ctor_arg_errors(
+                                &[&cand],
+                                phase,
+                                cargs,
+                                expected_missing,
+                            );
+                        }
                         if self.compressed_functional(&e) {
                             self.finish_failed_call(Some(&cand), true, cargs);
                             return Outcome::Failed;
@@ -1069,6 +1078,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                         Some((cand_of(*m)?, err))
                     })
                     .collect();
+                if self.suppress_ctor_errors && cargs.has_poly() && !failing.is_empty() {
+                    let phase = phase_number(res.phase);
+                    let cands: Vec<&Cand> = failing.iter().map(|(c, _)| c).collect();
+                    self.report_hidden_ctor_arg_errors(&cands, phase, cargs, false);
+                }
                 self.report_inferred_inapplicable(
                     &failing,
                     cargs,
@@ -1128,6 +1142,79 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn ctor_arg_formal(&self, cand: &Cand, phase: u8, i: usize) -> Option<Type> {
+        let n = cand.params.len();
+        if phase == 3 && i + 1 >= n {
+            match cand.params.last() {
+                Some(Type::Array(c)) => Some((**c).clone()),
+                Some(t) => Some(t.clone()),
+                None => None,
+            }
+        } else {
+            cand.params.get(i).cloned()
+        }
+    }
+
+    fn report_hidden_ctor_arg_errors(
+        &mut self,
+        cands: &[&Cand],
+        phase: u8,
+        cargs: &CallArgs,
+        expected_missing: bool,
+    ) {
+        let prev_suppress = std::mem::replace(&mut self.suppress_ctor_errors, false);
+        for i in 0..cargs.poly.len() {
+            let Some(node) = &cargs.poly[i] else {
+                continue;
+            };
+            let mut chosen = None;
+            for &cand in cands {
+                let Some(formal) = self.ctor_arg_formal(cand, phase, i) else {
+                    continue;
+                };
+                if self
+                    .types()
+                    .mt
+                    .is_some_and(|mt| mt.find_descriptor_type(&formal).is_ok())
+                {
+                    chosen = Some(cand);
+                    break;
+                }
+                if chosen.is_none() {
+                    chosen = Some(cand);
+                }
+            }
+            let Some(cand) = chosen else {
+                continue;
+            };
+            let Some(formal) = self.ctor_arg_formal(cand, phase, i) else {
+                continue;
+            };
+            let prev_decl = self.ecj_decl_expected.take();
+            if self.cx.sources.options.ecj.active && !expected_missing {
+                self.ecj_decl_expected = cand.unerased_params.as_ref().and_then(|p| {
+                    if cand.varargs && i + 1 >= p.len() {
+                        match p.last() {
+                            Some(Type::Array(e)) => Some((**e).clone()),
+                            other => other.cloned(),
+                        }
+                    } else {
+                        p.get(i).cloned()
+                    }
+                });
+            }
+            self.expected = Some(formal);
+            if matches!(strip(node), ast::Expr::ConditionalExpr(_)) {
+                let _ = self.expr_targeted(node, &self.expected.clone().unwrap_or(Type::Error));
+            } else {
+                let _ = self.value(node);
+            }
+            self.expected = None;
+            self.ecj_decl_expected = prev_decl;
+        }
+        self.suppress_ctor_errors = prev_suppress;
+    }
+
     fn reattribute_args(
         &mut self,
         cand: &Cand,
@@ -1143,7 +1230,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
             if let Some(Some(p)) = polys.get(i) {
                 self.forced = Some(p.instantiated.clone());
+                let prev_suppress = std::mem::replace(&mut self.suppress_ctor_errors, false);
                 let e = self.value(&node);
+                self.suppress_ctor_errors = prev_suppress;
                 self.forced = None;
                 cargs.types[i] = ArgType::Standalone(e.ty.clone());
                 cargs.exprs[i] = e;
@@ -1176,6 +1265,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                 });
             }
+            let prev_suppress = std::mem::replace(&mut self.suppress_ctor_errors, false);
             let e = if matches!(strip(&node), ast::Expr::ConditionalExpr(_)) {
                 self.expr_targeted(&node, &formal)
             } else {
@@ -1184,6 +1274,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.expected = None;
                 e
             };
+            self.suppress_ctor_errors = prev_suppress;
             self.ecj_decl_expected = prev_decl;
             cargs.types[i] = ArgType::Standalone(e.ty.clone());
             cargs.exprs[i] = e;

@@ -1231,8 +1231,15 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         match (r.expr(), &ret) {
             (Some(e), Type::Void) => {
-                let _ = self.expr(&e);
-                let at = self.span_of(e.syntax());
+                let v = self.expr(&e);
+                if v.is_error() || matches!(v.ty, Type::Error) {
+                    return StmtKind::Return(None);
+                }
+                let at = if self.cx.sources.options.ecj.active {
+                    at
+                } else {
+                    self.span_of(e.syntax())
+                };
                 self.functional_error(
                     at,
                     "bad return type in lambda expression\n  unexpected return value",
