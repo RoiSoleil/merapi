@@ -2292,6 +2292,27 @@ fn javac_exact(source: &str, expected: &str) {
     assert_eq!(text, expected);
 }
 
+fn javac_mode_exact(source: &str, expected: &str) {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("T.java"), source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args(["--mode=javac", "--release", "21", "-d", "none", "T.java"])
+        .output()
+        .unwrap();
+    let text = normalize_paths(
+        decode(&output.stdout) + &decode(&output.stderr),
+        work.path(),
+    );
+    assert_eq!(text, expected);
+}
+
 #[test]
 fn throws_inner_of_generic_outer_reads_like_ecj() {
     ecj_exact(
@@ -2397,6 +2418,111 @@ Cannot use the parameterized type MyE<String> either in catch block or throws cl
 ----------
 1 problem (1 error)
 "#,
+    );
+}
+
+#[test]
+fn throws_erroneous_type_arguments_read_like_ecj() {
+    ecj_exact(
+        "class A { private static class P {} private static class Q {} static Object keep() { return new Object[] { P.class, Q.class }; } }\nclass G<T> {}\nclass C<U> {\n  void m() throws G<Missing> {}\n  void n() throws G<A.P, Missing> {}\n  void o() throws U.Missing<A.P> {}\n}\n",
+        r#"----------
+1. ERROR in T.java (at line 4)
+	void m() throws G<Missing> {}
+	                ^
+Cannot use the parameterized type G<Missing> either in catch block or throws clause
+----------
+2. ERROR in T.java (at line 4)
+	void m() throws G<Missing> {}
+	                  ^^^^^^^
+Missing cannot be resolved to a type
+----------
+3. ERROR in T.java (at line 5)
+	void n() throws G<A.P, Missing> {}
+	                ^
+Incorrect number of arguments for type G<T>; it cannot be parameterized with arguments <A.P, Missing>
+----------
+4. ERROR in T.java (at line 5)
+	void n() throws G<A.P, Missing> {}
+	                  ^^^
+The type A.P is not visible
+----------
+5. ERROR in T.java (at line 5)
+	void n() throws G<A.P, Missing> {}
+	                       ^^^^^^^
+Missing cannot be resolved to a type
+----------
+6. ERROR in T.java (at line 6)
+	void o() throws U.Missing<A.P> {}
+	                ^^^^^^^^^
+U.Missing cannot be resolved to a type
+----------
+7. ERROR in T.java (at line 6)
+	void o() throws U.Missing<A.P> {}
+	                          ^^^
+The type A.P is not visible
+----------
+7 problems (7 errors)
+"#,
+    );
+}
+
+#[test]
+fn throws_annotated_inaccessible_type_reads_like_ecj() {
+    ecj_exact(
+        "import java.lang.annotation.*;\n@Target(ElementType.TYPE_USE) @interface TA {}\nclass A { private static class P {} static Object keep() { return P.class; } }\nclass T1 { void m() throws @TA A.P {} }\n",
+        r#"----------
+1. ERROR in T.java (at line 4)
+	class T1 { void m() throws @TA A.P {} }
+	                           ^^^^^^^
+No exception of type A.P can be thrown; an exception type must be a subclass of Throwable
+----------
+2. ERROR in T.java (at line 4)
+	class T1 { void m() throws @TA A.P {} }
+	                               ^^^
+The type A.P is not visible
+----------
+2 problems (2 errors)
+"#,
+    );
+}
+
+#[test]
+fn anonymous_generic_throwable_reads_like_ecj() {
+    ecj_exact(
+        "class A<T> { Object o = new Exception() {}; }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	class A<T> { Object o = new Exception() {}; }
+	                            ^^^^^^^^^
+The generic class new Exception(){} may not subclass java.lang.Throwable
+----------
+1 problem (1 error)
+"#,
+    );
+    ecj_exact("class A<T> { static Object o = new Exception() {}; }\n", "");
+}
+
+#[test]
+fn supertype_erroneous_type_arguments_read_like_javac() {
+    javac_mode_exact(
+        "class R3<T> implements String<T.Missing> {}\n",
+        "T.java:1: error: interface expected here\nclass R3<T> implements String<T.Missing> {}\n                       ^\nT.java:1: error: cannot select from a type variable\nclass R3<T> implements String<T.Missing> {}\n                               ^\nT.java:1: error: type String does not take parameters\nclass R3<T> implements String<T.Missing> {}\n                             ^\n3 errors\n",
+    );
+    javac_mode_exact(
+        "class R4<T> extends String<T.Missing> {}\n",
+        "T.java:1: error: cannot inherit from final String\nclass R4<T> extends String<T.Missing> {}\n                    ^\nT.java:1: error: cannot select from a type variable\nclass R4<T> extends String<T.Missing> {}\n                            ^\nT.java:1: error: type String does not take parameters\nclass R4<T> extends String<T.Missing> {}\n                          ^\n3 errors\n",
+    );
+    javac_mode_exact(
+        "class C5<T> {}\nclass R5<T> implements C5<T.Missing> {}\n",
+        "T.java:2: error: interface expected here\nclass R5<T> implements C5<T.Missing> {}\n                       ^\nT.java:2: error: cannot select from a type variable\nclass R5<T> implements C5<T.Missing> {}\n                           ^\n2 errors\n",
+    );
+    javac_mode_exact(
+        "final class F6 {}\nclass R6<T> extends F6<T.Missing> {}\n",
+        "T.java:2: error: cannot inherit from final F6\nclass R6<T> extends F6<T.Missing> {}\n                    ^\nT.java:2: error: cannot select from a type variable\nclass R6<T> extends F6<T.Missing> {}\n                        ^\nT.java:2: error: type F6 does not take parameters\nclass R6<T> extends F6<T.Missing> {}\n                      ^\n3 errors\n",
+    );
+    javac_mode_exact(
+        "class A<T> { Object o = new Exception() {}; }\n",
+        "T.java:1: error: a generic class may not extend java.lang.Throwable\nclass A<T> { Object o = new Exception() {}; }\n                            ^\n1 error\n",
     );
 }
 

@@ -41,6 +41,7 @@ thread_local! {
     static RESOLVE_POS: std::cell::Cell<Option<(usize, u32)>> = const { std::cell::Cell::new(None) };
     static RESOLVE_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static SUPERTYPE_RAW_ARGS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static SUPERTYPE_STRIP_ARGS: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
     static ECJ_THROWS_ARGS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static ECJ_INVISIBLE_CLASS: std::cell::Cell<Option<ClassId>> = const { std::cell::Cell::new(None) };
 }
@@ -4496,13 +4497,37 @@ impl Sources {
                 }
                 true
             };
+            let resolve_and_check = |scope: &TypeScope<'_>,
+                                     t: &ast::Type,
+                                     want_interface: bool,
+                                     diagnostics: &mut Vec<Diagnostic>|
+             -> (Type, bool) {
+                if self.options.ecj.active {
+                    let ty = scope.resolve_super_type(t, diagnostics);
+                    let ok = check_super(&ty, t, want_interface, diagnostics);
+                    return (ty, ok);
+                }
+                let mut full = Vec::new();
+                let ty = scope.resolve_super_type(t, &mut full);
+                let header = match ty.class_id() {
+                    Some(id) => Type::class(id),
+                    None if matches!(ty, Type::Error) => scope
+                        .resolve_supertype_header(t)
+                        .unwrap_or_else(|| ty.clone()),
+                    None => ty.clone(),
+                };
+                let mut sup = Vec::new();
+                let ok = check_super(&header, t, want_interface, &mut sup);
+                diagnostics.extend(sup);
+                diagnostics.extend(full);
+                let ok = ok && !matches!(ty, Type::Error);
+                (ty, ok)
+            };
             if class.is_interface {
                 if let Some(ext) = extends {
                     for t in ext.types() {
-                        let ty = scope.resolve_super_type(&t, &mut diagnostics);
-                        if check_super(&ty, &t, true, &mut diagnostics)
-                            && !repeated(&interfaces, &ty, t.syntax(), &mut diagnostics)
-                        {
+                        let (ty, ok) = resolve_and_check(&scope, &t, true, &mut diagnostics);
+                        if ok && !repeated(&interfaces, &ty, t.syntax(), &mut diagnostics) {
                             interfaces.push(ty);
                         }
                     }
@@ -4511,9 +4536,9 @@ impl Sources {
                 if let Some(ext) = extends
                     && let Some(t) = ext.types().next()
                 {
-                    let ty = scope.resolve_super_type(&t, &mut diagnostics);
+                    let (ty, ok) = resolve_and_check(&scope, &t, false, &mut diagnostics);
                     erroneous_superclass = matches!(ty, Type::Error);
-                    if check_super(&ty, &t, false, &mut diagnostics) {
+                    if ok {
                         superclass = Some(ty);
                     } else {
                         superclass_error = true;
@@ -4521,10 +4546,8 @@ impl Sources {
                 }
                 if let Some(imp) = implements {
                     for t in imp.types() {
-                        let ty = scope.resolve_super_type(&t, &mut diagnostics);
-                        if check_super(&ty, &t, true, &mut diagnostics)
-                            && !repeated(&interfaces, &ty, t.syntax(), &mut diagnostics)
-                        {
+                        let (ty, ok) = resolve_and_check(&scope, &t, true, &mut diagnostics);
+                        if ok && !repeated(&interfaces, &ty, t.syntax(), &mut diagnostics) {
                             interfaces.push(ty);
                         }
                     }
@@ -8836,7 +8859,7 @@ impl TypeScope<'_> {
                         .arg(Self::qualified_type_name(ct))
                         .at(span(
                             self.file_id(),
-                            crate::attr::start(ct.syntax()),
+                            Self::class_type_span_start(ct),
                             Self::class_type_name_end(ct),
                         )),
                 );
@@ -8866,7 +8889,7 @@ impl TypeScope<'_> {
                         .arg(Self::qualified_type_name(ct))
                         .at(span(
                             self.file_id(),
-                            crate::attr::start(ct.syntax()),
+                            Self::class_type_span_start(ct),
                             Self::class_type_name_end(ct),
                         )),
                 );
@@ -8907,7 +8930,7 @@ impl TypeScope<'_> {
                     .arg(Self::qualified_type_name(ct))
                     .at(span(
                         self.file_id(),
-                        crate::attr::start(ct.syntax()),
+                        Self::class_type_span_start(ct),
                         Self::class_type_name_end(ct),
                     )),
             );
@@ -9948,6 +9971,18 @@ impl TypeScope<'_> {
         t
     }
 
+    fn resolve_supertype_header(&self, ty: &ast::Type) -> Option<Type> {
+        let ast::Type::ClassType(ct) = ty else {
+            return None;
+        };
+        let _ = ct.type_arguments()?;
+        let start = u32::from(ct.syntax().text_range().start());
+        let prev = SUPERTYPE_STRIP_ARGS.with(|s| s.replace(Some(start)));
+        let t = self.resolve_type(ty, &mut Vec::new());
+        SUPERTYPE_STRIP_ARGS.with(|s| s.set(prev));
+        t.class_id().map(Type::class)
+    }
+
     pub fn resolve_type(&self, ty: &ast::Type, diagnostics: &mut Vec<Diagnostic>) -> Type {
         match ty {
             ast::Type::PrimitiveType(p) => match p.kind() {
@@ -10137,6 +10172,58 @@ impl TypeScope<'_> {
         self.is_unresolved_class(class).then_some(class)
     }
 
+    fn missing_throws_class(&self, name: &str) -> Option<ClassId> {
+        let file = &self.sources.files[self.file_index];
+        let internal = if !name.contains('.') && !file.package.as_str().is_empty() {
+            format!("{}/{}", file.package, name)
+        } else {
+            name.replace('.', "/")
+        };
+        if self.model.source_requested(&internal) {
+            return None;
+        }
+        let class = self.model.enter_class(file.module, &internal);
+        self.is_unresolved_class(class).then_some(class)
+    }
+
+    fn missing_throws_arg(&self, ty: &ast::Type) -> Option<Type> {
+        match ty {
+            ast::Type::ArrayType(a) => Some(Type::array(self.missing_throws_arg(&a.element()?)?)),
+            ast::Type::WildcardType(w) => {
+                let bound = w.bound()?;
+                let inner = self.missing_throws_arg(&bound)?;
+                Some(Type::Wildcard(Arc::new(match w.bound_kind() {
+                    Some(SUPER_KW) => Wildcard::Super(inner),
+                    _ => Wildcard::Extends(inner),
+                })))
+            }
+            ast::Type::ClassType(ct) => {
+                if ct.type_arguments().is_some() {
+                    return None;
+                }
+                let mut root = ct.clone();
+                while let Some(q) = root.qualifier() {
+                    root = q;
+                }
+                if root.name().is_some_and(|tok| {
+                    matches!(
+                        self.lookup_type(&ast::token_name(&tok), root.syntax()),
+                        Lookup::TypeVar(..)
+                    )
+                }) {
+                    return None;
+                }
+                let name = Self::qualified_type_name(ct);
+                if name.is_empty() {
+                    return None;
+                }
+                let class = self.missing_throws_class(&name)?;
+                Some(Type::class(class))
+            }
+            _ => None,
+        }
+    }
+
     fn type_mentions_unresolved(&self, t: &Type) -> bool {
         mentions_unresolved_class(self.model, t)
     }
@@ -10234,6 +10321,7 @@ impl TypeScope<'_> {
             if self.sources.options.ecj.active && ECJ_THROWS_ARGS.with(|d| d.get() > 0) {
                 let _ = ECJ_INVISIBLE_CLASS.with(|slot| slot.take());
             }
+            let diag_start = diagnostics.len();
             let t = match &a {
                 ast::Type::WildcardType(w) => self.wildcard(w, diagnostics),
                 other => {
@@ -10249,9 +10337,19 @@ impl TypeScope<'_> {
             let t = if matches!(t, Type::Error)
                 && self.sources.options.ecj.active
                 && ECJ_THROWS_ARGS.with(|d| d.get() > 0)
-                && let Some(c) = ECJ_INVISIBLE_CLASS.with(|slot| slot.take())
             {
-                recover_throws_arg(&a, c)
+                if let Some(c) = ECJ_INVISIBLE_CLASS.with(|slot| slot.take()) {
+                    recover_throws_arg(&a, c)
+                } else if !diagnostics[diag_start..].is_empty()
+                    && diagnostics[diag_start..].iter().all(|d| {
+                        d.key == messages::CANT_RESOLVE_TYPE
+                            || d.key == messages::CANT_RESOLVE_TYPE_NO_LOCATION
+                    })
+                {
+                    self.missing_throws_arg(&a).unwrap_or(t)
+                } else {
+                    t
+                }
             } else {
                 t
             };
@@ -10829,6 +10927,9 @@ impl TypeScope<'_> {
         diagnostics: &mut Vec<Diagnostic>,
         denied: &mut bool,
     ) -> (Type, bool) {
+        let strip_args = !self.sources.options.ecj.active
+            && SUPERTYPE_STRIP_ARGS
+                .with(|s| s.get() == Some(u32::from(ct.syntax().text_range().start())));
         if self.sources.options.ecj.active
             && ct.qualifier().is_some()
             && !ct.syntax().ancestors().any(|a| a.kind() == PERMITS_CLAUSE)
@@ -10915,7 +11016,7 @@ impl TypeScope<'_> {
                             );
                             return (Type::Error, false);
                         }
-                        if let Some(args) = ct.type_arguments() {
+                        if !strip_args && let Some(args) = ct.type_arguments() {
                             let at = if args.is_diamond() {
                                 token_span(self.file_id(), &tok)
                             } else {
@@ -11127,7 +11228,9 @@ impl TypeScope<'_> {
                             explicit_outer = Some(qt);
                         } else if !access_denied
                             && !via_type_var
-                            && (ct.type_arguments().is_none() || ct.annotations().next().is_none())
+                            && (strip_args
+                                || ct.type_arguments().is_none()
+                                || ct.annotations().next().is_none())
                             && !(self.sources.syms.ecj && q.type_arguments().is_none())
                         {
                             let types = Types::new(self.model, &self.sources.syms);
@@ -11174,16 +11277,23 @@ impl TypeScope<'_> {
                         }
                         if self.sources.options.ecj.active {
                             if !self.ecj_cycle_ref(ct) {
+                                let end = Self::class_type_name_end(ct);
                                 diagnostics.push(
                                     Diagnostic::error(messages::CANT_RESOLVE_TYPE)
                                         .arg(Self::qualified_type_name(ct))
                                         .arg(self.sources.location(self.model, owner))
-                                        .at(node_span(
+                                        .at(span(
                                             self.file_id(),
                                             Self::class_type_span_start(ct),
-                                            ct.syntax(),
+                                            end,
                                         )),
                                 );
+                            }
+                            if !self.force_preserve_active()
+                                && let Some(args) = ct.type_arguments()
+                                && !args.is_diamond()
+                            {
+                                let _ = self.type_args(&args, diagnostics);
                             }
                         } else {
                             let at = match first_token(ct.syntax(), DOT) {
@@ -11297,12 +11407,16 @@ impl TypeScope<'_> {
         };
         let outer = explicit_outer.or_else(|| {
             if ct.qualifier().is_none() {
-                self.implicit_outer(class, ct.syntax(), ct.type_arguments().is_some())
+                self.implicit_outer(
+                    class,
+                    ct.syntax(),
+                    !strip_args && ct.type_arguments().is_some(),
+                )
             } else {
                 None
             }
         });
-        let Some(args) = ct.type_arguments() else {
+        let Some(args) = ct.type_arguments().filter(|_| !strip_args) else {
             if bad || missing {
                 return (Type::class(class), false);
             }

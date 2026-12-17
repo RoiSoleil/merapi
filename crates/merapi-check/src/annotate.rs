@@ -1511,7 +1511,11 @@ impl Attr<'_, '_> {
     }
 
     fn reject_static_qualifier_annos(&mut self, annos: &[SyntaxNode], next: ClassId) {
-        if !self.ecj_static_access_open() || annos.is_empty() || !self.is_static_member(next) {
+        if !self.ecj_static_access_open()
+            || annos.is_empty()
+            || !self.is_static_member(next)
+            || self.scope.inaccessible_member_type(&Type::class(next))
+        {
             return;
         }
         let at = self.span_at(start(&annos[0]), annos.last().unwrap());
@@ -1540,7 +1544,11 @@ impl Attr<'_, '_> {
             Some(leaf) => self.static_chain(leaf),
             None => self.syntax_chain(ct),
         };
-        if !chain.iter().any(|&c| self.is_static_member(c)) {
+        if !chain.iter().any(|&c| self.is_static_member(c))
+            || chain
+                .iter()
+                .any(|&c| self.scope.inaccessible_member_type(&Type::class(c)))
+        {
             return;
         }
         for n in annos {

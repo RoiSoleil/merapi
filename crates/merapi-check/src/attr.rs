@@ -3898,7 +3898,74 @@ fn inner_static_declarations(cx: &ClassCx<'_>, members: &[ast::Member]) -> Vec<D
         .collect()
 }
 
+fn anonymous_generic_throwable_context(cx: &ClassCx<'_>) -> bool {
+    let mut index = cx.index;
+    loop {
+        let class = &cx.sources.classes()[index];
+        let Ok(info) = cx.model.complete(class.id) else {
+            return false;
+        };
+        if !info.type_params.is_empty() {
+            return true;
+        }
+        let stop = match class.kind {
+            crate::enter::NestKind::Top => return false,
+            crate::enter::NestKind::Member => info.flags.contains(Flags::STATIC),
+            crate::enter::NestKind::Local | crate::enter::NestKind::Anonymous => class.static_ctx,
+        };
+        if stop {
+            return false;
+        }
+        let outer = match info.nesting {
+            merapi_model::Nesting::Member { outer } => outer,
+            merapi_model::Nesting::Local { enclosing }
+            | merapi_model::Nesting::Anonymous { enclosing } => enclosing,
+            merapi_model::Nesting::TopLevel => return false,
+        };
+        let Some(next) = cx.sources.class_index(outer) else {
+            return false;
+        };
+        index = next;
+    }
+}
+
 fn generic_throwable(cx: &ClassCx<'_>, class_node: &SyntaxNode) -> Option<Diagnostic> {
+    if cx.sources.classes()[cx.index].kind == crate::enter::NestKind::Anonymous {
+        if !cx.types.is_subclass(cx.class, cx.types.syms.throwable)
+            || !anonymous_generic_throwable_context(cx)
+        {
+            return None;
+        }
+        let new_expr = ast::NewExpr::cast(class_node.parent()?)?;
+        let ct = new_expr.ty()?;
+        if cx.sources.options.ecj.active {
+            let syntax = ct.syntax();
+            let start = start(syntax);
+            let end = syntax
+                .children()
+                .find(|c| c.kind() == TYPE_ARGUMENTS)
+                .map_or_else(|| syntax.text_range().end(), |a| a.text_range().start());
+            let base = cx
+                .info
+                .superclass
+                .as_ref()
+                .map(|t| cx.types.display(t))
+                .unwrap_or_default();
+            return Some(
+                Diagnostic::error(messages::GENERIC_THROWABLE)
+                    .arg(format!("new {base}(){{}}"))
+                    .at(Span::new(cx.file, TextRange::new(start, end))),
+            );
+        }
+        let syntax = ct.syntax();
+        let pos = syntax
+            .children()
+            .find(|c| c.kind() == TYPE_ARGUMENTS)
+            .map_or_else(|| start(syntax), |a| a.text_range().start());
+        return Some(
+            Diagnostic::error(messages::GENERIC_THROWABLE).at(node_span(cx.file, pos, syntax)),
+        );
+    }
     let mt = cx.types.mt?;
     let extends = class_node.children().find(|c| c.kind() == EXTENDS_CLAUSE)?;
     let ty_node = extends.children().find_map(ast::Type::cast)?;
