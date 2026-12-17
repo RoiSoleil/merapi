@@ -93,10 +93,11 @@ impl Attr<'_, '_> {
             return self.types().class_symbol(class);
         }
         let short = Short(self.model());
-        match site {
-            Type::Class(_) => short.short_type(site),
-            _ => short.short_class(class),
+        let shown = short.short_type(site);
+        if !shown.is_empty() {
+            return shown;
         }
+        short.short_class(class)
     }
 
     pub(crate) fn check_local_hiding(&self, name: Symbol, kind: VarKind, pos: TextSize) {

@@ -777,7 +777,15 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                     out.push(diagnostic);
                     continue;
                 }
-                let mut sub_found = scope.resolve_type(&t, &mut Vec::new()).class_id();
+                let mut resolve_diags = Vec::new();
+                let mut sub_found = scope.resolve_type(&t, &mut resolve_diags).class_id();
+                if ecj {
+                    for d in resolve_diags {
+                        if d.key == messages::ECJ_TYPE_NOT_VISIBLE {
+                            out.push(d);
+                        }
+                    }
+                }
                 if ecj
                     && sub_found.is_none()
                     && let Some((segments, _)) = permits_segments(&t)
@@ -858,7 +866,9 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                         .chain(i.interfaces.iter())
                         .any(|s| s.class_id() == Some(cx.class))
                 });
-                if !direct {
+                if !direct
+                    && !(ecj && (sources.class_is_cyclic(cx.class) || sources.class_is_cyclic(sub)))
+                {
                     let detail = if sources.options.javac < 25 {
                         format!(
                             "subclass {} must extend sealed class",

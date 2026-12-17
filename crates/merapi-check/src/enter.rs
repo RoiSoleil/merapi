@@ -5295,6 +5295,11 @@ impl Sources {
                                 );
                             }
                         }
+                        let signature_throws_pre = throws.iter().any(has_type_var);
+                        let generic_signature_pre = !mtype_params.is_empty()
+                            || signature_throws_pre
+                            || needs_signature(&ret)
+                            || params.iter().any(needs_signature);
                         let mut duplicate = None;
                         if let Some(dup) =
                             self.duplicate_method(&lcx, &methods, name, &params, &mtype_params)
@@ -5310,7 +5315,34 @@ impl Sources {
                                     dup,
                                     (member_index, name, &params, mflags & Flags::VARARGS.0 != 0),
                                 );
-                                type_vars.truncate(tv_mark);
+                                let info = MethodInfo {
+                                    name,
+                                    descriptor: Symbol::intern(&descriptor),
+                                    flags: Flags(mflags),
+                                    type_params: mtype_params.clone().into_boxed_slice(),
+                                    params: params.clone().into_boxed_slice(),
+                                    ret: ret.clone(),
+                                    throws: throws.clone(),
+                                    parameters: parameters.clone().into_boxed_slice(),
+                                    generic_signature: generic_signature_pre,
+                                    signature_throws: signature_throws_pre,
+                                    identity_params: 0,
+                                    annotation_types: Box::new([]),
+                                    parameter_annotation_types: Box::new([]),
+                                    receiver_annotation_types: Box::new([]),
+                                };
+                                let info = shared_type_params(
+                                    info,
+                                    &methods[dup].type_params,
+                                    &mut type_vars,
+                                    tv_mark,
+                                    MethodId {
+                                        class: id,
+                                        index: dup as u32,
+                                    },
+                                    self.syms.object,
+                                );
+                                duplicates.push((member_index, info));
                                 continue;
                             }
                             let clash = self.unique_clash(
@@ -5346,11 +5378,6 @@ impl Sources {
                                 mflags |= Flags::CLASH.0;
                             }
                         }
-                        let signature_throws = throws.iter().any(has_type_var);
-                        let generic_signature = !mtype_params.is_empty()
-                            || signature_throws
-                            || needs_signature(&ret)
-                            || params.iter().any(needs_signature);
                         let info = MethodInfo {
                             name,
                             descriptor: Symbol::intern(&descriptor),
@@ -5360,8 +5387,8 @@ impl Sources {
                             ret,
                             throws,
                             parameters: parameters.into_boxed_slice(),
-                            generic_signature,
-                            signature_throws,
+                            generic_signature: generic_signature_pre,
+                            signature_throws: signature_throws_pre,
                             identity_params: 0,
                             annotation_types: Box::new([]),
                             parameter_annotation_types: Box::new([]),
@@ -5377,6 +5404,7 @@ impl Sources {
                                     class: id,
                                     index: dup as u32,
                                 },
+                                self.syms.object,
                             );
                             duplicates.push((member_index, info));
                         } else {
@@ -5560,6 +5588,7 @@ impl Sources {
                                     class: id,
                                     index: dup as u32,
                                 },
+                                self.syms.object,
                             );
                             duplicates.push((member_index, info));
                         } else {
@@ -12485,15 +12514,33 @@ fn shared_type_params(
     vars: &mut Vec<TypeVarInfo>,
     mark: usize,
     owner: MethodId,
+    object: ClassId,
 ) -> MethodInfo {
     let own: Vec<TypeVarId> = info.type_params.to_vec();
-    let same_names = !own.is_empty()
+    let same_defs = !own.is_empty()
         && own.len() == original.len()
-        && own
-            .iter()
-            .zip(original)
-            .all(|(a, b)| vars[a.index as usize].name == vars[b.index as usize].name);
-    if !same_names {
+        && own.iter().zip(original).all(|(a, b)| {
+            let ia = &vars[a.index as usize];
+            let ib = &vars[b.index as usize];
+            if ia.name != ib.name
+                || ia.requires_identity != ib.requires_identity
+                || ia.bound_diagnosed != ib.bound_diagnosed
+                || ia.no_first_bound != ib.no_first_bound
+                || ia.missing_first_bound != ib.missing_first_bound
+            {
+                return false;
+            }
+            let ba: Vec<&Type> = ia.bounds().collect();
+            let bb: Vec<Type> = ib
+                .bounds()
+                .map(|t| rename_vars(t, original, &own))
+                .collect();
+            ba.len() == bb.len()
+                && bb
+                    .iter()
+                    .all(|t| ba.iter().any(|a| equivalent_type(a, t, object)))
+        });
+    if !same_defs {
         for v in &mut vars[mark..] {
             v.owner = TypeVarOwner::Method(owner);
         }
@@ -12605,4 +12652,17 @@ fn internal_annotation(
                 .strip_prefix("jdk/internal/")
                 .is_some_and(|rest| rest == simple)
         )
+}
+
+impl Sources {
+    pub(crate) fn class_is_cyclic(&self, class: ClassId) -> bool {
+        let Some(index) = self.class_index(class) else {
+            return false;
+        };
+        self.cycles.get().is_some_and(|cycles| {
+            cycles.cyclic.get(index).copied().unwrap_or(false)
+                || cycles.bad_supertype.get(index).copied().unwrap_or(false)
+                || cycles.erroneous.get(index).copied().unwrap_or(false)
+        })
+    }
 }

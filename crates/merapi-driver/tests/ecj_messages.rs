@@ -22845,3 +22845,23 @@ No exception of type Integer can be thrown; an exception type must be a subclass
 "#,
     );
 }
+
+#[test]
+fn duplicate_generic_method_bodies_keep_their_type_variables_like_ecj() {
+    ecj_exact(
+        "class T {\n  <A extends Number> void m(A t) {}\n  <B extends Number> void m(B t) { int x = t.intValue(); }\n}\n",
+        "----------\n1. ERROR in T.java (at line 2)\n\t<A extends Number> void m(A t) {}\n\t                        ^^^^^^\nErasure of method m(A) is the same as another method in type T\n----------\n2. ERROR in T.java (at line 3)\n\t<B extends Number> void m(B t) { int x = t.intValue(); }\n\t                        ^^^^^^\nErasure of method m(B) is the same as another method in type T\n----------\n2 problems (2 errors)\n",
+    );
+    ecj_exact(
+        "class T {\n  <A> void m(A t) { String s = t; }\n  <B> void m(B t) { String s = t; }\n}\n",
+        "----------\n1. ERROR in T.java (at line 2)\n\t<A> void m(A t) { String s = t; }\n\t         ^^^^^^\nErasure of method m(A) is the same as another method in type T\n----------\n2. ERROR in T.java (at line 2)\n\t<A> void m(A t) { String s = t; }\n\t                             ^\nType mismatch: cannot convert from A to String\n----------\n3. ERROR in T.java (at line 3)\n\t<B> void m(B t) { String s = t; }\n\t         ^^^^^^\nErasure of method m(B) is the same as another method in type T\n----------\n4. ERROR in T.java (at line 3)\n\t<B> void m(B t) { String s = t; }\n\t                             ^\nType mismatch: cannot convert from B to String\n----------\n4 problems (4 errors)\n",
+    );
+    ecj_exact(
+        "interface A {}\ninterface B { void b(); }\nclass T {\n  <X extends A> void m(X x) {}\n  <X extends A & B> void m(X x) { x.b(); }\n}\n",
+        "----------\n1. ERROR in T.java (at line 4)\n\t<X extends A> void m(X x) {}\n\t                   ^^^^^^\nErasure of method m(X) is the same as another method in type T\n----------\n2. ERROR in T.java (at line 5)\n\t<X extends A & B> void m(X x) { x.b(); }\n\t                       ^^^^^^\nErasure of method m(X) is the same as another method in type T\n----------\n2 problems (2 errors)\n",
+    );
+    ecj_exact(
+        "interface A2 {}\ninterface B2 { void b(); }\nclass T {\n  <X extends A2 & B2> void m(X x) {}\n  <X extends A2> void m(X x) { x.b(); }\n}\n",
+        "----------\n1. ERROR in T.java (at line 4)\n\t<X extends A2 & B2> void m(X x) {}\n\t                         ^^^^^^\nErasure of method m(X) is the same as another method in type T\n----------\n2. ERROR in T.java (at line 5)\n\t<X extends A2> void m(X x) { x.b(); }\n\t                    ^^^^^^\nErasure of method m(X) is the same as another method in type T\n----------\n3. ERROR in T.java (at line 5)\n\t<X extends A2> void m(X x) { x.b(); }\n\t                               ^\nThe method b() is undefined for the type X\n----------\n3 problems (3 errors)\n",
+    );
+}

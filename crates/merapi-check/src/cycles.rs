@@ -999,6 +999,23 @@ impl Checker<'_> {
             current = classes[i].outer;
         }
         parts.reverse();
+        if let Some(last) = parts.last_mut() {
+            let params: Vec<String> = self
+                .sources
+                .decl_type_params(index)
+                .map(|tps| {
+                    tps.params()
+                        .filter_map(|p| p.name())
+                        .map(|tok| ast::token_name(&tok).to_string())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !params.is_empty() {
+                last.push('<');
+                last.push_str(&params.join(","));
+                last.push('>');
+            }
+        }
         parts.join(".")
     }
 
