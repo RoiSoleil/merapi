@@ -22267,6 +22267,160 @@ Sub.Missing cannot be resolved to a type
 }
 
 #[test]
+fn fused_throws_modified_type_member_recovery_like_ecj() {
+    ecj_exact(
+        r#"class Sub { static class Inner<X> {} }
+class T {
+    void m() throws java.util.List<Sub.Inner<>> {}
+    int x; static class N {}
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 2)
+	class T {
+	        ^
+Syntax error, insert "}" to complete ClassBody
+----------
+2. ERROR in T.java (at line 3)
+	void m() throws java.util.List<Sub.Inner<>> {}
+	                                        ^
+Syntax error on token "<", ? expected after this token
+----------
+3. ERROR in T.java (at line 3)
+	void m() throws java.util.List<Sub.Inner<>> {}
+	                                             ^
+Syntax error on token "}", delete this token
+----------
+3 problems (3 errors)
+"#,
+    );
+    let sub = "class Sub { static class Inner<X> {} }\n";
+    for member in [
+        "int x; static class N {}",
+        "int x; public class N {}",
+        "int x; private class N {}",
+        "int x; protected class N {}",
+        "int x; abstract class N {}",
+        "int x; static enum N { A }",
+        "int x; static record N() {}",
+    ] {
+        let source = format!(
+            "class T {{\n    void m() throws java.util.List<Sub.Inner<>> {{}}\n    {member}\n}}\n"
+        );
+        let Some(lines) = ecj_problems(
+            &[("Sub.java", sub), ("T.java", &source)],
+            &["--release", "21"],
+        ) else {
+            return;
+        };
+        assert_eq!(
+            lines,
+            [
+                "Syntax error, insert \"}\" to complete ClassBody",
+                "Syntax error on token \"<\", ? expected after this token",
+                "Syntax error on token \"}\", delete this token",
+            ],
+            "{member}: {lines:?}"
+        );
+    }
+}
+
+#[test]
+fn fused_throws_field_final_block_keeps_class_body_recovery_like_ecj() {
+    let sub = "class Sub { static class Inner<X> {} }\n";
+    for member in ["int x; final {}", "@Deprecated int x; final {}"] {
+        let source = format!(
+            "class T {{\n    void m() throws java.util.List<Sub.Inner<>> {{}}\n    {member}\n}}\n"
+        );
+        let Some(lines) = ecj_problems(
+            &[("Sub.java", sub), ("T.java", &source)],
+            &["--release", "21"],
+        ) else {
+            return;
+        };
+        assert_eq!(
+            lines,
+            [
+                "Syntax error, insert \"}\" to complete ClassBody",
+                "Syntax error on token \"<\", ? expected after this token",
+                "Syntax error on token \"}\", delete this token",
+                "Syntax error on token \"{\", delete this token",
+            ],
+            "{member}: {lines:?}"
+        );
+        assert!(
+            !lines
+                .iter()
+                .any(|l| l == "Syntax error, insert \"}\" to complete MethodBody"),
+            "{member}: {lines:?}"
+        );
+    }
+}
+
+#[test]
+fn fused_throws_interface_static_block_has_single_delete_like_ecj() {
+    let sub = "class Sub { static class Inner<X> {} }\n";
+    let nonempty = [
+        "Syntax error on token \"<\", ? expected after this token",
+        "Syntax error on tokens, delete these tokens",
+        "The interface I cannot define an initializer",
+        "Syntax error, insert \"}\" to complete MethodBody",
+        "Syntax error on token \"}\", delete this token",
+    ];
+    let empty = [
+        "Syntax error on token \"<\", ? expected after this token",
+        "Syntax error, insert \"}\" to complete MethodBody",
+        "The interface I cannot define an initializer",
+        "Syntax error on token \"}\", delete this token",
+    ];
+    for (source, expected) in [
+        (
+            "interface I { default void m() throws java.util.List<Sub.Inner<>> {} static { int z = 0; } void n(); }\n",
+            &nonempty[..],
+        ),
+        (
+            "interface I { static void m() throws java.util.List<Sub.Inner<>> {} static { int z = 0; } void n(); }\n",
+            &nonempty[..],
+        ),
+        (
+            "interface I { default void m() throws java.util.List<Sub.Inner<>> {} static {} void n(); }\n",
+            &empty[..],
+        ),
+    ] {
+        let Some(lines) = ecj_problems(
+            &[("Sub.java", sub), ("T.java", source)],
+            &["--release", "21"],
+        ) else {
+            return;
+        };
+        assert_eq!(lines, expected, "{source}: {lines:?}");
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|l| l.ends_with("delete this token"))
+                .count(),
+            1,
+            "{source}: {lines:?}"
+        );
+    }
+    let source = "@interface I { void m() throws java.util.List<Sub.Inner<>> {} static {} }\n";
+    let Some(lines) = ecj_problems(
+        &[("Sub.java", sub), ("T.java", source)],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|l| l.ends_with("delete this token"))
+            .count(),
+        1,
+        "{source}: {lines:?}"
+    );
+}
+
+#[test]
 fn fused_bound_annotation_method_target_skips_empty_decls_and_records() {
     let ann = "import java.lang.annotation.*;\n@Target(ElementType.TYPE_USE) @interface TA {}\n";
     let sub = "class Sub { static class Inner<X> {} }\n";

@@ -1592,6 +1592,32 @@ fn ecj_throws_local_statement_end(p: &Parser<'_>, n: usize) -> Option<usize> {
         L_BRACE => return ecj_skip_braces(p, n),
         _ => {}
     }
+    let mut decl = n;
+    loop {
+        if p.nth_at(decl, AT) && !p.nth_at(decl + 1, INTERFACE_KW) {
+            let after = skip_annotations(p, decl);
+            if after == decl {
+                break;
+            }
+            decl = after;
+            continue;
+        }
+        if super::MODIFIER_KEYWORDS.contains(p.nth(decl)) {
+            decl += 1;
+            continue;
+        }
+        break;
+    }
+    if matches!(p.nth(decl), CLASS_KW | ENUM_KW) || p.nth_at_ckw(decl, RECORD_KW) {
+        let mut open = decl + 1;
+        loop {
+            match p.nth(open) {
+                L_BRACE => return ecj_skip_braces(p, open),
+                EOF | SEMICOLON | R_BRACE => return None,
+                _ => open += 1,
+            }
+        }
+    }
     let mut m = n;
     loop {
         if p.nth_at(m, AT) && !p.nth_at(m + 1, INTERFACE_KW) {
@@ -1607,16 +1633,6 @@ fn ecj_throws_local_statement_end(p: &Parser<'_>, n: usize) -> Option<usize> {
             continue;
         }
         break;
-    }
-    if matches!(p.nth(m), CLASS_KW | ENUM_KW) || p.nth_at_ckw(m, RECORD_KW) {
-        let mut open = m + 1;
-        loop {
-            match p.nth(open) {
-                L_BRACE => return ecj_skip_braces(p, open),
-                EOF | SEMICOLON | R_BRACE => return None,
-                _ => open += 1,
-            }
-        }
     }
     let end = scan_type(p, m)?;
     if !is_lax_ident(p.nth(end)) {
@@ -1661,6 +1677,26 @@ fn ecj_throws_local_statement_end(p: &Parser<'_>, n: usize) -> Option<usize> {
     }
 }
 
+fn ecj_throws_modifier_block(p: &Parser<'_>, n: usize) -> bool {
+    let mut m = n;
+    loop {
+        if p.nth_at(m, AT) && !p.nth_at(m + 1, INTERFACE_KW) {
+            let after = skip_annotations(p, m);
+            if after == m {
+                break;
+            }
+            m = after;
+            continue;
+        }
+        if super::MODIFIER_KEYWORDS.contains(p.nth(m)) {
+            m += 1;
+            continue;
+        }
+        break;
+    }
+    p.nth_at(m, L_BRACE)
+}
+
 fn ecj_throws_method_body_recovery(p: &Parser<'_>, next: usize) -> Option<EcjThrowsBodyRecovery> {
     let mut n = next;
     let mut last_semi = None;
@@ -1671,6 +1707,11 @@ fn ecj_throws_method_body_recovery(p: &Parser<'_>, next: usize) -> Option<EcjThr
         }
         let Some(after) = ecj_throws_local_statement_end(p, n) else {
             let anchor = last_semi?;
+            if !(p.nth_at(n, STATIC_KW) && p.nth_at(n + 1, L_BRACE))
+                && ecj_throws_modifier_block(p, n)
+            {
+                return None;
+            }
             let static_block = if p.nth_at(n, STATIC_KW)
                 && p.nth_at(n + 1, L_BRACE)
                 && let Some(after_static) = ecj_skip_braces(p, n + 1)
@@ -2794,7 +2835,9 @@ fn method_declarator_rest(
                 );
                 push_delete_token(p, p.nth_range(static_close), "}");
             }
-            if ecj_throws_static_method_duplicate(p, after_static) {
+            if !matches!(body_kind, BodyKind::Interface | BodyKind::Annotation)
+                && ecj_throws_static_method_duplicate(p, after_static)
+            {
                 push_delete_token(p, p.nth_range(static_close), "}");
             }
         } else if let Some(recovery) = ecj_throws_method_body_recovery(p, next) {
@@ -2806,7 +2849,9 @@ fn method_declarator_rest(
             );
             if let Some((after_static, static_close)) = recovery.static_block {
                 push_delete_token(p, p.nth_range(static_close), "}");
-                if ecj_throws_static_method_duplicate(p, after_static) {
+                if !matches!(body_kind, BodyKind::Interface | BodyKind::Annotation)
+                    && ecj_throws_static_method_duplicate(p, after_static)
+                {
                     push_delete_token(p, p.nth_range(static_close), "}");
                 }
             }
