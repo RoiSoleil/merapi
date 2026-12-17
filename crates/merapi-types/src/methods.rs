@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use merapi_model::{ClassId, Flags, MethodId, Type, TypeVarId};
+use merapi_model::{ClassId, Flags, MethodId, Type, TypeVarId, TypeVarInfo, TypeVarOwner};
 
 use crate::types::Types;
 use crate::warn::Warner;
@@ -255,32 +255,85 @@ impl Types<'_> {
     }
 
     pub fn subst_method_type(&self, mt: &MethodType, from: &[Type], to: &[Type]) -> MethodType {
-        let bounds = if mt.tvars.is_empty() {
-            None
-        } else {
-            let mut changed = false;
-            let new: Vec<Type> = (0..mt.tvars.len())
-                .map(|i| {
-                    let b = self.tvar_upper_in(mt, i);
-                    let nb = self.subst(&b, from, to);
-                    if nb != b {
-                        changed = true;
-                    }
-                    nb
-                })
+        if mt.tvars.is_empty() {
+            return MethodType {
+                tvars: mt.tvars.clone(),
+                bounds: None,
+                params: mt.params.iter().map(|p| self.subst(p, from, to)).collect(),
+                ret: self.subst(&mt.ret, from, to),
+                throws: mt.throws.iter().map(|t| self.subst(t, from, to)).collect(),
+            };
+        }
+        let (from, to) = crate::subst::align(from, to);
+        let old_types: Vec<Type> = mt.tvars.iter().map(|&v| Type::TypeVar(v)).collect();
+        let alpha = to.iter().any(|t| crate::types::contains_any(t, &old_types));
+        let current_bounds: Vec<Type> = (0..mt.tvars.len())
+            .map(|i| self.tvar_upper_in(mt, i))
+            .collect();
+        if !alpha {
+            let new_bounds: Vec<Type> = current_bounds
+                .iter()
+                .map(|b| self.subst(b, from, to))
                 .collect();
-            if changed {
-                Some(new.into_boxed_slice())
-            } else {
-                mt.bounds.clone()
+            if new_bounds == current_bounds {
+                return MethodType {
+                    tvars: mt.tvars.clone(),
+                    bounds: mt.bounds.clone(),
+                    params: mt.params.iter().map(|p| self.subst(p, from, to)).collect(),
+                    ret: self.subst(&mt.ret, from, to),
+                    throws: mt.throws.iter().map(|t| self.subst(t, from, to)).collect(),
+                };
             }
+        }
+        let fresh: Vec<TypeVarId> = mt
+            .tvars
+            .iter()
+            .map(|&v| self.model.reserve_synthetic_type_var(v.class))
+            .collect();
+        let fresh_types: Vec<Type> = fresh.iter().map(|&v| Type::TypeVar(v)).collect();
+        let rename = |t: &Type| {
+            let t = self.subst(t, &old_types, &fresh_types);
+            self.subst(&t, from, to)
         };
+        let new_bounds: Vec<Type> = current_bounds.iter().map(&rename).collect();
+        for (i, &old) in mt.tvars.iter().enumerate() {
+            let info = self
+                .model
+                .type_var_info(old)
+                .cloned()
+                .unwrap_or_else(|| TypeVarInfo {
+                    name: merapi_span::Symbol::intern("T"),
+                    owner: TypeVarOwner::Class(old.class),
+                    class_bound: Some(self.object_type()),
+                    interface_bounds: Box::new([]),
+                    requires_identity: false,
+                    bound_diagnosed: false,
+                });
+            let class_bound = info.class_bound.as_ref().map(&rename);
+            let interface_bounds = info
+                .interface_bounds
+                .iter()
+                .map(&rename)
+                .collect::<Vec<_>>()
+                .into_boxed_slice();
+            self.model.define_synthetic_type_var(
+                fresh[i],
+                TypeVarInfo {
+                    name: info.name,
+                    owner: info.owner,
+                    class_bound,
+                    interface_bounds,
+                    requires_identity: info.requires_identity,
+                    bound_diagnosed: info.bound_diagnosed,
+                },
+            );
+        }
         MethodType {
-            tvars: mt.tvars.clone(),
-            bounds,
-            params: mt.params.iter().map(|p| self.subst(p, from, to)).collect(),
-            ret: self.subst(&mt.ret, from, to),
-            throws: mt.throws.iter().map(|t| self.subst(t, from, to)).collect(),
+            tvars: fresh.into_boxed_slice(),
+            bounds: Some(new_bounds.into_boxed_slice()),
+            params: mt.params.iter().map(&rename).collect(),
+            ret: rename(&mt.ret),
+            throws: mt.throws.iter().map(&rename).collect(),
         }
     }
 

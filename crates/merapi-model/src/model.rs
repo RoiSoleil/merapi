@@ -246,6 +246,7 @@ pub struct Model {
     hidden_packages: RwLock<FxHashMap<Symbol, bool>>,
     platform_packages: OnceLock<Box<[Symbol]>>,
     classes: AppendVec<ClassEntry>,
+    synthetic_type_vars: AppendVec<OnceLock<TypeVarInfo>>,
     class_ids: RwLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
     class_refs: RwLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
     object: OnceLock<ClassId>,
@@ -277,6 +278,8 @@ pub struct Model {
     preview_classfiles: parking_lot::Mutex<Vec<(PathBuf, u16)>>,
     recovered_modules: parking_lot::Mutex<FxHashSet<ModuleId>>,
 }
+
+const SYNTHETIC_TYPE_VAR_BASE: u32 = 1 << 31;
 
 const SPECULATED_READ: u64 = u64::MAX - 1;
 const LATE_READ: u64 = u64::MAX - 2;
@@ -497,6 +500,7 @@ impl Model {
             hidden_packages: RwLock::new(FxHashMap::default()),
             platform_packages: OnceLock::new(),
             classes: AppendVec::new(),
+            synthetic_type_vars: AppendVec::new(),
             class_ids: RwLock::new(FxHashMap::default()),
             class_refs: RwLock::new(FxHashMap::default()),
             object: OnceLock::new(),
@@ -4211,7 +4215,31 @@ impl Model {
     }
 
     pub fn type_var_info(&self, var: TypeVarId) -> Option<&TypeVarInfo> {
+        if var.index >= SYNTHETIC_TYPE_VAR_BASE {
+            return self
+                .synthetic_type_vars
+                .get(var.index - SYNTHETIC_TYPE_VAR_BASE)?
+                .get();
+        }
         self.completed(var.class)?.type_vars.get(var.index as usize)
+    }
+
+    pub fn reserve_synthetic_type_var(&self, class: ClassId) -> TypeVarId {
+        let slot = self.synthetic_type_vars.push(OnceLock::new());
+        TypeVarId {
+            class,
+            index: SYNTHETIC_TYPE_VAR_BASE + slot,
+        }
+    }
+
+    pub fn define_synthetic_type_var(&self, var: TypeVarId, info: TypeVarInfo) {
+        if var.index >= SYNTHETIC_TYPE_VAR_BASE
+            && let Some(cell) = self
+                .synthetic_type_vars
+                .get(var.index - SYNTHETIC_TYPE_VAR_BASE)
+        {
+            let _ = cell.set(info);
+        }
     }
 }
 

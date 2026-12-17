@@ -89,7 +89,7 @@ impl Types<'_> {
     }
 }
 
-fn align<'a>(from: &'a [Type], to: &'a [Type]) -> (&'a [Type], &'a [Type]) {
+pub(crate) fn align<'a>(from: &'a [Type], to: &'a [Type]) -> (&'a [Type], &'a [Type]) {
     if from.len() > to.len() {
         (&from[from.len() - to.len()..], to)
     } else {
