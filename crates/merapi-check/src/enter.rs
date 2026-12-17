@@ -4518,12 +4518,6 @@ impl Sources {
                 } else {
                     scope.resolve_super_type(t, &mut header_diags)
                 };
-                let checked = match header_ty.class_id() {
-                    Some(id) => Type::class(id),
-                    None => header_ty.clone(),
-                };
-                let mut sup = Vec::new();
-                let ok = check_super(&checked, t, want_interface, &mut sup);
                 let (ty, rest) = if head_args {
                     let mut full = Vec::new();
                     let ty = scope.resolve_super_type(t, &mut full);
@@ -4534,8 +4528,14 @@ impl Sources {
                     }
                     (ty, full)
                 } else {
-                    (header_ty, Vec::new())
+                    (header_ty.clone(), Vec::new())
                 };
+                let checked = match header_ty.class_id().or_else(|| ty.class_id()) {
+                    Some(id) => Type::class(id),
+                    None => ty.clone(),
+                };
+                let mut sup = Vec::new();
+                let ok = check_super(&checked, t, want_interface, &mut sup);
                 diagnostics.extend(header_diags);
                 diagnostics.extend(sup);
                 diagnostics.extend(rest);
@@ -10002,7 +10002,9 @@ impl TypeScope<'_> {
         let range = ct.syntax().text_range();
         let key = (u32::from(range.start()), u32::from(range.end()));
         let prev = SUPERTYPE_STRIP_ARGS.with(|s| s.replace(Some(key)));
+        SUPERTYPE_RAW_ARGS.with(|d| d.set(d.get() + 1));
         let t = self.resolve_type(ty, diagnostics);
+        SUPERTYPE_RAW_ARGS.with(|d| d.set(d.get().saturating_sub(1)));
         SUPERTYPE_STRIP_ARGS.with(|s| s.set(prev));
         Some(t)
     }

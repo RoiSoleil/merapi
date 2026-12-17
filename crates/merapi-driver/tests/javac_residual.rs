@@ -56,6 +56,20 @@ fn qualified_erroneous_supertype_orders_qualifier_before_base_check() {
 }
 
 #[test]
+fn erroneous_qualifier_keeps_qualified_supertype_base_checks() {
+    let source =
+        "class O<T> { final class F<U> {} }\nclass B<T> extends O<T.Missing>.F<String> {}\n";
+    let Some((success, text)) = compile_javac(source, &[]) else {
+        return;
+    };
+    assert!(!success);
+    assert_eq!(
+        text,
+        "T.java:2: error: cannot select from a type variable\nclass B<T> extends O<T.Missing>.F<String> {}\n                      ^\nT.java:2: error: cannot inherit from final O.F\nclass B<T> extends O<T.Missing>.F<String> {}\n                               ^\nT.java:2: error: an enclosing instance that contains O.F is required\nclass B<T> extends O<T.Missing>.F<String> {}\n^\n3 errors\n"
+    );
+}
+
+#[test]
 fn functional_interface_sealed_reports_javac_annotation_error() {
     let source = "@FunctionalInterface\nsealed interface S permits Impl { void a(); }\nfinal class Impl implements S { public void a() {} }\n";
     let Some((success, text)) = compile_javac(source, &["-XDrawDiagnostics"]) else {
