@@ -414,16 +414,53 @@ fn decode_url(entry: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn entry_lists_processors(path: &Path, seen: &mut FxHashSet<PathBuf>) -> bool {
-    if !seen.insert(path.to_path_buf()) {
-        return false;
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct EntryStamp {
+    is_dir: bool,
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+impl EntryStamp {
+    fn of(meta: &std::fs::Metadata) -> EntryStamp {
+        EntryStamp {
+            is_dir: meta.is_dir(),
+            len: meta.len(),
+            modified: meta.modified().ok(),
+        }
     }
-    if path.is_dir() {
-        return std::fs::read(path.join(PROCESSOR_SERVICE)).is_ok_and(|t| lists_providers(&t));
+}
+
+struct EntryInfo {
+    stamp: EntryStamp,
+    service: bool,
+    class_path: Vec<PathBuf>,
+}
+
+const ENTRY_CACHE_LIMIT: usize = 8192;
+
+fn entries() -> &'static std::sync::Mutex<FxHashMap<PathBuf, EntryInfo>> {
+    static ENTRIES: std::sync::OnceLock<std::sync::Mutex<FxHashMap<PathBuf, EntryInfo>>> =
+        std::sync::OnceLock::new();
+    ENTRIES.get_or_init(|| std::sync::Mutex::new(FxHashMap::default()))
+}
+
+fn entry_stamp(meta: Option<&std::fs::Metadata>, service: Option<&Path>) -> Option<EntryStamp> {
+    if let Some(service) = service
+        && let Ok(meta) = std::fs::metadata(service)
+    {
+        return Some(EntryStamp::of(&meta));
     }
-    let Ok(zip) = merapi_jimage::Zip::open(path) else {
-        return false;
-    };
+    meta.map(EntryStamp::of)
+}
+
+fn read_entry(path: &Path, is_dir: bool) -> Option<(bool, Vec<PathBuf>)> {
+    if is_dir {
+        let service =
+            std::fs::read(path.join(PROCESSOR_SERVICE)).is_ok_and(|text| lists_providers(&text));
+        return Some((service, Vec::new()));
+    }
+    let zip = merapi_jimage::Zip::open(path).ok()?;
     let mut service = None;
     let mut manifest = None;
     let _ = zip.scan_names(|offset, name| {
@@ -437,15 +474,63 @@ fn entry_lists_processors(path: &Path, seen: &mut FxHashSet<PathBuf>) -> bool {
         .and_then(|o| zip.read(o).ok())
         .is_some_and(|t| lists_providers(&t))
     {
-        return true;
+        return Some((true, Vec::new()));
     }
     let Some(text) = manifest.and_then(|o| zip.read(o).ok()) else {
-        return false;
+        return Some((false, Vec::new()));
     };
     let base = path.parent().unwrap_or(Path::new("."));
-    manifest_class_path(&String::from_utf8_lossy(&text))
-        .iter()
-        .any(|entry| entry_lists_processors(&base.join(entry), seen))
+    let class_path = manifest_class_path(&String::from_utf8_lossy(&text))
+        .into_iter()
+        .map(|entry| base.join(entry))
+        .collect();
+    Some((false, class_path))
+}
+
+fn entry_lists_processors(path: &Path, seen: &mut FxHashSet<PathBuf>) -> bool {
+    let key = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    if !seen.insert(key.clone()) {
+        return false;
+    }
+    let meta = std::fs::metadata(path).ok();
+    let is_dir = meta.as_ref().is_some_and(std::fs::Metadata::is_dir);
+    let service = is_dir.then(|| path.join(PROCESSOR_SERVICE));
+    let stamp = entry_stamp(meta.as_ref(), service.as_deref());
+    if let Some(stamp) = stamp
+        && let Some(info) = entries().lock().ok().and_then(|map| {
+            map.get(&key)
+                .map(|info| (info.stamp, info.service, info.class_path.clone()))
+        })
+        && info.0 == stamp
+    {
+        return info.1
+            || info
+                .2
+                .iter()
+                .any(|entry| entry_lists_processors(entry, seen));
+    }
+    let Some((service, class_path)) = read_entry(path, is_dir) else {
+        return false;
+    };
+    if let Some(stamp) = stamp
+        && let Ok(mut map) = entries().lock()
+    {
+        if map.len() >= ENTRY_CACHE_LIMIT {
+            map.clear();
+        }
+        map.insert(
+            key,
+            EntryInfo {
+                stamp,
+                service,
+                class_path: class_path.clone(),
+            },
+        );
+    }
+    service
+        || class_path
+            .iter()
+            .any(|entry| entry_lists_processors(entry, seen))
 }
 
 pub(crate) fn host_forced(options: &Options) -> bool {
@@ -870,6 +955,80 @@ mod tests {
         assert!(manifest_class_path(text).is_empty());
         assert!(lists_providers(b"# none\n  p.Q # c\n"));
         assert!(!lists_providers(b"# none\n\n"));
+    }
+
+    #[test]
+    fn processor_discovery_cache_tracks_changes() {
+        fn stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+            let mut out = Vec::new();
+            let mut central = Vec::new();
+            for (name, data) in entries {
+                let local = out.len() as u32;
+                let name = name.as_bytes();
+                out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+                out.extend_from_slice(&[20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+                out.extend_from_slice(&0u32.to_le_bytes());
+                out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+                out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+                out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+                out.extend_from_slice(&0u16.to_le_bytes());
+                out.extend_from_slice(name);
+                out.extend_from_slice(data);
+                central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+                central.extend_from_slice(&[20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+                central.extend_from_slice(&0u32.to_le_bytes());
+                central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+                central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+                central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+                central.extend_from_slice(&[0; 12]);
+                central.extend_from_slice(&local.to_le_bytes());
+                central.extend_from_slice(name);
+            }
+            let central_offset = out.len() as u32;
+            out.extend_from_slice(&central);
+            out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+            out.extend_from_slice(&[0, 0, 0, 0]);
+            out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+            out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+            out.extend_from_slice(&(central.len() as u32).to_le_bytes());
+            out.extend_from_slice(&central_offset.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let lib = dir.path().join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        let mut seen = FxHashSet::default();
+        assert!(!entry_lists_processors(&lib, &mut seen));
+        let service_dir = lib.join("META-INF").join("services");
+        std::fs::create_dir_all(&service_dir).unwrap();
+        let service = service_dir.join("javax.annotation.processing.Processor");
+        std::fs::write(&service, "p.Proc\n").unwrap();
+        let mut seen = FxHashSet::default();
+        assert!(entry_lists_processors(&lib, &mut seen));
+        std::fs::write(&service, "#\n").unwrap();
+        let mut seen = FxHashSet::default();
+        assert!(!entry_lists_processors(&lib, &mut seen));
+        std::fs::remove_file(&service).unwrap();
+        let mut seen = FxHashSet::default();
+        assert!(!entry_lists_processors(&lib, &mut seen));
+        let a = dir.path().join("a.jar");
+        let b = dir.path().join("b.jar");
+        let manifest = b"Manifest-Version: 1.0\r\nClass-Path: b.jar\r\n\r\n";
+        std::fs::write(&a, stored_zip(&[("META-INF/MANIFEST.MF", manifest)])).unwrap();
+        std::fs::write(
+            &b,
+            stored_zip(&[(
+                "META-INF/services/javax.annotation.processing.Processor",
+                b"p.Proc\n",
+            )]),
+        )
+        .unwrap();
+        let mut seen = FxHashSet::default();
+        assert!(entry_lists_processors(&a, &mut seen));
+        std::fs::write(&b, stored_zip(&[("A.class", b"x")])).unwrap();
+        let mut seen = FxHashSet::default();
+        assert!(!entry_lists_processors(&a, &mut seen));
     }
 
     #[test]
