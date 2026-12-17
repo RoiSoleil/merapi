@@ -63,12 +63,44 @@ fn read_list(path: &Path) -> BTreeSet<String> {
         .collect()
 }
 
+fn fixture_filter() -> Option<Vec<String>> {
+    let value = std::env::var("MERAPI_ORACLE_FILTER").ok()?;
+    let filters: Vec<String> = value
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect();
+    (!filters.is_empty()).then_some(filters)
+}
+
+fn selected_fixtures(root: &Path, filters: Option<&[String]>) -> Vec<Fixture> {
+    let fixtures = Fixture::discover(root);
+    let Some(filters) = filters else {
+        return fixtures;
+    };
+    let selected = fixtures
+        .into_iter()
+        .filter(|fixture| filters.iter().any(|filter| fixture.name.contains(filter)))
+        .collect::<Vec<_>>();
+    assert!(
+        !selected.is_empty(),
+        "MERAPI_ORACLE_FILTER matches no fixture: {filters:?}"
+    );
+    selected
+}
+
 #[test]
 fn fixtures_raw_diagnostics_match_javac() {
     let Some(jdk) = jdk::latest() else {
         eprintln!("no JDK found: raw diagnostics oracle skipped");
         return;
     };
+    let filters = fixture_filter();
+    assert!(
+        filters.is_none() || std::env::var_os("MERAPI_ORACLE_WRITE_RAW").is_none(),
+        "MERAPI_ORACLE_WRITE_RAW rewrites every expected list: unset MERAPI_ORACLE_FILTER"
+    );
     let root = workspace_root().join("tests/fixtures");
     let list = root.join(format!("expected-raw-{}.txt", jdk.feature));
     let expected_pass = list.is_file().then(|| read_list(&list));
@@ -78,7 +110,7 @@ fn fixtures_raw_diagnostics_match_javac() {
         mode: "javac",
     };
     let work = tempfile::tempdir().unwrap();
-    let fixtures = Fixture::discover(&root);
+    let fixtures = selected_fixtures(&root, filters.as_deref());
     let cache = std::env::var_os("MERAPI_ORACLE_NO_CACHE")
         .is_none()
         .then(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("oracle-cache"));
@@ -113,7 +145,7 @@ fn fixtures_raw_diagnostics_match_javac() {
             continue;
         };
         let expected = expected_pass.contains(&fixture.name);
-        if ok && !expected {
+        if ok && !expected && filters.is_none() {
             newly_passing.push(fixture.name.clone());
         } else if !ok && expected {
             regressions.push(format!("{}:\n{}", fixture.name, mismatches.join("\n")));
@@ -150,13 +182,14 @@ fn fixtures_match_javac() {
     };
     let root = workspace_root().join("tests/fixtures");
     let expected_pass = read_list(&root.join("expected-pass.txt"));
+    let filters = fixture_filter();
     let javac = Compiler::Javac(jdk.clone());
     let merapi = Compiler::Merapi {
         exe: PathBuf::from(env!("CARGO_BIN_EXE_merapi")),
         mode: "javac",
     };
     let work = tempfile::tempdir().unwrap();
-    let fixtures = Fixture::discover(&root);
+    let fixtures = selected_fixtures(&root, filters.as_deref());
     assert!(!fixtures.is_empty());
     let jobs = oracle_jobs();
     let cache = std::env::var_os("MERAPI_ORACLE_NO_CACHE")
@@ -183,7 +216,7 @@ fn fixtures_match_javac() {
         let expected = expected_pass.contains(&fixture.name);
         if ok {
             passed += 1;
-            if !expected {
+            if !expected && filters.is_none() {
                 newly_passing.push(fixture.name.clone());
             }
         } else if expected {
