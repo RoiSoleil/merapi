@@ -1163,8 +1163,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         expected_missing: bool,
     ) {
         let prev_suppress = std::mem::replace(&mut self.suppress_ctor_errors, false);
-        for i in 0..cargs.poly.len() {
-            let Some(node) = &cargs.poly[i] else {
+        for (i, node) in cargs.poly.iter().enumerate() {
+            let Some(node) = node else {
                 continue;
             };
             let mut chosen = None;

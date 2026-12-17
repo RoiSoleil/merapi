@@ -742,7 +742,7 @@ fn method_signature(bytes: &[u8], name: &str) -> Option<String> {
     let cp = &cf.constant_pool;
     cf.methods
         .iter()
-        .find(|m| m.name(cp).unwrap().to_string() == name)
+        .find(|m| m.name(cp).unwrap() == name)
         .and_then(|m| raw_signature(m.attributes, cp))
 }
 

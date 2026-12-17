@@ -1786,7 +1786,7 @@ impl Attr<'_, '_> {
                             }
                             let shown = crate::unused::Short(self.model()).short_type(&element);
                             let at =
-                                Span::new(self.cx.file, crate::unused::trimmed_range(&site_node));
+                                Span::new(self.cx.file, crate::unused::trimmed_range(site_node));
                             self.error(
                                 messages::NOT_DEF_ACCESS_CLASS_INTF,
                                 at,
@@ -1856,7 +1856,7 @@ impl Attr<'_, '_> {
                             );
                             let field_name_at = Span::new(self.cx.file, tok.text_range());
                             let receiver_at =
-                                Span::new(self.cx.file, crate::unused::trimmed_range(&site_node));
+                                Span::new(self.cx.file, crate::unused::trimmed_range(site_node));
                             let mut fe = self.field_expr(
                                 class,
                                 f,

@@ -1043,7 +1043,7 @@ fn probe_init_class_path_sources_match_javac() {
     let classes = root.join("class-deps");
     let source_src = root.join("source-dir/dep");
     std::fs::create_dir_all(&class_src).unwrap();
-    std::fs::create_dir_all(&classes.join("dep")).unwrap();
+    std::fs::create_dir_all(classes.join("dep")).unwrap();
     std::fs::create_dir_all(&source_src).unwrap();
     std::fs::write(
         class_src.join("Mixed.java"),
