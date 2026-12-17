@@ -219,6 +219,23 @@ pub(crate) fn string_value_of(model: &Model, v: Expr) -> Expr {
     )
 }
 
+fn unboxed_prim(model: &Model, ty: &Type) -> Option<PrimitiveType> {
+    let id = ty.class_id()?;
+    let name = model.class_name(id);
+    [
+        PrimitiveType::Boolean,
+        PrimitiveType::Byte,
+        PrimitiveType::Char,
+        PrimitiveType::Short,
+        PrimitiveType::Int,
+        PrimitiveType::Long,
+        PrimitiveType::Float,
+        PrimitiveType::Double,
+    ]
+    .into_iter()
+    .find(|p| crate::types::box_name(*p) == name.as_str())
+}
+
 struct Alias {
     frame: u32,
     local: LocalId,
@@ -501,6 +518,56 @@ impl Rewriter<'_> {
         }
         self.qualified_super_static_field(target)
             .map(|(class, owner, target)| (class, owner, target, true))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn boxed_qualified_assign(
+        &self,
+        boxed_ty: Type,
+        target: Expr,
+        op: BinaryOp,
+        promoted: PrimitiveType,
+        field_prim: PrimitiveType,
+        value: Expr,
+        pos: TextSize,
+    ) -> Expr {
+        let read = target.clone();
+        let unboxed = Expr::new(
+            ExprKind::Unbox {
+                expr: Box::new(read),
+                prim: field_prim,
+            },
+            Type::Primitive(field_prim),
+            pos,
+        );
+        let lhs = crate::attr::convert_prim(unboxed, field_prim, promoted);
+        let binary = Expr::new(
+            ExprKind::Binary {
+                op,
+                operand: promoted,
+                lhs: Box::new(lhs),
+                rhs: Box::new(value),
+            },
+            Type::Primitive(promoted),
+            pos,
+        );
+        let narrowed = crate::attr::convert_prim(binary, promoted, field_prim);
+        let boxed = Expr::new(
+            ExprKind::Box {
+                expr: Box::new(narrowed),
+                prim: field_prim,
+            },
+            boxed_ty.clone(),
+            pos,
+        );
+        Expr::new(
+            ExprKind::Assign {
+                target: Box::new(target),
+                value: Box::new(boxed),
+            },
+            boxed_ty,
+            pos,
+        )
     }
 
     fn is_super_receiver(&self, ctx: &Ctx<'_>, r: &Expr) -> bool {
@@ -917,6 +984,61 @@ impl Rewriter<'_> {
             );
             return;
         }
+        let boxed_write = match &e.kind {
+            ExprKind::CompoundAssign {
+                op,
+                operand: Operand::Prim(p),
+                target,
+                value,
+            } if !target.ty.is_primitive() && self.qualified_super_target(target).is_some() => {
+                unboxed_prim(self.model, &target.ty).map(|field_prim| {
+                    self.boxed_qualified_assign(
+                        target.ty.clone(),
+                        (**target).clone(),
+                        *op,
+                        *p,
+                        field_prim,
+                        (**value).clone(),
+                        e.pos,
+                    )
+                })
+            }
+            ExprKind::IncDec {
+                target,
+                increment,
+                prefix: true,
+                operand,
+            } if !target.ty.is_primitive() && self.qualified_super_target(target).is_some() => {
+                unboxed_prim(self.model, &target.ty).map(|field_prim| {
+                    let promoted = crate::types::binary_promote(*operand, PrimitiveType::Int);
+                    let one = crate::attr::convert_prim(
+                        Expr::constant(Const::Int(1), Type::Primitive(PrimitiveType::Int), e.pos),
+                        PrimitiveType::Int,
+                        promoted,
+                    );
+                    let op = if *increment {
+                        BinaryOp::Add
+                    } else {
+                        BinaryOp::Sub
+                    };
+                    self.boxed_qualified_assign(
+                        target.ty.clone(),
+                        (**target).clone(),
+                        op,
+                        promoted,
+                        field_prim,
+                        one,
+                        e.pos,
+                    )
+                })
+            }
+            _ => None,
+        };
+        if let Some(assign) = boxed_write {
+            *e = assign;
+            self.expr(ctx, e);
+            return;
+        }
         if !lvalue && self.in_lambda == 0 {
             let boxed_postfix = match &e.kind {
                 ExprKind::IncDec {
@@ -925,7 +1047,7 @@ impl Rewriter<'_> {
                     prefix: false,
                     operand,
                 } if matches!(target.ty, Type::Class(_))
-                    && self.qualified_super_field(target).is_some() =>
+                    && self.qualified_super_target(target).is_some() =>
                 {
                     Some((*increment, *operand, (**target).clone()))
                 }
