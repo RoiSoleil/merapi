@@ -1262,6 +1262,7 @@ lints/raw-enclosing-member-types
 lints/rawtypes-class-argument
 lints/rawtypes-explicit-lambda-params
 lints/rawtypes-inherited-member-types
+lints/rawtypes-nongeneric-member-type
 lints/record-compact-safevarargs
 lints/record-component-deprecation
 lints/record-ctor-signature-order

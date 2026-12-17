@@ -10738,7 +10738,7 @@ impl TypeScope<'_> {
                 match self.type_or_package(ct, diagnostics, false) {
                     TypeOrPackage::Type(c) => {
                         explicit_outer = self
-                            .inherited_member_outer(&q, c)
+                            .qualified_member_outer(&q, c)
                             .or_else(|| self.raw_enclosing(c));
                         c
                     }
@@ -10886,7 +10886,7 @@ impl TypeScope<'_> {
             .then(|| Type::parameterized(outer, Vec::new(), enclosing))
     }
 
-    fn inherited_member_outer(&self, q: &ast::ClassType, class: ClassId) -> Option<Type> {
+    fn qualified_member_outer(&self, q: &ast::ClassType, class: ClassId) -> Option<Type> {
         if !self.sources.has_outer_instance(self.model, class) {
             return None;
         }
@@ -10894,10 +10894,11 @@ impl TypeScope<'_> {
         let TypeOrPackage::Type(site) = self.type_or_package(q, &mut Vec::new(), false) else {
             return None;
         };
-        if site == declared
-            || self.param_count(site) != 0
-            || self.sources.has_outer_instance(self.model, site)
-        {
+        if site == declared {
+            let resolved = self.resolve_generic_class(q, &mut Vec::new()).0;
+            return resolved.is_parameterized().then_some(resolved);
+        }
+        if self.param_count(site) != 0 || self.sources.has_outer_instance(self.model, site) {
             return None;
         }
         self.sources
