@@ -152,7 +152,7 @@ impl Interner {
             return entry.symbol;
         }
         let current = unsafe { &*table };
-        if (*count + 1) * 4 > current.slots.len() * 3 {
+        if (*count + 1) * 2 > current.slots.len() {
             let capacity = current.slots.len() * 2;
             let new = Table::new(capacity);
             for slot in &current.slots {

@@ -312,7 +312,7 @@ impl Zip {
                 }
                 let mut out =
                     Vec::with_capacity((uncompressed as usize).min(data.len().saturating_mul(4)));
-                flate2::read::DeflateDecoder::new(&data[..])
+                flate2::bufread::DeflateDecoder::new(&data[..])
                     .take(uncompressed + 1)
                     .read_to_end(&mut out)
                     .map_err(|e| self.corrupt(format!("zip inflate failed: {e}")))?;

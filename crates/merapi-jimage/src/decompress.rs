@@ -44,7 +44,7 @@ fn inflate(image: &JImage, input: &[u8], uncompressed: u64) -> Result<Vec<u8>> {
     }
     let size = uncompressed as usize;
     let mut out = Vec::with_capacity(size.min(input.len().saturating_mul(4)));
-    flate2::read::ZlibDecoder::new(input)
+    flate2::bufread::ZlibDecoder::new(input)
         .take(uncompressed)
         .read_to_end(&mut out)
         .map_err(|e| image.corrupt(format!("zip decompression failed: {e}")))?;

@@ -253,6 +253,7 @@ struct Reader<'m> {
     method_vars: Option<(usize, usize)>,
     enclosing_method: Option<EnclosingMethodInfo>,
     enclosing_class: Option<ClassId>,
+    symbols: Vec<Option<Symbol>>,
 }
 
 impl<'m> Reader<'m> {
@@ -262,6 +263,17 @@ impl<'m> Reader<'m> {
 
     fn class_ref_sym(&self, name: Symbol) -> ClassId {
         self.model.enter_class_sym(self.module, name)
+    }
+
+    fn symbol(&mut self, cp: &ConstantPool<'_>, index: u16) -> std::result::Result<Symbol, String> {
+        if let Some(symbol) = self.symbols.get(index as usize).copied().flatten() {
+            return Ok(symbol);
+        }
+        let symbol = sym(cp.utf8(index).map_err(fmt_err)?)?;
+        if let Some(slot) = self.symbols.get_mut(index as usize) {
+            *slot = Some(symbol);
+        }
+        Ok(symbol)
     }
 
     fn find_local_var(&self, name: &str) -> Option<TypeVarId> {
@@ -750,6 +762,7 @@ fn read_class_inner(
         method_vars: None,
         enclosing_method: None,
         enclosing_class: None,
+        symbols: vec![None; cp.len()],
     };
     let mut annotation_meta = AnnotationMeta::default();
     let mut class_annotation_types: Vec<Symbol> = Vec::new();
@@ -788,9 +801,7 @@ fn read_class_inner(
         }
         match attribute {
             Attribute::Signature(index) => signature = Some(cp.utf8(index).map_err(fmt_err)?),
-            Attribute::SourceFile(index) => {
-                source_file = Some(sym(cp.utf8(index).map_err(fmt_err)?)?)
-            }
+            Attribute::SourceFile(index) => source_file = Some(reader.symbol(cp, index)?),
             Attribute::InnerClasses(table) => {
                 for entry in table.iter() {
                     let inner = sym(cp.class_name(entry.inner_class).map_err(fmt_err)?)?;
@@ -1016,12 +1027,11 @@ fn read_class_inner(
 
     let mut fields = Vec::with_capacity(cf.fields.len());
     for f in cf.fields.iter() {
-        let fname = sym(f.name(cp).map_err(fmt_err)?)?;
+        let fname = reader.symbol(cp, f.name_index)?;
         if let Some(c) = collector.as_mut() {
             c.begin_field(fname);
         }
-        let fdesc_raw = f.descriptor(cp).map_err(fmt_err)?;
-        let fdesc = sym(fdesc_raw)?;
+        let fdesc = reader.symbol(cp, f.descriptor_index)?;
         let mut fflags = Flags::from_access(f.access_flags);
         let mut extra = AnnotationFlags::default();
         let mut fsig = None;
@@ -1128,8 +1138,8 @@ fn read_class_inner(
     }
     let mut methods = Vec::with_capacity(cf.methods.len());
     for (index, m) in cf.methods.iter().enumerate() {
-        let mname = sym(m.name(cp).map_err(fmt_err)?)?;
-        let mdesc = sym(m.descriptor(cp).map_err(fmt_err)?)?;
+        let mname = reader.symbol(cp, m.name_index)?;
+        let mdesc = reader.symbol(cp, m.descriptor_index)?;
         let mut mflags = Flags::from_access(m.access_flags);
         let mut extra = AnnotationFlags::default();
         let mut msig = None;
@@ -1411,8 +1421,8 @@ fn read_class_inner(
     if let Some(components) = record {
         for c in components.iter() {
             let c = c.map_err(fmt_err)?;
-            let cname = sym(cp.utf8(c.name).map_err(fmt_err)?)?;
-            let cdesc = sym(cp.utf8(c.descriptor).map_err(fmt_err)?)?;
+            let cname = reader.symbol(cp, c.name)?;
+            let cdesc = reader.symbol(cp, c.descriptor)?;
             let mut csig = None;
             for raw in c.attributes.iter() {
                 if let Attribute::Signature(i) = raw.decode(cp).map_err(fmt_err)? {
