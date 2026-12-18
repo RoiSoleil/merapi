@@ -231,11 +231,54 @@ public final class MerapiBridge {
 		return entry.startsWith(home) || entry.endsWith("jrt-fs.jar");
 	}
 
+	private static String stripComments(String source) {
+		StringBuilder out = new StringBuilder(source.length());
+		int i = 0;
+		int n = source.length();
+		while (i < n) {
+			char c = source.charAt(i);
+			if (c == '"' || c == '\'') {
+				char quote = c;
+				out.append(c);
+				i++;
+				while (i < n) {
+					char d = source.charAt(i);
+					out.append(d);
+					i++;
+					if (d == '\\' && i < n) {
+						out.append(source.charAt(i));
+						i++;
+					} else if (d == quote) {
+						break;
+					}
+				}
+			} else if (c == '/' && i + 1 < n && source.charAt(i + 1) == '/') {
+				out.append(' ');
+				i += 2;
+				while (i < n && source.charAt(i) != '\n' && source.charAt(i) != '\r') {
+					i++;
+				}
+			} else if (c == '/' && i + 1 < n && source.charAt(i + 1) == '*') {
+				out.append(' ');
+				i += 2;
+				while (i < n && !(source.charAt(i) == '*' && i + 1 < n && source.charAt(i + 1) == '/')) {
+					i++;
+				}
+				if (i < n) {
+					i += 2;
+				}
+			} else {
+				out.append(c);
+				i++;
+			}
+		}
+		return out.toString();
+	}
+
 	private static String declaredModule(String source) {
-		String cleaned = source.replaceAll("(?s)/\\*.*?\\*/", " ").replaceAll("(?m)//.*$", " ");
 		Matcher matcher = Pattern
 				.compile("(?m)^\\s*(?:@[A-Za-z_$][A-Za-z0-9_$.]*(?:\\s*\\([^)]*\\))?\\s*)*(?:open\\s+)?module\\s+([A-Za-z_$][A-Za-z0-9_$.]*)")
-				.matcher(cleaned);
+				.matcher(stripComments(source));
 		return matcher.find() ? matcher.group(1) : null;
 	}
 

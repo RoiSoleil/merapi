@@ -1,7 +1,9 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use merapi_model::{ClassId, Flags, PrimitiveType, Type, Wildcard};
+use merapi_model::{
+    ClassId, ClassType, Flags, IntersectionType, PrimitiveType, Type, TypeVarId, Wildcard,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::types::{Tsym, Types, contains_type_ref};
@@ -406,12 +408,15 @@ impl Types<'_> {
         matches!(t, Type::TypeVar(_) | Type::Captured(_))
     }
 
-    fn type_var_first_bound(&self, var: merapi_model::TypeVarId) -> Option<Type> {
+    fn type_var_first_bound(&self, var: TypeVarId) -> Option<Type> {
         let info = self.model.type_var_info(var)?;
         if info.no_first_bound || info.missing_first_bound.is_some() {
             return None;
         }
         if let Some(bound) = &info.class_bound {
+            if *bound == self.object_type() && info.interface_bounds.is_empty() {
+                return None;
+            }
             return Some(bound.clone());
         }
         if let Some(bound) = info.interface_bounds.first() {
@@ -420,7 +425,125 @@ impl Types<'_> {
         Some(self.object_type())
     }
 
-    fn argument_bounds(&self, arg: &Type) -> Option<(Option<Type>, Option<Type>)> {
+    fn type_var_upper_bound(&self, var: TypeVarId) -> Type {
+        let Some(info) = self.model.type_var_info(var) else {
+            return self.object_type();
+        };
+        if let Some(bound) = &info.class_bound {
+            return bound.clone();
+        }
+        if let Some(bound) = info.interface_bounds.first() {
+            return bound.clone();
+        }
+        self.object_type()
+    }
+
+    fn convert_eliminating_type_variables(
+        &self,
+        t: &Type,
+        generic: Option<ClassId>,
+        eliminated: &mut Vec<TypeVarId>,
+    ) -> Type {
+        match t {
+            Type::Array(e) => {
+                let inner = self.convert_eliminating_type_variables(e, generic, eliminated);
+                if inner == **e {
+                    t.clone()
+                } else {
+                    Type::Array(Arc::new(inner))
+                }
+            }
+            Type::Class(c) => {
+                let outer = c
+                    .outer
+                    .as_ref()
+                    .map(|o| self.convert_eliminating_type_variables(o, generic, eliminated));
+                let mut changed = outer != c.outer;
+                let mut args = Vec::with_capacity(c.args.len());
+                for arg in c.args.iter() {
+                    let converted =
+                        self.convert_eliminating_type_variables(arg, Some(c.class), eliminated);
+                    if converted != *arg {
+                        changed = true;
+                    }
+                    args.push(converted);
+                }
+                if !changed {
+                    t.clone()
+                } else {
+                    Type::Class(Arc::new(ClassType {
+                        class: c.class,
+                        args: args.into_boxed_slice(),
+                        outer,
+                    }))
+                }
+            }
+            Type::TypeVar(var) => {
+                let Some(generic) = generic else {
+                    return t.clone();
+                };
+                if eliminated.contains(var) {
+                    return unbounded();
+                }
+                let upper = self.type_var_upper_bound(*var);
+                eliminated.push(*var);
+                let substituted =
+                    self.convert_eliminating_type_variables(&upper, Some(generic), eliminated);
+                eliminated.pop();
+                Type::Wildcard(Arc::new(Wildcard::Extends(substituted)))
+            }
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Unbounded => t.clone(),
+                Wildcard::Extends(b) => {
+                    let converted = self.convert_eliminating_type_variables(b, generic, eliminated);
+                    if converted == *b {
+                        t.clone()
+                    } else {
+                        Type::Wildcard(Arc::new(Wildcard::Extends(converted)))
+                    }
+                }
+                Wildcard::Super(b) => {
+                    let converted = self.convert_eliminating_type_variables(b, generic, eliminated);
+                    if converted == *b {
+                        t.clone()
+                    } else {
+                        Type::Wildcard(Arc::new(Wildcard::Super(converted)))
+                    }
+                }
+            },
+            Type::Intersection(i) => {
+                let mut changed = false;
+                let components: Vec<Type> = i
+                    .components
+                    .iter()
+                    .map(|c| {
+                        let converted =
+                            self.convert_eliminating_type_variables(c, generic, eliminated);
+                        if converted != *c {
+                            changed = true;
+                        }
+                        converted
+                    })
+                    .collect();
+                if !changed {
+                    t.clone()
+                } else {
+                    Type::Intersection(Arc::new(IntersectionType {
+                        components: components.into_boxed_slice(),
+                        all_interfaces: i.all_interfaces,
+                    }))
+                }
+            }
+            _ => t.clone(),
+        }
+    }
+
+    fn argument_bounds(
+        &self,
+        arg: &Type,
+        generic: ClassId,
+        _rank: usize,
+    ) -> Option<(Option<Type>, Option<Type>)> {
         match arg {
             Type::Wildcard(w) => match &**w {
                 Wildcard::Unbounded => None,
@@ -437,7 +560,13 @@ impl Types<'_> {
                 if matches!(upper, Type::Error) {
                     return None;
                 }
-                Some((Some(upper), None))
+                let mut eliminated = vec![*v];
+                let converted =
+                    self.convert_eliminating_type_variables(&upper, Some(generic), &mut eliminated);
+                if matches!(converted, Type::Error) {
+                    return None;
+                }
+                Some((Some(converted), None))
             }
             Type::Infer(_) => None,
             _ => Some((None, None)),
@@ -483,14 +612,20 @@ impl Types<'_> {
         false
     }
 
-    fn param_distinct(&self, a: &Type, b: &Type) -> bool {
+    fn compatible_with(&self, lower: &Type, upper: &Type) -> bool {
+        self.is_subtype(lower, upper)
+            || (lower.class_id() == Some(self.model().object_class())
+                && self.is_interface_type(upper))
+    }
+
+    fn param_distinct(&self, a: &Type, b: &Type, generic: ClassId, rank: usize) -> bool {
         if self.is_same_type(a, b) {
             return false;
         }
-        let Some((upper1, lower1)) = self.argument_bounds(a) else {
+        let Some((upper1, lower1)) = self.argument_bounds(a, generic, rank) else {
             return false;
         };
-        let Some((upper2, lower2)) = self.argument_bounds(b) else {
+        let Some((upper2, lower2)) = self.argument_bounds(b, generic, rank) else {
             return false;
         };
         if let Some(lower1) = lower1 {
@@ -501,16 +636,16 @@ impl Types<'_> {
                 if Self::is_type_variable(&lower1) || Self::is_type_variable(&upper2) {
                     return false;
                 }
-                return !self.is_subtype(&lower1, &upper2);
+                return !self.compatible_with(&lower1, &upper2);
             }
             if Self::is_type_variable(&lower1) || Self::is_type_variable(b) {
                 return false;
             }
-            return !self.is_subtype(&lower1, b);
+            return !self.compatible_with(&lower1, b);
         }
         if let Some(upper1) = upper1 {
             if let Some(lower2) = lower2 {
-                return !self.is_subtype(&lower2, &upper1);
+                return !self.compatible_with(&lower2, &upper1);
             }
             if let Some(upper2) = upper2 {
                 return self.provable_distinct_sub_type(&upper1, &upper2)
@@ -522,12 +657,22 @@ impl Types<'_> {
             if Self::is_type_variable(&lower2) || Self::is_type_variable(a) {
                 return false;
             }
-            return !self.is_subtype(&lower2, a);
+            return !self.compatible_with(&lower2, a);
         }
         if let Some(upper2) = upper2 {
             return self.provable_distinct_sub_type(a, &upper2);
         }
         true
+    }
+
+    fn has_direct_wildcard(t: &Type) -> bool {
+        match t {
+            Type::Class(c) => c
+                .args
+                .iter()
+                .any(|a| matches!(a, Type::Wildcard(_) | Type::Intersection(_))),
+            _ => false,
+        }
     }
 
     fn provided_type_distinct(&self, a: &Type, b: &Type) -> bool {
@@ -540,7 +685,13 @@ impl Types<'_> {
         if !self.class_flags(ac.class).contains(Flags::STATIC) {
             match (&ac.outer, &bc.outer) {
                 (Some(ao), Some(bo)) => {
-                    if self.provided_type_distinct(ao, bo) {
+                    if Self::has_direct_wildcard(bo) {
+                        if !(self.is_same_type(ao, bo)
+                            || self.contains_type(ao, bo) && self.contains_type(bo, ao))
+                        {
+                            return true;
+                        }
+                    } else if self.provided_type_distinct(ao, bo) {
                         return true;
                     }
                 }
@@ -557,7 +708,8 @@ impl Types<'_> {
         ac.args
             .iter()
             .zip(bc.args.iter())
-            .any(|(x, y)| self.param_distinct(x, y))
+            .enumerate()
+            .any(|(i, (x, y))| self.param_distinct(x, y, ac.class, i))
     }
 
     fn permitted_types(&self, sealed: &Type) -> Vec<Type> {

@@ -24108,3 +24108,13 @@ fn sealed_generic_casts_keep_permitted_subtype_parameterizations() {
         ]
     );
 }
+
+#[test]
+fn sealed_self_referential_type_var_casts_like_ecj() {
+    let source = "interface I<T> {}\nsealed interface S<T> permits P {}\nnon-sealed class P<U extends Comparable<U>> implements S<U>, I<U> {}\nclass T {\n    void a(S<Integer> s) { I<Integer> i = (I<Integer>) s; }\n    void b(S<? extends Integer> s) { I<? extends Integer> i = (I<? extends Integer>) s; }\n    void c(S<? super Integer> s) { I<? super Integer> i = (I<? super Integer>) s; }\n    void d(S<? super Object> s) { I<? super Object> i = (I<? super Object>) s; }\n}\n";
+    let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21", "-warn:none"])
+    else {
+        return;
+    };
+    assert!(lines.is_empty(), "{lines:?}");
+}
