@@ -22545,6 +22545,104 @@ Syntax error on token "}", delete this token
 3 problems (3 errors)
 "#,
     );
+    ecj_exact(
+        r#"class Sub { static class Inner<X> {} }
+interface I { default void m() throws java.util.List<Sub.Inner<>> {} int z; static { int y = 0; } void n(); }
+"#,
+        r#"----------
+1. ERROR in T.java (at line 2)
+	interface I { default void m() throws java.util.List<Sub.Inner<>> {} int z; static { int y = 0; } void n(); }
+	                                                              ^
+Syntax error on token "<", ? expected after this token
+----------
+2. ERROR in T.java (at line 2)
+	interface I { default void m() throws java.util.List<Sub.Inner<>> {} int z; static { int y = 0; } void n(); }
+	                                                                   ^
+Syntax error on token "}", delete this token
+----------
+3. ERROR in T.java (at line 2)
+	interface I { default void m() throws java.util.List<Sub.Inner<>> {} int z; static { int y = 0; } void n(); }
+	                                                                          ^
+Syntax error, insert "}" to complete MethodBody
+----------
+4. ERROR in T.java (at line 2)
+	interface I { default void m() throws java.util.List<Sub.Inner<>> {} int z; static { int y = 0; } void n(); }
+	                                                                                                ^
+Syntax error on token "}", delete this token
+----------
+4 problems (4 errors)
+"#,
+    );
+}
+
+#[test]
+fn final_block_member_recovery_like_ecj() {
+    ecj_exact(
+        "final {}\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	final {}
+	^^^^^
+Syntax error, insert "enum Identifier" to complete EnumHeader
+----------
+1 problem (1 error)
+"#,
+    );
+    ecj_exact(
+        "class T { final {} }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	class T { final {} }
+	          ^^^^^
+Syntax error, insert "Identifier" to complete CompactConstructorHeader
+----------
+1 problem (1 error)
+"#,
+    );
+    ecj_exact(
+        "interface I { final {} }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	interface I { final {} }
+	              ^^^^^
+Syntax error, insert "enum Identifier" to complete EnumHeader
+----------
+1 problem (1 error)
+"#,
+    );
+    ecj_exact(
+        "@interface I { final {} }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	@interface I { final {} }
+	               ^^^^^
+Syntax error, insert "enum Identifier" to complete EnumHeader
+----------
+1 problem (1 error)
+"#,
+    );
+    ecj_exact(
+        "enum E { A; final {} }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	enum E { A; final {} }
+	            ^^^^^
+Syntax error, insert "Identifier" to complete CompactConstructorHeader
+----------
+1 problem (1 error)
+"#,
+    );
+    ecj_exact(
+        "record R() { final {} }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	record R() { final {} }
+	             ^^^^^
+Syntax error, insert "Identifier" to complete CompactConstructorHeader
+----------
+1 problem (1 error)
+"#,
+    );
 }
 
 #[test]
@@ -22695,6 +22793,12 @@ fn fused_throws_interface_static_block_has_single_delete_like_ecj() {
             .filter(|l| l.ends_with("delete this token"))
             .count(),
         1,
+        "{source}: {lines:?}"
+    );
+    assert!(
+        !lines
+            .iter()
+            .any(|l| l.contains("cannot define an initializer")),
         "{source}: {lines:?}"
     );
 }

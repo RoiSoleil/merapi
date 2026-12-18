@@ -39,6 +39,16 @@ pub(crate) fn compilation_unit(p: &mut Parser<'_>) {
             continue;
         }
         let decl = p.start();
+        if let Some((final_idx, after)) = decls::ecj_final_block_member(p) {
+            let anchor = p.nth_range(final_idx);
+            decls::push_insert_to_complete(p, anchor, "enum Identifier", "EnumHeader");
+            for _ in 0..after {
+                p.bump_any();
+            }
+            decl.complete(p, ERROR);
+            first = false;
+            continue;
+        }
         modifiers(p);
         if first && !seen_package && !seen_import && p.at(PACKAGE_KW) {
             let terminated = package_decl(p, decl);

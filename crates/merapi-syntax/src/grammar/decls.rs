@@ -1083,7 +1083,7 @@ fn enum_constant(p: &mut Parser<'_>) {
     }
 }
 
-fn ecj_final_block_member(p: &Parser<'_>) -> Option<(usize, usize)> {
+pub(super) fn ecj_final_block_member(p: &Parser<'_>) -> Option<(usize, usize)> {
     if !p.ecj {
         return None;
     }
@@ -2912,6 +2912,9 @@ fn method_declarator_rest(
                     && ecj_throws_static_method_duplicate(p, after_static)
                 {
                     push_delete_token(p, p.nth_range(static_close), "}");
+                }
+                if matches!(body_kind, BodyKind::Interface | BodyKind::Annotation) {
+                    skip_after_body = Some(after_static - next);
                 }
             }
         } else if p.nth(next) == FINAL_KW

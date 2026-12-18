@@ -10898,11 +10898,11 @@ impl TypeScope<'_> {
         match ty {
             ast::Type::ArrayType(a) => {
                 let elem = a.element()?;
-                let resolved = self.resolve_type(&elem, &mut Vec::new());
-                let inner = if matches!(resolved, Type::Primitive(_)) {
-                    resolved
-                } else {
-                    self.ecj_error_arg_type(&elem)?
+                let inner = match elem {
+                    ast::Type::PrimitiveType(_) | ast::Type::VoidType(_) => {
+                        self.resolve_type(&elem, &mut Vec::new())
+                    }
+                    _ => self.ecj_error_arg_type(&elem)?,
                 };
                 Some(Type::array(inner))
             }

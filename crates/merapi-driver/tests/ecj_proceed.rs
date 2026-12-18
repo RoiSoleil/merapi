@@ -475,6 +475,49 @@ fn resolved_qualified_member_and_broken_import_bound_erasures_in_problem_stubs()
 }
 
 #[test]
+fn parameterized_outer_and_inaccessible_bound_erasures_in_problem_stubs() {
+    let outer = "class Outer<X> { class Inner {} }\nclass C<T extends Outer<String>.Inner> { T fld; void m(T t) {} T ret() { return null; } void bad() { int x = \"s\"; } }\n";
+    let Some(run) = compile_case(&[("C.java", outer)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    assert_eq!(
+        class_signature(&run.classes["C.class"]).as_deref(),
+        Some("<T:LOuter<Ljava/lang/String;>.Inner;>Ljava/lang/Object;")
+    );
+    let (fields, methods) = members(&run.classes["C.class"]);
+    assert_eq!(method(&methods, "m").1, "(LOuter$Inner;)V");
+    assert_eq!(method(&methods, "ret").1, "()LOuter$Inner;");
+    assert_eq!(
+        fields
+            .iter()
+            .find(|(name, _)| name == "fld")
+            .map(|(_, descriptor)| descriptor.as_str()),
+        Some("LOuter$Inner;")
+    );
+    let a = "package p; public class A { private static class Hidden {} }\n";
+    let b = "package q; class B<T extends p.A.Hidden> { T fld; void m(T t) {} T ret() { return null; } void bad() { int x = \"s\"; } }\n";
+    let Some(run) = compile_case(&[("A.java", a), ("B.java", b)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    assert_eq!(
+        class_signature(&run.classes["q/B.class"]).as_deref(),
+        Some("<T:Lp/A$Hidden;>Ljava/lang/Object;")
+    );
+    let (fields, methods) = members(&run.classes["q/B.class"]);
+    assert_eq!(method(&methods, "m").1, "(Lp/A$Hidden;)V");
+    assert_eq!(method(&methods, "ret").1, "()Lp/A$Hidden;");
+    assert_eq!(
+        fields
+            .iter()
+            .find(|(name, _)| name == "fld")
+            .map(|(_, descriptor)| descriptor.as_str()),
+        Some("Lp/A$Hidden;")
+    );
+}
+
+#[test]
 fn inaccessible_member_type_erasures_in_problem_stubs() {
     let a = "package p; public class A { private static class Hidden {} public static Hidden get() { return null; } }\n";
     let b = "package q; class B { p.A.Hidden m() { return null; } }\n";

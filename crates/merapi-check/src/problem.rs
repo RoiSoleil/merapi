@@ -1173,67 +1173,93 @@ fn cut_bound_intersection(text: &str) -> &str {
     text
 }
 
-fn split_type_args(text: &str) -> Option<(&str, Vec<String>, bool)> {
-    let mut depth = 0usize;
-    let mut open = None;
-    let mut close = None;
-    for (i, ch) in text.char_indices() {
-        match ch {
-            '<' => {
-                if depth == 0 {
-                    open = Some(i);
-                }
-                depth += 1;
-            }
-            '>' => {
-                if depth == 0 {
-                    return None;
-                }
-                depth -= 1;
-                if depth == 0 {
-                    close = Some(i);
-                    break;
-                }
-            }
-            _ => {}
+fn split_type_segments(text: &str) -> Option<Vec<(String, Option<Vec<String>>)>> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut segments = Vec::new();
+    let mut i = 0usize;
+    loop {
+        while i < chars.len() && chars[i].is_whitespace() {
+            i += 1;
         }
-    }
-    if depth != 0 {
-        return None;
-    }
-    let Some(open) = open else {
-        let base = text.trim();
-        if base.is_empty() || base.contains(['<', '>', ',']) {
+        let start = i;
+        while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_' || chars[i] == '$')
+        {
+            i += 1;
+        }
+        if i == start {
             return None;
         }
-        return Some((base, Vec::new(), false));
-    };
-    let close = close?;
-    let base = text[..open].trim();
-    let rest = text[close + 1..].trim();
-    if base.is_empty() || !rest.is_empty() {
+        let name: String = chars[start..i].iter().collect();
+        while i < chars.len() && chars[i].is_whitespace() {
+            i += 1;
+        }
+        let mut args = None;
+        if i < chars.len() && chars[i] == '<' {
+            let mut depth = 0usize;
+            let args_start = i + 1;
+            let mut end = None;
+            while i < chars.len() {
+                match chars[i] {
+                    '<' => depth += 1,
+                    '>' => {
+                        depth = depth.saturating_sub(1);
+                        if depth == 0 {
+                            end = Some(i);
+                            i += 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+            let end = end?;
+            let inner: Vec<char> = chars[args_start..end].to_vec();
+            let mut parts = Vec::new();
+            if !inner.iter().all(|c| c.is_whitespace()) {
+                let mut depth = 0usize;
+                let mut part_start = 0usize;
+                for (j, ch) in inner.iter().enumerate() {
+                    match ch {
+                        '<' => depth += 1,
+                        '>' => depth = depth.saturating_sub(1),
+                        ',' if depth == 0 => {
+                            parts.push(
+                                inner[part_start..j]
+                                    .iter()
+                                    .collect::<String>()
+                                    .trim()
+                                    .to_string(),
+                            );
+                            part_start = j + 1;
+                        }
+                        _ => {}
+                    }
+                }
+                parts.push(
+                    inner[part_start..]
+                        .iter()
+                        .collect::<String>()
+                        .trim()
+                        .to_string(),
+                );
+            }
+            args = Some(parts);
+            while i < chars.len() && chars[i].is_whitespace() {
+                i += 1;
+            }
+        }
+        segments.push((name, args));
+        if i >= chars.len() {
+            break;
+        }
+        if chars[i] == '.' {
+            i += 1;
+            continue;
+        }
         return None;
     }
-    let inner = &text[open + 1..close];
-    if inner.trim().is_empty() {
-        return Some((base, Vec::new(), true));
-    }
-    let mut args = Vec::new();
-    let mut depth = 0usize;
-    let mut start = 0usize;
-    for (i, ch) in inner.char_indices() {
-        match ch {
-            '<' => depth += 1,
-            '>' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                args.push(inner[start..i].trim().to_string());
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    args.push(inner[start..].trim().to_string());
-    Some((base, args, true))
+    Some(segments)
 }
 
 fn bound_type_valid(
@@ -1272,56 +1298,62 @@ fn bound_type_valid(
         };
     }
     let t = cut_bound_intersection(t).trim();
-    let Some((base, args, has_angle)) = split_type_args(t) else {
-        return false;
-    };
-    let name = base.trim();
-    if name.is_empty() {
-        return false;
-    }
-    if bounds.contains_key(name) {
-        return !has_angle;
-    }
-    if name.contains('.') {
-        if has_angle {
-            if args.is_empty()
-                || !args
-                    .iter()
-                    .all(|a| bound_type_valid(model, imports, package, bounds, a, false))
-            {
-                return false;
-            }
-            return resolved_qualified_internal(model, imports, package, t).is_some();
-        }
-        if resolved_qualified_internal(model, imports, package, t).is_some() {
-            return true;
-        }
-        let segments: Vec<String> = name.split('.').map(str::to_string).collect();
-        return !qualified_visible_prefix(model, imports, package, &segments);
-    }
-    if let Some(class) = simple_bound_class(model, imports, package, name) {
-        if !has_angle {
-            return true;
-        }
-        if args.is_empty() {
-            return false;
-        }
-        let params = model
-            .complete(class)
-            .map(|i| i.type_params.len())
-            .unwrap_or(0);
-        if params == 0 || params != args.len() {
-            return false;
-        }
-        return args
-            .iter()
-            .all(|a| bound_type_valid(model, imports, package, bounds, a, false));
-    }
-    if !has_angle || args.is_empty() {
+    let Some(segments) = split_type_segments(t) else {
         return true;
+    };
+    if segments.is_empty() {
+        return false;
     }
-    args.iter()
-        .all(|a| bound_type_valid(model, imports, package, bounds, a, false))
+    let args_valid = |segments: &[(String, Option<Vec<String>>)]| -> bool {
+        segments.iter().all(|(_, args)| match args {
+            Some(list) => list
+                .iter()
+                .all(|a| bound_type_valid(model, imports, package, bounds, a, false)),
+            None => true,
+        })
+    };
+    if segments.len() == 1 {
+        let (name, args) = &segments[0];
+        if bounds.contains_key(name.as_str()) {
+            return args.is_none();
+        }
+        if let Some(class) = simple_bound_class(model, imports, package, name) {
+            return match args {
+                None => true,
+                Some(list) => {
+                    if list.is_empty() {
+                        return false;
+                    }
+                    let params = model
+                        .complete(class)
+                        .map(|i| i.type_params.len())
+                        .unwrap_or(0);
+                    if params == 0 || params != list.len() {
+                        return false;
+                    }
+                    list.iter()
+                        .all(|a| bound_type_valid(model, imports, package, bounds, a, false))
+                }
+            };
+        }
+        return match args {
+            Some(list) if !list.is_empty() => list
+                .iter()
+                .all(|a| bound_type_valid(model, imports, package, bounds, a, false)),
+            _ => true,
+        };
+    }
+    let names: Vec<String> = segments.iter().map(|(n, _)| n.clone()).collect();
+    if resolved_qualified_internal(model, imports, package, t).is_some() {
+        return args_valid(&segments);
+    }
+    if qualified_invisible_prefix(model, imports, package, &names).is_some() {
+        return args_valid(&segments);
+    }
+    if segments.iter().any(|(_, args)| args.is_some()) {
+        return false;
+    }
+    !qualified_visible_prefix(model, imports, package, &names)
 }
 
 fn bound_ecj_null(
@@ -1372,9 +1404,6 @@ fn slot_erasure(
             if bound_dims > 0 {
                 return Some(format!("{prefix}Ljava/lang/Object;"));
             }
-            if bound_ecj_null(model, imports, package, bounds, bound_text) {
-                return Some(format!("{prefix}Ljava/lang/Object;"));
-            }
             if segments.len() == 1
                 && imports.single.contains_key(&segments[0])
                 && simple_bound_class(model, imports, package, &segments[0]).is_none()
@@ -1383,6 +1412,9 @@ fn slot_erasure(
             }
             if let Some(internal) = model_bound_internal(model, *id) {
                 return Some(format!("{prefix}L{internal};"));
+            }
+            if bound_ecj_null(model, imports, package, bounds, bound_text) {
+                return Some(format!("{prefix}Ljava/lang/Object;"));
             }
             if segments.len() == 1 {
                 return Some(
