@@ -543,17 +543,17 @@ impl Types<'_> {
         arg: &Type,
         generic: ClassId,
         _rank: usize,
-    ) -> Option<(Option<Type>, Option<Type>)> {
+    ) -> Option<(Option<Type>, Option<Type>, bool)> {
         match arg {
             Type::Wildcard(w) => match &**w {
                 Wildcard::Unbounded => None,
-                Wildcard::Extends(b) => Some((Some(b.clone()), None)),
-                Wildcard::Super(b) => Some((None, Some(b.clone()))),
+                Wildcard::Extends(b) => Some((Some(b.clone()), None, false)),
+                Wildcard::Super(b) => Some((None, Some(b.clone()), false)),
             },
             Type::Captured(c) => match &c.wildcard {
                 Wildcard::Unbounded => None,
-                Wildcard::Extends(b) => Some((Some(b.clone()), None)),
-                Wildcard::Super(b) => Some((None, Some(b.clone()))),
+                Wildcard::Extends(b) => Some((Some(b.clone()), None, false)),
+                Wildcard::Super(b) => Some((None, Some(b.clone()), false)),
             },
             Type::TypeVar(v) => {
                 let upper = self.type_var_first_bound(*v)?;
@@ -566,10 +566,10 @@ impl Types<'_> {
                 if matches!(converted, Type::Error) {
                     return None;
                 }
-                Some((Some(converted), None))
+                Some((Some(converted), None, true))
             }
             Type::Infer(_) => None,
-            _ => Some((None, None)),
+            _ => Some((None, None, false)),
         }
     }
 
@@ -612,9 +612,10 @@ impl Types<'_> {
         false
     }
 
-    fn compatible_with(&self, lower: &Type, upper: &Type) -> bool {
+    fn compatible_with(&self, lower: &Type, upper: &Type, upper_from_type_var: bool) -> bool {
         self.is_subtype(lower, upper)
-            || (lower.class_id() == Some(self.model().object_class())
+            || (upper_from_type_var
+                && lower.class_id() == Some(self.model().object_class())
                 && self.is_interface_type(upper))
     }
 
@@ -622,10 +623,12 @@ impl Types<'_> {
         if self.is_same_type(a, b) {
             return false;
         }
-        let Some((upper1, lower1)) = self.argument_bounds(a, generic, rank) else {
+        let Some((upper1, lower1, upper1_from_type_var)) = self.argument_bounds(a, generic, rank)
+        else {
             return false;
         };
-        let Some((upper2, lower2)) = self.argument_bounds(b, generic, rank) else {
+        let Some((upper2, lower2, upper2_from_type_var)) = self.argument_bounds(b, generic, rank)
+        else {
             return false;
         };
         if let Some(lower1) = lower1 {
@@ -636,16 +639,16 @@ impl Types<'_> {
                 if Self::is_type_variable(&lower1) || Self::is_type_variable(&upper2) {
                     return false;
                 }
-                return !self.compatible_with(&lower1, &upper2);
+                return !self.compatible_with(&lower1, &upper2, upper2_from_type_var);
             }
             if Self::is_type_variable(&lower1) || Self::is_type_variable(b) {
                 return false;
             }
-            return !self.compatible_with(&lower1, b);
+            return !self.compatible_with(&lower1, b, false);
         }
         if let Some(upper1) = upper1 {
             if let Some(lower2) = lower2 {
-                return !self.compatible_with(&lower2, &upper1);
+                return !self.compatible_with(&lower2, &upper1, upper1_from_type_var);
             }
             if let Some(upper2) = upper2 {
                 return self.provable_distinct_sub_type(&upper1, &upper2)
@@ -657,7 +660,7 @@ impl Types<'_> {
             if Self::is_type_variable(&lower2) || Self::is_type_variable(a) {
                 return false;
             }
-            return !self.compatible_with(&lower2, a);
+            return !self.compatible_with(&lower2, a, false);
         }
         if let Some(upper2) = upper2 {
             return self.provable_distinct_sub_type(a, &upper2);

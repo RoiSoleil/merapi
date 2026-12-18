@@ -24118,3 +24118,36 @@ fn sealed_self_referential_type_var_casts_like_ecj() {
     };
     assert!(lines.is_empty(), "{lines:?}");
 }
+
+#[test]
+fn sealed_declared_interface_arguments_reject_super_object_casts() {
+    let simple = "interface J {}\ninterface I<T> {}\nsealed interface S<T> permits P {}\nnon-sealed class P implements S<J>, I<J> {}\nclass V {\n    void d(S<? super Object> s) { I<? super Object> i = (I<? super Object>) s; }\n}\n";
+    let Some(lines) = ecj_problems(&[("T.java", simple)], &["--release", "21", "-warn:none"])
+    else {
+        return;
+    };
+    assert_eq!(lines, ["Cannot cast from S<Object> to I<? super Object>"]);
+    let parameterized = "interface I<T> {}\nsealed interface S<T> permits P {}\nnon-sealed class P implements S<Comparable<Integer>>, I<Comparable<Integer>> {}\nclass W {\n    void d(S<? super Object> s) { I<? super Object> i = (I<? super Object>) s; }\n}\n";
+    let Some(lines) = ecj_problems(
+        &[("T.java", parameterized)],
+        &["--release", "21", "-warn:none"],
+    ) else {
+        return;
+    };
+    assert_eq!(lines, ["Cannot cast from S<Object> to I<? super Object>"]);
+}
+
+#[test]
+fn sealed_nested_wildcard_enclosing_types_match_ecj() {
+    let source = "class Outer<T> {\n    sealed class Maybe<U> permits Sub {}\n    final class Sub extends Maybe<Long> {}\n}\nclass N {\n    void f(Outer<?>.Maybe<?> m) {\n        Outer<String>.Maybe<?> x = (Outer<String>.Maybe<?>) m;\n    }\n    void g(Outer<String>.Maybe<?> m) {\n        Outer<?>.Maybe<?> x = (Outer<?>.Maybe<?>) m;\n    }\n    void h(Outer<Integer>.Maybe<?> m) {\n        Outer<String>.Maybe<?> x = (Outer<String>.Maybe<?>) m;\n    }\n}\n";
+    let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21", "-warn:none"])
+    else {
+        return;
+    };
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].starts_with("Cannot cast from Outer<Integer>.Maybe<")
+            && lines[0].ends_with("to Outer<String>.Maybe<?>"),
+        "{lines:?}"
+    );
+}

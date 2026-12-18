@@ -237,7 +237,24 @@ public final class MerapiBridge {
 		int n = source.length();
 		while (i < n) {
 			char c = source.charAt(i);
-			if (c == '"' || c == '\'') {
+			if (c == '"' && i + 2 < n && source.charAt(i + 1) == '"' && source.charAt(i + 2) == '"') {
+				out.append("\"\"\"");
+				i += 3;
+				while (i < n) {
+					if (source.charAt(i) == '\\' && i + 1 < n) {
+						out.append(source.charAt(i));
+						out.append(source.charAt(i + 1));
+						i += 2;
+					} else if (source.charAt(i) == '"' && i + 2 < n && source.charAt(i + 1) == '"' && source.charAt(i + 2) == '"') {
+						out.append("\"\"\"");
+						i += 3;
+						break;
+					} else {
+						out.append(source.charAt(i));
+						i++;
+					}
+				}
+			} else if (c == '"' || c == '\'') {
 				char quote = c;
 				out.append(c);
 				i++;
