@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -1046,6 +1047,7 @@ pub enum Target<'a> {
 #[derive(Clone, Copy)]
 enum Ri<'a> {
     Applicability,
+    ApplicabilityCheck,
     None,
     Assign(&'a Type),
     AnyPoly,
@@ -1077,7 +1079,7 @@ impl<'a> Ri<'a> {
 
     fn deferred_mode(&self) -> DeferredMode {
         match self {
-            Ri::Applicability => DeferredMode::Speculative,
+            Ri::Applicability | Ri::ApplicabilityCheck => DeferredMode::Speculative,
             _ => DeferredMode::Check,
         }
     }
@@ -1094,12 +1096,12 @@ enum Args<'a, 'd> {
 }
 
 #[derive(Clone)]
-struct CallSig {
+struct CallSig<'a> {
     method: Option<MethodId>,
-    tvars: Vec<TypeVarId>,
-    params: Vec<Type>,
+    tvars: Cow<'a, [TypeVarId]>,
+    params: Cow<'a, [Type]>,
     ret: Type,
-    throws: Vec<Type>,
+    throws: Cow<'a, [Type]>,
     from: Vec<Type>,
     to: Vec<Type>,
     varargs: bool,
@@ -1113,6 +1115,7 @@ enum Raw<'d> {
         unchecked: bool,
         nested: Option<Arc<[(u32, Instantiated)]>>,
     },
+    Applicable(MethodType),
     Partial(Rc<PartialCall<'d>>),
     Propagated {
         mt: MethodType,
@@ -1175,15 +1178,15 @@ fn align_pair(from: &[Type], to: &[Type]) -> (Vec<Type>, Vec<Type>) {
 }
 
 impl Types<'_> {
-    fn call_sig(&self, site: &Type, m: MethodId) -> Option<CallSig> {
+    fn call_sig(&self, site: &Type, m: MethodId) -> Option<CallSig<'_>> {
         let info = self.model.method(m)?;
         let varargs = info.flags.contains(Flags::VARARGS);
         let mut sig = CallSig {
             method: Some(m),
-            tvars: info.type_params.to_vec(),
-            params: info.params.to_vec(),
+            tvars: Cow::Borrowed(info.type_params.as_ref()),
+            params: Cow::Borrowed(info.params.as_ref()),
             ret: info.ret.clone(),
-            throws: info.throws.to_vec(),
+            throws: Cow::Borrowed(info.throws.as_ref()),
             from: Vec::new(),
             to: Vec::new(),
             varargs,
@@ -1192,15 +1195,23 @@ impl Types<'_> {
             match self.member_subst(site, m.class) {
                 MemberSubst::None => {}
                 MemberSubst::Erase => {
-                    sig.tvars.clear();
-                    sig.params = self.erasure_all(&sig.params);
+                    sig.tvars = Cow::Owned(Vec::new());
+                    sig.params = Cow::Owned(self.erasure_all(sig.params.as_ref()));
                     sig.ret = self.erasure(&sig.ret);
-                    sig.throws = self.erasure_all(&sig.throws);
+                    sig.throws = Cow::Owned(self.erasure_all(sig.throws.as_ref()));
                 }
                 MemberSubst::Subst(from, to) => {
-                    let (f, t) = align_pair(&from, &to);
-                    sig.from = f;
-                    sig.to = t;
+                    if from.len() > to.len() {
+                        sig.from = from[from.len() - to.len()..].to_vec();
+                        sig.to = to;
+                    } else {
+                        sig.from = from.to_vec();
+                        sig.to = if from.len() == to.len() {
+                            to
+                        } else {
+                            to[to.len() - from.len()..].to_vec()
+                        };
+                    }
                 }
             }
         }
@@ -1219,7 +1230,12 @@ impl Types<'_> {
             .is_some_and(|i| i.methods.iter().any(|m| m.throws.contains(&var)))
     }
 
-    fn diamond_sig(&self, class: ClassId, ctor: MethodId, outer: Option<&Type>) -> Option<CallSig> {
+    fn diamond_sig(
+        &self,
+        class: ClassId,
+        ctor: MethodId,
+        outer: Option<&Type>,
+    ) -> Option<CallSig<'_>> {
         let info = self.model.method(ctor)?;
         let mut tvars = self.own_type_params(class).to_vec();
         tvars.extend(info.type_params.iter().copied());
@@ -1235,10 +1251,10 @@ impl Types<'_> {
         );
         let mut sig = CallSig {
             method: Some(ctor),
-            tvars,
-            params: info.params.to_vec(),
+            tvars: Cow::Owned(tvars),
+            params: Cow::Borrowed(info.params.as_ref()),
             ret,
-            throws: info.throws.to_vec(),
+            throws: Cow::Borrowed(info.throws.as_ref()),
             from: Vec::new(),
             to: Vec::new(),
             varargs: info.flags.contains(Flags::VARARGS),
@@ -1257,34 +1273,51 @@ impl Types<'_> {
         Some(sig)
     }
 
+    fn sig_method_type(&self, sig: &CallSig<'_>, from: &[Type], to: &[Type]) -> MethodType {
+        let (from, to) = crate::subst::align(from, to);
+        if from.is_empty() {
+            return MethodType {
+                tvars: Box::new([]),
+                bounds: None,
+                params: sig.params.to_vec().into_boxed_slice(),
+                ret: sig.ret.clone(),
+                throws: sig.throws.to_vec().into_boxed_slice(),
+            };
+        }
+        let subst = |t: &Type| self.subst_opt(t, from, to).unwrap_or_else(|| t.clone());
+        MethodType {
+            tvars: Box::new([]),
+            bounds: None,
+            params: sig.params.iter().map(&subst).collect(),
+            ret: subst(&sig.ret),
+            throws: sig.throws.iter().map(&subst).collect(),
+        }
+    }
+
     fn raw_instantiate<'d>(
         &self,
-        sig: &CallSig,
+        sig: &CallSig<'_>,
         args: Args<'_, 'd>,
         type_args: Option<&[Type]>,
         phase: Phase,
         ri: Ri,
         warn: &mut Warner,
     ) -> Result<Raw<'d>, MethodCheckError> {
-        let decl = MethodType {
-            tvars: Box::new([]),
-            bounds: None,
-            params: sig.params.clone().into_boxed_slice(),
-            ret: sig.ret.clone(),
-            throws: sig.throws.clone().into_boxed_slice(),
-        };
-        let tvar_types: Vec<Type> = sig.tvars.iter().map(|&v| Type::TypeVar(v)).collect();
         let type_args = type_args.filter(|t| !t.is_empty());
-        if let (Some(targs), false) = (type_args, sig.tvars.is_empty()) {
+        if let Some(targs) = type_args
+            && !sig.tvars.is_empty()
+        {
             if targs.len() != sig.tvars.len() {
                 return Err(MethodCheckError::WrongNumberTypeArgs {
                     required: sig.tvars.len(),
                 });
             }
-            let mut from = sig.from.clone();
-            from.extend(tvar_types.iter().cloned());
-            let mut to = sig.to.clone();
-            to.extend(targs.iter().cloned());
+            let mut from = Vec::with_capacity(sig.from.len() + sig.tvars.len());
+            from.extend_from_slice(&sig.from);
+            from.extend(sig.tvars.iter().map(|&v| Type::TypeVar(v)));
+            let mut to = Vec::with_capacity(sig.to.len() + targs.len());
+            to.extend_from_slice(&sig.to);
+            to.extend_from_slice(targs);
             for (i, &tv) in sig.tvars.iter().enumerate() {
                 let bounds = self.subst_all(&self.type_var_bounds(tv), &from, &to);
                 for (k, b) in bounds.iter().enumerate() {
@@ -1296,7 +1329,7 @@ impl Types<'_> {
                     }
                 }
             }
-            let mt = self.subst_method_type(&decl, &from, &to);
+            let mt = self.sig_method_type(sig, &from, &to);
             let ic = InferenceContext::new(self);
             let mode = ri.deferred_mode();
             let mut nodes = Vec::new();
@@ -1311,6 +1344,9 @@ impl Types<'_> {
                 warn,
             )?;
             self.complete_deferred(&ic, nodes, mode, warn)?;
+            if matches!(ri, Ri::ApplicabilityCheck) {
+                return Ok(Raw::Applicable(mt));
+            }
             return Ok(Raw::Done {
                 mt,
                 type_args: targs.to_vec(),
@@ -1320,14 +1356,27 @@ impl Types<'_> {
             });
         }
         if sig.tvars.is_empty() {
-            let mt = self.subst_method_type(&decl, &sig.from, &sig.to);
+            let (from, to) = crate::subst::align(&sig.from, &sig.to);
+            let mut params_owned: Option<Vec<Type>> = None;
+            let formals: &[Type] = if from.is_empty() {
+                sig.params.as_ref()
+            } else if sig
+                .params
+                .iter()
+                .any(|p| self.subst_opt(p, from, to).is_some())
+            {
+                params_owned = Some(sig.params.iter().map(|p| self.subst(p, from, to)).collect());
+                params_owned.as_deref().unwrap_or(&[])
+            } else {
+                sig.params.as_ref()
+            };
             let ic = InferenceContext::new(self);
             let mode = ri.deferred_mode();
             let mut nodes = Vec::new();
             let poly = self.arguments_acceptable(
                 &ic,
                 args,
-                &mt.params,
+                formals,
                 sig.varargs,
                 phase,
                 mode,
@@ -1335,6 +1384,21 @@ impl Types<'_> {
                 warn,
             )?;
             self.complete_deferred(&ic, nodes, mode, warn)?;
+            let mt = if let Some(params) = params_owned {
+                let subst = |t: &Type| self.subst_opt(t, from, to).unwrap_or_else(|| t.clone());
+                MethodType {
+                    tvars: Box::new([]),
+                    bounds: None,
+                    params: params.into_boxed_slice(),
+                    ret: subst(&sig.ret),
+                    throws: sig.throws.iter().map(&subst).collect(),
+                }
+            } else {
+                self.sig_method_type(sig, &sig.from, &sig.to)
+            };
+            if matches!(ri, Ri::ApplicabilityCheck) {
+                return Ok(Raw::Applicable(mt));
+            }
             return Ok(Raw::Done {
                 mt,
                 type_args: Vec::new(),
@@ -1345,11 +1409,13 @@ impl Types<'_> {
         }
         let ic = InferenceContext::new(self);
         let ivars: Vec<InferVar> = sig.tvars.iter().map(|_| ic.fresh_var(self)).collect();
-        let mut from = sig.from.clone();
-        from.extend(tvar_types.iter().cloned());
-        let mut to = sig.to.clone();
+        let mut from = Vec::with_capacity(sig.from.len() + sig.tvars.len());
+        from.extend_from_slice(&sig.from);
+        from.extend(sig.tvars.iter().map(|&v| Type::TypeVar(v)));
+        let mut to = Vec::with_capacity(sig.to.len() + ivars.len());
+        to.extend_from_slice(&sig.to);
         to.extend(ivars.iter().map(|&v| Type::Infer(v)));
-        let mt = self.subst_method_type(&decl, &from, &to);
+        let mt = self.sig_method_type(sig, &from, &to);
         for (i, &tv) in sig.tvars.iter().enumerate() {
             let mut bounds = self.subst_all(&self.type_var_bounds(tv), &from, &to);
             if self.ecj
@@ -1380,7 +1446,7 @@ impl Types<'_> {
     #[allow(clippy::too_many_arguments)]
     fn instantiate_method<'d>(
         &self,
-        sig: &CallSig,
+        sig: &CallSig<'_>,
         mut mt: MethodType,
         ivars: Vec<InferVar>,
         ic: InferenceContext,
@@ -1391,17 +1457,6 @@ impl Types<'_> {
     ) -> Result<Raw<'d>, MethodCheckError> {
         let mode = ri.deferred_mode();
         let mut nodes = Vec::new();
-        let standalone_args: Vec<(usize, Type)> = match &args {
-            Args::Actual(actuals) => actuals
-                .iter()
-                .enumerate()
-                .filter_map(|(i, a)| match a {
-                    ArgType::Standalone(t) => Some((i, t.clone())),
-                    _ => None,
-                })
-                .collect(),
-            Args::MostSpecific(_, _) => Vec::new(),
-        };
         let poly = self.arguments_acceptable(
             &ic,
             args,
@@ -1433,7 +1488,7 @@ impl Types<'_> {
                     key: Default::default(),
                 })));
             }
-            Ri::Applicability => {}
+            Ri::Applicability | Ri::ApplicabilityCheck => {}
             _ => {
                 if mode == DeferredMode::Check {
                     let mut later = Vec::with_capacity(nodes.len());
@@ -1509,10 +1564,6 @@ impl Types<'_> {
             ret: ic.as_inst_type(self, &mt.ret),
             throws: ic.as_inst_types(self, &mt.throws).into_boxed_slice(),
         };
-        let type_args = ivars
-            .iter()
-            .map(|&v| ic.as_inst_type(self, &Type::Infer(v)))
-            .collect();
         {
             let strict = !phase.boxing();
             let use_varargs = phase.varargs() && sig.varargs;
@@ -1521,37 +1572,48 @@ impl Types<'_> {
             } else {
                 mt.params.len()
             };
-            for (i, found) in standalone_args {
-                let (formal, varargs) = if i < fixed {
-                    (mt.params[i].clone(), false)
-                } else if use_varargs {
-                    match mt.params.last().and_then(|last| self.elemtype(last)) {
-                        Some(elt) => (elt, true),
-                        None => continue,
-                    }
-                } else {
-                    continue;
-                };
-                if crate::types::mentions(&formal, &mut |x| {
-                    matches!(x, Type::Infer(_) | Type::Captured(_))
-                }) {
-                    continue;
-                }
-                let u = if found == formal {
-                    found.clone()
-                } else {
-                    self.cvar_upper_bound(&found)
-                };
-                let captured = self.capture(&u);
-                self.check_type(&captured, &formal, strict, warn, &[&ic])
-                    .map_err(|detail| {
-                        let infer_vars = self.infer_vars_for_diag(&ic);
-                        if varargs {
-                            MethodCheckError::VarargsMismatch { infer_vars, detail }
-                        } else {
-                            MethodCheckError::ArgMismatch { infer_vars, detail }
+            if let Args::Actual(actuals) = args {
+                for (i, arg) in actuals.iter().enumerate() {
+                    let ArgType::Standalone(found) = arg else {
+                        continue;
+                    };
+                    let formal_owned;
+                    let (formal, varargs): (&Type, bool) = if i < fixed {
+                        (&mt.params[i], false)
+                    } else if use_varargs {
+                        match mt.params.last().and_then(|last| self.elemtype(last)) {
+                            Some(elt) => {
+                                formal_owned = elt;
+                                (&formal_owned, true)
+                            }
+                            None => continue,
                         }
-                    })?;
+                    } else {
+                        continue;
+                    };
+                    if crate::types::mentions(formal, &mut |x| {
+                        matches!(x, Type::Infer(_) | Type::Captured(_))
+                    }) {
+                        continue;
+                    }
+                    let u_owned;
+                    let u: &Type = if found == formal {
+                        found
+                    } else {
+                        u_owned = self.cvar_upper_bound(found);
+                        &u_owned
+                    };
+                    let captured = self.capture(u);
+                    self.check_type(&captured, formal, strict, warn, &[&ic])
+                        .map_err(|detail| {
+                            let infer_vars = self.infer_vars_for_diag(&ic);
+                            if varargs {
+                                MethodCheckError::VarargsMismatch { infer_vars, detail }
+                            } else {
+                                MethodCheckError::ArgMismatch { infer_vars, detail }
+                            }
+                        })?;
+                }
             }
             if mode != DeferredMode::Speculative && !self.ecj {
                 for (i, rec) in poly.iter().enumerate() {
@@ -1575,6 +1637,13 @@ impl Types<'_> {
                 }
             }
         }
+        if matches!(ri, Ri::ApplicabilityCheck) {
+            return Ok(Raw::Applicable(mt));
+        }
+        let type_args = ivars
+            .iter()
+            .map(|&v| ic.as_inst_type(self, &Type::Infer(v)))
+            .collect();
         let poly = poly
             .into_iter()
             .map(|r| r.map(|r| PolyRecord::Solved(self.finish_poly(&r, &ic))))
@@ -2011,7 +2080,7 @@ impl Types<'_> {
         let mut qtype = from.clone();
         let to: Type = match ri {
             _ if matches!(qtype, Type::Void) => Type::Void,
-            Ri::None | Ri::Applicability | Ri::AnyPoly => {
+            Ri::None | Ri::Applicability | Ri::ApplicabilityCheck | Ri::AnyPoly => {
                 if from.is_primitive() {
                     from.clone()
                 } else {
@@ -2189,8 +2258,15 @@ impl Types<'_> {
                 self.actual_arguments_acceptable(ic, actuals, formals, phase, mode, nodes, warn)
             }
             Args::MostSpecific(formals1, actuals) => {
-                let formals2 =
-                    self.adjust_args(formals, method_varargs, formals1.len(), phase.varargs());
+                let adjusted;
+                let formals2: &[Type] = if method_varargs && phase.varargs() && !formals.is_empty()
+                {
+                    adjusted =
+                        self.adjust_args(formals, method_varargs, formals1.len(), phase.varargs());
+                    &adjusted
+                } else {
+                    formals
+                };
                 let ics = [ic];
                 for (k, (f1, f2)) in formals1.iter().zip(formals2.iter()).enumerate() {
                     if matches!(f2, Type::Error) {
@@ -2255,12 +2331,26 @@ impl Types<'_> {
         warn: &mut Warner,
     ) -> Result<Vec<Option<PolyRecord<'d>>>, MethodCheckError> {
         let use_varargs = phase.varargs();
-        let mut records = Vec::with_capacity(actuals.len());
         if !use_varargs && actuals.len() != formals.len() {
             return Err(MethodCheckError::ArityMismatch {
                 infer_vars: self.infer_vars_for_diag(ic),
             });
         }
+        fn push_poly<'d>(
+            records: &mut Vec<Option<PolyRecord<'d>>>,
+            count: &mut usize,
+            record: Option<PolyRecord<'d>>,
+        ) {
+            if !records.is_empty() || record.is_some() {
+                if records.is_empty() {
+                    records.resize_with(*count, || None);
+                }
+                records.push(record);
+            }
+            *count += 1;
+        }
+        let mut records = Vec::new();
+        let mut record_count = 0usize;
         let fixed = if use_varargs {
             formals.len().saturating_sub(1)
         } else {
@@ -2283,7 +2373,7 @@ impl Types<'_> {
                     infer_vars: self.infer_vars_for_diag(ic),
                     detail,
                 })?;
-            records.push(r);
+            push_poly(&mut records, &mut record_count, r);
             i += 1;
         }
         if i < fixed {
@@ -2305,7 +2395,7 @@ impl Types<'_> {
                         infer_vars: self.infer_vars_for_diag(ic),
                         detail,
                     })?;
-                records.push(r);
+                push_poly(&mut records, &mut record_count, r);
                 i += 1;
             }
         }
@@ -2640,9 +2730,25 @@ impl Types<'_> {
         }
     }
 
-    fn finish<'d>(&self, raw: Raw<'d>, sig: &CallSig, phase: Phase) -> Instantiation<'d> {
+    fn finish<'d>(&self, raw: Raw<'d>, sig: &CallSig<'_>, phase: Phase) -> Instantiation<'d> {
         match raw {
             Raw::Partial(p) => Instantiation::Partial(p),
+            Raw::Applicable(mt) => {
+                let inferred = mt.clone();
+                Instantiation::Done(Box::new(Instantiated {
+                    method: sig.method,
+                    method_type: mt,
+                    inferred,
+                    type_args: Vec::new(),
+                    unchecked: false,
+                    varargs: phase.varargs() && sig.varargs,
+                    poly_args: Vec::new(),
+                    nested: None,
+                    captured_ret: None,
+                    phase,
+                    logged_target: None,
+                }))
+            }
             Raw::Done {
                 mut mt,
                 type_args,
@@ -2767,9 +2873,8 @@ impl Types<'_> {
             Ri::Applicability,
             &mut warn,
         )? {
-            Raw::Done { mt, .. } => Ok(mt),
+            Raw::Applicable(mt) | Raw::Done { mt, .. } | Raw::Propagated { mt, .. } => Ok(mt),
             Raw::Partial(p) => Ok(p.mt.clone()),
-            Raw::Propagated { mt, .. } => Ok(mt),
         }
     }
 
@@ -2818,10 +2923,10 @@ impl Types<'_> {
     ) -> Option<Vec<Type>> {
         let sig = CallSig {
             method: None,
-            tvars: tvars.to_vec(),
-            params: formals.to_vec(),
+            tvars: Cow::Borrowed(tvars),
+            params: Cow::Borrowed(formals),
             ret: ret.clone(),
-            throws: Vec::new(),
+            throws: Cow::Borrowed(&[]),
             from: Vec::new(),
             to: Vec::new(),
             varargs: false,
@@ -2849,7 +2954,7 @@ impl Types<'_> {
         args: &[ArgType],
         type_args: Option<&[Type]>,
     ) -> Resolution {
-        let sigs: Vec<Option<CallSig>> =
+        let sigs: Vec<Option<CallSig<'_>>> =
             candidates.iter().map(|&m| self.call_sig(site, m)).collect();
         self.resolve_sigs(site, candidates, &sigs, args, type_args)
     }
@@ -2861,7 +2966,7 @@ impl Types<'_> {
         ctors: &[MethodId],
         args: &[ArgType],
     ) -> Resolution {
-        let sigs: Vec<Option<CallSig>> = ctors
+        let sigs: Vec<Option<CallSig<'_>>> = ctors
             .iter()
             .map(|&m| self.diamond_sig(class, m, outer))
             .collect();
@@ -2873,16 +2978,17 @@ impl Types<'_> {
         &self,
         site: &Type,
         candidates: &[MethodId],
-        sigs: &[Option<CallSig>],
+        sigs: &[Option<CallSig<'_>>],
         args: &[ArgType],
         type_args: Option<&[Type]>,
     ) -> Resolution {
-        let mut records = Vec::new();
+        let mut records = Vec::with_capacity(candidates.len());
         let mut prev = Best::Absent;
         let mut prev_phase = Phase::Basic;
+        let mut applicable = Vec::with_capacity(candidates.len());
         for phase in Phase::ALL {
             let mut inapplicable = 0usize;
-            let mut applicable = Vec::new();
+            applicable.clear();
             for (i, &m) in candidates.iter().enumerate() {
                 let Some(sig) = &sigs[i] else {
                     continue;
@@ -2896,7 +3002,7 @@ impl Types<'_> {
                     Args::Actual(args),
                     type_args,
                     phase,
-                    Ri::Applicability,
+                    Ri::ApplicabilityCheck,
                     &mut warn,
                 ) {
                     Err(e) => {
@@ -2909,9 +3015,10 @@ impl Types<'_> {
                     }
                     Ok(raw) => {
                         let mt = match raw {
-                            Raw::Done { mt, .. } => mt,
+                            Raw::Applicable(mt)
+                            | Raw::Done { mt, .. }
+                            | Raw::Propagated { mt, .. } => mt,
                             Raw::Partial(p) => p.mt.clone(),
-                            Raw::Propagated { mt, .. } => mt,
                         };
                         records.push(Candidate {
                             phase,
@@ -2927,7 +3034,8 @@ impl Types<'_> {
                 1 => Best::WrongMth,
                 _ => Best::WrongMths,
             };
-            for m in scope_order(candidates, &applicable) {
+            sort_scope_order(candidates, &mut applicable);
+            for m in applicable.iter().copied() {
                 best = if best.is_error() {
                     Best::Found(m)
                 } else {
@@ -2983,7 +3091,7 @@ impl Types<'_> {
                     v.push(c.method);
                 }
             }
-            let mut v = scope_order(candidates, &v);
+            sort_scope_order(candidates, &mut v);
             v.reverse();
             v
         };
@@ -3007,7 +3115,7 @@ impl Types<'_> {
         m1: MethodId,
         m2: &Best,
         site: &Type,
-        sigs: &[Option<CallSig>],
+        sigs: &[Option<CallSig<'_>>],
         candidates: &[MethodId],
         phase: Phase,
     ) -> Best {
@@ -3043,20 +3151,20 @@ impl Types<'_> {
         m1: MethodId,
         m2: MethodId,
         site: &Type,
-        sigs: &[Option<CallSig>],
+        sigs: &[Option<CallSig<'_>>],
         candidates: &[MethodId],
         phase: Phase,
     ) -> Best {
         if m1 == m2 {
             return Best::Found(m1);
         }
-        let sig_of = |m: MethodId| {
-            candidates
-                .iter()
-                .position(|&c| c == m)
-                .and_then(|i| sigs[i].clone())
+        let (Some(i1), Some(i2)) = (
+            candidates.iter().position(|&c| c == m1),
+            candidates.iter().position(|&c| c == m2),
+        ) else {
+            return Best::Ambiguous(vec![m2, m1]);
         };
-        let (Some(s1), Some(s2)) = (sig_of(m1), sig_of(m2)) else {
+        let (Some(s1), Some(s2)) = (sigs[i1].as_ref(), sigs[i2].as_ref()) else {
             return Best::Ambiguous(vec![m2, m1]);
         };
         let ambiguity = || {
@@ -3068,8 +3176,8 @@ impl Types<'_> {
                 Best::Ambiguous(vec![m2, m1])
             }
         };
-        let m1_more = self.signature_more_specific(args, &s1, &s2, phase);
-        let m2_more = self.signature_more_specific(args, &s2, &s1, phase);
+        let m1_more = self.signature_more_specific(args, s1, s2, phase);
+        let m2_more = self.signature_more_specific(args, s2, s1, phase);
         if m1_more && m2_more {
             let mt1 = self.method_type(site, m1);
             let mt2 = self.method_type(site, m2);
@@ -3146,28 +3254,54 @@ impl Types<'_> {
     fn signature_more_specific(
         &self,
         actuals: &[ArgType],
-        s1: &CallSig,
-        s2: &CallSig,
+        s1: &CallSig<'_>,
+        s2: &CallSig<'_>,
         phase: Phase,
     ) -> bool {
-        let p1 = self.subst_all(&s1.params, &s1.from, &s1.to);
-        let max_len = s1.params.len().max(actuals.len()).max(s2.params.len());
-        let lowered: Vec<Type> = p1.iter().map(|t| self.cvar_lower_bounds_in(t)).collect();
-        let lowered = self.subst_member_tvars(s1, &lowered);
-        let args = self.adjust_args(&lowered, s1.varargs, max_len, phase.varargs());
+        let owned_args: Vec<Type>;
+        let formals1: &[Type] = if s1.from.is_empty()
+            && !s1.params.iter().any(|t| matches!(t, Type::Captured(_)))
+            && !(s1.varargs && phase.varargs() && !s1.params.is_empty())
+        {
+            s1.params.as_ref()
+        } else {
+            let p1 = self.subst_all(s1.params.as_ref(), &s1.from, &s1.to);
+            let max_len = s1.params.len().max(actuals.len()).max(s2.params.len());
+            let lowered: Vec<Type> = p1.iter().map(|t| self.cvar_lower_bounds_in(t)).collect();
+            let lowered = self.subst_member_tvars(s1, &lowered);
+            owned_args = self.adjust_args(&lowered, s1.varargs, max_len, phase.varargs());
+            &owned_args
+        };
         let mut note = Warner::new();
+        if s2.tvars.is_empty() && crate::subst::align(&s2.from, &s2.to).0.is_empty() {
+            let ic = InferenceContext::new(self);
+            let mut nodes = Vec::new();
+            return self
+                .arguments_acceptable(
+                    &ic,
+                    Args::MostSpecific(formals1, actuals),
+                    s2.params.as_ref(),
+                    s2.varargs,
+                    phase,
+                    DeferredMode::Speculative,
+                    &mut nodes,
+                    &mut note,
+                )
+                .is_ok()
+                && !note.has_unchecked();
+        }
         let r = self.raw_instantiate(
             s2,
-            Args::MostSpecific(&args, actuals),
+            Args::MostSpecific(formals1, actuals),
             None,
             phase,
-            Ri::Applicability,
+            Ri::ApplicabilityCheck,
             &mut note,
         );
         r.is_ok() && !note.has_unchecked()
     }
 
-    fn subst_member_tvars(&self, sig: &CallSig, params: &[Type]) -> Vec<Type> {
+    fn subst_member_tvars(&self, sig: &CallSig<'_>, params: &[Type]) -> Vec<Type> {
         if sig.tvars.is_empty() || sig.from.is_empty() {
             return params.to_vec();
         }
@@ -3213,16 +3347,14 @@ impl Types<'_> {
     }
 }
 
-fn scope_order(candidates: &[MethodId], methods: &[MethodId]) -> Vec<MethodId> {
-    let mut out = methods.to_vec();
-    out.sort_by_key(|m| {
+fn sort_scope_order(candidates: &[MethodId], methods: &mut [MethodId]) {
+    methods.sort_by_key(|m| {
         let rank = candidates
             .iter()
             .position(|c| c.class == m.class)
             .unwrap_or(usize::MAX);
         (rank, std::cmp::Reverse(m.index))
     });
-    out
 }
 
 fn is_numeric(t: &Type) -> bool {

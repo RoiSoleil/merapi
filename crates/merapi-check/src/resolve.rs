@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::Arc;
 
 use merapi_diag::MessageKey;
@@ -46,7 +47,7 @@ pub enum FieldProblemKind {
 
 pub(crate) type CandidateCache = rustc_hash::FxHashMap<
     (Type, ClassId, Symbol, Option<Vec<Type>>, bool),
-    (Vec<Cand>, Option<HiddenCands>),
+    (Rc<Vec<Cand>>, Option<Rc<HiddenCands>>),
 >;
 
 pub(crate) const CAPTURE_RECEIVER: u32 = 1 << 30;
@@ -126,6 +127,41 @@ pub struct HiddenCands {
     pub ecj_first: Option<Cand>,
 }
 
+#[derive(Clone)]
+pub struct CandidateVec(Rc<Vec<Cand>>);
+
+impl std::ops::Deref for CandidateVec {
+    type Target = Vec<Cand>;
+
+    fn deref(&self) -> &Vec<Cand> {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for CandidateVec {
+    fn deref_mut(&mut self) -> &mut Vec<Cand> {
+        Rc::make_mut(&mut self.0)
+    }
+}
+
+impl IntoIterator for CandidateVec {
+    type Item = Cand;
+    type IntoIter = std::vec::IntoIter<Cand>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        Rc::unwrap_or_clone(self.0).into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a CandidateVec {
+    type Item = &'a Cand;
+    type IntoIter = std::slice::Iter<'a, Cand>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
 impl Cand {
     pub fn is_static(&self) -> bool {
         self.flags.contains(Flags::STATIC)
@@ -156,14 +192,18 @@ enum Pick {
     Ambiguous(Vec<usize>),
 }
 
-pub(crate) fn scope_order(cands: &[Cand], idx: &[usize]) -> Vec<usize> {
-    let mut out = idx.to_vec();
+fn sort_scope_order(cands: &[Cand], out: &mut [usize]) {
     out.sort_by_key(|&i| {
         let c = &cands[i];
         let rank = cands.iter().position(|x| x.owner == c.owner).unwrap_or(i);
         let index = c.method.map_or(u32::MAX, |m| m.index);
         (rank, std::cmp::Reverse((index, std::cmp::Reverse(i))))
     });
+}
+
+pub(crate) fn scope_order(cands: &[Cand], idx: &[usize]) -> Vec<usize> {
+    let mut out = idx.to_vec();
+    sort_scope_order(cands, &mut out);
     out
 }
 
@@ -2013,6 +2053,33 @@ impl Attr<'_, '_> {
         let model = self.model();
         let types = self.types();
         let is_static = info.flags.contains(Flags::STATIC);
+        if (is_static || !types.is_generic(owner)) && info.type_params.is_empty() {
+            return Cand {
+                owner,
+                name: info.name,
+                params: Arc::from(info.params.as_ref()),
+                unerased_params: None,
+                varargs: info.is_varargs(),
+                flags: info.flags,
+                ret: if info.is_constructor() {
+                    Type::Void
+                } else {
+                    info.ret.clone()
+                },
+                descriptor: info.descriptor,
+                thrown: info.throws.clone(),
+                infer: false,
+                raw_site: None,
+                erased_params_changed: false,
+                bad_type_args: None,
+                bad_bound: None,
+                unchecked_targs: false,
+                unchecked_infer: false,
+                method: None,
+                via: None,
+                inaccessible: false,
+            };
+        }
         let mut params: Vec<Type> = info.params.to_vec();
         let mut ret = if info.is_constructor() {
             Type::Void
@@ -2146,23 +2213,24 @@ impl Attr<'_, '_> {
         }
     }
 
-    pub fn method_candidates(
+    fn method_candidates_cached(
         &self,
         site_ty: &Type,
         site: ClassId,
         name: &str,
         targs: Option<&[Type]>,
-    ) -> (Vec<Cand>, Option<HiddenCands>) {
+    ) -> (Rc<Vec<Cand>>, Option<Rc<HiddenCands>>) {
         let base = self.member_site_base(site_ty);
         let site_ty = base.as_ref().unwrap_or(site_ty);
         if mentions_inference_state(site_ty) {
-            return match &base {
+            let (cands, hidden) = match &base {
                 Some(base) => {
                     let captured = self.types().mt.map_or(base.clone(), |mt| mt.capture(base));
                     self.method_candidates_uncached(&captured, site, name, targs)
                 }
                 None => self.method_candidates_uncached(site_ty, site, name, targs),
             };
+            return (Rc::new(cands), hidden.map(Rc::new));
         }
         let key = (
             site_ty.clone(),
@@ -2174,15 +2242,27 @@ impl Attr<'_, '_> {
         if let Some(found) = self.cx.candidates.borrow().get(&key) {
             return found.clone();
         }
-        let found = match &base {
+        let (cands, hidden) = match &base {
             Some(base) => {
                 let canonical = self.canonical_capture(base);
                 self.method_candidates_uncached(&canonical, site, name, targs)
             }
             None => self.method_candidates_uncached(site_ty, site, name, targs),
         };
+        let found = (Rc::new(cands), hidden.map(Rc::new));
         self.cx.candidates.borrow_mut().insert(key, found.clone());
         found
+    }
+
+    pub fn method_candidates(
+        &self,
+        site_ty: &Type,
+        site: ClassId,
+        name: &str,
+        targs: Option<&[Type]>,
+    ) -> (CandidateVec, Option<HiddenCands>) {
+        let (cands, hidden) = self.method_candidates_cached(site_ty, site, name, targs);
+        (CandidateVec(cands), hidden.map(|h| (*h).clone()))
     }
 
     pub(crate) fn method_candidates_at(
@@ -2193,7 +2273,7 @@ impl Attr<'_, '_> {
         site: ClassId,
         name: &str,
         targs: Option<&[Type]>,
-    ) -> (Vec<Cand>, Option<HiddenCands>, Type) {
+    ) -> (CandidateVec, Option<HiddenCands>, Type) {
         let Some(base) = self.member_site_base(site_ty) else {
             let (cands, hidden) = self.method_candidates(site_ty, site, name, targs);
             return (cands, hidden, site_ty.clone());
@@ -2201,7 +2281,7 @@ impl Attr<'_, '_> {
         let captured = self.mref_capture(pos, role, &base);
         if mentions_inference_state(&base) {
             let (cands, hidden) = self.method_candidates_uncached(&captured, site, name, targs);
-            return (cands, hidden, captured);
+            return (CandidateVec(Rc::new(cands)), hidden, captured);
         }
         let (mut cands, mut hidden) = self.method_candidates(site_ty, site, name, targs);
         let Some(types) = self.types().mt else {
@@ -2216,7 +2296,7 @@ impl Attr<'_, '_> {
             &mut to,
         );
         if !from.is_empty() {
-            for c in &mut cands {
+            for c in Rc::make_mut(&mut cands.0) {
                 c.params = c
                     .params
                     .iter()
@@ -2277,12 +2357,6 @@ impl Attr<'_, '_> {
         targs: Option<&[Type]>,
     ) -> (Vec<Cand>, Option<HiddenCands>) {
         let model = self.model();
-        let mut out: Vec<Cand> = Vec::new();
-        let mut hidden_flags: Option<Flags> = None;
-        let mut ecj_first: Option<Cand> = None;
-        let mut diag: Vec<Cand> = Vec::new();
-        let mut out_diag: Vec<usize> = Vec::new();
-        let mut diag_active = false;
         let mut ids = model.methods_named(site, name).unwrap_or_default();
         if self.types().is_interface(site) {
             ids.extend(
@@ -2302,6 +2376,12 @@ impl Attr<'_, '_> {
             }
             ids.sort_by_key(|m| self.types().is_interface(m.class));
         }
+        let mut out: Vec<Cand> = Vec::with_capacity(ids.len());
+        let mut hidden_flags: Option<Flags> = None;
+        let mut ecj_first: Option<Cand> = None;
+        let mut diag: Vec<Cand> = Vec::new();
+        let mut out_diag: Vec<usize> = Vec::new();
+        let mut diag_active = false;
         let mut keys: rustc_hash::FxHashMap<(Vec<Type>, Symbol), Vec<usize>> =
             rustc_hash::FxHashMap::with_capacity_and_hasher(ids.len(), Default::default());
         let lookup = (!self.types().is_interface(site)
@@ -2940,23 +3020,27 @@ impl Attr<'_, '_> {
 
     fn more_specific(&self, m1: &Cand, m2: &Cand, phase: u8, k: usize) -> bool {
         let types = self.types();
-        let lower = |mut t: Type| {
+        fn lower(t: &Type) -> std::borrow::Cow<'_, Type> {
+            if !matches!(t, Type::Captured(_)) {
+                return std::borrow::Cow::Borrowed(t);
+            }
+            let mut t = t.clone();
             while let Type::Captured(c) = &t {
                 t = c.lower.clone();
             }
-            t
-        };
+            std::borrow::Cow::Owned(t)
+        }
         if phase < 3 {
             return m1.params.len() == m2.params.len()
                 && m1
                     .params
                     .iter()
                     .zip(m2.params.iter())
-                    .all(|(a, b)| types.is_subtype(&lower(a.clone()), b));
+                    .all(|(a, b)| types.is_subtype(&lower(a), b));
         }
-        let ok = (0..k).all(|i| types.is_subtype(&lower(m1.vararg_param(i)), &m2.vararg_param(i)));
+        let ok = (0..k).all(|i| types.is_subtype(&lower(&m1.vararg_param(i)), &m2.vararg_param(i)));
         if m2.params.len() == k + 1 {
-            ok && types.is_subtype(&lower(m1.vararg_param(k)), &m2.vararg_param(k))
+            ok && types.is_subtype(&lower(&m1.vararg_param(k)), &m2.vararg_param(k))
         } else {
             ok
         }
@@ -2965,14 +3049,18 @@ impl Attr<'_, '_> {
     pub fn select(&self, cands: &[Cand], args: &[Expr]) -> Selection {
         let k = args.len();
         for phase in 1..=3u8 {
-            let applicable: Vec<usize> = (0..cands.len())
-                .filter(|&i| self.applicable(&cands[i], args, phase))
-                .collect();
+            let mut applicable: Vec<usize> = Vec::with_capacity(cands.len());
+            for (i, c) in cands.iter().enumerate() {
+                if self.applicable(c, args, phase) {
+                    applicable.push(i);
+                }
+            }
             if applicable.is_empty() {
                 continue;
             }
+            sort_scope_order(cands, &mut applicable);
             let mut best: Option<Pick> = None;
-            for m in scope_order(cands, &applicable) {
+            for m in applicable {
                 best = Some(match best {
                     None => Pick::Found(m),
                     Some(Pick::Found(b)) => self.pick_pair(cands, m, b, phase, k),

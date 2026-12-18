@@ -878,7 +878,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             Type::Class(c) if diamond.is_some() => c.outer.clone(),
             _ => None,
         };
-        let ids: Vec<_> = cands.iter().filter_map(|c| c.method).collect();
+        let mut ids = Vec::with_capacity(cands.len());
+        for c in cands {
+            if let Some(m) = c.method {
+                ids.push(m);
+            }
+        }
         let mut res = match diamond {
             Some(c) => mt.resolve_diamond(c, diamond_outer.as_ref(), &ids, &cargs.types),
             None => mt.resolve_method(&site, &ids, &cargs.types, targs),
