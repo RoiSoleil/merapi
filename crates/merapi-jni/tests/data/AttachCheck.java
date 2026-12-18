@@ -13,6 +13,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import javax.tools.DiagnosticCollector;
@@ -65,6 +66,24 @@ public class AttachCheck {
         }
     }
 
+    static byte[] jarBytes(String entry, byte[] bytes) throws Exception {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        try (ZipOutputStream out = new ZipOutputStream(buffer)) {
+            ZipEntry item = new ZipEntry(entry);
+            item.setMethod(ZipEntry.STORED);
+            item.setSize(bytes.length);
+            item.setCompressedSize(bytes.length);
+            CRC32 crc = new CRC32();
+            crc.update(bytes);
+            item.setCrc(crc.getValue());
+            item.setTime(0);
+            out.putNextEntry(item);
+            out.write(bytes);
+            out.closeEntry();
+        }
+        return buffer.toByteArray();
+    }
+
     static String runCacheProbe(JavaCompiler compiler, Path root, Path processors, Path out, String classPath) throws Exception {
         Files.createDirectories(out);
         ByteArrayOutputStream err = new ByteArrayOutputStream();
@@ -73,6 +92,7 @@ public class AttachCheck {
                 "-processorpath", processors.toString(),
                 "-processor", "org.merapi.testproc.TagProcessor",
                 "-Atag.lookup=dep.Type",
+                "-Atag.inspect=dep.Type",
                 "-proc:full",
                 "--times",
                 "-d", out.toString(),
@@ -140,36 +160,26 @@ public class AttachCheck {
             Path probeOut = root.resolve("out-probe");
             Files.createDirectories(probeOut);
             List<String> lines = new ArrayList<>();
-            PrintStream savedErr = System.err;
-            ByteArrayOutputStream markerErr = new ByteArrayOutputStream();
-            System.setProperty("merapi.probe.test", "true");
-            System.setErr(new PrintStream(markerErr, true));
-            try {
-                for (int i = 0; i < 2; i++) {
-                    StringWriter probeText = new StringWriter();
-                    try (StandardJavaFileManager fm = compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8)) {
-                        boolean ok = compiler.getTask(probeText, fm, null,
-                                List.of("-cp", processors.toString(), "-proc:full", "-XDuseUnsharedTable=true",
-                                        "-processor", "org.merapi.testproc.TagProcessor",
-                                        "-Atag.lookup=org.merapi.testproc.Gen", "--times",
-                                        "-d", probeOut.toString()),
-                                null, fm.getJavaFileObjects(root.resolve("src/p/C.java"))).call();
-                        String text = probeText.toString();
-                        boolean good = ok && text.contains(" probe ") && !text.contains(" processing ")
-                                && Files.isRegularFile(probeOut.resolve("p/C.class"))
-                                && text.contains("tag lookup org.merapi.testproc.Gen true");
-                        if (!good) {
-                            throw new AssertionError("probe " + i + " failed: " + text);
-                        }
-                        lines.add("probe" + i + " true true false true true");
+            for (int i = 0; i < 2; i++) {
+                StringWriter probeText = new StringWriter();
+                try (StandardJavaFileManager fm = compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8)) {
+                    boolean ok = compiler.getTask(probeText, fm, null,
+                            List.of("-cp", processors.toString(), "-proc:full", "-XDuseUnsharedTable=true",
+                                    "-processor", "org.merapi.testproc.TagProcessor",
+                                    "-Atag.lookup=org.merapi.testproc.Gen", "-Atag.elements", "--times",
+                                    "-d", probeOut.toString()),
+                            null, fm.getJavaFileObjects(root.resolve("src/p/C.java"))).call();
+                    String text = probeText.toString();
+                    boolean good = ok && text.contains(" probe ") && !text.contains(" processing ")
+                            && Files.isRegularFile(probeOut.resolve("p/C.class"))
+                            && text.contains("tag lookup org.merapi.testproc.Gen true")
+                            && text.contains("tag elements org.merapi.bridge.Host$FastElements true");
+                    if (!good) {
+                        throw new AssertionError("probe " + i + " failed: " + text);
                     }
+                    lines.add("probe" + i + " true true false true true");
                 }
-            } finally {
-                System.setErr(savedErr);
-                System.clearProperty("merapi.probe.test");
             }
-            String markers = markerErr.toString(StandardCharsets.UTF_8);
-            int hits = markers.split(java.util.regex.Pattern.quote("[merapi-probe] fast-elements fast=true"), -1).length - 1;
             Path jar = root.resolve("cache-probe.jar");
             byte[] type = compileClass(root, "Type", "package dep; public class Type { public void t() {} }");
             byte[] other = compileClass(root, "Other",
@@ -182,7 +192,27 @@ public class AttachCheck {
             String second = runCacheProbe(compiler, root, processors, cacheOut, classPath);
             boolean cache = first.contains("tag lookup dep.Type true") && !first.contains(" processing ")
                     && second.contains("tag lookup dep.Type false") && !second.contains(" processing ");
-            System.out.println(String.join(" ", lines) + " marker " + (hits >= 2) + " cache " + cache);
+            Path stableJar = root.resolve("cache-stable.jar");
+            byte[] type1 = compileClass(root, "Type", "package dep; public class Type { public void t() {} }");
+            byte[] type2 = compileClass(root, "Type", "package dep; public class Type { public void u() {} }");
+            byte[] jar1 = jarBytes("dep/Type.class", type1);
+            byte[] jar2 = jarBytes("dep/Type.class", type2);
+            if (jar1.length != jar2.length) {
+                throw new AssertionError("stable jar sizes differ: " + jar1.length + " " + jar2.length);
+            }
+            Files.write(stableJar, jar1);
+            java.nio.file.attribute.FileTime stamp = Files.getLastModifiedTime(stableJar);
+            String stableClassPath = stableJar + java.io.File.pathSeparator + processors;
+            Path stableOut = root.resolve("out-stable");
+            String before = runCacheProbe(compiler, root, processors, stableOut, stableClassPath);
+            Files.write(stableJar, jar2);
+            Files.setLastModifiedTime(stableJar, stamp);
+            String after = runCacheProbe(compiler, root, processors, stableOut, stableClassPath);
+            boolean stableCache = before.contains("tag inspect dep.Type dep.Type [<init>,t]")
+                    && after.contains("tag inspect dep.Type dep.Type [<init>,u]")
+                    && !before.contains(" processing ") && !after.contains(" processing ");
+            cache = cache && stableCache;
+            System.out.println(String.join(" ", lines) + " cache " + cache);
         }
         diagnostics.getDiagnostics().forEach(d -> System.out.println("diagnostic " + d.getKind() + " "
                 + (d.getSource() == null ? "-" : Path.of(d.getSource().toUri()).getFileName()) + " "

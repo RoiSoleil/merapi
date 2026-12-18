@@ -12,7 +12,7 @@ import javax.lang.model.element.TypeElement;
 import javax.tools.Diagnostic;
 
 @SupportedAnnotationTypes({"org.merapi.testproc.Tag", "org.merapi.testproc.TypeTag"})
-@SupportedOptions({"tag.init", "tag.old", "tag.banner", "tag.lookup", "tag.inspect", "tag.package", "tag.write", "tag.log", "tag.tee", "tag.read", "tag.reopen"})
+@SupportedOptions({"tag.init", "tag.old", "tag.banner", "tag.lookup", "tag.inspect", "tag.package", "tag.write", "tag.log", "tag.tee", "tag.read", "tag.reopen", "tag.elements"})
 public final class TagProcessor extends AbstractProcessor {
     @Override
     public synchronized void init(ProcessingEnvironment env) {
@@ -42,6 +42,18 @@ public final class TagProcessor extends AbstractProcessor {
         if (lookup != null) {
             env.getMessager().printMessage(Diagnostic.Kind.NOTE,
                     "tag lookup " + lookup + " " + (env.getElementUtils().getTypeElement(lookup) != null));
+        }
+        if (env.getOptions().containsKey("tag.elements")) {
+            Object elements = env.getElementUtils();
+            boolean fast = false;
+            try {
+                java.lang.reflect.Field field = elements.getClass().getDeclaredField("fast");
+                field.setAccessible(true);
+                fast = field.getBoolean(elements);
+            } catch (Throwable e) {
+            }
+            env.getMessager().printMessage(Diagnostic.Kind.NOTE,
+                    "tag elements " + elements.getClass().getName() + " " + fast);
         }
         String inspect = env.getOptions().get("tag.inspect");
         if (inspect != null) {

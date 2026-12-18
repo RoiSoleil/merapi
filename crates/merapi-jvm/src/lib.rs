@@ -329,7 +329,30 @@ fn compiler_packages() -> impl Iterator<Item = &'static str> {
     })
 }
 
-static ATTACHED_BRIDGE: OnceLock<Mutex<Option<(usize, GlobalRef)>>> = OnceLock::new();
+static ATTACHED_BRIDGE: OnceLock<Mutex<Option<(usize, i64, GlobalRef)>>> = OnceLock::new();
+
+fn jvm_generation(env: &mut JNIEnv) -> i64 {
+    let read = |env: &mut JNIEnv| -> jni::errors::Result<i64> {
+        let bean = env
+            .call_static_method(
+                "java/lang/management/ManagementFactory",
+                "getRuntimeMXBean",
+                "()Ljava/lang/management/RuntimeMXBean;",
+                &[],
+            )?
+            .l()?;
+        let started = env.call_method(&bean, "getStartTime", "()J", &[])?.j()?;
+        env.delete_local_ref(bean)?;
+        Ok(started)
+    };
+    match read(env) {
+        Ok(value) => value,
+        Err(_) => {
+            let _ = env.exception_clear();
+            0
+        }
+    }
+}
 
 fn attached_bridge(
     env: &mut JNIEnv,
@@ -360,12 +383,17 @@ fn attached_bridge(
     }
     let vm = env.get_java_vm()?;
     let id = vm.get_java_vm_pointer() as usize;
+    let generation = jvm_generation(env);
     let cache = ATTACHED_BRIDGE.get_or_init(|| Mutex::new(None));
     let mut held = cache.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((cached, loader)) = held.as_ref()
+    if let Some((cached, cached_generation, loader)) = held.as_ref()
         && *cached == id
+        && *cached_generation == generation
     {
         return env.new_global_ref(loader.as_obj());
+    }
+    if let Some((_, _, old)) = held.take() {
+        std::mem::forget(old);
     }
     let system = system_loader(env)?;
     let defining = env.new_object(
@@ -400,7 +428,7 @@ fn attached_bridge(
     }
     register_callbacks(env, &loader)?;
     let result = env.new_global_ref(loader.as_obj())?;
-    *held = Some((id, loader));
+    *held = Some((id, generation, loader));
     Ok(result)
 }
 

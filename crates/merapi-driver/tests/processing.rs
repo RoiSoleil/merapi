@@ -1288,30 +1288,27 @@ fn probe_installs_fast_elements_in_the_forked_host() {
         .unwrap();
     assert!(status.success());
     let class_path = join_class_path(&[&dep_cls, &processors]);
-    let output = merapi(
-        root,
-        &jdk,
-        &["--mode=javac", "--times", "-J-Dmerapi.probe.test=true"],
-    )
-    .arg("-proc:full")
-    .arg("--release")
-    .arg("17")
-    .arg("-d")
-    .arg("gate-out")
-    .arg("-processorpath")
-    .arg(&processors)
-    .arg("-cp")
-    .arg(&class_path)
-    .arg("-processor")
-    .arg("org.merapi.testproc.TagProcessor")
-    .arg("-Atag.lookup=dep.Type")
-    .arg("src/p/A.java")
-    .output()
-    .unwrap();
+    let output = merapi(root, &jdk, &["--mode=javac", "--times"])
+        .arg("-proc:full")
+        .arg("--release")
+        .arg("17")
+        .arg("-d")
+        .arg("gate-out")
+        .arg("-processorpath")
+        .arg(&processors)
+        .arg("-cp")
+        .arg(&class_path)
+        .arg("-processor")
+        .arg("org.merapi.testproc.TagProcessor")
+        .arg("-Atag.lookup=dep.Type")
+        .arg("-Atag.elements")
+        .arg("src/p/A.java")
+        .output()
+        .unwrap();
     let stderr = text(&output.stderr);
     assert!(output.status.success(), "{stderr}");
     assert!(
-        stderr.contains("[merapi-probe] fast-elements fast=true"),
+        stderr.contains("tag elements org.merapi.bridge.Host$FastElements true"),
         "FastElements was not installed in the forked host: {stderr}"
     );
     assert!(stderr.contains("tag lookup dep.Type true"), "{stderr}");

@@ -287,7 +287,7 @@ fn processors_run_in_the_calling_jvm() {
     );
     assert!(
         attached.contains(
-            "probe0 true true false true true probe1 true true false true true marker true cache true\n"
+            "probe0 true true false true true probe1 true true false true true cache true\n"
         ),
         "{attached}"
     );

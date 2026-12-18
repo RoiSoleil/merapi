@@ -6,10 +6,14 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.channels.FileChannel;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -23,6 +27,7 @@ import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.Manifest;
+import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -111,6 +116,21 @@ final class ClasspathIndex {
 
     private record ByteKey(JarKey jar, String entry) {}
 
+    private record ZipChangeKey(long offset, long size, long entries, long crc) {}
+
+    static final class Session {
+        private final Map<Path, Object> fallbackKeys = new java.util.HashMap<>();
+
+        Object fallbackKey(Path path) {
+            if (fallbackKeys.containsKey(path)) {
+                return fallbackKeys.get(path);
+            }
+            Object key = zipChangeKey(path);
+            fallbackKeys.put(path, key);
+            return key;
+        }
+    }
+
     private static final class JarIndex {
         final LinkedHashMap<String, String> classes;
         final Set<String> sources;
@@ -133,12 +153,12 @@ final class ClasspathIndex {
         final Object fileKey;
         final Object changeKey;
 
-        CtSymKey(Path path, BasicFileAttributes attrs) {
+        CtSymKey(Path path, BasicFileAttributes attrs, Object changeKey) {
             this.path = path;
             this.size = attrs.size();
             this.modified = attrs.lastModifiedTime().toInstant();
             this.fileKey = attrs.fileKey();
-            this.changeKey = changeTime(path);
+            this.changeKey = changeKey;
         }
 
         @Override
@@ -182,11 +202,12 @@ final class ClasspathIndex {
     private static CtSymKey ctSymKey;
     private static CtSymIndex ctSymIndex;
     private static volatile Set<String> bootPackages;
+    private static volatile Boolean unixCtime;
     private static final Object LOCK = new Object();
 
     private ClasspathIndex() {}
 
-    static Lookup find(List<Path> classpath, String className, int version) {
+    static Lookup find(Session session, List<Path> classpath, String className, int version) {
         String relative = className.replace('.', '/') + ".class";
         List<String> sourceCandidates = sourceCandidates(className);
         Entry found = null;
@@ -221,7 +242,7 @@ final class ClasspathIndex {
                 }
                 Path real = entry.toRealPath();
                 int effective = versionFor(entry, version);
-                JarKey key = key(real, attrs, effective);
+                JarKey key = key(session, real, attrs, effective);
                 JarIndex index = index(key, real);
                 if (index == null) {
                     return new Lookup(null, false);
@@ -254,7 +275,7 @@ final class ClasspathIndex {
         return new Lookup(found, true);
     }
 
-    static Existence nestedExists(List<Path> classpath, String className, int version) {
+    static Existence nestedExists(Session session, List<Path> classpath, String className, int version) {
         List<String> variants = nestedVariants(className);
         List<String> sourceCandidates = sourceCandidates(className);
         boolean complete = true;
@@ -286,7 +307,7 @@ final class ClasspathIndex {
                 }
                 Path real = entry.toRealPath();
                 int effective = versionFor(entry, version);
-                JarKey key = key(real, attrs, effective);
+                JarKey key = key(session, real, attrs, effective);
                 JarIndex index = index(key, real);
                 if (index == null) {
                     complete = false;
@@ -311,7 +332,7 @@ final class ClasspathIndex {
         return complete ? Existence.ABSENT : Existence.UNKNOWN;
     }
 
-    static PackageResult packageClasses(List<Path> classpath, String packageName, int version) {
+    static PackageResult packageClasses(Session session, List<Path> classpath, String packageName, int version) {
         String prefix = packageName.isEmpty() ? "" : packageName.replace('.', '/') + "/";
         LinkedHashMap<String, Entry> classes = new LinkedHashMap<>();
         Entry packageInfo = null;
@@ -369,7 +390,7 @@ final class ClasspathIndex {
                 }
                 Path real = entry.toRealPath();
                 int effective = versionFor(entry, version);
-                JarKey key = key(real, attrs, effective);
+                JarKey key = key(session, real, attrs, effective);
                 JarIndex index = index(key, real);
                 if (index == null) {
                     return PackageResult.fallback();
@@ -436,8 +457,8 @@ final class ClasspathIndex {
         return packages.contains(packageName);
     }
 
-    static boolean ctSymContains(Path ctSym, String className) {
-        CtSymIndex index = ctSymIndex(ctSym);
+    static boolean ctSymContains(Session session, Path ctSym, String className) {
+        CtSymIndex index = ctSymIndex(session, ctSym);
         if (index == null) {
             return false;
         }
@@ -454,19 +475,19 @@ final class ClasspathIndex {
         return false;
     }
 
-    static boolean ctSymContainsPackage(Path ctSym, String packageName) {
-        CtSymIndex index = ctSymIndex(ctSym);
+    static boolean ctSymContainsPackage(Session session, Path ctSym, String packageName) {
+        CtSymIndex index = ctSymIndex(session, ctSym);
         return index != null && index.packages.contains(packageName);
     }
 
-    private static CtSymIndex ctSymIndex(Path ctSym) {
+    private static CtSymIndex ctSymIndex(Session session, Path ctSym) {
         try {
             BasicFileAttributes attrs = Files.readAttributes(ctSym, BasicFileAttributes.class);
             if (!attrs.isRegularFile()) {
                 return null;
             }
             Path real = ctSym.toRealPath();
-            CtSymKey key = new CtSymKey(real, attrs);
+            CtSymKey key = new CtSymKey(real, attrs, changeTime(session, real));
             synchronized (LOCK) {
                 if (key.equals(ctSymKey)) {
                     return ctSymIndex;
@@ -573,16 +594,93 @@ final class ClasspathIndex {
         return 0;
     }
 
-    private static JarKey key(Path real, BasicFileAttributes attrs, int version) {
+    private static JarKey key(Session session, Path real, BasicFileAttributes attrs, int version) {
         return new JarKey(real, attrs.size(), attrs.lastModifiedTime().toInstant(),
-                attrs.fileKey(), changeTime(real), version);
+                attrs.fileKey(), changeTime(session, real), version);
     }
 
-    private static Object changeTime(Path path) {
-        try {
-            return Files.getAttribute(path, "unix:ctime");
+    private static Object changeTime(Session session, Path path) {
+        if (!Boolean.FALSE.equals(unixCtime)) {
+            try {
+                Object value = Files.getAttribute(path, "unix:ctime");
+                unixCtime = Boolean.TRUE;
+                return value;
+            } catch (IOException e) {
+                return session.fallbackKey(path);
+            } catch (RuntimeException e) {
+                unixCtime = Boolean.FALSE;
+            }
+        }
+        return session.fallbackKey(path);
+    }
+
+    private static Object zipChangeKey(Path path) {
+        try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
+            long size = channel.size();
+            if (size < 22) {
+                return null;
+            }
+            int tailSize = (int) Math.min(size, 65557);
+            ByteBuffer tail = ByteBuffer.allocate(tailSize).order(ByteOrder.LITTLE_ENDIAN);
+            readFully(channel, tail, size - tailSize);
+            int eocd = -1;
+            for (int i = tailSize - 22; i >= 0; i--) {
+                if (tail.getInt(i) == 0x06054b50
+                        && i + 22 + (tail.getShort(i + 20) & 0xffff) == tailSize) {
+                    eocd = i;
+                    break;
+                }
+            }
+            if (eocd < 0) {
+                return null;
+            }
+            long entries = tail.getShort(eocd + 10) & 0xffff;
+            long cdSize = tail.getInt(eocd + 12) & 0xffffffffL;
+            long cdOffset = tail.getInt(eocd + 16) & 0xffffffffL;
+            if (entries == 0xffff || cdSize == 0xffffffffL || cdOffset == 0xffffffffL) {
+                if (eocd < 20 || tail.getInt(eocd - 20) != 0x07064b50) {
+                    return null;
+                }
+                long zip64Offset = tail.getLong(eocd - 12);
+                if (zip64Offset < 0 || zip64Offset + 56 > size) {
+                    return null;
+                }
+                ByteBuffer record = ByteBuffer.allocate(56).order(ByteOrder.LITTLE_ENDIAN);
+                readFully(channel, record, zip64Offset);
+                if (record.getInt(0) != 0x06064b50) {
+                    return null;
+                }
+                entries = record.getLong(32);
+                cdSize = record.getLong(40);
+                cdOffset = record.getLong(48);
+            }
+            if (cdOffset < 0 || cdSize < 0 || cdOffset + cdSize > size) {
+                return null;
+            }
+            CRC32 crc = new CRC32();
+            ByteBuffer buffer = ByteBuffer.allocate(8192);
+            long position = cdOffset;
+            long remaining = cdSize;
+            while (remaining > 0) {
+                int chunk = (int) Math.min(buffer.capacity(), remaining);
+                buffer.clear().limit(chunk);
+                readFully(channel, buffer, position);
+                crc.update(buffer.array(), 0, chunk);
+                position += chunk;
+                remaining -= chunk;
+            }
+            return new ZipChangeKey(cdOffset, cdSize, entries, crc.getValue());
         } catch (IOException | RuntimeException e) {
             return null;
+        }
+    }
+
+    private static void readFully(FileChannel channel, ByteBuffer buffer, long position) throws IOException {
+        while (buffer.hasRemaining()) {
+            int read = channel.read(buffer, position + buffer.position());
+            if (read <= 0) {
+                throw new IOException("short read");
+            }
         }
     }
 

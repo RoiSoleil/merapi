@@ -623,9 +623,6 @@ public final class Host {
         try {
             context.put(JavacElements.class, (com.sun.tools.javac.util.Context.Factory<JavacElements>) c -> {
                 FastElements elements = new FastElements(c, standard, present);
-                if (Boolean.getBoolean("merapi.probe.test")) {
-                    System.err.println("[merapi-probe] fast-elements fast=" + elements.fast);
-                }
                 return elements;
             });
         } catch (Throwable e) {
@@ -772,6 +769,7 @@ public final class Host {
         private final boolean release;
         private final int version;
         private final Path ctSym;
+        private final ClasspathIndex.Session session = new ClasspathIndex.Session();
         private List<Path> classpath;
         private boolean loaded;
         private boolean entered;
@@ -942,14 +940,20 @@ public final class Host {
         }
 
         private boolean platformClass(String name) {
+            if (release && ctSym != null && ClasspathIndex.ctSymContains(session, ctSym, name)) {
+                return true;
+            }
+            ClassLoader loader = ClassLoader.getSystemClassLoader();
             for (String binary : binaryNames(name)) {
                 try {
-                    Class.forName(binary, false, ClassLoader.getSystemClassLoader());
-                    return true;
+                    Module module = Class.forName(binary, false, loader).getModule();
+                    if (module.isNamed() && ModuleLayer.boot().modules().contains(module)) {
+                        return true;
+                    }
                 } catch (ClassNotFoundException | LinkageError | RuntimeException e) {
                 }
             }
-            return release && ctSym != null && ClasspathIndex.ctSymContains(ctSym, name);
+            return false;
         }
 
         private static String packageName(String name) {
@@ -964,7 +968,7 @@ public final class Host {
             if (ClasspathIndex.bootPackage(packageName)) {
                 return true;
             }
-            return release && ctSym != null && ClasspathIndex.ctSymContainsPackage(ctSym, packageName);
+            return release && ctSym != null && ClasspathIndex.ctSymContainsPackage(session, ctSym, packageName);
         }
 
         private void ensurePackageCompleter(Symbol.PackageSymbol pkg) {
@@ -982,7 +986,7 @@ public final class Host {
                 if (paths != null && fast) {
                     try {
                         ClasspathIndex.PackageResult result =
-                                ClasspathIndex.packageClasses(paths, p.fullname.toString(), version);
+                                ClasspathIndex.packageClasses(session, paths, p.fullname.toString(), version);
                         if (!result.fallback) {
                             populatePackage(p, result);
                             done = true;
@@ -1100,7 +1104,7 @@ public final class Host {
             List<Path> paths = classpath();
             if (paths != null) {
                 try {
-                    ClasspathIndex.Lookup lookup = ClasspathIndex.find(paths, text, version);
+                    ClasspathIndex.Lookup lookup = ClasspathIndex.find(session, paths, text, version);
                     if (lookup.entry != null) {
                         Symbol.ClassSymbol symbol = symbol(text, lookup.entry);
                         if (symbol != null) {
@@ -1119,7 +1123,7 @@ public final class Host {
                 }
             }
             if (paths != null && !release && unbound) {
-                ClasspathIndex.Existence nested = ClasspathIndex.nestedExists(paths, text, version);
+                ClasspathIndex.Existence nested = ClasspathIndex.nestedExists(session, paths, text, version);
                 if (nested == ClasspathIndex.Existence.ABSENT) {
                     return null;
                 }
