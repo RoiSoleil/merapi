@@ -22339,6 +22339,215 @@ Sub.Missing cannot be resolved to a type
 }
 
 #[test]
+fn foreach_invalid_argument_arity_like_ecj() {
+    ecj_exact(
+        r#"class Sub { static class Plain {} static class Inner<X> {} }
+class T {
+    void a(Iterable<String> it) { for (Sub.Plain<Missing> x : it) {} }
+    void b(Iterable<String> it) { for (Missing<String> x : it) {} }
+    void c(Iterable<String> it) { for (String<Missing> x : it) {} }
+    void d(Iterable<String> it) { for (Object<Missing> x : it) {} }
+    void e(Iterable<String> it) { for (Sub.Plain<Missing<String>> x : it) {} }
+    void f(Iterable<String> it) { for (Sub.Inner<Missing, Missing> x : it) {} }
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 3)
+	void a(Iterable<String> it) { for (Sub.Plain<Missing> x : it) {} }
+	                                   ^^^^^^^^^
+The type Sub.Plain is not generic; it cannot be parameterized with arguments <Missing>
+----------
+2. ERROR in T.java (at line 3)
+	void a(Iterable<String> it) { for (Sub.Plain<Missing> x : it) {} }
+	                                             ^^^^^^^
+Missing cannot be resolved to a type
+----------
+3. ERROR in T.java (at line 3)
+	void a(Iterable<String> it) { for (Sub.Plain<Missing> x : it) {} }
+	                                                          ^^
+Type mismatch: cannot convert from element type String to Sub.Plain
+----------
+4. ERROR in T.java (at line 4)
+	void b(Iterable<String> it) { for (Missing<String> x : it) {} }
+	                                   ^^^^^^^
+Missing cannot be resolved to a type
+----------
+5. ERROR in T.java (at line 4)
+	void b(Iterable<String> it) { for (Missing<String> x : it) {} }
+	                                                       ^^
+Type mismatch: cannot convert from element type String to Missing
+----------
+6. ERROR in T.java (at line 5)
+	void c(Iterable<String> it) { for (String<Missing> x : it) {} }
+	                                   ^^^^^^
+The type String is not generic; it cannot be parameterized with arguments <Missing>
+----------
+7. ERROR in T.java (at line 5)
+	void c(Iterable<String> it) { for (String<Missing> x : it) {} }
+	                                          ^^^^^^^
+Missing cannot be resolved to a type
+----------
+8. ERROR in T.java (at line 6)
+	void d(Iterable<String> it) { for (Object<Missing> x : it) {} }
+	                                   ^^^^^^
+The type Object is not generic; it cannot be parameterized with arguments <Missing>
+----------
+9. ERROR in T.java (at line 6)
+	void d(Iterable<String> it) { for (Object<Missing> x : it) {} }
+	                                          ^^^^^^^
+Missing cannot be resolved to a type
+----------
+10. ERROR in T.java (at line 7)
+	void e(Iterable<String> it) { for (Sub.Plain<Missing<String>> x : it) {} }
+	                                   ^^^^^^^^^
+The type Sub.Plain is not generic; it cannot be parameterized with arguments <Missing<String>>
+----------
+11. ERROR in T.java (at line 7)
+	void e(Iterable<String> it) { for (Sub.Plain<Missing<String>> x : it) {} }
+	                                             ^^^^^^^
+Missing cannot be resolved to a type
+----------
+12. ERROR in T.java (at line 7)
+	void e(Iterable<String> it) { for (Sub.Plain<Missing<String>> x : it) {} }
+	                                                                  ^^
+Type mismatch: cannot convert from element type String to Sub.Plain
+----------
+13. ERROR in T.java (at line 8)
+	void f(Iterable<String> it) { for (Sub.Inner<Missing, Missing> x : it) {} }
+	                                   ^^^^^^^^^
+Incorrect number of arguments for type Sub.Inner<X>; it cannot be parameterized with arguments <Missing, Missing>
+----------
+14. ERROR in T.java (at line 8)
+	void f(Iterable<String> it) { for (Sub.Inner<Missing, Missing> x : it) {} }
+	                                             ^^^^^^^
+Missing cannot be resolved to a type
+----------
+15. ERROR in T.java (at line 8)
+	void f(Iterable<String> it) { for (Sub.Inner<Missing, Missing> x : it) {} }
+	                                                      ^^^^^^^
+Missing cannot be resolved to a type
+----------
+16. ERROR in T.java (at line 8)
+	void f(Iterable<String> it) { for (Sub.Inner<Missing, Missing> x : it) {} }
+	                                                                   ^^
+Type mismatch: cannot convert from element type String to Sub.Inner<X>
+----------
+16 problems (16 errors)
+"#,
+    );
+}
+
+#[test]
+fn fused_throws_final_and_static_residuals_like_ecj() {
+    ecj_exact(
+        r#"class Sub { static class Inner<X> {} }
+class T {
+    void m() throws java.util.List<Sub.Inner<>> {} final {} void n() {}
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 3)
+	void m() throws java.util.List<Sub.Inner<>> {} final {} void n() {}
+	                                        ^
+Syntax error on token "<", ? expected after this token
+----------
+2. ERROR in T.java (at line 3)
+	void m() throws java.util.List<Sub.Inner<>> {} final {} void n() {}
+	                                            ^
+Syntax error, insert "}" to complete MethodBody
+----------
+2 problems (2 errors)
+"#,
+    );
+    ecj_exact(
+        r#"class Sub { static class Inner<X> {} }
+class T {
+    void m() throws java.util.List<Sub.Inner<>> {} static { int z = 0; } final {}
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 3)
+	void m() throws java.util.List<Sub.Inner<>> {} static { int z = 0; } final {}
+	                                        ^
+Syntax error on token "<", ? expected after this token
+----------
+2. ERROR in T.java (at line 3)
+	void m() throws java.util.List<Sub.Inner<>> {} static { int z = 0; } final {}
+	                                             ^^^^^^^^
+Syntax error on tokens, delete these tokens
+----------
+3. ERROR in T.java (at line 3)
+	void m() throws java.util.List<Sub.Inner<>> {} static { int z = 0; } final {}
+	                                                                   ^
+Syntax error, insert "}" to complete MethodBody
+----------
+4. ERROR in T.java (at line 3)
+	void m() throws java.util.List<Sub.Inner<>> {} static { int z = 0; } final {}
+	                                                                   ^
+Syntax error on token "}", delete this token
+----------
+5. ERROR in T.java (at line 3)
+	void m() throws java.util.List<Sub.Inner<>> {} static { int z = 0; } final {}
+	                                                                     ^^^^^
+Syntax error, insert "Identifier" to complete CompactConstructorHeader
+----------
+5 problems (5 errors)
+"#,
+    );
+    ecj_exact(
+        r#"class Sub { static class Inner<X> {} }
+interface I { default void m() throws java.util.List<Sub.Inner<>> {} static { int z = 0; } void n(); }
+"#,
+        r#"----------
+1. ERROR in T.java (at line 2)
+	interface I { default void m() throws java.util.List<Sub.Inner<>> {} static { int z = 0; } void n(); }
+	                                                              ^
+Syntax error on token "<", ? expected after this token
+----------
+2. ERROR in T.java (at line 2)
+	interface I { default void m() throws java.util.List<Sub.Inner<>> {} static { int z = 0; } void n(); }
+	                                                                   ^^^^^^^^
+Syntax error on tokens, delete these tokens
+----------
+3. ERROR in T.java (at line 2)
+	interface I { default void m() throws java.util.List<Sub.Inner<>> {} static { int z = 0; } void n(); }
+	                                                                                         ^
+Syntax error, insert "}" to complete MethodBody
+----------
+4. ERROR in T.java (at line 2)
+	interface I { default void m() throws java.util.List<Sub.Inner<>> {} static { int z = 0; } void n(); }
+	                                                                                         ^
+Syntax error on token "}", delete this token
+----------
+4 problems (4 errors)
+"#,
+    );
+    ecj_exact(
+        r#"class Sub { static class Inner<X> {} }
+interface I { default void m() throws java.util.List<Sub.Inner<>> {} static {} void n(); }
+"#,
+        r#"----------
+1. ERROR in T.java (at line 2)
+	interface I { default void m() throws java.util.List<Sub.Inner<>> {} static {} void n(); }
+	                                                              ^
+Syntax error on token "<", ? expected after this token
+----------
+2. ERROR in T.java (at line 2)
+	interface I { default void m() throws java.util.List<Sub.Inner<>> {} static {} void n(); }
+	                                                                  ^
+Syntax error, insert "}" to complete MethodBody
+----------
+3. ERROR in T.java (at line 2)
+	interface I { default void m() throws java.util.List<Sub.Inner<>> {} static {} void n(); }
+	                                                                             ^
+Syntax error on token "}", delete this token
+----------
+3 problems (3 errors)
+"#,
+    );
+}
+
+#[test]
 fn fused_throws_modified_type_member_recovery_like_ecj() {
     ecj_exact(
         r#"class Sub { static class Inner<X> {} }
@@ -22416,7 +22625,7 @@ fn fused_throws_field_final_block_keeps_class_body_recovery_like_ecj() {
                 "Syntax error, insert \"}\" to complete ClassBody",
                 "Syntax error on token \"<\", ? expected after this token",
                 "Syntax error on token \"}\", delete this token",
-                "Syntax error on token \"{\", delete this token",
+                "Syntax error, insert \"enum Identifier\" to complete EnumHeader",
             ],
             "{member}: {lines:?}"
         );
@@ -22435,14 +22644,12 @@ fn fused_throws_interface_static_block_has_single_delete_like_ecj() {
     let nonempty = [
         "Syntax error on token \"<\", ? expected after this token",
         "Syntax error on tokens, delete these tokens",
-        "The interface I cannot define an initializer",
         "Syntax error, insert \"}\" to complete MethodBody",
         "Syntax error on token \"}\", delete this token",
     ];
     let empty = [
         "Syntax error on token \"<\", ? expected after this token",
         "Syntax error, insert \"}\" to complete MethodBody",
-        "The interface I cannot define an initializer",
         "Syntax error on token \"}\", delete this token",
     ];
     for (source, expected) in [

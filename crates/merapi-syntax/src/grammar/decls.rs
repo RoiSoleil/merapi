@@ -710,6 +710,7 @@ fn class_body_loop(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
     let saved_member_anchor = p.ecj_last_member_anchor.take();
     let saved_block_deferred = std::mem::replace(&mut p.ecj_instance_block_deferred, false);
     let saved_throws_done = std::mem::replace(&mut p.ecj_throws_done, false);
+    let saved_throws_enum_header = std::mem::replace(&mut p.ecj_throws_enum_header, false);
     let saved_second_static_eof = p.ecj_second_static_eof.take();
     let frame_pushed = ctx.kind != BodyKind::TopLevel;
     if frame_pushed {
@@ -871,6 +872,7 @@ fn class_body_loop(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
     p.ecj_last_member_anchor = saved_member_anchor;
     p.ecj_instance_block_deferred = saved_block_deferred;
     p.ecj_throws_done = saved_throws_done;
+    p.ecj_throws_enum_header = saved_throws_enum_header;
     p.ecj_second_static_eof = saved_second_static_eof;
     m.complete(p, CLASS_BODY);
 }
@@ -932,6 +934,7 @@ fn enum_body_loop(p: &mut Parser<'_>, name: Option<&str>) {
     let saved_member_anchor = p.ecj_last_member_anchor.take();
     let saved_block_deferred = std::mem::replace(&mut p.ecj_instance_block_deferred, false);
     let saved_throws_done = std::mem::replace(&mut p.ecj_throws_done, false);
+    let saved_throws_enum_header = std::mem::replace(&mut p.ecj_throws_enum_header, false);
     let saved_second_static_eof = p.ecj_second_static_eof.take();
     let errors_before = p.errors.len();
     let ctx = BodyCtx {
@@ -1034,6 +1037,7 @@ fn enum_body_loop(p: &mut Parser<'_>, name: Option<&str>) {
     p.ecj_last_member_anchor = saved_member_anchor;
     p.ecj_instance_block_deferred = saved_block_deferred;
     p.ecj_throws_done = saved_throws_done;
+    p.ecj_throws_enum_header = saved_throws_enum_header;
     p.ecj_second_static_eof = saved_second_static_eof;
     m.complete(p, ENUM_BODY);
 }
@@ -1077,6 +1081,38 @@ fn enum_constant(p: &mut Parser<'_>) {
     } else {
         m.complete(p, ERROR);
     }
+}
+
+fn ecj_final_block_member(p: &Parser<'_>) -> Option<(usize, usize)> {
+    if !p.ecj {
+        return None;
+    }
+    let mut n = 0;
+    let mut final_idx = None;
+    loop {
+        if p.nth_at(n, AT) && !p.nth_at(n + 1, INTERFACE_KW) {
+            let next = super::types::skip_annotations(p, n);
+            if next == n {
+                break;
+            }
+            n = next;
+            continue;
+        }
+        let kind = p.nth(n);
+        if !super::MODIFIER_KEYWORDS.contains(kind) {
+            break;
+        }
+        if kind == FINAL_KW && final_idx.is_none() {
+            final_idx = Some(n);
+        }
+        n += 1;
+    }
+    let final_idx = final_idx?;
+    if !p.nth_at(n, L_BRACE) {
+        return None;
+    }
+    let after = ecj_skip_braces(p, n)?;
+    Some((final_idx, after))
 }
 
 fn member(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
@@ -1170,6 +1206,25 @@ fn member(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
     } else {
         None
     };
+    if let Some((final_idx, after)) = ecj_final_block_member(p) {
+        let anchor = p.nth_range(final_idx);
+        if p.ecj_throws_enum_header
+            || matches!(
+                ctx.kind,
+                BodyKind::Interface | BodyKind::Annotation | BodyKind::TopLevel
+            )
+        {
+            push_insert_to_complete(p, anchor, "enum Identifier", "EnumHeader");
+        } else {
+            push_insert_to_complete(p, anchor, "Identifier", "CompactConstructorHeader");
+        }
+        let t = p.start();
+        for _ in 0..after {
+            p.bump_any();
+        }
+        t.complete(p, ERROR);
+        return;
+    }
     let m = p.start();
     let mods = modifiers(p);
     if is_declaration(p) {
@@ -2800,6 +2855,7 @@ fn method_declarator_rest(
                 .any(|(_, error)| super::types::fused_diamond_error(error));
     }
     let mut skip_final_block = false;
+    let mut skip_after_body: Option<usize> = None;
     if fused_throws
         && p.ecj
         && !is_constructor
@@ -2840,6 +2896,9 @@ fn method_declarator_rest(
             {
                 push_delete_token(p, p.nth_range(static_close), "}");
             }
+            if matches!(body_kind, BodyKind::Interface | BodyKind::Annotation) {
+                skip_after_body = Some(after_static - next);
+            }
         } else if let Some(recovery) = ecj_throws_method_body_recovery(p, next) {
             push_delete_token(p, p.nth_range(body_close), "}");
             p.push_error_force_args(
@@ -2855,6 +2914,17 @@ fn method_declarator_rest(
                     push_delete_token(p, p.nth_range(static_close), "}");
                 }
             }
+        } else if p.nth(next) == FINAL_KW
+            && p.nth_at(next + 1, L_BRACE)
+            && let Some(after_final) = ecj_skip_braces(p, next + 1)
+            && ecj_throws_static_method_duplicate(p, after_final)
+        {
+            p.push_error_force_args(
+                p.nth_range(0),
+                messages::INSERT_TO_COMPLETE,
+                vec!["}".to_string(), "MethodBody".to_string()],
+            );
+            skip_after_body = Some(after_final - next);
         } else if p.nth(next) == FINAL_KW
             && p.nth_at(next + 1, L_BRACE)
             && let Some(after_final) = ecj_skip_braces(p, next + 1)
@@ -2890,10 +2960,18 @@ fn method_declarator_rest(
                 body_close
             };
             push_delete_token(p, p.nth_range(del_idx), "}");
+            p.ecj_throws_enum_header = true;
         }
     }
     if p.at(L_BRACE) {
         block_named(p, "MethodBody", "MethodBody");
+        if let Some(count) = skip_after_body.take() {
+            let t = p.start();
+            for _ in 0..count {
+                p.bump_any();
+            }
+            t.complete(p, ERROR);
+        }
         if skip_final_block && p.at(FINAL_KW) && p.nth_at(1, L_BRACE) {
             let t = p.start();
             p.bump(FINAL_KW);

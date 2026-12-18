@@ -189,6 +189,7 @@ pub(crate) struct Parser<'t> {
     pub(crate) ecj_last_member_anchor: Option<TextRange>,
     pub(crate) ecj_instance_block_deferred: bool,
     pub(crate) ecj_throws_done: bool,
+    pub(crate) ecj_throws_enum_header: bool,
     pub(crate) ecj_second_static_eof: Option<TextRange>,
     pub(crate) ecj_initializer_depth: Option<u32>,
     ecj_brace_balance: Option<i64>,
@@ -244,6 +245,7 @@ pub(crate) struct ParserSnapshot {
     ecj_last_member_anchor: Option<TextRange>,
     ecj_instance_block_deferred: bool,
     ecj_throws_done: bool,
+    ecj_throws_enum_header: bool,
     ecj_second_static_eof: Option<TextRange>,
     ecj_initializer_depth: Option<u32>,
     error_end: Option<usize>,
@@ -388,6 +390,7 @@ impl<'t> Parser<'t> {
             ecj_last_member_anchor: None,
             ecj_instance_block_deferred: false,
             ecj_throws_done: false,
+            ecj_throws_enum_header: false,
             ecj_second_static_eof: None,
             ecj_initializer_depth: None,
             ecj_brace_balance: None,
@@ -917,6 +920,7 @@ impl<'t> Parser<'t> {
             ecj_last_member_anchor: self.ecj_last_member_anchor,
             ecj_instance_block_deferred: self.ecj_instance_block_deferred,
             ecj_throws_done: self.ecj_throws_done,
+            ecj_throws_enum_header: self.ecj_throws_enum_header,
             ecj_second_static_eof: self.ecj_second_static_eof,
             ecj_initializer_depth: self.ecj_initializer_depth,
             error_end: self.error_end,
@@ -973,6 +977,7 @@ impl<'t> Parser<'t> {
         self.ecj_last_member_anchor = s.ecj_last_member_anchor;
         self.ecj_instance_block_deferred = s.ecj_instance_block_deferred;
         self.ecj_throws_done = s.ecj_throws_done;
+        self.ecj_throws_enum_header = s.ecj_throws_enum_header;
         self.ecj_second_static_eof = s.ecj_second_static_eof;
         self.ecj_initializer_depth = s.ecj_initializer_depth;
         self.error_end = s.error_end;

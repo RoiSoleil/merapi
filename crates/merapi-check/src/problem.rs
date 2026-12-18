@@ -1117,6 +1117,223 @@ fn resolved_qualified_internal(
     None
 }
 
+fn strip_type_annotations(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '@' {
+            i += 1;
+            while i < chars.len()
+                && (chars[i].is_alphanumeric()
+                    || chars[i] == '.'
+                    || chars[i] == '_'
+                    || chars[i] == '$')
+            {
+                i += 1;
+            }
+            let mut probe = i;
+            while probe < chars.len() && chars[probe].is_whitespace() {
+                probe += 1;
+            }
+            if probe < chars.len() && chars[probe] == '(' {
+                i = probe;
+                let mut depth = 0;
+                while i < chars.len() {
+                    if chars[i] == '(' {
+                        depth += 1;
+                    } else if chars[i] == ')' {
+                        depth -= 1;
+                        if depth == 0 {
+                            i += 1;
+                            break;
+                        }
+                    }
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+fn cut_bound_intersection(text: &str) -> &str {
+    let mut depth = 0usize;
+    for (i, ch) in text.char_indices() {
+        match ch {
+            '<' => depth += 1,
+            '>' => depth = depth.saturating_sub(1),
+            '&' | '|' if depth == 0 => return &text[..i],
+            _ => {}
+        }
+    }
+    text
+}
+
+fn split_type_args(text: &str) -> Option<(&str, Vec<String>, bool)> {
+    let mut depth = 0usize;
+    let mut open = None;
+    let mut close = None;
+    for (i, ch) in text.char_indices() {
+        match ch {
+            '<' => {
+                if depth == 0 {
+                    open = Some(i);
+                }
+                depth += 1;
+            }
+            '>' => {
+                if depth == 0 {
+                    return None;
+                }
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(i);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    if depth != 0 {
+        return None;
+    }
+    let Some(open) = open else {
+        let base = text.trim();
+        if base.is_empty() || base.contains(['<', '>', ',']) {
+            return None;
+        }
+        return Some((base, Vec::new(), false));
+    };
+    let close = close?;
+    let base = text[..open].trim();
+    let rest = text[close + 1..].trim();
+    if base.is_empty() || !rest.is_empty() {
+        return None;
+    }
+    let inner = &text[open + 1..close];
+    if inner.trim().is_empty() {
+        return Some((base, Vec::new(), true));
+    }
+    let mut args = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (i, ch) in inner.char_indices() {
+        match ch {
+            '<' => depth += 1,
+            '>' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                args.push(inner[start..i].trim().to_string());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    args.push(inner[start..].trim().to_string());
+    Some((base, args, true))
+}
+
+fn bound_type_valid(
+    model: &Model,
+    imports: &Imports,
+    package: &str,
+    bounds: &FxHashMap<String, String>,
+    text: &str,
+    allow_primitive: bool,
+) -> bool {
+    let cleaned = strip_type_annotations(text);
+    let t = cleaned.trim();
+    if t.is_empty() {
+        return false;
+    }
+    if let Some(inner) = t.strip_suffix("[]").or_else(|| t.strip_suffix("...")) {
+        return bound_type_valid(model, imports, package, bounds, inner.trim_end(), true);
+    }
+    if matches!(
+        t,
+        "boolean" | "byte" | "char" | "short" | "int" | "long" | "float" | "double" | "void"
+    ) {
+        return allow_primitive;
+    }
+    if let Some(rest) = t.strip_prefix('?') {
+        let rest = rest.trim();
+        if rest.is_empty() {
+            return true;
+        }
+        let rest = rest
+            .strip_prefix("extends ")
+            .or_else(|| rest.strip_prefix("super "));
+        return match rest {
+            Some(bound) => bound_type_valid(model, imports, package, bounds, bound, false),
+            None => false,
+        };
+    }
+    let t = cut_bound_intersection(t).trim();
+    let Some((base, args, has_angle)) = split_type_args(t) else {
+        return false;
+    };
+    let name = base.trim();
+    if name.is_empty() {
+        return false;
+    }
+    if bounds.contains_key(name) {
+        return !has_angle;
+    }
+    if name.contains('.') {
+        if has_angle {
+            if args.is_empty()
+                || !args
+                    .iter()
+                    .all(|a| bound_type_valid(model, imports, package, bounds, a, false))
+            {
+                return false;
+            }
+            return resolved_qualified_internal(model, imports, package, t).is_some();
+        }
+        if resolved_qualified_internal(model, imports, package, t).is_some() {
+            return true;
+        }
+        let segments: Vec<String> = name.split('.').map(str::to_string).collect();
+        return !qualified_visible_prefix(model, imports, package, &segments);
+    }
+    if let Some(class) = simple_bound_class(model, imports, package, name) {
+        if !has_angle {
+            return true;
+        }
+        if args.is_empty() {
+            return false;
+        }
+        let params = model
+            .complete(class)
+            .map(|i| i.type_params.len())
+            .unwrap_or(0);
+        if params == 0 || params != args.len() {
+            return false;
+        }
+        return args
+            .iter()
+            .all(|a| bound_type_valid(model, imports, package, bounds, a, false));
+    }
+    if !has_angle || args.is_empty() {
+        return true;
+    }
+    args.iter()
+        .all(|a| bound_type_valid(model, imports, package, bounds, a, false))
+}
+
+fn bound_ecj_null(
+    model: &Model,
+    imports: &Imports,
+    package: &str,
+    bounds: &FxHashMap<String, String>,
+    text: &str,
+) -> bool {
+    !bound_type_valid(model, imports, package, bounds, text, false)
+}
+
 fn slot_erasure(
     model: &Model,
     imports: &Imports,
@@ -1153,6 +1370,9 @@ fn slot_erasure(
             )
         {
             if bound_dims > 0 {
+                return Some(format!("{prefix}Ljava/lang/Object;"));
+            }
+            if bound_ecj_null(model, imports, package, bounds, bound_text) {
                 return Some(format!("{prefix}Ljava/lang/Object;"));
             }
             if segments.len() == 1
