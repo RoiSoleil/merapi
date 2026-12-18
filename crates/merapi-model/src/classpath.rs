@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use merapi_jimage::Zip;
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::error::{Error, Result};
@@ -230,13 +230,18 @@ pub fn exact_file(dir: &Path, name: &str) -> Option<PathBuf> {
     .then_some(path)
 }
 
-pub(crate) struct Jar {
-    path: PathBuf,
-    zip: Zip,
+struct JarIndex {
     offsets: FxHashMap<Box<str>, u32>,
     packages: FxHashMap<Box<str>, Vec<Box<str>>>,
     entries: FxHashSet<Box<str>>,
     versioned: FxHashMap<Box<str>, Box<str>>,
+    bytes: usize,
+}
+
+pub(crate) struct Jar {
+    path: PathBuf,
+    zip: Zip,
+    index: Arc<JarIndex>,
 }
 
 const VERSIONS: &str = "META-INF/versions/";
@@ -264,57 +269,14 @@ fn is_listed_class(base: &str) -> bool {
     base != "module-info" && base != "package-info" && !base.is_empty()
 }
 
-impl Jar {
-    pub(crate) fn automatic_module_name(&self) -> Option<String> {
-        let text = manifest(&self.zip, &self.offsets)?;
-        main_attribute(&text, "Automatic-Module-Name")
-    }
-}
-
-pub(crate) fn main_attribute(manifest: &[u8], name: &str) -> Option<String> {
-    let mut current: Option<(Vec<u8>, Vec<u8>)> = None;
-    let mut found = None;
-    let mut finish = |entry: Option<(Vec<u8>, Vec<u8>)>| {
-        if let Some((key, value)) = entry
-            && found.is_none()
-            && key.eq_ignore_ascii_case(name.as_bytes())
-        {
-            found = Some(String::from_utf8_lossy(&value).into_owned());
-        }
-    };
-    for line in manifest.split(|&b| b == b'\n') {
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
-        if line.is_empty() {
-            break;
-        }
-        if let Some(rest) = line.strip_prefix(b" ") {
-            if let Some((_, value)) = current.as_mut() {
-                value.extend_from_slice(rest);
-            }
-            continue;
-        }
-        finish(current.take());
-        current = line
-            .windows(2)
-            .position(|w| w == b": ")
-            .map(|i| (line[..i].to_vec(), line[i + 2..].to_vec()));
-    }
-    finish(current);
-    found
-}
-
-impl Entry {
-    pub(crate) fn open(path: &Path, release: Option<u32>) -> Result<Option<Entry>> {
-        if path.is_dir() {
-            return Ok(Some(Entry::Directory(Directory::new(path.to_path_buf()))));
-        }
-        if !path.is_file() {
-            return Ok(None);
-        }
-        let zip = Zip::open_file(path).map_err(|e| Error::io(e.to_string()))?;
+impl JarIndex {
+    fn build(zip: &Zip, release: Option<u32>) -> Result<JarIndex> {
         let mut names: Vec<(String, u32)> = Vec::new();
+        let mut name_bytes = 0usize;
         zip.scan_names(|offset, name| {
-            names.push((String::from_utf8_lossy(name).into_owned(), offset));
+            let decoded = String::from_utf8_lossy(name);
+            name_bytes = name_bytes.saturating_add(decoded.len());
+            names.push((decoded.into_owned(), offset));
         })
         .map_err(|e| Error::io(e.to_string()))?;
         let offsets: FxHashMap<Box<str>, u32> = names
@@ -327,7 +289,7 @@ impl Entry {
         let versions = release.filter(|&r| {
             r >= 9
                 && names.iter().any(|(n, _)| n.starts_with(VERSIONS))
-                && multi_release(&zip, &offsets)
+                && multi_release(zip, &offsets)
         });
         for (name, _) in &names {
             let Some(mut internal) = name.strip_suffix(".class") else {
@@ -368,13 +330,331 @@ impl Entry {
         for classes in packages.values_mut() {
             classes.sort();
         }
-        Ok(Some(Entry::Jar(Box::new(Jar {
-            path: path.to_path_buf(),
-            zip,
+        let (package_classes, package_slots) =
+            packages.values().fold((0usize, 0usize), |state, classes| {
+                (
+                    state.0.saturating_add(classes.len()),
+                    state.1.saturating_add(classes.capacity()),
+                )
+            });
+        let string_objects = names
+            .len()
+            .saturating_add(entries.len())
+            .saturating_add(packages.len())
+            .saturating_add(package_classes)
+            .saturating_add(versioned.len().saturating_mul(2));
+        let string_bytes = name_bytes.saturating_mul(6);
+        let per_string = std::mem::size_of::<Box<str>>().saturating_add(8);
+        let structures = offsets
+            .capacity()
+            .saturating_mul(std::mem::size_of::<(Box<str>, u32)>().saturating_add(16))
+            .saturating_add(packages.capacity().saturating_mul(
+                std::mem::size_of::<(Box<str>, Vec<Box<str>>)>().saturating_add(16),
+            ))
+            .saturating_add(
+                entries
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<Box<str>>().saturating_add(16)),
+            )
+            .saturating_add(
+                versioned
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<(Box<str>, Box<str>)>().saturating_add(16)),
+            )
+            .saturating_add(package_slots.saturating_mul(std::mem::size_of::<Box<str>>()))
+            .saturating_add(packages.len().saturating_mul(16));
+        let bytes = string_bytes
+            .saturating_add(string_objects.saturating_mul(per_string))
+            .saturating_add(structures)
+            .saturating_add(std::mem::size_of::<JarIndex>())
+            .saturating_add(std::mem::size_of::<usize>().saturating_mul(2));
+        Ok(JarIndex {
             offsets,
             packages,
             entries,
             versioned: versioned.into_iter().map(|(k, (_, v))| (k, v)).collect(),
+            bytes,
+        })
+    }
+}
+
+impl Jar {
+    pub(crate) fn automatic_module_name(&self) -> Option<String> {
+        let text = manifest(&self.zip, &self.index.offsets)?;
+        main_attribute(&text, "Automatic-Module-Name")
+    }
+}
+
+pub(crate) fn main_attribute(manifest: &[u8], name: &str) -> Option<String> {
+    let mut current: Option<(Vec<u8>, Vec<u8>)> = None;
+    let mut found = None;
+    let mut finish = |entry: Option<(Vec<u8>, Vec<u8>)>| {
+        if let Some((key, value)) = entry
+            && found.is_none()
+            && key.eq_ignore_ascii_case(name.as_bytes())
+        {
+            found = Some(String::from_utf8_lossy(&value).into_owned());
+        }
+    };
+    for line in manifest.split(|&b| b == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if line.is_empty() {
+            break;
+        }
+        if let Some(rest) = line.strip_prefix(b" ") {
+            if let Some((_, value)) = current.as_mut() {
+                value.extend_from_slice(rest);
+            }
+            continue;
+        }
+        finish(current.take());
+        current = line
+            .windows(2)
+            .position(|w| w == b": ")
+            .map(|i| (line[..i].to_vec(), line[i + 2..].to_vec()));
+    }
+    finish(current);
+    found
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Fingerprint {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    created: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(unix)]
+    ctime: i64,
+    #[cfg(unix)]
+    ctime_nsec: i64,
+}
+
+impl Fingerprint {
+    fn of(metadata: &std::fs::Metadata) -> Option<Fingerprint> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let dev = metadata.dev();
+            let ino = metadata.ino();
+            let ctime = metadata.ctime();
+            if ino == 0 || ctime == 0 {
+                return None;
+            }
+            Some(Fingerprint {
+                len: metadata.len(),
+                modified: metadata.modified().ok(),
+                created: metadata.created().ok(),
+                dev,
+                ino,
+                ctime,
+                ctime_nsec: metadata.ctime_nsec(),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = metadata;
+            None
+        }
+    }
+}
+
+struct CachedView {
+    release: Option<u32>,
+    index: Arc<JarIndex>,
+}
+
+struct CachedPath {
+    fingerprint: Fingerprint,
+    views: Vec<CachedView>,
+    bytes: usize,
+    used: u64,
+}
+
+#[derive(Default)]
+struct JarCache {
+    paths: FxHashMap<PathBuf, CachedPath>,
+    bytes: usize,
+    tick: u64,
+}
+
+const JAR_CACHE_BYTES: usize = 64 * 1024 * 1024;
+const JAR_CACHE_PATHS: usize = 256;
+
+static JAR_CACHE: OnceLock<Mutex<JarCache>> = OnceLock::new();
+
+fn jar_cache() -> &'static Mutex<JarCache> {
+    JAR_CACHE.get_or_init(|| Mutex::new(JarCache::default()))
+}
+
+impl JarCache {
+    fn lookup(
+        &mut self,
+        path: &Path,
+        release: Option<u32>,
+        fingerprint: &Fingerprint,
+    ) -> Option<Arc<JarIndex>> {
+        self.tick = self.tick.wrapping_add(1);
+        let tick = self.tick;
+        if self
+            .paths
+            .get(path)
+            .is_some_and(|entry| entry.fingerprint != *fingerprint)
+        {
+            if let Some(removed) = self.paths.remove(path) {
+                self.bytes -= removed.bytes;
+            }
+            return None;
+        }
+        let entry = self.paths.get_mut(path)?;
+        entry.used = tick;
+        entry
+            .views
+            .iter()
+            .find(|view| view.release == release)
+            .map(|view| view.index.clone())
+    }
+
+    fn insert(
+        &mut self,
+        path: &Path,
+        fingerprint: Fingerprint,
+        release: Option<u32>,
+        index: Arc<JarIndex>,
+    ) {
+        self.tick = self.tick.wrapping_add(1);
+        let tick = self.tick;
+        let size = index
+            .bytes
+            .saturating_add(path.as_os_str().len())
+            .saturating_add(128);
+        if size > JAR_CACHE_BYTES {
+            if self
+                .paths
+                .get(path)
+                .is_some_and(|entry| entry.fingerprint != fingerprint)
+                && let Some(removed) = self.paths.remove(path)
+            {
+                self.bytes = self.bytes.saturating_sub(removed.bytes);
+            }
+            return;
+        }
+        if let Some(entry) = self.paths.get_mut(path) {
+            if entry.fingerprint != fingerprint {
+                self.bytes = self.bytes.saturating_sub(entry.bytes);
+                entry.fingerprint = fingerprint;
+                entry.views.clear();
+                entry.bytes = 0;
+            }
+            entry.used = tick;
+            if entry.views.iter().any(|view| view.release == release) {
+                return;
+            }
+            if entry.bytes.saturating_add(size) > JAR_CACHE_BYTES {
+                return;
+            }
+            entry.views.push(CachedView { release, index });
+            entry.bytes = entry.bytes.saturating_add(size);
+            self.bytes = self.bytes.saturating_add(size);
+        } else {
+            let entry = CachedPath {
+                fingerprint,
+                views: vec![CachedView { release, index }],
+                bytes: size,
+                used: tick,
+            };
+            self.paths.insert(path.to_path_buf(), entry);
+            self.bytes = self.bytes.saturating_add(size);
+        }
+        while self.bytes > JAR_CACHE_BYTES || self.paths.len() > JAR_CACHE_PATHS {
+            let Some(oldest) = self
+                .paths
+                .iter()
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(path, _)| path.clone())
+            else {
+                break;
+            };
+            if let Some(removed) = self.paths.remove(&oldest) {
+                self.bytes = self.bytes.saturating_sub(removed.bytes);
+            }
+        }
+    }
+}
+
+fn invalidate_cached(path: &Path) {
+    let Some(cache) = JAR_CACHE.get() else {
+        return;
+    };
+    let mut cache = cache.lock();
+    if let Some(removed) = cache.paths.remove(path) {
+        cache.bytes = cache.bytes.saturating_sub(removed.bytes);
+    }
+}
+
+impl Entry {
+    pub(crate) fn open(path: &Path, release: Option<u32>) -> Result<Option<Entry>> {
+        let Some(metadata) = std::fs::metadata(path).ok() else {
+            invalidate_cached(path);
+            return Ok(None);
+        };
+        if metadata.file_type().is_dir() {
+            return Ok(Some(Entry::Directory(Directory::new(path.to_path_buf()))));
+        }
+        if !metadata.file_type().is_file() {
+            return Ok(None);
+        }
+        let fingerprint = Fingerprint::of(&metadata);
+        let cached = fingerprint
+            .as_ref()
+            .and_then(|fingerprint| jar_cache().lock().lookup(path, release, fingerprint));
+        let zip = match Zip::open_file(path) {
+            Ok(zip) => zip,
+            Err(e) => {
+                invalidate_cached(path);
+                return Err(Error::io(e.to_string()));
+            }
+        };
+        let after = fingerprint.as_ref().and_then(|_| {
+            std::fs::metadata(path)
+                .ok()
+                .and_then(|metadata| Fingerprint::of(&metadata))
+        });
+        let stable = fingerprint.is_some() && after == fingerprint;
+        if let Some(index) = cached
+            && stable
+        {
+            return Ok(Some(Entry::Jar(Box::new(Jar {
+                path: path.to_path_buf(),
+                zip,
+                index,
+            }))));
+        }
+        let index = match JarIndex::build(&zip, release) {
+            Ok(index) => Arc::new(index),
+            Err(error) => {
+                invalidate_cached(path);
+                return Err(error);
+            }
+        };
+        if stable {
+            let final_fingerprint = std::fs::metadata(path)
+                .ok()
+                .and_then(|metadata| Fingerprint::of(&metadata));
+            if final_fingerprint == after
+                && let Some(fingerprint) = final_fingerprint
+            {
+                jar_cache()
+                    .lock()
+                    .insert(path, fingerprint, release, index.clone());
+            }
+        }
+        Ok(Some(Entry::Jar(Box::new(Jar {
+            path: path.to_path_buf(),
+            zip,
+            index,
         }))))
     }
 
@@ -387,6 +667,7 @@ impl Entry {
             }
             Entry::Jar(jar) => {
                 let mut out: Vec<String> = jar
+                    .index
                     .entries
                     .iter()
                     .filter(|e| !e.starts_with("META-INF/"))
@@ -413,6 +694,7 @@ impl Entry {
         match self {
             Entry::Directory(dir) => dir.has_package(package),
             Entry::Jar(jar) => jar
+                .index
                 .packages
                 .keys()
                 .any(|p| p.as_ref() == package || p.starts_with(&prefix)),
@@ -423,6 +705,7 @@ impl Entry {
         match self {
             Entry::Directory(dir) => dir.has_classes(package),
             Entry::Jar(jar) => jar
+                .index
                 .packages
                 .get(package)
                 .is_some_and(|classes| !classes.is_empty()),
@@ -433,6 +716,7 @@ impl Entry {
         match self {
             Entry::Directory(dir) => dir.classes(package, ".class"),
             Entry::Jar(jar) => jar
+                .index
                 .packages
                 .get(package)
                 .map(|c| c.iter().map(|n| n.to_string()).collect())
@@ -443,7 +727,7 @@ impl Entry {
     pub(crate) fn contains(&self, internal: &str) -> bool {
         match self {
             Entry::Directory(dir) => dir.contains(&format!("{internal}.class")),
-            Entry::Jar(jar) => jar.entries.contains(internal),
+            Entry::Jar(jar) => jar.index.entries.contains(internal),
         }
     }
 
@@ -460,11 +744,11 @@ impl Entry {
                 }
             }
             Entry::Jar(jar) => {
-                let name = match jar.versioned.get(internal) {
+                let name = match jar.index.versioned.get(internal) {
                     Some(entry) => entry.to_string(),
                     None => format!("{internal}.class"),
                 };
-                let Some(&offset) = jar.offsets.get(name.as_str()) else {
+                let Some(&offset) = jar.index.offsets.get(name.as_str()) else {
                     return Ok(None);
                 };
                 let bytes = jar.zip.read(offset).map_err(|e| {
@@ -544,6 +828,199 @@ mod tests {
             .unwrap()
             .read(name)
             .unwrap()
+    }
+
+    fn stored_jar(
+        dir: &std::path::Path,
+        name: &str,
+        entries: &[(&str, &[u8])],
+    ) -> std::path::PathBuf {
+        let path = dir.join(name);
+        let file = std::fs::File::create(&path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        for (entry, bytes) in entries {
+            zip.start_file(*entry, options).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap();
+        path
+    }
+
+    fn jar_index(entry: Entry) -> (std::sync::Arc<super::JarIndex>, Vec<String>) {
+        let Entry::Jar(jar) = entry else {
+            panic!("expected jar");
+        };
+        let classes = jar
+            .index
+            .packages
+            .get("p")
+            .map(|classes| classes.iter().map(|name| name.to_string()).collect())
+            .unwrap_or_default();
+        (jar.index.clone(), classes)
+    }
+
+    #[test]
+    fn jar_index_is_shared_and_invalidated_on_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = stored_jar(
+            dir.path(),
+            "shared.jar",
+            &[("p/A.class", b"first"), ("r/readme.txt", b"x")],
+        );
+        let first = Entry::open(&path, Some(21)).unwrap().unwrap();
+        assert_eq!(first.classes("p"), vec!["p/A".to_string()]);
+        assert_eq!(
+            first.read("p/A").unwrap().as_deref(),
+            Some(b"first".as_slice())
+        );
+        let (first_index, first_classes) = jar_index(first);
+        let second = Entry::open(&path, Some(21)).unwrap().unwrap();
+        let (second_index, second_classes) = jar_index(second);
+        #[cfg(unix)]
+        assert!(std::sync::Arc::ptr_eq(&first_index, &second_index));
+        assert_eq!(second_classes, first_classes);
+        let other_release = Entry::open(&path, Some(11)).unwrap().unwrap();
+        let (other_index, _) = jar_index(other_release);
+        assert!(!std::sync::Arc::ptr_eq(&first_index, &other_index));
+
+        let replacement = stored_jar(
+            dir.path(),
+            "replacement.jar",
+            &[("p/B.class", b"other"), ("r/readme.txt", b"x")],
+        );
+        let old_len = std::fs::metadata(&path).unwrap().len();
+        let new_len = std::fs::metadata(&replacement).unwrap().len();
+        assert_eq!(old_len, new_len);
+        std::fs::rename(&replacement, &path).unwrap();
+        let third = Entry::open(&path, Some(21)).unwrap().unwrap();
+        assert_eq!(third.classes("p"), vec!["p/B".to_string()]);
+        assert_eq!(third.read("p/A").unwrap(), None);
+        let (third_index, _) = jar_index(third);
+        assert!(!std::sync::Arc::ptr_eq(&first_index, &third_index));
+    }
+
+    #[test]
+    fn corrupt_jar_errors_are_not_cached() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bad.jar");
+        std::fs::write(&path, b"not a zip").unwrap();
+        let first = match Entry::open(&path, Some(21)) {
+            Err(error) => error,
+            Ok(_) => panic!("expected error"),
+        };
+        let second = match Entry::open(&path, Some(21)) {
+            Err(error) => error,
+            Ok(_) => panic!("expected error"),
+        };
+        assert_eq!(first, second);
+        assert_eq!(first.kind, crate::error::ErrorKind::Io);
+        let valid = stored_jar(dir.path(), "bad.jar", &[("p/C.class", b"ok")]);
+        let entry = Entry::open(&valid, Some(21)).unwrap().unwrap();
+        assert_eq!(entry.classes("p"), vec!["p/C".to_string()]);
+        assert_eq!(
+            entry.read("p/C").unwrap().as_deref(),
+            Some(b"ok".as_slice())
+        );
+        let saved = std::fs::read(&valid).unwrap();
+        let corrupted = dir.path().join("corrupted.jar");
+        std::fs::write(&corrupted, vec![0u8; saved.len()]).unwrap();
+        std::fs::rename(&corrupted, &valid).unwrap();
+        assert!(Entry::open(&valid, Some(21)).is_err());
+        let restored = dir.path().join("restored.jar");
+        std::fs::write(&restored, saved).unwrap();
+        std::fs::rename(&restored, &valid).unwrap();
+        let entry = Entry::open(&valid, Some(21)).unwrap().unwrap();
+        assert_eq!(entry.classes("p"), vec!["p/C".to_string()]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn oversized_jar_index_does_not_evict_cache_entries() {
+        use std::sync::Arc;
+
+        use super::{Fingerprint, JAR_CACHE_BYTES, JarCache, JarIndex};
+
+        let fingerprint = |ino| Fingerprint {
+            len: 1,
+            modified: None,
+            created: None,
+            dev: 1,
+            ino,
+            ctime: 1,
+            ctime_nsec: 0,
+        };
+        let index = |bytes| {
+            Arc::new(JarIndex {
+                offsets: Default::default(),
+                packages: Default::default(),
+                entries: Default::default(),
+                versioned: Default::default(),
+                bytes,
+            })
+        };
+        let mut cache = JarCache::default();
+        cache.insert(
+            std::path::Path::new("/keep.jar"),
+            fingerprint(1),
+            Some(21),
+            index(1024),
+        );
+        let kept_bytes = cache.bytes;
+        cache.insert(
+            std::path::Path::new("/huge.jar"),
+            fingerprint(2),
+            Some(21),
+            index(JAR_CACHE_BYTES.saturating_add(1)),
+        );
+        assert_eq!(cache.paths.len(), 1);
+        assert_eq!(cache.bytes, kept_bytes);
+        assert!(cache.paths.contains_key(std::path::Path::new("/keep.jar")));
+        assert!(!cache.paths.contains_key(std::path::Path::new("/huge.jar")));
+        let other = cache
+            .paths
+            .get(std::path::Path::new("/keep.jar"))
+            .unwrap()
+            .bytes;
+        cache.insert(
+            std::path::Path::new("/keep.jar"),
+            fingerprint(1),
+            Some(11),
+            index(JAR_CACHE_BYTES.saturating_sub(other).saturating_add(1)),
+        );
+        assert_eq!(cache.paths.len(), 1);
+        assert_eq!(cache.bytes, kept_bytes);
+        assert_eq!(
+            cache
+                .paths
+                .get(std::path::Path::new("/keep.jar"))
+                .unwrap()
+                .views
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn jar_index_memory_tracks_long_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let short = stored_jar(dir.path(), "short.jar", &[("p/A.class", b"x")]);
+        let long_name = format!("p/{}.class", "a".repeat(4096));
+        let long = stored_jar(dir.path(), "long.jar", &[(&long_name, b"x")]);
+        let Entry::Jar(short_jar) = Entry::open(&short, Some(21)).unwrap().unwrap() else {
+            panic!("expected jar");
+        };
+        let Entry::Jar(long_jar) = Entry::open(&long, Some(21)).unwrap().unwrap() else {
+            panic!("expected jar");
+        };
+        assert!(
+            long_jar.index.bytes
+                >= short_jar
+                    .index
+                    .bytes
+                    .saturating_add(4096usize.saturating_mul(4))
+        );
     }
 
     #[test]
