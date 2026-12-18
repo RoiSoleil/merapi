@@ -1554,6 +1554,94 @@ impl ClassCx<'_> {
             .collect()
     }
 
+    fn interface_candidate_index(
+        &self,
+        site: ClassId,
+        names: &FxHashSet<Symbol>,
+    ) -> Option<Vec<(Symbol, Meth<'_>)>> {
+        let failures = merapi_model::transient_failures();
+        let mut index: Vec<(Symbol, Meth<'_>)> = Vec::new();
+        for c in self.members_closure_order(site) {
+            let Ok(info) = self.model.complete(c) else {
+                continue;
+            };
+            for (index_in_class, m) in info.methods.iter().enumerate().rev() {
+                if !names.contains(&m.name)
+                    || m.is_constructor()
+                    || m.flags
+                        .intersects(Flags(Flags::SYNTHETIC.0 | Flags::BRIDGE.0))
+                {
+                    continue;
+                }
+                index.push((
+                    m.name,
+                    Meth {
+                        owner: c,
+                        index: index_in_class,
+                        info: m,
+                    },
+                ));
+            }
+        }
+        if merapi_model::transient_failures() != failures {
+            return None;
+        }
+        index.sort_by_key(|&(name, _)| name);
+        Some(index)
+    }
+
+    fn interface_candidates_indexed<'m>(
+        &self,
+        mt: &merapi_types::Types<'_>,
+        abs: &Meth<'_>,
+        index: &[(Symbol, Meth<'m>)],
+    ) -> Vec<Meth<'m>> {
+        let site = mt.declared_type(self.class);
+        let abs_type = mt.method_type(&site, abs.id());
+        let site_interface = self.is_interface_class(self.class);
+        let mut discovered: Vec<Meth<'m>> = Vec::new();
+        let start = index.partition_point(|&(name, _)| name < abs.info.name);
+        let end = start + index[start..].partition_point(|&(name, _)| name == abs.info.name);
+        for (_, cand) in &index[start..end] {
+            if !mt.is_inherited_in(cand.id(), self.class)
+                || !mt.override_equivalent(&mt.method_type(&site, cand.id()), &abs_type)
+            {
+                continue;
+            }
+            if !site_interface && !self.is_interface_class(cand.owner) {
+                return vec![Meth {
+                    owner: cand.owner,
+                    index: cand.index,
+                    info: cand.info,
+                }];
+            }
+            discovered.push(Meth {
+                owner: cand.owner,
+                index: cand.index,
+                info: cand.info,
+            });
+        }
+        let mut candidates: Vec<Meth<'m>> = Vec::new();
+        for cand in discovered {
+            if !candidates.iter().any(|c| c.id() == cand.id()) {
+                candidates.insert(0, cand);
+            }
+        }
+        candidates
+            .iter()
+            .filter(|c1| {
+                !candidates
+                    .iter()
+                    .any(|c2| c2.owner != c1.owner && self.types.is_subclass(c2.owner, c1.owner))
+            })
+            .map(|c| Meth {
+                owner: c.owner,
+                index: c.index,
+                info: c.info,
+            })
+            .collect()
+    }
+
     fn default_provides_javac(&self, mt: &merapi_types::Types<'_>, abs: &Meth<'_>) -> bool {
         let candidates = self.interface_candidates(mt, abs);
         let Some(head) = candidates.first() else {
@@ -2572,76 +2660,88 @@ impl ClassCx<'_> {
         let site = mt.declared_type(self.class);
         let mut reported: Vec<(Symbol, Vec<Type>)> = Vec::new();
         let mut seen = FxHashSet::default();
+        let mut default_methods: Vec<Meth<'_>> = Vec::new();
         for c in self.members_closure_order(self.class) {
             let Ok(info) = self.model.complete(c) else {
                 continue;
             };
-            for (index, m) in info.methods.iter().enumerate().rev() {
+            for (index_in_class, m) in info.methods.iter().enumerate().rev() {
                 if !m.flags.contains(Flags::DEFAULT) || m.is_constructor() {
                     continue;
                 }
                 let id = MethodId {
                     class: c,
-                    index: index as u32,
+                    index: index_in_class as u32,
                 };
                 if !seen.insert(id) || !mt.is_inherited_in(id, self.class) {
                     continue;
                 }
-                let abs = Meth {
+                default_methods.push(Meth {
                     owner: c,
-                    index,
+                    index: index_in_class,
                     info: m,
-                };
-                let prov = self.interface_candidates(mt, &abs);
-                if prov.len() < 2 {
+                });
+            }
+        }
+        let index = if default_methods.len() > 2 {
+            let names: FxHashSet<Symbol> = default_methods.iter().map(|m| m.info.name).collect();
+            self.interface_candidate_index(self.class, &names)
+        } else {
+            None
+        };
+        for abs in default_methods {
+            let prov = match &index {
+                Some(found) => self.interface_candidates_indexed(mt, &abs, found),
+                None => self.interface_candidates(mt, &abs),
+            };
+            if prov.len() < 2 {
+                continue;
+            }
+            let mty = mt.method_type(&site, abs.id());
+            let mut defaults = Vec::new();
+            let mut abstracts = Vec::new();
+            for cand in &prov {
+                if cand.info.flags.contains(Flags::DEFAULT) {
+                    defaults.push(cand.id());
+                } else if cand.info.flags.contains(Flags::ABSTRACT) {
+                    abstracts.push(cand.id());
+                }
+                if defaults.is_empty() || defaults.len() + abstracts.len() < 2 {
                     continue;
                 }
-                let mty = mt.method_type(&site, id);
-                let mut defaults = Vec::new();
-                let mut abstracts = Vec::new();
-                for cand in &prov {
-                    if cand.info.flags.contains(Flags::DEFAULT) {
-                        defaults.push(cand.id());
-                    } else if cand.info.flags.contains(Flags::ABSTRACT) {
-                        abstracts.push(cand.id());
-                    }
-                    if defaults.is_empty() || defaults.len() + abstracts.len() < 2 {
-                        continue;
-                    }
-                    let s1 = defaults[0];
-                    let (s2, verb) = if defaults.len() > 1 {
-                        (defaults[1], "unrelated defaults")
+                let s1 = defaults[0];
+                let (s2, verb) = if defaults.len() > 1 {
+                    (defaults[1], "unrelated defaults")
+                } else {
+                    (abstracts[0], "abstract and default")
+                };
+                let key = (abs.info.name, mty.params.to_vec());
+                if !reported.contains(&key) {
+                    reported.push(key);
+                    let kind = if self.info.flags.contains(Flags::ANNOTATION) {
+                        self.types.kind_name(self.class)
                     } else {
-                        (abstracts[0], "abstract and default")
+                        self.types.symbol_kind_name(self.class)
                     };
-                    let key = (m.name, mty.params.to_vec());
-                    if !reported.contains(&key) {
-                        reported.push(key);
-                        let kind = if self.info.flags.contains(Flags::ANNOTATION) {
-                            self.types.kind_name(self.class)
-                        } else {
-                            self.types.symbol_kind_name(self.class)
-                        };
-                        let frag = format!(
-                            "{} {} inherits {} for {}({}) from types {} and {}",
-                            kind,
-                            self.types.display(&site),
-                            verb,
-                            m.name,
-                            self.types.display_list(&mty.params),
-                            self.types.class_display(s1.class),
-                            self.types.class_display(s2.class)
-                        );
-                        out.push(
-                            Diagnostic::error(messages::TYPES_INCOMPATIBLE)
-                                .arg(self.types.display(&mt.declared_type(s1.class)))
-                                .arg(self.types.display(&mt.declared_type(s2.class)))
-                                .arg(frag)
-                                .at(Span::new(self.file, TextRange::empty(self.class_pos()))),
-                        );
-                    }
-                    break;
+                    let frag = format!(
+                        "{} {} inherits {} for {}({}) from types {} and {}",
+                        kind,
+                        self.types.display(&site),
+                        verb,
+                        abs.info.name,
+                        self.types.display_list(&mty.params),
+                        self.types.class_display(s1.class),
+                        self.types.class_display(s2.class)
+                    );
+                    out.push(
+                        Diagnostic::error(messages::TYPES_INCOMPATIBLE)
+                            .arg(self.types.display(&mt.declared_type(s1.class)))
+                            .arg(self.types.display(&mt.declared_type(s2.class)))
+                            .arg(frag)
+                            .at(Span::new(self.file, TextRange::empty(self.class_pos()))),
+                    );
                 }
+                break;
             }
         }
         out
