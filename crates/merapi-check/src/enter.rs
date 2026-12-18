@@ -7567,7 +7567,7 @@ fn recover_throws_arg(ty: &ast::Type, class: ClassId) -> Type {
     }
 }
 
-fn is_bound_parameterized_type(ty: &Type) -> bool {
+pub(crate) fn is_bound_parameterized_type(ty: &Type) -> bool {
     match ty {
         Type::Class(c) if !c.args.is_empty() => c.args.iter().any(
             |a| !matches!(a, Type::Wildcard(w) if matches!(**w, merapi_model::Wildcard::Unbounded)),

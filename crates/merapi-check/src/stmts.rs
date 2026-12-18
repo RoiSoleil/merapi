@@ -322,7 +322,7 @@ impl Attr<'_, '_> {
                     let hidden = self.scope.inaccessible_member_type(&ty);
                     let hidden_param = hidden
                         && matches!(tn, ast::Type::ClassType(ct) if ct.type_arguments().is_some());
-                    let bound_param = matches!(&ty, Type::Class(c) if !c.args.is_empty());
+                    let bound_param = crate::enter::is_bound_parameterized_type(&ty);
                     if bound_param && !hidden_param {
                         let span = if multi {
                             ref_span
