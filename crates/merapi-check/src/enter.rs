@@ -4354,6 +4354,7 @@ impl Sources {
         let mut superclass_error = false;
         let mut erroneous_superclass = false;
         let mut interfaces = Vec::new();
+        let mut deferred_selects: Vec<Diagnostic> = Vec::new();
         if let Some(decl) = self.decl(index) {
             let (extends, implements) = match &decl {
                 ast::TypeDecl::ClassDecl(d) => (d.extends_clause(), d.implements_clause()),
@@ -4504,7 +4505,8 @@ impl Sources {
             let resolve_and_check = |scope: &TypeScope<'_>,
                                      t: &ast::Type,
                                      want_interface: bool,
-                                     diagnostics: &mut Vec<Diagnostic>|
+                                     diagnostics: &mut Vec<Diagnostic>,
+                                     deferred_selects: &mut Vec<Diagnostic>|
              -> (Type, bool) {
                 if self.options.ecj.active {
                     let ty = scope.resolve_super_type(t, diagnostics);
@@ -4548,16 +4550,24 @@ impl Sources {
                 };
                 let mut sup = Vec::new();
                 let ok = check_super(&checked, t, want_interface, &mut sup);
-                let base_rejected = sup.iter().any(|d| {
+                let blocking_base = sup.iter().any(|d| {
                     d.key == messages::INTERFACE_EXPECTED
                         || d.key == messages::NO_INTERFACE_EXPECTED
-                        || d.key == messages::CANT_INHERIT_FINAL
                 });
+                let final_positions: Vec<TextSize> = sup
+                    .iter()
+                    .filter(|d| d.key == messages::CANT_INHERIT_FINAL)
+                    .filter_map(|d| d.primary.as_ref().map(|label| label.span.range.start()))
+                    .collect();
                 diagnostics.extend(header_diags);
                 diagnostics.extend(sup);
                 diagnostics.extend(rest);
-                if !base_rejected {
-                    diagnostics.extend(deferred);
+                if !blocking_base {
+                    deferred_selects.extend(deferred.into_iter().filter(|d| {
+                        !d.primary.as_ref().is_some_and(|label| {
+                            final_positions.contains(&label.span.range.start())
+                        })
+                    }));
                 }
                 let ok = ok && !matches!(ty, Type::Error);
                 (ty, ok)
@@ -4565,7 +4575,13 @@ impl Sources {
             if class.is_interface {
                 if let Some(ext) = extends {
                     for t in ext.types() {
-                        let (ty, ok) = resolve_and_check(&scope, &t, true, &mut diagnostics);
+                        let (ty, ok) = resolve_and_check(
+                            &scope,
+                            &t,
+                            true,
+                            &mut diagnostics,
+                            &mut deferred_selects,
+                        );
                         if ok && !repeated(&interfaces, &ty, t.syntax(), &mut diagnostics) {
                             interfaces.push(ty);
                         }
@@ -4575,7 +4591,13 @@ impl Sources {
                 if let Some(ext) = extends
                     && let Some(t) = ext.types().next()
                 {
-                    let (ty, ok) = resolve_and_check(&scope, &t, false, &mut diagnostics);
+                    let (ty, ok) = resolve_and_check(
+                        &scope,
+                        &t,
+                        false,
+                        &mut diagnostics,
+                        &mut deferred_selects,
+                    );
                     erroneous_superclass = matches!(ty, Type::Error);
                     if ok {
                         superclass = Some(ty);
@@ -4585,7 +4607,13 @@ impl Sources {
                 }
                 if let Some(imp) = implements {
                     for t in imp.types() {
-                        let (ty, ok) = resolve_and_check(&scope, &t, true, &mut diagnostics);
+                        let (ty, ok) = resolve_and_check(
+                            &scope,
+                            &t,
+                            true,
+                            &mut diagnostics,
+                            &mut deferred_selects,
+                        );
                         if ok && !repeated(&interfaces, &ty, t.syntax(), &mut diagnostics) {
                             interfaces.push(ty);
                         }
@@ -4609,6 +4637,7 @@ impl Sources {
                     .map(|(_, d)| d.clone()),
             );
         }
+        diagnostics.extend(deferred_selects);
         if superclass.is_none()
             && class.node.kind == RECORD_DECL
             && let Some(r) = model.find("java/lang/Record")
@@ -6703,7 +6732,7 @@ impl Sources {
                 if (parameterized || (self.options.ecj.active && has_type_arguments(&t)))
                     && let Some(args) = t
                         .syntax()
-                        .descendants()
+                        .children()
                         .find(|n| n.kind() == merapi_syntax::SyntaxKind::TYPE_ARGUMENTS)
                 {
                     span.range =
@@ -10035,10 +10064,11 @@ impl TypeScope<'_> {
         };
         let range = ct.syntax().text_range();
         let key = (u32::from(range.start()), u32::from(range.end()));
-        let prev = ct
-            .type_arguments()
-            .map(|_| SUPERTYPE_STRIP_ARGS.with(|s| s.replace(Some(key))))
-            .unwrap_or(None);
+        let prev = if ct.type_arguments().is_some() {
+            SUPERTYPE_STRIP_ARGS.with(|s| s.replace(Some(key)))
+        } else {
+            SUPERTYPE_STRIP_ARGS.with(|s| s.get())
+        };
         SUPERTYPE_BASE_PASS.with(|d| d.set(d.get() + 1));
         SUPERTYPE_RAW_ARGS.with(|d| d.set(d.get() + 1));
         let t = self.resolve_type(ty, diagnostics);
@@ -11384,6 +11414,7 @@ impl TypeScope<'_> {
                                     .arg(name)
                                     .at(token_span(self.file_id(), &tok)),
                             );
+                            self.resolve_javac_error_args(ct, diagnostics, strip_args);
                             return (Type::Error, false);
                         }
                         if !strip_args && let Some(args) = ct.type_arguments() {
@@ -11401,6 +11432,7 @@ impl TypeScope<'_> {
                                     .arg(name)
                                     .at(at),
                             );
+                            self.resolve_javac_error_args(ct, diagnostics, strip_args);
                             return (Type::Error, false);
                         }
                         return (Type::TypeVar(var), false);
@@ -11479,9 +11511,11 @@ impl TypeScope<'_> {
                 });
                 if qual_denied {
                     *denied = true;
+                    self.resolve_javac_error_args(ct, diagnostics, strip_args);
                     return (Type::Error, false);
                 }
                 let Some(tok) = name_tok.clone() else {
+                    self.resolve_javac_error_args(ct, diagnostics, strip_args);
                     return (Type::Error, false);
                 };
                 let name = ast::token_name(&tok).to_string();
@@ -11515,6 +11549,7 @@ impl TypeScope<'_> {
                     } else {
                         diagnostics.push(Diagnostic::error(messages::CANT_DEREF_TYPE_VAR).at(at));
                     }
+                    self.resolve_javac_error_args(ct, diagnostics, strip_args);
                     return (Type::Error, false);
                 }
                 let qt = match &qt {
@@ -11542,6 +11577,7 @@ impl TypeScope<'_> {
                                 |d| d.text_range().start(),
                             );
                             diagnostics.push(d.at(span(self.file_id(), pos, pos)));
+                            self.resolve_javac_error_args(ct, diagnostics, strip_args);
                             return (Type::Error, false);
                         }
                         bounds
@@ -11585,6 +11621,7 @@ impl TypeScope<'_> {
                         {
                             diagnostics.push(d);
                             if !self.sources.options.ecj.active {
+                                self.resolve_javac_error_args(ct, diagnostics, strip_args);
                                 return (Type::Error, false);
                             }
                             access_denied = true;
@@ -11612,6 +11649,12 @@ impl TypeScope<'_> {
                             && !(!self.sources.options.ecj.active
                                 && SUPERTYPE_BASE_PASS.with(|d| d.get() > 0))
                         {
+                            if !self.sources.options.ecj.active
+                                && let Some(args) = ct.type_arguments()
+                                && !args.is_diamond()
+                            {
+                                let _ = self.with_preserve(|| self.type_args(&args, diagnostics));
+                            }
                             let types = Types::new(self.model, &self.sources.syms);
                             let diag = Diagnostic::error(
                                 messages::CANT_SELECT_STATIC_CLASS_FROM_PARAM_TYPE,
@@ -11636,12 +11679,6 @@ impl TypeScope<'_> {
                             if !self.sources.options.ecj.active
                                 && SUPERTYPE_STATIC_SELECT.with(|s| s.borrow().is_some())
                             {
-                                if let Some(args) = ct.type_arguments()
-                                    && !args.is_diamond()
-                                {
-                                    let _ =
-                                        self.with_preserve(|| self.type_args(&args, diagnostics));
-                                }
                                 SUPERTYPE_STATIC_SELECT.with(|s| {
                                     if let Some(v) = s.borrow_mut().as_mut() {
                                         v.push(diag);
@@ -11721,6 +11758,17 @@ impl TypeScope<'_> {
                             self.type_or_package(x, &mut Vec::new(), false)
                         && !self.sources.has_outer_instance(self.model, c)
                     {
+                        if !self.sources.options.ecj.active
+                            && SUPERTYPE_BASE_PASS.with(|d| d.get() > 0)
+                        {
+                            continue;
+                        }
+                        if !self.sources.options.ecj.active
+                            && let Some(args) = ct.type_arguments()
+                            && !args.is_diamond()
+                        {
+                            let _ = self.with_preserve(|| self.type_args(&args, diagnostics));
+                        }
                         let at = if self.sources.syms.ecj {
                             node_span(self.file_id(), crate::attr::start(x.syntax()), x.syntax())
                         } else {
@@ -11741,12 +11789,22 @@ impl TypeScope<'_> {
                                 .map(|t| ast::token_name(&t).to_string())
                                 .unwrap_or_default()
                         );
-                        diagnostics.push(
+                        let diag =
                             Diagnostic::error(messages::CANT_SELECT_STATIC_CLASS_FROM_PARAM_TYPE)
                                 .arg(member)
                                 .arg(types.display(&site))
-                                .at(at),
-                        );
+                                .at(at);
+                        if !self.sources.options.ecj.active
+                            && SUPERTYPE_STATIC_SELECT.with(|s| s.borrow().is_some())
+                        {
+                            SUPERTYPE_STATIC_SELECT.with(|s| {
+                                if let Some(v) = s.borrow_mut().as_mut() {
+                                    v.push(diag);
+                                }
+                            });
+                        } else {
+                            diagnostics.push(diag);
+                        }
                         return (Type::Error, false);
                     }
                 }
@@ -11760,6 +11818,7 @@ impl TypeScope<'_> {
                     TypeOrPackage::Denied(c, leaf) => {
                         *denied = true;
                         if !leaf {
+                            self.resolve_javac_error_args(ct, diagnostics, strip_args);
                             return (Type::Error, false);
                         }
                         explicit_outer = self.raw_enclosing(c);

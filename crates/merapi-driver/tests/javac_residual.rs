@@ -120,6 +120,22 @@ fn parameterized_supertype_static_members_check_base_before_static_selection() {
             "class O<T> { static class I<U> {} }\nclass G<T> implements O<String>.I<T.Missing> {}\n",
             "C.java:2: error: interface expected here\nclass G<T> implements O<String>.I<T.Missing> {}\n                               ^\nC.java:2: error: cannot select from a type variable\nclass G<T> implements O<String>.I<T.Missing> {}\n                                   ^\n2 errors\n",
         ),
+        (
+            "class X<T> { static class Y {} }\nfinal class F<T> {}\nclass A extends F<X<String>.Y> {}\n",
+            "C.java:3: error: cannot inherit from final F\nclass A extends F<X<String>.Y> {}\n                ^\nC.java:3: error: cannot select a static class from a parameterized type\nclass A extends F<X<String>.Y> {}\n                           ^\n2 errors\n",
+        ),
+        (
+            "class O<T> { static final class F<U> {} }\nclass X<T> { static class Y {} }\nclass A extends O<String>.F<X<String>.Y> {}\n",
+            "C.java:3: error: cannot inherit from final F\nclass A extends O<String>.F<X<String>.Y> {}\n                         ^\nC.java:3: error: cannot select a static class from a parameterized type\nclass A extends O<String>.F<X<String>.Y> {}\n                                     ^\n2 errors\n",
+        ),
+        (
+            "class O<T> { static interface II<U> {} }\nclass C implements O<String>.II<String>, MissingIface {}\n",
+            "C.java:2: error: cannot find symbol\nclass C implements O<String>.II<String>, MissingIface {}\n                                         ^\n  symbol: class MissingIface\nC.java:2: error: cannot select a static class from a parameterized type\nclass C implements O<String>.II<String>, MissingIface {}\n                            ^\n2 errors\n",
+        ),
+        (
+            "class Base {}\nclass O<T> { static interface II<U> {} }\nclass C extends Base implements O<String>.II<String>, MissingIface {}\n",
+            "C.java:3: error: cannot find symbol\nclass C extends Base implements O<String>.II<String>, MissingIface {}\n                                                      ^\n  symbol: class MissingIface\nC.java:3: error: cannot select a static class from a parameterized type\nclass C extends Base implements O<String>.II<String>, MissingIface {}\n                                         ^\n2 errors\n",
+        ),
     ];
     for (source, expected) in cases {
         let Some((success, text)) = compile_javac_file("C.java", source, &[]) else {
@@ -144,6 +160,26 @@ fn erroneous_head_type_still_resolves_type_arguments() {
         (
             "class E { Missing<A.P<Missing2>> f; }\n",
             "C.java:1: error: cannot find symbol\nclass E { Missing<A.P<Missing2>> f; }\n          ^\n  symbol:   class Missing\n  location: class E\nC.java:1: error: package A does not exist\nclass E { Missing<A.P<Missing2>> f; }\n                   ^\nC.java:1: error: cannot find symbol\nclass E { Missing<A.P<Missing2>> f; }\n                      ^\n  symbol:   class Missing2\n  location: class E\n3 errors\n",
+        ),
+        (
+            "class C implements Missing<Missing2> {}\n",
+            "C.java:1: error: cannot find symbol\nclass C implements Missing<Missing2> {}\n                   ^\n  symbol: class Missing\nC.java:1: error: cannot find symbol\nclass C implements Missing<Missing2> {}\n                           ^\n  symbol: class Missing2\n2 errors\n",
+        ),
+        (
+            "class C { A.P<Missing2> f; }\n",
+            "C.java:1: error: package A does not exist\nclass C { A.P<Missing2> f; }\n           ^\nC.java:1: error: cannot find symbol\nclass C { A.P<Missing2> f; }\n              ^\n  symbol:   class Missing2\n  location: class C\n2 errors\n",
+        ),
+        (
+            "class O {}\nclass C { O.Missing<Missing2> f; }\n",
+            "C.java:2: error: cannot find symbol\nclass C { O.Missing<Missing2> f; }\n           ^\n  symbol:   class Missing\n  location: class O\nC.java:2: error: cannot find symbol\nclass C { O.Missing<Missing2> f; }\n                    ^\n  symbol:   class Missing2\n  location: class C\n2 errors\n",
+        ),
+        (
+            "class O<T> { static class I<U> {} }\nclass E { O<String>.I<Missing> f; }\n",
+            "C.java:2: error: cannot find symbol\nclass E { O<String>.I<Missing> f; }\n                      ^\n  symbol:   class Missing\n  location: class E\nC.java:2: error: cannot select a static class from a parameterized type\nclass E { O<String>.I<Missing> f; }\n                   ^\n2 errors\n",
+        ),
+        (
+            "class A { private static class P<T> {} }\nclass B { A.P<Missing> f; }\n",
+            "C.java:2: error: P has private access in A\nclass B { A.P<Missing> f; }\n           ^\nC.java:2: error: cannot find symbol\nclass B { A.P<Missing> f; }\n              ^\n  symbol:   class Missing\n  location: class B\n2 errors\n",
         ),
     ];
     for (source, expected) in cases {

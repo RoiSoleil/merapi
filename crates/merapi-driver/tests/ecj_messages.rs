@@ -2480,6 +2480,17 @@ Unreachable catch block for E<?>. This exception is never thrown from the try st
 2 problems (2 errors)
 "#,
     );
+    ecj_exact(
+        "class p { static class Outer<T> { class E<U> {} } }\nclass C { void m() throws p.Outer<String>.E<Long> {} }\n",
+        r#"----------
+1. ERROR in T.java (at line 2)
+	class C { void m() throws p.Outer<String>.E<Long> {} }
+	                          ^^^^^^^^^^^^^^^^^
+Cannot use the parameterized type p.Outer<String>.E<Long> either in catch block or throws clause
+----------
+1 problem (1 error)
+"#,
+    );
 }
 
 #[test]
