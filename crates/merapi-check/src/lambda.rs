@@ -1502,6 +1502,7 @@ pub(crate) struct ConditionalArg<'c> {
     pub wrapper: &'static str,
     pub display: String,
     pub bad_branch: Option<BadBranch>,
+    pub ecj_error: bool,
 }
 
 impl<'a, 'c> Attr<'a, 'c> {
@@ -1520,20 +1521,24 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mark = self.diags.len();
         let found_mark = crate::find::mark();
         let nested_mark = self.cx.nested.borrow().len();
-        let (a, b) = match c.condition() {
+        let (a, b, ecj_error) = match c.condition() {
             Some(ce) if bound => {
                 let mut fork = self.fork();
                 let _ = fork.value(&ce);
                 self.cx.nested.borrow_mut().truncate(nested_mark);
                 let cb = fork.take_bindings();
-                let (_, a, _) = fork.in_bindings(&cb.when_true, |s| s.arg_of(&t));
-                let (_, b, _) = fork.in_bindings(&cb.when_false, |s| s.arg_of(&e));
-                (a, b)
+                let (te, a, pa) = fork.in_bindings(&cb.when_true, |s| s.arg_of(&t));
+                let (ee, b, pb) = fork.in_bindings(&cb.when_false, |s| s.arg_of(&e));
+                let ecj_error = fork.ecj_arg_error(&t, &te, &a, pa.is_some())
+                    || fork.ecj_arg_error(&e, &ee, &b, pb.is_some());
+                (a, b, ecj_error)
             }
             _ => {
-                let (_, a, _) = self.arg_of(&t);
-                let (_, b, _) = self.arg_of(&e);
-                (a, b)
+                let (te, a, pa) = self.arg_of(&t);
+                let (ee, b, pb) = self.arg_of(&e);
+                let ecj_error = self.ecj_arg_error(&t, &te, &a, pa.is_some())
+                    || self.ecj_arg_error(&e, &ee, &b, pb.is_some());
+                (a, b, ecj_error)
             }
         };
         self.diags.truncate(mark);
@@ -1555,6 +1560,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             wrapper: "bad type in conditional expression",
             display: self.deferred_display(&ast::Expr::ConditionalExpr(c.clone())),
             bad_branch,
+            ecj_error,
         })))
     }
 
@@ -1806,6 +1812,10 @@ fn wild_walk_branch(
 }
 
 impl DeferredArg for ConditionalArg<'_> {
+    fn ecj_argument_error(&self) -> bool {
+        self.ecj_error
+    }
+
     fn bad_branch(&self) -> Option<BadBranch> {
         self.bad_branch.clone()
     }

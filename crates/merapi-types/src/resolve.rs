@@ -142,6 +142,10 @@ pub trait DeferredArg {
         false
     }
 
+    fn ecj_argument_error(&self) -> bool {
+        false
+    }
+
     fn display(&self) -> String;
 }
 

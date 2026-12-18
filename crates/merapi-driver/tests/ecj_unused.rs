@@ -607,3 +607,120 @@ class U {{
         );
     }
 }
+
+#[test]
+fn hidden_constructor_direct_argument_arity_matches_ecj() {
+    let one = r#"class A {
+    private class H {
+        H(String s) {}
+    }
+}
+class U {
+    Object o = new A().new H(undefined);
+}
+"#;
+    let Some(lines) = problems(one) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "\tH(String s) {}",
+            "\t^^^^^^^^^^^",
+            "The constructor A.H(String) is never used locally",
+            "\tObject o = new A().new H(undefined);",
+            "\t                       ^",
+            "The type A.H is not visible",
+            "\tObject o = new A().new H(undefined);",
+            "\t                         ^^^^^^^^^",
+            "undefined cannot be resolved to a variable",
+        ]
+    );
+    let two = one.replace("H(undefined)", "H(undefined, undefined2)");
+    let Some(lines) = problems(&two) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "\tObject o = new A().new H(undefined, undefined2);",
+            "\t                       ^",
+            "The type A.H is not visible",
+            "\tObject o = new A().new H(undefined, undefined2);",
+            "\t                         ^^^^^^^^^",
+            "undefined cannot be resolved to a variable",
+            "\tObject o = new A().new H(undefined, undefined2);",
+            "\t                                    ^^^^^^^^^^",
+            "undefined2 cannot be resolved to a variable",
+        ]
+    );
+}
+
+#[test]
+fn hidden_constructor_error_arguments_follow_ecj_warning_rules() {
+    let cases = [
+        ("String s", "", "undefined", true),
+        ("String s", "", "undefined, undefined2", false),
+        ("String s", "", "id(undefined)", true),
+        ("String s", "", "id(undefined), id(undefined2)", false),
+        ("String a, String b", "", "undefined, undefined2", true),
+        ("Object x", "", "(undefined)", true),
+        ("Object x", "", "true ? undefined : \"s\"", true),
+        ("Object x", "", "true ? \"s\" : undefined", true),
+        ("Object x", "", "undefined instanceof String", true),
+        (
+            "Object x",
+            "",
+            "switch (1) { default -> undefined(); }",
+            true,
+        ),
+        ("String x", "", "true ? id(undefined) : \"s\"", true),
+        (
+            "String x",
+            "",
+            "switch (1) { default -> id(undefined); }",
+            true,
+        ),
+        ("Object x", "", "new Undefined()", true),
+        ("String x", "", "new String(undefined)", false),
+        ("String x", "", "new java.lang.String(undefined)", false),
+        ("Object x", "", "new Object()::undefined", true),
+        ("String x", "String s;", "s = undefined", true),
+        ("String x", "", "undefined.field", true),
+        ("String x", "", "(String) undefined", false),
+        ("Object x", "", "Undefined.class", false),
+        ("F x", "", "() -> { undefined(); }", false),
+        ("F x", "", "() -> undefined()", false),
+        ("F x", "", "true ? () -> {} : () -> undefined()", false),
+        ("Object x", "", "new String[undefined]", false),
+        ("int x", "", "-undefined", false),
+    ];
+    for (params, decl, arg, warned) in cases {
+        let source = format!(
+            r#"interface F {{ void run(); }}
+class A {{
+    private class H {{
+        H({params}) {{}}
+    }}
+}}
+class U {{
+    {decl}
+    static String id(String s) {{ return s; }}
+    Object o = new A().new H({arg});
+}}
+"#
+        );
+        let Some(lines) = problems(&source) else {
+            return;
+        };
+        let warnings: Vec<&String> = lines
+            .iter()
+            .filter(|l| l.starts_with("The constructor A.H("))
+            .collect();
+        if warned {
+            assert_eq!(warnings.len(), 1, "{params}: {arg}\n{lines:#?}");
+        } else {
+            assert!(warnings.is_empty(), "{params}: {arg}\n{lines:#?}");
+        }
+    }
+}

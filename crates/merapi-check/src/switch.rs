@@ -14,7 +14,7 @@ use crate::messages;
 use crate::patterns::Bindings;
 use crate::resolve::Resolved;
 
-pub(crate) type YieldArgs<'c> = Vec<(u32, u32, ArgType<'c>)>;
+pub(crate) type YieldArgs<'c> = Vec<(u32, u32, ArgType<'c>, bool)>;
 
 pub(crate) struct YieldCx<'c> {
     pub target: TargetId,
@@ -150,10 +150,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             let mut positions = Vec::with_capacity(args.len());
             let mut keys = Vec::with_capacity(args.len());
             let mut branches = Vec::with_capacity(args.len());
-            for (pos, key, arg) in args {
+            let mut ecj_error = false;
+            for (pos, key, arg, error) in args {
                 positions.push(pos);
                 keys.push(key);
                 branches.push(arg);
+                ecj_error |= error;
             }
             ArgType::Deferred(std::rc::Rc::new(crate::lambda::ConditionalArg {
                 branches,
@@ -162,6 +164,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 wrapper: "",
                 display: self.deferred_display(&ast::Expr::SwitchExpr(sw.clone())),
                 bad_branch: None,
+                ecj_error,
             }))
         });
         Some((v, arg))
@@ -316,6 +319,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     u32::from(pos),
                     u32::from(pos),
                     ArgType::Standalone(Type::Error),
+                    true,
                 ));
             }
             let target = cx.target;
@@ -347,12 +351,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         let value = match &expected {
             Some(t) => self.yield_to(e, t),
             None if collect => {
-                let (v, arg, _) = self.arg_of(e);
+                let (v, arg, poly) = self.arg_of(e);
+                let error = self.ecj_arg_error(e, &v, &arg, poly.is_some());
                 if let Some(args) = self.yields.last_mut().and_then(|cx| cx.args.as_mut()) {
                     args.push((
                         u32::from(pref(e.syntax())),
                         crate::lambda::placeholder_key(e),
                         arg,
+                        error,
                     ));
                 }
                 v

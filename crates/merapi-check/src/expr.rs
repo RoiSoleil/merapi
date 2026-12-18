@@ -18,6 +18,205 @@ use crate::messages;
 use crate::resolve::{Resolved, Selection};
 use crate::types::{binary_promote, fits, is_integral, is_numeric, unary_promote};
 
+fn ecj_expr_null(e: &Expr) -> bool {
+    if e.is_error() {
+        return true;
+    }
+    match &e.kind {
+        ExprKind::Field { receiver, .. }
+        | ExprKind::ArrayLength(receiver)
+        | ExprKind::NullCheck(receiver)
+        | ExprKind::Guarded(receiver) => ecj_expr_null(receiver),
+        ExprKind::ArrayElement { array, index } => ecj_expr_null(array) || ecj_expr_null(index),
+        ExprKind::Invoke { receiver, args, .. } => {
+            receiver.as_ref().is_some_and(|r| ecj_expr_null(r)) || args.iter().any(ecj_expr_null)
+        }
+        ExprKind::New { .. } => false,
+        ExprKind::Binary { lhs, rhs, .. }
+        | ExprKind::RefCompare { lhs, rhs, .. }
+        | ExprKind::CondAnd(lhs, rhs)
+        | ExprKind::CondOr(lhs, rhs)
+        | ExprKind::Seq {
+            first: lhs,
+            then: rhs,
+        } => ecj_expr_null(lhs) || ecj_expr_null(rhs),
+        ExprKind::Conditional {
+            cond,
+            then,
+            otherwise,
+        } => ecj_expr_null(cond) || ecj_expr_null(then) || ecj_expr_null(otherwise),
+        ExprKind::InstanceOf { expr, .. } | ExprKind::PatternTest { expr, .. } => {
+            ecj_expr_null(expr)
+        }
+        ExprKind::Assign { target, value } | ExprKind::CompoundAssign { target, value, .. } => {
+            ecj_expr_null(target) || ecj_expr_null(value)
+        }
+        ExprKind::StringConcat(list) => list.iter().any(ecj_expr_null),
+        ExprKind::Bootstrap(call) => call.args.iter().any(ecj_expr_null),
+        ExprKind::Indy(i) => i.args.iter().any(ecj_expr_null),
+        ExprKind::MethodRef(m) => m.receiver.as_ref().is_some_and(|r| ecj_expr_null(r)),
+        ExprKind::Switch(sw) => ecj_switch_null(sw),
+        ExprKind::Let { stmts, expr } => stmts.iter().any(ecj_stmt_null) || ecj_expr_null(expr),
+        ExprKind::Const
+        | ExprKind::Null
+        | ExprKind::Local(_)
+        | ExprKind::This
+        | ExprKind::StaticField { .. }
+        | ExprKind::ClassLit(_)
+        | ExprKind::AssertionsDisabled
+        | ExprKind::OuterThis { .. }
+        | ExprKind::Captured { .. }
+        | ExprKind::Unary { .. }
+        | ExprKind::Not(_)
+        | ExprKind::CheckCast(_)
+        | ExprKind::Convert { .. }
+        | ExprKind::Box { .. }
+        | ExprKind::Unbox { .. }
+        | ExprKind::IncDec { .. }
+        | ExprKind::Lambda(_)
+        | ExprKind::NewArray { .. }
+        | ExprKind::ArrayLiteral { .. } => false,
+        ExprKind::Error => !matches!(e.ty, Type::Class(_) | Type::Array(_)),
+    }
+}
+
+fn ecj_switch_null(sw: &SwitchStmt) -> bool {
+    ecj_expr_null(&sw.selector)
+        || sw.cases.iter().any(|c| {
+            c.guard.as_ref().is_some_and(ecj_expr_null) || c.stmts.iter().any(ecj_stmt_null)
+        })
+}
+
+fn ecj_stmt_null(s: &Stmt) -> bool {
+    match &s.kind {
+        StmtKind::Expr(e) | StmtKind::Throw(e) | StmtKind::Yield { value: e, .. } => {
+            ecj_expr_null(e)
+        }
+        StmtKind::Local { init, .. } => init.as_ref().is_some_and(ecj_expr_null),
+        StmtKind::Block(b) | StmtKind::PatternCatch { body: b, .. } => {
+            b.stmts.iter().any(ecj_stmt_null)
+        }
+        StmtKind::If {
+            cond,
+            then,
+            otherwise,
+        } => {
+            ecj_expr_null(cond)
+                || ecj_stmt_null(then)
+                || otherwise.as_ref().is_some_and(|o| ecj_stmt_null(o))
+        }
+        StmtKind::While { cond, body, .. } => ecj_expr_null(cond) || ecj_stmt_null(body),
+        StmtKind::DoWhile { body, cond, .. } => ecj_stmt_null(body) || ecj_expr_null(cond),
+        StmtKind::For {
+            init,
+            cond,
+            update,
+            body,
+            ..
+        } => {
+            init.iter().any(ecj_stmt_null)
+                || cond.as_ref().is_some_and(ecj_expr_null)
+                || update.iter().any(ecj_stmt_null)
+                || ecj_stmt_null(body)
+        }
+        StmtKind::ForEachArray { array, body, .. } => ecj_expr_null(array) || ecj_stmt_null(body),
+        StmtKind::Labeled { body, .. } => ecj_stmt_null(body),
+        StmtKind::Return(e) => e.as_ref().is_some_and(ecj_expr_null),
+        StmtKind::Try(t) => {
+            t.resources.iter().any(|r| ecj_expr_null(&r.init))
+                || t.body.stmts.iter().any(ecj_stmt_null)
+                || t.catches
+                    .iter()
+                    .any(|c| c.body.stmts.iter().any(ecj_stmt_null))
+                || t.finalizer
+                    .as_ref()
+                    .is_some_and(|f| f.stmts.iter().any(ecj_stmt_null))
+        }
+        StmtKind::Switch(sw) => ecj_switch_null(sw),
+        StmtKind::Synchronized { lock, body, .. } => {
+            ecj_expr_null(lock) || body.stmts.iter().any(ecj_stmt_null)
+        }
+        StmtKind::Assert { cond, detail, .. } => {
+            ecj_expr_null(cond) || detail.as_ref().is_some_and(ecj_expr_null)
+        }
+        StmtKind::Break(_)
+        | StmtKind::Continue(_)
+        | StmtKind::LocalClass { .. }
+        | StmtKind::Empty => false,
+    }
+}
+
+fn ecj_arg_type_error(t: &merapi_types::ArgType<'_>) -> bool {
+    match t {
+        merapi_types::ArgType::Standalone(ty) => matches!(ty, Type::Error),
+        merapi_types::ArgType::Call(_) => false,
+        merapi_types::ArgType::Deferred(d) => d.ecj_argument_error(),
+    }
+}
+
+impl Attr<'_, '_> {
+    fn ecj_new_type_known(&self, n: &ast::NewExpr) -> bool {
+        let Some(ct) = n.ty() else {
+            return true;
+        };
+        let name = ct.qualified_name();
+        let first = name.split('.').next().unwrap_or("");
+        let last = name.rsplit('.').next().unwrap_or("");
+        [first, last].into_iter().any(|seg| {
+            matches!(
+                self.scope.lookup_type_in_scope(seg, ct.syntax()),
+                crate::enter::Lookup::Found(_)
+            )
+        })
+    }
+
+    pub(crate) fn ecj_arg_error(
+        &self,
+        node: &ast::Expr,
+        expr: &Expr,
+        ty: &merapi_types::ArgType<'_>,
+        poly: bool,
+    ) -> bool {
+        if !self.cx.sources.options.ecj.active {
+            return false;
+        }
+        if poly {
+            match ty {
+                merapi_types::ArgType::Call(_) => self.ecj_arg_null(node, expr),
+                merapi_types::ArgType::Standalone(_) | merapi_types::ArgType::Deferred(_) => {
+                    ecj_arg_type_error(ty)
+                }
+            }
+        } else {
+            self.ecj_arg_null(node, expr)
+        }
+    }
+
+    fn ecj_arg_null(&self, node: &ast::Expr, expr: &Expr) -> bool {
+        let node = crate::lambda::strip_parens(node);
+        if let ast::Expr::NewExpr(n) = &node {
+            return expr.is_error() && !self.ecj_new_type_known(n);
+        }
+        let composite = matches!(
+            node,
+            ast::Expr::MethodCall(_)
+                | ast::Expr::FieldAccess(_)
+                | ast::Expr::BinaryExpr(_)
+                | ast::Expr::ConditionalExpr(_)
+                | ast::Expr::AssignExpr(_)
+                | ast::Expr::NewExpr(_)
+                | ast::Expr::InstanceofExpr(_)
+                | ast::Expr::SwitchExpr(_)
+                | ast::Expr::MethodRef(_)
+        );
+        if composite {
+            ecj_expr_null(expr)
+        } else {
+            matches!(node, ast::Expr::NameExpr(_)) && expr.is_error()
+        }
+    }
+}
+
 pub(crate) fn ecj_instanceof_range(node: &SyntaxNode) -> TextRange {
     let mut outer = node.clone();
     while let Some(parent) = outer.parent().filter(|p| p.kind() == PAREN_EXPR) {
@@ -6283,28 +6482,17 @@ impl<'a, 'c> Attr<'a, 'c> {
         let identity_new = self.identity_new.take();
         let ecj_decl_ctor = self.ecj_decl_ctor.take();
         let ecj_missing_ctor = self.ecj_missing_ctor.take();
-        let ecj_args_bail = self.cx.sources.options.ecj.active
-            && self.inaccessible_member_class(site_ty).is_some()
+        let ecj_hidden_ctor =
+            self.cx.sources.options.ecj.active && self.inaccessible_member_class(site_ty).is_some();
+        let ecj_args_bail = ecj_hidden_ctor
             && cargs.list.as_ref().is_some_and(|list| {
-                list.args().zip(&cargs.exprs).any(|(node, expr)| {
-                    let node = crate::lambda::strip_parens(&node);
-                    let composite = matches!(
-                        node,
-                        ast::Expr::MethodCall(_)
-                            | ast::Expr::FieldAccess(_)
-                            | ast::Expr::BinaryExpr(_)
-                    );
-                    if !composite {
-                        return false;
-                    }
-                    let mut found = false;
-                    crate::nested::walk_expr(expr, false, &mut |e, _| {
-                        if e.is_error() {
-                            found = true;
-                        }
-                    });
-                    found
-                })
+                list.args()
+                    .zip(&cargs.exprs)
+                    .zip(&cargs.types)
+                    .zip(&cargs.poly)
+                    .any(|(((node, expr), ty), poly)| {
+                        self.ecj_arg_error(&node, expr, ty, poly.is_some())
+                    })
             });
         let (cands, hidden) = if diamond && self.types().is_interface(site) {
             let object = self.syms().object;
@@ -6362,6 +6550,38 @@ impl<'a, 'c> Attr<'a, 'c> {
         let use_infer = self.types().mt.is_some()
             && (diamond || cargs.has_poly() || cands.iter().any(|c| c.infer));
         let mut created = site_ty.clone();
+        if ecj_args_bail {
+            let pseudo: Vec<Expr> = match &cargs.list {
+                Some(list) => list
+                    .args()
+                    .zip(&cargs.exprs)
+                    .zip(&cargs.types)
+                    .zip(&cargs.poly)
+                    .map(|(((node, expr), ty), poly)| {
+                        if self.ecj_arg_error(&node, expr, ty, poly.is_some()) {
+                            let mut e = expr.clone();
+                            e.ty = Type::Null;
+                            e
+                        } else {
+                            expr.clone()
+                        }
+                    })
+                    .collect(),
+                None => cargs.exprs.clone(),
+            };
+            let valid = matches!(self.select(&cands, &pseudo), Selection::Found(..));
+            let arg_tys: Vec<Type> = cargs.exprs.iter().map(|a| a.ty.clone()).collect();
+            if !valid
+                && let Some(bi) = self.ecj_decl_closest(&cands, &arg_tys)
+                && let Some(m) = cands[bi].method
+            {
+                self.cx.sources.record_use(
+                    crate::unused::Used::Method(m),
+                    at.file,
+                    at.range.start(),
+                );
+            }
+        }
         let selected = if use_infer {
             if let Some(class) = self.bad_param_access(
                 diag_cands,
