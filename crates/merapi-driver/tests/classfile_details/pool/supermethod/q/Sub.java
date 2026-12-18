@@ -32,6 +32,10 @@ public class Sub extends pool.supermethod.p.Mid {
             Sub.super.sink(3);
             return Sub.super.tag("x", 4);
         }
+
+        String h() {
+            return Sub.super.<@pool.supermethod.p.A String>id("x");
+        }
     }
 
     int direct() {
@@ -42,7 +46,7 @@ public class Sub extends pool.supermethod.p.Mid {
         Sub s = new Sub();
         Inner in = s.new Inner();
         System.out.println(s.direct() + " " + in.a() + " " + in.b() + " " + in.c() + " " + in.d() + " "
-                + in.e());
+                + in.e() + " " + in.h());
         System.out.println(in.g());
     }
 }

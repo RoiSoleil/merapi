@@ -211,7 +211,7 @@ fn class_file_details_match_javac() {
     assert!(run.status.success());
     assert_eq!(
         String::from_utf8_lossy(&run.stdout).trim(),
-        "1 11 100 99 6 61\n5 24\n21 99 61"
+        "1 11 100 99 6 61\n5 24\n30\n31 99 61"
     );
     let run = Command::new(jdk.java())
         .arg("-cp")
@@ -230,7 +230,7 @@ fn class_file_details_match_javac() {
     assert!(run.status.success());
     assert_eq!(
         String::from_utf8_lossy(&run.stdout).trim(),
-        "4 3 5 9 7 8\nS3x4"
+        "4 3 5 9 7 8 x\nS3x4"
     );
 }
 

@@ -47,6 +47,11 @@ public class Sub extends Base {
             Sub.super.pbi = 20;
             return () -> Sub.super.pbi++ + k;
         }
+
+        Supplier<Supplier<Integer>> nested() {
+            Sub.super.pbi = 30;
+            return () -> () -> Sub.super.pbi++;
+        }
     }
 
     public static void main(String[] args) {
@@ -54,6 +59,7 @@ public class Sub extends Base {
         System.out.println(in.post().get() + " " + in.pre().get() + " " + in.lpost().get() + " "
                 + in.lpre().get() + " " + in.ipost().get() + " " + in.ipre().get());
         System.out.println(in.compound().get() + " " + in.capture(4).get());
+        System.out.println(in.nested().get().get());
         System.out.println(pool.boxedlam.Base.pbi + " " + pool.boxedlam.Base.pl + " " + in.ipre().get());
     }
 }

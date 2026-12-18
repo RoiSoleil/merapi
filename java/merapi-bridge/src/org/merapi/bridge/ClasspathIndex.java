@@ -642,7 +642,7 @@ final class ClasspathIndex {
                     return null;
                 }
                 long zip64Offset = tail.getLong(eocd - 12);
-                if (zip64Offset < 0 || zip64Offset + 56 > size) {
+                if (zip64Offset < 0 || size < 56 || zip64Offset > size - 56) {
                     return null;
                 }
                 ByteBuffer record = ByteBuffer.allocate(56).order(ByteOrder.LITTLE_ENDIAN);
@@ -654,7 +654,7 @@ final class ClasspathIndex {
                 cdSize = record.getLong(40);
                 cdOffset = record.getLong(48);
             }
-            if (cdOffset < 0 || cdSize < 0 || cdOffset + cdSize > size) {
+            if (cdOffset < 0 || cdSize < 0 || cdOffset > size || cdSize > size - cdOffset) {
                 return null;
             }
             CRC32 crc = new CRC32();

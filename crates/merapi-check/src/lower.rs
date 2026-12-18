@@ -1044,6 +1044,8 @@ impl Rewriter<'_> {
             else {
                 unreachable!();
             };
+            let mut then = then;
+            let mut annos = std::mem::take(&mut then.annos);
             let ExprKind::Invoke {
                 kind: InvokeKind::Static,
                 receiver: None,
@@ -1099,7 +1101,8 @@ impl Rewriter<'_> {
                 ty.clone(),
                 pos,
             );
-            call.annos = std::mem::take(&mut e.annos);
+            annos.extend(std::mem::take(&mut e.annos));
+            call.annos = annos;
             e.kind = ExprKind::Seq {
                 first: Box::new(receiver),
                 then: Box::new(call),

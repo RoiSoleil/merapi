@@ -24,6 +24,10 @@ public class Base {
         return a + b;
     }
 
+    protected static <T> T id(T t) {
+        return t;
+    }
+
     protected static void sink(Integer x) {
         System.out.print("S" + x);
     }

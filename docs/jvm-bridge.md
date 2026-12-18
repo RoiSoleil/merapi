@@ -220,7 +220,10 @@ malformed archives fall back to javac; under `--release` JDK types and packages 
 checked in the target's `ct.sym` before the fast path. The
 attached in-process bridge class loader is created once per `JavaVM` generation (pointer and
 JVM start time) and reused, so the bridge and these caches persist across compilations in the
-Maven JVM; the probe still instantiates and initializes processors for every compilation.
+Maven JVM; when the runtime bean cannot provide the start time, the loader is not cached. When
+a different generation is seen, the previous global reference is deliberately not deleted,
+since its JVM may already be gone, so replacing a still-live entry leaks one reference; the
+probe still instantiates and initializes processors for every compilation.
 
 Divergence, in the skipped case only: javac initializes the processors after parsing and
 entering the sources, the probe before, since entering them in javac would cost most of what the

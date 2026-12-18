@@ -331,7 +331,7 @@ fn compiler_packages() -> impl Iterator<Item = &'static str> {
 
 static ATTACHED_BRIDGE: OnceLock<Mutex<Option<(usize, i64, GlobalRef)>>> = OnceLock::new();
 
-fn jvm_generation(env: &mut JNIEnv) -> i64 {
+fn jvm_generation(env: &mut JNIEnv) -> Option<i64> {
     let read = |env: &mut JNIEnv| -> jni::errors::Result<i64> {
         let bean = env
             .call_static_method(
@@ -346,10 +346,10 @@ fn jvm_generation(env: &mut JNIEnv) -> i64 {
         Ok(started)
     };
     match read(env) {
-        Ok(value) => value,
+        Ok(value) => Some(value),
         Err(_) => {
             let _ = env.exception_clear();
-            0
+            None
         }
     }
 }
@@ -386,13 +386,16 @@ fn attached_bridge(
     let generation = jvm_generation(env);
     let cache = ATTACHED_BRIDGE.get_or_init(|| Mutex::new(None));
     let mut held = cache.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((cached, cached_generation, loader)) = held.as_ref()
+    if let Some(generation) = generation
+        && let Some((cached, cached_generation, loader)) = held.as_ref()
         && *cached == id
         && *cached_generation == generation
     {
         return env.new_global_ref(loader.as_obj());
     }
-    if let Some((_, _, old)) = held.take() {
+    if generation.is_some()
+        && let Some((_, _, old)) = held.take()
+    {
         std::mem::forget(old);
     }
     let system = system_loader(env)?;
@@ -428,7 +431,9 @@ fn attached_bridge(
     }
     register_callbacks(env, &loader)?;
     let result = env.new_global_ref(loader.as_obj())?;
-    *held = Some((id, generation, loader));
+    if let Some(generation) = generation {
+        *held = Some((id, generation, loader));
+    }
     Ok(result)
 }
 
