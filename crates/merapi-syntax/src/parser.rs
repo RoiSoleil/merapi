@@ -1231,12 +1231,50 @@ pub(crate) fn build_tree(lexed: &Lexed<'_>, mut events: Vec<Event>) -> (rowan::G
 type GreenElement = rowan::NodeOrToken<rowan::GreenNode, rowan::GreenToken>;
 
 const INTERNED_TOKEN_LEN: usize = 32;
+const NODE_CACHE_LEN: usize = 1024;
+
+struct NodeCache {
+    keys: Box<[[usize; 4]; NODE_CACHE_LEN]>,
+    nodes: Box<[Option<rowan::GreenNode>; NODE_CACHE_LEN]>,
+    used: Vec<u16>,
+}
+
+impl NodeCache {
+    fn new() -> NodeCache {
+        NodeCache {
+            keys: vec![[0; 4]; NODE_CACHE_LEN]
+                .into_boxed_slice()
+                .try_into()
+                .unwrap(),
+            nodes: vec![None; NODE_CACHE_LEN]
+                .into_boxed_slice()
+                .try_into()
+                .unwrap(),
+            used: Vec::with_capacity(NODE_CACHE_LEN),
+        }
+    }
+
+    fn clear(&mut self) {
+        for &index in &self.used {
+            let index = index as usize;
+            self.keys[index] = [0; 4];
+            self.nodes[index] = None;
+        }
+        self.used.clear();
+    }
+}
+
+thread_local! {
+    static FIXED_TOKENS: std::cell::RefCell<[Option<rowan::GreenToken>; SyntaxKind::__LAST as usize]> =
+        const { std::cell::RefCell::new([const { None }; SyntaxKind::__LAST as usize]) };
+    static NODE_CACHE: std::cell::RefCell<Option<NodeCache>> = const { std::cell::RefCell::new(None) };
+}
 
 struct GreenSink<'s> {
     parents: Vec<(SyntaxKind, usize)>,
     children: Vec<GreenElement>,
     tokens: FxHashMap<(SyntaxKind, &'s str), rowan::GreenToken>,
-    leaves: FxHashMap<(SyntaxKind, [usize; 3]), rowan::GreenNode>,
+    cache: NodeCache,
     fixed: [Option<rowan::GreenToken>; SyntaxKind::__LAST as usize],
     fixed_len: [u8; SyntaxKind::__LAST as usize],
 }
@@ -1250,7 +1288,7 @@ impl<'s> GreenSink<'s> {
             parents: Vec::with_capacity(64),
             children: Vec::with_capacity(256),
             tokens: FxHashMap::with_capacity_and_hasher(capacity, Default::default()),
-            leaves: FxHashMap::with_capacity_and_hasher(capacity / 2, Default::default()),
+            cache: NODE_CACHE.with(|slot| slot.borrow_mut().take().unwrap_or_else(NodeCache::new)),
             fixed: std::array::from_fn(|_| None),
             fixed_len: [0; SyntaxKind::__LAST as usize],
         }
@@ -1267,9 +1305,19 @@ impl<'s> GreenSink<'s> {
                     return;
                 }
             } else if let Some(fixed) = kind.text()
-                && fixed.len() == text.len()
+                && fixed == text
             {
-                let token = rowan::GreenToken::new(kind.into(), text);
+                let token = FIXED_TOKENS.with(|cache| {
+                    let mut cache = cache.borrow_mut();
+                    match &cache[idx] {
+                        Some(token) if token.text() == text => token.clone(),
+                        _ => {
+                            let token = rowan::GreenToken::new(kind.into(), text);
+                            cache[idx] = Some(token.clone());
+                            token
+                        }
+                    }
+                });
                 self.fixed_len[idx] = text.len() as u8;
                 self.fixed[idx] = Some(token.clone());
                 self.children.push(rowan::NodeOrToken::Token(token));
@@ -1297,33 +1345,38 @@ impl<'s> GreenSink<'s> {
         };
         let leaf = &self.children[first..];
         if !leaf.is_empty() && leaf.len() <= 3 {
-            let mut key = [0usize; 3];
-            let mut all_tokens = true;
-            for (slot, element) in key.iter_mut().zip(leaf) {
-                match element {
+            let mut ptrs = [0usize; 3];
+            for (slot, element) in ptrs.iter_mut().zip(leaf) {
+                *slot = match element {
                     rowan::NodeOrToken::Token(token) => {
-                        *slot = std::ptr::from_ref::<rowan::GreenTokenData>(token) as usize;
+                        std::ptr::from_ref::<rowan::GreenTokenData>(token) as usize
                     }
-                    rowan::NodeOrToken::Node(_) => {
-                        all_tokens = false;
-                        break;
+                    rowan::NodeOrToken::Node(node) => {
+                        std::ptr::from_ref::<rowan::GreenNodeData>(node) as usize
                     }
-                }
-            }
-            if all_tokens {
-                let node = match self.leaves.entry((kind, key)) {
-                    std::collections::hash_map::Entry::Occupied(entry) => entry.get().clone(),
-                    std::collections::hash_map::Entry::Vacant(entry) => entry
-                        .insert(rowan::GreenNode::new(
-                            kind.into(),
-                            self.children.drain(first..),
-                        ))
-                        .clone(),
                 };
+            }
+            let key = [ptrs[0], ptrs[1], ptrs[2], kind as usize];
+            let mut h = (kind as u64).wrapping_mul(0x9e3779b97f4a7c15)
+                ^ (ptrs[0] as u64).wrapping_mul(0xbf58476d1ce4e5b9)
+                ^ (ptrs[1] as u64).wrapping_mul(0x94d049bb133111eb)
+                ^ (ptrs[2] as u64).wrapping_mul(0xd6e8feb86659fd93);
+            h ^= h >> 32;
+            let index = (h as usize) & (NODE_CACHE_LEN - 1);
+            if self.cache.keys[index] == key {
+                let node = self.cache.nodes[index].as_ref().unwrap().clone();
                 self.children.truncate(first);
                 self.children.push(rowan::NodeOrToken::Node(node));
                 return;
             }
+            let node = rowan::GreenNode::new(kind.into(), self.children.drain(first..));
+            if self.cache.keys[index][3] == 0 {
+                self.cache.used.push(index as u16);
+            }
+            self.cache.keys[index] = key;
+            self.cache.nodes[index] = Some(node.clone());
+            self.children.push(rowan::NodeOrToken::Node(node));
+            return;
         }
         let node = rowan::GreenNode::new(kind.into(), self.children.drain(first..));
         self.children.push(rowan::NodeOrToken::Node(node));
@@ -1333,6 +1386,11 @@ impl<'s> GreenSink<'s> {
         while !self.parents.is_empty() {
             self.finish_node();
         }
+        let mut cache = self.cache;
+        cache.clear();
+        NODE_CACHE.with(|slot| {
+            *slot.borrow_mut() = Some(cache);
+        });
         match self.children.pop() {
             Some(rowan::NodeOrToken::Node(node)) if self.children.is_empty() => node,
             Some(element) => {

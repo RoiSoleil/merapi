@@ -1245,3 +1245,25 @@ fn ecj_restricted_supertype_creation_and_permits_entry() {
     let start = field.find("A.permits[]").unwrap();
     assert_eq!(ranges(field), [(start, start + "A.permits[]".len())]);
 }
+
+#[test]
+fn token_reuse_preserves_exact_text_across_successive_parses() {
+    let inputs = [
+        "class A { public static int x = 1; }\n",
+        "class B { private static final int y = 2; }\n",
+        "\\u0063lass C { int \\u0078 = 1; }\n",
+        "class D { String s = \"\\u0061\"; }\n",
+        "class E { int \\u00ZZ; }\n",
+        "class F { \u{0000} }\n",
+        "class G { int x = \"unterminated; }\n",
+        "class H { int x = 1 @ 2; }\n",
+    ];
+    for _ in 0..3 {
+        for input in inputs {
+            let parse = parse(input);
+            assert_eq!(parse.syntax_node().text().to_string(), input);
+        }
+    }
+    assert!(parse("class E { int \\u00ZZ; }").has_errors());
+    assert!(parse("class G { int x = \"unterminated; }").has_errors());
+}
