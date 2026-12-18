@@ -35,13 +35,18 @@ impl MethodType {
 }
 
 fn cacheable_site(site: &Type) -> bool {
-    matches!(site, Type::Class(_))
-        && !crate::types::mentions(site, &mut |t| {
-            matches!(
-                t,
-                Type::Infer(_) | Type::Captured(_) | Type::Intersection(_)
-            )
-        })
+    let Type::Class(c) = site else {
+        return false;
+    };
+    if c.args.is_empty() && c.outer.is_none() {
+        return true;
+    }
+    !crate::types::mentions(site, &mut |t| {
+        matches!(
+            t,
+            Type::Infer(_) | Type::Captured(_) | Type::Intersection(_)
+        )
+    })
 }
 
 impl Types<'_> {
@@ -103,49 +108,41 @@ impl Types<'_> {
     }
 
     pub fn method_type(&self, site: &Type, m: MethodId) -> Arc<MethodType> {
+        let tracked = self.model.completion_reads_tracked();
+        let class_site = matches!(site, Type::Class(_));
+        if !tracked
+            && class_site
+            && let Some(found) = self
+                .method_type_cache
+                .read()
+                .get(&(site.clone(), m))
+                .cloned()
+        {
+            return found;
+        }
         let failures = merapi_model::transient_failures();
         let Some(mt) = self.declared_cached(m) else {
             return Arc::new(MethodType::new(Vec::new(), Type::Error, Vec::new()));
         };
-        if self.method_flags(m).contains(Flags::STATIC) {
-            return mt;
-        }
-        match self.member_subst(site, m.class) {
-            MemberSubst::None => mt,
-            MemberSubst::Erase => self.substituted_cached(site, m, failures, |this| {
-                Arc::new(this.erase_method_type(&mt))
-            }),
-            MemberSubst::Subst(from, to) => self.substituted_cached(site, m, failures, |this| {
-                Arc::new(this.subst_method_type(&mt, &from, &to))
-            }),
-        }
-    }
-
-    fn substituted_cached(
-        &self,
-        site: &Type,
-        m: MethodId,
-        failures: u64,
-        compute: impl FnOnce(&Self) -> Arc<MethodType>,
-    ) -> Arc<MethodType> {
-        if self.model.completion_reads_tracked() {
-            return compute(self);
-        }
-        let cached = self
-            .method_type_cache
-            .read()
-            .get(&(site.clone(), m))
-            .cloned();
-        if let Some(found) = cached {
-            return found;
-        }
-        let arc = compute(self);
-        if merapi_model::transient_failures() == failures && cacheable_site(site) {
+        let result = if self.method_flags(m).contains(Flags::STATIC) {
+            mt
+        } else {
+            match self.member_subst(site, m.class) {
+                MemberSubst::None => mt,
+                MemberSubst::Erase => Arc::new(self.erase_method_type(&mt)),
+                MemberSubst::Subst(from, to) => Arc::new(self.subst_method_type(&mt, &from, &to)),
+            }
+        };
+        if !tracked
+            && class_site
+            && merapi_model::transient_failures() == failures
+            && cacheable_site(site)
+        {
             self.method_type_cache
                 .write()
-                .insert((site.clone(), m), arc.clone());
+                .insert((site.clone(), m), result.clone());
         }
-        arc
+        result
     }
 
     pub(crate) fn member_subst(&self, site: &Type, owner: ClassId) -> MemberSubst {
@@ -205,7 +202,7 @@ impl Types<'_> {
         }
     }
 
-    pub fn erase_method_type(&self, mt: &MethodType) -> MethodType {
+    fn erasure_subst(&self, mt: &MethodType) -> (Vec<Type>, Vec<Type>) {
         let head = |b: &Type| match b {
             Type::Intersection(it) => it
                 .explicit_components()
@@ -214,7 +211,7 @@ impl Types<'_> {
                 .unwrap_or_else(|| b.clone()),
             other => other.clone(),
         };
-        let (from, to) = match &mt.bounds {
+        match &mt.bounds {
             Some(bounds) if !mt.tvars.is_empty() => {
                 let to = (0..bounds.len())
                     .map(|i| {
@@ -237,14 +234,20 @@ impl Types<'_> {
                 (mt.tvar_types(), to)
             }
             _ => (Vec::new(), Vec::new()),
-        };
-        let erase = |t: &Type| {
-            if from.is_empty() {
-                self.erasure(t)
-            } else {
-                self.erasure(&self.subst(t, &from, &to))
-            }
-        };
+        }
+    }
+
+    fn erase_from(&self, t: &Type, from: &[Type], to: &[Type]) -> Type {
+        if from.is_empty() {
+            self.erasure(t)
+        } else {
+            self.erasure(&self.subst(t, from, to))
+        }
+    }
+
+    pub fn erase_method_type(&self, mt: &MethodType) -> MethodType {
+        let (from, to) = self.erasure_subst(mt);
+        let erase = |t: &Type| self.erase_from(t, &from, &to);
         MethodType {
             tvars: Box::new([]),
             bounds: None,
@@ -252,6 +255,35 @@ impl Types<'_> {
             ret: erase(&mt.ret),
             throws: mt.throws.iter().map(erase).collect(),
         }
+    }
+
+    fn erased_method_params(&self, mt: &MethodType) -> Vec<Type> {
+        let (from, to) = self.erasure_subst(mt);
+        mt.params
+            .iter()
+            .map(|p| self.erase_from(p, &from, &to))
+            .collect()
+    }
+
+    fn params_override_same(&self, a: &[Type], b: &[Type]) -> bool {
+        a.len() == b.len()
+            && a.iter()
+                .zip(b)
+                .all(|(x, y)| self.contains_type_equivalent(x, y, &[]))
+    }
+
+    fn params_override_erased_second(&self, a: &[Type], b: &[Type]) -> bool {
+        a.len() == b.len()
+            && a.iter()
+                .zip(b)
+                .all(|(x, y)| self.contains_type_equivalent(x, &self.erasure(y), &[]))
+    }
+
+    fn params_override_erased_first(&self, a: &[Type], b: &[Type]) -> bool {
+        a.len() == b.len()
+            && a.iter()
+                .zip(b)
+                .all(|(x, y)| self.contains_type_equivalent(&self.erasure(x), y, &[]))
     }
 
     pub fn subst_method_type(&self, mt: &MethodType, from: &[Type], to: &[Type]) -> MethodType {
@@ -395,10 +427,42 @@ impl Types<'_> {
     }
 
     pub fn is_sub_signature(&self, t: &MethodType, s: &MethodType) -> bool {
+        if !self.model.completion_reads_tracked() {
+            return match (t.is_generic(), s.is_generic()) {
+                (false, false) => {
+                    self.params_override_same(&t.params, &s.params)
+                        || self.params_override_erased_second(&t.params, &s.params)
+                }
+                (false, true) => {
+                    let erased = self.erased_method_params(s);
+                    self.params_override_same(&t.params, &erased)
+                }
+                (true, false) => false,
+                (true, true) => self.has_same_args(t, s, true),
+            };
+        }
         self.has_same_args(t, s, true) || self.has_same_args(t, &self.erase_method_type(s), true)
     }
 
     pub fn override_equivalent(&self, t: &MethodType, s: &MethodType) -> bool {
+        if !self.model.completion_reads_tracked() {
+            return match (t.is_generic(), s.is_generic()) {
+                (false, false) => {
+                    self.params_override_same(&t.params, &s.params)
+                        || self.params_override_erased_second(&t.params, &s.params)
+                        || self.params_override_erased_first(&t.params, &s.params)
+                }
+                (false, true) => {
+                    let erased = self.erased_method_params(s);
+                    self.params_override_same(&t.params, &erased)
+                }
+                (true, false) => {
+                    let erased = self.erased_method_params(t);
+                    self.params_override_same(&erased, &s.params)
+                }
+                (true, true) => self.has_same_args(t, s, true),
+            };
+        }
         self.has_same_args(t, s, true)
             || self.has_same_args(t, &self.erase_method_type(s), true)
             || self.has_same_args(&self.erase_method_type(t), s, true)
@@ -486,19 +550,49 @@ impl Types<'_> {
             || (!t.is_primitive() && !s.is_primitive() && self.is_subtype_unchecked(t, s, warn))
     }
 
-    pub fn is_overridable_in(&self, m: MethodId, origin: ClassId) -> bool {
-        let flags = self.method_flags(m);
+    fn overridable_in_flags(&self, flags: Flags, owner: ClassId, origin: ClassId) -> bool {
         if flags.contains(Flags::PRIVATE) {
             return false;
         }
         if flags.contains(Flags::PUBLIC) {
-            return !self.is_interface(m.class) || !flags.contains(Flags::STATIC);
+            return !self.is_interface(owner) || !flags.contains(Flags::STATIC);
         }
         if flags.contains(Flags::PROTECTED) {
             return !self.is_interface(origin);
         }
-        self.model.class_package(origin) == self.model.class_package(m.class)
+        self.model.class_package(origin) == self.model.class_package(owner)
             && !self.is_interface(origin)
+    }
+
+    pub fn is_overridable_in(&self, m: MethodId, origin: ClassId) -> bool {
+        let flags = self.model.method(m).map(|i| i.flags).unwrap_or_default();
+        self.overridable_in_flags(flags, m.class, origin)
+    }
+
+    fn inherited_in_flags(&self, flags: Flags, owner: ClassId, class: ClassId) -> bool {
+        if flags.contains(Flags::PUBLIC) {
+            return !self.is_interface(owner) || class == owner || !flags.contains(Flags::STATIC);
+        }
+        if flags.contains(Flags::PRIVATE) {
+            return owner == class;
+        }
+        if flags.contains(Flags::PROTECTED) {
+            return !self.is_interface(class);
+        }
+        let package = self.model.class_package(owner);
+        let mut sup = Some(class);
+        let mut depth = 0;
+        while let Some(c) = sup
+            && c != owner
+            && depth < 256
+        {
+            if self.model.class_package(c) != package {
+                return false;
+            }
+            sup = self.model.complete(c).ok().and_then(|i| i.superclass_id());
+            depth += 1;
+        }
+        !self.is_interface(class)
     }
 
     pub fn overrides(
@@ -517,13 +611,18 @@ impl Types<'_> {
         if info.is_constructor() {
             return false;
         }
-        if let Some(other_info) = self.model.method(other)
+        let other_info = self.model.method(other);
+        if let Some(other_info) = other_info
             && other_info.params.len() != info.params.len()
         {
             return false;
         }
+        let other_flags = other_info.map(|i| i.flags).unwrap_or_default();
         let owner_type = self.declared_type(m.class);
-        if self.is_overridable_in(other, m.class) && self.is_subclass(m.class, other.class) {
+        let mut owner_types: Option<(Arc<MethodType>, Arc<MethodType>)> = None;
+        if self.overridable_in_flags(other_flags, other.class, m.class)
+            && self.is_subclass(m.class, other.class)
+        {
             let mt = self.method_type(&owner_type, m);
             let ot = self.method_type(&owner_type, other);
             if self.is_sub_signature(&mt, &ot)
@@ -531,21 +630,28 @@ impl Types<'_> {
             {
                 return true;
             }
+            owner_types = Some((mt, ot));
         }
-        let flags = self.method_flags(m);
-        let other_flags = self.method_flags(other);
+        let flags = info.flags;
         if flags.contains(Flags::ABSTRACT)
             || (!other_flags.contains(Flags::ABSTRACT) && !other_flags.contains(Flags::DEFAULT))
-            || !self.is_overridable_in(other, origin)
+            || !self.overridable_in_flags(other_flags, other.class, origin)
             || !self.is_member_of(m, origin)
         {
             return false;
         }
+        if origin == m.class
+            && !self.model.completion_reads_tracked()
+            && let Some((mt, ot)) = owner_types
+        {
+            return self.is_sub_signature(&mt, &ot)
+                && (!check_result || self.result_subtype(&mt, &ot, &mut Warner::new()));
+        }
         let origin_type = self.declared_type(origin);
         let mt = self.method_type(&origin_type, m);
         let ot = self.method_type(&origin_type, other);
-        let mut w = Warner::new();
-        self.is_sub_signature(&mt, &ot) && (!check_result || self.result_subtype(&mt, &ot, &mut w))
+        self.is_sub_signature(&mt, &ot)
+            && (!check_result || self.result_subtype(&mt, &ot, &mut Warner::new()))
     }
 
     pub fn is_member_of(&self, m: MethodId, class: ClassId) -> bool {
@@ -553,32 +659,8 @@ impl Types<'_> {
     }
 
     pub fn is_inherited_in(&self, m: MethodId, class: ClassId) -> bool {
-        let flags = self.method_flags(m);
-        if flags.contains(Flags::PUBLIC) {
-            return !self.is_interface(m.class)
-                || class == m.class
-                || !flags.contains(Flags::STATIC);
-        }
-        if flags.contains(Flags::PRIVATE) {
-            return m.class == class;
-        }
-        if flags.contains(Flags::PROTECTED) {
-            return !self.is_interface(class);
-        }
-        let package = self.model.class_package(m.class);
-        let mut sup = Some(class);
-        let mut depth = 0;
-        while let Some(c) = sup
-            && c != m.class
-            && depth < 256
-        {
-            if self.model.class_package(c) != package {
-                return false;
-            }
-            sup = self.model.complete(c).ok().and_then(|i| i.superclass_id());
-            depth += 1;
-        }
-        !self.is_interface(class)
+        let flags = self.model.method(m).map(|i| i.flags).unwrap_or_default();
+        self.inherited_in_flags(flags, m.class, class)
     }
 
     pub fn display_method_type(&self, mt: &MethodType) -> String {

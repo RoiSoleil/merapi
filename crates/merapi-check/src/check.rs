@@ -117,6 +117,51 @@ fn plain_method(m: &MethodInfo) -> bool {
     m.type_params.is_empty() && m.params.iter().all(plain)
 }
 
+struct SiteMethodTypes<'a> {
+    mt: &'a merapi_types::Types<'a>,
+    class: ClassId,
+    site: std::cell::RefCell<Type>,
+    cache: std::cell::RefCell<rustc_hash::FxHashMap<MethodId, std::sync::Arc<MethodType>>>,
+    failures: std::cell::Cell<u64>,
+}
+
+impl<'a> SiteMethodTypes<'a> {
+    fn new(mt: &'a merapi_types::Types<'a>, class: ClassId) -> Self {
+        let failures = merapi_model::transient_failures();
+        let site = mt.declared_type(class);
+        SiteMethodTypes {
+            mt,
+            class,
+            site: std::cell::RefCell::new(site),
+            cache: std::cell::RefCell::new(rustc_hash::FxHashMap::default()),
+            failures: std::cell::Cell::new(failures),
+        }
+    }
+
+    fn get(&self, id: MethodId) -> std::sync::Arc<MethodType> {
+        if self.mt.model().completion_reads_tracked() {
+            let site = self.mt.declared_type(self.class);
+            return self.mt.method_type(&site, id);
+        }
+        let failures = merapi_model::transient_failures();
+        if failures != self.failures.get() {
+            self.failures.set(failures);
+            let site = self.mt.declared_type(self.class);
+            *self.site.borrow_mut() = site;
+            self.cache.borrow_mut().clear();
+        }
+        if let Some(found) = self.cache.borrow().get(&id) {
+            return found.clone();
+        }
+        let site = self.site.borrow().clone();
+        let result = self.mt.method_type(&site, id);
+        if merapi_model::transient_failures() == failures {
+            self.cache.borrow_mut().insert(id, result.clone());
+        }
+        result
+    }
+}
+
 pub(crate) fn type_params_prefix(types: &crate::types::Types<'_>, tvars: &[TypeVarId]) -> String {
     if tvars.is_empty() {
         return String::new();
@@ -1595,17 +1640,26 @@ impl ClassCx<'_> {
         mt: &merapi_types::Types<'_>,
         abs: &Meth<'_>,
         index: &[(Symbol, Meth<'m>)],
+        types_at: Option<&SiteMethodTypes<'_>>,
     ) -> Vec<Meth<'m>> {
-        let site = mt.declared_type(self.class);
-        let abs_type = mt.method_type(&site, abs.id());
+        let site = types_at.is_none().then(|| mt.declared_type(self.class));
+        let abs_type = match types_at {
+            Some(types) => types.get(abs.id()),
+            None => mt.method_type(site.as_ref().unwrap(), abs.id()),
+        };
         let site_interface = self.is_interface_class(self.class);
         let mut discovered: Vec<Meth<'m>> = Vec::new();
         let start = index.partition_point(|&(name, _)| name < abs.info.name);
         let end = start + index[start..].partition_point(|&(name, _)| name == abs.info.name);
         for (_, cand) in &index[start..end] {
-            if !mt.is_inherited_in(cand.id(), self.class)
-                || !mt.override_equivalent(&mt.method_type(&site, cand.id()), &abs_type)
-            {
+            if !mt.is_inherited_in(cand.id(), self.class) {
+                continue;
+            }
+            let cand_type = match types_at {
+                Some(types) => types.get(cand.id()),
+                None => mt.method_type(site.as_ref().unwrap(), cand.id()),
+            };
+            if !mt.override_equivalent(&cand_type, &abs_type) {
                 continue;
             }
             if !site_interface && !self.is_interface_class(cand.owner) {
@@ -2689,15 +2743,25 @@ impl ClassCx<'_> {
         } else {
             None
         };
+        let types_at = if index.is_some() && !mt.model().completion_reads_tracked() {
+            Some(SiteMethodTypes::new(mt, self.class))
+        } else {
+            None
+        };
         for abs in default_methods {
             let prov = match &index {
-                Some(found) => self.interface_candidates_indexed(mt, &abs, found),
+                Some(found) => {
+                    self.interface_candidates_indexed(mt, &abs, found, types_at.as_ref())
+                }
                 None => self.interface_candidates(mt, &abs),
             };
             if prov.len() < 2 {
                 continue;
             }
-            let mty = mt.method_type(&site, abs.id());
+            let mty = match &types_at {
+                Some(types) => types.get(abs.id()),
+                None => mt.method_type(&site, abs.id()),
+            };
             let mut defaults = Vec::new();
             let mut abstracts = Vec::new();
             for cand in &prov {

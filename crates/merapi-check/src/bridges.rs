@@ -27,6 +27,9 @@ struct M {
 
 type Shared<V> = parking_lot::RwLock<FxHashMap<ClassId, Arc<V>>>;
 
+type Computed = Arc<Vec<(M, M)>>;
+type ComputedMap = FxHashMap<ClassId, Computed>;
+
 type Graph = (Option<ClassId>, Vec<ClassId>);
 
 #[derive(Default)]
@@ -66,6 +69,8 @@ struct Bridges<'a> {
     members: RefCell<FxHashMap<ClassId, Arc<Vec<M>>>>,
     graph: RefCell<FxHashMap<ClassId, Arc<Graph>>>,
     computed_tainted: RefCell<FxHashMap<ClassId, bool>>,
+    computed_local: RefCell<ComputedMap>,
+    verdicts: RefCell<FxHashMap<(MethodId, MethodId, ClassId, bool), bool>>,
     tainted: Cell<u64>,
     active: RefCell<FxHashSet<ClassId>>,
     subclass: RefCell<FxHashMap<(ClassId, ClassId), bool>>,
@@ -198,10 +203,14 @@ impl Bridges<'_> {
     }
 
     fn computed(&self, c: ClassId) -> Arc<Vec<(M, M)>> {
+        if let Some(v) = self.computed_local.borrow().get(&c) {
+            return Arc::clone(v);
+        }
         if let Some(s) = self.shared()
             && let Some(v) = shared_get(&s.computed, c)
         {
             self.computed_tainted.borrow_mut().insert(c, false);
+            self.computed_local.borrow_mut().insert(c, Arc::clone(&v));
             return v;
         }
         let before = self.tainted.get();
@@ -210,8 +219,11 @@ impl Bridges<'_> {
         self.active.borrow_mut().remove(&c);
         let tainted = self.tainted.get() != before;
         self.computed_tainted.borrow_mut().insert(c, tainted);
-        if !tainted && let Some(s) = self.shared() {
-            shared_put(&s.computed, c, &v);
+        if !tainted {
+            if let Some(s) = self.shared() {
+                shared_put(&s.computed, c, &v);
+            }
+            self.computed_local.borrow_mut().insert(c, Arc::clone(&v));
         }
         v
     }
@@ -356,6 +368,29 @@ impl Bridges<'_> {
         m.owner == c || (self.is_subclass(c, m.owner) && self.inherited_in(m, c))
     }
 
+    fn overrides_at(
+        &self,
+        mt: &merapi_types::Types<'_>,
+        a: MethodId,
+        b: MethodId,
+        origin: ClassId,
+        check_result: bool,
+    ) -> bool {
+        if self.model.completion_reads_tracked() {
+            return mt.overrides(a, b, origin, check_result);
+        }
+        let key = (a, b, origin, check_result);
+        if let Some(&found) = self.verdicts.borrow().get(&key) {
+            return found;
+        }
+        let failures = merapi_model::transient_failures();
+        let v = mt.overrides(a, b, origin, check_result);
+        if merapi_model::transient_failures() == failures {
+            self.verdicts.borrow_mut().insert(key, v);
+        }
+        v
+    }
+
     fn overrides(&self, m: &M, other: &M, origin: ClassId) -> bool {
         if m.name != other.name || m.name.as_str() == "<init>" {
             return false;
@@ -364,7 +399,7 @@ impl Bridges<'_> {
             return true;
         }
         if let (Some(mt), Some(a), Some(b)) = (self.types.mt, m.id, other.id) {
-            return mt.overrides(a, b, origin, false);
+            return self.overrides_at(mt, a, b, origin, false);
         }
         if self.overridable_in(other, m.owner)
             && self.is_subclass(m.owner, other.owner)
@@ -421,7 +456,7 @@ impl Bridges<'_> {
             return false;
         }
         if let (Some(mt), Some(a), Some(b)) = (self.types.mt, m.id, other.id) {
-            return a == b || mt.overrides(a, b, origin, true);
+            return a == b || self.overrides_at(mt, a, b, origin, true);
         }
         self.overrides(m, other, origin) && self.return_ok(m, other, origin)
     }
@@ -668,6 +703,8 @@ pub fn bridges(
         members: RefCell::new(FxHashMap::default()),
         graph: RefCell::new(FxHashMap::default()),
         computed_tainted: RefCell::new(FxHashMap::default()),
+        computed_local: RefCell::new(FxHashMap::default()),
+        verdicts: RefCell::new(FxHashMap::default()),
         tainted: Cell::new(0),
         active: RefCell::new(FxHashSet::default()),
         subclass: RefCell::new(FxHashMap::default()),
