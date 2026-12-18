@@ -6,7 +6,7 @@ use crate::stackmap::VerificationType as RT;
 use crate::write::WriteError;
 use crate::write::model::{Put, TypeAnnotation, put_type_annotations, to_u16};
 use crate::write::order::{Rec, RefKind};
-use crate::write::pool::{ConstantPoolBuilder, PoolEntry};
+use crate::write::pool::{ConstantPoolBuilder, FxBuild, PoolEntry};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Label(u32);
@@ -152,7 +152,7 @@ pub enum LocalKind {
 #[derive(Clone, Debug, Default)]
 pub struct CodeBuilder {
     items: Vec<Item>,
-    branches_to: std::collections::HashMap<u32, Vec<usize>>,
+    branches_to: std::collections::HashMap<u32, Vec<usize>, FxBuild>,
     next_label: u32,
     pub max_stack: Option<u16>,
     pub max_locals: Option<u16>,
@@ -236,24 +236,6 @@ fn insn_size(insn: &Insn, pos: u32, wide: bool) -> u32 {
         }
         Insn::TableSwitch { targets, .. } => 1 + switch_pad(pos) + 12 + 4 * targets.len() as u32,
         Insn::LookupSwitch { pairs, .. } => 1 + switch_pad(pos) + 8 + 8 * pairs.len() as u32,
-    }
-}
-
-fn check_insn(insn: &Insn) -> Result<(), WriteError> {
-    let ok = match insn {
-        Insn::Op(op) => op.format() == OperandFormat::None,
-        Insn::Local { opcode, .. } => opcode.format() == OperandFormat::Local,
-        Insn::Constant { opcode, .. } => opcode.format() == OperandFormat::ConstantU2,
-        Insn::Branch { opcode, .. } => opcode.is_branch(),
-        Insn::TableSwitch { targets, low, .. } => {
-            !targets.is_empty() && (*low as i64 + targets.len() as i64 - 1) <= i32::MAX as i64
-        }
-        _ => true,
-    };
-    if ok {
-        Ok(())
-    } else {
-        Err(WriteError::BadInstruction)
     }
 }
 
@@ -466,11 +448,21 @@ impl CodeBuilder {
                             .ok_or(WriteError::UnboundLabel(l.0))?;
                         *slot = item_pos[k];
                     }
-                    Item::Insn(i) => pos += insn_size(i, item_pos[k], wide[k]) as u64,
+                    Item::Insn(i) => {
+                        pos += insn_size(i, item_pos[k], wide[k]) as u64;
+                        if pos > 0xFFFF {
+                            return Err(WriteError::CodeTooLarge);
+                        }
+                    }
                 }
-                if pos > 0xFFFF {
-                    return Err(WriteError::CodeTooLarge);
-                }
+            }
+            if pos <= 0x7FFF {
+                return Ok(Layout {
+                    item_pos,
+                    label_pos,
+                    wide,
+                    len: pos as u32,
+                });
             }
             let mut changed = false;
             for (k, item) in self.items.iter().enumerate() {
@@ -505,18 +497,25 @@ impl CodeBuilder {
         let start = out.len();
         for (k, item) in self.items.iter().enumerate() {
             let Item::Insn(insn) = item else { continue };
-            check_insn(insn)?;
             let pos = lay.item_pos[k];
             let rel = |l: &Label| -> Result<i32, WriteError> {
                 Ok((lay.pos(*l)? as i64 - pos as i64) as i32)
             };
             match insn {
-                Insn::Op(op) => out.u1(op.code()),
+                Insn::Op(op) => {
+                    if op.format() != OperandFormat::None {
+                        return Err(WriteError::BadInstruction);
+                    }
+                    out.u1(op.code());
+                }
                 Insn::Local {
                     opcode,
                     index,
                     wide,
                 } => {
+                    if opcode.format() != OperandFormat::Local {
+                        return Err(WriteError::BadInstruction);
+                    }
                     if *wide || *index > 0xFF {
                         out.u1(Opcode::Wide.code());
                         out.u1(opcode.code());
@@ -556,6 +555,9 @@ impl CodeBuilder {
                     }
                 }
                 Insn::Constant { opcode, index } => {
+                    if opcode.format() != OperandFormat::ConstantU2 {
+                        return Err(WriteError::BadInstruction);
+                    }
                     out.u1(opcode.code());
                     out.u2(*index);
                 }
@@ -580,6 +582,9 @@ impl CodeBuilder {
                     out.u1(*t);
                 }
                 Insn::Branch { opcode, target } => {
+                    if !opcode.is_branch() {
+                        return Err(WriteError::BadInstruction);
+                    }
                     let off = rel(target)?;
                     if opcode.format() == OperandFormat::Branch4 {
                         out.u1(opcode.code());
@@ -607,6 +612,11 @@ impl CodeBuilder {
                     low,
                     targets,
                 } => {
+                    if targets.is_empty()
+                        || (*low as i64 + targets.len() as i64 - 1) > i32::MAX as i64
+                    {
+                        return Err(WriteError::BadInstruction);
+                    }
                     out.u1(Opcode::Tableswitch.code());
                     out.resize(out.len() + switch_pad(pos) as usize, 0);
                     out.u4(rel(default)? as u32);
@@ -703,7 +713,7 @@ impl CodeBuilder {
                 _ => Err(WriteError::UnboundLabel(l.0)),
             }
         };
-        let mut seen = vec![false; n];
+        let mut seen = vec![0u8; n];
         let mut work: Vec<(usize, u32)> = vec![(0, 0)];
         for h in &self.handlers {
             work.push((target(&h.handler)?, 1));
@@ -711,8 +721,8 @@ impl CodeBuilder {
         let mut max = 0u32;
         while let Some((mut k, mut d)) = work.pop() {
             max = max.max(d);
-            while k < n && !seen[k] {
-                seen[k] = true;
+            while k < n && seen[k] == 0 {
+                seen[k] = 1;
                 let insn = match &self.items[k] {
                     Item::Label(_) => {
                         k += 1;
@@ -867,16 +877,19 @@ impl CodeBuilder {
             out.u2(handler);
             out.cp(pool, catch_type, RefKind::Plain);
         }
-        let widened: Vec<usize> = self
-            .items
-            .iter()
-            .enumerate()
-            .filter(|(k, item)| {
-                lay.wide[*k]
-                    && matches!(item, Item::Insn(Insn::Branch { opcode, .. }) if opcode.is_conditional_branch())
-            })
-            .map(|(k, _)| k)
-            .collect();
+        let widened: Vec<usize> = if lay.wide.iter().any(|&w| w) {
+            self.items
+                .iter()
+                .enumerate()
+                .filter(|(k, item)| {
+                    lay.wide[*k]
+                        && matches!(item, Item::Insn(Insn::Branch { opcode, .. }) if opcode.is_conditional_branch())
+                })
+                .map(|(k, _)| k)
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut first_stack_map = true;
         out.len_u2(self.attributes.len(), "code attributes")?;
         for a in &self.attributes {
@@ -944,6 +957,7 @@ impl CodeBuilder {
         Ok(())
     }
 
+    #[inline]
     fn resolve(t: &VType, lay: &Layout) -> Result<RT, WriteError> {
         Ok(match t {
             VType::Top => RT::Top,
@@ -958,8 +972,18 @@ impl CodeBuilder {
         })
     }
 
+    #[inline]
     fn resolve_all(v: &[VType], lay: &Layout) -> Result<Vec<RT>, WriteError> {
         v.iter().map(|t| Self::resolve(t, lay)).collect()
+    }
+
+    #[inline]
+    fn resolve_into(v: &[VType], lay: &Layout, out: &mut Vec<RT>) -> Result<(), WriteError> {
+        out.clear();
+        for t in v {
+            out.push(Self::resolve(t, lay)?);
+        }
+        Ok(())
     }
 
     fn encode_stack_map(
@@ -976,7 +1000,8 @@ impl CodeBuilder {
             .map(|f| Ok((lay.pos(f.label)?, &f.spec)))
             .collect::<Result<_, WriteError>>()?;
         resolved.sort_by_key(|f| f.0);
-        let mut unset: std::collections::HashMap<u32, &Vec<u16>> = std::collections::HashMap::new();
+        let mut unset: std::collections::HashMap<u32, &Vec<u16>, FxBuild> =
+            std::collections::HashMap::default();
         for f in frames {
             if let Some(u) = &f.unset {
                 unset.insert(lay.pos(f.label)?, u);
@@ -1042,6 +1067,72 @@ impl CodeBuilder {
             return Ok(());
         }
         let initial = initial_locals(pool, ctx)?;
+        if widened.is_empty() {
+            out.len_u2(resolved.len(), "stack map frames")?;
+            let mut prev: i64 = -1;
+            let mut prev_locals = initial;
+            let mut locals_buf: Vec<RT> = Vec::with_capacity(prev_locals.len().max(8));
+            let mut stack_buf: Vec<RT> = Vec::with_capacity(8);
+            for (pos, spec) in resolved {
+                let delta = pos as i64 - prev - 1;
+                if delta < 0 {
+                    return Err(WriteError::DuplicateFrame(pos));
+                }
+                prev = pos as i64;
+                let delta = to_u16(delta as u32)?;
+                larval(out, pool, pos);
+                let (full, use_prev) = match spec {
+                    FrameSpec::Auto { locals, stack } => {
+                        Self::resolve_into(locals, lay, &mut locals_buf)?;
+                        Self::resolve_into(stack, lay, &mut stack_buf)?;
+                        (false, false)
+                    }
+                    FrameSpec::Full { locals, stack } => {
+                        Self::resolve_into(locals, lay, &mut locals_buf)?;
+                        Self::resolve_into(stack, lay, &mut stack_buf)?;
+                        (true, false)
+                    }
+                    FrameSpec::Same { .. } => {
+                        stack_buf.clear();
+                        (false, true)
+                    }
+                    FrameSpec::SameLocals1 { stack, .. } => {
+                        stack_buf.clear();
+                        stack_buf.push(Self::resolve(stack, lay)?);
+                        (false, true)
+                    }
+                    FrameSpec::Chop(k) => {
+                        let k = *k as usize;
+                        if k > prev_locals.len() {
+                            return Err(WriteError::BadFrame);
+                        }
+                        locals_buf.clear();
+                        locals_buf.extend_from_slice(&prev_locals[..prev_locals.len() - k]);
+                        stack_buf.clear();
+                        (false, false)
+                    }
+                    FrameSpec::Append(extra) => {
+                        locals_buf.clear();
+                        locals_buf.extend_from_slice(&prev_locals);
+                        for t in extra {
+                            locals_buf.push(Self::resolve(t, lay)?);
+                        }
+                        stack_buf.clear();
+                        (false, false)
+                    }
+                };
+                let locals: &[RT] = if use_prev { &prev_locals } else { &locals_buf };
+                if full {
+                    put_full(out, pool, delta, locals, &stack_buf)?;
+                } else {
+                    put_compact(out, pool, delta, &prev_locals, locals, &stack_buf)?;
+                }
+                if !use_prev {
+                    std::mem::swap(&mut prev_locals, &mut locals_buf);
+                }
+            }
+            return Ok(());
+        }
         let mut states: Vec<(u32, bool, Vec<RT>, Vec<RT>)> = Vec::with_capacity(resolved.len());
         for (pos, spec) in &resolved {
             let prev_locals = states.last().map_or(initial.as_slice(), |s| s.2.as_slice());
@@ -1577,6 +1668,7 @@ pub(crate) fn initial_locals(
     Ok(v)
 }
 
+#[inline]
 fn put_vtype(out: &mut Rec, pool: &ConstantPoolBuilder, t: &RT) {
     match t {
         RT::Top => out.u1(0),
@@ -1597,6 +1689,7 @@ fn put_vtype(out: &mut Rec, pool: &ConstantPoolBuilder, t: &RT) {
     }
 }
 
+#[inline]
 fn put_same(out: &mut Rec, delta: u16, extended: bool) {
     if extended || delta > 63 {
         out.u1(251);
@@ -1606,6 +1699,7 @@ fn put_same(out: &mut Rec, delta: u16, extended: bool) {
     }
 }
 
+#[inline]
 fn put_same1(out: &mut Rec, pool: &ConstantPoolBuilder, delta: u16, stack: &RT, extended: bool) {
     if extended || delta > 63 {
         out.u1(247);
@@ -1616,6 +1710,7 @@ fn put_same1(out: &mut Rec, pool: &ConstantPoolBuilder, delta: u16, stack: &RT, 
     put_vtype(out, pool, stack);
 }
 
+#[inline]
 fn put_full(
     out: &mut Rec,
     pool: &ConstantPoolBuilder,
@@ -1650,6 +1745,7 @@ fn compare_locals(prev: &[RT], next: &[RT]) -> Option<i64> {
     Some(diff)
 }
 
+#[inline]
 fn put_compact(
     out: &mut Rec,
     pool: &ConstantPoolBuilder,

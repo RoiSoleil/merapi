@@ -204,7 +204,7 @@ impl Index {
     #[cold]
     #[inline(never)]
     fn grow(&mut self, entries: &[Option<PoolEntry>]) {
-        let size = (self.slots.len() * 2).max(64);
+        let size = (self.slots.len() * 4).max(64);
         let mut slots = vec![0u16; size];
         for &s in self.slots.iter().filter(|&&s| s != 0) {
             if let Some(Some(e)) = entries.get(s as usize) {
@@ -223,6 +223,7 @@ pub struct ConstantPoolBuilder {
     bootstrap_map: HashMap<(u16, Vec<u16>), u16, FxBuild>,
     names: Vec<(&'static str, u16)>,
     member_slots: Vec<Option<(u16, u8)>>,
+    desc_slots: Vec<Option<(u16, u8)>>,
     overflow: bool,
     too_long: bool,
 }
@@ -251,6 +252,7 @@ impl ConstantPoolBuilder {
             bootstrap_map: HashMap::default(),
             names: Vec::new(),
             member_slots: Vec::new(),
+            desc_slots: Vec::new(),
             overflow: false,
             too_long: false,
         }
@@ -454,7 +456,8 @@ impl ConstantPoolBuilder {
             return self.fill_hashed(index, entry, hash);
         }
         let index = self.reserve();
-        let n = self.utf8_found(name, utf8);
+        let Err(hash) = utf8 else { unreachable!() };
+        let n = self.push_new(PoolEntry::Utf8(name.into()), hash);
         self.fill(index, make(n))
     }
 
@@ -501,13 +504,30 @@ impl ConstantPoolBuilder {
         let index = self.reserve();
         let class = class.ok_or_else(|| self.reserve());
         let nat = nat.ok_or_else(|| self.reserve());
+        let owner_added = owner_utf8.is_err();
         let c = class.unwrap_or_else(|reserved| {
-            let n = self.utf8_found(owner, owner_utf8);
+            let n = match owner_utf8 {
+                Ok(n) => n,
+                Err(hash) => self.push_new(PoolEntry::Utf8(owner.into()), hash),
+            };
             self.fill(reserved, PoolEntry::Class(n))
         });
         let nt = nat.unwrap_or_else(|reserved| {
-            let n = self.utf8_found(name, name_utf8);
-            let d = self.utf8_found(descriptor, descriptor_utf8);
+            let n = match name_utf8 {
+                Ok(n) => n,
+                Err(hash) if owner_added && owner == name => self.utf8_found(name, Err(hash)),
+                Err(hash) => self.push_new(PoolEntry::Utf8(name.into()), hash),
+            };
+            let d = match descriptor_utf8 {
+                Ok(d) => d,
+                Err(hash)
+                    if (owner_added && owner == descriptor)
+                        || (name_utf8.is_err() && name == descriptor) =>
+                {
+                    self.utf8_found(descriptor, Err(hash))
+                }
+                Err(hash) => self.push_new(PoolEntry::Utf8(descriptor.into()), hash),
+            };
             self.fill(reserved, PoolEntry::NameAndType(n, d))
         });
         self.fill(index, make(c, nt))
@@ -718,9 +738,35 @@ impl ConstantPoolBuilder {
         {
             return Some(slots);
         }
-        let slots = self
-            .member_at(index)
-            .and_then(|(_, _, d)| descriptor_slots(d))?;
+        let (_, _, descriptor) = self.member_at(index)?;
+        let desc_index = match self.get(index) {
+            Some(
+                PoolEntry::Fieldref(_, nt)
+                | PoolEntry::Methodref(_, nt)
+                | PoolEntry::InterfaceMethodref(_, nt)
+                | PoolEntry::Dynamic(_, nt)
+                | PoolEntry::InvokeDynamic(_, nt),
+            ) => match self.get(*nt) {
+                Some(PoolEntry::NameAndType(_, d)) => Some(*d),
+                _ => None,
+            },
+            _ => None,
+        };
+        let cached = desc_index.and_then(|d| self.desc_slots.get(d as usize).copied().flatten());
+        let slots = match cached {
+            Some(slots) => slots,
+            None => {
+                let slots = descriptor_slots(descriptor)?;
+                if let Some(d) = desc_index {
+                    let d = d as usize;
+                    if self.desc_slots.len() <= d {
+                        self.desc_slots.resize(d + 1, None);
+                    }
+                    self.desc_slots[d] = Some(slots);
+                }
+                slots
+            }
+        };
         if self.member_slots.len() <= i {
             self.member_slots.resize(i + 1, None);
         }

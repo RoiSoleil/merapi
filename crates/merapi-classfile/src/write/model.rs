@@ -300,14 +300,10 @@ pub(crate) fn put_type_annotations<P>(
     }
     out.len_u2(prepared.len(), "type annotations")?;
     for item in prepared {
-        let (a, ranges) = match &item {
-            Prepared::Ranges(a, ranges) => (*a, Some(ranges.clone())),
-            Prepared::Catch(a, _) => (*a, None),
-            Prepared::Plain(a) => (*a, None),
-        };
-        let catch_index_value = match &item {
-            Prepared::Catch(_, index) => Some(*index),
-            _ => None,
+        let (a, ranges, catch_index_value) = match item {
+            Prepared::Ranges(a, ranges) => (a, Some(ranges), None),
+            Prepared::Catch(a, index) => (a, None, Some(index)),
+            Prepared::Plain(a) => (a, None, None),
         };
         out.u1(a.target_type);
         match &a.target_info {
