@@ -11,6 +11,14 @@ use crate::messages;
 use crate::resolve::Selection;
 
 impl Attr<'_, '_> {
+    fn ecj_type_ref_span(&self, tn: &ast::Type) -> merapi_span::Span {
+        let mut span = node_span(self.cx.file, start(tn.syntax()), tn.syntax());
+        if let Some(args) = tn.syntax().children().find(|n| n.kind() == TYPE_ARGUMENTS) {
+            span.range = merapi_span::TextRange::new(span.range.start(), args.text_range().start());
+        }
+        span
+    }
+
     fn opt_block(&mut self, b: Option<ast::Block>, node: &SyntaxNode) -> Block {
         match b {
             Some(b) => self.block(&b),
@@ -261,8 +269,14 @@ impl Attr<'_, '_> {
             let multi = type_nodes.len() > 1;
             let mut alts: Vec<(Type, TextSize)> = Vec::new();
             let mut alt_annos: Vec<Vec<crate::annotate::PathAnno>> = Vec::new();
+            let ecj = self.cx.sources.options.ecj.active;
             let mut ecj_stopped = false;
-            let mut ecj_problem_bindings = true;
+            let mut ecj_unresolved = false;
+            let mut ecj_alt_error = false;
+            let mut ecj_seen: Vec<(Type, merapi_span::Span)> = Vec::new();
+            let param_span = param
+                .name()
+                .map(|tok| crate::enter::token_span(self.cx.file, &tok));
             for tn in &type_nodes {
                 if ecj_stopped {
                     alts.push((Type::Error, start(tn.syntax())));
@@ -270,7 +284,7 @@ impl Attr<'_, '_> {
                     continue;
                 }
                 let ty = self.resolve_type_node(tn);
-                if self.cx.sources.options.ecj.active
+                if ecj
                     && multi
                     && (match &ty {
                         Type::Error => match tn {
@@ -289,15 +303,90 @@ impl Attr<'_, '_> {
                     alts.push((Type::Error, start(tn.syntax())));
                     alt_annos.push(Vec::new());
                     ecj_stopped = true;
-                    ecj_problem_bindings = false;
                     continue;
                 }
-                if self.cx.sources.options.ecj.active {
+                if ecj {
                     self.validate_ecj_clause_type(tn, &ty);
                 }
                 let annos = self.collect_type_annos(param.syntax(), tn, &ty);
                 let tpos = start(tn.syntax());
                 let at = node_span(self.cx.file, tpos, tn.syntax());
+                if ecj {
+                    let ref_span = self.ecj_type_ref_span(tn);
+                    if matches!(ty, Type::Error) {
+                        ecj_unresolved = true;
+                        alts.push((ty, tpos));
+                        alt_annos.push(annos);
+                        continue;
+                    }
+                    let hidden = self.scope.inaccessible_member_type(&ty);
+                    let hidden_param = hidden
+                        && matches!(tn, ast::Type::ClassType(ct) if ct.type_arguments().is_some());
+                    let bound_param = matches!(&ty, Type::Class(c) if !c.args.is_empty());
+                    if bound_param && !hidden_param {
+                        let span = if multi {
+                            ref_span
+                        } else {
+                            param_span.unwrap_or(at)
+                        };
+                        let args = [self.display(&ty)];
+                        self.error(messages::PARAMETERIZED_THROWS_TYPE, span, &args);
+                        ecj_alt_error = true;
+                    }
+                    if matches!(ty, Type::TypeVar(_)) {
+                        let span = if multi {
+                            ref_span
+                        } else {
+                            param_span.unwrap_or(at)
+                        };
+                        let args = [self.display(&ty)];
+                        self.error(messages::INVALID_TYPE_VAR_CATCH, span, &args);
+                        ecj_alt_error = true;
+                    }
+                    if !hidden_param && !self.types().is_subtype(&ty, &throwable) {
+                        let args = [self.display(&ty)];
+                        self.error(messages::CANNOT_THROW_TYPE, ref_span, &args);
+                        ecj_alt_error = true;
+                    }
+                    if multi {
+                        for (p, pspan) in &ecj_seen {
+                            if self.types().is_subtype(p, &ty) {
+                                let args = [self.display(p), self.display(&ty)];
+                                self.error(
+                                    messages::MULTICATCH_TYPES_MUST_BE_DISJOINT,
+                                    *pspan,
+                                    &args,
+                                );
+                                ecj_alt_error = true;
+                            } else if self.types().is_subtype(&ty, p) {
+                                let args = [self.display(&ty), self.display(p)];
+                                self.error(
+                                    messages::MULTICATCH_TYPES_MUST_BE_DISJOINT,
+                                    ref_span,
+                                    &args,
+                                );
+                                ecj_alt_error = true;
+                            }
+                        }
+                    }
+                    ecj_seen.push((ty.clone(), ref_span));
+                    if matches!(ty, Type::TypeVar(_)) {
+                        if multi {
+                            alts.push((Type::Error, tpos));
+                        } else {
+                            alts.push((ty, tpos));
+                        }
+                        alt_annos.push(annos);
+                        continue;
+                    }
+                    if !self.types().is_subtype(&ty, &throwable) {
+                        alts.push((Type::Error, tpos));
+                    } else {
+                        alts.push((ty, tpos));
+                    }
+                    alt_annos.push(annos);
+                    continue;
+                }
                 if matches!(ty, Type::Error) {
                     alts.push((ty, tpos));
                     alt_annos.push(annos);
@@ -308,20 +397,13 @@ impl Attr<'_, '_> {
                     self.diags.push(d);
                     alts.push((Type::Error, tpos));
                     alt_annos.push(annos);
-                    ecj_problem_bindings = false;
                     continue;
                 }
                 if !self.types().is_subtype(&ty, &throwable) {
-                    if self.cx.sources.options.ecj.active {
-                        let args = [self.display(&ty)];
-                        self.error(messages::CANNOT_THROW_TYPE, at, &args);
-                    } else {
-                        let args = [self.display(&ty), self.display(&throwable)];
-                        self.error(messages::INCOMPATIBLE_TYPES, at, &args);
-                    }
+                    let args = [self.display(&ty), self.display(&throwable)];
+                    self.error(messages::INCOMPATIBLE_TYPES, at, &args);
                     alts.push((Type::Error, tpos));
                     alt_annos.push(annos);
-                    ecj_problem_bindings = false;
                     continue;
                 }
                 if multi {
@@ -342,13 +424,8 @@ impl Attr<'_, '_> {
                 }
                 alts.push((ty, tpos));
                 alt_annos.push(annos);
-                ecj_problem_bindings = false;
             }
-            if self.cx.sources.options.ecj.active
-                && multi
-                && !ecj_stopped
-                && !alts.is_empty()
-                && ecj_problem_bindings
+            if ecj && multi && !ecj_stopped && !alts.is_empty() && ecj_unresolved && !ecj_alt_error
             {
                 let last = type_nodes
                     .last()

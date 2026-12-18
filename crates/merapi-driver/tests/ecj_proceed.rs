@@ -1148,3 +1148,32 @@ fn inaccessible_member_type_fields_stay_in_problem_stubs() {
     );
     assert_eq!(method(&methods, "ok").3.as_deref(), Some(EMPTY_PROBLEM));
 }
+
+#[test]
+fn catch_parameterized_and_type_variable_errors_write_problem_methods() {
+    let source = "import java.util.List;\nclass T {\n    <T extends Exception> void a(List<String> l) {\n        try {} catch (T e) { l.size(); }\n    }\n    void b() {\n        try {} catch (List<String> e) { e.size(); }\n    }\n    void bad() { int x = \"s\"; }\n}\n";
+    let Some(run) = compile_case(&[("T.java", source)], true) else {
+        return;
+    };
+    assert!(!run.success);
+    assert_eq!(run.classes.keys().collect::<Vec<_>>(), ["T.class"]);
+    let (_, methods) = members(&run.classes["T.class"]);
+    assert_eq!(
+        method(&methods, "a").3.as_deref(),
+        Some(
+            "Unresolved compilation problem: \n\tCannot use the type parameter T in a catch block\n"
+        )
+    );
+    assert_eq!(
+        method(&methods, "b").3.as_deref(),
+        Some(
+            "Unresolved compilation problems: \n\tNo exception of type List<String> can be thrown; an exception type must be a subclass of Throwable\n\tCannot use the parameterized type List<String> either in catch block or throws clause\n"
+        )
+    );
+    assert_eq!(
+        method(&methods, "bad").3.as_deref(),
+        Some(
+            "Unresolved compilation problem: \n\tType mismatch: cannot convert from String to int\n"
+        )
+    );
+}

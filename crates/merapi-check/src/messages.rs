@@ -2107,6 +2107,14 @@ pub const PARAMETERIZED_THROWS_TYPE: MessageKey = MessageKey {
     raw: "",
 };
 
+pub const INVALID_TYPE_VAR_CATCH: MessageKey = MessageKey {
+    code: "M3154",
+    merapi: "cannot use type parameter {0} in a catch block",
+    javac: "unexpected type\n  required: class\n  found:    type parameter {0}",
+    ecj: "Cannot use the type parameter {0} in a catch block",
+    raw: "compiler.err.type.found.req: {0}, (compiler.misc.type.req.class)",
+};
+
 pub const DUPLICATE_ANNOTATION_MISSING_CONTAINER: MessageKey = MessageKey {
     code: "M2617",
     merapi: "`{0}` is not a repeatable annotation interface",

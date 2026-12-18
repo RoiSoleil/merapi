@@ -23731,3 +23731,229 @@ fn duplicate_generic_method_bodies_keep_their_type_variables_like_ecj() {
         "----------\n1. ERROR in T.java (at line 4)\n\t<X extends A2 & B2> void m(X x) {}\n\t                         ^^^^^^\nErasure of method m(X) is the same as another method in type T\n----------\n2. ERROR in T.java (at line 5)\n\t<X extends A2> void m(X x) { x.b(); }\n\t                    ^^^^^^\nErasure of method m(X) is the same as another method in type T\n----------\n3. ERROR in T.java (at line 5)\n\t<X extends A2> void m(X x) { x.b(); }\n\t                               ^\nThe method b() is undefined for the type X\n----------\n3 problems (3 errors)\n",
     );
 }
+
+#[test]
+fn accessible_multicatch_parameterized_and_sequence_diagnostics_read_like_ecj() {
+    ecj_exact(
+        r#"import java.util.List;
+class A {
+    static class H extends Exception {}
+}
+class B {
+    void a() throws Exception {
+        try {} catch (java.util.List<String> | A.H e) {}
+    }
+    void b() throws Exception {
+        try {} catch (List<A.H> | A.H e) {}
+    }
+    void c() throws Exception {
+        try {} catch (A.H | Exception e) {}
+    }
+    void d() throws Exception {
+        try {} catch (A.H | A.H e) {}
+    }
+    void e() {
+        try {} catch (List<String> e) {}
+    }
+}
+"#,
+        r#"----------
+1. WARNING in T.java (at line 3)
+	static class H extends Exception {}
+	             ^
+The serializable class H does not declare a static final serialVersionUID field of type long
+----------
+2. ERROR in T.java (at line 7)
+	try {} catch (java.util.List<String> | A.H e) {}
+	              ^^^^^^^^^^^^^^
+Cannot use the parameterized type List<String> either in catch block or throws clause
+----------
+3. ERROR in T.java (at line 7)
+	try {} catch (java.util.List<String> | A.H e) {}
+	              ^^^^^^^^^^^^^^
+No exception of type List<String> can be thrown; an exception type must be a subclass of Throwable
+----------
+4. ERROR in T.java (at line 10)
+	try {} catch (List<A.H> | A.H e) {}
+	              ^^^^
+Cannot use the parameterized type List<A.H> either in catch block or throws clause
+----------
+5. ERROR in T.java (at line 10)
+	try {} catch (List<A.H> | A.H e) {}
+	              ^^^^
+No exception of type List<A.H> can be thrown; an exception type must be a subclass of Throwable
+----------
+6. ERROR in T.java (at line 13)
+	try {} catch (A.H | Exception e) {}
+	              ^^^
+The exception A.H is already caught by the alternative Exception
+----------
+7. ERROR in T.java (at line 16)
+	try {} catch (A.H | A.H e) {}
+	              ^^^
+The exception A.H is already caught by the alternative A.H
+----------
+8. ERROR in T.java (at line 19)
+	try {} catch (List<String> e) {}
+	              ^^^^
+No exception of type List<String> can be thrown; an exception type must be a subclass of Throwable
+----------
+9. ERROR in T.java (at line 19)
+	try {} catch (List<String> e) {}
+	                           ^
+Cannot use the parameterized type List<String> either in catch block or throws clause
+----------
+9 problems (8 errors, 1 warning)
+"#,
+    );
+}
+
+#[test]
+fn multicatch_already_caught_on_non_throwable_alternatives_reads_like_ecj() {
+    ecj_exact(
+        r#"class B {
+    void m() throws Exception {
+        try {} catch (String | String e) {}
+        try {} catch (java.lang.Integer | java.lang.Integer e) {}
+    }
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 3)
+	try {} catch (String | String e) {}
+	              ^^^^^^
+No exception of type String can be thrown; an exception type must be a subclass of Throwable
+----------
+2. ERROR in T.java (at line 3)
+	try {} catch (String | String e) {}
+	              ^^^^^^
+The exception String is already caught by the alternative String
+----------
+3. ERROR in T.java (at line 3)
+	try {} catch (String | String e) {}
+	                       ^^^^^^
+No exception of type String can be thrown; an exception type must be a subclass of Throwable
+----------
+4. ERROR in T.java (at line 4)
+	try {} catch (java.lang.Integer | java.lang.Integer e) {}
+	              ^^^^^^^^^^^^^^^^^
+No exception of type Integer can be thrown; an exception type must be a subclass of Throwable
+----------
+5. ERROR in T.java (at line 4)
+	try {} catch (java.lang.Integer | java.lang.Integer e) {}
+	              ^^^^^^^^^^^^^^^^^
+The exception Integer is already caught by the alternative Integer
+----------
+6. ERROR in T.java (at line 4)
+	try {} catch (java.lang.Integer | java.lang.Integer e) {}
+	                                  ^^^^^^^^^^^^^^^^^
+No exception of type Integer can be thrown; an exception type must be a subclass of Throwable
+----------
+6 problems (6 errors)
+"#,
+    );
+}
+
+#[test]
+fn multicatch_mixed_valid_and_missing_reports_object_like_ecj() {
+    ecj_exact(
+        r#"class A {
+    static class H extends Exception {}
+}
+class B {
+    void m() throws Exception {
+        try {} catch (Missing | A.H e) {}
+        try {} catch (A.H | p.Missing e) {}
+    }
+}
+"#,
+        r#"----------
+1. WARNING in T.java (at line 2)
+	static class H extends Exception {}
+	             ^
+The serializable class H does not declare a static final serialVersionUID field of type long
+----------
+2. ERROR in T.java (at line 6)
+	try {} catch (Missing | A.H e) {}
+	              ^^^^^^^
+Missing cannot be resolved to a type
+----------
+3. ERROR in T.java (at line 6)
+	try {} catch (Missing | A.H e) {}
+	              ^^^^^^^^^^^^^
+No exception of type Object can be thrown; an exception type must be a subclass of Throwable
+----------
+4. ERROR in T.java (at line 7)
+	try {} catch (A.H | p.Missing e) {}
+	              ^^^^^^^^^^^^^^^
+No exception of type Object can be thrown; an exception type must be a subclass of Throwable
+----------
+5. ERROR in T.java (at line 7)
+	try {} catch (A.H | p.Missing e) {}
+	                    ^
+p cannot be resolved to a type
+----------
+5 problems (4 errors, 1 warning)
+"#,
+    );
+}
+
+#[test]
+fn catch_type_variables_report_like_ecj() {
+    ecj_exact(
+        r#"import java.io.IOException;
+class B {
+    <T extends Exception> void a() {
+        try {} catch (T e) { e.toString(); }
+    }
+    <U> void b() {
+        try {} catch (U e) {}
+    }
+    <V extends Exception> void c() throws Exception {
+        try {} catch (V | IOException e) {}
+    }
+    <W> void d() {
+        try {} catch (W e) { e.bar(); }
+    }
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 4)
+	try {} catch (T e) { e.toString(); }
+	                ^
+Cannot use the type parameter T in a catch block
+----------
+2. ERROR in T.java (at line 7)
+	try {} catch (U e) {}
+	              ^
+No exception of type U can be thrown; an exception type must be a subclass of Throwable
+----------
+3. ERROR in T.java (at line 7)
+	try {} catch (U e) {}
+	                ^
+Cannot use the type parameter U in a catch block
+----------
+4. ERROR in T.java (at line 10)
+	try {} catch (V | IOException e) {}
+	              ^
+Cannot use the type parameter V in a catch block
+----------
+5. ERROR in T.java (at line 13)
+	try {} catch (W e) { e.bar(); }
+	              ^
+No exception of type W can be thrown; an exception type must be a subclass of Throwable
+----------
+6. ERROR in T.java (at line 13)
+	try {} catch (W e) { e.bar(); }
+	                ^
+Cannot use the type parameter W in a catch block
+----------
+7. ERROR in T.java (at line 13)
+	try {} catch (W e) { e.bar(); }
+	                       ^^^
+The method bar() is undefined for the type W
+----------
+7 problems (7 errors)
+"#,
+    );
+}

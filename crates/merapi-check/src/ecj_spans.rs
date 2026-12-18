@@ -145,7 +145,9 @@ fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> O
             node = parent;
         }
         let trimmed = trimmed_range(&node);
-        if let Some(args) = node.children().find(|n| n.kind() == TYPE_ARGUMENTS) {
+        if node.kind() == CLASS_TYPE
+            && let Some(args) = node.children().find(|n| n.kind() == TYPE_ARGUMENTS)
+        {
             let end = args.text_range().start();
             if end > trimmed.start() && end < trimmed.end() {
                 return Some(TextRange::new(trimmed.start(), end));
