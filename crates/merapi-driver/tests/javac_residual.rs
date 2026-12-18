@@ -3,19 +3,23 @@ use std::process::Command;
 use merapi_testkit::jdk;
 
 fn compile_javac(source: &str, args: &[&str]) -> Option<(bool, String)> {
+    compile_javac_file("T.java", source, args)
+}
+
+fn compile_javac_file(file: &str, source: &str, args: &[&str]) -> Option<(bool, String)> {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
         return None;
     };
     let work = tempfile::tempdir().unwrap();
-    std::fs::write(work.path().join("T.java"), source).unwrap();
+    std::fs::write(work.path().join(file), source).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
         .current_dir(work.path())
         .env("JAVA_HOME", &jdk.home)
         .env("CLASSPATH", ".")
         .args(["--mode=javac", "--release", "21"])
         .args(args)
-        .args(["-d", "none", "T.java"])
+        .args(["-d", "none", file])
         .output()
         .unwrap();
     Some((
@@ -83,4 +87,70 @@ fn functional_interface_sealed_reports_javac_annotation_error() {
         "{text}"
     );
     assert!(!text.contains("may not be declared sealed"), "{text}");
+}
+
+#[test]
+fn parameterized_supertype_static_members_check_base_before_static_selection() {
+    let cases = [
+        (
+            "class O<T> { static final class FS<U> {} }\nclass A extends O<String>.FS<String> {}\n",
+            "C.java:2: error: cannot inherit from final FS\nclass A extends O<String>.FS<String> {}\n                         ^\n1 error\n",
+        ),
+        (
+            "class O<T> { static class I<U> {} }\nclass B implements O<String>.I<String> {}\n",
+            "C.java:2: error: interface expected here\nclass B implements O<String>.I<String> {}\n                            ^\n1 error\n",
+        ),
+        (
+            "class O<T> { static interface II<U> {} }\nclass C extends O<String>.II<String> {}\n",
+            "C.java:2: error: no interface expected here\nclass C extends O<String>.II<String> {}\n                         ^\n1 error\n",
+        ),
+        (
+            "class O<T> { static interface II<U> {} }\nclass D implements O<String>.II<String> {}\n",
+            "C.java:2: error: cannot select a static class from a parameterized type\nclass D implements O<String>.II<String> {}\n                            ^\n1 error\n",
+        ),
+        (
+            "class O<T> { static class I<U> {} }\nclass E extends O<String>.I<String> {}\n",
+            "C.java:2: error: cannot select a static class from a parameterized type\nclass E extends O<String>.I<String> {}\n                         ^\n1 error\n",
+        ),
+        (
+            "class O<T> { static class I<U> {} }\nclass F extends O<String>.I<Missing> {}\n",
+            "C.java:2: error: cannot find symbol\nclass F extends O<String>.I<Missing> {}\n                            ^\n  symbol: class Missing\nC.java:2: error: cannot select a static class from a parameterized type\nclass F extends O<String>.I<Missing> {}\n                         ^\n2 errors\n",
+        ),
+        (
+            "class O<T> { static class I<U> {} }\nclass G<T> implements O<String>.I<T.Missing> {}\n",
+            "C.java:2: error: interface expected here\nclass G<T> implements O<String>.I<T.Missing> {}\n                               ^\nC.java:2: error: cannot select from a type variable\nclass G<T> implements O<String>.I<T.Missing> {}\n                                   ^\n2 errors\n",
+        ),
+    ];
+    for (source, expected) in cases {
+        let Some((success, text)) = compile_javac_file("C.java", source, &[]) else {
+            return;
+        };
+        assert!(!success, "{source}: {text}");
+        assert_eq!(text, expected, "{source}");
+    }
+}
+
+#[test]
+fn erroneous_head_type_still_resolves_type_arguments() {
+    let cases = [
+        (
+            "class C implements Missing<T.Missing> {}\n",
+            "C.java:1: error: cannot find symbol\nclass C implements Missing<T.Missing> {}\n                   ^\n  symbol: class Missing\nC.java:1: error: package T does not exist\nclass C implements Missing<T.Missing> {}\n                            ^\n2 errors\n",
+        ),
+        (
+            "class O<T> { interface I<U> {} }\nclass D<T> implements O<T>.I<T.Missing> {}\n",
+            "C.java:2: error: cannot select from a type variable\nclass D<T> implements O<T>.I<T.Missing> {}\n                              ^\nC.java:2: error: cannot select a static class from a parameterized type\nclass D<T> implements O<T>.I<T.Missing> {}\n                          ^\n2 errors\n",
+        ),
+        (
+            "class E { Missing<A.P<Missing2>> f; }\n",
+            "C.java:1: error: cannot find symbol\nclass E { Missing<A.P<Missing2>> f; }\n          ^\n  symbol:   class Missing\n  location: class E\nC.java:1: error: package A does not exist\nclass E { Missing<A.P<Missing2>> f; }\n                   ^\nC.java:1: error: cannot find symbol\nclass E { Missing<A.P<Missing2>> f; }\n                      ^\n  symbol:   class Missing2\n  location: class E\n3 errors\n",
+        ),
+    ];
+    for (source, expected) in cases {
+        let Some((success, text)) = compile_javac_file("C.java", source, &[]) else {
+            return;
+        };
+        assert!(!success, "{source}: {text}");
+        assert_eq!(text, expected, "{source}");
+    }
 }

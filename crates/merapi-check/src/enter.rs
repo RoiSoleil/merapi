@@ -43,6 +43,9 @@ thread_local! {
     static SUPERTYPE_RAW_ARGS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static SUPERTYPE_STRIP_ARGS: std::cell::Cell<Option<(u32, u32)>> =
         const { std::cell::Cell::new(None) };
+    static SUPERTYPE_STATIC_SELECT: std::cell::RefCell<Option<Vec<Diagnostic>>> =
+        const { std::cell::RefCell::new(None) };
+    static SUPERTYPE_BASE_PASS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static ECJ_THROWS_ARGS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static ECJ_INVISIBLE_CLASS: std::cell::Cell<Option<ClassId>> = const { std::cell::Cell::new(None) };
 }
@@ -4508,27 +4511,36 @@ impl Sources {
                     let ok = check_super(&ty, t, want_interface, diagnostics);
                     return (ty, ok);
                 }
-                let head_args =
-                    matches!(t, ast::Type::ClassType(ct) if ct.type_arguments().is_some());
+                let base_pass = matches!(
+                    t,
+                    ast::Type::ClassType(ct) if ct.type_arguments().is_some()
+                        || ct.qualifier().is_some_and(|q| {
+                            has_type_arguments(&ast::Type::ClassType(q))
+                        })
+                );
                 let mut header_diags = Vec::new();
-                let header_ty = if head_args {
+                let header_ty = if base_pass {
                     scope
                         .resolve_supertype_header(t, &mut header_diags)
                         .unwrap_or(Type::Error)
                 } else {
                     scope.resolve_super_type(t, &mut header_diags)
                 };
-                let (ty, rest) = if head_args {
+                let (ty, rest, deferred) = if base_pass {
                     let mut full = Vec::new();
+                    let prev = SUPERTYPE_STATIC_SELECT.with(|s| s.replace(Some(Vec::new())));
                     let ty = scope.resolve_super_type(t, &mut full);
+                    let deferred = SUPERTYPE_STATIC_SELECT
+                        .with(|s| s.replace(prev))
+                        .unwrap_or_default();
                     for h in &header_diags {
                         if let Some(pos) = full.iter().position(|d| d == h) {
                             full.remove(pos);
                         }
                     }
-                    (ty, full)
+                    (ty, full, deferred)
                 } else {
-                    (header_ty.clone(), Vec::new())
+                    (header_ty.clone(), Vec::new(), Vec::new())
                 };
                 let checked = match header_ty.class_id().or_else(|| ty.class_id()) {
                     Some(id) => Type::class(id),
@@ -4536,9 +4548,17 @@ impl Sources {
                 };
                 let mut sup = Vec::new();
                 let ok = check_super(&checked, t, want_interface, &mut sup);
+                let base_rejected = sup.iter().any(|d| {
+                    d.key == messages::INTERFACE_EXPECTED
+                        || d.key == messages::NO_INTERFACE_EXPECTED
+                        || d.key == messages::CANT_INHERIT_FINAL
+                });
                 diagnostics.extend(header_diags);
                 diagnostics.extend(sup);
                 diagnostics.extend(rest);
+                if !base_rejected {
+                    diagnostics.extend(deferred);
+                }
                 let ok = ok && !matches!(ty, Type::Error);
                 (ty, ok)
             };
@@ -10013,13 +10033,17 @@ impl TypeScope<'_> {
         let ast::Type::ClassType(ct) = ty else {
             return None;
         };
-        let _ = ct.type_arguments()?;
         let range = ct.syntax().text_range();
         let key = (u32::from(range.start()), u32::from(range.end()));
-        let prev = SUPERTYPE_STRIP_ARGS.with(|s| s.replace(Some(key)));
+        let prev = ct
+            .type_arguments()
+            .map(|_| SUPERTYPE_STRIP_ARGS.with(|s| s.replace(Some(key))))
+            .unwrap_or(None);
+        SUPERTYPE_BASE_PASS.with(|d| d.set(d.get() + 1));
         SUPERTYPE_RAW_ARGS.with(|d| d.set(d.get() + 1));
         let t = self.resolve_type(ty, diagnostics);
         SUPERTYPE_RAW_ARGS.with(|d| d.set(d.get().saturating_sub(1)));
+        SUPERTYPE_BASE_PASS.with(|d| d.set(d.get().saturating_sub(1)));
         SUPERTYPE_STRIP_ARGS.with(|s| s.set(prev));
         Some(t)
     }
@@ -11247,6 +11271,22 @@ impl TypeScope<'_> {
         }
     }
 
+    fn resolve_javac_error_args(
+        &self,
+        ct: &ast::ClassType,
+        diagnostics: &mut Vec<Diagnostic>,
+        strip_args: bool,
+    ) {
+        if self.sources.options.ecj.active || strip_args {
+            return;
+        }
+        if let Some(args) = ct.type_arguments()
+            && !args.is_diamond()
+        {
+            let _ = self.type_args(&args, diagnostics);
+        }
+    }
+
     fn resolve_generic_class_inner(
         &self,
         ct: &ast::ClassType,
@@ -11377,6 +11417,7 @@ impl TypeScope<'_> {
                                 ),
                             );
                         }
+                        self.resolve_javac_error_args(ct, diagnostics, strip_args);
                         return (Type::Error, false);
                     }
                     Lookup::Found(_)
@@ -11394,10 +11435,14 @@ impl TypeScope<'_> {
                         diagnostics.push(
                             self.cant_resolve_unqualified(name, token_span(self.file_id(), &tok)),
                         );
+                        self.resolve_javac_error_args(ct, diagnostics, strip_args);
                         return (Type::Error, false);
                     }
                     Lookup::Found(c) if STATIC_TYPE_ERROR.with(|e| e.get()) != Some(c) => c,
-                    Lookup::Erroneous => return (Type::Error, false),
+                    Lookup::Erroneous => {
+                        self.resolve_javac_error_args(ct, diagnostics, strip_args);
+                        return (Type::Error, false);
+                    }
                     _ => match self.type_or_package(ct, diagnostics, false) {
                         TypeOrPackage::Type(c) => c,
                         _ => match self.unresolved_class_id(&name) {
@@ -11410,6 +11455,7 @@ impl TypeScope<'_> {
                                 {
                                     let _ = self.type_args(&args, diagnostics);
                                 }
+                                self.resolve_javac_error_args(ct, diagnostics, strip_args);
                                 return (Type::Error, false);
                             }
                         },
@@ -11511,6 +11557,7 @@ impl TypeScope<'_> {
                     _ => qt,
                 };
                 let Some(owner) = qt.class_id() else {
+                    self.resolve_javac_error_args(ct, diagnostics, strip_args);
                     return match self.unresolved_class_id(&name) {
                         Some(c) => (Type::class(c), false),
                         None => (Type::Error, false),
@@ -11562,30 +11609,47 @@ impl TypeScope<'_> {
                                 || ct.type_arguments().is_none()
                                 || ct.annotations().next().is_none())
                             && !(self.sources.syms.ecj && q.type_arguments().is_none())
+                            && !(!self.sources.options.ecj.active
+                                && SUPERTYPE_BASE_PASS.with(|d| d.get() > 0))
                         {
                             let types = Types::new(self.model, &self.sources.syms);
-                            diagnostics.push(
-                                Diagnostic::error(
-                                    messages::CANT_SELECT_STATIC_CLASS_FROM_PARAM_TYPE,
-                                )
-                                .arg(format!("{}.{}", types.display(&types.erasure(&qt)), name))
-                                .arg(types.display(&qt))
-                                .at(
-                                    match first_token(ct.syntax(), DOT)
-                                        .filter(|_| !self.sources.syms.ecj)
-                                    {
-                                        Some(d) => {
-                                            let pos = d.text_range().start();
-                                            span(self.file_id(), pos, pos)
-                                        }
-                                        None => node_span(
-                                            self.file_id(),
-                                            crate::attr::start(ct.syntax()),
-                                            ct.syntax(),
-                                        ),
-                                    },
-                                ),
+                            let diag = Diagnostic::error(
+                                messages::CANT_SELECT_STATIC_CLASS_FROM_PARAM_TYPE,
+                            )
+                            .arg(format!("{}.{}", types.display(&types.erasure(&qt)), name))
+                            .arg(types.display(&qt))
+                            .at(
+                                match first_token(ct.syntax(), DOT)
+                                    .filter(|_| !self.sources.syms.ecj)
+                                {
+                                    Some(d) => {
+                                        let pos = d.text_range().start();
+                                        span(self.file_id(), pos, pos)
+                                    }
+                                    None => node_span(
+                                        self.file_id(),
+                                        crate::attr::start(ct.syntax()),
+                                        ct.syntax(),
+                                    ),
+                                },
                             );
+                            if !self.sources.options.ecj.active
+                                && SUPERTYPE_STATIC_SELECT.with(|s| s.borrow().is_some())
+                            {
+                                if let Some(args) = ct.type_arguments()
+                                    && !args.is_diamond()
+                                {
+                                    let _ =
+                                        self.with_preserve(|| self.type_args(&args, diagnostics));
+                                }
+                                SUPERTYPE_STATIC_SELECT.with(|s| {
+                                    if let Some(v) = s.borrow_mut().as_mut() {
+                                        v.push(diag);
+                                    }
+                                });
+                            } else {
+                                diagnostics.push(diag);
+                            }
                             if self.preserve_active() && self.type_mentions_unresolved(&qt) {
                                 return (Type::class(c), false);
                             }
@@ -11641,6 +11705,7 @@ impl TypeScope<'_> {
                                     .at(at),
                             );
                         }
+                        self.resolve_javac_error_args(ct, diagnostics, strip_args);
                         return (Type::Error, false);
                     }
                 }
@@ -11721,6 +11786,7 @@ impl TypeScope<'_> {
                                 {
                                     let _ = self.type_args(&args, diagnostics);
                                 }
+                                self.resolve_javac_error_args(ct, diagnostics, strip_args);
                                 return (Type::Error, false);
                             }
                         }

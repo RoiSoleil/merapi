@@ -1109,6 +1109,7 @@ errors/static-import-unresolved-qualifier
 errors/static-intf-via-type-variable
 errors/static-member-of-inner-param-qualifier
 errors/static-member-of-param-qualifier
+errors/static-member-parameterized-supertype
 errors/static-ondemand-field-ambiguous
 errors/static-ondemand-filters
 errors/static-ondemand-private-only
