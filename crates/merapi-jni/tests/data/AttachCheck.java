@@ -180,6 +180,29 @@ public class AttachCheck {
                     lines.add("probe" + i + " true true false true true");
                 }
             }
+            Path sourcePathGen = root.resolve("gen-probe");
+            Path sourcePathOut = root.resolve("out-probe-sourcepath");
+            Files.createDirectories(sourcePathOut);
+            StringWriter sourcePathText = new StringWriter();
+            try (StandardJavaFileManager fm = compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8)) {
+                boolean ok = compiler.getTask(sourcePathText, fm, null,
+                        List.of("-cp", processors.toString(), "-sourcepath",
+                                root.resolve("src") + java.io.File.pathSeparator + sourcePathGen,
+                                "-s", sourcePathGen.toString(), "-proc:full", "-XDuseUnsharedTable=true",
+                                "-processor", "org.merapi.testproc.TagProcessor",
+                                "-Atag.lookup=org.merapi.testproc.Gen", "-Atag.elements", "--times",
+                                "-d", sourcePathOut.toString()),
+                        null, fm.getJavaFileObjects(root.resolve("src/p/C.java"))).call();
+                String text = sourcePathText.toString();
+                boolean good = ok && text.contains(" probe ") && !text.contains(" processing ")
+                        && Files.isRegularFile(sourcePathOut.resolve("p/C.class"))
+                        && text.contains("tag lookup org.merapi.testproc.Gen true")
+                        && text.contains("tag elements org.merapi.bridge.Host$FastElements true");
+                if (!good) {
+                    throw new AssertionError("probe sourcepath failed: " + text);
+                }
+                lines.add("probeSourcepath true true false true true");
+            }
             Path jar = root.resolve("cache-probe.jar");
             byte[] type = compileClass(root, "Type", "package dep; public class Type { public void t() {} }");
             byte[] other = compileClass(root, "Other",

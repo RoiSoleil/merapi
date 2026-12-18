@@ -211,13 +211,19 @@ the archive central directory), plus the target release. A class found in a jar 
 its package completed from the cached package listing (including nested class files so
 `ClassReader` finds their class files);
 multi-release selection follows `Target.multiReleaseValue()` only for names ending in lowercase
-`.jar`, as `JavacFileManager.ArchiveContainer` does. Module options (`--module-path`,
+`.jar`, as `JavacFileManager.ArchiveContainer` does. An explicit `--sourcepath` is supported as
+in `ClassFinder.scanUserPaths`: the class path contributes classes only and each source-path root
+is a source-only directory or archive slot that contributes `.java` files only, checked fresh on
+every lookup so generated source directories filled during rounds are seen. Missing source-path
+roots are empty. A type or package with a matching source file on the source path, or with a
+source file on the class path when no `--sourcepath` is given, falls back to javac so `-Xprefer`
+and implicit source resolution stay javac's. Module options (`--module-path`,
 `--module-source-path`, `--processor-module-path`, `--system`, `--module`,
-`--add-modules`/`--limit-modules`, boot class paths), an explicit `--sourcepath`, sources
-(`.java`) on the class path or in the package, non-archive class path entries, root classes and
-packages, platform and nested JDK types, class path packages owned by platform modules, and
-malformed archives fall back to javac; under `--release` JDK types and packages are also
-checked in the target's `ct.sym` before the fast path. The
+`--add-modules`/`--limit-modules`, boot class paths), sources (`.java`) on the class path or in
+the package, non-archive class path entries, root classes and packages, platform and nested JDK
+types, class path packages owned by platform modules, and malformed archives fall back to
+javac; under `--release` JDK types and packages are also checked in the target's `ct.sym` before
+the fast path. The
 attached in-process bridge class loader is created once per `JavaVM` generation (pointer and
 JVM start time) and reused, so the bridge and these caches persist across compilations in the
 Maven JVM; when the runtime bean cannot provide the start time, the loader is not cached. When

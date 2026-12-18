@@ -772,7 +772,10 @@ public final class Host {
         private final java.util.Map<String, Boolean> bootClasses = new java.util.HashMap<>();
         private final java.util.Map<String, Symbol.ClassSymbol> platformSymbols = new java.util.HashMap<>();
         private final ClasspathIndex.Session session = new ClasspathIndex.Session();
+        private final boolean explicitSourcePath;
         private List<Path> classpath;
+        private List<Path> sourcepath;
+        private boolean sourceLoaded;
         private ClasspathIndex.Classpath snapshot;
         private boolean loaded;
         private boolean entered;
@@ -784,6 +787,7 @@ public final class Host {
             this.names = com.sun.tools.javac.util.Names.instance(context);
             this.standard = standard;
             boolean ok = standard != null && present != null;
+            boolean explicitSourcePath = false;
             if (ok) {
                 try {
                     int count = Integer.parseInt(present[0]);
@@ -808,6 +812,13 @@ public final class Host {
             }
             ok = ok && Source.Feature.MODULES.allowedInSource(Source.instance(context));
             ok = ok && moduleFree();
+            if (ok) {
+                try {
+                    explicitSourcePath = standard.hasLocation(StandardLocation.SOURCE_PATH);
+                } catch (Throwable e) {
+                    ok = false;
+                }
+            }
             int target = 0;
             boolean hasRelease = true;
             Path ctSymPath = null;
@@ -845,6 +856,7 @@ public final class Host {
             this.version = target;
             this.release = hasRelease;
             this.ctSym = ctSymPath;
+            this.explicitSourcePath = explicitSourcePath;
             this.fast = ok;
         }
 
@@ -856,7 +868,6 @@ public final class Host {
                     StandardLocation.PATCH_MODULE_PATH,
                     StandardLocation.MODULE_SOURCE_PATH,
                     StandardLocation.ANNOTATION_PROCESSOR_MODULE_PATH,
-                    StandardLocation.SOURCE_PATH,
                 };
                 for (StandardLocation location : locations) {
                     if (standard.hasLocation(location)) {
@@ -888,13 +899,38 @@ public final class Host {
             return classpath;
         }
 
+        private List<Path> sourcepath() {
+            if (!sourceLoaded) {
+                sourceLoaded = true;
+                if (!explicitSourcePath) {
+                    sourcepath = List.of();
+                } else {
+                    try {
+                        Iterable<? extends Path> paths =
+                                standard.getLocationAsPaths(StandardLocation.SOURCE_PATH);
+                        if (paths != null) {
+                            List<Path> list = new ArrayList<>();
+                            for (Path path : paths) {
+                                list.add(path);
+                            }
+                            sourcepath = list;
+                        }
+                    } catch (Throwable e) {
+                        sourcepath = null;
+                    }
+                }
+            }
+            return sourcepath;
+        }
+
         private ClasspathIndex.Classpath snapshot() {
             List<Path> paths = classpath();
-            if (paths == null) {
+            List<Path> sources = sourcepath();
+            if (paths == null || sources == null) {
                 return null;
             }
             if (snapshot == null) {
-                snapshot = new ClasspathIndex.Classpath(paths);
+                snapshot = new ClasspathIndex.Classpath(paths, sources, !explicitSourcePath);
             }
             return snapshot;
         }

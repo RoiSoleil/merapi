@@ -218,12 +218,18 @@ final class ClasspathIndex {
 
     static final class Classpath {
         private final Slot[] slots;
+        private final boolean sourcesOnClasspath;
 
-        Classpath(List<Path> paths) {
-            this.slots = new Slot[paths.size()];
-            boolean cache = slots.length <= MAX_JARS;
-            for (int i = 0; i < paths.size(); i++) {
-                slots[i] = new Slot(paths.get(i), cache);
+        Classpath(List<Path> paths, List<Path> sources, boolean sourcesOnClasspath) {
+            this.sourcesOnClasspath = sourcesOnClasspath;
+            this.slots = new Slot[paths.size() + sources.size()];
+            boolean cache = paths.size() <= MAX_JARS;
+            int index = 0;
+            for (Path path : paths) {
+                slots[index++] = new Slot(path, cache, false);
+            }
+            for (Path path : sources) {
+                slots[index++] = new Slot(path, false, true);
             }
         }
     }
@@ -339,11 +345,13 @@ final class ClasspathIndex {
     private static final class Slot {
         final Path path;
         final boolean cache;
+        final boolean sourceOnly;
         volatile Resolution cached;
 
-        Slot(Path path, boolean cache) {
+        Slot(Path path, boolean cache, boolean sourceOnly) {
             this.path = path;
             this.cache = cache;
+            this.sourceOnly = sourceOnly;
         }
 
         Resolution resolve(Session session, int version) {
@@ -439,15 +447,51 @@ final class ClasspathIndex {
             if (resolved.missing()) {
                 continue;
             }
-            if (resolved.directory()) {
+            if (slot.sourceOnly) {
+                if (resolved.fallback()) {
+                    return new Lookup(null, false);
+                }
+                if (resolved.directory()) {
+                    try {
+                        for (String source : sourceCandidates) {
+                            Boolean regular = regular(slot.path.resolve(source));
+                            if (regular == null) {
+                                return new Lookup(null, false);
+                            }
+                            if (regular) {
+                                return new Lookup(null, false);
+                            }
+                        }
+                    } catch (NoSuchFileException e) {
+                        continue;
+                    } catch (IOException | RuntimeException e) {
+                        return new Lookup(null, false);
+                    }
+                    continue;
+                }
                 try {
+                    JarIndex index = resolved.archive().index();
                     for (String source : sourceCandidates) {
-                        Boolean regular = regular(slot.path.resolve(source));
-                        if (regular == null) {
+                        if (index.sources.contains(source)) {
                             return new Lookup(null, false);
                         }
-                        if (regular) {
-                            return new Lookup(null, false);
+                    }
+                } catch (RuntimeException e) {
+                    return new Lookup(null, false);
+                }
+                continue;
+            }
+            if (resolved.directory()) {
+                try {
+                    if (classpath.sourcesOnClasspath) {
+                        for (String source : sourceCandidates) {
+                            Boolean regular = regular(slot.path.resolve(source));
+                            if (regular == null) {
+                                return new Lookup(null, false);
+                            }
+                            if (regular) {
+                                return new Lookup(null, false);
+                            }
                         }
                     }
                     if (found == null) {
@@ -485,7 +529,7 @@ final class ClasspathIndex {
             try {
                 Archive archive = resolved.archive();
                 JarIndex index = archive.index();
-                if (!index.sources.isEmpty()) {
+                if (classpath.sourcesOnClasspath && !index.sources.isEmpty()) {
                     for (String source : sourceCandidates) {
                         if (index.sources.contains(source)) {
                             return new Lookup(null, false);
@@ -530,6 +574,51 @@ final class ClasspathIndex {
             if (resolved.missing()) {
                 continue;
             }
+            if (slot.sourceOnly) {
+                if (resolved.fallback()) {
+                    return PackageResult.fallback();
+                }
+                if (resolved.directory()) {
+                    Path entry = slot.path;
+                    try {
+                        Path dir = packageName.isEmpty() ? entry : entry.resolve(prefix);
+                        if (!Files.isDirectory(dir)) {
+                            continue;
+                        }
+                        try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
+                            for (Path file : stream) {
+                                String name = file.getFileName().toString();
+                                BasicFileAttributes fileAttrs;
+                                try {
+                                    fileAttrs = Files.readAttributes(file, BasicFileAttributes.class);
+                                } catch (NoSuchFileException e) {
+                                    continue;
+                                }
+                                if (fileAttrs.isRegularFile() && name.endsWith(".java")) {
+                                    return PackageResult.fallback();
+                                }
+                            }
+                        }
+                    } catch (NoSuchFileException e) {
+                        continue;
+                    } catch (IOException | RuntimeException e) {
+                        return PackageResult.fallback();
+                    }
+                    continue;
+                }
+                try {
+                    Archive archive = resolved.archive();
+                    JarIndex index = archive.index();
+                    String packageDir = prefix.isEmpty() ? "" : prefix.substring(0, prefix.length() - 1);
+                    List<String> packageSources = index.sourcePackages.get(packageDir);
+                    if (packageSources != null && !packageSources.isEmpty()) {
+                        return PackageResult.fallback();
+                    }
+                } catch (RuntimeException e) {
+                    return PackageResult.fallback();
+                }
+                continue;
+            }
             if (resolved.directory()) {
                 Path entry = slot.path;
                 try {
@@ -549,10 +638,14 @@ final class ClasspathIndex {
                             if (!fileAttrs.isRegularFile()) {
                                 continue;
                             }
+                            boolean source = name.endsWith(".java");
+                            if (source && !classpath.sourcesOnClasspath) {
+                                continue;
+                            }
                             if (fileAttrs.size() > MAX_ENTRY_BYTES) {
                                 return PackageResult.fallback();
                             }
-                            if (name.endsWith(".java")) {
+                            if (source) {
                                 return PackageResult.fallback();
                             }
                             if (!name.endsWith(".class")) {
@@ -592,7 +685,7 @@ final class ClasspathIndex {
                 JarKey key = archive.key();
                 JarIndex index = archive.index();
                 String packageDir = prefix.isEmpty() ? "" : prefix.substring(0, prefix.length() - 1);
-                if (!index.sourcePackages.isEmpty()) {
+                if (classpath.sourcesOnClasspath && !index.sourcePackages.isEmpty()) {
                     List<String> packageSources = index.sourcePackages.get(packageDir);
                     if (packageSources != null && !packageSources.isEmpty()) {
                         return PackageResult.fallback();

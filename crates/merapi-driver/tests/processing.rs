@@ -753,6 +753,13 @@ fn split_times(stderr: &[u8]) -> (Vec<String>, String) {
     )
 }
 
+fn without_tag_elements(text: &str) -> String {
+    text.lines()
+        .filter(|line| !line.contains("tag elements "))
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
 #[test]
 fn probe_init_lookup_matches_javac_on_the_class_path() {
     let Some((dir, processors, jdk)) = setup() else {
@@ -1769,4 +1776,475 @@ fn probe_invalidates_symlinked_classpath_during_init() {
     let (_, rest) = run_probe(root, &jdk, &processors, &class_path, "link-dir", &args);
     assert!(rest.contains("tag lookup dep.A true"), "{rest}");
     assert!(rest.contains("tag lookup dep.B true"), "{rest}");
+}
+
+fn set_file_time(path: &Path, seconds: u64) {
+    let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+    let stamp = std::fs::FileTimes::new()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds));
+    file.set_times(stamp).unwrap();
+}
+
+#[test]
+fn probe_sourcepath_plexus_options_match_javac() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    let root = dir.path();
+    std::fs::write(
+        root.join("src/p/B.java"),
+        "package p;\npublic class B {\n    private final String s = \"value\";\n    public String get() { return s; }\n}\n",
+    )
+    .unwrap();
+    let deps = compile_test_source(
+        root,
+        &jdk,
+        "sp-deps",
+        "dep/Type.java",
+        "package dep;\npublic class Type {\n    public void base() {}\n}\n",
+    );
+    let class_path = join_class_path(&[deps.as_path(), processors.as_path()]);
+    let args = |label: &str| -> Vec<String> {
+        let src_root = root.join("src");
+        let generated = root.join(format!("gen-{label}"));
+        let source_path = join_class_path(&[src_root.as_path(), generated.as_path()]);
+        vec![
+            "-d".into(),
+            format!("{label}-out"),
+            "-classpath".into(),
+            class_path.clone(),
+            "-g".into(),
+            "-parameters".into(),
+            "-source".into(),
+            "21".into(),
+            "-target".into(),
+            "21".into(),
+            "-Xlint:-options".into(),
+            "-encoding".into(),
+            "UTF-8".into(),
+            "-sourcepath".into(),
+            source_path,
+            "-s".into(),
+            generated.display().to_string(),
+            "-proc:full".into(),
+            "-XDuseUnsharedTable=true".into(),
+            "-processorpath".into(),
+            processors.display().to_string(),
+            "-processor".into(),
+            "org.merapi.testproc.TagProcessor".into(),
+            "-Atag.lookup=dep.Missing".into(),
+            "-Atag.inspect=dep.Type".into(),
+            "-Atag.package=dep".into(),
+            "-Atag.elements".into(),
+            "src/p/B.java".into(),
+        ]
+    };
+    let expected = Command::new(jdk.javac())
+        .current_dir(root)
+        .args(args("javac"))
+        .output()
+        .unwrap();
+    check(&expected);
+    let want = merapi_testkit::oracle::class_shapes(&jdk, &root.join("javac-out")).unwrap();
+    for jobs in ["--jobs=1", "--jobs=4"] {
+        let label = format!("merapi-{}", &jobs[7..]);
+        let actual = merapi(root, &jdk, &["--mode=javac", "--times", jobs])
+            .args(args(&label))
+            .output()
+            .unwrap();
+        let (times, rest) = split_times(&actual.stderr);
+        assert_eq!(
+            without_tag_elements(&text(&expected.stderr)),
+            without_tag_elements(&rest),
+            "{jobs}: {}",
+            text(&actual.stderr)
+        );
+        assert_eq!(expected.status.code(), actual.status.code(), "{jobs}");
+        assert!(
+            times.iter().any(|t| t.contains(" probe ")),
+            "{jobs}: {times:?}"
+        );
+        assert!(
+            times.iter().all(|t| !t.contains(" processing ")),
+            "{jobs}: {times:?}"
+        );
+        assert!(
+            rest.contains("tag elements org.merapi.bridge.Host$FastElements true"),
+            "{jobs}: {rest}"
+        );
+        assert!(
+            rest.contains("tag lookup dep.Missing false"),
+            "{jobs}: {rest}"
+        );
+        assert!(
+            rest.contains("tag inspect dep.Type dep.Type [<init>,base]"),
+            "{jobs}: {rest}"
+        );
+        assert!(rest.contains("tag package dep dep ["), "{jobs}: {rest}");
+        let got =
+            merapi_testkit::oracle::class_shapes(&jdk, &root.join(format!("{label}-out"))).unwrap();
+        assert_eq!(want, got, "{jobs}");
+    }
+}
+
+#[test]
+fn probe_sourcepath_shadowing_and_priority_match_javac() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    let root = dir.path();
+    std::fs::write(
+        root.join("src/p/A.java"),
+        "package p;\npublic class A {\n}\n",
+    )
+    .unwrap();
+    let dep_classes = compile_test_source(
+        root,
+        &jdk,
+        "shadow-classes",
+        "dep/Type.java",
+        "package dep;\npublic class Type {\n    public void cls() {}\n}\n",
+    );
+    let source = root.join("dep-src/dep/Type.java");
+    std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+    std::fs::write(
+        &source,
+        "package dep;\npublic class Type {\n    public void src() {}\n}\n",
+    )
+    .unwrap();
+    let class_file = dep_classes.join("dep/Type.class");
+    let class_path = join_class_path(&[dep_classes.as_path(), processors.as_path()]);
+    let cases: [(&str, u64, u64, Option<&str>, &str); 3] = [
+        ("source-newer", 2_000, 1_000, None, "src"),
+        ("class-newer", 1_000, 2_000, None, "cls"),
+        (
+            "prefer-source",
+            1_000,
+            2_000,
+            Some("-Xprefer:source"),
+            "src",
+        ),
+    ];
+    for (name, source_time, class_time, extra, method) in cases {
+        set_file_time(&source, source_time);
+        set_file_time(&class_file, class_time);
+        let args = |out: &str, proc: &str| -> Vec<String> {
+            let mut args = vec![
+                "-proc:".to_string() + proc,
+                "-d".into(),
+                out.into(),
+                "-implicit:none".into(),
+                "-classpath".into(),
+                class_path.clone(),
+                "-sourcepath".into(),
+                "dep-src".into(),
+                "-processorpath".into(),
+                processors.display().to_string(),
+                "-processor".into(),
+                "org.merapi.testproc.TagProcessor".into(),
+                "-Atag.lookup=dep.Type".into(),
+                "-Atag.inspect=dep.Type".into(),
+                "-Atag.package=dep".into(),
+                "src/p/A.java".into(),
+            ];
+            if let Some(flag) = extra {
+                args.push(flag.into());
+            }
+            args
+        };
+        let expected = Command::new(jdk.javac())
+            .current_dir(root)
+            .args(args("javac-shadow", "only"))
+            .output()
+            .unwrap();
+        let actual = merapi(root, &jdk, &["--mode=javac", "--times"])
+            .args(args(&format!("merapi-shadow-{name}"), "full"))
+            .output()
+            .unwrap();
+        let (_, rest) = split_times(&actual.stderr);
+        assert_eq!(
+            text(&expected.stderr),
+            rest,
+            "{name}: {}",
+            text(&actual.stderr)
+        );
+        assert_eq!(expected.status.code(), actual.status.code(), "{name}");
+        assert!(
+            rest.contains(&format!("tag inspect dep.Type dep.Type [<init>,{method}]")),
+            "{name}: {rest}"
+        );
+        assert!(rest.contains("tag package dep dep ["), "{name}: {rest}");
+    }
+}
+
+#[test]
+fn probe_sourcepath_ignores_class_files_and_classpath_sources() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    let root = dir.path();
+    std::fs::write(
+        root.join("src/p/A.java"),
+        "package p;\npublic class A {\n}\n",
+    )
+    .unwrap();
+    let only_classes = compile_test_source(
+        root,
+        &jdk,
+        "only-class",
+        "dep/OnlyClass.java",
+        "package dep;\npublic class OnlyClass {}\n",
+    );
+    let sp = root.join("sp");
+    std::fs::create_dir_all(sp.join("dep")).unwrap();
+    std::fs::copy(
+        only_classes.join("dep/OnlyClass.class"),
+        sp.join("dep/OnlyClass.class"),
+    )
+    .unwrap();
+    let classpath_src = root.join("classpath-src");
+    std::fs::create_dir_all(classpath_src.join("dep")).unwrap();
+    std::fs::write(
+        classpath_src.join("dep/Ignored.java"),
+        "package dep;\npublic class Ignored {}\n",
+    )
+    .unwrap();
+    let class_path = join_class_path(&[classpath_src.as_path(), processors.as_path()]);
+    let args = |out: &str| -> Vec<String> {
+        vec![
+            "-d".into(),
+            out.into(),
+            "-classpath".into(),
+            class_path.clone(),
+            "-sourcepath".into(),
+            sp.display().to_string(),
+            "-proc:full".into(),
+            "-XDuseUnsharedTable=true".into(),
+            "-processorpath".into(),
+            processors.display().to_string(),
+            "-processor".into(),
+            "org.merapi.testproc.TagProcessor".into(),
+            "-Atag.lookup=dep.Ignored".into(),
+            "-Atag.inspect=dep.OnlyClass".into(),
+            "-Atag.elements".into(),
+            "src/p/A.java".into(),
+        ]
+    };
+    let expected = Command::new(jdk.javac())
+        .current_dir(root)
+        .args(args("javac-ignore"))
+        .output()
+        .unwrap();
+    check(&expected);
+    let actual = merapi(root, &jdk, &["--mode=javac", "--times"])
+        .args(args("merapi-ignore"))
+        .output()
+        .unwrap();
+    let (times, rest) = split_times(&actual.stderr);
+    assert_eq!(
+        without_tag_elements(&text(&expected.stderr)),
+        without_tag_elements(&rest),
+        "{}",
+        text(&actual.stderr)
+    );
+    assert_eq!(expected.status.code(), actual.status.code());
+    assert!(times.iter().any(|t| t.contains(" probe ")), "{times:?}");
+    assert!(
+        times.iter().all(|t| !t.contains(" processing ")),
+        "{times:?}"
+    );
+    assert!(
+        rest.contains("tag elements org.merapi.bridge.Host$FastElements true"),
+        "{rest}"
+    );
+    assert!(rest.contains("tag inspect dep.OnlyClass null"), "{rest}");
+    assert!(rest.contains("tag lookup dep.Ignored false"), "{rest}");
+    let want = merapi_testkit::oracle::class_shapes(&jdk, &root.join("javac-ignore")).unwrap();
+    let got = merapi_testkit::oracle::class_shapes(&jdk, &root.join("merapi-ignore")).unwrap();
+    assert_eq!(want, got);
+}
+
+#[test]
+fn probe_sourcepath_archive_sources_match_javac() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    let root = dir.path();
+    std::fs::write(
+        root.join("src/p/A.java"),
+        "package p;\npublic class A {\n}\n",
+    )
+    .unwrap();
+    let jar_src = root.join("jar-src");
+    std::fs::create_dir_all(jar_src.join("dep")).unwrap();
+    std::fs::write(
+        jar_src.join("dep/JarType.java"),
+        "package dep;\npublic class JarType {\n    public void jar() {}\n}\n",
+    )
+    .unwrap();
+    let source_jar = root.join("source-path.jar");
+    let status = Command::new(jdk.tool("jar"))
+        .current_dir(root)
+        .args(["cf", "source-path.jar", "-C", "jar-src", "."])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let args = |out: &str| -> Vec<String> {
+        vec![
+            "-d".into(),
+            out.into(),
+            "-implicit:none".into(),
+            "-classpath".into(),
+            processors.display().to_string(),
+            "-sourcepath".into(),
+            source_jar.display().to_string(),
+            "-processorpath".into(),
+            processors.display().to_string(),
+            "-processor".into(),
+            "org.merapi.testproc.TagProcessor".into(),
+            "-Atag.lookup=dep.JarType".into(),
+            "-Atag.inspect=dep.JarType".into(),
+            "src/p/A.java".into(),
+        ]
+    };
+    let expected = Command::new(jdk.javac())
+        .current_dir(root)
+        .arg("-proc:only")
+        .args(args("javac-jar"))
+        .output()
+        .unwrap();
+    let actual = merapi(root, &jdk, &["--mode=javac", "--times"])
+        .arg("-proc:full")
+        .args(args("merapi-jar"))
+        .output()
+        .unwrap();
+    let (_, rest) = split_times(&actual.stderr);
+    assert_eq!(text(&expected.stderr), rest, "{}", text(&actual.stderr));
+    assert_eq!(expected.status.code(), actual.status.code());
+    assert!(
+        rest.contains("tag inspect dep.JarType dep.JarType [<init>,jar]"),
+        "{rest}"
+    );
+}
+
+#[test]
+fn probe_sourcepath_process_matches_javac() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    let root = dir.path();
+    std::fs::write(
+        root.join("src/p/B.java"),
+        "package p;\nimport org.merapi.testproc.Tag;\n@Tag public class B {\n    int f() { return 1; }\n}\n",
+    )
+    .unwrap();
+    let args = |label: &str| -> Vec<String> {
+        let src_root = root.join("src");
+        let generated = root.join(format!("gen-{label}"));
+        let source_path = join_class_path(&[src_root.as_path(), generated.as_path()]);
+        vec![
+            "-d".into(),
+            format!("{label}-out"),
+            "-classpath".into(),
+            processors.display().to_string(),
+            "-sourcepath".into(),
+            source_path,
+            "-s".into(),
+            generated.display().to_string(),
+            "-g".into(),
+            "-parameters".into(),
+            "-encoding".into(),
+            "UTF-8".into(),
+            "-proc:full".into(),
+            "-XDuseUnsharedTable=true".into(),
+            "-processorpath".into(),
+            processors.display().to_string(),
+            "-processor".into(),
+            "org.merapi.testproc.TagProcessor".into(),
+            "src/p/B.java".into(),
+        ]
+    };
+    let expected = Command::new(jdk.javac())
+        .current_dir(root)
+        .args(args("javac-proc"))
+        .output()
+        .unwrap();
+    check(&expected);
+    let actual = merapi(root, &jdk, &["--mode=javac", "--times"])
+        .args(args("merapi-proc"))
+        .output()
+        .unwrap();
+    let (times, rest) = split_times(&actual.stderr);
+    assert_eq!(text(&expected.stderr), rest, "{}", text(&actual.stderr));
+    assert_eq!(expected.status.code(), actual.status.code());
+    assert!(times.iter().any(|t| t.contains(" probe ")), "{times:?}");
+    assert!(
+        times.iter().any(|t| t.contains(" processing ")),
+        "{times:?}"
+    );
+    let want = merapi_testkit::oracle::class_shapes(&jdk, &root.join("javac-proc-out")).unwrap();
+    let got = merapi_testkit::oracle::class_shapes(&jdk, &root.join("merapi-proc-out")).unwrap();
+    assert_eq!(want, got);
+}
+
+#[test]
+fn probe_sourcepath_existing_generated_sources_match_javac() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    let root = dir.path();
+    std::fs::write(
+        root.join("src/p/A.java"),
+        "package p;\npublic class A {\n    p.gen.Generated g = new p.gen.Generated();\n}\n",
+    )
+    .unwrap();
+    let generated = root.join("gen");
+    std::fs::create_dir_all(generated.join("p/gen")).unwrap();
+    std::fs::write(
+        generated.join("p/gen/Generated.java"),
+        "package p.gen;\npublic class Generated {\n    public int value() { return 1; }\n}\n",
+    )
+    .unwrap();
+    let args = |label: &str| -> Vec<String> {
+        let src_root = root.join("src");
+        let source_path = join_class_path(&[src_root.as_path(), generated.as_path()]);
+        vec![
+            "-d".into(),
+            format!("{label}-out"),
+            "-classpath".into(),
+            processors.display().to_string(),
+            "-sourcepath".into(),
+            source_path,
+            "-s".into(),
+            generated.display().to_string(),
+            "-proc:full".into(),
+            "-implicit:none".into(),
+            "-processorpath".into(),
+            processors.display().to_string(),
+            "-processor".into(),
+            "org.merapi.testproc.TagProcessor".into(),
+            "-Atag.lookup=p.gen.Generated".into(),
+            "-Atag.inspect=p.gen.Generated".into(),
+            "src/p/A.java".into(),
+        ]
+    };
+    let expected = Command::new(jdk.javac())
+        .current_dir(root)
+        .arg("-proc:only")
+        .args(args("javac-gen"))
+        .output()
+        .unwrap();
+    check(&expected);
+    let actual = merapi(root, &jdk, &["--mode=javac", "--times"])
+        .args(args("merapi-gen"))
+        .output()
+        .unwrap();
+    let (_, rest) = split_times(&actual.stderr);
+    assert_eq!(text(&expected.stderr), rest, "{}", text(&actual.stderr));
+    assert_eq!(expected.status.code(), actual.status.code());
+    assert!(rest.contains("tag lookup p.gen.Generated true"), "{rest}");
+    assert!(
+        rest.contains("tag inspect p.gen.Generated p.gen.Generated [<init>,value]"),
+        "{rest}"
+    );
 }
