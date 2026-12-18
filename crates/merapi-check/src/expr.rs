@@ -3267,6 +3267,21 @@ impl<'a, 'c> Attr<'a, 'c> {
                     ret,
                     pos,
                 ),
+                Site::Super if outer_super.is_some() => {
+                    let (class, _) = outer_super.unwrap();
+                    Expr::new(
+                        ExprKind::Seq {
+                            first: Box::new(Expr::new(
+                                ExprKind::OuterThis { class },
+                                site_ty.clone(),
+                                pos,
+                            )),
+                            then: Box::new(call),
+                        },
+                        ret,
+                        pos,
+                    )
+                }
                 _ => call,
             };
         }

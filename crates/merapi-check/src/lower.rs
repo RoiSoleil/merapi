@@ -246,6 +246,7 @@ struct Alias {
 
 struct Rewriter<'a> {
     in_lambda: u32,
+    lambda_extras: Vec<Vec<LocalId>>,
     alias_base: u32,
     aliases: Vec<Alias>,
     accesses: Vec<Access>,
@@ -463,6 +464,25 @@ impl Rewriter<'_> {
             .collect()
     }
 
+    fn declaring_owner(&self, target: &MemberRef, method: bool) -> ClassId {
+        if method {
+            if let Ok(ids) = self.model.methods_named(target.owner, target.name.as_str())
+                && let Some(id) = ids.into_iter().find(|id| {
+                    self.model
+                        .method(*id)
+                        .is_some_and(|m| m.descriptor == target.descriptor)
+                })
+            {
+                return id.class;
+            }
+        } else if let Ok(merapi_model::FieldLookup::Found(id)) =
+            self.model.find_field(target.owner, target.name.as_str())
+        {
+            return id.class;
+        }
+        target.owner
+    }
+
     fn qualified_super_field(&self, e: &Expr) -> Option<(ClassId, usize, MemberRef)> {
         let ExprKind::Field {
             receiver,
@@ -510,6 +530,32 @@ impl Rewriter<'_> {
         }
         let owner = *self.index.get(&class)?;
         Some((class, owner, *field))
+    }
+
+    fn qualified_super_static_method(&self, e: &Expr) -> Option<(ClassId, usize, MemberRef)> {
+        let ExprKind::Seq { first, then } = &e.kind else {
+            return None;
+        };
+        let ExprKind::OuterThis { class } = first.kind else {
+            return None;
+        };
+        if first.ty.class_id() == Some(class) {
+            return None;
+        }
+        let ExprKind::Invoke {
+            kind: InvokeKind::Static,
+            receiver: None,
+            method,
+            ..
+        } = &then.kind
+        else {
+            return None;
+        };
+        if method.owner == class {
+            return None;
+        }
+        let owner = *self.index.get(&class)?;
+        Some((class, owner, *method))
     }
 
     fn qualified_super_target(&self, target: &Expr) -> Option<(ClassId, usize, MemberRef, bool)> {
@@ -692,6 +738,14 @@ impl Rewriter<'_> {
         value: Option<Expr>,
         static_field: bool,
     ) {
+        let target = if static_field {
+            MemberRef {
+                owner: self.declaring_owner(&target, false),
+                ..target
+            }
+        } else {
+            target
+        };
         let n = self.access_count[owner];
         self.access_count[owner] += 1;
         let name = Symbol::intern(&format!("access${n}{}{}", code / 10, code % 10));
@@ -984,6 +1038,75 @@ impl Rewriter<'_> {
             );
             return;
         }
+        if !lvalue && let Some((class, owner, target)) = self.qualified_super_static_method(e) {
+            let pos = e.pos;
+            let ExprKind::Seq { first, then } = std::mem::replace(&mut e.kind, ExprKind::Null)
+            else {
+                unreachable!();
+            };
+            let ExprKind::Invoke {
+                kind: InvokeKind::Static,
+                receiver: None,
+                method: _,
+                mut args,
+                thrown,
+                param_types,
+            } = then.kind
+            else {
+                unreachable!();
+            };
+            let target = MemberRef {
+                owner: self.declaring_owner(&target, true),
+                ..target
+            };
+            let n = self.access_count[owner];
+            self.access_count[owner] += 1;
+            let name = Symbol::intern(&format!("access${n}01"));
+            let (params, ret) =
+                descriptor_types(self.model, Some(target.owner), target.descriptor.as_str());
+            self.accesses.push(Access {
+                owner,
+                name,
+                pos,
+                code: 1,
+                descriptor: target.descriptor,
+                target,
+                params,
+                ret,
+                kind: AccessKind::Method,
+                static_field: true,
+            });
+            let mut receiver = *first;
+            self.expr(ctx, &mut receiver);
+            for a in args.iter_mut() {
+                self.expr(ctx, a);
+            }
+            let ty = e.ty.clone();
+            let mut call = Expr::new(
+                ExprKind::Invoke {
+                    kind: InvokeKind::Static,
+                    receiver: None,
+                    method: MemberRef {
+                        owner: class,
+                        name,
+                        descriptor: target.descriptor,
+                        owner_is_interface: false,
+                    },
+                    args,
+                    thrown,
+                    param_types,
+                },
+                ty.clone(),
+                pos,
+            );
+            call.annos = std::mem::take(&mut e.annos);
+            e.kind = ExprKind::Seq {
+                first: Box::new(receiver),
+                then: Box::new(call),
+            };
+            e.ty = ty;
+            return;
+        }
         let boxed_write = match &e.kind {
             ExprKind::CompoundAssign {
                 op,
@@ -1039,7 +1162,7 @@ impl Rewriter<'_> {
             self.expr(ctx, e);
             return;
         }
-        if !lvalue && self.in_lambda == 0 {
+        if !lvalue {
             let boxed_postfix = match &e.kind {
                 ExprKind::IncDec {
                     target,
@@ -1075,6 +1198,11 @@ impl Rewriter<'_> {
                     ty: boxed_ty.clone(),
                     proxy: Expr::new(ExprKind::Local(tmp), boxed_ty.clone(), pos),
                 });
+                if self.in_lambda > 0 {
+                    for extra in &mut self.lambda_extras {
+                        extra.push(tmp);
+                    }
+                }
                 let promoted = crate::types::binary_promote(operand, PrimitiveType::Int);
                 let one = crate::attr::convert_prim(
                     Expr::constant(Const::Int(1), Type::Primitive(PrimitiveType::Int), pos),
@@ -1466,7 +1594,13 @@ impl Rewriter<'_> {
             }
             ExprKind::Lambda(l) => {
                 self.in_lambda += 1;
+                self.lambda_extras.push(Vec::new());
                 self.stmts(ctx, &mut l.body.stmts);
+                if let Some(extra) = self.lambda_extras.pop()
+                    && !extra.is_empty()
+                {
+                    l.extra.extend(extra);
+                }
                 self.in_lambda -= 1;
             }
             ExprKind::MethodRef(m) => {
@@ -1870,6 +2004,7 @@ pub fn lower_nest(
         .collect();
     let mut rw = Rewriter {
         in_lambda: 0,
+        lambda_extras: Vec::new(),
         alias_base: 0,
         aliases: Vec::new(),
         accesses: Vec::new(),
@@ -2240,7 +2375,10 @@ pub fn lower_nest(
             .params
             .iter()
             .enumerate()
-            .map(|(i, p)| Expr::new(ExprKind::Local(LocalId(i as u32 + 1)), p.clone(), pos))
+            .map(|(i, p)| {
+                let slot = if static_field { i } else { i + 1 };
+                Expr::new(ExprKind::Local(LocalId(slot as u32)), p.clone(), pos)
+            })
             .collect();
         let receiver = Box::new(Expr::new(
             ExprKind::Local(LocalId(0)),
@@ -2334,7 +2472,18 @@ pub fn lower_nest(
                     a.ret.clone(),
                     pos,
                 ),
-                AccessKind::Method => unreachable!(),
+                AccessKind::Method => Expr::new(
+                    ExprKind::Invoke {
+                        kind: InvokeKind::Static,
+                        receiver: None,
+                        method: a.target,
+                        args,
+                        thrown: Box::new([]),
+                        param_types: a.params.clone().into_boxed_slice(),
+                    },
+                    a.ret.clone(),
+                    pos,
+                ),
             }
         } else {
             match a.kind {

@@ -202,6 +202,36 @@ fn class_file_details_match_javac() {
         String::from_utf8_lossy(&run.stdout).trim(),
         "ANnull\nCMnull\nB3\n2\n1\n2\nB4\n8"
     );
+    let run = Command::new(jdk.java())
+        .arg("-cp")
+        .arg(work.path().join("merapi-out"))
+        .arg("pool.boxedlam.Sub")
+        .output()
+        .unwrap();
+    assert!(run.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "1 11 100 99 6 61\n5 24\n21 99 61"
+    );
+    let run = Command::new(jdk.java())
+        .arg("-cp")
+        .arg(work.path().join("merapi-out"))
+        .arg("pool.supermethod.p.Same")
+        .output()
+        .unwrap();
+    assert!(run.status.success());
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "3 6 6");
+    let run = Command::new(jdk.java())
+        .arg("-cp")
+        .arg(work.path().join("merapi-out"))
+        .arg("pool.supermethod.q.Sub")
+        .output()
+        .unwrap();
+    assert!(run.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "4 3 5 9 7 8\nS3x4"
+    );
 }
 
 #[test]
