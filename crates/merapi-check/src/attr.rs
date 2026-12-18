@@ -2438,6 +2438,15 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
             let args = [self.ecj_found_display(&e.ty, node), required];
             self.error(key, at, &args);
+            if self.cx.sources.options.ecj.active {
+                let range = node.text_range();
+                self.diags.retain(|d| {
+                    !(d.lint == Some("unchecked")
+                        && d.primary
+                            .as_ref()
+                            .is_some_and(|l| range.contains_range(l.span.range)))
+                });
+            }
             return Expr::new(e.kind, Type::Error, e.pos);
         }
         self.warn_unsafe_varargs_use(&e, target);

@@ -1350,6 +1350,29 @@ impl<'a, 'c> Attr<'a, 'c> {
         } else {
             name.to_string()
         };
+        let ecj_args: Vec<Expr> = if self.cx.sources.options.ecj.active {
+            cargs
+                .exprs
+                .iter()
+                .zip(&cargs.types)
+                .map(|(e, t)| {
+                    if let (ArgType::Call(p), Some(mt)) = (t, self.types().mt) {
+                        let mut e = e.clone();
+                        e.ty = p.ecj_return_type(mt);
+                        e
+                    } else {
+                        e.clone()
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let ecj_exprs: &[Expr] = if ecj_args.len() == cargs.exprs.len() {
+            &ecj_args
+        } else {
+            &cargs.exprs
+        };
         let found: Vec<String> = cargs
             .types
             .iter()
@@ -1462,14 +1485,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             } else {
                 messages::CANT_APPLY_METHOD
             };
-            if self.cx.sources.options.ecj.active
-                && cargs
-                    .types
-                    .iter()
-                    .all(|t| matches!(t, ArgType::Standalone(_)))
-            {
+            if self.cx.sources.options.ecj.active {
                 let (owner_shown, required, found) =
-                    self.ecj_inapplicable_texts(c.owner, &params, c.varargs, &cargs.exprs);
+                    self.ecj_inapplicable_texts(c.owner, &c.params, c.varargs, ecj_exprs);
                 let shown = if ctor { owner_shown.clone() } else { shown };
                 self.error(
                     key,
@@ -1506,20 +1524,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             );
             return;
         }
-        if self.cx.sources.options.ecj.active
-            && failing.len() > 1
-            && cargs
-                .types
-                .iter()
-                .all(|t| matches!(t, ArgType::Standalone(_)))
-        {
+        if self.cx.sources.options.ecj.active && failing.len() > 1 {
             let refs: Vec<&Cand> = failing.iter().map(|(c, _)| c).collect();
-            let arg_tys: Vec<Type> = cargs.exprs.iter().map(|a| a.ty.clone()).collect();
+            let arg_tys: Vec<Type> = ecj_exprs.iter().map(|a| a.ty.clone()).collect();
             let c = refs[Self::ecj_best_guess(&refs, &arg_tys)];
-            let (_, declared) = self.method_desc(c);
             let owner_kind = self.types().kind_name(c.owner).to_string();
             let (owner_shown, required, found) =
-                self.ecj_inapplicable_texts(c.owner, &declared, c.varargs, &cargs.exprs);
+                self.ecj_inapplicable_texts(c.owner, &c.params, c.varargs, ecj_exprs);
             let (key, shown) = if ctor {
                 (messages::CANT_APPLY_CTOR, owner_shown.clone())
             } else {

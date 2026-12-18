@@ -23985,3 +23985,77 @@ The exception A.H is already caught by the alternative Exception
 "#,
     );
 }
+
+#[test]
+fn residual_jdt_parser_and_call_diagnostics_read_like_ecj() {
+    let Some(lines) = ecj_problems(
+        &[(
+            "T.java",
+            "public sealed class T permits {\n  public static void main(String[] args){}\n}\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "Sealed type T lacks a permits clause and no type from the same compilation unit declares T as its direct supertype",
+            "Syntax error on token \"permits\", { expected",
+            "Syntax error, insert \"}\" to complete Block",
+        ]
+    );
+    let Some(lines) = ecj_problems(
+        &[(
+            "T.java",
+            "class T {\n  public static sealed void main(String[] args){}\n}\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(lines, ["Syntax error on token \"sealed\", static expected"]);
+    let Some(lines) = ecj_problems(
+        &[(
+            "T.java",
+            "class T {\n  public permits void main(String[] args){}\n}\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(lines, ["Syntax error on token \"void\", delete this token"]);
+    let Some(lines) = ecj_problems(
+        &[(
+            "T.java",
+            "public class T {\n  public static <S extends A> S foo() { return null; }\n  public static <N extends B> N foo() { return null; }\n  public static void main(String[] args) { T.<B>foo(); new T().<B>foo(); }\n}\nclass A {}\nclass B {}\n",
+        )],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "Duplicate method foo() in type T",
+            "Duplicate method foo() in type T",
+            "Bound mismatch: The generic method foo() of type T is not applicable for the arguments (). The inferred type B is not a valid substitute for the bounded parameter <S extends A>",
+            "Bound mismatch: The generic method foo() of type T is not applicable for the arguments (). The inferred type B is not a valid substitute for the bounded parameter <S extends A>",
+        ]
+    );
+    let Some(lines) = ecj_problems(
+        &[(
+            "T.java",
+            "import java.util.ArrayList;\nimport java.util.Arrays;\nclass Y<V> {}\npublic class T {\n  private static ArrayList<Y<T>> y = new ArrayList<Y<T>>();\n  void foo(Y[] array) { y.addAll(Arrays.asList(array)); }\n}\n",
+        )],
+        &["--release", "21", "-warn:none"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "The method addAll(Collection<? extends Y<T>>) in the type ArrayList<Y<T>> is not applicable for the arguments (List<Y>)",
+        ]
+    );
+}

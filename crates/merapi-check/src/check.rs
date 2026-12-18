@@ -364,6 +364,9 @@ impl ClassCx<'_> {
         if annotated && accessor {
             return;
         }
+        if !annotated && m.info.ret == merapi_model::Type::Error {
+            return;
+        }
         let d = if accessor {
             Diagnostic::warning(crate::ecj_messages::RECORD_ACCESSOR_MISSING_OVERRIDE)
         } else {
@@ -2357,11 +2360,27 @@ impl ClassCx<'_> {
                     && !matches!(rt1, Type::Void)
                     && !rt2.is_primitive()
                     && !matches!(rt2, Type::Void);
-                let compat = mt.is_same_type(&rt1, &rt2)
-                    || (refs
-                        && (mt.covariant_return_type(&rt1, &rt2, &mut Warner::new())
-                            || mt.covariant_return_type(&rt2, &rt1, &mut Warner::new())))
-                    || common(id1, id2, st1, st2);
+                let covariant = refs
+                    && if compound.is_some() && self.sources.options.ecj.active {
+                        let class1 = !mt.is_interface(c1);
+                        let class2 = !mt.is_interface(c2);
+                        match (class1, class2) {
+                            (true, false) => {
+                                mt.covariant_return_type(&rt1, &rt2, &mut Warner::new())
+                            }
+                            (false, true) => {
+                                mt.covariant_return_type(&rt2, &rt1, &mut Warner::new())
+                            }
+                            _ => {
+                                mt.covariant_return_type(&rt1, &rt2, &mut Warner::new())
+                                    || mt.covariant_return_type(&rt2, &rt1, &mut Warner::new())
+                            }
+                        }
+                    } else {
+                        mt.covariant_return_type(&rt1, &rt2, &mut Warner::new())
+                            || mt.covariant_return_type(&rt2, &rt1, &mut Warner::new())
+                    };
+                let compat = mt.is_same_type(&rt1, &rt2) || covariant || common(id1, id2, st1, st2);
                 if compat {
                     continue;
                 }
@@ -3111,7 +3130,14 @@ impl ClassCx<'_> {
         site: Option<&Type>,
     ) -> (bool, bool, Type, Type) {
         let (mres, ores) = (self.ret_in(m), self.ret_in(other));
-        if crate::enter::mentions_unresolved_class(self.model, &m.info.ret)
+        if self.sources.options.ecj.active {
+            if crate::enter::is_erroneous_type(self.model, &m.info.ret) {
+                return (true, false, mres, ores);
+            }
+            if crate::enter::is_erroneous_type(self.model, &other.info.ret) {
+                return (false, false, mres, ores);
+            }
+        } else if crate::enter::mentions_unresolved_class(self.model, &m.info.ret)
             || crate::enter::mentions_unresolved_class(self.model, &other.info.ret)
         {
             return (true, false, mres, ores);

@@ -927,6 +927,31 @@ impl PartialCall<'_> {
         self.ic.as_origin_type(types, &self.mt.ret)
     }
 
+    pub fn ecj_return_type(&self, types: &Types) -> Type {
+        let origin = self.ic.as_origin_type(types, &self.mt.ret);
+        let nested = self.ic.duplicate();
+        let mut warn = Warner::new();
+        if complete_nested(
+            types,
+            &nested,
+            self.nodes.clone(),
+            DeferredMode::Recovery,
+            &mut warn,
+        )
+        .is_err()
+        {
+            return origin;
+        }
+        if nested.solve(types, &mut warn).is_err() {
+            return origin;
+        }
+        let ret = nested.as_inst_type(types, &self.mt.ret);
+        if crate::types::mentions(&ret, &mut |x| matches!(x, Type::Infer(_))) {
+            return origin;
+        }
+        ret
+    }
+
     pub fn recovery_return_type(&self, types: &Types) -> Type {
         let origin = self.ic.as_origin_type(types, &self.mt.ret);
         if types.ecj {
@@ -2011,6 +2036,9 @@ impl Types<'_> {
             _ => self.is_assignable_in(&qtype, &to, None, &mut ret_warn, &ics),
         };
         if !ok {
+            if self.ecj {
+                return Ok(from);
+            }
             let rest: Vec<Type> = ic
                 .restvars()
                 .into_iter()

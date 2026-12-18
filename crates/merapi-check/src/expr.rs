@@ -6264,11 +6264,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             let tvar = self.model().type_var_info(*v)?;
             missing_bounds.push(self.ecj_decl_bound_display(&decl, tvar, &info.type_params));
         }
-        let any_missing_bound = missing_bounds.iter().any(|m| m.is_some());
-        let any_missing_targ = targ_names.iter().any(|n| n.is_some());
-        if !any_missing_bound && !any_missing_targ {
-            return None;
-        }
         for (i, v) in info.type_params.iter().enumerate() {
             let tvar = self.model().type_var_info(*v)?;
             let shown_targ = self.types().display(&targs[i]);

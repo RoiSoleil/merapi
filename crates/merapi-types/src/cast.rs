@@ -97,7 +97,7 @@ impl Types<'_> {
                 || self.class_flags(sc.class).contains(Flags::SEALED))
         {
             let mut seen = FxHashSet::default();
-            return !self.are_disjoint(tc.class, sc.class, &mut seen);
+            return !self.are_disjoint_types(t, s, &mut seen);
         }
         result
     }
@@ -303,52 +303,117 @@ impl Types<'_> {
         true
     }
 
-    fn are_disjoint(
-        &self,
-        ts: ClassId,
-        ss: ClassId,
-        seen: &mut FxHashSet<(ClassId, ClassId)>,
-    ) -> bool {
-        if !seen.insert((ts, ss)) {
+    fn are_disjoint_types(&self, ts: &Type, ss: &Type, seen: &mut FxHashSet<(Type, Type)>) -> bool {
+        if !seen.insert((ts.clone(), ss.clone())) {
             return false;
         }
-        let ti = self.is_interface(ts);
-        let si = self.is_interface(ss);
+        let (Some(tc), Some(sc)) = (ts.class_id(), ss.class_id()) else {
+            return false;
+        };
+        let ti = self.is_interface(tc);
+        let si = self.is_interface(sc);
         let sub = |a: ClassId, b: ClassId| self.is_subclass(a, b);
         if ti != si {
             let (isym, csym) = if ti { (ts, ss) } else { (ss, ts) };
-            if !sub(csym, isym) {
-                let cflags = self.class_flags(csym);
+            let (ic, cc) = if ti { (tc, sc) } else { (sc, tc) };
+            if !sub(cc, ic) {
+                let cflags = self.class_flags(cc);
                 if cflags.contains(Flags::FINAL) {
                     return true;
                 } else if cflags.contains(Flags::SEALED) {
                     return self
-                        .permitted(csym)
+                        .permitted_types(csym)
                         .iter()
-                        .all(|&p| self.are_disjoint(isym, p, seen));
-                } else if self.class_flags(isym).contains(Flags::SEALED) {
+                        .all(|p| self.are_disjoint_types(isym, p, seen));
+                } else if self.class_flags(ic).contains(Flags::SEALED) {
                     return self
-                        .permitted(isym)
+                        .permitted_types(isym)
                         .iter()
-                        .all(|&p| self.are_disjoint(csym, p, seen));
+                        .all(|p| self.are_disjoint_types(csym, p, seen));
                 }
             }
         } else if !ti {
-            return !sub(ss, ts) && !sub(ts, ss);
-        } else if !sub(ts, ss) && !sub(ss, ts) {
-            if self.class_flags(ts).contains(Flags::SEALED) {
+            return !sub(sc, tc) && !sub(tc, sc);
+        } else if !sub(tc, sc) && !sub(sc, tc) {
+            if self.class_flags(tc).contains(Flags::SEALED) {
                 return self
-                    .permitted(ts)
+                    .permitted_types(ts)
                     .iter()
-                    .all(|&p| self.are_disjoint(ss, p, seen));
-            } else if self.class_flags(ss).contains(Flags::SEALED) {
+                    .all(|p| self.are_disjoint_types(ss, p, seen));
+            } else if self.class_flags(sc).contains(Flags::SEALED) {
                 return self
-                    .permitted(ss)
+                    .permitted_types(ss)
                     .iter()
-                    .all(|&p| self.are_disjoint(ts, p, seen));
+                    .all(|p| self.are_disjoint_types(ts, p, seen));
             }
         }
         false
+    }
+
+    fn provided_type_distinct(&self, a: &Type, b: &Type) -> bool {
+        let (Type::Class(ac), Type::Class(bc)) = (a, b) else {
+            return false;
+        };
+        if ac.class != bc.class {
+            return true;
+        }
+        if !ac.args.is_empty() && !bc.args.is_empty() {
+            if ac.args.len() != bc.args.len() {
+                return true;
+            }
+            for (x, y) in ac.args.iter().zip(bc.args.iter()) {
+                if self.param_distinct(x, y) {
+                    return true;
+                }
+            }
+        }
+        match (&ac.outer, &bc.outer) {
+            (Some(ao), Some(bo)) => self.provided_type_distinct(ao, bo),
+            _ => false,
+        }
+    }
+
+    fn param_distinct(&self, a: &Type, b: &Type) -> bool {
+        if self.is_same_type(a, b) {
+            return false;
+        }
+        match (a, b) {
+            (Type::Wildcard(wa), Type::Wildcard(wb)) => match (&**wa, &**wb) {
+                (Wildcard::Unbounded, _) | (_, Wildcard::Unbounded) => false,
+                (Wildcard::Extends(x), Wildcard::Extends(y))
+                | (Wildcard::Super(x), Wildcard::Super(y)) => {
+                    !self.is_subtype(x, y) && !self.is_subtype(y, x)
+                }
+                (Wildcard::Extends(x), Wildcard::Super(y))
+                | (Wildcard::Super(y), Wildcard::Extends(x)) => !self.is_subtype(y, x),
+            },
+            (Type::Wildcard(w), _) => match &**w {
+                Wildcard::Unbounded => false,
+                Wildcard::Extends(x) => !self.is_subtype(b, x),
+                Wildcard::Super(x) => !self.is_subtype(x, b),
+            },
+            (_, Type::Wildcard(_)) => self.param_distinct(b, a),
+            (Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_), _)
+            | (_, Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_)) => false,
+            _ => !self.is_subtype(a, b) && !self.is_subtype(b, a),
+        }
+    }
+
+    fn permitted_types(&self, sealed: &Type) -> Vec<Type> {
+        let Some(class) = sealed.class_id() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for p in self.permitted(class) {
+            let pty = self.declared_type(p);
+            let Some(sup) = self.as_super(&pty, class) else {
+                continue;
+            };
+            if !self.provided_type_distinct(&sup, sealed) {
+                out.push(Type::class(p));
+            }
+        }
+        out
     }
 
     fn permitted(&self, class: ClassId) -> Vec<ClassId> {
