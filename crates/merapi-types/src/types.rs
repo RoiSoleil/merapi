@@ -65,7 +65,7 @@ pub struct Types<'m> {
     pub(crate) ivars: Arc<IvarRegistry>,
     tvar_upper: RwLock<FxHashMap<TypeVarId, Type>>,
     pub(crate) as_super_cache: RwLock<FxHashMap<(ClassId, ClassId), Option<Type>>>,
-    pub(crate) closure_cache: RwLock<FxHashMap<Type, Arc<[Type]>>>,
+    pub(crate) closure_cache: RwLock<FxHashMap<crate::closure::ClosureKey, Arc<[Type]>>>,
     pub(crate) wild_captures: RwLock<FxHashMap<Type, Type>>,
     pub(crate) rank_cache: RwLock<FxHashMap<ClassId, u32>>,
     pub(crate) names: RwLock<FxHashMap<ClassId, Arc<str>>>,

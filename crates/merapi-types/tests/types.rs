@@ -1,6 +1,8 @@
 mod common;
 
-use merapi_model::Type;
+use std::sync::Arc;
+
+use merapi_model::{CapturedType, InferVar, Type, Wildcard};
 use merapi_types::Warner;
 
 use common::env;
@@ -815,4 +817,86 @@ fn member_types_computed_while_the_outer_class_completes_are_not_cached() {
             .class_id(),
         string
     );
+}
+
+#[test]
+fn closure_handles_deep_and_diamond_types() {
+    let Some(e) = env() else { return };
+    let entry = e.class("java.util.Map.Entry");
+    let string = e.class("java.lang.String");
+    let object = e.class("java.lang.Object");
+    let shared = |depth: usize, leaf: Type| {
+        let mut t = leaf;
+        for _ in 0..depth {
+            t = Type::parameterized(entry, vec![t.clone(), t.clone()], None);
+        }
+        t
+    };
+    let unshared = |depth: usize, leaf: Type| {
+        fn build(depth: usize, leaf: &Type, pair: merapi_model::ClassId) -> Type {
+            if depth == 0 {
+                return leaf.clone();
+            }
+            let left = build(depth - 1, leaf, pair);
+            let right = build(depth - 1, leaf, pair);
+            Type::parameterized(pair, vec![left, right], None)
+        }
+        build(depth, &leaf, entry)
+    };
+    let shape = |cl: &[Type]| -> Vec<Option<merapi_model::ClassId>> {
+        cl.iter().map(Type::class_id).collect()
+    };
+
+    let shared_a = shared(12, Type::class(string));
+    let shared_b = shared(12, Type::class(string));
+    let cl1 = e.types.closure(&shared_a);
+    let cl2 = e.types.closure(&shared_a);
+    let cl3 = e.types.closure(&shared_b);
+    assert_eq!(cl1.len(), 2);
+    assert_eq!(shape(&cl1), vec![Some(entry), Some(object)]);
+    assert_eq!(shape(&cl1), shape(&cl2));
+    assert_eq!(shape(&cl1), shape(&cl3));
+    assert!(Arc::ptr_eq(&cl1, &cl2));
+    assert!(Arc::ptr_eq(&cl1, &cl3));
+
+    let shallow_unshared_a = unshared(6, Type::array(Type::class(string)));
+    let shallow_unshared_b = unshared(6, Type::array(Type::class(string)));
+    let un1 = e.types.closure(&shallow_unshared_a);
+    let un2 = e.types.closure(&shallow_unshared_a);
+    let un3 = e.types.closure(&shallow_unshared_b);
+    assert!(Arc::ptr_eq(&un1, &un2));
+    assert_eq!(shape(&un1), shape(&un3));
+
+    let deep_unshared = unshared(10, Type::array(Type::class(string)));
+    let deep_cl = e.types.closure(&deep_unshared);
+    assert_eq!(shape(&deep_cl), vec![Some(entry), Some(object)]);
+
+    let inferred = shared(12, Type::Infer(InferVar(1)));
+    let inferred_cl = e.types.closure(&inferred);
+    assert_eq!(shape(&inferred_cl), vec![Some(entry), Some(object)]);
+
+    let captured = shared(
+        12,
+        Type::Captured(CapturedType::new(
+            Wildcard::Unbounded,
+            None,
+            Type::class(object),
+            Type::Null,
+        )),
+    );
+    let captured1 = e.types.closure(&captured);
+    let captured2 = e.types.closure(&captured);
+    assert_eq!(shape(&captured1), vec![Some(entry), Some(object)]);
+    assert_eq!(shape(&captured1), shape(&captured2));
+    assert!(!Arc::ptr_eq(&captured1, &captured2));
+
+    let diamond = e.ty("ArrayList<String>");
+    let diamond1 = e.types.closure(&diamond);
+    let diamond2 = e.types.closure(&diamond);
+    assert!(Arc::ptr_eq(&diamond1, &diamond2));
+    assert!(diamond1.len() > 2);
+
+    let enum_var = e.tvar("java.lang.Enum", "E");
+    let enum_type = e.ty_with("Enum<E>", &[("E", enum_var)]);
+    assert!(!e.types.closure(&enum_type).is_empty());
 }
