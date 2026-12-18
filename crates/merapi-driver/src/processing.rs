@@ -419,14 +419,34 @@ struct EntryStamp {
     is_dir: bool,
     len: u64,
     modified: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    unix: UnixStamp,
+}
+
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct UnixStamp {
+    dev: u64,
+    ino: u64,
+    ctime: i64,
+    ctime_nsec: i64,
 }
 
 impl EntryStamp {
     fn of(meta: &std::fs::Metadata) -> EntryStamp {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
         EntryStamp {
             is_dir: meta.is_dir(),
             len: meta.len(),
             modified: meta.modified().ok(),
+            #[cfg(unix)]
+            unix: UnixStamp {
+                dev: meta.dev(),
+                ino: meta.ino(),
+                ctime: meta.ctime(),
+                ctime_nsec: meta.ctime_nsec(),
+            },
         }
     }
 }
@@ -641,6 +661,9 @@ fn vm_options(options: &Options, java_home: &Path, sources: usize) -> Vec<String
         format!("-Dapplication.home={}", java_home.display()),
         "-Djava.class.path=".to_string(),
     ];
+    if !cfg!(windows) {
+        out.push("--add-opens=java.base/sun.nio.fs=ALL-UNNAMED".to_string());
+    }
     if let Some(cp) = crate::env::var_os("CLASSPATH") {
         out.push(format!("-Denv.class.path={}", cp.to_string_lossy()));
     }

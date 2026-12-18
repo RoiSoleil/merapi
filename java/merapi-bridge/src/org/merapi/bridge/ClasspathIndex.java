@@ -4,6 +4,8 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.ByteBuffer;
@@ -15,6 +17,7 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Enumeration;
@@ -83,10 +86,16 @@ final class ClasspathIndex {
     static final class Lookup {
         final Entry entry;
         final boolean complete;
+        final Existence nested;
 
         Lookup(Entry entry, boolean complete) {
+            this(entry, complete, Existence.UNKNOWN);
+        }
+
+        Lookup(Entry entry, boolean complete, Existence nested) {
             this.entry = entry;
             this.complete = complete;
+            this.nested = nested;
         }
     }
 
@@ -153,11 +162,11 @@ final class ClasspathIndex {
         final Object fileKey;
         final Object changeKey;
 
-        CtSymKey(Path path, BasicFileAttributes attrs, Object changeKey) {
+        CtSymKey(Path path, long size, Instant modified, Object fileKey, Object changeKey) {
             this.path = path;
-            this.size = attrs.size();
-            this.modified = attrs.lastModifiedTime().toInstant();
-            this.fileKey = attrs.fileKey();
+            this.size = size;
+            this.modified = modified;
+            this.fileKey = fileKey;
             this.changeKey = changeKey;
         }
 
@@ -221,6 +230,102 @@ final class ClasspathIndex {
 
     private record Archive(Path real, long modified, JarKey key, JarIndex index, boolean checkReal) {}
 
+    private record Attrs(boolean directory, boolean regular, long size, FileTime modified,
+            Object fileKey, FileTime ctime) {}
+
+    private static final class FastAttributes {
+        private final Method get;
+        private final Method directory;
+        private final Method regular;
+        private final Method size;
+        private final Method modified;
+        private final Method fileKey;
+        private final Method ctime;
+        private final Class<?> exceptionType;
+        private final Method asIOException;
+
+        private FastAttributes() throws ReflectiveOperationException {
+            Class<?> attrs = Class.forName("sun.nio.fs.UnixFileAttributes");
+            Class<?> path = Class.forName("sun.nio.fs.UnixPath");
+            get = attrs.getDeclaredMethod("get", path, boolean.class);
+            get.setAccessible(true);
+            directory = attrs.getDeclaredMethod("isDirectory");
+            directory.setAccessible(true);
+            regular = attrs.getDeclaredMethod("isRegularFile");
+            regular.setAccessible(true);
+            size = attrs.getDeclaredMethod("size");
+            size.setAccessible(true);
+            modified = attrs.getDeclaredMethod("lastModifiedTime");
+            modified.setAccessible(true);
+            fileKey = attrs.getDeclaredMethod("fileKey");
+            fileKey.setAccessible(true);
+            ctime = attrs.getDeclaredMethod("ctime");
+            ctime.setAccessible(true);
+            exceptionType = Class.forName("sun.nio.fs.UnixException");
+            asIOException = exceptionType.getDeclaredMethod("asIOException", path);
+            asIOException.setAccessible(true);
+        }
+
+        private static FastAttributes create() {
+            try {
+                return new FastAttributes();
+            } catch (Throwable e) {
+                return null;
+            }
+        }
+
+        Attrs read(Path path) throws IOException, ReflectiveOperationException {
+            Object attrs;
+            try {
+                attrs = get.invoke(null, path, Boolean.TRUE);
+            } catch (InvocationTargetException e) {
+                Throwable cause = e.getCause();
+                if (cause != null && exceptionType.isInstance(cause)) {
+                    try {
+                        Object translated = asIOException.invoke(cause, path);
+                        if (translated instanceof IOException io) {
+                            throw io;
+                        }
+                    } catch (InvocationTargetException inner) {
+                        if (inner.getCause() instanceof IOException io) {
+                            throw io;
+                        }
+                    }
+                }
+                if (cause instanceof IOException io) {
+                    throw io;
+                }
+                if (cause instanceof RuntimeException runtime) {
+                    throw runtime;
+                }
+                throw new IOException(cause == null ? e.toString() : cause.toString());
+            }
+            return new Attrs(
+                    (Boolean) directory.invoke(attrs),
+                    (Boolean) regular.invoke(attrs),
+                    (Long) size.invoke(attrs),
+                    (FileTime) modified.invoke(attrs),
+                    fileKey.invoke(attrs),
+                    (FileTime) ctime.invoke(attrs));
+        }
+    }
+
+    private static final FastAttributes FAST = FastAttributes.create();
+
+    private static Attrs readAttrs(Path path) throws IOException {
+        FastAttributes fast = FAST;
+        if (fast != null) {
+            try {
+                return fast.read(path);
+            } catch (IllegalArgumentException e) {
+            } catch (ReflectiveOperationException e) {
+            }
+        }
+        BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class);
+        return new Attrs(attrs.isDirectory(), attrs.isRegularFile(), attrs.size(),
+                attrs.lastModifiedTime(), attrs.fileKey(), null);
+    }
+
     private record Resolution(boolean missing, boolean fallback, boolean directory, Archive archive) {
         static final Resolution MISSING = new Resolution(true, false, false, null);
         static final Resolution FALLBACK = new Resolution(false, true, false, null);
@@ -261,14 +366,18 @@ final class ClasspathIndex {
         private boolean unchanged(Session session, Path path, Archive archive) {
             JarKey key = archive.key();
             try {
-                BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class);
-                if (attrs.isDirectory() || !attrs.isRegularFile()
+                Attrs attrs = readAttrs(path);
+                if (attrs.directory() || !attrs.regular()
                         || attrs.size() != key.size()
-                        || !attrs.lastModifiedTime().toInstant().equals(key.modified())
+                        || !attrs.modified().toInstant().equals(key.modified())
                         || !java.util.Objects.equals(attrs.fileKey(), key.fileKey())) {
                     return false;
                 }
-                if (Boolean.TRUE.equals(unixCtime)) {
+                if (attrs.ctime() != null) {
+                    if (!java.util.Objects.equals(attrs.ctime(), key.changeKey())) {
+                        return false;
+                    }
+                } else if (Boolean.TRUE.equals(unixCtime)) {
                     if (!java.util.Objects.equals(
                             Files.getAttribute(path, "unix:ctime"), key.changeKey())) {
                         return false;
@@ -293,22 +402,24 @@ final class ClasspathIndex {
 
     private static Resolution resolveFresh(Session session, Path path, int version) {
         try {
-            BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class);
-            if (attrs.isDirectory()) {
+            Attrs attrs = readAttrs(path);
+            if (attrs.directory()) {
                 return Resolution.DIRECTORY;
             }
-            if (!attrs.isRegularFile() || !archive(path)) {
+            if (!attrs.regular() || !archive(path)) {
                 return Resolution.FALLBACK;
             }
             Path real = path.toRealPath();
-            JarKey key = key(session, real, attrs, versionFor(path, version));
+            Object changeKey = attrs.ctime() != null ? attrs.ctime() : changeTime(session, real);
+            JarKey key = new JarKey(real, attrs.size(), attrs.modified().toInstant(),
+                    attrs.fileKey(), changeKey, versionFor(path, version));
             JarIndex index = index(key, real);
             if (index == null) {
                 return Resolution.FALLBACK;
             }
             boolean checkReal = !path.isAbsolute() || !path.normalize().equals(real);
             return Resolution.archive(
-                    new Archive(real, attrs.lastModifiedTime().toMillis(), key, index, checkReal));
+                    new Archive(real, attrs.modified().toMillis(), key, index, checkReal));
         } catch (NoSuchFileException e) {
             return Resolution.MISSING;
         } catch (IOException | RuntimeException e) {
@@ -316,9 +427,12 @@ final class ClasspathIndex {
         }
     }
 
-    static Lookup find(Session session, Classpath classpath, String className, int version) {
+    static Lookup find(Session session, Classpath classpath, String className, int version,
+            boolean withNested) {
         String relative = className.replace('.', '/') + ".class";
         List<String> sourceCandidates = sourceCandidates(className);
+        List<String> variants = withNested ? nestedVariants(className) : null;
+        Existence nested = withNested ? Existence.ABSENT : Existence.UNKNOWN;
         Entry found = null;
         for (Slot slot : classpath.slots) {
             Resolution resolved = slot.resolve(session, version);
@@ -347,6 +461,17 @@ final class ClasspathIndex {
                             found = new Entry(className, file.toUri(), fileAttrs.lastModifiedTime().toMillis(), file);
                         }
                     }
+                    if (withNested && found == null && nested != Existence.PRESENT) {
+                        for (String variant : variants) {
+                            Boolean regular = regular(slot.path.resolve(variant));
+                            if (regular == null) {
+                                nested = Existence.UNKNOWN;
+                            } else if (regular) {
+                                nested = Existence.PRESENT;
+                                break;
+                            }
+                        }
+                    }
                 } catch (NoSuchFileException e) {
                     continue;
                 } catch (IOException | RuntimeException e) {
@@ -360,9 +485,11 @@ final class ClasspathIndex {
             try {
                 Archive archive = resolved.archive();
                 JarIndex index = archive.index();
-                for (String source : sourceCandidates) {
-                    if (index.sources.contains(source)) {
-                        return new Lookup(null, false);
+                if (!index.sources.isEmpty()) {
+                    for (String source : sourceCandidates) {
+                        if (index.sources.contains(source)) {
+                            return new Lookup(null, false);
+                        }
                     }
                 }
                 if (found == null) {
@@ -370,6 +497,14 @@ final class ClasspathIndex {
                     if (actual != null) {
                         URI uri = new URI("jar:" + archive.real().toUri() + "!/" + actual);
                         found = new Entry(className, uri, archive.modified(), archive.real(), archive.key(), actual);
+                    }
+                }
+                if (withNested && found == null && nested != Existence.PRESENT) {
+                    for (String variant : variants) {
+                        if (index.classes.containsKey(variant)) {
+                            nested = Existence.PRESENT;
+                            break;
+                        }
                     }
                 }
             } catch (URISyntaxException | RuntimeException e) {
@@ -383,64 +518,7 @@ final class ClasspathIndex {
                 return new Lookup(null, false);
             }
         }
-        return new Lookup(found, true);
-    }
-
-    static Existence nestedExists(Session session, Classpath classpath, String className, int version) {
-        List<String> variants = nestedVariants(className);
-        List<String> sourceCandidates = sourceCandidates(className);
-        boolean complete = true;
-        for (Slot slot : classpath.slots) {
-            Resolution resolved = slot.resolve(session, version);
-            if (resolved.missing()) {
-                continue;
-            }
-            if (resolved.directory()) {
-                try {
-                    for (String source : sourceCandidates) {
-                        Boolean regular = regular(slot.path.resolve(source));
-                        if (regular == null) {
-                            complete = false;
-                        } else if (regular) {
-                            return Existence.PRESENT;
-                        }
-                    }
-                    for (String variant : variants) {
-                        Boolean regular = regular(slot.path.resolve(variant));
-                        if (regular == null) {
-                            complete = false;
-                        } else if (regular) {
-                            return Existence.PRESENT;
-                        }
-                    }
-                } catch (NoSuchFileException e) {
-                    continue;
-                } catch (IOException | RuntimeException e) {
-                    complete = false;
-                }
-                continue;
-            }
-            if (resolved.fallback()) {
-                complete = false;
-                continue;
-            }
-            try {
-                JarIndex index = resolved.archive().index();
-                for (String source : sourceCandidates) {
-                    if (index.sources.contains(source)) {
-                        return Existence.PRESENT;
-                    }
-                }
-                for (String variant : variants) {
-                    if (index.classes.containsKey(variant)) {
-                        return Existence.PRESENT;
-                    }
-                }
-            } catch (RuntimeException e) {
-                complete = false;
-            }
-        }
-        return complete ? Existence.ABSENT : Existence.UNKNOWN;
+        return new Lookup(found, true, nested);
     }
 
     static PackageResult packageClasses(Session session, Classpath classpath, String packageName, int version) {
@@ -514,9 +592,11 @@ final class ClasspathIndex {
                 JarKey key = archive.key();
                 JarIndex index = archive.index();
                 String packageDir = prefix.isEmpty() ? "" : prefix.substring(0, prefix.length() - 1);
-                List<String> packageSources = index.sourcePackages.get(packageDir);
-                if (packageSources != null && !packageSources.isEmpty()) {
-                    return PackageResult.fallback();
+                if (!index.sourcePackages.isEmpty()) {
+                    List<String> packageSources = index.sourcePackages.get(packageDir);
+                    if (packageSources != null && !packageSources.isEmpty()) {
+                        return PackageResult.fallback();
+                    }
                 }
                 List<String> names = index.packages.get(packageDir);
                 if (names != null) {
@@ -578,13 +658,11 @@ final class ClasspathIndex {
         if (index == null) {
             return false;
         }
-        List<String> variants = new ArrayList<>();
-        variants.add(className.replace('.', '/'));
-        for (String variant : nestedVariants(className)) {
-            variants.add(variant.substring(0, variant.length() - 6));
+        if (index.classes.contains(className.replace('.', '/'))) {
+            return true;
         }
-        for (String variant : variants) {
-            if (index.classes.contains(variant)) {
+        for (String variant : nestedVariants(className)) {
+            if (index.classes.contains(variant.substring(0, variant.length() - 6))) {
                 return true;
             }
         }
@@ -598,12 +676,14 @@ final class ClasspathIndex {
 
     private static CtSymIndex ctSymIndex(Session session, Path ctSym) {
         try {
-            BasicFileAttributes attrs = Files.readAttributes(ctSym, BasicFileAttributes.class);
-            if (!attrs.isRegularFile()) {
+            Attrs attrs = readAttrs(ctSym);
+            if (!attrs.regular()) {
                 return null;
             }
             Path real = ctSym.toRealPath();
-            CtSymKey key = new CtSymKey(real, attrs, changeTime(session, real));
+            Object changeKey = attrs.ctime() != null ? attrs.ctime() : changeTime(session, real);
+            CtSymKey key = new CtSymKey(real, attrs.size(), attrs.modified().toInstant(),
+                    attrs.fileKey(), changeKey);
             synchronized (LOCK) {
                 if (key.equals(ctSymKey)) {
                     return ctSymIndex;
@@ -708,11 +788,6 @@ final class ClasspathIndex {
             return version;
         }
         return 0;
-    }
-
-    private static JarKey key(Session session, Path real, BasicFileAttributes attrs, int version) {
-        return new JarKey(real, attrs.size(), attrs.lastModifiedTime().toInstant(),
-                attrs.fileKey(), changeTime(session, real), version);
     }
 
     private static Object changeTime(Session session, Path path) {

@@ -769,6 +769,8 @@ public final class Host {
         private final boolean release;
         private final int version;
         private final Path ctSym;
+        private final java.util.Map<String, Boolean> bootClasses = new java.util.HashMap<>();
+        private final java.util.Map<String, Symbol.ClassSymbol> platformSymbols = new java.util.HashMap<>();
         private final ClasspathIndex.Session session = new ClasspathIndex.Session();
         private List<Path> classpath;
         private ClasspathIndex.Classpath snapshot;
@@ -952,11 +954,28 @@ public final class Host {
         }
 
         private boolean platformClass(String name) {
+            Boolean cached = bootClasses.get(name);
+            if (cached != null && cached) {
+                return true;
+            }
             if (release && ctSym != null && ClasspathIndex.ctSymContains(session, ctSym, name)) {
                 return true;
             }
+            if (cached != null) {
+                return false;
+            }
+            boolean found = bootClass(name);
+            bootClasses.put(name, found);
+            return found;
+        }
+
+        private static boolean bootClass(String name) {
             ClassLoader loader = ClassLoader.getSystemClassLoader();
             for (String binary : binaryNames(name)) {
+                int dot = binary.lastIndexOf('.');
+                if (dot <= 0 || !ClasspathIndex.bootPackage(binary.substring(0, dot))) {
+                    continue;
+                }
                 try {
                     Module module = Class.forName(binary, false, loader).getModule();
                     if (module.isNamed() && ModuleLayer.boot().modules().contains(module)) {
@@ -1110,13 +1129,27 @@ public final class Host {
                 return fallback(module, name, unbound);
             }
             ensureEntered();
-            if (platformClass(text) || platformPackage(packageName(text))) {
+            boolean platformType = platformClass(text);
+            if (platformType || platformPackage(packageName(text))) {
+                if (unbound && platformType) {
+                    Symbol.ClassSymbol cached = platformSymbols.get(text);
+                    if (cached != null) {
+                        return cached;
+                    }
+                    Symbol.ClassSymbol result = fallback(module, name, unbound);
+                    if (result != null) {
+                        platformSymbols.put(text, result);
+                    }
+                    return result;
+                }
                 return fallback(module, name, unbound);
             }
             ClasspathIndex.Classpath paths = snapshot();
             if (paths != null) {
                 try {
-                    ClasspathIndex.Lookup lookup = ClasspathIndex.find(session, paths, text, version);
+                    boolean nestedNeeded = !release && unbound;
+                    ClasspathIndex.Lookup lookup =
+                            ClasspathIndex.find(session, paths, text, version, nestedNeeded);
                     if (lookup.entry != null) {
                         Symbol.ClassSymbol symbol = symbol(text, lookup.entry);
                         if (symbol != null) {
@@ -1127,17 +1160,14 @@ public final class Host {
                     if (!lookup.complete) {
                         return fallback(module, name, unbound);
                     }
+                    if (nestedNeeded && lookup.nested == ClasspathIndex.Existence.ABSENT) {
+                        return null;
+                    }
                 } catch (Symbol.CompletionFailure failure) {
                     failure.dcfh.handleAPICompletionFailure(failure);
                     return null;
                 } catch (Throwable e) {
                     return fallback(module, name, unbound);
-                }
-            }
-            if (paths != null && !release && unbound) {
-                ClasspathIndex.Existence nested = ClasspathIndex.nestedExists(session, paths, text, version);
-                if (nested == ClasspathIndex.Existence.ABSENT) {
-                    return null;
                 }
             }
             return fallback(module, name, unbound);
