@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -102,8 +103,8 @@ public final class MerapiCompiler implements JavaCompiler {
                 listener, !"false".equals(System.getProperty("merapi.attach")), task);
         Result result = new Result();
         result.exit = Integer.parseInt((String) raw[0]);
-        result.stdout = ((String) raw[1]).replace("\n", NL);
-        result.stderr = ((String) raw[2]).replace("\n", NL);
+        result.stdout = "\n".equals(NL) ? (String) raw[1] : ((String) raw[1]).replace("\n", NL);
+        result.stderr = "\n".equals(NL) ? (String) raw[2] : ((String) raw[2]).replace("\n", NL);
         result.fields = (String[]) raw[3];
         return result;
     }
@@ -140,9 +141,12 @@ public final class MerapiCompiler implements JavaCompiler {
         if (paths == null) {
             return true;
         }
-        List<Path> list = new ArrayList<>();
-        paths.forEach(list::add);
-        return list.size() == 1 && list.get(0).toAbsolutePath().normalize().equals(expected);
+        Iterator<? extends Path> iterator = paths.iterator();
+        if (!iterator.hasNext()) {
+            return false;
+        }
+        Path path = iterator.next();
+        return !iterator.hasNext() && path.toAbsolutePath().normalize().equals(expected);
     }
 
     private static boolean nativeLocations(JavaFileManager fileManager) {
@@ -276,7 +280,7 @@ public final class MerapiCompiler implements JavaCompiler {
             return task.call();
         }
 
-        private List<String> arguments(StandardJavaFileManager locations, Map<String, JavaFileObject> byPath) {
+        private List<String> arguments(StandardJavaFileManager locations) {
             List<String> args = new ArrayList<>(options);
             Charset charset = fileManager == null ? null : charsets.get(fileManager);
             if (charset != null && !hasOption(options, "-encoding")) {
@@ -301,9 +305,7 @@ public final class MerapiCompiler implements JavaCompiler {
                 args.add(String.join(File.pathSeparator, parts));
             }
             for (JavaFileObject unit : units) {
-                String path = Path.of(unit.toUri()).toString();
-                byPath.put(path, unit);
-                args.add(path);
+                args.add(Path.of(unit.toUri()).toString());
             }
             return args;
         }
@@ -347,8 +349,7 @@ public final class MerapiCompiler implements JavaCompiler {
                     : null;
             StandardJavaFileManager locations = owned != null ? owned : (StandardJavaFileManager) fileManager;
             try {
-                Map<String, JavaFileObject> byPath = new HashMap<>();
-                Result result = compile(arguments(locations, byPath), listener != null, true);
+                Result result = compile(arguments(locations), listener != null, true);
                 if (result.exit == DELEGATE) {
                     return delegate();
                 }
@@ -357,16 +358,24 @@ public final class MerapiCompiler implements JavaCompiler {
                 }
                 if (listener != null) {
                     String[] f = result.fields;
-                    for (int i = 0; i + 7 < f.length; i += 8) {
-                        listener.report(new MerapiDiagnostic(kind(f[i]), f[i + 1], f[i + 2],
-                                source(f[i + 3], byPath, locations), Long.parseLong(f[i + 4]),
-                                Long.parseLong(f[i + 5]), Long.parseLong(f[i + 6]), Long.parseLong(f[i + 7])));
+                    if (f.length > 0) {
+                        Map<String, JavaFileObject> byPath = new HashMap<>();
+                        for (JavaFileObject unit : units) {
+                            byPath.put(Path.of(unit.toUri()).toString(), unit);
+                        }
+                        for (int i = 0; i + 7 < f.length; i += 8) {
+                            listener.report(new MerapiDiagnostic(kind(f[i]), f[i + 1], f[i + 2],
+                                    source(f[i + 3], byPath, locations), Long.parseLong(f[i + 4]),
+                                    Long.parseLong(f[i + 5]), Long.parseLong(f[i + 6]), Long.parseLong(f[i + 7])));
+                        }
                     }
                 }
-                PrintWriter writer = out == null ? new PrintWriter(System.err, true) : new PrintWriter(out, true);
-                writer.print(result.stdout);
-                writer.print(result.stderr);
-                writer.flush();
+                if (out != null || !result.stdout.isEmpty() || !result.stderr.isEmpty()) {
+                    PrintWriter writer = out == null ? new PrintWriter(System.err, true) : new PrintWriter(out, true);
+                    writer.print(result.stdout);
+                    writer.print(result.stderr);
+                    writer.flush();
+                }
                 if (result.exit == 3) {
                     throw new IllegalStateException(result.stderr.strip());
                 }
