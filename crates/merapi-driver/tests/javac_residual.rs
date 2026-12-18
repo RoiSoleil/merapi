@@ -7,6 +7,19 @@ fn compile_javac(source: &str, args: &[&str]) -> Option<(bool, String)> {
 }
 
 fn compile_javac_file(file: &str, source: &str, args: &[&str]) -> Option<(bool, String)> {
+    compile_javac_release_file(file, source, "21", args)
+}
+
+fn compile_javac_release(source: &str, release: &str, args: &[&str]) -> Option<(bool, String)> {
+    compile_javac_release_file("T.java", source, release, args)
+}
+
+fn compile_javac_release_file(
+    file: &str,
+    source: &str,
+    release: &str,
+    args: &[&str],
+) -> Option<(bool, String)> {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
         return None;
@@ -17,7 +30,7 @@ fn compile_javac_file(file: &str, source: &str, args: &[&str]) -> Option<(bool, 
         .current_dir(work.path())
         .env("JAVA_HOME", &jdk.home)
         .env("CLASSPATH", ".")
-        .args(["--mode=javac", "--release", "21"])
+        .args(["--mode=javac", "--release", release])
         .args(args)
         .args(["-d", "none", file])
         .output()
@@ -189,4 +202,40 @@ fn erroneous_head_type_still_resolves_type_arguments() {
         assert!(!success, "{source}: {text}");
         assert_eq!(text, expected, "{source}");
     }
+}
+
+#[test]
+fn sealed_identifiers_compile_on_release_11() {
+    let source = "class sealed {}\nclass T {\n    sealed x;\n}\n";
+    let Some((success, text)) = compile_javac_release(source, "11", &[]) else {
+        return;
+    };
+    assert!(success, "{text}");
+    assert!(!text.contains("sealed classes are not supported"), "{text}");
+}
+
+#[test]
+fn sealed_generic_casts_accept_both_modes_like_javac() {
+    let source = "interface I<T> {}\nsealed interface S<T> permits P {}\nnon-sealed class P<N extends Number> implements S<N>, I<N> {}\nclass T {\n    void f(S<? extends Integer> s) { I<? extends Integer> i = (I<? extends Integer>) s; }\n    void g(S<? super Object> s) { I<? super Object> i = (I<? super Object>) s; }\n}\n";
+    let Some((success, text)) = compile_javac(source, &[]) else {
+        return;
+    };
+    assert!(success, "{text}");
+}
+
+#[test]
+fn sealed_parameterized_instanceof_requires_reifiable_type_like_javac() {
+    let source = "interface I<T> {}\nsealed interface S<T> permits P {}\nnon-sealed class P<N extends Number> implements S<N>, I<N> {}\nclass T {\n    boolean h(Object o) {\n        return o instanceof S<? extends Integer> && o instanceof I<? extends Integer>;\n    }\n}\n";
+    let Some((success, text)) = compile_javac(source, &[]) else {
+        return;
+    };
+    assert!(!success, "{text}");
+    assert!(
+        text.contains("error: Object cannot be safely cast to S<? extends Integer>"),
+        "{text}"
+    );
+    assert!(
+        text.contains("error: Object cannot be safely cast to I<? extends Integer>"),
+        "{text}"
+    );
 }

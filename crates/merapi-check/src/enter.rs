@@ -12942,6 +12942,10 @@ pub fn is_erroneous_type(model: &Model, t: &Type) -> bool {
                     .is_some_and(|o| is_erroneous_type(model, o))
         }
         Type::Array(e) => is_erroneous_type(model, e),
+        Type::Wildcard(w) => match &**w {
+            Wildcard::Extends(b) | Wildcard::Super(b) => is_erroneous_type(model, b),
+            Wildcard::Unbounded => false,
+        },
         Type::Intersection(i) => i.components.iter().any(|c| is_erroneous_type(model, c)),
         _ => false,
     }

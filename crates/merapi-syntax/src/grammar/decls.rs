@@ -119,9 +119,21 @@ pub(crate) fn modifiers(p: &mut Parser<'_>) -> Option<Modifiers> {
             any = true;
             continue;
         } else if p.at(IDENT) {
-            if p.at_non_sealed(0) && allowed_after_sealed(p, 3) {
+            if p.at_non_sealed(0)
+                && if p.ecj {
+                    sealed_type_follows(p, 3)
+                } else {
+                    allowed_after_sealed(p, 3)
+                }
+            {
                 NON_SEALED_KW
-            } else if p.at_ckw(SEALED_KW) && (!p.ecj || sealed_type_follows(p, 1)) {
+            } else if p.at_ckw(SEALED_KW)
+                && if p.ecj {
+                    sealed_type_follows(p, 1)
+                } else {
+                    allowed_after_sealed(p, 1)
+                }
+            {
                 SEALED_KW
             } else if p.at_ckw(VALUE_KW) && allowed_after_sealed(p, 1) {
                 VALUE_KW
@@ -154,8 +166,8 @@ pub(crate) fn modifiers(p: &mut Parser<'_>) -> Option<Modifiers> {
             _ => p.bump_any(),
         }
     }
-    if !duplicates.is_empty() {
-        if p.ecj && is_declaration(p) {
+    if p.ecj && !duplicates.is_empty() {
+        if is_declaration(p) {
             let off = if p.at(AT) { 2 } else { 1 };
             let range = if matches!(p.nth(off), IDENT | UNDERSCORE) {
                 p.nth_range(off)

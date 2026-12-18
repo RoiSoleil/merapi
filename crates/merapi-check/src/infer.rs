@@ -1486,8 +1486,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 messages::CANT_APPLY_METHOD
             };
             if self.cx.sources.options.ecj.active {
+                let shown_params = c.unerased_params.as_deref().unwrap_or(&c.params);
                 let (owner_shown, required, found) =
-                    self.ecj_inapplicable_texts(c.owner, &c.params, c.varargs, ecj_exprs);
+                    self.ecj_inapplicable_texts(c.owner, shown_params, c.varargs, ecj_exprs);
                 let shown = if ctor { owner_shown.clone() } else { shown };
                 self.error(
                     key,
@@ -1529,8 +1530,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             let arg_tys: Vec<Type> = ecj_exprs.iter().map(|a| a.ty.clone()).collect();
             let c = refs[Self::ecj_best_guess(&refs, &arg_tys)];
             let owner_kind = self.types().kind_name(c.owner).to_string();
+            let shown_params = c.unerased_params.as_deref().unwrap_or(&c.params);
             let (owner_shown, required, found) =
-                self.ecj_inapplicable_texts(c.owner, &c.params, c.varargs, ecj_exprs);
+                self.ecj_inapplicable_texts(c.owner, shown_params, c.varargs, ecj_exprs);
             let (key, shown) = if ctor {
                 (messages::CANT_APPLY_CTOR, owner_shown.clone())
             } else {

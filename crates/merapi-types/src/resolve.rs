@@ -2036,7 +2036,7 @@ impl Types<'_> {
             _ => self.is_assignable_in(&qtype, &to, None, &mut ret_warn, &ics),
         };
         if !ok {
-            if self.ecj {
+            if self.ecj && matches!(ri, Ri::Assign(_)) {
                 return Ok(from);
             }
             let rest: Vec<Type> = ic

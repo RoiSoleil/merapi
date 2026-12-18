@@ -232,7 +232,10 @@ public final class MerapiBridge {
 	}
 
 	private static String declaredModule(String source) {
-		Matcher matcher = Pattern.compile("(?m)^\\s*(?:open\\s+)?module\\s+([A-Za-z_$][A-Za-z0-9_$.]*)").matcher(source);
+		String cleaned = source.replaceAll("(?s)/\\*.*?\\*/", " ").replaceAll("(?m)//.*$", " ");
+		Matcher matcher = Pattern
+				.compile("(?m)^\\s*(?:@[A-Za-z_$][A-Za-z0-9_$.]*(?:\\s*\\([^)]*\\))?\\s*)*(?:open\\s+)?module\\s+([A-Za-z_$][A-Za-z0-9_$.]*)")
+				.matcher(cleaned);
 		return matcher.find() ? matcher.group(1) : null;
 	}
 

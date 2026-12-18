@@ -1275,6 +1275,14 @@ pub const INSTANCEOF_REIFIABLE_NOT_SAFE: MessageKey = MessageKey {
     raw: "compiler.err.instanceof.reifiable.not.safe: {0}, {1}",
 };
 
+pub const UNSAFE_CAST: MessageKey = MessageKey {
+    code: "M3147",
+    merapi: "`{0}` cannot be safely cast to `{1}`",
+    javac: "{0} cannot be safely cast to {1}",
+    ecj: "Type {0} cannot be safely cast to {1}",
+    raw: "",
+};
+
 pub const CANT_DEREF_TYPE_VAR: MessageKey = MessageKey {
     code: "M2259",
     merapi: "cannot select from a type variable",

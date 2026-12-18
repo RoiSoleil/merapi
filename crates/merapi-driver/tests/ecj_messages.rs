@@ -24059,3 +24059,52 @@ fn residual_jdt_parser_and_call_diagnostics_read_like_ecj() {
         ]
     );
 }
+
+#[test]
+fn sealed_identifier_is_a_restricted_type_name_on_release_11() {
+    ecj_exact_release(
+        "class sealed {}\nclass T {\n    sealed x;\n}\n",
+        "11",
+        &[],
+        r#"----------
+1. WARNING in T.java (at line 1)
+	class sealed {}
+	      ^^^^^^
+'sealed' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 11
+----------
+2. WARNING in T.java (at line 3)
+	sealed x;
+	^^^^^^
+'sealed' is not a valid type name; it is a restricted identifier and not allowed as a type identifier in Java 11
+----------
+2 problems (2 warnings)
+"#,
+    );
+}
+
+#[test]
+fn sealed_generic_casts_keep_permitted_subtype_parameterizations() {
+    let valid = "interface I<T> {}\nsealed interface S<T> permits P {}\nnon-sealed class P<N extends Number> implements S<N>, I<N> {}\nclass T {\n    void f(S<? extends Integer> s) {\n        I<? extends Integer> i = (I<? extends Integer>) s;\n    }\n}\n";
+    let Some(lines) = ecj_problems(&[("T.java", valid)], &["--release", "21", "-warn:none"]) else {
+        return;
+    };
+    assert!(lines.is_empty(), "{lines:?}");
+    let invalid = "interface I<T> {}\nsealed interface S<T> permits P {}\nnon-sealed class P<N extends Number> implements S<N>, I<N> {}\nclass T {\n    void f(S<? super Object> s) {\n        I<? super Object> i = (I<? super Object>) s;\n    }\n}\n";
+    let Some(lines) = ecj_problems(&[("T.java", invalid)], &["--release", "21", "-warn:none"])
+    else {
+        return;
+    };
+    assert_eq!(lines, ["Cannot cast from S<Object> to I<? super Object>"]);
+    let instance = "interface I<T> {}\nsealed interface S<T> permits P {}\nnon-sealed class P<N extends Number> implements S<N>, I<N> {}\nclass T {\n    boolean h(Object o) {\n        return o instanceof S<? extends Integer> && o instanceof I<? extends Integer>;\n    }\n}\n";
+    let Some(lines) = ecj_problems(&[("T.java", instance)], &["--release", "21", "-warn:none"])
+    else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "Type Object cannot be safely cast to S<? extends Integer>",
+            "Type Object cannot be safely cast to I<? extends Integer>",
+        ]
+    );
+}

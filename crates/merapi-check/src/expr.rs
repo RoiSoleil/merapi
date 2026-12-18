@@ -7491,7 +7491,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         if !ok {
             let at = self.span_of(inner.syntax());
             let args = if self.cx.sources.options.ecj.active {
-                [self.ecj_cast_name(&v.ty), self.ecj_cast_name(&target)]
+                let captured = self.ecj_direct_capture(&v.ty);
+                let source = if captured != v.ty {
+                    self.ecj_captured_type(&captured)
+                } else {
+                    self.ecj_cast_name(&v.ty)
+                };
+                [source, self.ecj_cast_name(&target)]
             } else {
                 [self.display(&v.ty), self.display(&target)]
             };
@@ -7514,12 +7520,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                 == crate::generics::Conversion::Unchecked
         {
             let at = self.span_of(inner.syntax());
-            let found = if self.cx.sources.options.ecj.active {
-                v.ty.clone()
+            let args = if self.cx.sources.options.ecj.active {
+                let captured = self.ecj_direct_capture(&v.ty);
+                let source = if captured != v.ty {
+                    self.ecj_captured_type(&captured)
+                } else {
+                    self.display(&v.ty)
+                };
+                [source, self.display(&target)]
             } else {
-                self.arg_capture(&v)
+                let found = self.arg_capture(&v);
+                [self.display(&found), self.display(&target)]
             };
-            let args = [self.display(&found), self.display(&target)];
             self.warn("unchecked", messages::UNCHECKED_CAST_TO_TYPE, at, &args);
         } else if self.cx.sources.options.ecj.active && components.len() <= 1 {
             self.check_raw_type(&target, ty.syntax());
@@ -7814,6 +7826,26 @@ impl<'a, 'c> Attr<'a, 'c> {
                 == Some(false)
         {
             return Expr::new(ExprKind::Error, bool_ty(), pos);
+        }
+        if self.cx.sources.options.ecj.active
+            && !hidden_target
+            && v.ty.is_reference()
+            && !matches!(v.ty, Type::Null)
+            && !crate::enter::mentions_unresolved_class(self.model(), &target)
+            && !self.types().is_reifiable(&target)
+        {
+            let conv = self.types().is_castable_conv(&v.ty, &target);
+            if conv == crate::generics::Conversion::Unchecked
+                || !self.types().is_castable(&v.ty, &target)
+            {
+                let at = self.span_of(e.syntax());
+                let args = [
+                    self.ecj_operand_display(&v.ty, e.syntax()),
+                    self.display(&target),
+                ];
+                self.error(messages::UNSAFE_CAST, at, &args);
+                return Expr::new(ExprKind::Error, bool_ty(), pos);
+            }
         }
         if !hidden_target
             && v.ty.is_reference()

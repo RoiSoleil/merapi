@@ -2438,13 +2438,39 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
             let args = [self.ecj_found_display(&e.ty, node), required];
             self.error(key, at, &args);
-            if self.cx.sources.options.ecj.active {
+            if self.cx.sources.options.ecj.active
+                && node.kind() == METHOD_CALL
+                && !node.children().any(|n| n.kind() == TYPE_ARGUMENTS)
+                && self.diags.iter().any(|d| {
+                    d.key == crate::ecj_messages::UNSAFE_RAW_GENERIC_METHOD
+                        && d.primary.as_ref().is_some_and(|l| {
+                            l.span.file == self.cx.file && l.span.range == node.text_range()
+                        })
+                })
+            {
                 let range = node.text_range();
+                let has_generic_invocation = |n: &SyntaxNode| {
+                    self.diags.iter().any(|d| {
+                        d.key == crate::ecj_messages::UNSAFE_RAW_GENERIC_METHOD
+                            && d.primary.as_ref().is_some_and(|l| {
+                                l.span.file == self.cx.file && l.span.range == n.text_range()
+                            })
+                    })
+                };
+                let nested: Vec<_> = node
+                    .descendants()
+                    .filter(|n| n != node && n.kind() == METHOD_CALL && has_generic_invocation(n))
+                    .map(|n| n.text_range())
+                    .collect();
                 self.diags.retain(|d| {
-                    !(d.lint == Some("unchecked")
-                        && d.primary
-                            .as_ref()
-                            .is_some_and(|l| range.contains_range(l.span.range)))
+                    if d.lint != Some("unchecked") {
+                        return true;
+                    }
+                    let Some(l) = &d.primary else {
+                        return true;
+                    };
+                    !range.contains_range(l.span.range)
+                        || nested.iter().any(|r| r.contains_range(l.span.range))
                 });
             }
             return Expr::new(e.kind, Type::Error, e.pos);

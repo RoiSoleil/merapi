@@ -157,9 +157,10 @@ pub fn parse_with(text: &str, options: ParseOptions) -> Parse {
     let mut ordered: Vec<(u32, u8, SyntaxError)> = lex_errors
         .into_iter()
         .filter(|e| {
-            !deletions
-                .iter()
-                .any(|d| d.start() <= e.range.start() && d.end() >= e.range.end())
+            e.key != messages::ILLEGAL_CHAR
+                || !deletions
+                    .iter()
+                    .any(|d| d.start() <= e.range.start() && d.end() >= e.range.end())
         })
         .map(|e| {
             let offset: usize = e.range.start().into();
