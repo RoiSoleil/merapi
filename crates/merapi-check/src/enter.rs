@@ -5254,6 +5254,9 @@ impl Sources {
                         }
                     }
                     ast::Member::MethodDecl(m) => {
+                        if self.options.ecj.active && ecj_malformed_param_extends(m.parameters()) {
+                            continue;
+                        }
                         let Some(name_tok) = m.name() else {
                             continue;
                         };
@@ -5506,6 +5509,9 @@ impl Sources {
                         }
                     }
                     ast::Member::ConstructorDecl(c) => {
+                        if self.options.ecj.active && ecj_malformed_param_extends(c.parameters()) {
+                            continue;
+                        }
                         let Some(name_tok) = c.name() else {
                             continue;
                         };
@@ -12644,6 +12650,16 @@ pub fn bad_scope_class_file(
     let (simple, _) = class_file_names(model, class);
     d.fallback = vec![Diagnostic::error(key).arg(simple).arg(location).at(at)];
     Some(d)
+}
+
+fn ecj_malformed_param_extends(list: Option<ast::ParameterList>) -> bool {
+    list.is_some_and(|l| {
+        l.syntax().descendants().any(|n| {
+            n.kind() == ERROR
+                && n.first_token()
+                    .is_some_and(|t| t.kind() == merapi_syntax::SyntaxKind::EXTENDS_KW)
+        })
+    })
 }
 
 pub fn is_unresolved_class(model: &Model, class: ClassId) -> bool {

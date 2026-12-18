@@ -149,8 +149,18 @@ pub fn parse_with(text: &str, options: ParseOptions) -> Parse {
         (std::mem::take(&mut p.events), std::mem::take(&mut p.errors))
     };
     let lex_errors = lexed.take_errors();
+    let deletions: Vec<TextRange> = parse_errors
+        .iter()
+        .filter(|(_, e)| e.key == messages::DELETE_TOKENS)
+        .map(|(_, e)| e.range)
+        .collect();
     let mut ordered: Vec<(u32, u8, SyntaxError)> = lex_errors
         .into_iter()
+        .filter(|e| {
+            !deletions
+                .iter()
+                .any(|d| d.start() <= e.range.start() && d.end() >= e.range.end())
+        })
         .map(|e| {
             let offset: usize = e.range.start().into();
             let mut lo = 0;

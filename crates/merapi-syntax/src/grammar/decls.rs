@@ -106,6 +106,7 @@ pub(crate) fn modifiers(p: &mut Parser<'_>) -> Option<Modifiers> {
     let mut flags = 0u32;
     let mut annotations = false;
     let mut any = false;
+    let mut duplicates: Vec<(merapi_span::TextRange, String)> = Vec::new();
     loop {
         let kind = if MODIFIER_KEYWORDS.contains(p.current()) {
             p.current()
@@ -120,7 +121,7 @@ pub(crate) fn modifiers(p: &mut Parser<'_>) -> Option<Modifiers> {
         } else if p.at(IDENT) {
             if p.at_non_sealed(0) && allowed_after_sealed(p, 3) {
                 NON_SEALED_KW
-            } else if p.at_ckw(SEALED_KW) && allowed_after_sealed(p, 1) {
+            } else if p.at_ckw(SEALED_KW) && (!p.ecj || sealed_type_follows(p, 1)) {
                 SEALED_KW
             } else if p.at_ckw(VALUE_KW) && allowed_after_sealed(p, 1) {
                 VALUE_KW
@@ -138,7 +139,11 @@ pub(crate) fn modifiers(p: &mut Parser<'_>) -> Option<Modifiers> {
                 && (kind == SEALED_KW || kind == FINAL_KW && flags & modifier_flag(SEALED_KW) != 0);
             if !suppress {
                 let text = kind.text().unwrap_or("").to_string();
-                p.error_here_args(messages::REPEATED_MODIFIER, vec![text]);
+                if p.ecj {
+                    duplicates.push((p.current_range(), text));
+                } else {
+                    p.error_here_args(messages::REPEATED_MODIFIER, vec![text]);
+                }
             }
         }
         flags |= flag;
@@ -149,6 +154,26 @@ pub(crate) fn modifiers(p: &mut Parser<'_>) -> Option<Modifiers> {
             _ => p.bump_any(),
         }
     }
+    if !duplicates.is_empty() {
+        if p.ecj && is_declaration(p) {
+            let off = if p.at(AT) { 2 } else { 1 };
+            let range = if matches!(p.nth(off), IDENT | UNDERSCORE) {
+                p.nth_range(off)
+            } else {
+                duplicates[0].0
+            };
+            let name = if matches!(p.nth(off), IDENT | UNDERSCORE) {
+                p.nth_text(off).to_string()
+            } else {
+                duplicates[0].1.clone()
+            };
+            p.push_error_force_args(range, messages::REPEATED_MODIFIER, vec![name]);
+        } else {
+            for (range, text) in duplicates {
+                p.push_error_force_args(range, messages::REPEATED_MODIFIER, vec![text]);
+            }
+        }
+    }
     p.last_modifier_flags = flags;
     if any {
         m.complete(p, MODIFIERS);
@@ -156,6 +181,38 @@ pub(crate) fn modifiers(p: &mut Parser<'_>) -> Option<Modifiers> {
     } else {
         m.abandon(p);
         None
+    }
+}
+
+fn sealed_type_follows(p: &Parser<'_>, mut lookahead: usize) -> bool {
+    loop {
+        match p.nth(lookahead) {
+            AT => {
+                if p.nth_at(lookahead + 1, INTERFACE_KW) {
+                    return true;
+                }
+                lookahead = skip_annotation(p, lookahead);
+            }
+            PUBLIC_KW | PROTECTED_KW | PRIVATE_KW | ABSTRACT_KW | STATIC_KW | FINAL_KW
+            | STRICTFP_KW | CLASS_KW | INTERFACE_KW | ENUM_KW => {
+                if matches!(p.nth(lookahead), CLASS_KW | INTERFACE_KW | ENUM_KW) {
+                    return true;
+                }
+                lookahead += 1;
+            }
+            IDENT => {
+                if p.at_non_sealed(lookahead) {
+                    lookahead += 3;
+                } else if p.nth_at_ckw(lookahead, SEALED_KW) || p.nth_at_ckw(lookahead, VALUE_KW) {
+                    lookahead += 1;
+                } else {
+                    return p.nth_at_ckw(lookahead, RECORD_KW)
+                        && p.nth_at(lookahead + 1, IDENT)
+                        && records_allowed(p);
+                }
+            }
+            _ => return false,
+        }
     }
 }
 
@@ -274,7 +331,31 @@ pub(crate) fn annotation(p: &mut Parser<'_>) -> CompletedMarker {
 }
 
 pub(crate) fn is_record_keyword_start(p: &Parser<'_>) -> bool {
-    p.at_ckw(RECORD_KW) && p.nth_at(1, IDENT)
+    if !p.at_ckw(RECORD_KW) || !p.nth_at(1, IDENT) {
+        return false;
+    }
+    if !p.ecj {
+        return true;
+    }
+    let mut n = 2;
+    if p.nth_at(n, LT) {
+        let mut depth = 0i32;
+        loop {
+            match p.nth(n) {
+                LT => depth += 1,
+                GT => depth -= 1,
+                SHR => depth -= 2,
+                USHR => depth -= 3,
+                EOF => return false,
+                _ => {}
+            }
+            n += 1;
+            if depth <= 0 {
+                break;
+            }
+        }
+    }
+    matches!(p.nth(n), L_PAREN | L_BRACE)
 }
 
 pub(crate) fn records_allowed(p: &Parser<'_>) -> bool {
@@ -475,8 +556,83 @@ fn class_decl(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
     m.complete(p, CLASS_DECL)
 }
 
+fn ecj_permits_follow_valid(p: &Parser<'_>, mut n: usize) -> bool {
+    loop {
+        if !matches!(p.nth(n), IDENT | UNDERSCORE) {
+            return false;
+        }
+        n += 1;
+        loop {
+            if p.nth_at(n, LT) {
+                let mut depth = 0i32;
+                loop {
+                    match p.nth(n) {
+                        LT => depth += 1,
+                        GT => depth -= 1,
+                        SHR => depth -= 2,
+                        USHR => depth -= 3,
+                        EOF => return false,
+                        _ => {}
+                    }
+                    n += 1;
+                    if depth <= 0 {
+                        break;
+                    }
+                }
+            }
+            if p.nth_at(n, DOT) {
+                n += 1;
+                if !matches!(p.nth(n), IDENT | UNDERSCORE) {
+                    return false;
+                }
+                n += 1;
+            } else {
+                break;
+            }
+        }
+        if p.nth_at(n, COMMA) {
+            n += 1;
+            continue;
+        }
+        return p.nth_at(n, L_BRACE);
+    }
+}
+
 fn permits_clause(p: &mut Parser<'_>, sealed: bool, what: &str, name: Option<&str>, named: bool) {
     if p.at_ckw(PERMITS_KW) {
+        if p.ecj && !ecj_permits_follow_valid(p, 1) {
+            if p.nth_at_ckw(1, PERMITS_KW) && ecj_permits_follow_valid(p, 2) {
+                let range = p.current_range();
+                p.push_error_force_args(
+                    range,
+                    messages::DELETE_THIS_TOKEN,
+                    vec!["permits".into(), "permits".into()],
+                );
+                let m = p.start();
+                p.bump_any();
+                m.complete(p, ERROR);
+                permits_clause(p, sealed, what, name, named);
+                return;
+            }
+            if p.nth_at(1, L_BRACE) {
+                let range = p.current_range();
+                p.push_error_force_args(
+                    range,
+                    messages::EXPECTED,
+                    vec!["{".into(), String::new(), "permits".into(), "{".into()],
+                );
+                let brace = p.nth_range(1);
+                p.push_error_force_args(
+                    brace,
+                    messages::INSERT_TO_COMPLETE,
+                    vec!["}".into(), "Block".into()],
+                );
+                let m = p.start();
+                p.bump_any();
+                m.complete(p, ERROR);
+                return;
+            }
+        }
         if !sealed && !(p.ecj && named) {
             let range = p.current_range();
             p.push_error_force_args(
@@ -734,6 +890,16 @@ fn class_body_loop(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
     while !p.at(R_BRACE) && !p.at(EOF) {
         let start = p.position();
         let start_kind = p.current();
+        if p.ecj && start_kind == ERROR_TOKEN && p.nth_at(1, IDENT) && p.nth_at(2, R_BRACE) {
+            let range =
+                merapi_span::TextRange::new(p.current_range().start(), p.nth_range(1).end());
+            p.push_error_force(range, messages::DELETE_TOKENS);
+            let e = p.start();
+            p.bump_any();
+            p.bump_any();
+            e.complete(p, ERROR);
+            continue;
+        }
         if frame_pushed {
             p.update_top_eof_brace(p.prev_range());
         }
@@ -2563,6 +2729,17 @@ pub(crate) fn member_rest(
         type_parameters(p);
     }
     type_annotations(p);
+    if p.ecj && p.at_ckw(PERMITS_KW) && p.nth_at(1, VOID_KW) {
+        let range = p.nth_range(1);
+        p.push_error_force_args(
+            range,
+            messages::DELETE_THIS_TOKEN,
+            vec!["void".into(), "void".into()],
+        );
+        let m = p.start();
+        p.bump_any();
+        m.complete(p, ERROR);
+    }
     let is_record = ctx.kind == BodyKind::Record;
     if p.at(IDENT) && p.nth_at(1, L_PAREN) && !ctx.is_interface() {
         let matches_class = match (ctx.kind, ctx.name) {
@@ -2570,6 +2747,7 @@ pub(crate) fn member_rest(
             (_, Some(name)) => names_equal(p.nth_text(0), name),
             (_, None) => false,
         };
+        let mut missing_ret = false;
         if !matches_class {
             if p.ecj
                 && ctx.kind == BodyKind::TopLevel
@@ -2599,13 +2777,33 @@ pub(crate) fn member_rest(
                     messages::EXPECTED_AFTER_THIS_TOKEN,
                     vec![text, "Identifier".to_string()],
                 );
+            } else if p.ecj {
+                let start = p.current_range();
+                let end = skip_parens(p, 1)
+                    .filter(|&after| after > 1)
+                    .map_or(start.end(), |after| p.nth_range(after - 1).end());
+                p.push_error(
+                    merapi_span::TextRange::new(start.start(), end),
+                    messages::INVALID_METH_DECL_RET_TYPE_REQ,
+                    Vec::new(),
+                );
+                missing_ret = true;
             } else {
                 p.error_here_args(messages::INVALID_METH_DECL_RET_TYPE_REQ, vec![]);
             }
         }
         p.bump(IDENT);
         let abandon = method_declarator_rest(p, true, ctx.kind, member_prev, anonymous_body);
-        m.complete(p, if abandon { ERROR } else { CONSTRUCTOR_DECL });
+        m.complete(
+            p,
+            if abandon {
+                ERROR
+            } else if missing_ret {
+                METHOD_DECL
+            } else {
+                CONSTRUCTOR_DECL
+            },
+        );
         return;
     }
     if is_record && p.at(IDENT) && p.nth_at(1, L_BRACE) {
@@ -2627,6 +2825,37 @@ pub(crate) fn member_rest(
         }
         m.complete(p, ERROR);
         return;
+    }
+    if p.ecj && p.at_ckw(SEALED_KW) && p.nth_at(1, VOID_KW) {
+        let range = p.current_range();
+        if matches!(
+            p.prev_kind(),
+            PUBLIC_KW
+                | PROTECTED_KW
+                | PRIVATE_KW
+                | STATIC_KW
+                | ABSTRACT_KW
+                | FINAL_KW
+                | STRICTFP_KW
+                | SYNCHRONIZED_KW
+                | NATIVE_KW
+        ) {
+            p.push_error_force_args(
+                range,
+                messages::EXPECTED,
+                vec![
+                    "static".to_string(),
+                    "static".to_string(),
+                    "sealed".to_string(),
+                    "static".to_string(),
+                ],
+            );
+        } else {
+            p.push_error_force(range, messages::SEALED_INVALID_MODIFIERS_TOKEN);
+        }
+        let e = p.start();
+        p.bump_any();
+        e.complete(p, ERROR);
     }
     let is_void = p.at(VOID_KW);
     let restricted = decl_type_restriction(p, false);
@@ -4440,6 +4669,37 @@ fn formal_parameter(
     {
         let range = p.current_range();
         p.lambda_array_params.push((name, release, range));
+    }
+    if p.ecj
+        && matches!(
+            ctx,
+            ParamCtx::Method | ParamCtx::Constructor | ParamCtx::Record
+        )
+        && p.at(EXTENDS_KW)
+    {
+        let range = p.current_range();
+        p.push_error_force_args(
+            range,
+            messages::DELETE_THIS_TOKEN,
+            vec!["extends".into(), "extends".into()],
+        );
+        let e = p.start();
+        p.bump(EXTENDS_KW);
+        e.complete(p, ERROR);
+        if let Some(class_brace) = p.ecj_class_brace {
+            p.push_error_force_args(
+                class_brace,
+                messages::INSERT_TO_COMPLETE,
+                vec!["}".into(), "ClassBody".into()],
+            );
+        }
+        if let Some(close) = scan_enclosing_close(p) {
+            p.push_error_force_args(
+                close,
+                messages::DELETE_THIS_TOKEN,
+                vec!["}".into(), "}".into()],
+            );
+        }
     }
     let allow_this = matches!(ctx, ParamCtx::Method | ParamCtx::Constructor) && first;
     if allow_this && p.at(THIS_KW) {
