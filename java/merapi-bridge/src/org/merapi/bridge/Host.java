@@ -771,6 +771,7 @@ public final class Host {
         private final Path ctSym;
         private final ClasspathIndex.Session session = new ClasspathIndex.Session();
         private List<Path> classpath;
+        private ClasspathIndex.Classpath snapshot;
         private boolean loaded;
         private boolean entered;
 
@@ -885,6 +886,17 @@ public final class Host {
             return classpath;
         }
 
+        private ClasspathIndex.Classpath snapshot() {
+            List<Path> paths = classpath();
+            if (paths == null) {
+                return null;
+            }
+            if (snapshot == null) {
+                snapshot = new ClasspathIndex.Classpath(paths);
+            }
+            return snapshot;
+        }
+
         private boolean guarded(String name) {
             if (guardedClasses.contains(name)) {
                 return true;
@@ -982,7 +994,7 @@ public final class Host {
                     return;
                 }
                 boolean done = false;
-                List<Path> paths = classpath();
+                ClasspathIndex.Classpath paths = snapshot();
                 if (paths != null && fast) {
                     try {
                         ClasspathIndex.PackageResult result =
@@ -1101,7 +1113,7 @@ public final class Host {
             if (platformClass(text) || platformPackage(packageName(text))) {
                 return fallback(module, name, unbound);
             }
-            List<Path> paths = classpath();
+            ClasspathIndex.Classpath paths = snapshot();
             if (paths != null) {
                 try {
                     ClasspathIndex.Lookup lookup = ClasspathIndex.find(session, paths, text, version);

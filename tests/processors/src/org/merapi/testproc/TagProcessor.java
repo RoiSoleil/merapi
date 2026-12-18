@@ -1,5 +1,8 @@
 package org.merapi.testproc;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Set;
 import javax.annotation.processing.AbstractProcessor;
 import javax.annotation.processing.ProcessingEnvironment;
@@ -12,7 +15,7 @@ import javax.lang.model.element.TypeElement;
 import javax.tools.Diagnostic;
 
 @SupportedAnnotationTypes({"org.merapi.testproc.Tag", "org.merapi.testproc.TypeTag"})
-@SupportedOptions({"tag.init", "tag.old", "tag.banner", "tag.lookup", "tag.inspect", "tag.package", "tag.write", "tag.log", "tag.tee", "tag.read", "tag.reopen", "tag.elements"})
+@SupportedOptions({"tag.init", "tag.old", "tag.banner", "tag.lookup", "tag.inspect", "tag.package", "tag.write", "tag.log", "tag.tee", "tag.read", "tag.reopen", "tag.elements", "tag.copyFrom", "tag.copyTo", "tag.linkPath", "tag.linkTarget", "tag.lookupAfter"})
 public final class TagProcessor extends AbstractProcessor {
     @Override
     public synchronized void init(ProcessingEnvironment env) {
@@ -54,6 +57,36 @@ public final class TagProcessor extends AbstractProcessor {
             }
             env.getMessager().printMessage(Diagnostic.Kind.NOTE,
                     "tag elements " + elements.getClass().getName() + " " + fast);
+        }
+        String copyFrom = env.getOptions().get("tag.copyFrom");
+        String copyTo = env.getOptions().get("tag.copyTo");
+        if (copyFrom != null && copyTo != null) {
+            try {
+                Path target = Path.of(copyTo);
+                Path parent = target.getParent();
+                if (parent != null) {
+                    Files.createDirectories(parent);
+                }
+                Files.copy(Path.of(copyFrom), target, StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        }
+        String linkPath = env.getOptions().get("tag.linkPath");
+        String linkTarget = env.getOptions().get("tag.linkTarget");
+        if (linkPath != null && linkTarget != null) {
+            try {
+                Path link = Path.of(linkPath);
+                Files.deleteIfExists(link);
+                Files.createSymbolicLink(link, Path.of(linkTarget));
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        }
+        String lookupAfter = env.getOptions().get("tag.lookupAfter");
+        if (lookupAfter != null) {
+            env.getMessager().printMessage(Diagnostic.Kind.NOTE,
+                    "tag lookup " + lookupAfter + " " + (env.getElementUtils().getTypeElement(lookupAfter) != null));
         }
         String inspect = env.getOptions().get("tag.inspect");
         if (inspect != null) {

@@ -1472,3 +1472,301 @@ fn probe_default_package_root_nested_lookup_matches_javac() {
         );
     }
 }
+
+fn compile_test_source(
+    root: &Path,
+    jdk: &merapi_testkit::Jdk,
+    label: &str,
+    file: &str,
+    source: &str,
+) -> PathBuf {
+    let src = root.join(label).join("src").join(file);
+    std::fs::create_dir_all(src.parent().unwrap()).unwrap();
+    std::fs::write(&src, source).unwrap();
+    let classes = root.join(label).join("classes");
+    std::fs::create_dir_all(&classes).unwrap();
+    let status = Command::new(jdk.javac())
+        .arg("-d")
+        .arg(&classes)
+        .arg(&src)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    classes
+}
+
+fn jar_test_classes(
+    root: &Path,
+    jdk: &merapi_testkit::Jdk,
+    label: &str,
+    classes: &Path,
+) -> PathBuf {
+    let jar = root.join(format!("{label}.jar"));
+    let status = Command::new(jdk.tool("jar"))
+        .arg("cf")
+        .arg(&jar)
+        .arg("-C")
+        .arg(classes)
+        .arg(".")
+        .status()
+        .unwrap();
+    assert!(status.success());
+    jar
+}
+
+fn run_probe(
+    root: &Path,
+    jdk: &merapi_testkit::Jdk,
+    processors: &Path,
+    class_path: &str,
+    name: &str,
+    args: &[String],
+) -> (Vec<String>, String) {
+    let out = root.join(format!("merapi-{name}-out"));
+    let mut command = merapi(root, jdk, &["--mode=javac", "--times"]);
+    command
+        .arg("-proc:full")
+        .arg("-d")
+        .arg(&out)
+        .arg("-processorpath")
+        .arg(processors)
+        .arg("-cp")
+        .arg(class_path)
+        .arg("-processor")
+        .arg("org.merapi.testproc.TagProcessor");
+    for arg in args {
+        command.arg(arg);
+    }
+    let actual = command.arg("src/p/A.java").output().unwrap();
+    assert!(actual.status.success(), "{name}: {}", text(&actual.stderr));
+    let (times, rest) = split_times(&actual.stderr);
+    assert!(
+        times.iter().any(|t| t.contains(" probe ")),
+        "{name}: {times:?}"
+    );
+    assert!(
+        times.iter().all(|t| !t.contains(" processing ")),
+        "{name}: {times:?}"
+    );
+    assert!(out.join("p/A.class").is_file(), "{name}");
+    (times, rest)
+}
+
+fn run_copy_lookup_probe(
+    root: &Path,
+    jdk: &merapi_testkit::Jdk,
+    processors: &Path,
+    class_path: &str,
+    target: &Path,
+    from: &Path,
+    name: &str,
+) {
+    let args = vec![
+        "-Atag.lookup=dep.Type".to_string(),
+        format!("-Atag.copyFrom={}", from.display()),
+        format!("-Atag.copyTo={}", target.display()),
+        "-Atag.lookupAfter=dep.Type".to_string(),
+    ];
+    let (_, rest) = run_probe(root, jdk, processors, class_path, name, &args);
+    assert!(rest.contains("tag lookup dep.Type false"), "{name}: {rest}");
+    assert!(rest.contains("tag lookup dep.Type true"), "{name}: {rest}");
+}
+
+#[test]
+fn probe_sees_classpath_entries_created_during_init() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    let root = dir.path();
+    std::fs::write(
+        root.join("src/p/A.java"),
+        "package p;\npublic class A {\n}\n",
+    )
+    .unwrap();
+    let classes = compile_test_source(
+        root,
+        &jdk,
+        "created",
+        "dep/Type.java",
+        "package dep;\npublic class Type {\n}\n",
+    );
+    let source_jar = jar_test_classes(root, &jdk, "created", &classes);
+    let class_file = classes.join("dep").join("Type.class");
+    let directory_entry = root.join("future-deps");
+    let _ = std::fs::remove_dir_all(&directory_entry);
+    let class_path = join_class_path(&[directory_entry.as_path(), processors.as_path()]);
+    run_copy_lookup_probe(
+        root,
+        &jdk,
+        &processors,
+        &class_path,
+        &directory_entry.join("dep").join("Type.class"),
+        &class_file,
+        "created-directory",
+    );
+    let jar_entry = root.join("future.jar");
+    let _ = std::fs::remove_file(&jar_entry);
+    let class_path = join_class_path(&[jar_entry.as_path(), processors.as_path()]);
+    run_copy_lookup_probe(
+        root,
+        &jdk,
+        &processors,
+        &class_path,
+        &jar_entry,
+        &source_jar,
+        "created-jar",
+    );
+}
+
+#[test]
+fn probe_invalidates_classpath_jars_modified_during_init() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    let root = dir.path();
+    std::fs::write(
+        root.join("src/p/A.java"),
+        "package p;\npublic class A {\n}\n",
+    )
+    .unwrap();
+    let before_classes = compile_test_source(
+        root,
+        &jdk,
+        "before",
+        "dep/Other.java",
+        "package dep;\npublic class Other {\n}\n",
+    );
+    let after_classes = compile_test_source(
+        root,
+        &jdk,
+        "after",
+        "dep/Type.java",
+        "package dep;\npublic class Type {\n}\n",
+    );
+    let before_jar = jar_test_classes(root, &jdk, "before", &before_classes);
+    let after_jar = jar_test_classes(root, &jdk, "after", &after_classes);
+    let before_bytes = std::fs::read(&before_jar).unwrap();
+    let small_dir = root.join("small-jars");
+    std::fs::create_dir_all(&small_dir).unwrap();
+    let small_target = small_dir.join("target.jar");
+    std::fs::write(&small_target, &before_bytes).unwrap();
+    let small_path = join_class_path(&[small_target.as_path(), processors.as_path()]);
+    run_copy_lookup_probe(
+        root,
+        &jdk,
+        &processors,
+        &small_path,
+        &small_target,
+        &after_jar,
+        "small-jar",
+    );
+    let many_dir = root.join("many-jars");
+    std::fs::create_dir_all(&many_dir).unwrap();
+    let mut paths: Vec<PathBuf> = Vec::with_capacity(513);
+    for i in 0..512 {
+        let path = many_dir.join(format!("pad{i:03}.jar"));
+        std::fs::write(&path, &before_bytes).unwrap();
+        paths.push(path);
+    }
+    let many_target = many_dir.join("target.jar");
+    std::fs::write(&many_target, &before_bytes).unwrap();
+    paths.push(many_target.clone());
+    let mut class_paths: Vec<&Path> = paths.iter().map(|path| path.as_path()).collect();
+    class_paths.push(processors.as_path());
+    let many_path = join_class_path(&class_paths);
+    run_copy_lookup_probe(
+        root,
+        &jdk,
+        &processors,
+        &many_path,
+        &many_target,
+        &after_jar,
+        "many-jars",
+    );
+}
+
+#[cfg(unix)]
+fn equalize_ctime(first: &Path, second: &Path) {
+    use std::os::unix::fs::MetadataExt;
+    for _ in 0..100 {
+        for path in [first, second] {
+            let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+            let stamp = std::fs::FileTimes::new()
+                .set_accessed(std::time::SystemTime::UNIX_EPOCH)
+                .set_modified(std::time::SystemTime::UNIX_EPOCH);
+            file.set_times(stamp).unwrap();
+        }
+        let a = std::fs::metadata(first).unwrap();
+        let b = std::fs::metadata(second).unwrap();
+        if a.ctime() == b.ctime() && a.ctime_nsec() == b.ctime_nsec() {
+            return;
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn probe_invalidates_symlinked_classpath_during_init() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    let root = dir.path();
+    std::fs::write(
+        root.join("src/p/A.java"),
+        "package p;\npublic class A {\n}\n",
+    )
+    .unwrap();
+    let classes_a = compile_test_source(
+        root,
+        &jdk,
+        "link-a",
+        "dep/A.java",
+        "package dep;\npublic class A {\n}\n",
+    );
+    let classes_b = compile_test_source(
+        root,
+        &jdk,
+        "link-b",
+        "dep/B.java",
+        "package dep;\npublic class B {\n}\n",
+    );
+    let jar_a = jar_test_classes(root, &jdk, "link-a", &classes_a);
+    let jar_b = jar_test_classes(root, &jdk, "link-b", &classes_b);
+    equalize_ctime(&jar_a, &jar_b);
+    let link = root.join("current.jar");
+    std::os::unix::fs::symlink(jar_a.file_name().unwrap(), &link).unwrap();
+    let class_path = join_class_path(&[link.as_path(), processors.as_path()]);
+    let args = vec![
+        "-Atag.lookup=dep.A".to_string(),
+        format!("-Atag.linkPath={}", link.display()),
+        format!(
+            "-Atag.linkTarget={}",
+            jar_b.file_name().unwrap().to_string_lossy()
+        ),
+        "-Atag.lookupAfter=dep.B".to_string(),
+    ];
+    let (_, rest) = run_probe(root, &jdk, &processors, &class_path, "link-file", &args);
+    assert!(rest.contains("tag lookup dep.A true"), "{rest}");
+    assert!(rest.contains("tag lookup dep.B true"), "{rest}");
+    let dir_a = root.join("link-dir-a");
+    let dir_b = root.join("link-dir-b");
+    std::fs::create_dir_all(&dir_a).unwrap();
+    std::fs::create_dir_all(&dir_b).unwrap();
+    let dir_jar_a = dir_a.join("A.jar");
+    let dir_jar_b = dir_b.join("A.jar");
+    std::fs::copy(&jar_a, &dir_jar_a).unwrap();
+    std::fs::copy(&jar_b, &dir_jar_b).unwrap();
+    equalize_ctime(&dir_jar_a, &dir_jar_b);
+    let dir_link = root.join("link-dir");
+    std::os::unix::fs::symlink("link-dir-a", &dir_link).unwrap();
+    let class_path = join_class_path(&[dir_link.join("A.jar").as_path(), processors.as_path()]);
+    let args = vec![
+        "-Atag.lookup=dep.A".to_string(),
+        format!("-Atag.linkPath={}", dir_link.display()),
+        "-Atag.linkTarget=link-dir-b".to_string(),
+        "-Atag.lookupAfter=dep.B".to_string(),
+    ];
+    let (_, rest) = run_probe(root, &jdk, &processors, &class_path, "link-dir", &args);
+    assert!(rest.contains("tag lookup dep.A true"), "{rest}");
+    assert!(rest.contains("tag lookup dep.B true"), "{rest}");
+}
