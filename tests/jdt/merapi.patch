@@ -62,13 +62,19 @@
  		Bundle[] bundles = Platform.getBundles("org.eclipse.jdt.annotation", "[2.0.0,3.0.0)");
  		File bundleFile = FileLocator.getBundleFileLocation(bundles[0]).get();
  		if (bundleFile.isDirectory())
-@@ -3628,6 +3632,31 @@
+@@ -3628,6 +3632,37 @@
  		if (customOptions != null) {
  			options.putAll(customOptions);
  		}
 +		if (MerapiBridge.enabled()) {
 +			this.classpaths = classLibraries == null ? getDefaultClassPaths() : classLibraries;
-+			MerapiBridge.Result merapi = MerapiBridge.compile(testFiles, this.classpaths, options, OUTPUT_DIR, true);
++			String[] modules = new String[testFiles.length / 2];
++			org.eclipse.jdt.internal.compiler.batch.CompilationUnit[] units = getCompilationUnits(testFiles);
++			for (int i = 0; i < modules.length && i < units.length; i++) {
++				if (units[i] != null && units[i].module != null)
++					modules[i] = new String(units[i].module);
++			}
++			MerapiBridge.Result merapi = MerapiBridge.compile(testFiles, this.classpaths, options, OUTPUT_DIR, true, modules);
 +			requestor.problemLog = merapi.problemLog;
 +			requestor.hasErrors = merapi.hasErrors;
 +			String[] merapiLogs = null;
@@ -94,7 +100,7 @@
  		CompilerOptions compilerOptions = new CompilerOptions(options);
  		compilerOptions.performMethodsFullRecovery = performStatementsRecovery;
  		compilerOptions.performStatementsRecovery = performStatementsRecovery;
-@@ -3688,6 +3717,7 @@
+@@ -3688,6 +3723,7 @@
  				}
  			}
  		}

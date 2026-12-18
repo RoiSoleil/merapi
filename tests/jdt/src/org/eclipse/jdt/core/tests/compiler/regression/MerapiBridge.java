@@ -131,6 +131,11 @@ public final class MerapiBridge {
 
 	public static Result compile(String[] testFiles, String[] classpaths, Map<String, String> options, String outputDir,
 			boolean proceedOnError) {
+		return compile(testFiles, classpaths, options, outputDir, proceedOnError, null);
+	}
+
+	public static Result compile(String[] testFiles, String[] classpaths, Map<String, String> options, String outputDir,
+			boolean proceedOnError, String[] modules) {
 		Path sources;
 		try {
 			sources = Files.createTempDirectory("merapi-jdt");
@@ -174,14 +179,41 @@ public final class MerapiBridge {
 			arguments.add("-d");
 			arguments.add(outputDir);
 			Path root = sources.resolve("src");
+			Map<String, String> pathMap = new LinkedHashMap<>();
+			boolean named = false;
 			for (int i = 0; i < testFiles.length; i += 2) {
-				Path file = root.resolve(testFiles[i]);
+				String name = testFiles[i];
+				String module = modules != null && i / 2 < modules.length ? modules[i / 2] : null;
+				if (name.endsWith("module-info.java")) {
+					module = declaredModule(testFiles[i + 1]);
+				}
+				if (module != null) {
+					named = true;
+				}
+			}
+			if (named) {
+				arguments.add("--module-source-path");
+				arguments.add(root.toString());
+			}
+			for (int i = 0; i < testFiles.length; i += 2) {
+				String name = testFiles[i];
+				String module = modules != null && i / 2 < modules.length ? modules[i / 2] : null;
+				if (name.endsWith("module-info.java")) {
+					module = declaredModule(testFiles[i + 1]);
+					if (module != null) {
+						name = module + "/module-info.java";
+					}
+				} else if (module != null && !name.startsWith(module + "/")) {
+					name = module + "/" + name;
+				}
+				pathMap.put(name, testFiles[i]);
+				Path file = root.resolve(name);
 				Files.createDirectories(file.getParent());
 				Files.writeString(file, testFiles[i + 1], StandardCharsets.UTF_8);
 				arguments.add(file.toString());
 			}
 			Result result = run(arguments, root.toFile());
-			result.problemLog = problemLog(result.stdout + result.stderr, root.toString() + File.separator);
+			result.problemLog = problemLog(result.stdout + result.stderr, root.toString() + File.separator, pathMap);
 			result.hasErrors = result.problemLog.contains(". ERROR in ") || (result.exit != 0 && result.problemLog.isEmpty());
 			if (result.exit != 0 && result.problemLog.isEmpty()) {
 				result.problemLog = result.stdout + result.stderr;
@@ -199,7 +231,16 @@ public final class MerapiBridge {
 		return entry.startsWith(home) || entry.endsWith("jrt-fs.jar");
 	}
 
+	private static String declaredModule(String source) {
+		Matcher matcher = Pattern.compile("(?m)^\\s*(?:open\\s+)?module\\s+([A-Za-z_$][A-Za-z0-9_$.]*)").matcher(source);
+		return matcher.find() ? matcher.group(1) : null;
+	}
+
 	static String problemLog(String output, String sourceRoot) {
+		return problemLog(output, sourceRoot, Map.of());
+	}
+
+	static String problemLog(String output, String sourceRoot, Map<String, String> pathMap) {
 		Map<String, List<String>> units = new LinkedHashMap<>();
 		String[] entries = output.replace("\r\n", "\n").split("----------\n");
 		for (String entry : entries) {
@@ -221,7 +262,8 @@ public final class MerapiBridge {
 				rest = "\n" + entry.substring(noLine.end());
 			}
 			if (path.startsWith(sourceRoot)) {
-				path = path.substring(sourceRoot.length());
+				String relative = path.substring(sourceRoot.length()).replace('\\', '/');
+				path = pathMap.getOrDefault(relative, relative);
 			}
 			path = path.replace('/', '\\');
 			units.computeIfAbsent(path, k -> new ArrayList<>()).add(severity + " in " + path + rest);
