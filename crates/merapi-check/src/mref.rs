@@ -462,6 +462,81 @@ impl<'a, 'c> Attr<'a, 'c> {
             && (!model.is_completed(class) || model.completion_failed(class))
     }
 
+    fn cand_may_be_bad(&self, c: &Cand) -> bool {
+        c.bad_bound.is_some()
+            || (c.bad_type_args.is_none()
+                && c.unerased_params
+                    .as_deref()
+                    .unwrap_or(&c.params)
+                    .iter()
+                    .any(|t| self.may_contain_bad_class(t)))
+    }
+
+    fn may_contain_bad_class(&self, t: &Type) -> bool {
+        self.may_contain_bad_class_inner(t, &mut HashSet::new(), &mut HashSet::new())
+    }
+
+    fn may_contain_bad_class_inner(
+        &self,
+        t: &Type,
+        seen_vars: &mut HashSet<TypeVarId>,
+        seen_caps: &mut HashSet<u64>,
+    ) -> bool {
+        match t {
+            Type::Array(e) => self.may_contain_bad_class_inner(e, seen_vars, seen_caps),
+            Type::Class(c) => {
+                self.may_contain_bad_class_head(c.class)
+                    || c.args
+                        .iter()
+                        .any(|a| self.may_contain_bad_class_inner(a, seen_vars, seen_caps))
+                    || c.outer
+                        .as_ref()
+                        .is_some_and(|o| self.may_contain_bad_class_inner(o, seen_vars, seen_caps))
+            }
+            Type::TypeVar(v) => {
+                if !seen_vars.insert(*v) {
+                    return false;
+                }
+                match self.types().erasure(t).class_id() {
+                    Some(c) if self.may_contain_bad_class_head(c) => true,
+                    _ => self
+                        .types()
+                        .type_var_bounds(*v)
+                        .iter()
+                        .any(|b| self.may_contain_bad_class_inner(b, seen_vars, seen_caps)),
+                }
+            }
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Extends(b) | Wildcard::Super(b) => {
+                    self.may_contain_bad_class_inner(b, seen_vars, seen_caps)
+                }
+                Wildcard::Unbounded => false,
+            },
+            Type::Captured(cap) => {
+                if !seen_caps.insert(cap.id()) {
+                    return false;
+                }
+                matches!(self.types().erasure(t).class_id(), Some(c) if self.may_contain_bad_class_head(c))
+                    || self.may_contain_bad_class_inner(cap.upper(), seen_vars, seen_caps)
+                    || self.may_contain_bad_class_inner(&cap.lower, seen_vars, seen_caps)
+                    || cap.formal.is_some_and(|v| {
+                        self.may_contain_bad_class_inner(&Type::TypeVar(v), seen_vars, seen_caps)
+                    })
+            }
+            Type::Intersection(i) => {
+                matches!(self.types().erasure(t).class_id(), Some(c) if self.may_contain_bad_class_head(c))
+                    || i.components
+                        .iter()
+                        .any(|c| self.may_contain_bad_class_inner(c, seen_vars, seen_caps))
+            }
+            _ => false,
+        }
+    }
+
+    fn may_contain_bad_class_head(&self, class: ClassId) -> bool {
+        self.may_be_bad_class_head(class) || self.model().bad_source(class).is_some()
+    }
+
     fn mref_bound_candidates(
         &self,
         methods: &[MethodId],
@@ -677,6 +752,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .rev()
                 .filter(|&(_, c)| c.owner == owner)
             {
+                if !self.cand_may_be_bad(c) {
+                    continue;
+                }
                 if let Some(class) = c.bad_bound {
                     return Some(BadPrime::at(class, ci));
                 }
@@ -804,6 +882,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         poly: &[Option<ast::Expr>],
         types: &[ArgType<'_>],
     ) -> Option<BadPrime> {
+        if !cands.iter().any(|c| self.cand_may_be_bad(c)) {
+            return None;
+        }
         let args: Vec<Option<Type>> = exprs
             .iter()
             .enumerate()
