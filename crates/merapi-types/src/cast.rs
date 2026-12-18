@@ -811,7 +811,7 @@ impl Types<'_> {
                     1 => {
                         let formal_upper = formals
                             .get(i)
-                            .map(|v| self.type_var_upper(*v))
+                            .and_then(|v| self.type_var_first_bound(*v))
                             .unwrap_or_else(|| self.object_type());
                         let (Type::Wildcard(wx), Type::Wildcard(wy)) = (x, y) else {
                             return false;

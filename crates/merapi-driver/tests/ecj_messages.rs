@@ -24177,6 +24177,9 @@ fn sealed_wildcard_argument_containment_matches_ecj() {
         "interface R {}\nclass Outer<T> {\n    sealed class Maybe<U> permits Sub {}\n}\nfinal class Sub extends Outer<? super Integer>.Maybe<Long> implements R {\n    Sub(Outer<? super Integer> o) { o.super(); }\n}\nclass T {\n    void r(Outer<? extends Object>.Maybe<?> m) { R r = (R) m; }\n}\n",
         "import java.util.List;\ninterface R {}\nclass Outer<T, U> {\n    sealed class Maybe<V> permits Sub {}\n}\nfinal class Sub extends Outer<List<? extends Object>, String>.Maybe<Long> implements R {\n    Sub(Outer<List<? extends Object>, String> o) { o.super(); }\n}\nclass T {\n    void r(Outer<List<?>, ?>.Maybe<?> m) { R r = (R) m; }\n}\n",
         "interface R {}\nclass Box<T extends Number> {}\nclass Outer<T, U> {\n    sealed class Maybe<V> permits Sub {}\n}\nfinal class Sub extends Outer<Box<?>, String>.Maybe<Long> implements R {\n    Sub(Outer<Box<?>, String> o) { o.super(); }\n}\nclass T {\n    void r(Outer<Box<? extends Number>, ?>.Maybe<?> m) { R r = (R) m; }\n}\n",
+        "interface R {}\nclass Box<T extends Number & Comparable<T>> {}\nclass Outer<T, U> {\n    sealed class Maybe<V> permits Sub {}\n}\nfinal class Sub extends Outer<Box<?>, String>.Maybe<Long> implements R {\n    Sub(Outer<Box<?>, String> o) { o.super(); }\n}\nclass T {\n    void r(Outer<Box<? extends Number>, ?>.Maybe<?> m) { R r = (R) m; }\n}\n",
+        "import java.io.Serializable;\ninterface R {}\nclass Box<T extends Object & Serializable> {}\nclass Outer<T, U> {\n    sealed class Maybe<V> permits Sub {}\n}\nfinal class Sub extends Outer<Box<?>, String>.Maybe<Long> implements R {\n    Sub(Outer<Box<?>, String> o) { o.super(); }\n}\nclass T {\n    void r(Outer<Box<? extends Object>, ?>.Maybe<?> m) { R r = (R) m; }\n}\n",
+        "import java.io.Serializable;\ninterface R {}\nclass Box<T extends Serializable & Comparable<T>> {}\nclass Outer<T, U> {\n    sealed class Maybe<V> permits Sub {}\n}\nfinal class Sub extends Outer<Box<?>, String>.Maybe<Long> implements R {\n    Sub(Outer<Box<?>, String> o) { o.super(); }\n}\nclass T {\n    void r(Outer<Box<? extends Serializable>, ?>.Maybe<?> m) { R r = (R) m; }\n}\n",
     ];
     for source in sources {
         let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21", "-warn:none"])
@@ -24185,4 +24188,13 @@ fn sealed_wildcard_argument_containment_matches_ecj() {
         };
         assert!(lines.is_empty(), "{lines:?}");
     }
+    let rejected = "interface R {}\nclass Box<T extends Number> {}\nclass Outer<T, U> {\n    sealed class Maybe<V> permits Sub {}\n}\nfinal class Sub extends Outer<Box<? extends Integer>, String>.Maybe<Long> implements R {\n    Sub(Outer<Box<? extends Integer>, String> o) { o.super(); }\n}\nclass T {\n    void r(Outer<Box<?>, ?>.Maybe<?> m) { R r = (R) m; }\n}\n";
+    let Some(lines) = ecj_problems(&[("T.java", rejected)], &["--release", "21", "-warn:none"])
+    else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        ["Cannot cast from Outer<Box<?>,?>.Maybe<capture#1-of ?> to R"]
+    );
 }
