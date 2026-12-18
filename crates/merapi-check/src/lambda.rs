@@ -1816,6 +1816,24 @@ impl DeferredArg for ConditionalArg<'_> {
         self.ecj_error
     }
 
+    fn ecj_resolved_type(&self, types: &merapi_types::Types<'_>) -> Option<Type> {
+        let mut out: Option<Type> = None;
+        for b in &self.branches {
+            let t = match b {
+                ArgType::Standalone(t) => t.clone(),
+                ArgType::Call(p) => p.return_type(types),
+                ArgType::Deferred(d) => d.ecj_resolved_type(types)?,
+            };
+            if let Some(prev) = &out
+                && *prev != t
+            {
+                return None;
+            }
+            out = Some(t);
+        }
+        out
+    }
+
     fn bad_branch(&self) -> Option<BadBranch> {
         self.bad_branch.clone()
     }

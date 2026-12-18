@@ -23957,3 +23957,31 @@ The method bar() is undefined for the type W
 "#,
     );
 }
+
+#[test]
+fn multicatch_reverse_sequence_branch_reads_like_ecj() {
+    ecj_exact(
+        r#"class A {
+    static class H extends Exception {}
+}
+class B {
+    void m() throws Exception {
+        try {} catch (Exception | A.H e) {}
+    }
+}
+"#,
+        r#"----------
+1. WARNING in T.java (at line 2)
+	static class H extends Exception {}
+	             ^
+The serializable class H does not declare a static final serialVersionUID field of type long
+----------
+2. ERROR in T.java (at line 6)
+	try {} catch (Exception | A.H e) {}
+	                          ^^^
+The exception A.H is already caught by the alternative Exception
+----------
+2 problems (1 error, 1 warning)
+"#,
+    );
+}

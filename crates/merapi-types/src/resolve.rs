@@ -146,6 +146,10 @@ pub trait DeferredArg {
         false
     }
 
+    fn ecj_resolved_type(&self, _types: &crate::Types<'_>) -> Option<Type> {
+        None
+    }
+
     fn display(&self) -> String;
 }
 

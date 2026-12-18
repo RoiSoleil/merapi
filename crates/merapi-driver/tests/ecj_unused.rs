@@ -682,10 +682,27 @@ fn hidden_constructor_error_arguments_follow_ecj_warning_rules() {
             true,
         ),
         ("Object x", "", "new Undefined()", true),
+        ("String x", "", "new A.Missing()", true),
+        ("String x", "", "new Missing.String()", true),
         ("String x", "", "new String(undefined)", false),
         ("String x", "", "new java.lang.String(undefined)", false),
         ("Object x", "", "new Object()::undefined", true),
         ("String x", "String s;", "s = undefined", true),
+        ("String x", "String[] arr;", "arr[undefined]", false),
+        ("String x", "String[] arr;", "arr[undefined] + \"\"", false),
+        ("Object x", "", "undefined[0]", true),
+        ("String x", "", "undefined[0] + \"\"", true),
+        ("Object x", "String[] arr;", "arr[0]", false),
+        ("Object x", "", "-undefined", true),
+        ("Object x", "", "!undefined", true),
+        ("Object x", "", "undefined++", true),
+        ("String x", "", "-undefined", true),
+        ("String x", "", "!undefined", true),
+        ("String x", "", "undefined++", true),
+        ("Object x", "int v;", "-v", false),
+        ("Object x", "boolean b;", "!b", false),
+        ("Object x", "int v;", "v++", false),
+        ("String x", "", "undefined + \"\"", true),
         ("String x", "", "undefined.field", true),
         ("String x", "", "(String) undefined", false),
         ("Object x", "", "Undefined.class", false),
@@ -722,5 +739,79 @@ class U {{
         } else {
             assert!(warnings.is_empty(), "{params}: {arg}\n{lines:#?}");
         }
+    }
+}
+
+#[test]
+fn hidden_constructor_overload_closest_match_matches_ecj() {
+    let one = r#"class A {
+    private class H {
+        H(String s) {}
+        H(Integer i) {}
+    }
+}
+class U {
+    Object o = new A().new H(undefined);
+}
+"#;
+    let Some(lines) = problems(one) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "\tH(Integer i) {}",
+            "\t^^^^^^^^^^^^",
+            "The constructor A.H(Integer) is never used locally",
+            "\tObject o = new A().new H(undefined);",
+            "\t                       ^",
+            "The type A.H is not visible",
+            "\tObject o = new A().new H(undefined);",
+            "\t                         ^^^^^^^^^",
+            "undefined cannot be resolved to a variable",
+        ]
+    );
+    let over_undef = one.replace("H(undefined)", "H(undefined, undefined2)");
+    let Some(lines) = problems(&over_undef) else {
+        return;
+    };
+    let warnings: Vec<&String> = lines
+        .iter()
+        .filter(|l| l.starts_with("The constructor A.H("))
+        .collect();
+    assert_eq!(
+        warnings,
+        ["The constructor A.H(Integer) is never used locally"]
+    );
+    let cases = [
+        (
+            "interface F { void run(); }\nclass A {\n    private class H {\n        H(F f, String s) {}\n        H(F f, Integer i) {}\n    }\n}\nclass U {\n    Object o = new A().new H(() -> {}, undefined);\n}\n",
+            vec!["The constructor A.H(F, Integer) is never used locally"],
+        ),
+        (
+            "class A {\n    private class H {\n        H(String s, String t) {}\n        H(Integer i, Integer j) {}\n    }\n}\nclass U {\n    Object o = new A().new H(new String(undefined), undefined);\n}\n",
+            vec![
+                "The constructor A.H(String, String) is never used locally",
+                "The constructor A.H(Integer, Integer) is never used locally",
+            ],
+        ),
+        (
+            "class A {\n    private class H {\n        H(String s, String t) {}\n        H(Integer i, Integer j) {}\n    }\n}\nclass U {\n    Object o = new A().new H(true ? \"a\" : \"b\", undefined);\n}\n",
+            vec![
+                "The constructor A.H(String, String) is never used locally",
+                "The constructor A.H(Integer, Integer) is never used locally",
+            ],
+        ),
+    ];
+    for (source, expected) in cases {
+        let Some(lines) = problems(source) else {
+            return;
+        };
+        let warnings: Vec<&String> = lines
+            .iter()
+            .filter(|l| l.starts_with("The constructor A.H("))
+            .collect();
+        let expected: Vec<&str> = expected.to_vec();
+        assert_eq!(warnings, expected, "{source}\n{lines:#?}");
     }
 }

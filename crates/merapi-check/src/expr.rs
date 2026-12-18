@@ -27,7 +27,7 @@ fn ecj_expr_null(e: &Expr) -> bool {
         | ExprKind::ArrayLength(receiver)
         | ExprKind::NullCheck(receiver)
         | ExprKind::Guarded(receiver) => ecj_expr_null(receiver),
-        ExprKind::ArrayElement { array, index } => ecj_expr_null(array) || ecj_expr_null(index),
+        ExprKind::ArrayElement { array, .. } => ecj_expr_null(array),
         ExprKind::Invoke { receiver, args, .. } => {
             receiver.as_ref().is_some_and(|r| ecj_expr_null(r)) || args.iter().any(ecj_expr_null)
         }
@@ -155,19 +155,46 @@ fn ecj_arg_type_error(t: &merapi_types::ArgType<'_>) -> bool {
 }
 
 impl Attr<'_, '_> {
-    fn ecj_new_type_known(&self, n: &ast::NewExpr) -> bool {
-        let Some(ct) = n.ty() else {
-            return true;
-        };
-        let name = ct.qualified_name();
-        let first = name.split('.').next().unwrap_or("");
-        let last = name.rsplit('.').next().unwrap_or("");
-        [first, last].into_iter().any(|seg| {
-            matches!(
-                self.scope.lookup_type_in_scope(seg, ct.syntax()),
-                crate::enter::Lookup::Found(_)
-            )
-        })
+    fn ecj_new_type(&self, n: &ast::NewExpr) -> Option<Type> {
+        let ct = n.ty()?;
+        let mut ignored = Vec::new();
+        let ty = self
+            .scope
+            .resolve_type(&ast::Type::ClassType(ct), &mut ignored);
+        if matches!(ty, Type::Error) {
+            None
+        } else {
+            Some(ty)
+        }
+    }
+
+    pub(crate) fn ecj_arg_pseudo_type(
+        &self,
+        node: &ast::Expr,
+        expr: &Expr,
+        ty: &merapi_types::ArgType<'_>,
+        poly: bool,
+    ) -> Type {
+        if self.ecj_arg_error(node, expr, ty, poly) {
+            return Type::Null;
+        }
+        let node = crate::lambda::strip_parens(node);
+        if let ast::Expr::NewExpr(n) = &node
+            && expr.is_error()
+            && let Some(t) = self.ecj_new_type(n)
+        {
+            return t;
+        }
+        if poly {
+            let mt = self.types().mt;
+            let resolved = match ty {
+                merapi_types::ArgType::Standalone(t) => Some(t.clone()),
+                merapi_types::ArgType::Call(p) => mt.map(|mt| p.return_type(mt)),
+                merapi_types::ArgType::Deferred(d) => mt.and_then(|mt| d.ecj_resolved_type(mt)),
+            };
+            return resolved.unwrap_or_else(|| expr.ty.clone());
+        }
+        expr.ty.clone()
     }
 
     pub(crate) fn ecj_arg_error(
@@ -195,7 +222,7 @@ impl Attr<'_, '_> {
     fn ecj_arg_null(&self, node: &ast::Expr, expr: &Expr) -> bool {
         let node = crate::lambda::strip_parens(node);
         if let ast::Expr::NewExpr(n) = &node {
-            return expr.is_error() && !self.ecj_new_type_known(n);
+            return expr.is_error() && self.ecj_new_type(n).is_none();
         }
         let composite = matches!(
             node,
@@ -208,6 +235,9 @@ impl Attr<'_, '_> {
                 | ast::Expr::InstanceofExpr(_)
                 | ast::Expr::SwitchExpr(_)
                 | ast::Expr::MethodRef(_)
+                | ast::Expr::ArrayAccess(_)
+                | ast::Expr::PrefixExpr(_)
+                | ast::Expr::PostfixExpr(_)
         );
         if composite {
             ecj_expr_null(expr)
@@ -6558,19 +6588,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                     .zip(&cargs.types)
                     .zip(&cargs.poly)
                     .map(|(((node, expr), ty), poly)| {
-                        if self.ecj_arg_error(&node, expr, ty, poly.is_some()) {
-                            let mut e = expr.clone();
-                            e.ty = Type::Null;
-                            e
-                        } else {
-                            expr.clone()
-                        }
+                        let mut e = expr.clone();
+                        e.ty = self.ecj_arg_pseudo_type(&node, expr, ty, poly.is_some());
+                        e
                     })
                     .collect(),
                 None => cargs.exprs.clone(),
             };
             let valid = matches!(self.select(&cands, &pseudo), Selection::Found(..));
-            let arg_tys: Vec<Type> = cargs.exprs.iter().map(|a| a.ty.clone()).collect();
+            let arg_tys: Vec<Type> = pseudo.iter().map(|a| a.ty.clone()).collect();
             if !valid
                 && let Some(bi) = self.ecj_decl_closest(&cands, &arg_tys)
                 && let Some(m) = cands[bi].method
