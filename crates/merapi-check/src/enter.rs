@@ -6650,7 +6650,11 @@ impl Sources {
                 }
                 continue;
             }
-            let parameterized = matches!(&ty, Type::Class(c) if !c.args.is_empty());
+            let parameterized = if self.options.ecj.active {
+                is_bound_parameterized_type(&ty)
+            } else {
+                matches!(&ty, Type::Class(c) if !c.args.is_empty())
+            };
             if self.options.ecj.active
                 && (parameterized || has_type_arguments(&t))
                 && scope.inaccessible_member_type(&ty)
@@ -6676,7 +6680,7 @@ impl Sources {
             };
             if parameterized || !types.is_subtype(&erased, &throwable) {
                 let mut span = node_span(file, crate::attr::start(t.syntax()), t.syntax());
-                if parameterized
+                if (parameterized || (self.options.ecj.active && has_type_arguments(&t)))
                     && let Some(args) = t
                         .syntax()
                         .descendants()
@@ -6847,7 +6851,13 @@ impl Sources {
     ) -> Vec<Diagnostic> {
         let types = Types::new(model, &self.syms);
         let throwable = self.syms.throwable_type();
-        let parameterized = |ty: &Type| matches!(ty, Type::Class(c) if !c.args.is_empty());
+        let parameterized = |ty: &Type| {
+            if self.options.ecj.active {
+                is_bound_parameterized_type(ty)
+            } else {
+                matches!(ty, Type::Class(c) if !c.args.is_empty())
+            }
+        };
         header
             .throws_pending
             .iter()
@@ -7492,6 +7502,15 @@ fn recover_throws_arg(ty: &ast::Type, class: ClassId) -> Type {
             }))
         }
         _ => Type::class(class),
+    }
+}
+
+fn is_bound_parameterized_type(ty: &Type) -> bool {
+    match ty {
+        Type::Class(c) if !c.args.is_empty() => c.args.iter().any(
+            |a| !matches!(a, Type::Wildcard(w) if matches!(**w, merapi_model::Wildcard::Unbounded)),
+        ),
+        _ => false,
     }
 }
 

@@ -2422,6 +2422,67 @@ Cannot use the parameterized type MyE<String> either in catch block or throws cl
 }
 
 #[test]
+fn throws_unbounded_wildcard_arguments_read_like_ecj() {
+    ecj_exact(
+        "class G<T> {}\nclass G2<T, U> {}\nclass Geeee<T> {}\nclass E<T> extends Exception { private static final long serialVersionUID = 1L; }\nclass C {\n  void a() throws G<?> {}\n  void b() throws G2<?,?> {}\n  void c() throws G<? extends Number> {}\n  void d() throws G<? super Number> {}\n  void e() throws G2<?, String> {}\n  void f() throws Geeee<?> {}\n  void g() throws E<?> {}\n}\n",
+        r#"----------
+1. ERROR in T.java (at line 4)
+	class E<T> extends Exception { private static final long serialVersionUID = 1L; }
+	                   ^^^^^^^^^
+The generic class E<T> may not subclass java.lang.Throwable
+----------
+2. ERROR in T.java (at line 6)
+	void a() throws G<?> {}
+	                ^
+No exception of type G<?> can be thrown; an exception type must be a subclass of Throwable
+----------
+3. ERROR in T.java (at line 7)
+	void b() throws G2<?,?> {}
+	                ^^
+No exception of type G2<?,?> can be thrown; an exception type must be a subclass of Throwable
+----------
+4. ERROR in T.java (at line 8)
+	void c() throws G<? extends Number> {}
+	                ^
+Cannot use the parameterized type G<? extends Number> either in catch block or throws clause
+----------
+5. ERROR in T.java (at line 9)
+	void d() throws G<? super Number> {}
+	                ^
+Cannot use the parameterized type G<? super Number> either in catch block or throws clause
+----------
+6. ERROR in T.java (at line 10)
+	void e() throws G2<?, String> {}
+	                ^^
+Cannot use the parameterized type G2<?,String> either in catch block or throws clause
+----------
+7. ERROR in T.java (at line 11)
+	void f() throws Geeee<?> {}
+	                ^^^^^
+No exception of type Geeee<?> can be thrown; an exception type must be a subclass of Throwable
+----------
+7 problems (7 errors)
+"#,
+    );
+    ecj_exact(
+        "class E<T> extends Exception { private static final long serialVersionUID = 1L; }\nclass C { void m() { try {} catch (E<?> e) {} } }\n",
+        r#"----------
+1. ERROR in T.java (at line 1)
+	class E<T> extends Exception { private static final long serialVersionUID = 1L; }
+	                   ^^^^^^^^^
+The generic class E<T> may not subclass java.lang.Throwable
+----------
+2. ERROR in T.java (at line 2)
+	class C { void m() { try {} catch (E<?> e) {} } }
+	                                   ^
+Unreachable catch block for E<?>. This exception is never thrown from the try statement body
+----------
+2 problems (2 errors)
+"#,
+    );
+}
+
+#[test]
 fn throws_erroneous_type_arguments_read_like_ecj() {
     ecj_exact(
         "class A { private static class P {} private static class Q {} static Object keep() { return new Object[] { P.class, Q.class }; } }\nclass G<T> {}\nclass C<U> {\n  void m() throws G<Missing> {}\n  void n() throws G<A.P, Missing> {}\n  void o() throws U.Missing<A.P> {}\n}\n",

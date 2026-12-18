@@ -144,7 +144,14 @@ fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> O
         {
             node = parent;
         }
-        return Some(trimmed_range(&node));
+        let trimmed = trimmed_range(&node);
+        if let Some(args) = node.children().find(|n| n.kind() == TYPE_ARGUMENTS) {
+            let end = args.text_range().start();
+            if end > trimmed.start() && end < trimmed.end() {
+                return Some(TextRange::new(trimmed.start(), end));
+            }
+        }
+        return Some(trimmed);
     }
     if key == merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED {
         let token = root.token_at_offset(range.start()).right_biased()?;
