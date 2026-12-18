@@ -24139,6 +24139,22 @@ fn sealed_declared_interface_arguments_reject_super_object_casts() {
 
 #[test]
 fn sealed_nested_wildcard_enclosing_types_match_ecj() {
+    let permitted_var = "interface R {}\nclass Outer<T> {\n    sealed class Maybe<U> permits Sub {}\n    final class Sub extends Maybe<Long> implements R {}\n}\nclass N3 {\n    void r(Outer<?>.Maybe<?> m) {\n        R r = (R) m;\n    }\n}\n";
+    let Some(lines) = ecj_problems(
+        &[("T.java", permitted_var)],
+        &["--release", "21", "-warn:none"],
+    ) else {
+        return;
+    };
+    assert!(lines.is_empty(), "{lines:?}");
+    let permitted_fixed = "interface R {}\nclass Outer<T> {\n    sealed class Maybe<U> permits Fixed {}\n}\nfinal class Fixed extends Outer<String>.Maybe<Long> implements R {\n    Fixed(Outer<String> o) { o.super(); }\n}\nclass N4 {\n    void r(Outer<?>.Maybe<?> m) {\n        R r = (R) m;\n    }\n}\n";
+    let Some(lines) = ecj_problems(
+        &[("T.java", permitted_fixed)],
+        &["--release", "21", "-warn:none"],
+    ) else {
+        return;
+    };
+    assert!(lines.is_empty(), "{lines:?}");
     let source = "class Outer<T> {\n    sealed class Maybe<U> permits Sub {}\n    final class Sub extends Maybe<Long> {}\n}\nclass N {\n    void f(Outer<?>.Maybe<?> m) {\n        Outer<String>.Maybe<?> x = (Outer<String>.Maybe<?>) m;\n    }\n    void g(Outer<String>.Maybe<?> m) {\n        Outer<?>.Maybe<?> x = (Outer<?>.Maybe<?>) m;\n    }\n    void h(Outer<Integer>.Maybe<?> m) {\n        Outer<String>.Maybe<?> x = (Outer<String>.Maybe<?>) m;\n    }\n}\n";
     let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21", "-warn:none"])
     else {
@@ -24147,6 +24163,7 @@ fn sealed_nested_wildcard_enclosing_types_match_ecj() {
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
         lines[0].starts_with("Cannot cast from Outer<Integer>.Maybe<")
+            && lines[0].contains("capture#")
             && lines[0].ends_with("to Outer<String>.Maybe<?>"),
         "{lines:?}"
     );

@@ -678,6 +678,116 @@ impl Types<'_> {
         }
     }
 
+    fn is_equivalent_to(&self, a: &Type, b: &Type) -> bool {
+        if a == b {
+            return true;
+        }
+        let (Type::Class(ac), Type::Class(bc)) = (a, b) else {
+            return false;
+        };
+        if ac.class != bc.class {
+            return false;
+        }
+        if !self.class_flags(ac.class).contains(Flags::STATIC) {
+            match (&ac.outer, &bc.outer) {
+                (Some(ao), Some(bo)) => {
+                    if Self::has_direct_wildcard(bo) {
+                        if !self.is_equivalent_to(ao, bo) {
+                            return false;
+                        }
+                    } else if !self.is_same_type(ao, bo) {
+                        return false;
+                    }
+                }
+                (Some(_), None) => return false,
+                _ => {}
+            }
+        }
+        ac.args.len() == bc.args.len()
+            && ac
+                .args
+                .iter()
+                .zip(bc.args.iter())
+                .all(|(x, y)| self.is_type_argument_contained_by(x, y))
+    }
+
+    fn is_type_argument_contained_by(&self, t: &Type, s: &Type) -> bool {
+        if t == s {
+            return true;
+        }
+        if let Type::Wildcard(w) = s {
+            match &**w {
+                Wildcard::Unbounded => return true,
+                Wildcard::Extends(bound) => {
+                    if bound == t {
+                        return true;
+                    }
+                    return match t {
+                        Type::Wildcard(tw) => match &**tw {
+                            Wildcard::Extends(tb) => self.is_subtype(tb, bound),
+                            _ => false,
+                        },
+                        _ => self.is_subtype(t, bound),
+                    };
+                }
+                Wildcard::Super(bound) => {
+                    if bound == t {
+                        return true;
+                    }
+                    return match t {
+                        Type::Wildcard(tw) => match &**tw {
+                            Wildcard::Super(tb) => self.is_subtype(bound, tb),
+                            _ => false,
+                        },
+                        _ => self.is_subtype(bound, t),
+                    };
+                }
+            }
+        }
+        if let Type::Class(sc) = s {
+            let Type::Class(tc) = t else {
+                return false;
+            };
+            if tc.class != sc.class {
+                return false;
+            }
+            if !self.class_flags(tc.class).contains(Flags::STATIC) {
+                match (&tc.outer, &sc.outer) {
+                    (Some(ao), Some(bo)) => {
+                        if Self::has_direct_wildcard(bo) {
+                            if !self.is_type_argument_contained_by(ao, bo) {
+                                return false;
+                            }
+                        } else if !self.is_same_type(ao, bo) {
+                            return false;
+                        }
+                    }
+                    (Some(_), None) => return false,
+                    _ => {}
+                }
+            }
+            if tc.args.len() != sc.args.len() {
+                return false;
+            }
+            return tc.args.iter().zip(sc.args.iter()).all(|(x, y)| {
+                if x == y {
+                    true
+                } else {
+                    match (x, y) {
+                        (Type::Class(_), Type::Class(_)) => self.is_type_argument_contained_by(x, y),
+                        (Type::Wildcard(wx), Type::Wildcard(wy)) => {
+                            matches!(&**wx, Wildcard::Unbounded)
+                                && matches!(&**wy, Wildcard::Extends(b) if b.class_id() == Some(self.model().object_class()))
+                        }
+                        _ => false,
+                    }
+                }
+            });
+        }
+        matches!(t, Type::Wildcard(w) if matches!(&**w, Wildcard::Super(b) if b.class_id() == Some(self.model().object_class())))
+            && s.class_id() == Some(self.model().object_class())
+    }
+
     fn provided_type_distinct(&self, a: &Type, b: &Type) -> bool {
         let (Type::Class(ac), Type::Class(bc)) = (a, b) else {
             return false;
@@ -689,9 +799,7 @@ impl Types<'_> {
             match (&ac.outer, &bc.outer) {
                 (Some(ao), Some(bo)) => {
                     if Self::has_direct_wildcard(bo) {
-                        if !(self.is_same_type(ao, bo)
-                            || self.contains_type(ao, bo) && self.contains_type(bo, ao))
-                        {
+                        if !self.is_equivalent_to(ao, bo) {
                             return true;
                         }
                     } else if self.provided_type_distinct(ao, bo) {
