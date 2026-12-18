@@ -711,38 +711,58 @@ impl Types<'_> {
                 .all(|(x, y)| self.is_type_argument_contained_by(x, y))
     }
 
+    fn bound_compatible_with(&self, t: &Type, upper: &Type) -> bool {
+        if upper.class_id() == Some(self.model().object_class()) {
+            return true;
+        }
+        self.is_subtype(t, upper)
+    }
+
     fn is_type_argument_contained_by(&self, t: &Type, s: &Type) -> bool {
         if t == s {
             return true;
         }
+        if s.class_id() == Some(self.model().object_class())
+            && matches!(t, Type::Wildcard(w) if matches!(&**w, Wildcard::Super(b) if b.class_id() == Some(self.model().object_class())))
+        {
+            return true;
+        }
         if let Type::Wildcard(w) = s {
-            match &**w {
-                Wildcard::Unbounded => return true,
+            let mut lower_bound = Some(t);
+            let mut upper_bound = Some(t);
+            match t {
+                Type::Wildcard(tw) => match &**tw {
+                    Wildcard::Extends(b) => {
+                        upper_bound = Some(b);
+                        lower_bound = None;
+                    }
+                    Wildcard::Super(b) => {
+                        lower_bound = Some(b);
+                    }
+                    Wildcard::Unbounded => {
+                        lower_bound = None;
+                    }
+                },
+                Type::Captured(c) if !matches!(c.lower, Type::Null) => {
+                    lower_bound = Some(&c.lower);
+                }
+                _ => {}
+            }
+            return match &**w {
+                Wildcard::Unbounded => true,
                 Wildcard::Extends(bound) => {
                     if bound == t {
                         return true;
                     }
-                    return match t {
-                        Type::Wildcard(tw) => match &**tw {
-                            Wildcard::Extends(tb) => self.is_subtype(tb, bound),
-                            _ => false,
-                        },
-                        _ => self.is_subtype(t, bound),
-                    };
+                    upper_bound.is_some_and(|upper| self.bound_compatible_with(upper, bound))
                 }
                 Wildcard::Super(bound) => {
                     if bound == t {
                         return true;
                     }
-                    return match t {
-                        Type::Wildcard(tw) => match &**tw {
-                            Wildcard::Super(tb) => self.is_subtype(bound, tb),
-                            _ => false,
-                        },
-                        _ => self.is_subtype(bound, t),
-                    };
+                    lower_bound.is_some_and(|lower| self.bound_compatible_with(bound, lower))
                 }
-            }
+            };
         }
         if let Type::Class(sc) = s {
             let Type::Class(tc) = t else {
@@ -769,23 +789,48 @@ impl Types<'_> {
             if tc.args.len() != sc.args.len() {
                 return false;
             }
-            return tc.args.iter().zip(sc.args.iter()).all(|(x, y)| {
+            let formals = self.own_type_params(tc.class);
+            for (i, (x, y)) in tc.args.iter().zip(sc.args.iter()).enumerate() {
                 if x == y {
-                    true
-                } else {
-                    match (x, y) {
-                        (Type::Class(_), Type::Class(_)) => self.is_type_argument_contained_by(x, y),
-                        (Type::Wildcard(wx), Type::Wildcard(wy)) => {
-                            matches!(&**wx, Wildcard::Unbounded)
-                                && matches!(&**wy, Wildcard::Extends(b) if b.class_id() == Some(self.model().object_class()))
-                        }
-                        _ => false,
-                    }
+                    continue;
                 }
-            });
+                let kind = |t: &Type| match t {
+                    Type::Class(_) => 0u8,
+                    Type::Wildcard(_) | Type::Intersection(_) => 1,
+                    _ => 2,
+                };
+                if kind(x) != kind(y) {
+                    return false;
+                }
+                match kind(x) {
+                    0 => {
+                        if !self.is_type_argument_contained_by(x, y) {
+                            return false;
+                        }
+                    }
+                    1 => {
+                        let formal_upper = formals
+                            .get(i)
+                            .map(|v| self.type_var_upper(*v))
+                            .unwrap_or_else(|| self.object_type());
+                        let (Type::Wildcard(wx), Type::Wildcard(wy)) = (x, y) else {
+                            return false;
+                        };
+                        let matched = match (&**wx, &**wy) {
+                            (Wildcard::Extends(bx), Wildcard::Unbounded) => *bx == formal_upper,
+                            (Wildcard::Unbounded, Wildcard::Extends(by)) => *by == formal_upper,
+                            _ => false,
+                        };
+                        if !matched {
+                            return false;
+                        }
+                    }
+                    _ => return false,
+                }
+            }
+            return true;
         }
-        matches!(t, Type::Wildcard(w) if matches!(&**w, Wildcard::Super(b) if b.class_id() == Some(self.model().object_class())))
-            && s.class_id() == Some(self.model().object_class())
+        false
     }
 
     fn provided_type_distinct(&self, a: &Type, b: &Type) -> bool {

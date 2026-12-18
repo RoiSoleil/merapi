@@ -24168,3 +24168,21 @@ fn sealed_nested_wildcard_enclosing_types_match_ecj() {
         "{lines:?}"
     );
 }
+
+#[test]
+fn sealed_wildcard_argument_containment_matches_ecj() {
+    let sources = [
+        "interface R {}\nclass Outer<T, U> {\n    sealed class Maybe<V> permits Sub {}\n}\nfinal class Sub extends Outer<? super Object, String>.Maybe<Long> implements R {\n    Sub(Outer<? super Object, String> o) { o.super(); }\n}\nclass T {\n    void r(Outer<Object, ?>.Maybe<?> m) { R r = (R) m; }\n}\n",
+        "interface R {}\nclass Outer<T> {\n    sealed class Maybe<U> permits Sub {}\n}\nfinal class Sub extends Outer<?>.Maybe<Long> implements R {\n    Sub(Outer<?> o) { o.super(); }\n}\nclass T {\n    void r(Outer<? extends Object>.Maybe<?> m) { R r = (R) m; }\n}\n",
+        "interface R {}\nclass Outer<T> {\n    sealed class Maybe<U> permits Sub {}\n}\nfinal class Sub extends Outer<? super Integer>.Maybe<Long> implements R {\n    Sub(Outer<? super Integer> o) { o.super(); }\n}\nclass T {\n    void r(Outer<? extends Object>.Maybe<?> m) { R r = (R) m; }\n}\n",
+        "import java.util.List;\ninterface R {}\nclass Outer<T, U> {\n    sealed class Maybe<V> permits Sub {}\n}\nfinal class Sub extends Outer<List<? extends Object>, String>.Maybe<Long> implements R {\n    Sub(Outer<List<? extends Object>, String> o) { o.super(); }\n}\nclass T {\n    void r(Outer<List<?>, ?>.Maybe<?> m) { R r = (R) m; }\n}\n",
+        "interface R {}\nclass Box<T extends Number> {}\nclass Outer<T, U> {\n    sealed class Maybe<V> permits Sub {}\n}\nfinal class Sub extends Outer<Box<?>, String>.Maybe<Long> implements R {\n    Sub(Outer<Box<?>, String> o) { o.super(); }\n}\nclass T {\n    void r(Outer<Box<? extends Number>, ?>.Maybe<?> m) { R r = (R) m; }\n}\n",
+    ];
+    for source in sources {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21", "-warn:none"])
+        else {
+            return;
+        };
+        assert!(lines.is_empty(), "{lines:?}");
+    }
+}
