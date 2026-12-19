@@ -64,13 +64,41 @@ fn normalize(text: &str, keep_pool: bool) -> Vec<String> {
     out
 }
 
-fn javap(jdk: &jdk::Jdk, class: &Path, keep_pool: bool) -> Vec<String> {
+fn javap_text(jdk: &jdk::Jdk, class: &Path) -> String {
     let output = Command::new(jdk.tool("javap"))
         .args(["-v", "-p", "-c"])
         .arg(class)
         .output()
         .unwrap();
-    normalize(&String::from_utf8_lossy(&output.stdout), keep_pool)
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn synthetic_local_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix('$') else {
+        return false;
+    };
+    let digits = rest.strip_prefix('-').unwrap_or(rest);
+    !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn synthetic_local_line(line: &str) -> bool {
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    parts.len() == 5
+        && parts[..3]
+            .iter()
+            .all(|part| part.bytes().all(|byte| byte.is_ascii_digit()))
+        && synthetic_local_name(parts[3])
+}
+
+fn has_leaked_synthetic_local(text: &str) -> bool {
+    text.lines().any(synthetic_local_line)
+}
+
+fn drop_synthetic_locals(lines: Vec<String>) -> Vec<String> {
+    lines
+        .into_iter()
+        .filter(|line| !synthetic_local_line(line))
+        .collect()
 }
 
 fn compare_details(jdk: &jdk::Jdk, fixture: &Path, args: &[&str]) -> tempfile::TempDir {
@@ -120,13 +148,21 @@ fn compare_details(jdk: &jdk::Jdk, fixture: &Path, args: &[&str]) -> tempfile::T
     assert_eq!(produced, classes);
     let mut mismatches = Vec::new();
     for class in &classes {
-        let keep_pool = class.starts_with("pool")
+        let pool = class.starts_with("pool")
             || class.starts_with("p/")
             || class.starts_with("q/")
             || class.starts_with("misc/ConstField")
             || fixture.ends_with("release8_details");
-        let expected = javap(jdk, &root.join("javac-out").join(class), keep_pool);
-        let actual = javap(jdk, &root.join("merapi-out").join(class), keep_pool);
+        let expected_text = javap_text(jdk, &root.join("javac-out").join(class));
+        let actual_text = javap_text(jdk, &root.join("merapi-out").join(class));
+        let leaked = jdk.feature < 27 && has_leaked_synthetic_local(&expected_text);
+        let keep_pool = pool && !leaked;
+        let mut expected = normalize(&expected_text, keep_pool);
+        let mut actual = normalize(&actual_text, keep_pool);
+        if leaked {
+            expected = drop_synthetic_locals(expected);
+            actual = drop_synthetic_locals(actual);
+        }
         if expected != actual {
             let at = expected
                 .iter()

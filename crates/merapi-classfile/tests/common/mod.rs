@@ -316,8 +316,16 @@ pub fn compile_corpus() -> Option<Corpus> {
     Some(Corpus { dir, outputs })
 }
 
+fn corpus_jdk() -> Option<merapi_testkit::Jdk> {
+    let mut jdks = merapi_testkit::jdk::discover();
+    if let Some(jdk) = merapi_testkit::jdk::latest() {
+        jdks.push(jdk);
+    }
+    jdks.into_iter().max_by_key(|jdk| jdk.feature)
+}
+
 pub fn run_main(classes: &Path, main: &str) -> Option<String> {
-    let jdk = merapi_testkit::jdk::latest()?;
+    let jdk = corpus_jdk()?;
     let o = Command::new(jdk.java())
         .arg("-Xverify:all")
         .arg("-cp")
@@ -336,7 +344,7 @@ pub fn run_main(classes: &Path, main: &str) -> Option<String> {
 }
 
 pub fn javap_errors(paths: &[PathBuf]) -> Option<String> {
-    let jdk = merapi_testkit::jdk::latest()?;
+    let jdk = corpus_jdk()?;
     let o = Command::new(jdk.javap())
         .arg("-v")
         .arg("-p")

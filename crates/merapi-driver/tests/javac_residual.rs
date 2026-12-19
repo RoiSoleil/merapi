@@ -35,11 +35,9 @@ fn compile_javac_release_file(
         .args(["-d", "none", file])
         .output()
         .unwrap();
-    Some((
-        output.status.success(),
-        String::from_utf8_lossy(&output.stderr).into_owned()
-            + &String::from_utf8_lossy(&output.stdout),
-    ))
+    let text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    Some((output.status.success(), text.replace("\r\n", "\n")))
 }
 
 #[test]

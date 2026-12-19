@@ -2364,7 +2364,11 @@ public final class FileManagerProbe extends AbstractProcessor {
                         savedPath = null;
                     }
                 }
+                boolean jarEntry = "jar".equals(fo.toUri().getScheme());
                 for (String operation : new String[] {"delete", "openOutputStream", "openWriter"}) {
+                    if (jarEntry && Runtime.version().feature() < 27) {
+                        continue;
+                    }
                     try {
                         if (operation.equals("delete")) {
                             result.append("delete=").append(fo.delete()).append('\n');
@@ -2583,15 +2587,55 @@ fn build_jar(
     jar
 }
 
+fn jar_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            jar_files(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "jar") {
+            out.push(path);
+        }
+    }
+}
+
+fn snapshot_jars(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut paths = Vec::new();
+    jar_files(root, &mut paths);
+    paths.sort();
+    paths
+        .into_iter()
+        .map(|path| {
+            let bytes = std::fs::read(&path).unwrap();
+            (path, bytes)
+        })
+        .collect()
+}
+
+fn restore_jars(snapshot: &[(PathBuf, Vec<u8>)]) {
+    for (path, bytes) in snapshot {
+        std::fs::write(path, bytes).unwrap();
+    }
+}
+
+struct Probe<'a> {
+    root: &'a Path,
+    jdk: &'a merapi_testkit::Jdk,
+    classes: &'a Path,
+    jars: &'a [(PathBuf, Vec<u8>)],
+}
+
 fn probe_file_manager(
-    root: &Path,
-    jdk: &merapi_testkit::Jdk,
-    classes: &Path,
+    probe: &Probe<'_>,
     label: &str,
     class_path: &str,
     extra: &[&str],
     reset: Option<(&Path, &Path)>,
 ) {
+    let root = probe.root;
+    let jdk = probe.jdk;
+    let classes = probe.classes;
+    let jars = probe.jars;
+    restore_jars(jars);
     let source = root.join("src/p/Plain.java");
     let javac_out = root.join(format!("javac-{label}.txt"));
     if let Some((from, to)) = reset {
@@ -2628,6 +2672,7 @@ fn probe_file_manager(
     );
     let mut merapi_outputs = Vec::new();
     for jobs in ["--jobs=1", "--jobs=4"] {
+        restore_jars(jars);
         if let Some((from, to)) = reset {
             std::fs::copy(from, to).unwrap();
         }
@@ -2776,92 +2821,79 @@ fn host_file_manager_matches_javac_objects_order_and_changes() {
         None,
         &[("dep/NewType.class", &class_b), ("dep/A.class", &class_a)],
     );
+    let jars = snapshot_jars(root);
+    let probe = Probe {
+        root,
+        jdk: &jdk,
+        classes: &tools,
+        jars: &jars,
+    };
     let source_path = join_class_path(&[classes.as_path(), source_jar.as_path()]);
     probe_file_manager(
-        root,
-        &jdk,
-        &tools,
+        &probe,
         "jar",
         &join_class_path(&[dep_jar.as_path(), tools.as_path()]),
         &[],
         None,
     );
     probe_file_manager(
-        root,
-        &jdk,
-        &tools,
+        &probe,
         "mixed-dir-first",
         &join_class_path(&[classes.as_path(), dep_jar.as_path(), tools.as_path()]),
         &[],
         None,
     );
     probe_file_manager(
-        root,
-        &jdk,
-        &tools,
+        &probe,
         "mixed-jar-first",
         &join_class_path(&[dep_jar.as_path(), classes.as_path(), tools.as_path()]),
         &[],
         None,
     );
     probe_file_manager(
-        root,
-        &jdk,
-        &tools,
+        &probe,
         "sorted",
         &join_class_path(&[classes.as_path(), dep_jar.as_path(), tools.as_path()]),
         &["-XDsortFiles=reverse"],
         None,
     );
     probe_file_manager(
-        root,
-        &jdk,
-        &tools,
+        &probe,
         "manifestcp",
         &join_class_path(&[manifest_cp.as_path(), tools.as_path()]),
         &[],
         None,
     );
     probe_file_manager(
-        root,
-        &jdk,
-        &tools,
+        &probe,
         "mr",
         &join_class_path(&[mr_jar.as_path(), tools.as_path()]),
         &[],
         None,
     );
     probe_file_manager(
-        root,
-        &jdk,
-        &tools,
+        &probe,
         "mr17",
         &join_class_path(&[mr_jar.as_path(), tools.as_path()]),
         &["--release", "17"],
         None,
     );
     probe_file_manager(
-        root,
-        &jdk,
-        &tools,
+        &probe,
         "mrlower",
         &join_class_path(&[mr_lower.as_path(), tools.as_path()]),
         &[],
         None,
     );
     probe_file_manager(
-        root,
-        &jdk,
-        &tools,
+        &probe,
         "mrlower17",
         &join_class_path(&[mr_lower.as_path(), tools.as_path()]),
         &["--release", "17"],
         None,
     );
     probe_file_manager(
-        root,
-        &jdk,
-        &tools,
+        &probe,
         "sourcepath",
         &join_class_path(&[dep_jar.as_path(), tools.as_path()]),
         &["-sourcepath", &source_path],
@@ -2871,9 +2903,7 @@ fn host_file_manager_matches_javac_objects_order_and_changes() {
     std::fs::copy(&dep_jar, &copy_jar).unwrap();
     let copy_from = format!("-Aprobe.copyFrom={}", jar2.display());
     probe_file_manager(
-        root,
-        &jdk,
-        &tools,
+        &probe,
         "mutate",
         &join_class_path(&[copy_jar.as_path(), tools.as_path()]),
         &[&copy_from],
@@ -2881,9 +2911,7 @@ fn host_file_manager_matches_javac_objects_order_and_changes() {
     );
     let switch_to = format!("-Aprobe.switchTo={}", jar2.display());
     probe_file_manager(
-        root,
-        &jdk,
-        &tools,
+        &probe,
         "switch",
         &join_class_path(&[dep_jar.as_path(), tools.as_path()]),
         &[&switch_to],

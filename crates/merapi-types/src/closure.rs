@@ -487,7 +487,11 @@ impl Types<'_> {
             return cl.clone();
         }
         let arc = self.closure_compute(t);
-        self.closure_cache.write().insert(key, arc.clone());
+        let mut cache = self.closure_cache.write();
+        if let Some(cl) = cache.get(&key) {
+            return cl.clone();
+        }
+        cache.insert(key, arc.clone());
         arc
     }
 
