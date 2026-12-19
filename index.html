@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#211a29">
+<title>Merapi — Compile Java faster</title>
+<meta name="description" content="Merapi is a Java compiler written in Rust. Compare it with javac and try it with Maven, Gradle or the command line.">
+<link rel="icon" href="assets/merapi-favicon.svg">
+<link rel="preload" href="assets/space.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="assets/merapi.webp" as="image">
+<link rel="stylesheet" href="style.css?v=4">
+<script defer src="results.js?v=4"></script>
+<script defer src="app.js?v=4"></script>
+</head>
+<body>
+<header><div class="wrap row">
+  <a href="#top" class="brand"><img class="logo" src="assets/merapi-lockup.svg" alt="Merapi"><span>Preview</span></a>
+  <nav id="nav"><a href="#bench">Benchmarks</a><a href="#memory">Memory</a><a href="#tooling">Compatibility</a><a href="#start">Quick start</a><a href="https://github.com/RoiSoleil/merapi#readme">Docs ↗</a></nav>
+  <div class="row right">
+  <a class="github" href="https://github.com/RoiSoleil/merapi"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a12 12 0 0 0-3.79 23.39c.6.1.82-.26.82-.58v-2.24c-3.34.72-4.04-1.42-4.04-1.42-.55-1.39-1.33-1.76-1.33-1.76-1.09-.74.08-.73.08-.73 1.2.09 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.31-.54-1.53.12-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.29-1.23 3.29-1.23.66 1.65.24 2.87.12 3.18a4.64 4.64 0 0 1 1.24 3.22c0 4.61-2.81 5.62-5.48 5.92.43.37.81 1.1.81 2.22v3.31c0 .32.22.69.83.58A12 12 0 0 0 12 .5Z"/></svg>GitHub</a></div>
+  <button id="menu" aria-label="Toggle navigation" aria-controls="nav" aria-expanded="false"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M2 7h20M2 16h20"/></svg></button>
+</div></header>
+<main id="top">
+<section class="hero wrap">
+  <div class="art" aria-hidden="true">
+    <img src="assets/merapi.webp" alt="" width="1800" height="1280">
+    <canvas id="embers" width="1080" height="768"></canvas>
+    <div class="locator"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor"><circle cx="10" cy="10" r="6"/><path d="M10 0v6m4 4h6M10 14v6M0 10h6"/></svg>MT. MERAPI &nbsp; / &nbsp; 7°32′ S &nbsp; 110°26′ E</div>
+  </div>
+  <div class="intro">
+    <div class="eyebrow"><i></i> Open-source Java compiler</div>
+    <h1><span>Compile Java.</span><br><em>Wait less.</em></h1>
+    <p>Merapi brings a parallel compiler written in Rust to your Java projects. Keep your <code>javac</code> flags, your JDK and your build tools.</p>
+    <div class="actions"><a class="btn primary" href="#start"><span>Get started</span><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></a>
+    <button class="btn" id="play"><svg width="15" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3 2q0-2 2-1l10 6q1.5 1 0 2L5 15q-2 1-2-1z"/></svg><span>Watch demo</span><small>0:21</small></button></div>
+    <div class="platform">
+      <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M5 17C4 13 8 10 8 7Q8 2 12 2T16 7C16 11 20 12 19 17M9 20q3 1 6 0M3 19l3-4 4 6-7-1zM21 19l-3-4-4 6 7-1zM9 8l3 2 3-2-3-1zM10 5v1m4-1v1"/></svg>Linux</span>
+      <span><svg viewBox="0 0 24 24" fill="currentColor"><path d="M17 1c.1 2.7-2 5.2-4.8 5.3C12 3.8 14 1.4 17 1Zm3.7 16.3c-.8 2.3-2.9 5.7-4.9 5.7-1.3 0-2.2-1-3.9-1s-2.6 1-3.9 1C5.4 23 2 17 2 12.9 2 9.2 4.5 6.5 7.6 6.5c1.8 0 3 1.1 4.4 1.1 1.2 0 2.8-1.2 4.6-1.2 1.5 0 3.3.8 4.3 2.3-4.4 2.5-3.4 7.2-.2 8.6Z"/></svg>macOS</span>
+      <span><svg viewBox="0 0 24 24" fill="currentColor"><path d="M2 4l8-1v8H2zm9.5-1.2L22 1.4V11H11.5zM2 12.5h8v8L2 19.3zm9.5 0H22V22l-10.5-1.3z"/></svg>Windows</span>
+    </div>
+  </div>
+</section>
+<section id="bench" class="wrap">
+  <div class="panel">
+    <div class="row panelhead"><h2><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M4 19v-5m5 5V9m5 10V4m5 15v-8"/></svg>Merapi <span>vs</span> javac</h2>
+      <div class="switch" id="metrics"><button aria-pressed="true">Compilation</button><button aria-pressed="false">Full build</button><button aria-pressed="false">CPU time</button><button aria-pressed="false">Peak memory</button><button aria-pressed="false">Heap allocations</button><button aria-pressed="false">GC pauses</button></div>
+    </div>
+    <div class="results" aria-live="polite">
+      <div><strong id="factor">2.86×</strong><p id="caption"></p></div>
+      <div class="plot">
+        <div><b>Merapi</b><div class="track"><div id="bar"></div></div><b id="percent"></b></div>
+        <div><b>javac</b><div class="track"><div id="baseline"></div></div><b id="javaTime">100%</b></div>
+      </div>
+    </div>
+    <div class="row note"><button id="choose"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="5.6"/><path d="m12 12 5 5"/></svg><span id="project">Explore 992 projects</span><span>⌄</span></button><button id="clear" hidden>Reset</button><span id="method"></span><a href="https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/50450319105">View CI run ↗</a></div>
+  </div>
+  <details><summary>How we measured performance</summary><p>We compared Merapi <a href="https://github.com/RoiSoleil/merapi/tree/f40214e1">f40214e1</a> with javac on the same projects in GitHub Actions on December 19, 2026. Each point comes from a single online build. Compilation includes Maven compiler goals and their setup. Full build includes other Maven tasks and downloads. CPU time sums work across the process tree.</p><p>The overview shows the median Merapi-to-javac time ratio, with javac set to 100%. There were 995 comparable builds and 992 with compilation timings. Of those 992, Merapi finished compilation sooner on 917 and later on 75. Search the individual results to see both. Network delays, annotation processing and differences in build output can affect the measurements.</p></details>
+</section>
+<section id="memory" class="wrap block memory">
+  <div class="eyebrow"><i></i> Memory footprint</div>
+  <h2>Use less memory<span>.</span> <em>Less GC.</em></h2>
+  <p class="lead">Merapi used less peak memory on 690 of 992 builds. On 299 projects it used more, and on three it matched javac. Look up your project above to see the trade-off.</p>
+  <div class="memory-grid">
+    <article><strong>−12.4%</strong><span>median per project</span><h3>Peak build memory</h3><p>Across 992 builds, median peak RSS was <b>1,180 MiB</b> with javac and <b>793 MiB</b> with Merapi.</p></article>
+    <article><strong>−22.7%</strong><span>javac peak &gt; 1 GiB</span><h3>Large builds</h3><p>On these <b>527 projects</b>, median peak RSS fell from <b>2,790 MiB</b> to <b>1,822 MiB</b>.</p></article>
+    <article><strong>−44.6%</strong><span>median per project</span><h3>Java heap allocations</h3><p>Estimated allocations fell on <b>848 of 987</b> builds with GC data on both sides. The medians were <b>1,012 MiB</b> and <b>563 MiB</b>.</p></article>
+    <article><strong>−40.8%</strong><span>median per project</span><h3>GC pauses</h3><p>On <b>861 of 992</b> projects the JVM spent less time paused. Median total pause time went from <b>113.2 ms</b> to <b>65.6 ms</b>.</p></article>
+  </div>
+  <p class="memory-note">Peak memory includes native code and the JVM. Java heap estimates exclude Rust allocations. For capacity planning, compare peak memory first.</p>
+  <details><summary>How we measured memory</summary><p>Each project used the same JDK for both compilers (21, 25 or 27). Peak RSS comes from <code>/usr/bin/time</code>. We estimated Java heap allocations from heap growth between garbage collections, excluding five builds with no observed Merapi collections. GC logs miss allocations after the last collection. Percentages are medians of per-project changes, not changes between the two absolute medians. <a href="https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/50450319105">View CI run ↗</a></p></details>
+</section>
+<section id="tooling" class="wrap block">
+  <div class="eyebrow"><i></i> Compatibility</div>
+  <h2>Keep your Java toolchain<span>.</span></h2>
+  <div class="workbench">
+    <div class="features">
+      <button aria-pressed="true"><span>01</span>Familiar commands</button>
+      <p>Reuse your classpath, compiler flags and source lists. Compare diagnostics with <code>--mode=javac</code>.</p>
+      <button aria-pressed="false"><span>02</span>Parallel compilation</button>
+      <p hidden>Merapi uses one worker per CPU by default. Set a limit on shared runners and inspect timings for each phase.</p>
+      <button aria-pressed="false"><span>03</span>Java 8 through 28</button>
+      <p hidden>Build for older Java releases from your JDK. Use modules, records and sealed classes, or try JDK 28 in early access.</p>
+      <button aria-pressed="false"><span>04</span>Annotation processors</button>
+      <p hidden>Lombok and MapStruct run in embedded javac on JDK 21+. Merapi compiles the result. Gains are smaller when processing dominates.</p>
+    </div>
+    <div class="editor"><div class="window"><i></i><i></i><i></i><span>~/project</span><span>shell</span></div><pre id="sample"></pre><button id="watch">▶ &nbsp; Watch the full walkthrough &nbsp; · &nbsp; 1:14</button></div>
+  </div>
+</section>
+<section id="start" class="wrap block setup">
+  <div><div class="eyebrow"><i></i> Quick start</div>
+    <h2>Try it on your code<span>.</span></h2>
+    <p>Download and unpack the archive for your platform. Set JAVA_HOME to your JDK and add the archive’s directory to PATH.</p>
+    <a class="btn primary" href="https://github.com/RoiSoleil/merapi/releases/tag/latest"><span>Download Merapi</span> ↓</a>
+  </div>
+  <div class="terminal">
+    <div class="row"><div class="switch" id="tools"><button aria-pressed="true">CLI</button><button aria-pressed="false">Maven</button><button aria-pressed="false">Gradle</button></div><button id="copy">Copy</button></div>
+    <p id="hint"></p><pre><code id="snippet"></code></pre>
+    <a id="guide" href="https://github.com/RoiSoleil/merapi#use-from-the-command-line">Setup guide ↗</a>
+  </div>
+</section>
+<aside class="wrap"><b>Preview</b> <span>Keep a javac build as a reference. Some inference cases and warnings still differ.</span> <a href="https://github.com/RoiSoleil/merapi#known-limitations-of-this-preview">Known limitations ↗</a></aside>
+</main>
+<footer class="wrap row"><a href="#top"><img class="logo" src="assets/merapi-lockup.svg" alt="Merapi"></a><a href="https://github.com/RoiSoleil/merapi/blob/main/LICENSE">EPL-2.0</a><a href="https://github.com/RoiSoleil/merapi/issues">Report an issue ↗</a><a href="#top">Back to top ↑</a></footer>
+<dialog id="finder" aria-label="Find a benchmark"><div class="row"><input id="query" type="search" placeholder="Find a Java project…" aria-label="Project name" autocomplete="off"><form method="dialog"><button aria-label="Close">×</button></form></div><div id="matches"></div></dialog>
+<dialog id="movie" aria-label="Merapi"><form method="dialog"><button aria-label="Close">×</button></form><button id="full">Play full video · 1:14</button><video controls playsinline preload="none" poster="assets/poster.webp" src="assets/demo.mp4"></video></dialog>
+</body>
+</html>
