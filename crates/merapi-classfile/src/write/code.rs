@@ -187,6 +187,25 @@ impl Layout {
     }
 }
 
+enum FrameOrder<'a> {
+    Direct(std::slice::Iter<'a, Frame>, &'a Layout),
+    Sorted(std::vec::IntoIter<(u32, &'a FrameSpec)>),
+}
+
+impl<'a> Iterator for FrameOrder<'a> {
+    type Item = Result<(u32, &'a FrameSpec), WriteError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            FrameOrder::Direct(iter, lay) => {
+                let f = iter.next()?;
+                Some(lay.pos(f.label).map(|pos| (pos, &f.spec)))
+            }
+            FrameOrder::Sorted(iter) => iter.next().map(Ok),
+        }
+    }
+}
+
 fn switch_pad(pos: u32) -> u32 {
     (4 - (pos + 1) % 4) % 4
 }
@@ -630,15 +649,23 @@ impl CodeBuilder {
                     out.u1(Opcode::Lookupswitch.code());
                     out.resize(out.len() + switch_pad(pos) as usize, 0);
                     out.u4(rel(default)? as u32);
-                    let mut sorted = pairs.clone();
-                    sorted.sort_by_key(|p| p.0);
-                    if sorted.windows(2).any(|w| w[0].0 == w[1].0) {
-                        return Err(WriteError::BadInstruction);
-                    }
-                    out.u4(sorted.len() as u32);
-                    for (key, t) in &sorted {
-                        out.u4(*key as u32);
-                        out.u4(rel(t)? as u32);
+                    if pairs.windows(2).all(|w| w[0].0 < w[1].0) {
+                        out.u4(pairs.len() as u32);
+                        for (key, t) in pairs {
+                            out.u4(*key as u32);
+                            out.u4(rel(t)? as u32);
+                        }
+                    } else {
+                        let mut sorted = pairs.clone();
+                        sorted.sort_by_key(|p| p.0);
+                        if sorted.windows(2).any(|w| w[0].0 == w[1].0) {
+                            return Err(WriteError::BadInstruction);
+                        }
+                        out.u4(sorted.len() as u32);
+                        for (key, t) in &sorted {
+                            out.u4(*key as u32);
+                            out.u4(rel(t)? as u32);
+                        }
                     }
                 }
             }
@@ -692,29 +719,48 @@ impl CodeBuilder {
         })
     }
 
-    fn label_items(&self) -> Vec<usize> {
-        let mut v = vec![usize::MAX; self.next_label as usize];
-        for (k, item) in self.items.iter().enumerate() {
-            if let Item::Label(l) = item
-                && let Some(slot) = v.get_mut(l.0 as usize)
-            {
-                *slot = k;
-            }
-        }
-        v
-    }
-
-    fn compute_max_stack(&self, pool: &mut ConstantPoolBuilder) -> Result<u16, WriteError> {
+    fn compute_max_stack(
+        &self,
+        pool: &mut ConstantPoolBuilder,
+        lay: &Layout,
+    ) -> Result<u16, WriteError> {
         let n = self.items.len();
-        let label_item = self.label_items();
         let target = |l: &Label| -> Result<usize, WriteError> {
-            match label_item.get(l.0 as usize) {
-                Some(&k) if k != usize::MAX => Ok(k),
-                _ => Err(WriteError::UnboundLabel(l.0)),
-            }
+            let pos = lay.pos(*l)?;
+            Ok(lay.item_pos.partition_point(|&p| p < pos))
         };
+        if self.handlers.is_empty()
+            && !self.items.iter().any(|i| {
+                matches!(
+                    i,
+                    Item::Insn(
+                        Insn::Branch { .. } | Insn::TableSwitch { .. } | Insn::LookupSwitch { .. }
+                    )
+                )
+            })
+        {
+            let mut d = 0u32;
+            let mut max = 0u32;
+            for item in &self.items {
+                let Item::Insn(insn) = item else { continue };
+                let (pop, push) = Self::stack_delta(insn, pool)?;
+                if d < pop as u32 {
+                    return Err(WriteError::StackUnderflow);
+                }
+                d = d - pop as u32 + push as u32;
+                max = max.max(d);
+                if let Insn::Op(op) | Insn::Local { opcode: op, .. } = insn
+                    && op.is_unconditional()
+                {
+                    break;
+                }
+            }
+            return u16::try_from(max).map_err(|_| WriteError::TooMany("stack slots"));
+        }
         let mut seen = vec![0u8; n];
-        let mut work: Vec<(usize, u32)> = vec![(0, 0)];
+        let mut work: Vec<(usize, u32)> =
+            Vec::with_capacity(self.items.len().clamp(1, 64) + self.handlers.len());
+        work.push((0, 0));
         for h in &self.handlers {
             work.push((target(&h.handler)?, 1));
         }
@@ -848,7 +894,7 @@ impl CodeBuilder {
         let code_len = out.len() - code_start;
         let max_stack = match self.max_stack {
             Some(v) => v,
-            None => self.compute_max_stack(pool)?,
+            None => self.compute_max_stack(pool, &lay)?,
         };
         let max_locals = match self.max_locals {
             Some(v) => v,
@@ -995,11 +1041,29 @@ impl CodeBuilder {
         ctx: &MethodContext,
         out: &mut Rec,
     ) -> Result<(), WriteError> {
-        let mut resolved: Vec<(u32, &FrameSpec)> = frames
-            .iter()
-            .map(|f| Ok((lay.pos(f.label)?, &f.spec)))
-            .collect::<Result<_, WriteError>>()?;
-        resolved.sort_by_key(|f| f.0);
+        let sorted = {
+            let mut prev = 0u32;
+            let mut sorted = true;
+            for f in frames {
+                let pos = lay.pos(f.label)?;
+                if pos < prev {
+                    sorted = false;
+                    break;
+                }
+                prev = pos;
+            }
+            sorted
+        };
+        let ordered = if sorted {
+            FrameOrder::Direct(frames.iter(), lay)
+        } else {
+            let mut resolved: Vec<(u32, &FrameSpec)> = frames
+                .iter()
+                .map(|f| Ok((lay.pos(f.label)?, &f.spec)))
+                .collect::<Result<_, WriteError>>()?;
+            resolved.sort_by_key(|f| f.0);
+            FrameOrder::Sorted(resolved.into_iter())
+        };
         let mut unset: std::collections::HashMap<u32, &Vec<u16>, FxBuild> =
             std::collections::HashMap::default();
         for f in frames {
@@ -1017,13 +1081,14 @@ impl CodeBuilder {
             }
         };
         let needs_state = !widened.is_empty()
-            || resolved
+            || frames
                 .iter()
-                .any(|f| matches!(f.1, FrameSpec::Auto { .. }));
+                .any(|f| matches!(&f.spec, FrameSpec::Auto { .. }));
         if !needs_state {
-            out.len_u2(resolved.len(), "stack map frames")?;
+            out.len_u2(frames.len(), "stack map frames")?;
             let mut prev: i64 = -1;
-            for (pos, spec) in resolved {
+            for item in ordered {
+                let (pos, spec) = item?;
                 let delta = pos as i64 - prev - 1;
                 if delta < 0 {
                     return Err(WriteError::DuplicateFrame(pos));
@@ -1068,12 +1133,13 @@ impl CodeBuilder {
         }
         let initial = initial_locals(pool, ctx)?;
         if widened.is_empty() {
-            out.len_u2(resolved.len(), "stack map frames")?;
+            out.len_u2(frames.len(), "stack map frames")?;
             let mut prev: i64 = -1;
             let mut prev_locals = initial;
             let mut locals_buf: Vec<RT> = Vec::with_capacity(prev_locals.len().max(8));
             let mut stack_buf: Vec<RT> = Vec::with_capacity(8);
-            for (pos, spec) in resolved {
+            for item in ordered {
+                let (pos, spec) = item?;
                 let delta = pos as i64 - prev - 1;
                 if delta < 0 {
                     return Err(WriteError::DuplicateFrame(pos));
@@ -1133,8 +1199,9 @@ impl CodeBuilder {
             }
             return Ok(());
         }
-        let mut states: Vec<(u32, bool, Vec<RT>, Vec<RT>)> = Vec::with_capacity(resolved.len());
-        for (pos, spec) in &resolved {
+        let mut states: Vec<(u32, bool, Vec<RT>, Vec<RT>)> = Vec::with_capacity(frames.len());
+        for item in ordered {
+            let (pos, spec) = item?;
             let prev_locals = states.last().map_or(initial.as_slice(), |s| s.2.as_slice());
             let (full, locals, stack) = match spec {
                 FrameSpec::Auto { locals, stack } => (
@@ -1170,7 +1237,7 @@ impl CodeBuilder {
                     (false, l, Vec::new())
                 }
             };
-            states.push((*pos, full, locals, stack));
+            states.push((pos, full, locals, stack));
         }
         for &k in widened {
             let at = lay.item_pos[k] + 8;

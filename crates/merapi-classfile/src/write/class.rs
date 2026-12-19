@@ -147,10 +147,9 @@ impl ClassBuilder {
 
     pub fn to_bytes(&mut self) -> Result<Vec<u8>, WriteError> {
         let mut body = Rec::new(4096, None);
-        let with_bootstrap = self.with_bootstrap();
+        let bootstrap_at = self.bootstrap_insert();
         self.put_members(&mut body)?;
-        let attrs = with_bootstrap.as_deref().unwrap_or(&self.attributes);
-        put_attributes(&mut body, attrs, &mut self.pool, None)?;
+        put_class_attributes(&mut body, &self.attributes, bootstrap_at, &mut self.pool)?;
         self.check_pool()?;
         let mut out = Vec::with_capacity(body.len() + 64 * self.pool.len() + 10);
         self.put_header(&mut out);
@@ -162,15 +161,11 @@ impl ClassBuilder {
     pub fn begin_javac_order(&mut self, generated: u16) -> Result<JavacOrderWriter, WriteError> {
         let order = JavacOrder::new(&self.pool, generated);
         let mut body = Rec::new(4096, Some(order));
-        let with_bootstrap = self.with_bootstrap();
+        let bootstrap_at = self.bootstrap_insert();
         self.put_members(&mut body)?;
-        let attrs = with_bootstrap.as_deref().unwrap_or(&self.attributes);
+        let count = self.attributes.len() + usize::from(bootstrap_at.is_some());
         let count_at = body.len();
-        body.len_u2(attrs.len(), "attributes")?;
-        for a in attrs {
-            put_attribute(&mut body, a, &mut self.pool, None)?;
-        }
-        let count = attrs.len();
+        put_class_attributes(&mut body, &self.attributes, bootstrap_at, &mut self.pool)?;
         Ok(JavacOrderWriter {
             body,
             count_at,
@@ -204,20 +199,17 @@ impl ClassBuilder {
         Ok(out)
     }
 
-    fn with_bootstrap(&self) -> Option<Vec<Attr>> {
+    fn bootstrap_insert(&self) -> Option<usize> {
         let needs_bootstrap = !self.pool.bootstrap_methods().is_empty()
             && !self
                 .attributes
                 .iter()
                 .any(|a| matches!(a, Attr::BootstrapMethods));
         needs_bootstrap.then(|| {
-            let mut attrs = self.attributes.clone();
-            let at = attrs
+            self.attributes
                 .iter()
                 .position(|a| matches!(a, Attr::InnerClasses(_)))
-                .unwrap_or(attrs.len());
-            attrs.insert(at, Attr::BootstrapMethods);
-            attrs
+                .unwrap_or(self.attributes.len())
         })
     }
 
@@ -283,6 +275,28 @@ pub(crate) fn put_attributes(
     out.len_u2(attrs.len(), "attributes")?;
     for a in attrs {
         put_attribute(out, a, pool, ctx)?;
+    }
+    Ok(())
+}
+
+fn put_class_attributes(
+    out: &mut Rec,
+    attrs: &[Attr],
+    bootstrap_at: Option<usize>,
+    pool: &mut ConstantPoolBuilder,
+) -> Result<(), WriteError> {
+    out.len_u2(
+        attrs.len() + usize::from(bootstrap_at.is_some()),
+        "attributes",
+    )?;
+    for (i, a) in attrs.iter().enumerate() {
+        if bootstrap_at == Some(i) {
+            put_attribute(out, &Attr::BootstrapMethods, pool, None)?;
+        }
+        put_attribute(out, a, pool, None)?;
+    }
+    if bootstrap_at == Some(attrs.len()) {
+        put_attribute(out, &Attr::BootstrapMethods, pool, None)?;
     }
     Ok(())
 }
