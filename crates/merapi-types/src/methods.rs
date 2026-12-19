@@ -107,7 +107,38 @@ impl Types<'_> {
         }
     }
 
+    fn declared_method_type_arc(&self, m: MethodId) -> Arc<MethodType> {
+        self.declared_cached(m)
+            .unwrap_or_else(|| Arc::new(MethodType::new(Vec::new(), Type::Error, Vec::new())))
+    }
+
+    fn class_has_formals(&self, class: ClassId) -> bool {
+        let Ok(info) = self.model.complete(class) else {
+            return false;
+        };
+        if !info.type_params.is_empty() {
+            return true;
+        }
+        if let merapi_model::Nesting::Member { outer } = info.nesting
+            && !info.flags.contains(Flags::STATIC)
+            && !info.is_interface()
+            && self
+                .model
+                .complete(outer)
+                .is_ok_and(|outer_info| !outer_info.is_interface())
+        {
+            return self.class_has_formals(outer);
+        }
+        false
+    }
+
     pub fn method_type(&self, site: &Type, m: MethodId) -> Arc<MethodType> {
+        if matches!(
+            site,
+            Type::Error | Type::Primitive(_) | Type::Null | Type::Void
+        ) {
+            return self.declared_method_type_arc(m);
+        }
         let tracked = self.model.completion_reads_tracked();
         let plain_class = match site {
             Type::Class(c) if c.args.is_empty() && c.outer.is_none() => Some(c.class),
@@ -279,12 +310,17 @@ impl Types<'_> {
     }
 
     fn contains_equiv(&self, t: &Type, s: &Type) -> bool {
+        if t == s {
+            return true;
+        }
+        if matches!(t, Type::Wildcard(_)) {
+            return self.contains_type_equivalent(t, s, &[]) || self.is_same_type(t, s);
+        }
         self.is_same_type(t, s)
-            || (matches!(t, Type::Wildcard(_)) && self.contains_type_equivalent(t, s, &[]))
     }
 
     fn params_override_same(&self, a: &[Type], b: &[Type]) -> bool {
-        a.len() == b.len() && a.iter().zip(b).all(|(x, y)| self.contains_equiv(x, y))
+        a == b || (a.len() == b.len() && a.iter().zip(b).all(|(x, y)| self.contains_equiv(x, y)))
     }
 
     fn erasure_identity(t: &Type) -> bool {
@@ -296,8 +332,23 @@ impl Types<'_> {
         }
     }
 
+    fn strict_erasure_identity(t: &Type) -> bool {
+        match t {
+            Type::Primitive(_) | Type::Null | Type::Void => true,
+            Type::Class(c) => c.args.is_empty() && c.outer.is_none(),
+            Type::Array(e) => Self::strict_erasure_identity(e),
+            _ => false,
+        }
+    }
+
     fn params_override_sub_signature(&self, a: &[Type], b: &[Type]) -> bool {
+        if a == b {
+            return true;
+        }
         if a.len() != b.len() {
+            return false;
+        }
+        if a.iter().chain(b).all(Self::strict_erasure_identity) {
             return false;
         }
         let mut fail = None;
@@ -330,7 +381,13 @@ impl Types<'_> {
     }
 
     fn params_override_equivalent(&self, a: &[Type], b: &[Type]) -> bool {
+        if a == b {
+            return true;
+        }
         if a.len() != b.len() {
+            return false;
+        }
+        if a.iter().chain(b).all(Self::strict_erasure_identity) {
             return false;
         }
         let mut fail = None;
@@ -696,6 +753,26 @@ impl Types<'_> {
         !self.is_interface(class)
     }
 
+    fn return_type_substitutable_plain(
+        &self,
+        t_params: &[Type],
+        t_ret: &Type,
+        s_params: &[Type],
+        s_ret: &Type,
+    ) -> bool {
+        let mut w = Warner::new();
+        if self.params_override_same(t_params, s_params) {
+            self.covariant_return_type(t_ret, s_ret, &mut w)
+        } else {
+            self.covariant_return_type(t_ret, &self.erasure(s_ret), &mut w)
+        }
+    }
+
+    fn result_subtype_plain(&self, t_ret: &Type, s_ret: &Type) -> bool {
+        let mut w = Warner::new();
+        self.covariant_return_type(t_ret, s_ret, &mut w)
+    }
+
     pub fn overrides(
         &self,
         m: MethodId,
@@ -719,13 +796,55 @@ impl Types<'_> {
             return false;
         }
         let other_flags = other_info.map(|i| i.flags).unwrap_or_default();
+        let no_owner_formals = !self.model.completion_reads_tracked()
+            && !self.class_has_formals(m.class)
+            && !self.class_has_formals(other.class)
+            && !self.model.completion_reads_tracked();
+        if no_owner_formals
+            && let Some(other_info) = other_info
+            && info.type_params.is_empty()
+            && other_info.type_params.is_empty()
+        {
+            let sub = self.params_override_sub_signature(&info.params, &other_info.params);
+            if self.overridable_in_flags(other_flags, other.class, m.class)
+                && self.is_subclass(m.class, other.class)
+                && sub
+                && (!check_result
+                    || self.return_type_substitutable_plain(
+                        &info.params,
+                        &info.ret,
+                        &other_info.params,
+                        &other_info.ret,
+                    ))
+            {
+                return true;
+            }
+            let flags = info.flags;
+            if flags.contains(Flags::ABSTRACT)
+                || (!other_flags.contains(Flags::ABSTRACT) && !other_flags.contains(Flags::DEFAULT))
+                || !self.overridable_in_flags(other_flags, other.class, origin)
+                || !self.is_member_of(m, origin)
+            {
+                return false;
+            }
+            return sub && (!check_result || self.result_subtype_plain(&info.ret, &other_info.ret));
+        }
         let mut owner_types: Option<(Arc<MethodType>, Arc<MethodType>, bool)> = None;
         if self.overridable_in_flags(other_flags, other.class, m.class)
             && self.is_subclass(m.class, other.class)
         {
-            let owner_type = self.declared_type(m.class);
-            let mt = self.method_type(&owner_type, m);
-            let ot = self.method_type(&owner_type, other);
+            let (mt, ot) = if no_owner_formals {
+                (
+                    self.declared_method_type_arc(m),
+                    self.declared_method_type_arc(other),
+                )
+            } else {
+                let owner_type = self.declared_type(m.class);
+                (
+                    self.method_type(&owner_type, m),
+                    self.method_type(&owner_type, other),
+                )
+            };
             let sub = self.is_sub_signature(&mt, &ot);
             if sub && (!check_result || self.return_type_substitutable(&mt, &ot)) {
                 return true;
@@ -740,15 +859,24 @@ impl Types<'_> {
         {
             return false;
         }
-        if origin == m.class
+        if (origin == m.class || no_owner_formals)
             && !self.model.completion_reads_tracked()
             && let Some((mt, ot, sub)) = owner_types
         {
             return sub && (!check_result || self.result_subtype(&mt, &ot, &mut Warner::new()));
         }
-        let origin_type = self.declared_type(origin);
-        let mt = self.method_type(&origin_type, m);
-        let ot = self.method_type(&origin_type, other);
+        let (mt, ot) = if no_owner_formals {
+            (
+                self.declared_method_type_arc(m),
+                self.declared_method_type_arc(other),
+            )
+        } else {
+            let origin_type = self.declared_type(origin);
+            (
+                self.method_type(&origin_type, m),
+                self.method_type(&origin_type, other),
+            )
+        };
         self.is_sub_signature(&mt, &ot)
             && (!check_result || self.result_subtype(&mt, &ot, &mut Warner::new()))
     }

@@ -32,6 +32,9 @@ type ComputedMap = FxHashMap<ClassId, Computed>;
 
 type Graph = (Option<ClassId>, Vec<ClassId>);
 
+type VerdictKey = (MethodId, MethodId, ClassId, bool);
+type VerdictMap = FxHashMap<VerdictKey, (u64, bool)>;
+
 #[derive(Default)]
 pub(crate) struct BridgeCache {
     declared: Shared<Vec<M>>,
@@ -40,6 +43,39 @@ pub(crate) struct BridgeCache {
     graph: Shared<Graph>,
     saw_cycle: std::sync::atomic::AtomicBool,
     order: std::sync::OnceLock<FxHashMap<ClassId, u32>>,
+    verdicts: parking_lot::RwLock<VerdictMap>,
+    symbols: std::sync::OnceLock<(Symbol, Symbol)>,
+}
+
+impl BridgeCache {
+    pub(crate) fn overrides(
+        &self,
+        model: &Model,
+        types: &merapi_types::Types<'_>,
+        a: MethodId,
+        b: MethodId,
+        origin: ClassId,
+        check_result: bool,
+    ) -> bool {
+        if model.completion_reads_tracked() {
+            return types.overrides(a, b, origin, check_result);
+        }
+        let failures = merapi_model::transient_failures();
+        let key = (a, b, origin, check_result);
+        if let Some(&(epoch, value)) = self.verdicts.read().get(&key)
+            && epoch == failures
+        {
+            return value;
+        }
+        let value = types.overrides(a, b, origin, check_result);
+        if !model.completion_reads_tracked() && merapi_model::transient_failures() == failures {
+            let mut verdicts = self.verdicts.write();
+            if verdicts.len() < (1 << 16) || verdicts.contains_key(&key) {
+                verdicts.insert(key, (failures, value));
+            }
+        }
+        value
+    }
 }
 
 fn shared_get<V>(map: &Shared<V>, c: ClassId) -> Option<Arc<V>> {
@@ -65,6 +101,8 @@ struct Bridges<'a> {
     model: &'a Model,
     types: &'a Types<'a>,
     sources: &'a crate::enter::Sources,
+    init: Symbol,
+    clinit: Symbol,
     declared: RefCell<FxHashMap<ClassId, Arc<Vec<M>>>>,
     members: RefCell<FxHashMap<ClassId, Arc<Vec<M>>>>,
     graph: RefCell<FxHashMap<ClassId, Arc<Graph>>>,
@@ -384,7 +422,10 @@ impl Bridges<'_> {
             return found;
         }
         let failures = merapi_model::transient_failures();
-        let v = mt.overrides(a, b, origin, check_result);
+        let v = self
+            .sources
+            .bridges
+            .overrides(self.model, mt, a, b, origin, check_result);
         if merapi_model::transient_failures() == failures {
             self.verdicts.borrow_mut().insert(key, v);
         }
@@ -392,7 +433,7 @@ impl Bridges<'_> {
     }
 
     fn overrides(&self, m: &M, other: &M, origin: ClassId) -> bool {
-        if m.name != other.name || m.name.as_str() == "<init>" {
+        if m.name != other.name || m.name == self.init {
             return false;
         }
         if m.owner == other.owner && m.descriptor == other.descriptor {
@@ -455,7 +496,7 @@ impl Bridges<'_> {
     }
 
     fn overrides_checked(&self, m: &M, other: &M, origin: ClassId) -> bool {
-        if m.name != other.name || m.name.as_str() == "<init>" {
+        if m.name != other.name || m.name == self.init {
             return false;
         }
         if m.params.len() != other.params.len() {
@@ -473,10 +514,14 @@ impl Bridges<'_> {
         a == b || (a.is_reference() && b.is_reference() && self.types.is_subtype(&a, &b))
     }
 
-    fn implementation(&self, meth: &M, origin: ClassId, own: &[(M, M)]) -> Option<M> {
+    fn implementation(&self, meth: &M, origin: ClassId) -> Option<M> {
         let mut c = Some(origin);
         while let Some(id) = c {
-            let members = self.members_with_own(id, origin, own);
+            let members = if id == origin || self.translated_later(id, origin) {
+                self.declared(id)
+            } else {
+                self.members(id)
+            };
             let mut best = None;
             for cand in members.iter().filter(|m| {
                 m.name == meth.name
@@ -496,30 +541,6 @@ impl Bridges<'_> {
             c = self.superclass(id);
         }
         None
-    }
-
-    fn members_with_own<'o>(
-        &self,
-        id: ClassId,
-        origin: ClassId,
-        own: &'o [(M, M)],
-    ) -> MembersWithOwn<'o> {
-        if id == origin {
-            MembersWithOwn {
-                base: self.declared(id),
-                own,
-            }
-        } else if self.translated_later(id, origin) {
-            MembersWithOwn {
-                base: self.declared(id),
-                own: &[],
-            }
-        } else {
-            MembersWithOwn {
-                base: self.members(id),
-                own: &[],
-            }
-        }
     }
 
     fn translated_later(&self, class: ClassId, origin: ClassId) -> bool {
@@ -615,18 +636,19 @@ impl Bridges<'_> {
         for site in self.sites(origin) {
             let members = self.members(site);
             for meth in members.iter().rev() {
-                if meth.name.as_str() == "<init>"
-                    || meth.name.as_str() == "<clinit>"
-                    || meth
-                        .flags
-                        .intersects(Flags(Flags::PRIVATE.0 | Flags::STATIC.0))
-                    || meth.flags.contains(Flags::SYNTHETIC)
+                if meth.flags.intersects(Flags(
+                    Flags::PRIVATE.0 | Flags::STATIC.0 | Flags::SYNTHETIC.0,
+                )) || meth.name == self.init
+                    || meth.name == self.clinit
                     || !self.is_member_of(meth, origin)
                 {
                     continue;
                 }
+                let imp = self.implementation(meth, origin);
+                if imp.is_none() {
+                    continue;
+                }
                 let bridge = self.binary_implementation(meth, origin, &own);
-                let imp = self.implementation(meth, origin, &own);
                 let fresh = match (&bridge, &imp) {
                     (None, _) => true,
                     (Some(b), _) if b.owner == meth.owner && b.descriptor == meth.descriptor => {
@@ -703,10 +725,16 @@ pub fn bridges(
     class: ClassId,
     pos: TextSize,
 ) -> Vec<(MethodUnit, MemberRef)> {
+    let (init, clinit) = *sources
+        .bridges
+        .symbols
+        .get_or_init(|| (Symbol::intern("<init>"), Symbol::intern("<clinit>")));
     let b = Bridges {
         model,
         types,
         sources,
+        init,
+        clinit,
         declared: RefCell::new(FxHashMap::default()),
         members: RefCell::new(FxHashMap::default()),
         graph: RefCell::new(FxHashMap::default()),

@@ -55,7 +55,7 @@ struct SubSig<'t> {
     sym_plain: bool,
     sym_arity: usize,
     sym_key: &'static str,
-    sym_ty: Option<(Type, MethodType)>,
+    sym_ty: Option<(Type, std::sync::Arc<MethodType>)>,
     done: Vec<(MethodId, bool)>,
 }
 
@@ -88,9 +88,7 @@ impl<'t> SubSig<'t> {
         let (mt, sym) = (self.mt, self.sym);
         let (site, sym_ty) = self.sym_ty.get_or_insert_with(|| {
             let site = mt.declared_type(sym.class);
-            let ty = mt
-                .declared_method_type(sym)
-                .unwrap_or_else(|| (*mt.method_type(&site, sym)).clone());
+            let ty = mt.method_type(&site, sym);
             (site, ty)
         });
         let r = mt.is_sub_signature(sym_ty, &mt.method_type(site, c));
@@ -100,8 +98,25 @@ impl<'t> SubSig<'t> {
 }
 
 fn erased_params(info: &MethodInfo) -> &'static str {
-    let d = info.descriptor.as_str();
-    &d[..d.find(')').unwrap_or(d.len())]
+    let descriptor = info.descriptor;
+    ERASED_PARAMS_CACHE.with(|cache| {
+        if let Some(&key) = cache.borrow().get(&descriptor) {
+            return key;
+        }
+        let d = descriptor.as_str();
+        let key = &d[..d.find(')').unwrap_or(d.len())];
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= 4096 {
+            cache.clear();
+        }
+        cache.insert(descriptor, key);
+        key
+    })
+}
+
+thread_local! {
+    static ERASED_PARAMS_CACHE: std::cell::RefCell<rustc_hash::FxHashMap<Symbol, &'static str>> =
+        std::cell::RefCell::new(rustc_hash::FxHashMap::default());
 }
 
 fn plain(t: &Type) -> bool {
@@ -119,9 +134,11 @@ fn plain_method(m: &MethodInfo) -> bool {
 
 struct IndexedCandidate<'m> {
     name: Symbol,
+    erased: &'static str,
     cand: Meth<'m>,
     inherited: std::cell::RefCell<Option<(u64, bool)>>,
     ty: std::cell::RefCell<Option<(u64, std::sync::Arc<MethodType>)>>,
+    no_formals: std::cell::Cell<Option<bool>>,
 }
 
 struct SiteMethodTypes<'a> {
@@ -224,7 +241,14 @@ impl<'a> ClassCx<'a> {
             return true;
         }
         if let Some(mt) = self.types.mt {
-            return mt.overrides(m.id(), other.id(), origin, check_result);
+            return self.sources.bridges.overrides(
+                self.model,
+                mt,
+                m.id(),
+                other.id(),
+                origin,
+                check_result,
+            );
         }
         if self.overridable_in(other, m.owner) && self.types.is_subclass(m.owner, other.owner) {
             return self.params_in(m, m.owner) == self.params_in(other, m.owner);
@@ -1545,6 +1569,9 @@ impl<'a> ClassCx<'a> {
     }
 
     fn prune_interface_candidates<'m>(&self, discovered: Vec<Meth<'m>>) -> Vec<Meth<'m>> {
+        if discovered.len() <= 1 {
+            return discovered;
+        }
         let mut unique: Vec<Meth<'m>> = Vec::with_capacity(discovered.len());
         let mut seen = FxHashSet::default();
         for cand in discovered {
@@ -1633,6 +1660,7 @@ impl<'a> ClassCx<'a> {
                 }
                 index.push(IndexedCandidate {
                     name: m.name,
+                    erased: erased_params(m),
                     cand: Meth {
                         owner: c,
                         index: index_in_class,
@@ -1640,6 +1668,7 @@ impl<'a> ClassCx<'a> {
                     },
                     inherited: std::cell::RefCell::new(None),
                     ty: std::cell::RefCell::new(None),
+                    no_formals: std::cell::Cell::new(None),
                 });
             }
         }
@@ -1658,16 +1687,33 @@ impl<'a> ClassCx<'a> {
         types_at: Option<&SiteMethodTypes<'_>>,
     ) -> Vec<Meth<'m>> {
         let site = types_at.is_none().then(|| mt.declared_type(self.class));
-        let abs_type = match types_at {
-            Some(types) => types.get(abs.id()),
-            None => mt.method_type(site.as_ref().unwrap(), abs.id()),
-        };
         let site_interface = self.is_interface_class(self.class);
         let mut discovered: Vec<Meth<'m>> = Vec::new();
         let start = index.partition_point(|entry| entry.name < abs.info.name);
         let end = start + index[start..].partition_point(|entry| entry.name == abs.info.name);
+        let tracked = mt.model().completion_reads_tracked();
+        let abs_no_formals = !tracked && !mt.is_generic(abs.owner);
+        let abs_erased = if abs_no_formals {
+            erased_params(abs.info)
+        } else {
+            ""
+        };
+        let mut abs_type: Option<std::sync::Arc<MethodType>> = None;
         for entry in &index[start..end] {
-            let cached_path = types_at.is_some() && !mt.model().completion_reads_tracked();
+            if abs_no_formals {
+                let cand_no_formals = match entry.no_formals.get() {
+                    Some(value) => value,
+                    None => {
+                        let value = !mt.is_generic(entry.cand.owner);
+                        entry.no_formals.set(Some(value));
+                        value
+                    }
+                };
+                if cand_no_formals && entry.erased != abs_erased {
+                    continue;
+                }
+            }
+            let cached_path = types_at.is_some() && !tracked;
             let failures = merapi_model::transient_failures();
             let inherited = if cached_path {
                 let cached = {
@@ -1702,23 +1748,31 @@ impl<'a> ClassCx<'a> {
             } else {
                 None
             };
-            let equivalent = match types_at {
-                Some(types) if cached_path => match cached_ty {
-                    Some(arc) => mt.override_equivalent(&arc, &abs_type),
-                    None => {
-                        let arc = types.get(entry.cand.id());
-                        let result = mt.override_equivalent(&arc, &abs_type);
-                        if merapi_model::transient_failures() == failures {
-                            *entry.ty.borrow_mut() = Some((failures, arc.clone()));
+            let equivalent = if entry.cand.id() == abs.id() {
+                true
+            } else {
+                let abs_type = abs_type.get_or_insert_with(|| match types_at {
+                    Some(types) => types.get(abs.id()),
+                    None => mt.method_type(site.as_ref().unwrap(), abs.id()),
+                });
+                match types_at {
+                    Some(types) if cached_path => match cached_ty {
+                        Some(arc) => mt.override_equivalent(&arc, abs_type),
+                        None => {
+                            let arc = types.get(entry.cand.id());
+                            let result = mt.override_equivalent(&arc, abs_type);
+                            if merapi_model::transient_failures() == failures {
+                                *entry.ty.borrow_mut() = Some((failures, arc.clone()));
+                            }
+                            result
                         }
-                        result
-                    }
-                },
-                Some(types) => mt.override_equivalent(&types.get(entry.cand.id()), &abs_type),
-                None => mt.override_equivalent(
-                    &mt.method_type(site.as_ref().unwrap(), entry.cand.id()),
-                    &abs_type,
-                ),
+                    },
+                    Some(types) => mt.override_equivalent(&types.get(entry.cand.id()), abs_type),
+                    None => mt.override_equivalent(
+                        &mt.method_type(site.as_ref().unwrap(), entry.cand.id()),
+                        abs_type,
+                    ),
+                }
             };
             if !equivalent {
                 continue;
@@ -2122,6 +2176,8 @@ impl<'a> ClassCx<'a> {
             supertypes.insert(0, sup);
         }
         let mut inherited = rustc_hash::FxHashMap::default();
+        let mut incompat_cache = rustc_hash::FxHashMap::default();
+        let mut method_names = rustc_hash::FxHashMap::default();
         for l in 0..supertypes.len() {
             let parameterized = matches!(&supertypes[l], Type::Class(c) if !c.args.is_empty());
             if parameterized
@@ -2134,6 +2190,8 @@ impl<'a> ClassCx<'a> {
                     None,
                     &supertypes,
                     &mut inherited,
+                    &mut incompat_cache,
+                    &mut method_names,
                 )
             {
                 return out;
@@ -2148,6 +2206,8 @@ impl<'a> ClassCx<'a> {
                     None,
                     &supertypes,
                     &mut inherited,
+                    &mut incompat_cache,
+                    &mut method_names,
                 ) {
                     return out;
                 }
@@ -2341,6 +2401,8 @@ impl<'a> ClassCx<'a> {
         let site = Type::Error;
         let ecj = self.sources.options.ecj.active;
         let mut inherited = rustc_hash::FxHashMap::default();
+        let mut incompat_cache = rustc_hash::FxHashMap::default();
+        let mut method_names = rustc_hash::FxHashMap::default();
         let bound = |t: &Type| if ecj { t.clone() } else { mt.capture(t) };
         for l in 0..bounds.len() {
             for m in 0..l {
@@ -2353,6 +2415,8 @@ impl<'a> ClassCx<'a> {
                     Some(name),
                     bounds,
                     &mut inherited,
+                    &mut incompat_cache,
+                    &mut method_names,
                 ) {
                     return out;
                 }
@@ -2372,6 +2436,8 @@ impl<'a> ClassCx<'a> {
         compound: Option<TextRange>,
         roots: &[Type],
         inherited: &mut rustc_hash::FxHashMap<MethodId, (u64, bool)>,
+        incompat_cache: &mut rustc_hash::FxHashMap<(Type, Type), (u64, bool)>,
+        method_names: &mut rustc_hash::FxHashMap<ClassId, rustc_hash::FxHashMap<Symbol, Vec<u32>>>,
     ) -> bool {
         let mut closure1 = Vec::new();
         self.type_closure(mt, t1, &[], &mut closure1);
@@ -2384,8 +2450,32 @@ impl<'a> ClassCx<'a> {
         };
         for (_, t3) in &closure1 {
             for (_, t4) in &closure2 {
-                if self.direct_incompatibility(mt, out, t3, t4, site, compound, roots, inherited) {
+                let cacheable = !mt.model().completion_reads_tracked();
+                let failures = merapi_model::transient_failures();
+                if cacheable
+                    && let Some(&(epoch, _)) = incompat_cache.get(&(t3.clone(), t4.clone()))
+                    && epoch == failures
+                {
+                    continue;
+                }
+                if self.direct_incompatibility(
+                    mt,
+                    out,
+                    t3,
+                    t4,
+                    site,
+                    compound,
+                    roots,
+                    inherited,
+                    method_names,
+                ) {
                     return false;
+                }
+                if cacheable
+                    && !mt.model().completion_reads_tracked()
+                    && merapi_model::transient_failures() == failures
+                {
+                    incompat_cache.insert((t3.clone(), t4.clone()), (failures, false));
                 }
             }
         }
@@ -2422,6 +2512,7 @@ impl<'a> ClassCx<'a> {
         compound: Option<TextRange>,
         roots: &[Type],
         inherited: &mut rustc_hash::FxHashMap<MethodId, (u64, bool)>,
+        method_names: &mut rustc_hash::FxHashMap<ClassId, rustc_hash::FxHashMap<Symbol, Vec<u32>>>,
     ) -> bool {
         let pos = compound.map_or_else(|| self.class_pos(), |r| r.start());
         let common = |id1, id2, st1: &MethodType, st2: &MethodType| {
@@ -2464,13 +2555,19 @@ impl<'a> ClassCx<'a> {
         let Ok(info2) = self.model.complete(c2) else {
             return false;
         };
+        let names2 = method_names.entry(c2).or_insert_with(|| {
+            let mut map: rustc_hash::FxHashMap<Symbol, Vec<u32>> = rustc_hash::FxHashMap::default();
+            for (index, method) in info2.methods.iter().enumerate() {
+                map.entry(method.name).or_default().push(index as u32);
+            }
+            map
+        });
         let mut usable2: Option<Vec<u8>> = None;
         let mut types2: Option<Vec<Option<std::sync::Arc<MethodType>>>> = None;
-        let mut erased2s: Option<Vec<Option<Vec<Type>>>> = None;
         for (i1, s1) in info1.methods.iter().enumerate() {
-            if !info2.methods.iter().any(|s2| s2.name == s1.name) {
+            let Some(name_indices) = names2.get(&s1.name) else {
                 continue;
-            }
+            };
             let id1 = MethodId {
                 class: c1,
                 index: i1 as u32,
@@ -2486,8 +2583,9 @@ impl<'a> ClassCx<'a> {
             let mut implemented = false;
             let mut implement_checked = false;
             let mut st1 = None;
-            let mut erased1: Option<Vec<Type>> = None;
-            for (i2, s2) in info2.methods.iter().enumerate() {
+            for &i2 in name_indices {
+                let i2 = i2 as usize;
+                let s2 = &info2.methods[i2];
                 if s2.name != s1.name {
                     continue;
                 }
@@ -2531,14 +2629,12 @@ impl<'a> ClassCx<'a> {
                 let st1 = &*st1.get_or_insert_with(|| mt.method_type(t1, id1));
                 let st2 = types2[i2].get_or_insert_with(|| mt.method_type(t2, id2));
                 if !mt.override_equivalent(st1, st2) {
-                    let erased1 = erased1.get_or_insert_with(|| {
-                        s1.params.iter().map(|p| p.erasure(self.model)).collect()
-                    });
-                    let erased2s = erased2s.get_or_insert_with(|| vec![None; info2.methods.len()]);
-                    let erased2 = erased2s[i2].get_or_insert_with(|| {
-                        s2.params.iter().map(|p| p.erasure(self.model)).collect()
-                    });
-                    if erased1.as_slice() != erased2.as_slice() || common(id1, id2, st1, st2) {
+                    let same_erasure = s1
+                        .params
+                        .iter()
+                        .zip(&s2.params)
+                        .all(|(p, q)| p.erasure(self.model) == q.erasure(self.model));
+                    if !same_erasure || common(id1, id2, st1, st2) {
                         continue;
                     }
                     let p1 = mt
@@ -2972,17 +3068,6 @@ impl<'a> ClassCx<'a> {
         })
     }
 
-    fn clash_flagged(&self, index: usize) -> bool {
-        if self.clashed.borrow().contains(&index) {
-            return true;
-        }
-        let m = &self.info.methods[index];
-        let key = erased_params(m);
-        self.info.methods[..index]
-            .iter()
-            .any(|o| o.name == m.name && !o.is_constructor() && erased_params(o) == key)
-    }
-
     fn check_clashes(
         &self,
         out: &mut Vec<Diagnostic>,
@@ -2998,11 +3083,54 @@ impl<'a> ClassCx<'a> {
         if end - start < 2 {
             return;
         }
-        let cands: Vec<(MethodId, &MethodInfo)> = members[start..end]
+        let slice = &members[start..end];
+        let mut own_indices: Vec<usize> = slice
             .iter()
-            .filter(|&&(_, id, _)| id.class != self.class || !self.clash_flagged(id.index as usize))
-            .map(|&(_, id, info)| (id, info))
+            .filter_map(|&(_, id, _)| (id.class == self.class).then_some(id.index as usize))
             .collect();
+        let mut shadowed: Vec<usize> = Vec::new();
+        if !own_indices.is_empty() {
+            own_indices.sort_unstable();
+            own_indices.dedup();
+            let max_index = own_indices[own_indices.len() - 1];
+            let use_hash = own_indices.len() > 16;
+            let mut seen_hash: FxHashSet<&'static str> = FxHashSet::default();
+            let mut seen_small: Vec<&'static str> = Vec::new();
+            let mut pos_idx = 0usize;
+            for (idx, info) in self.info.methods.iter().enumerate().take(max_index + 1) {
+                if info.name != name || info.is_constructor() {
+                    continue;
+                }
+                let key = erased_params(info);
+                let seen = if use_hash {
+                    seen_hash.insert(key)
+                } else if seen_small.contains(&key) {
+                    false
+                } else {
+                    seen_small.push(key);
+                    true
+                };
+                if pos_idx < own_indices.len() && own_indices[pos_idx] == idx {
+                    if !seen {
+                        shadowed.push(idx);
+                    }
+                    pos_idx += 1;
+                }
+            }
+        }
+        let cands: Vec<(MethodId, &MethodInfo)> = {
+            let clashed = self.clashed.borrow();
+            let clashed_empty = clashed.is_empty();
+            slice
+                .iter()
+                .filter(|&&(_, id, _)| {
+                    id.class != self.class
+                        || !((!clashed_empty && clashed.contains(&(id.index as usize)))
+                            || shadowed.binary_search(&(id.index as usize)).is_ok())
+                })
+                .map(|&(_, id, info)| (id, info))
+                .collect()
+        };
         if cands.len() < 2 {
             return;
         }
