@@ -1668,17 +1668,18 @@ fn probe_invalidates_classpath_jars_modified_during_init() {
         "small-jar",
     );
     let many_dir = root.join("many-jars");
+    let many_rel = Path::new("many-jars");
     std::fs::create_dir_all(&many_dir).unwrap();
-    let mut paths: Vec<PathBuf> = Vec::with_capacity(513);
+    let mut relative_paths: Vec<PathBuf> = Vec::with_capacity(513);
     for i in 0..512 {
-        let path = many_dir.join(format!("pad{i:03}.jar"));
-        std::fs::write(&path, &before_bytes).unwrap();
-        paths.push(path);
+        let name = format!("pad{i:03}.jar");
+        std::fs::write(many_dir.join(&name), &before_bytes).unwrap();
+        relative_paths.push(many_rel.join(&name));
     }
     let many_target = many_dir.join("target.jar");
     std::fs::write(&many_target, &before_bytes).unwrap();
-    paths.push(many_target.clone());
-    let mut class_paths: Vec<&Path> = paths.iter().map(|path| path.as_path()).collect();
+    relative_paths.push(many_rel.join("target.jar"));
+    let mut class_paths: Vec<&Path> = relative_paths.iter().map(|path| path.as_path()).collect();
     class_paths.push(processors.as_path());
     let many_path = join_class_path(&class_paths);
     run_copy_lookup_probe(

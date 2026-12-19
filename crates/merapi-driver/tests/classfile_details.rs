@@ -33,6 +33,13 @@ fn strip_pool_refs(line: &str) -> String {
     }
 }
 
+fn stdout_text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .replace("\r\n", "\n")
+        .trim()
+        .to_string()
+}
+
 fn normalize(text: &str, keep_pool: bool) -> Vec<String> {
     let mut out = Vec::new();
     let mut in_pool = false;
@@ -199,7 +206,7 @@ fn class_file_details_match_javac() {
         .arg("castcheck.Q")
         .output()
         .unwrap();
-    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "CCE");
+    assert_eq!(stdout_text(&run.stdout), "CCE");
     let run = Command::new(jdk.java())
         .arg("-cp")
         .arg(work.path().join("merapi-out"))
@@ -207,7 +214,7 @@ fn class_file_details_match_javac() {
         .output()
         .unwrap();
     assert!(run.status.success());
-    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "5 fc 8 5 fc");
+    assert_eq!(stdout_text(&run.stdout), "5 fc 8 5 fc");
     let run = Command::new(jdk.java())
         .arg("-cp")
         .arg(work.path().join("merapi-out"))
@@ -215,7 +222,7 @@ fn class_file_details_match_javac() {
         .output()
         .unwrap();
     assert!(run.status.success());
-    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "5 6 o7");
+    assert_eq!(stdout_text(&run.stdout), "5 6 o7");
     let run = Command::new(jdk.java())
         .arg("-cp")
         .arg(work.path().join("merapi-out"))
@@ -224,7 +231,7 @@ fn class_file_details_match_javac() {
         .unwrap();
     assert!(run.status.success());
     assert_eq!(
-        String::from_utf8_lossy(&run.stdout).trim(),
+        stdout_text(&run.stdout),
         "2 st sty 6\n7 7 5 20\ntrue sty45 67 5"
     );
     let run = Command::new(jdk.java())
@@ -235,7 +242,7 @@ fn class_file_details_match_javac() {
         .unwrap();
     assert!(run.status.success());
     assert_eq!(
-        String::from_utf8_lossy(&run.stdout).trim(),
+        stdout_text(&run.stdout),
         "ANnull\nCMnull\nB3\n2\n1\n2\nB4\n8"
     );
     let run = Command::new(jdk.java())
@@ -246,7 +253,7 @@ fn class_file_details_match_javac() {
         .unwrap();
     assert!(run.status.success());
     assert_eq!(
-        String::from_utf8_lossy(&run.stdout).trim(),
+        stdout_text(&run.stdout),
         "1 11 100 99 6 61\n5 24\n30\n31 99 61"
     );
     let run = Command::new(jdk.java())
@@ -256,7 +263,7 @@ fn class_file_details_match_javac() {
         .output()
         .unwrap();
     assert!(run.status.success());
-    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "3 6 6");
+    assert_eq!(stdout_text(&run.stdout), "3 6 6");
     let run = Command::new(jdk.java())
         .arg("-cp")
         .arg(work.path().join("merapi-out"))
@@ -264,10 +271,7 @@ fn class_file_details_match_javac() {
         .output()
         .unwrap();
     assert!(run.status.success());
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout).trim(),
-        "4 3 5 9 7 8 x\nS3x4"
-    );
+    assert_eq!(stdout_text(&run.stdout), "4 3 5 9 7 8 x\nS3x4");
 }
 
 #[test]
