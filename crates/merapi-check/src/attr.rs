@@ -655,20 +655,27 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub fn block(&mut self, block: &ast::Block) -> Block {
+        let range = block.syntax().text_range();
+        let mut end = range.end();
+        let mut offset = range.start();
+        let mut count = 0;
+        for child in block.syntax().green().children() {
+            if let Some(node) = child.as_node() {
+                count += usize::from(ast::Stmt::can_cast(SyntaxKind::from_raw(node.kind().0)));
+                offset += node.text_len();
+            } else if let Some(token) = child.as_token() {
+                if SyntaxKind::from_raw(token.kind().0) == R_BRACE {
+                    end = offset;
+                }
+                offset += token.text_len();
+            }
+        }
         self.scopes.push(Vec::new());
-        let mut stmts = Vec::new();
+        let mut stmts = Vec::with_capacity(count);
         for s in block.statements() {
             self.stmt_into(&s, &mut stmts);
         }
         self.scopes.pop();
-        let end = block
-            .syntax()
-            .children_with_tokens()
-            .filter_map(|e| e.into_token())
-            .filter(|t| t.kind() == R_BRACE)
-            .last()
-            .map(|t| t.text_range().start())
-            .unwrap_or_else(|| block.syntax().text_range().end());
         Block { stmts, end }
     }
 
@@ -689,6 +696,17 @@ impl<'a, 'c> Attr<'a, 'c> {
         match s {
             Some(s) => {
                 self.scopes.push(Vec::new());
+                if !matches!(s, ast::Stmt::LocalVarDecl(_)) {
+                    let stmt = self.analyze_stmt(s.syntax(), |a| {
+                        merapi_model::set_read_pos(
+                            a.cx.file,
+                            u32::from(s.syntax().text_range().start()),
+                        );
+                        a.stmt(&s)
+                    });
+                    self.scopes.pop();
+                    return stmt;
+                }
                 let mut out = Vec::new();
                 self.stmt_into(&s, &mut out);
                 self.scopes.pop();
