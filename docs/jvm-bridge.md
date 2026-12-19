@@ -150,6 +150,14 @@ and the Merapi-only options removed, so the rest is javac's own logic:
   and resources written by processors are already in `-d`, and the class output directory is
   then also searched for types, as javac finds them as entered symbols.
 
+### Cached file manager
+
+`CachingJavacFileManager` uses the index for eligible class path listings and lookups.
+It delegates to javac when the index cannot reproduce the requested behavior. In particular,
+`disabled` checks `fileManager.deferClose`, `-Xlint`, `-Xlint:all` and
+`-Xlint:output-file-clash` so javac controls deferred closing and output collision checks.
+This is separate from the processor discovery probe below.
+
 ### Compilations no processor claims
 
 Javac calls a processor only when one of its supported annotation types is present on the root

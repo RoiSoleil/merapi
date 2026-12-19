@@ -1,5 +1,7 @@
 # Merapi: video script
 
+This is the transcript of the published `v0.1.0-preview.1` video. References to the README below refer to the [release snapshot](https://github.com/RoiSoleil/merapi/blob/v0.1.0-preview.1/README.md). The cold-module timings and the first 800 projects are historical. See the [current benchmark](../../README.md#performance-on-real-projects) and [current limitations](../../README.md#known-limitations-of-this-preview) before reusing these claims.
+
 Format: 1920x1080, 30 fps, about 74 s, English voice-over and burned-in captions.
 Style: dark obsidian background, lava and amber accents, code panels, motion graphics drawn in HTML/CSS.
 

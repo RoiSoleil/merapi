@@ -66,7 +66,7 @@ Done:
   - the first type of a unit also covers its imports;
   - mandatory errors are never suppressed, optional errors only with `suppressOptionalErrors`.
 
-Measured on all classes: 6799/13783 (49%), up from 6625/13783 before these warnings; 7565/13783 (54.9%) raw and 7565/13189 (57.4%) without the bytecode comparisons once flow and null analysis are ported (section 4).
+Historical full-suite measurements: 6799/13783 (49%), up from 6625/13783 before these warnings; 7565/13783 (54.9%) raw and 7565/13189 (57.4%) excluding bytecode comparisons after the initial flow and null analysis work (section 4). These are not current pass rates. Later targeted runs reached 431/433 in `MethodVerifyTest` and 271/282 in `SealedTypesTests`; the 2 and 11 remaining failures respectively compared disassembled bytecode.
 
 Out of scope (user decision, 2026-12-08): tests that compare ECJ's own disassembled bytecode (`AbstractRegressionTest.checkDisassembledClassFile`, reported as "unexpected bytecode sequence" or "Wrong contents"). `ecj` mode emits javac's bytecode, so these comparisons are not targeted; every other test is. The pass rate is reported both raw and excluding them: 6799/13783 (49.3%) raw, 6799/13189 (51.6%) without the 594 bytecode failures. Failing bytecode comparisons per class: `TypeAnnotationTest` 141, `JSR308SpecSnippetTests` 47, `RecordsRestrictedClassTest` 44, `GenericTypeTest` 39, `StackMapAttributeTest` 36, `BooleanTest` 33, `ForeachStatementTest` 30, `JSR335ClassFileTest` 27, `JEP181NestTest` 26, `InnerEmulationTest` 22, `TryStatementTest` 22, `InnerEmulationTest_1_5` 15, `SealedTypesTests` 14, `CastTest` 10, `MethodParametersAttributeTest` 10, `EnumTest` 8, `LocalEnumTest` 7, `ArrayTest` 5, `ForStatementTest` 5, `StringConcatTest` 5, `SwitchTest` 5, `LineNumberAttributeTest` 4, `NullReferenceTest` 4, `AnnotationTest` 3, `DebugAttributeTest` 3, `EnclosingMethodAttributeTest` 3, `FlowAnalysisTest` 3, `InterfaceMethodsTest` 3, `SwitchPatternTest` 3, `ConstantTest` 2, `ModuleCompilationTests` 2, `ProgrammingProblemsTest` 2, and one each in `AutoBoxingTest`, `BootstrapMethodAttributeTest`, `Compliance_1_3`, `Compliance_1_4`, `Compliance_1_5`, `Compliance_CLDC`, `Jsr14Test`, `MethodVerifyTest`, `RepeatableAnnotationTest`, `SerializableLambdaTest`, `VarargsTest`.
 
@@ -74,10 +74,7 @@ Problem ranges (`ecj_spans.rs`): javac points at one position where ECJ underlin
 
 Restricted identifiers: a type reference or declaration named `yield`, `record`, `sealed` or `permits` is `RestrictedTypeName` (`ProblemReporter.validateRestrictedKeywords`), with the Java version of the feature, and does not stop the compilation as javac's syntax error does.
 
-Next:
-
-- **Unused parameters** (`MethodScope.checkUnusedParameters`, off by default).
-- **Unnecessary `else`**, **unused labels** and **unnecessary `@SuppressWarnings` tokens** (`unusedWarningToken`).
+`ecjflow/walk.rs` checks unnecessary `else` branches and unused labels. The ECJ reporter handles `unusedWarningToken`. Check unused parameter coverage separately against `MethodScope.checkUnusedParameters` (off by default).
 
 ## 4. Null analysis (`NullReferenceTest`, `NullAnnotationTest`)
 

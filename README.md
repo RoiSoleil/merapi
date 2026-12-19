@@ -14,7 +14,7 @@
 
 Merapi is a Java compiler written in Rust that aims to be a drop-in replacement for `javac`: same command line, equivalent class files, same diagnostics, much faster.
 
-> **Preview.** Merapi is not finished. It compiles most real projects it was validated on (about 93% of the first 800 projects of the [ecj-non-regression-test](https://github.com/RoiSoleil/ecj-non-regression-test) corpus build with it, with the same test results as `javac`), but it still has known gaps. Always keep a `javac` build to compare with, and please report what fails.
+> **Preview.** Keep a `javac` build as a reference. Compare generated classes and test results, and report any differences. See [known limitations](#known-limitations-of-this-preview).
 
 ## What works
 
@@ -24,7 +24,11 @@ Merapi is a Java compiler written in Rust that aims to be a drop-in replacement 
 - Annotation processors (MapStruct, Immutables, AutoValue, Lombok…) and `-Xplugin` plug-ins such as Error Prone: they run in an embedded `javac` of your JDK, then Merapi compiles the result.
 - A `javax.tools.JavaCompiler` implementation, and a Maven compiler plug-in integration that runs Merapi, and the annotation processors, inside the Maven JVM.
 
-Merapi is typically 3 to 30 times faster than a cold `javac` on a full module.
+### Performance on real projects
+
+In the [December 19, 2026 CI run](https://github.com/RoiSoleil/ecj-non-regression-test/actions/runs/50450319105), Merapi (`f40214e1`) compiled faster than `javac` on 917 of 992 projects with comparable compilation timings. The median per-project speedup was **2.86× for compilation** and **1.31× for the full build** (995 build pairs). Peak RSS was 12.4% lower at the median across the 992 projects.
+
+Each project used the same JDK for both compilers. Of 999 projects attempted, 996 built successfully with both. Build success does not establish equivalence: 53 of the 992 timed pairs produced different class counts. Compare these online builds separately from the [warm and cold module benchmarks](PLAN.md#warm-javac-benchmark-2026-12-02).
 
 ## Requirements
 
@@ -37,16 +41,16 @@ Building from source requires Rust 1.100.1 or later. The workspace uses the stab
 Download the archive for your platform from the [releases page](https://github.com/RoiSoleil/merapi/releases) and unpack it: either a preview (`v0.1.0-preview.N`) or [`latest`](https://github.com/RoiSoleil/merapi/releases/tag/latest), rebuilt from the newest commit of `main` on every push. It contains:
 
 - `merapi` (`merapi.exe`): the compiler;
-- `javac` (`javac.exe`): the same compiler under the name `javac`, which makes it behave exactly like `javac` (messages, exit codes);
+- `javac` (`javac.exe`): the same compiler under the name `javac`, which selects `--mode=javac`;
 - `merapi-jdk.sh` (Linux and macOS): a script that builds a "JDK" whose `javac` is Merapi, for build tools that want a full JDK;
-- `lib/merapi-maven.jar`: the `merapi` compiler of the Maven compiler plug-in (it includes the native library for the archive's platform);
+- `lib/merapi-maven.jar`: the `merapi` compiler of the Maven compiler plug-in, with native libraries for the platforms built by the release workflow;
 - `lib/merapi-api.jar` and `lib/libmerapi_jni.so` (`libmerapi_jni.dylib`, `merapi_jni.dll`): Merapi as a `javax.tools.JavaCompiler` named `merapi`, for tools that load compilers through `ServiceLoader`.
 
 ## Use from the command line
 
 ```sh
 merapi -d out $(find src -name '*.java')      # Merapi-style diagnostics
-javac  -d out $(find src -name '*.java')      # the javac alias: javac-identical output
+/path/to/merapi/javac -d out $(find src -name '*.java')  # Merapi's javac alias
 ```
 
 `--mode=javac`, `--mode=ecj` and `--mode=merapi` choose the behaviour explicitly. When the output is not a terminal, diagnostics use the `javac` format.
@@ -130,11 +134,11 @@ tasks.withType<JavaCompile>().configureEach {
 
 ## Known limitations of this preview
 
-- Some generic type inference cases are still rejected (`incompatible types`, `bad return type in lambda expression`, `inference variable … has incompatible bounds`) where `javac` accepts the code.
-- Some `-Xlint` categories are missing (`this-escape`, `overloads`, `text-blocks`, `exports`, `requires-automatic`…), and the order of some warnings differs from `javac`.
-- Preview string templates (JDK 21–22) are not supported.
-- With annotation processors or plug-ins, the build is about as fast as `javac`, because the embedded `javac` does the processing.
-- The `ecj` mode is incomplete.
+- **Options and warnings.** Native compilation accepts `-Xdoclint` and `-verbose` without running doclint or printing the verbose trace. Legacy boot class path and extension directory options do not change native lookup. Coverage of `-Xlint:classfile`, `module` and `preview` is partial. See the [option table](docs/javac-options.md).
+- **Class lookup and diagnostics.** A nested class named using its binary name (`Outer$Inner`) can resolve in Merapi where `javac` rejects it depending on class loading order. Use `Outer.Inner` in source. Cyclic inheritance can also produce fewer follow-up errors. See [the M7 examples](PLAN.md#milestone-results).
+- **Annotation processing.** If the initial processor probe falls back to the full host after `init()`, initialization can run twice, repeating side effects. Processing also reduces typical speedups: the median compilation speedup was 1.59× with the Java host and 4.66× without it in the run above. See [how the probe works](docs/jvm-bridge.md#compilations-no-processor-claims).
+- **Compiler API.** Some `javax.tools` requests, including custom file managers and processor instances supplied via `setProcessors`, run through the JDK compiler. See [API fallback rules](docs/jvm-bridge.md#7-javaxtools).
+- **ECJ mode.** Diagnostics and source ranges can differ from Eclipse's compiler. Merapi targets `javac`-style bytecode even in this mode. See [ECJ compatibility](docs/ecj-mode.md).
 
 If something does not compile with Merapi but does with `javac`, rerun with `javac` to confirm, then open an issue with the first error lines and, if possible, a small reproducer.
 

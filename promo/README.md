@@ -35,7 +35,7 @@ The video (1920x1080, 30 fps, about 74 s) is published with the v0.1.0-preview.1
 [merapi-promo.mp4](https://github.com/RoiSoleil/merapi/releases/download/v0.1.0-preview.1/merapi-promo.mp4).
 `./build_video.sh` writes it to `video/merapi-promo.mp4`, which is not tracked; the poster `video/poster.png` is.
 
-- `script.md`: storyboard, narration and the source of every claim in the repository.
+- [script.md](video/script.md): storyboard, narration and sources for the preview.1 video. Its benchmark and compatibility figures are historical. See the [current performance results](../README.md#performance-on-real-projects) for the larger corpus.
 - `video.html`, `video.css`, `video.js`: the animation, rendered frame by frame in headless Chrome. Open
   `video.html?t=12.5` in a browser to see the frame at 12.5 s.
 - `make_audio.py`: narration text, Edge TTS voice-over and `timeline.json`/`timeline.js` (segment timings that drive
