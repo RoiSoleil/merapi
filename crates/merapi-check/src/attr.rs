@@ -67,6 +67,13 @@ pub struct ClassCx<'a> {
     pub(crate) implementation_cache: std::cell::RefCell<
         rustc_hash::FxHashMap<(merapi_model::MethodId, ClassId), Option<merapi_model::MethodId>>,
     >,
+    pub(crate) override_sites: std::cell::OnceCell<Vec<ClassId>>,
+    pub(crate) override_methods: std::cell::OnceCell<
+        rustc_hash::FxHashMap<
+            merapi_span::Symbol,
+            Vec<(merapi_model::MethodId, &'a merapi_model::MethodInfo)>,
+        >,
+    >,
 }
 
 impl ClassCx<'_> {
@@ -2659,6 +2666,8 @@ impl<'a> ClassCx<'a> {
             reifiable_reported: Default::default(),
             final_assigns: Default::default(),
             implementation_cache: Default::default(),
+            override_sites: Default::default(),
+            override_methods: Default::default(),
         })
     }
 

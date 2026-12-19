@@ -336,7 +336,13 @@ impl Types<'_> {
     }
 
     pub fn is_subclass(&self, class: ClassId, base: ClassId) -> bool {
-        class == base || base == self.syms.object || self.class_as_super(class, base).is_some()
+        if class == base || base == self.syms.object {
+            return true;
+        }
+        if let Some(found) = self.as_super_cache.read().get(&(class, base)) {
+            return found.is_some();
+        }
+        self.class_as_super(class, base).is_some()
     }
 
     pub fn as_outer_super(&self, t: &Type, sym: ClassId) -> Option<Type> {

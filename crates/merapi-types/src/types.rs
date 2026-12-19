@@ -73,6 +73,8 @@ pub struct Types<'m> {
     pub(crate) declared_cache: RwLock<FxHashMap<MethodId, Arc<crate::methods::MethodType>>>,
     pub(crate) method_type_cache:
         RwLock<FxHashMap<(Type, MethodId), Arc<crate::methods::MethodType>>>,
+    pub(crate) method_type_plain_cache:
+        RwLock<FxHashMap<(ClassId, MethodId), Arc<crate::methods::MethodType>>>,
     pub ecj: bool,
 }
 
@@ -116,6 +118,7 @@ impl<'m> Types<'m> {
             descriptors: DescriptorCache::default(),
             declared_cache: RwLock::new(FxHashMap::default()),
             method_type_cache: RwLock::new(FxHashMap::default()),
+            method_type_plain_cache: RwLock::new(FxHashMap::default()),
             ecj: false,
         }
     }

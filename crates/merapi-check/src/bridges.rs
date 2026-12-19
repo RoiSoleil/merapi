@@ -398,6 +398,9 @@ impl Bridges<'_> {
         if m.owner == other.owner && m.descriptor == other.descriptor {
             return true;
         }
+        if m.params.len() != other.params.len() {
+            return false;
+        }
         if let (Some(mt), Some(a), Some(b)) = (self.types.mt, m.id, other.id) {
             return self.overrides_at(mt, a, b, origin, false);
         }
@@ -455,6 +458,9 @@ impl Bridges<'_> {
         if m.name != other.name || m.name.as_str() == "<init>" {
             return false;
         }
+        if m.params.len() != other.params.len() {
+            return false;
+        }
         if let (Some(mt), Some(a), Some(b)) = (self.types.mt, m.id, other.id) {
             return a == b || self.overrides_at(mt, a, b, origin, true);
         }
@@ -472,10 +478,11 @@ impl Bridges<'_> {
         while let Some(id) = c {
             let members = self.members_with_own(id, origin, own);
             let mut best = None;
-            for cand in members
-                .iter()
-                .filter(|m| m.name == meth.name && !m.flags.intersects(Flags(Flags::SYNTHETIC.0)))
-            {
+            for cand in members.iter().filter(|m| {
+                m.name == meth.name
+                    && m.params.len() == meth.params.len()
+                    && !m.flags.intersects(Flags(Flags::SYNTHETIC.0))
+            }) {
                 if self.overrides_checked(cand, meth, origin) {
                     best = Some(cand.clone());
                     if !cand.flags.contains(Flags::ABSTRACT) {
@@ -558,7 +565,10 @@ impl Bridges<'_> {
                     own: &[],
                 }
             };
-            for cand in members.iter().filter(|m| m.name == meth.name) {
+            for cand in members
+                .iter()
+                .filter(|m| m.name == meth.name && m.descriptor == meth.descriptor)
+            {
                 if cand.owner == meth.owner && cand.descriptor == meth.descriptor {
                     return Some(cand.clone());
                 }

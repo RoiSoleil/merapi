@@ -117,6 +117,13 @@ fn plain_method(m: &MethodInfo) -> bool {
     m.type_params.is_empty() && m.params.iter().all(plain)
 }
 
+struct IndexedCandidate<'m> {
+    name: Symbol,
+    cand: Meth<'m>,
+    inherited: std::cell::RefCell<Option<(u64, bool)>>,
+    ty: std::cell::RefCell<Option<(u64, std::sync::Arc<MethodType>)>>,
+}
+
 struct SiteMethodTypes<'a> {
     mt: &'a merapi_types::Types<'a>,
     class: ClassId,
@@ -170,7 +177,7 @@ pub(crate) fn type_params_prefix(types: &crate::types::Types<'_>, tvars: &[TypeV
     format!("<{}>", types.display_list(&tvars))
 }
 
-impl ClassCx<'_> {
+impl<'a> ClassCx<'a> {
     fn is_interface_class(&self, c: ClassId) -> bool {
         self.types.is_interface(c)
     }
@@ -1516,33 +1523,56 @@ impl ClassCx<'_> {
         fn visit(
             cx: &ClassCx<'_>,
             c: ClassId,
-            path: &mut FxHashSet<ClassId>,
+            seen: &mut FxHashSet<ClassId>,
             out: &mut Vec<ClassId>,
         ) {
-            if !path.insert(c) {
+            if !seen.insert(c) {
                 return;
             }
             out.push(c);
             if let Ok(info) = cx.model.complete(c) {
                 if let Some(sup) = info.superclass_id() {
-                    visit(cx, sup, path, out);
+                    visit(cx, sup, seen, out);
                 }
-                for iface in info
-                    .interfaces
-                    .iter()
-                    .filter_map(Type::class_id)
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .rev()
-                {
-                    visit(cx, iface, path, out);
+                for iface in info.interfaces.iter().filter_map(Type::class_id).rev() {
+                    visit(cx, iface, seen, out);
                 }
             }
-            path.remove(&c);
         }
         let mut out = Vec::new();
         visit(self, site, &mut FxHashSet::default(), &mut out);
         out
+    }
+
+    fn prune_interface_candidates<'m>(&self, discovered: Vec<Meth<'m>>) -> Vec<Meth<'m>> {
+        let mut unique: Vec<Meth<'m>> = Vec::with_capacity(discovered.len());
+        let mut seen = FxHashSet::default();
+        for cand in discovered {
+            if seen.insert(cand.id()) {
+                unique.push(cand);
+            }
+        }
+        unique.reverse();
+        let mut owners: Vec<ClassId> = Vec::new();
+        let mut seen_owners = FxHashSet::default();
+        for cand in &unique {
+            if seen_owners.insert(cand.owner) {
+                owners.push(cand.owner);
+            }
+        }
+        let kept: FxHashSet<ClassId> = owners
+            .iter()
+            .copied()
+            .filter(|&c1| {
+                !owners
+                    .iter()
+                    .any(|&c2| c2 != c1 && self.types.is_subclass(c2, c1))
+            })
+            .collect();
+        unique
+            .into_iter()
+            .filter(|c| kept.contains(&c.owner))
+            .collect()
     }
 
     fn interface_candidates(&self, mt: &merapi_types::Types<'_>, abs: &Meth<'_>) -> Vec<Meth<'_>> {
@@ -1578,36 +1608,19 @@ impl ClassCx<'_> {
                 discovered.push(cand);
             }
         }
-        let mut candidates: Vec<Meth<'_>> = Vec::new();
-        for cand in discovered {
-            if !candidates.iter().any(|c| c.id() == cand.id()) {
-                candidates.insert(0, cand);
-            }
-        }
-        candidates
-            .iter()
-            .filter(|c1| {
-                !candidates
-                    .iter()
-                    .any(|c2| c2.owner != c1.owner && self.types.is_subclass(c2.owner, c1.owner))
-            })
-            .map(|c| Meth {
-                owner: c.owner,
-                index: c.index,
-                info: c.info,
-            })
-            .collect()
+        self.prune_interface_candidates(discovered)
     }
 
     fn interface_candidate_index(
         &self,
-        site: ClassId,
         names: &FxHashSet<Symbol>,
-    ) -> Option<Vec<(Symbol, Meth<'_>)>> {
+        closure: &[ClassId],
+    ) -> Option<Vec<IndexedCandidate<'a>>> {
         let failures = merapi_model::transient_failures();
-        let mut index: Vec<(Symbol, Meth<'_>)> = Vec::new();
-        for c in self.members_closure_order(site) {
-            let Ok(info) = self.model.complete(c) else {
+        let model: &'a merapi_model::Model = self.model;
+        let mut index: Vec<IndexedCandidate<'a>> = Vec::new();
+        for &c in closure {
+            let Ok(info) = model.complete(c) else {
                 continue;
             };
             for (index_in_class, m) in info.methods.iter().enumerate().rev() {
@@ -1618,20 +1631,22 @@ impl ClassCx<'_> {
                 {
                     continue;
                 }
-                index.push((
-                    m.name,
-                    Meth {
+                index.push(IndexedCandidate {
+                    name: m.name,
+                    cand: Meth {
                         owner: c,
                         index: index_in_class,
                         info: m,
                     },
-                ));
+                    inherited: std::cell::RefCell::new(None),
+                    ty: std::cell::RefCell::new(None),
+                });
             }
         }
         if merapi_model::transient_failures() != failures {
             return None;
         }
-        index.sort_by_key(|&(name, _)| name);
+        index.sort_by_key(|entry| entry.name);
         Some(index)
     }
 
@@ -1639,7 +1654,7 @@ impl ClassCx<'_> {
         &self,
         mt: &merapi_types::Types<'_>,
         abs: &Meth<'_>,
-        index: &[(Symbol, Meth<'m>)],
+        index: &[IndexedCandidate<'m>],
         types_at: Option<&SiteMethodTypes<'_>>,
     ) -> Vec<Meth<'m>> {
         let site = types_at.is_none().then(|| mt.declared_type(self.class));
@@ -1649,51 +1664,79 @@ impl ClassCx<'_> {
         };
         let site_interface = self.is_interface_class(self.class);
         let mut discovered: Vec<Meth<'m>> = Vec::new();
-        let start = index.partition_point(|&(name, _)| name < abs.info.name);
-        let end = start + index[start..].partition_point(|&(name, _)| name == abs.info.name);
-        for (_, cand) in &index[start..end] {
-            if !mt.is_inherited_in(cand.id(), self.class) {
-                continue;
-            }
-            let cand_type = match types_at {
-                Some(types) => types.get(cand.id()),
-                None => mt.method_type(site.as_ref().unwrap(), cand.id()),
+        let start = index.partition_point(|entry| entry.name < abs.info.name);
+        let end = start + index[start..].partition_point(|entry| entry.name == abs.info.name);
+        for entry in &index[start..end] {
+            let cached_path = types_at.is_some() && !mt.model().completion_reads_tracked();
+            let failures = merapi_model::transient_failures();
+            let inherited = if cached_path {
+                let cached = {
+                    let cached = entry.inherited.borrow();
+                    match *cached {
+                        Some((epoch, value)) if epoch == failures => Some(value),
+                        _ => None,
+                    }
+                };
+                match cached {
+                    Some(value) => value,
+                    None => {
+                        let value = mt.is_inherited_in(entry.cand.id(), self.class);
+                        if merapi_model::transient_failures() == failures {
+                            *entry.inherited.borrow_mut() = Some((failures, value));
+                        }
+                        value
+                    }
+                }
+            } else {
+                mt.is_inherited_in(entry.cand.id(), self.class)
             };
-            if !mt.override_equivalent(&cand_type, &abs_type) {
+            if !inherited {
                 continue;
             }
-            if !site_interface && !self.is_interface_class(cand.owner) {
+            let cached_ty = if cached_path {
+                let cached = entry.ty.borrow();
+                match &*cached {
+                    Some((epoch, arc)) if *epoch == failures => Some(arc.clone()),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            let equivalent = match types_at {
+                Some(types) if cached_path => match cached_ty {
+                    Some(arc) => mt.override_equivalent(&arc, &abs_type),
+                    None => {
+                        let arc = types.get(entry.cand.id());
+                        let result = mt.override_equivalent(&arc, &abs_type);
+                        if merapi_model::transient_failures() == failures {
+                            *entry.ty.borrow_mut() = Some((failures, arc.clone()));
+                        }
+                        result
+                    }
+                },
+                Some(types) => mt.override_equivalent(&types.get(entry.cand.id()), &abs_type),
+                None => mt.override_equivalent(
+                    &mt.method_type(site.as_ref().unwrap(), entry.cand.id()),
+                    &abs_type,
+                ),
+            };
+            if !equivalent {
+                continue;
+            }
+            if !site_interface && !self.is_interface_class(entry.cand.owner) {
                 return vec![Meth {
-                    owner: cand.owner,
-                    index: cand.index,
-                    info: cand.info,
+                    owner: entry.cand.owner,
+                    index: entry.cand.index,
+                    info: entry.cand.info,
                 }];
             }
             discovered.push(Meth {
-                owner: cand.owner,
-                index: cand.index,
-                info: cand.info,
+                owner: entry.cand.owner,
+                index: entry.cand.index,
+                info: entry.cand.info,
             });
         }
-        let mut candidates: Vec<Meth<'m>> = Vec::new();
-        for cand in discovered {
-            if !candidates.iter().any(|c| c.id() == cand.id()) {
-                candidates.insert(0, cand);
-            }
-        }
-        candidates
-            .iter()
-            .filter(|c1| {
-                !candidates
-                    .iter()
-                    .any(|c2| c2.owner != c1.owner && self.types.is_subclass(c2.owner, c1.owner))
-            })
-            .map(|c| Meth {
-                owner: c.owner,
-                index: c.index,
-                info: c.info,
-            })
-            .collect()
+        self.prune_interface_candidates(discovered)
     }
 
     fn default_provides_javac(&self, mt: &merapi_types::Types<'_>, abs: &Meth<'_>) -> bool {
@@ -2078,6 +2121,7 @@ impl ClassCx<'_> {
         {
             supertypes.insert(0, sup);
         }
+        let mut inherited = rustc_hash::FxHashMap::default();
         for l in 0..supertypes.len() {
             let parameterized = matches!(&supertypes[l], Type::Class(c) if !c.args.is_empty());
             if parameterized
@@ -2089,6 +2133,7 @@ impl ClassCx<'_> {
                     &site,
                     None,
                     &supertypes,
+                    &mut inherited,
                 )
             {
                 return out;
@@ -2102,6 +2147,7 @@ impl ClassCx<'_> {
                     &site,
                     None,
                     &supertypes,
+                    &mut inherited,
                 ) {
                     return out;
                 }
@@ -2294,6 +2340,7 @@ impl ClassCx<'_> {
         }
         let site = Type::Error;
         let ecj = self.sources.options.ecj.active;
+        let mut inherited = rustc_hash::FxHashMap::default();
         let bound = |t: &Type| if ecj { t.clone() } else { mt.capture(t) };
         for l in 0..bounds.len() {
             for m in 0..l {
@@ -2305,6 +2352,7 @@ impl ClassCx<'_> {
                     &site,
                     Some(name),
                     bounds,
+                    &mut inherited,
                 ) {
                     return out;
                 }
@@ -2323,6 +2371,7 @@ impl ClassCx<'_> {
         site: &Type,
         compound: Option<TextRange>,
         roots: &[Type],
+        inherited: &mut rustc_hash::FxHashMap<MethodId, (u64, bool)>,
     ) -> bool {
         let mut closure1 = Vec::new();
         self.type_closure(mt, t1, &[], &mut closure1);
@@ -2335,7 +2384,7 @@ impl ClassCx<'_> {
         };
         for (_, t3) in &closure1 {
             for (_, t4) in &closure2 {
-                if self.direct_incompatibility(mt, out, t3, t4, site, compound, roots) {
+                if self.direct_incompatibility(mt, out, t3, t4, site, compound, roots, inherited) {
                     return false;
                 }
             }
@@ -2372,6 +2421,7 @@ impl ClassCx<'_> {
         site: &Type,
         compound: Option<TextRange>,
         roots: &[Type],
+        inherited: &mut rustc_hash::FxHashMap<MethodId, (u64, bool)>,
     ) -> bool {
         let pos = compound.map_or_else(|| self.class_pos(), |r| r.start());
         let common = |id1, id2, st1: &MethodType, st2: &MethodType| {
@@ -2380,7 +2430,7 @@ impl ClassCx<'_> {
         let (Some(c1), Some(c2)) = (t1.class_id(), t2.class_id()) else {
             return false;
         };
-        let usable = |id: MethodId, m: &MethodInfo| {
+        let mut usable = |id: MethodId, m: &MethodInfo| {
             !m.is_constructor()
                 && !m.is_static_init()
                 && !m.flags.contains(Flags::SYNTHETIC)
@@ -2391,8 +2441,21 @@ impl ClassCx<'_> {
                                 .model
                                 .complete(id.class)
                                 .is_ok_and(|i| i.is_interface()))
-                } else {
+                } else if mt.model().completion_reads_tracked() {
                     mt.is_inherited_in(id, self.class)
+                } else {
+                    let failures = merapi_model::transient_failures();
+                    if let Some(&(epoch, value)) = inherited.get(&id)
+                        && epoch == failures
+                    {
+                        value
+                    } else {
+                        let value = mt.is_inherited_in(id, self.class);
+                        if merapi_model::transient_failures() == failures {
+                            inherited.insert(id, (failures, value));
+                        }
+                        value
+                    }
                 }
         };
         let Ok(info1) = self.model.complete(c1) else {
@@ -2446,6 +2509,9 @@ impl ClassCx<'_> {
                     _ => true,
                 };
                 if !ok2 {
+                    continue;
+                }
+                if s1.params.len() != s2.params.len() {
                     continue;
                 }
                 if !implement_checked {
@@ -2715,7 +2781,8 @@ impl ClassCx<'_> {
         let mut reported: Vec<(Symbol, Vec<Type>)> = Vec::new();
         let mut seen = FxHashSet::default();
         let mut default_methods: Vec<Meth<'_>> = Vec::new();
-        for c in self.members_closure_order(self.class) {
+        let closure = self.members_closure_order(self.class);
+        for &c in &closure {
             let Ok(info) = self.model.complete(c) else {
                 continue;
             };
@@ -2739,7 +2806,7 @@ impl ClassCx<'_> {
         }
         let index = if default_methods.len() > 2 {
             let names: FxHashSet<Symbol> = default_methods.iter().map(|m| m.info.name).collect();
-            self.interface_candidate_index(self.class, &names)
+            self.interface_candidate_index(&names, &closure)
         } else {
             None
         };
@@ -2811,19 +2878,47 @@ impl ClassCx<'_> {
         out
     }
 
-    fn sites_for_override(&self) -> Vec<ClassId> {
-        let mut sites = Vec::new();
-        for (i, t) in self.superclass_chain(self.class).into_iter().enumerate() {
-            if i > 0 && !sites.contains(&t) {
-                sites.push(t);
-            }
-            for d in self.direct_interfaces(t) {
-                if !sites.contains(&d) {
-                    sites.push(d);
+    fn sites_for_override(&self) -> &[ClassId] {
+        self.override_sites.get_or_init(|| {
+            let mut sites = Vec::new();
+            let mut seen = FxHashSet::default();
+            for (i, t) in self.superclass_chain(self.class).into_iter().enumerate() {
+                if i > 0 && seen.insert(t) {
+                    sites.push(t);
+                }
+                for d in self.direct_interfaces(t) {
+                    if seen.insert(d) {
+                        sites.push(d);
+                    }
                 }
             }
-        }
-        sites
+            sites
+        })
+    }
+
+    fn override_methods_by_name(
+        &self,
+    ) -> &rustc_hash::FxHashMap<Symbol, Vec<(MethodId, &'a MethodInfo)>> {
+        self.override_methods.get_or_init(|| {
+            let model: &'a merapi_model::Model = self.model;
+            let mut index: rustc_hash::FxHashMap<Symbol, Vec<(MethodId, &'a MethodInfo)>> =
+                rustc_hash::FxHashMap::default();
+            for &site in self.sites_for_override() {
+                let Ok(info) = model.complete(site) else {
+                    continue;
+                };
+                for (oindex, other) in info.methods.iter().enumerate() {
+                    index.entry(other.name).or_default().push((
+                        MethodId {
+                            class: site,
+                            index: oindex as u32,
+                        },
+                        other,
+                    ));
+                }
+            }
+            index
+        })
     }
 
     fn clash_members(&self, mt: &merapi_types::Types<'_>) -> &[(Symbol, MethodId, &MethodInfo)] {
@@ -3123,23 +3218,14 @@ impl ClassCx<'_> {
                 accessor,
             );
         }
-        let sites = if self.sources.options.ecj.active {
-            Vec::new()
-        } else {
-            self.sites_for_override()
-        };
-        for site in sites {
-            let Ok(sinfo) = self.model.complete(site) else {
-                continue;
-            };
-            for (oindex, other) in sinfo.methods.iter().enumerate() {
-                if other.name != minfo.name {
-                    continue;
-                }
+        if !self.sources.options.ecj.active
+            && let Some(methods) = self.override_methods_by_name().get(&minfo.name)
+        {
+            for &(id, other_info) in methods {
                 let other = Meth {
-                    owner: site,
-                    index: oindex,
-                    info: other,
+                    owner: id.class,
+                    index: id.index as usize,
+                    info: other_info,
                 };
                 let overrides = match &mut sub {
                     Some(sub) => {
@@ -3148,11 +3234,7 @@ impl ClassCx<'_> {
                     }
                     None => self.overrides(&m, &other, self.class),
                 };
-                let skipped = if self.sources.options.ecj.active {
-                    Flags::ABSTRACT
-                } else {
-                    Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0)
-                };
+                let skipped = Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0);
                 if overrides && !other.info.flags.intersects(skipped) {
                     self.check_override_pair(&mut out, pos, &m, &other, None);
                 }
