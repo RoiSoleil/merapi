@@ -281,7 +281,7 @@ fn load_source(
                 .arg(e.to_string()),
         )
     })?;
-    Ok(match charset.decode(&bytes) {
+    Ok(match charset.decode_source(&bytes) {
         Ok(text) => (sources.add(path.to_path_buf(), text), None),
         Err(unmappable) => {
             let valid = charset

@@ -641,21 +641,18 @@ fn compile(
         paths
             .par_iter()
             .map(|path| {
-                std::fs::read(path).map(|bytes| match charset.decode(&bytes) {
-                    Ok(text) => Ok(std::sync::Arc::<str>::from(text)),
-                    Err(unmappable) => Err((bytes, unmappable)),
-                })
+                std::fs::read(path)
+                    .map(|bytes| charset.decode_source(&bytes).map_err(|e| (bytes, e)))
             })
             .collect()
     };
     let mut status = ExitCode::Ok;
-    let mut files = Vec::new();
-    for (path, read) in paths.iter().zip(loaded) {
-        let shown = merapi_diag::display_path(path);
+    let mut files = Vec::with_capacity(paths.len());
+    for (path, read) in paths.into_iter().zip(loaded) {
         let diagnostic = match read {
             Ok(decoded) => match decoded {
                 Ok(text) => {
-                    files.push(sources.add(path.clone(), text));
+                    files.push(sources.add(path, text));
                     continue;
                 }
                 Err((bytes, unmappable)) => {
@@ -664,7 +661,8 @@ fn compile(
                         .unwrap_or_default();
                     let offset = merapi_span::TextSize::of(valid.as_str());
                     let lossy = charset.decode_lossy(&bytes);
-                    let file = sources.add(path.clone(), lossy);
+                    let shown = merapi_diag::display_path(&path);
+                    let file = sources.add(path, lossy);
                     let span = merapi_span::Span::new(file, merapi_span::TextRange::empty(offset));
                     let diagnostic = Diagnostic::error(messages::UNMAPPABLE_CHARACTER)
                         .arg(format!("{:X}", unmappable.byte))
@@ -679,10 +677,10 @@ fn compile(
                 }
             },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                Diagnostic::error(messages::FILE_NOT_FOUND).arg(shown)
+                Diagnostic::error(messages::FILE_NOT_FOUND).arg(merapi_diag::display_path(&path))
             }
             Err(error) => Diagnostic::error(messages::ERROR_READING_FILE)
-                .arg(shown)
+                .arg(merapi_diag::display_path(&path))
                 .arg(error.to_string()),
         };
         let _ = write!(out.stderr, "{}", emitter.emit(&diagnostic, sources));

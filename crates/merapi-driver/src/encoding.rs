@@ -164,6 +164,20 @@ impl Charset {
         }
     }
 
+    fn utf8(bytes: &[u8]) -> Result<&str, Unmappable> {
+        std::str::from_utf8(bytes).map_err(|error| Unmappable {
+            byte: bytes[error.valid_up_to()],
+            offset: error.valid_up_to(),
+        })
+    }
+
+    pub(crate) fn decode_source(self, bytes: &[u8]) -> Result<std::sync::Arc<str>, Unmappable> {
+        match self {
+            Charset::Utf8 => Self::utf8(bytes).map(Into::into),
+            _ => self.decode(bytes).map(Into::into),
+        }
+    }
+
     pub fn decode(self, bytes: &[u8]) -> Result<String, Unmappable> {
         match self {
             Charset::Latin1 => Ok(bytes.iter().map(|b| char::from(*b)).collect()),
@@ -174,13 +188,7 @@ impl Charset {
                 }),
                 None => Ok(bytes.iter().map(|b| char::from(*b)).collect()),
             },
-            Charset::Utf8 => match std::str::from_utf8(bytes) {
-                Ok(text) => Ok(text.to_string()),
-                Err(error) => Err(Unmappable {
-                    byte: bytes[error.valid_up_to()],
-                    offset: error.valid_up_to(),
-                }),
-            },
+            Charset::Utf8 => Self::utf8(bytes).map(str::to_owned),
             Charset::Utf16 => {
                 let (encoding, bom) = utf16_encoding(bytes);
                 Charset::Other(encoding)
