@@ -1,12 +1,15 @@
 use std::borrow::Cow;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use memmap2::Mmap;
+use rustc_hash::FxHashMap;
 
 use crate::decompress;
 use crate::error::{Error, Result};
 use crate::mutf8;
+use crate::zip::Fingerprint;
 
 pub const MAGIC: u32 = 0xCAFE_DADA;
 pub(crate) const MAX_RESOURCE_SIZE: u64 = i32::MAX as u64;
@@ -106,11 +109,86 @@ pub struct PackageLink<'a> {
     pub has_resources: bool,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct PackageLinkEntry {
+    pub(crate) module: u32,
+    pub(crate) has_resources: bool,
+}
+
+struct CachedImage {
+    fingerprint: Fingerprint,
+    image: Arc<JImage>,
+    used: u64,
+}
+
+#[derive(Default)]
+struct ImageCache {
+    paths: FxHashMap<PathBuf, CachedImage>,
+    tick: u64,
+}
+
+static IMAGE_CACHE: OnceLock<Mutex<ImageCache>> = OnceLock::new();
+const IMAGE_CACHE_PATHS: usize = 4;
+
+fn image_cache() -> &'static Mutex<ImageCache> {
+    IMAGE_CACHE.get_or_init(|| Mutex::new(ImageCache::default()))
+}
+
+fn cache_image(path: &Path, fingerprint: Option<Fingerprint>, image: &Arc<JImage>) {
+    let Some(fingerprint) = fingerprint else {
+        return;
+    };
+    let after = std::fs::metadata(path)
+        .ok()
+        .and_then(|metadata| Fingerprint::of(&metadata));
+    if after != Some(fingerprint) {
+        return;
+    }
+    let Ok(mut cache) = image_cache().lock() else {
+        return;
+    };
+    cache.tick = cache.tick.wrapping_add(1);
+    let tick = cache.tick;
+    if cache
+        .paths
+        .get(path)
+        .is_some_and(|entry| entry.fingerprint != fingerprint)
+    {
+        cache.paths.remove(path);
+    }
+    if let Some(entry) = cache.paths.get_mut(path) {
+        entry.used = tick;
+        entry.image = image.clone();
+    } else {
+        cache.paths.insert(
+            path.to_path_buf(),
+            CachedImage {
+                fingerprint,
+                image: image.clone(),
+                used: tick,
+            },
+        );
+    }
+    while cache.paths.len() > IMAGE_CACHE_PATHS {
+        let Some(oldest) = cache
+            .paths
+            .iter()
+            .min_by_key(|(_, entry)| entry.used)
+            .map(|(path, _)| path.clone())
+        else {
+            break;
+        };
+        cache.paths.remove(&oldest);
+    }
+}
+
 pub struct JImage {
     path: PathBuf,
     map: Mmap,
     order: ByteOrder,
     header: Header,
+    packages_cache: OnceLock<std::result::Result<Vec<Box<str>>, Error>>,
+    package_links: Mutex<FxHashMap<Box<str>, Arc<Vec<PackageLinkEntry>>>>,
 }
 
 impl std::fmt::Debug for JImage {
@@ -129,6 +207,31 @@ impl JImage {
         let file = File::open(path).map_err(|e| Error::io(path, e))?;
         let map = unsafe { Mmap::map(&file) }.map_err(|e| Error::io(path, e))?;
         JImage::from_map(path, map)
+    }
+
+    pub(crate) fn open_shared(path: &Path) -> Result<Arc<JImage>> {
+        let fingerprint = std::fs::metadata(path)
+            .ok()
+            .and_then(|metadata| Fingerprint::of(&metadata));
+        if let Some(fingerprint) = fingerprint
+            && let Ok(mut cache) = image_cache().lock()
+        {
+            cache.tick = cache.tick.wrapping_add(1);
+            let tick = cache.tick;
+            if cache
+                .paths
+                .get(path)
+                .is_some_and(|entry| entry.fingerprint == fingerprint)
+            {
+                let entry = cache.paths.get_mut(path).unwrap();
+                entry.used = tick;
+                return Ok(entry.image.clone());
+            }
+            cache.paths.remove(path);
+        }
+        let image = Arc::new(JImage::open(path)?);
+        cache_image(path, fingerprint, &image);
+        Ok(image)
     }
 
     fn from_map(path: &Path, map: Mmap) -> Result<JImage> {
@@ -171,6 +274,8 @@ impl JImage {
             map,
             order,
             header,
+            packages_cache: OnceLock::new(),
+            package_links: Mutex::new(FxHashMap::default()),
         })
     }
 
@@ -284,12 +389,62 @@ impl JImage {
     }
 
     pub fn find_resource(&self, module: &str, path: &str) -> Result<Option<Location<'_>>> {
-        let mut name = Vec::with_capacity(module.len() + path.len() + 2);
-        name.push(b'/');
-        name.extend_from_slice(&mutf8::encode(module));
-        name.push(b'/');
-        name.extend_from_slice(&mutf8::encode(path));
-        self.find_bytes(&name)
+        let module = mutf8::encode(module);
+        let path = mutf8::encode(path);
+        let len = module.len() + path.len() + 2;
+        if len <= 256 {
+            let mut name = [0u8; 256];
+            name[0] = b'/';
+            name[1..1 + module.len()].copy_from_slice(&module);
+            name[1 + module.len()] = b'/';
+            name[2 + module.len()..len].copy_from_slice(&path);
+            self.find_bytes(&name[..len])
+        } else {
+            let mut name = Vec::with_capacity(len);
+            name.push(b'/');
+            name.extend_from_slice(&module);
+            name.push(b'/');
+            name.extend_from_slice(&path);
+            self.find_bytes(&name)
+        }
+    }
+
+    pub(crate) fn find_class_resource(
+        &self,
+        module: &str,
+        internal_name: &str,
+        preview: bool,
+    ) -> Result<Option<Location<'_>>> {
+        let module = mutf8::encode(module);
+        let internal_name = mutf8::encode(internal_name);
+        let prefix: &[u8] = if preview { b"META-INF/preview/" } else { b"" };
+        let len = module.len() + internal_name.len() + prefix.len() + 8;
+        if len <= 256 {
+            let mut name = [0u8; 256];
+            let mut at = 0;
+            name[at] = b'/';
+            at += 1;
+            name[at..at + module.len()].copy_from_slice(&module);
+            at += module.len();
+            name[at] = b'/';
+            at += 1;
+            name[at..at + prefix.len()].copy_from_slice(prefix);
+            at += prefix.len();
+            name[at..at + internal_name.len()].copy_from_slice(&internal_name);
+            at += internal_name.len();
+            name[at..at + 6].copy_from_slice(b".class");
+            at += 6;
+            self.find_bytes(&name[..at])
+        } else {
+            let mut name = Vec::with_capacity(len);
+            name.push(b'/');
+            name.extend_from_slice(&module);
+            name.push(b'/');
+            name.extend_from_slice(prefix);
+            name.extend_from_slice(&internal_name);
+            name.extend_from_slice(b".class");
+            self.find_bytes(&name)
+        }
     }
 
     pub fn read(&self, location: &Location<'_>) -> Result<Cow<'_, [u8]>> {
@@ -372,17 +527,47 @@ impl JImage {
     }
 
     pub fn packages(&self) -> Result<Vec<Cow<'_, str>>> {
+        let cached = self
+            .packages_cache
+            .get_or_init(|| self.compute_packages())
+            .as_ref()
+            .map_err(Error::duplicate)?;
+        Ok(cached
+            .iter()
+            .map(|package| Cow::Borrowed(package.as_ref()))
+            .collect())
+    }
+
+    fn compute_packages(&self) -> Result<Vec<Box<str>>> {
         let children = self.directory("/packages")?.unwrap_or_default();
         let mut out = Vec::with_capacity(children.len());
         for child in &children {
             if child.kind()? == LocationKind::PackagesDir {
-                out.push(child.base()?);
+                out.push(child.base()?.into_owned().into_boxed_str());
             }
         }
         Ok(out)
     }
 
-    pub fn package_links(&self, package: &str) -> Result<Vec<PackageLink<'_>>> {
+    pub(crate) fn package_link_entries(&self, package: &str) -> Result<Arc<Vec<PackageLinkEntry>>> {
+        if let Some(entries) = self
+            .package_links
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(package)
+            .cloned()
+        {
+            return Ok(entries);
+        }
+        let entries = Arc::new(self.compute_package_link_entries(package)?);
+        self.package_links
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(package.into(), entries.clone());
+        Ok(entries)
+    }
+
+    fn compute_package_link_entries(&self, package: &str) -> Result<Vec<PackageLinkEntry>> {
         let mut name = String::with_capacity(package.len() + 10);
         name.push_str("/packages/");
         name.push_str(package);
@@ -410,11 +595,23 @@ impl JImage {
                 (true, flags == 0)
             };
             if normal {
-                links.push(PackageLink {
-                    module: self.string(module)?,
+                links.push(PackageLinkEntry {
+                    module,
                     has_resources,
                 });
             }
+        }
+        Ok(links)
+    }
+
+    pub fn package_links(&self, package: &str) -> Result<Vec<PackageLink<'_>>> {
+        let entries = self.package_link_entries(package)?;
+        let mut links = Vec::with_capacity(entries.len());
+        for entry in entries.iter() {
+            links.push(PackageLink {
+                module: self.string(entry.module)?,
+                has_resources: entry.has_resources,
+            });
         }
         Ok(links)
     }
@@ -452,7 +649,20 @@ impl JImage {
 }
 
 fn memchr_zero(bytes: &[u8]) -> Option<usize> {
-    bytes.iter().position(|&b| b == 0)
+    let (chunks, remainder) = bytes.as_chunks::<8>();
+    let mut offset = 0usize;
+    for chunk in chunks {
+        let word = u64::from_ne_bytes(*chunk);
+        if word.wrapping_sub(0x0101_0101_0101_0101) & !word & 0x8080_8080_8080_8080 != 0 {
+            for (i, &b) in chunk.iter().enumerate() {
+                if b == 0 {
+                    return Some(offset + i);
+                }
+            }
+        }
+        offset += 8;
+    }
+    remainder.iter().position(|&b| b == 0).map(|i| offset + i)
 }
 
 #[derive(Clone, Copy)]
@@ -495,6 +705,10 @@ impl<'a> Location<'a> {
 
     pub fn extension(&self) -> Result<Cow<'a, str>> {
         self.attribute_string(ATTRIBUTE_EXTENSION)
+    }
+
+    pub(crate) fn has_extension(&self, extension: &str) -> Result<bool> {
+        Ok(mutf8::decode(self.attribute_bytes(ATTRIBUTE_EXTENSION)?).as_ref() == extension)
     }
 
     pub fn content_offset(&self) -> u64 {

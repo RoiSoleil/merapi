@@ -2,8 +2,11 @@ use std::borrow::Cow;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::SystemTime;
 
 use memmap2::Mmap;
+use rustc_hash::FxHashMap;
 
 use crate::error::{Error, Result};
 
@@ -18,10 +21,163 @@ const LOCAL_SIGNATURE: u32 = 0x0403_4b50;
 const CENTRAL_HEADER_SIZE: usize = 46;
 const LOCAL_HEADER_SIZE: usize = 30;
 const MAX_ENTRY_SIZE: u64 = i32::MAX as u64;
+const PROBE_TAIL: usize = 4096;
+const ZIP_CACHE_BYTES: usize = 16 * 1024 * 1024;
+const ZIP_CACHE_PATHS: usize = 256;
 
 enum Storage {
     Mapped(Mmap),
-    File { file: File, central: Vec<u8> },
+    File { file: File, central: Arc<Vec<u8>> },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Fingerprint {
+    len: u64,
+    modified: Option<SystemTime>,
+    created: Option<SystemTime>,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(unix)]
+    ctime: i64,
+    #[cfg(unix)]
+    ctime_nsec: i64,
+}
+
+impl Fingerprint {
+    pub(crate) fn of(metadata: &std::fs::Metadata) -> Option<Fingerprint> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let ino = metadata.ino();
+            let ctime = metadata.ctime();
+            if ino == 0 || ctime == 0 {
+                return None;
+            }
+            Some(Fingerprint {
+                len: metadata.len(),
+                modified: metadata.modified().ok(),
+                created: metadata.created().ok(),
+                dev: metadata.dev(),
+                ino,
+                ctime,
+                ctime_nsec: metadata.ctime_nsec(),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = metadata;
+            None
+        }
+    }
+}
+
+struct CachedCentral {
+    fingerprint: Fingerprint,
+    central: Arc<Vec<u8>>,
+    base: u64,
+    bytes: usize,
+    used: u64,
+}
+
+#[derive(Default)]
+struct ZipCache {
+    paths: FxHashMap<PathBuf, CachedCentral>,
+    bytes: usize,
+    tick: u64,
+}
+
+static ZIP_CACHE: OnceLock<Mutex<ZipCache>> = OnceLock::new();
+
+fn zip_cache() -> &'static Mutex<ZipCache> {
+    ZIP_CACHE.get_or_init(|| Mutex::new(ZipCache::default()))
+}
+
+impl ZipCache {
+    fn lookup(&mut self, path: &Path, fingerprint: Fingerprint) -> Option<(Arc<Vec<u8>>, u64)> {
+        self.tick = self.tick.wrapping_add(1);
+        let tick = self.tick;
+        if self
+            .paths
+            .get(path)
+            .is_some_and(|entry| entry.fingerprint != fingerprint)
+        {
+            if let Some(removed) = self.paths.remove(path) {
+                self.bytes = self.bytes.saturating_sub(removed.bytes);
+            }
+            return None;
+        }
+        let entry = self.paths.get_mut(path)?;
+        entry.used = tick;
+        Some((entry.central.clone(), entry.base))
+    }
+
+    fn insert(
+        &mut self,
+        path: PathBuf,
+        fingerprint: Fingerprint,
+        central: Arc<Vec<u8>>,
+        base: u64,
+    ) {
+        self.tick = self.tick.wrapping_add(1);
+        let tick = self.tick;
+        let size = central
+            .len()
+            .saturating_add(path.as_os_str().len())
+            .saturating_add(128);
+        if size > ZIP_CACHE_BYTES {
+            if self
+                .paths
+                .get(&path)
+                .is_some_and(|entry| entry.fingerprint != fingerprint)
+                && let Some(removed) = self.paths.remove(&path)
+            {
+                self.bytes = self.bytes.saturating_sub(removed.bytes);
+            }
+            return;
+        }
+        if let Some(entry) = self.paths.get_mut(&path) {
+            if entry.fingerprint != fingerprint {
+                self.bytes = self.bytes.saturating_sub(entry.bytes);
+                *entry = CachedCentral {
+                    fingerprint,
+                    central,
+                    base,
+                    bytes: size,
+                    used: tick,
+                };
+                self.bytes = self.bytes.saturating_add(size);
+            } else {
+                entry.used = tick;
+            }
+        } else {
+            self.paths.insert(
+                path,
+                CachedCentral {
+                    fingerprint,
+                    central,
+                    base,
+                    bytes: size,
+                    used: tick,
+                },
+            );
+            self.bytes = self.bytes.saturating_add(size);
+        }
+        while self.bytes > ZIP_CACHE_BYTES || self.paths.len() > ZIP_CACHE_PATHS {
+            let Some(oldest) = self
+                .paths
+                .iter()
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(path, _)| path.clone())
+            else {
+                break;
+            };
+            if let Some(removed) = self.paths.remove(&oldest) {
+                self.bytes = self.bytes.saturating_sub(removed.bytes);
+            }
+        }
+    }
 }
 
 pub struct Zip {
@@ -95,12 +251,22 @@ fn find_layout(
         return Err(corrupt("zip end of central directory not found"));
     }
     let tail_len = len.min((EOCD_SIZE + 0xFFFF) as u64);
-    let tail_start = len - tail_len;
-    let tail = read(tail_start, tail_len as usize).map_err(io)?;
-    let eocd = (0..=tail.len() - EOCD_SIZE)
-        .rev()
-        .find(|&at| le32(&tail, at) == Some(EOCD_SIGNATURE))
-        .ok_or_else(|| corrupt("zip end of central directory not found"))?;
+    let max_tail = tail_len as usize;
+    let probe_len = max_tail.min(PROBE_TAIL);
+    let mut tail_start = len - probe_len as u64;
+    let mut tail = read(tail_start, probe_len).map_err(io)?;
+    let find = |data: &[u8]| {
+        (0..=data.len() - EOCD_SIZE)
+            .rev()
+            .find(|&at| le32(data, at) == Some(EOCD_SIGNATURE))
+    };
+    let mut found = find(&tail);
+    if tail_start > 0 && (found.is_none() || found.is_some_and(|at| at < ZIP64_LOCATOR_SIZE)) {
+        tail_start = len - tail_len;
+        tail = read(tail_start, max_tail).map_err(io)?;
+        found = find(&tail);
+    }
+    let eocd = found.ok_or_else(|| corrupt("zip end of central directory not found"))?;
     let mut end_pos = tail_start + eocd as u64;
     let mut size = u64::from(le32(&tail, eocd + 12).unwrap_or(0));
     let mut offset = u64::from(le32(&tail, eocd + 16).unwrap_or(0));
@@ -168,14 +334,49 @@ impl Zip {
 
     pub fn open_file(path: &Path) -> Result<Zip> {
         let file = File::open(path).map_err(|e| Error::io(path, e))?;
-        let len = file.metadata().map_err(|e| Error::io(path, e))?.len();
+        let metadata = file.metadata().map_err(|e| Error::io(path, e))?;
+        let len = metadata.len();
+        let fingerprint = Fingerprint::of(&metadata);
+        let cached = fingerprint.and_then(|fingerprint| {
+            zip_cache()
+                .lock()
+                .ok()
+                .and_then(|mut cache| cache.lookup(path, fingerprint))
+        });
+        if let Some((central, base)) = cached {
+            let central_end = central.len();
+            return Ok(Zip {
+                path: path.to_path_buf(),
+                storage: Storage::File { file, central },
+                central_start: 0,
+                central_end,
+                base,
+            });
+        }
         let read = |at: u64, n: usize| {
             let mut buf = vec![0; n];
             read_exact_at(&file, &mut buf, at).map(|()| buf)
         };
         let layout = find_layout(path, len, read)?;
-        let central = read(layout.central_pos, layout.central_size as usize)
-            .map_err(|e| Error::io(path, e))?;
+        let central = Arc::new(
+            read(layout.central_pos, layout.central_size as usize)
+                .map_err(|e| Error::io(path, e))?,
+        );
+        if let Some(fingerprint) = fingerprint
+            && file
+                .metadata()
+                .ok()
+                .and_then(|metadata| Fingerprint::of(&metadata))
+                == Some(fingerprint)
+            && let Ok(mut cache) = zip_cache().lock()
+        {
+            cache.insert(
+                path.to_path_buf(),
+                fingerprint,
+                central.clone(),
+                layout.base,
+            );
+        }
         let central_end = central.len();
         Ok(Zip {
             path: path.to_path_buf(),

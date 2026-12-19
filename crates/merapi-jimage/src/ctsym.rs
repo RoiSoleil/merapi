@@ -1,8 +1,8 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::path::Path;
-use std::sync::OnceLock;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use std::hash::Hasher;
 
@@ -11,7 +11,7 @@ use rustc_hash::{FxHashMap, FxHasher};
 use crate::classfile;
 use crate::error::{Error, Result};
 use crate::mutf8;
-use crate::zip::Zip;
+use crate::zip::{Fingerprint, Zip};
 
 pub(crate) const UNNAMED: u32 = u32::MAX;
 const PREVIEW_CODE: char = '@';
@@ -31,9 +31,30 @@ struct Sections {
     system_modules: Vec<(Box<str>, u32)>,
 }
 
+struct CachedCtSym {
+    fingerprint: Fingerprint,
+    ctsym: Arc<CtSym>,
+    used: u64,
+}
+
+#[derive(Default)]
+struct CtSymCache {
+    paths: FxHashMap<PathBuf, CachedCtSym>,
+    tick: u64,
+}
+
+static CTSYM_CACHE: OnceLock<Mutex<CtSymCache>> = OnceLock::new();
+const CTSYM_CACHE_PATHS: usize = 4;
+
+fn ctsym_cache() -> &'static Mutex<CtSymCache> {
+    CTSYM_CACHE.get_or_init(|| Mutex::new(CtSymCache::default()))
+}
+
 pub struct CtSym {
     zip: Zip,
     sections: OnceLock<std::result::Result<Sections, Error>>,
+    candidates: Mutex<FxHashMap<Box<str>, Arc<Vec<u32>>>>,
+    indexes: Mutex<Vec<(u32, Arc<ReleaseIndex>)>>,
 }
 
 impl std::fmt::Debug for CtSym {
@@ -77,7 +98,70 @@ impl CtSym {
         Ok(CtSym {
             zip: Zip::open(path.as_ref())?,
             sections: OnceLock::new(),
+            candidates: Mutex::new(FxHashMap::default()),
+            indexes: Mutex::new(Vec::new()),
         })
+    }
+
+    pub(crate) fn open_shared(path: &Path) -> Result<Arc<CtSym>> {
+        let fingerprint = std::fs::metadata(path)
+            .ok()
+            .and_then(|metadata| Fingerprint::of(&metadata));
+        if let Some(fingerprint) = fingerprint
+            && let Ok(mut cache) = ctsym_cache().lock()
+        {
+            cache.tick = cache.tick.wrapping_add(1);
+            let tick = cache.tick;
+            if cache
+                .paths
+                .get(path)
+                .is_some_and(|entry| entry.fingerprint == fingerprint)
+            {
+                let entry = cache.paths.get_mut(path).unwrap();
+                entry.used = tick;
+                return Ok(entry.ctsym.clone());
+            }
+            cache.paths.remove(path);
+        }
+        let ctsym = Arc::new(CtSym::open(path)?);
+        if let Some(fingerprint) = fingerprint {
+            let after = std::fs::metadata(path)
+                .ok()
+                .and_then(|metadata| Fingerprint::of(&metadata));
+            if after == Some(fingerprint)
+                && let Ok(mut cache) = ctsym_cache().lock()
+            {
+                cache.tick = cache.tick.wrapping_add(1);
+                let tick = cache.tick;
+                if cache
+                    .paths
+                    .get(path)
+                    .is_some_and(|entry| entry.fingerprint != fingerprint)
+                {
+                    cache.paths.remove(path);
+                }
+                cache.paths.insert(
+                    path.to_path_buf(),
+                    CachedCtSym {
+                        fingerprint,
+                        ctsym: ctsym.clone(),
+                        used: tick,
+                    },
+                );
+                while cache.paths.len() > CTSYM_CACHE_PATHS {
+                    let Some(oldest) = cache
+                        .paths
+                        .iter()
+                        .min_by_key(|(_, entry)| entry.used)
+                        .map(|(path, _)| path.clone())
+                    else {
+                        break;
+                    };
+                    cache.paths.remove(&oldest);
+                }
+            }
+        }
+        Ok(ctsym)
     }
 
     pub fn path(&self) -> &Path {
@@ -131,9 +215,24 @@ impl CtSym {
         ))
     }
 
-    pub(crate) fn release_candidates(&self, release: u32) -> Result<Vec<u32>> {
-        let (sections, candidates) = self.scan(Some(&release_code(release)))?;
+    pub(crate) fn release_candidates(&self, release: u32) -> Result<Arc<Vec<u32>>> {
+        let code = release_code(release);
+        let cached = self
+            .candidates
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(code.as_str())
+            .cloned();
+        if let Some(candidates) = cached {
+            return Ok(candidates);
+        }
+        let (sections, candidates) = self.scan(Some(&code))?;
         let _ = self.sections.set(Ok(sections));
+        let candidates = Arc::new(candidates);
+        self.candidates
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(code.into_boxed_str(), candidates.clone());
         Ok(candidates)
     }
 
@@ -206,7 +305,35 @@ impl CtSym {
         Ok(self.zip.entry_at(central as usize)?.name)
     }
 
-    pub(crate) fn release_index(&self, release: u32, candidates: &[u32]) -> Result<ReleaseIndex> {
+    pub(crate) fn release_index_shared(
+        &self,
+        release: u32,
+        candidates: &[u32],
+    ) -> Result<Arc<ReleaseIndex>> {
+        if let Some(index) = self
+            .indexes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .find(|(r, _)| *r == release)
+            .map(|(_, index)| index.clone())
+        {
+            return Ok(index);
+        }
+        let index = Arc::new(self.release_index(release, candidates)?);
+        let mut indexes = self
+            .indexes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, existing)) = indexes.iter().find(|(r, _)| *r == release) {
+            return Ok(existing.clone());
+        }
+        indexes.insert(0, (release, index.clone()));
+        indexes.truncate(4);
+        Ok(index)
+    }
+
+    fn release_index(&self, release: u32, candidates: &[u32]) -> Result<ReleaseIndex> {
         let layout = self.sections()?.layout;
         let modular = release >= 9;
         let legacy_modules = if layout == Layout::Legacy && modular {

@@ -1,8 +1,13 @@
 use std::borrow::Cow;
 
 pub(crate) fn encode(s: &str) -> Cow<'_, [u8]> {
-    if !s.bytes().any(|b| b == 0 || b >= 0xF0) {
-        return Cow::Borrowed(s.as_bytes());
+    let bytes = s.as_bytes();
+    if bytes.is_ascii() {
+        if !bytes.contains(&0) {
+            return Cow::Borrowed(bytes);
+        }
+    } else if !bytes.iter().any(|&b| b == 0 || b >= 0xF0) {
+        return Cow::Borrowed(bytes);
     }
     let mut out = Vec::with_capacity(s.len() + 4);
     for unit in s.encode_utf16() {
@@ -27,6 +32,9 @@ fn push_unit(out: &mut Vec<u8>, unit: u16) {
 }
 
 pub(crate) fn decode(bytes: &[u8]) -> Cow<'_, str> {
+    if bytes.is_ascii() {
+        return Cow::Borrowed(unsafe { std::str::from_utf8_unchecked(bytes) });
+    }
     if let Ok(s) = std::str::from_utf8(bytes) {
         return Cow::Borrowed(s);
     }

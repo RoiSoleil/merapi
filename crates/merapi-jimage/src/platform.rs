@@ -5,6 +5,7 @@ use std::sync::{Arc, OnceLock};
 use crate::ctsym::{CtSym, ReleaseIndex, UNNAMED};
 use crate::error::{Error, Result};
 use crate::jimage::{JImage, LocationKind};
+use crate::mutf8;
 
 #[derive(Clone, Debug)]
 pub struct ClassData<'a> {
@@ -28,14 +29,14 @@ struct Inner {
 
 enum Backend {
     Image {
-        image: JImage,
+        image: Arc<JImage>,
         modules: Option<Vec<String>>,
     },
     CtSym {
-        ctsym: CtSym,
+        ctsym: Arc<CtSym>,
         release: u32,
-        candidates: Vec<u32>,
-        index: OnceLock<std::result::Result<Box<ReleaseIndex>, Error>>,
+        candidates: Arc<Vec<u32>>,
+        index: OnceLock<std::result::Result<Arc<ReleaseIndex>, Error>>,
     },
 }
 
@@ -98,7 +99,7 @@ impl Platform {
 
     pub fn current_with_preview(java_home: impl AsRef<Path>, preview: bool) -> Result<Platform> {
         let java_home = java_home.as_ref();
-        let image = JImage::open(modules_path(java_home))?;
+        let image = JImage::open_shared(&modules_path(java_home))?;
         let mut platform = Platform::new(
             java_home,
             None,
@@ -122,7 +123,7 @@ impl Platform {
 
     pub fn release(java_home: impl AsRef<Path>, release: u32) -> Result<Platform> {
         let java_home = java_home.as_ref();
-        let ctsym = CtSym::open(ct_sym_path(java_home))?;
+        let ctsym = CtSym::open_shared(&ct_sym_path(java_home))?;
         let candidates = ctsym.release_candidates(release)?;
         let supported = known_releases(java_home, ctsym.supported_releases()?);
         if !supported.contains(&release) {
@@ -131,7 +132,7 @@ impl Platform {
         if release >= 9
             && let Some(listed) = ctsym.system_modules(release)?
         {
-            let image = JImage::open(modules_path(java_home))?;
+            let image = JImage::open_shared(&modules_path(java_home))?;
             let mut modules: Vec<String> = listed
                 .into_iter()
                 .filter(|m| matches!(image.find(&format!("/modules/{m}")), Ok(Some(_))))
@@ -161,7 +162,7 @@ impl Platform {
 
     pub fn supported_releases(java_home: impl AsRef<Path>) -> Result<Vec<u32>> {
         let java_home = java_home.as_ref();
-        let ctsym = CtSym::open(ct_sym_path(java_home))?;
+        let ctsym = CtSym::open_shared(&ct_sym_path(java_home))?;
         Ok(known_releases(java_home, ctsym.supported_releases()?))
     }
 
@@ -187,7 +188,7 @@ impl Platform {
 
     pub fn image(&self) -> Option<&JImage> {
         match &self.inner.backend {
-            Backend::Image { image, .. } => Some(image),
+            Backend::Image { image, .. } => Some(image.as_ref()),
             Backend::CtSym { .. } => None,
         }
     }
@@ -208,9 +209,9 @@ impl Platform {
                 candidates,
                 index,
             } => index
-                .get_or_init(|| ctsym.release_index(*release, candidates).map(Box::new))
+                .get_or_init(|| ctsym.release_index_shared(*release, candidates.as_slice()))
                 .as_ref()
-                .map(|index| Some((ctsym, &**index)))
+                .map(|index| Some((ctsym.as_ref(), &**index)))
                 .map_err(Error::duplicate),
         }
     }
@@ -219,6 +220,13 @@ impl Platform {
         filter
             .as_ref()
             .is_none_or(|modules| modules.binary_search_by(|m| m.as_str().cmp(module)).is_ok())
+    }
+
+    fn allowed_bytes(filter: &Option<Vec<String>>, module: &[u8]) -> bool {
+        match filter {
+            None => true,
+            Some(_) => Platform::allowed(filter, &mutf8::decode(module)),
+        }
     }
 
     pub fn modules(&self) -> Result<Vec<String>> {
@@ -264,11 +272,15 @@ impl Platform {
         let mut out = Vec::new();
         if let Backend::Image { image, modules } = &self.inner.backend {
             for package in image.packages()? {
-                let links = image.package_links(&package)?;
-                if links
-                    .iter()
-                    .any(|l| l.has_resources && Platform::allowed(modules, &l.module))
-                {
+                let entries = image.package_link_entries(&package)?;
+                let mut has_resources = false;
+                for entry in entries.iter() {
+                    let module = image.string_bytes(entry.module)?;
+                    if entry.has_resources && Platform::allowed_bytes(modules, module) {
+                        has_resources = true;
+                    }
+                }
+                if has_resources {
                     out.push(package.replace('.', "/"));
                 }
             }
@@ -288,12 +300,14 @@ impl Platform {
     pub fn package_modules(&self, package: &str) -> Result<Vec<String>> {
         if let Backend::Image { image, modules } = &self.inner.backend {
             let dotted = package.replace('/', ".");
-            let mut out: Vec<String> = image
-                .package_links(&dotted)?
-                .into_iter()
-                .filter(|l| l.has_resources && Platform::allowed(modules, &l.module))
-                .map(|l| l.module.into_owned())
-                .collect();
+            let entries = image.package_link_entries(&dotted)?;
+            let mut out = Vec::new();
+            for entry in entries.iter() {
+                let module = mutf8::decode(image.string_bytes(entry.module)?);
+                if entry.has_resources && Platform::allowed(modules, &module) {
+                    out.push(module.into_owned());
+                }
+            }
             out.sort();
             return Ok(out);
         }
@@ -328,24 +342,30 @@ impl Platform {
                 if !Platform::allowed(filter, &m) {
                     continue;
                 }
-                let directory = if package.is_empty() {
-                    format!("/modules/{m}")
-                } else {
-                    format!("/modules/{m}/{package}")
-                };
+                let mut directory = String::with_capacity(m.len() + package.len() + 10);
+                directory.push_str("/modules/");
+                directory.push_str(&m);
+                if !package.is_empty() {
+                    directory.push('/');
+                    directory.push_str(package);
+                }
                 for child in image.directory(&directory)?.unwrap_or_default() {
-                    if child.kind()? != LocationKind::Resource || child.extension()? != "class" {
+                    if child.kind()? != LocationKind::Resource || !child.has_extension("class")? {
                         continue;
                     }
                     let base = child.base()?;
                     if base == "module-info" {
                         continue;
                     }
-                    out.push(if package.is_empty() {
-                        base.into_owned()
+                    if package.is_empty() {
+                        out.push(base.into_owned());
                     } else {
-                        format!("{package}/{base}")
-                    });
+                        let mut name = String::with_capacity(package.len() + 1 + base.len());
+                        name.push_str(package);
+                        name.push('/');
+                        name.push_str(&base);
+                        out.push(name);
+                    }
                 }
             }
         } else if let Some((ctsym, index)) = self.index()? {
@@ -377,19 +397,12 @@ impl Platform {
             if !Platform::allowed(modules, module) {
                 return Ok(None);
             }
-            let mut path = String::with_capacity(internal_name.len() + 24);
-            if self.inner.preview {
-                path.push_str("META-INF/preview/");
-                path.push_str(internal_name);
-                path.push_str(".class");
-                if let Some(location) = image.find_resource(module, &path)? {
-                    return image.read(&location).map(Some);
-                }
-                path.clear();
+            if self.inner.preview
+                && let Some(location) = image.find_class_resource(module, internal_name, true)?
+            {
+                return image.read(&location).map(Some);
             }
-            path.push_str(internal_name);
-            path.push_str(".class");
-            return match image.find_resource(module, &path)? {
+            return match image.find_class_resource(module, internal_name, false)? {
                 Some(location) => image.read(&location).map(Some),
                 None => Ok(None),
             };
@@ -424,13 +437,21 @@ impl Platform {
     pub fn find_class(&self, internal_name: &str) -> Result<Option<ClassData<'_>>> {
         if let Backend::Image { image, modules } = &self.inner.backend {
             let package = split_package(internal_name).replace('/', ".");
-            for link in image.package_links(&package)? {
-                if !link.has_resources || !Platform::allowed(modules, &link.module) {
+            let entries = image.package_link_entries(&package)?;
+            for entry in entries.iter() {
+                image.string_bytes(entry.module)?;
+            }
+            for entry in entries.iter() {
+                if !entry.has_resources {
                     continue;
                 }
-                if let Some(bytes) = self.class(&link.module, internal_name)? {
+                let module = mutf8::decode(image.string_bytes(entry.module)?);
+                if !Platform::allowed(modules, &module) {
+                    continue;
+                }
+                if let Some(bytes) = self.class(&module, internal_name)? {
                     return Ok(Some(ClassData {
-                        module: Some(link.module),
+                        module: Some(module),
                         bytes,
                     }));
                 }

@@ -1,4 +1,6 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use merapi_jimage::Zip;
@@ -231,9 +233,9 @@ pub fn exact_file(dir: &Path, name: &str) -> Option<PathBuf> {
 }
 
 struct JarIndex {
-    offsets: FxHashMap<Box<str>, u32>,
-    packages: FxHashMap<Box<str>, Vec<Box<str>>>,
-    entries: FxHashSet<Box<str>>,
+    offsets: FxHashMap<Arc<str>, u32>,
+    packages: FxHashMap<Box<str>, Vec<Arc<str>>>,
+    entries: FxHashSet<Arc<str>>,
     versioned: FxHashMap<Box<str>, Box<str>>,
     bytes: usize,
 }
@@ -242,16 +244,17 @@ pub(crate) struct Jar {
     path: PathBuf,
     zip: Zip,
     index: Arc<JarIndex>,
+    cache_id: Option<u64>,
 }
 
 const VERSIONS: &str = "META-INF/versions/";
 
-fn manifest(zip: &Zip, offsets: &FxHashMap<Box<str>, u32>) -> Option<Vec<u8>> {
+fn manifest(zip: &Zip, offsets: &FxHashMap<Arc<str>, u32>) -> Option<Vec<u8>> {
     let bytes = zip.read(*offsets.get("META-INF/MANIFEST.MF")?).ok()?;
     Some(bytes.into_owned())
 }
 
-fn multi_release(zip: &Zip, offsets: &FxHashMap<Box<str>, u32>) -> bool {
+fn multi_release(zip: &Zip, offsets: &FxHashMap<Arc<str>, u32>) -> bool {
     manifest(zip, offsets).is_some_and(|text| {
         main_attribute(&text, "Multi-Release")
             .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
@@ -271,20 +274,23 @@ fn is_listed_class(base: &str) -> bool {
 
 impl JarIndex {
     fn build(zip: &Zip, release: Option<u32>) -> Result<JarIndex> {
-        let mut names: Vec<(String, u32)> = Vec::new();
+        let mut names: Vec<(Arc<str>, u32)> = Vec::new();
         let mut name_bytes = 0usize;
         zip.scan_names(|offset, name| {
-            let decoded = String::from_utf8_lossy(name);
+            let decoded: Arc<str> = match std::str::from_utf8(name) {
+                Ok(text) => Arc::from(text),
+                Err(_) => Arc::from(String::from_utf8_lossy(name).into_owned()),
+            };
             name_bytes = name_bytes.saturating_add(decoded.len());
-            names.push((decoded.into_owned(), offset));
+            names.push((decoded, offset));
         })
         .map_err(|e| Error::io(e.to_string()))?;
-        let offsets: FxHashMap<Box<str>, u32> = names
+        let offsets: FxHashMap<Arc<str>, u32> = names
             .iter()
-            .map(|(name, offset)| (name.as_str().into(), *offset))
+            .map(|(name, offset)| (Arc::clone(name), *offset))
             .collect();
-        let mut packages: FxHashMap<Box<str>, Vec<Box<str>>> = FxHashMap::default();
-        let mut entries: FxHashSet<Box<str>> = FxHashSet::default();
+        let mut packages: FxHashMap<Box<str>, Vec<Arc<str>>> = FxHashMap::default();
+        let mut entries: FxHashSet<Arc<str>> = FxHashSet::default();
         let mut versioned: FxHashMap<Box<str>, (u32, Box<str>)> = FxHashMap::default();
         let versions = release.filter(|&r| {
             r >= 9
@@ -309,23 +315,21 @@ impl JarIndex {
                     continue;
                 }
                 if versioned.get(inner).is_none_or(|(v, _)| *v < version) {
-                    versioned.insert(inner.into(), (version, name.as_str().into()));
+                    versioned.insert(inner.into(), (version, name.as_ref().into()));
                 }
                 internal = inner;
             } else if internal.starts_with("META-INF/") {
                 continue;
             }
-            if !entries.insert(internal.into()) {
+            let (package, base) = split(internal);
+            let internal: Arc<str> = Arc::from(internal);
+            if !entries.insert(internal.clone()) {
                 continue;
             }
-            let (package, base) = split(internal);
             if !is_listed_class(base) {
                 continue;
             }
-            packages
-                .entry(package.into())
-                .or_default()
-                .push(internal.into());
+            packages.entry(package.into()).or_default().push(internal);
         }
         for classes in packages.values_mut() {
             classes.sort();
@@ -468,9 +472,88 @@ struct CachedView {
 
 struct CachedPath {
     fingerprint: Fingerprint,
+    id: u64,
     views: Vec<CachedView>,
     bytes: usize,
     used: u64,
+}
+
+struct ClassCacheEntry {
+    bytes: Arc<[u8]>,
+    size: usize,
+    used: u64,
+}
+
+#[derive(Default)]
+struct ClassCache {
+    entries: FxHashMap<(u64, u32), ClassCacheEntry>,
+    order: BTreeMap<u64, (u64, u32)>,
+    bytes: usize,
+    tick: u64,
+}
+
+const CLASS_CACHE_BYTES: usize = 32 * 1024 * 1024;
+
+static CLASS_CACHE: OnceLock<Mutex<ClassCache>> = OnceLock::new();
+static NEXT_CACHE_ID: AtomicU64 = AtomicU64::new(1);
+
+fn class_cache() -> &'static Mutex<ClassCache> {
+    CLASS_CACHE.get_or_init(|| Mutex::new(ClassCache::default()))
+}
+
+fn next_cache_id() -> u64 {
+    NEXT_CACHE_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+impl ClassCache {
+    fn get(&mut self, id: u64, offset: u32) -> Option<Arc<[u8]>> {
+        let key = (id, offset);
+        self.tick = self.tick.wrapping_add(1);
+        let tick = self.tick;
+        let entry = self.entries.get_mut(&key)?;
+        let previous = entry.used;
+        entry.used = tick;
+        self.order.remove(&previous);
+        self.order.insert(tick, key);
+        Some(entry.bytes.clone())
+    }
+
+    fn insert(&mut self, id: u64, offset: u32, bytes: Arc<[u8]>) {
+        let key = (id, offset);
+        let size = bytes.len().saturating_add(64);
+        if size > CLASS_CACHE_BYTES {
+            return;
+        }
+        self.tick = self.tick.wrapping_add(1);
+        let tick = self.tick;
+        if let Some(entry) = self.entries.get_mut(&key) {
+            self.order.remove(&entry.used);
+            self.bytes = self.bytes.saturating_sub(entry.size).saturating_add(size);
+            entry.used = tick;
+            entry.bytes = bytes;
+            entry.size = size;
+            self.order.insert(tick, key);
+            return;
+        }
+        self.bytes = self.bytes.saturating_add(size);
+        self.entries.insert(
+            key,
+            ClassCacheEntry {
+                bytes,
+                size,
+                used: tick,
+            },
+        );
+        self.order.insert(tick, key);
+        while self.bytes > CLASS_CACHE_BYTES {
+            let Some((_, oldest)) = self.order.pop_first() else {
+                break;
+            };
+            if let Some(removed) = self.entries.remove(&oldest) {
+                self.bytes = self.bytes.saturating_sub(removed.size);
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -495,7 +578,7 @@ impl JarCache {
         path: &Path,
         release: Option<u32>,
         fingerprint: &Fingerprint,
-    ) -> Option<Arc<JarIndex>> {
+    ) -> Option<(Arc<JarIndex>, u64)> {
         self.tick = self.tick.wrapping_add(1);
         let tick = self.tick;
         if self
@@ -510,13 +593,15 @@ impl JarCache {
         }
         let entry = self.paths.get_mut(path)?;
         entry.used = tick;
+        let id = entry.id;
         entry
             .views
             .iter()
             .find(|view| view.release == release)
-            .map(|view| view.index.clone())
+            .map(|view| (view.index.clone(), id))
     }
 
+    #[cfg(test)]
     fn insert(
         &mut self,
         path: &Path,
@@ -524,6 +609,16 @@ impl JarCache {
         release: Option<u32>,
         index: Arc<JarIndex>,
     ) {
+        let _ = self.insert_with_id(path, fingerprint, release, index);
+    }
+
+    fn insert_with_id(
+        &mut self,
+        path: &Path,
+        fingerprint: Fingerprint,
+        release: Option<u32>,
+        index: Arc<JarIndex>,
+    ) -> Option<u64> {
         self.tick = self.tick.wrapping_add(1);
         let tick = self.tick;
         let size = index
@@ -539,35 +634,40 @@ impl JarCache {
             {
                 self.bytes = self.bytes.saturating_sub(removed.bytes);
             }
-            return;
+            return None;
         }
-        if let Some(entry) = self.paths.get_mut(path) {
+        let id = if let Some(entry) = self.paths.get_mut(path) {
             if entry.fingerprint != fingerprint {
                 self.bytes = self.bytes.saturating_sub(entry.bytes);
                 entry.fingerprint = fingerprint;
+                entry.id = next_cache_id();
                 entry.views.clear();
                 entry.bytes = 0;
             }
             entry.used = tick;
             if entry.views.iter().any(|view| view.release == release) {
-                return;
+                return Some(entry.id);
             }
             if entry.bytes.saturating_add(size) > JAR_CACHE_BYTES {
-                return;
+                return None;
             }
             entry.views.push(CachedView { release, index });
             entry.bytes = entry.bytes.saturating_add(size);
             self.bytes = self.bytes.saturating_add(size);
+            entry.id
         } else {
+            let id = next_cache_id();
             let entry = CachedPath {
                 fingerprint,
+                id,
                 views: vec![CachedView { release, index }],
                 bytes: size,
                 used: tick,
             };
             self.paths.insert(path.to_path_buf(), entry);
             self.bytes = self.bytes.saturating_add(size);
-        }
+            id
+        };
         while self.bytes > JAR_CACHE_BYTES || self.paths.len() > JAR_CACHE_PATHS {
             let Some(oldest) = self
                 .paths
@@ -580,6 +680,11 @@ impl JarCache {
             if let Some(removed) = self.paths.remove(&oldest) {
                 self.bytes = self.bytes.saturating_sub(removed.bytes);
             }
+        }
+        if self.paths.get(path).is_some_and(|entry| entry.id == id) {
+            Some(id)
+        } else {
+            None
         }
     }
 }
@@ -623,13 +728,14 @@ impl Entry {
                 .and_then(|metadata| Fingerprint::of(&metadata))
         });
         let stable = fingerprint.is_some() && after == fingerprint;
-        if let Some(index) = cached
+        if let Some((index, cache_id)) = cached
             && stable
         {
             return Ok(Some(Entry::Jar(Box::new(Jar {
                 path: path.to_path_buf(),
                 zip,
                 index,
+                cache_id: Some(cache_id),
             }))));
         }
         let index = match JarIndex::build(&zip, release) {
@@ -639,6 +745,7 @@ impl Entry {
                 return Err(error);
             }
         };
+        let mut cache_id = None;
         if stable {
             let final_fingerprint = std::fs::metadata(path)
                 .ok()
@@ -646,15 +753,17 @@ impl Entry {
             if final_fingerprint == after
                 && let Some(fingerprint) = final_fingerprint
             {
-                jar_cache()
-                    .lock()
-                    .insert(path, fingerprint, release, index.clone());
+                cache_id =
+                    jar_cache()
+                        .lock()
+                        .insert_with_id(path, fingerprint, release, index.clone());
             }
         }
         Ok(Some(Entry::Jar(Box::new(Jar {
             path: path.to_path_buf(),
             zip,
             index,
+            cache_id,
         }))))
     }
 
@@ -751,10 +860,20 @@ impl Entry {
                 let Some(&offset) = jar.index.offsets.get(name.as_str()) else {
                     return Ok(None);
                 };
+                if let Some(cache_id) = jar.cache_id
+                    && let Some(bytes) = class_cache().lock().get(cache_id, offset)
+                {
+                    return Ok(Some(bytes.to_vec()));
+                }
                 let bytes = jar.zip.read(offset).map_err(|e| {
                     Error::io(format!("{}({name}): {}", jar.path.display(), e.detail()))
                 })?;
-                Ok(Some(bytes.into_owned()))
+                let bytes = bytes.into_owned();
+                if let Some(cache_id) = jar.cache_id {
+                    let shared: Arc<[u8]> = Arc::from(bytes.as_slice());
+                    class_cache().lock().insert(cache_id, offset, shared);
+                }
+                Ok(Some(bytes))
             }
         }
     }
