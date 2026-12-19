@@ -2271,11 +2271,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Some(name_tok) = mc.name() else {
             return Expr::error(pos);
         };
-        let name = ast::token_name(&name_tok).to_string();
+        let name = ast::token_name(&name_tok);
+        let args_node = mc.args();
+        let type_args_node = mc.type_arguments();
         let ctx = self.take_call_context();
         let mut targ_annos: Vec<crate::annotate::TypeAnno> = Vec::new();
         let mut targ_names: Option<Vec<Option<String>>> = None;
-        let targs = match mc.type_arguments() {
+        let targs = match type_args_node.clone() {
             Some(ta) => {
                 let mut diags = Vec::new();
                 let bare_primitive =
@@ -2312,7 +2314,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 match resolved {
                     Some(t) => Some(t),
                     None => {
-                        let _ = self.args(mc.args());
+                        let _ = self.args(args_node.clone());
                         return Expr::error(pos);
                     }
                 }
@@ -2352,18 +2354,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                             }
                             Some(QualifiedSuper::Interface(c, _)) => Some(c),
                             None => {
-                                let _ = self.args(mc.args());
+                                let _ = self.args(args_node.clone());
                                 return Expr::error(pos);
                             }
                         },
                         Resolved::TypeVar(_) => {
                             let at = self.this_at(s.syntax());
                             self.error(messages::CANT_DEREF_TYPE_VAR, at, &[]);
-                            let _ = self.args(mc.args());
+                            let _ = self.args(args_node.clone());
                             return Expr::error(pos);
                         }
                         _ => {
-                            let _ = self.args(mc.args());
+                            let _ = self.args(args_node.clone());
                             return Expr::error(pos);
                         }
                     },
@@ -2371,11 +2373,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                         if self.is_static {
                             let at = self.span_of(s.syntax());
                             self.error(messages::NON_STATIC_THIS, at, &["super".to_string()]);
-                            let _ = self.args(mc.args());
+                            let _ = self.args(args_node.clone());
                             return Expr::error(pos);
                         }
                         if self.ecj_early_super(s.syntax()) {
-                            let _ = self.args(mc.args());
+                            let _ = self.args(args_node.clone());
                             return Expr::error(pos);
                         }
                         if self.in_prologue {
@@ -2403,7 +2405,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                     None if outer_super.is_none() && self.erroneous_superclass() => {
                         self.super_not_found(s.syntax());
-                        let _ = self.args(mc.args());
+                        let _ = self.args(args_node.clone());
                         return Expr::error(pos);
                     }
                     None => {
@@ -2462,7 +2464,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             ) =>
                             {
                                 if name == "clone"
-                                    && mc.args().is_none_or(|a| a.args().next().is_none())
+                                    && args_node.as_ref().is_none_or(|a| a.args().next().is_none())
                                 {
                                     let array = crate::resolve::array_bounded_site(v);
                                     let clone = self.array_clone(array, pos);
@@ -2477,7 +2479,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                         }
                     }
                     Type::Array(_) => {
-                        if name == "clone" && mc.args().is_none_or(|a| a.args().next().is_none()) {
+                        if name == "clone"
+                            && args_node.as_ref().is_none_or(|a| a.args().next().is_none())
+                        {
                             if !self.site_type_accessible(&v.ty) {
                                 let args = ["clone()".to_string(), "Array".to_string()];
                                 self.error(messages::NOT_DEF_ACCESS_CLASS_INTF, at, &args);
@@ -2493,17 +2497,17 @@ impl<'a, 'c> Attr<'a, 'c> {
                         return Expr::error(pos);
                     }
                     _ => {
-                        let _ = self.args(mc.args());
+                        let _ = self.args(args_node.clone());
                         return Expr::error(pos);
                     }
                 },
                 _ => {
-                    let _ = self.args(mc.args());
+                    let _ = self.args(args_node.clone());
                     return Expr::error(pos);
                 }
             },
         };
-        let mut cargs = self.call_args(mc.args());
+        let mut cargs = self.call_args(args_node.clone());
         if matches!(site, Site::Value(_) | Site::Type) {
             let receiver = match &site {
                 Site::Value(v) => Some(v.pos),
@@ -2558,7 +2562,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                 hidden = None;
             }
         }
-        if let Site::Value(v) = &site {
+        if let Site::Value(v) = &site
+            && matches!(
+                v.ty,
+                Type::TypeVar(_) | Type::Captured(_) | Type::Intersection(_)
+            )
+        {
             let comps = self.receiver_components(&v.ty);
             for (i, b) in comps.iter().enumerate() {
                 let Some(c) = self.types().erasure(b).class_id() else {
@@ -2850,13 +2859,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.error(
                         messages::CANT_RESOLVE_METHOD_NO_LOCATION,
                         at,
-                        &[name, args_text],
+                        &[name.to_string(), args_text],
                     );
                 } else {
                     self.error(
                         messages::CANT_RESOLVE_METHOD,
                         at,
-                        &[name, args_text, location, simple],
+                        &[name.to_string(), args_text, location, simple],
                     );
                 }
             }
@@ -2880,7 +2889,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let use_infer =
             self.types().mt.is_some() && (cargs.has_poly() || cands.iter().any(|c| c.infer));
         let mut expected_saved = None;
-        let (mut cand, phase, args) = if use_infer {
+        let (mut cand, phase, args, arg_unchecked) = if use_infer {
             if let Some(class) = self.bad_param_access(
                 diag_cands,
                 &cargs.exprs,
@@ -2910,7 +2919,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 at,
                 self.span_at(pos, node),
             ) {
-                crate::infer::Outcome::Selected(c, p) => (*c, p, cargs.exprs),
+                crate::infer::Outcome::Selected(c, p) => (*c, p, cargs.exprs, None),
                 crate::infer::Outcome::Partial(ty) => {
                     let receiver = match site {
                         Site::Value(v) => Some(v),
@@ -2983,7 +2992,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             messages::BOUND_MISMATCH_METHOD,
                             at_name,
                             &[
-                                name.clone(),
+                                name.to_string(),
                                 orig,
                                 owner,
                                 shown_args,
@@ -3027,7 +3036,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             self.error(
                                 messages::MISSING_TYPE_IN_METHOD,
                                 at_name,
-                                &[owner, name.clone(), params, missing],
+                                &[owner, name.to_string(), params, missing],
                             );
                         } else {
                             self.report_inapplicable(&cands, &args, &name, site_class, at, false);
@@ -3042,15 +3051,20 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return Expr::error(pos);
             }
             let mut cand = cand;
-            let unchecked = cand.unchecked_targs
-                || args.iter().enumerate().any(|(i, a)| {
-                    let p = if phase < 3 {
-                        cand.params.get(i).cloned().unwrap_or(Type::Error)
-                    } else {
-                        cand.vararg_param(i)
-                    };
-                    self.is_unchecked_conversion(&a.ty, &p)
-                });
+            let arg_unchecked = args.iter().enumerate().any(|(i, a)| {
+                if !a.ty.is_reference() {
+                    return false;
+                }
+                if phase < 3 {
+                    cand.params
+                        .get(i)
+                        .is_some_and(|p| p.is_reference() && self.is_unchecked_conversion(&a.ty, p))
+                } else {
+                    cand.vararg_param_ref(i)
+                        .is_some_and(|p| p.is_reference() && self.is_unchecked_conversion(&a.ty, p))
+                }
+            });
+            let unchecked = cand.unchecked_targs || arg_unchecked;
             if unchecked {
                 cand.ret = self.types().erasure(&cand.ret);
                 cand.thrown = cand
@@ -3059,7 +3073,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     .map(|t| self.types().erasure(t))
                     .collect();
             }
-            (cand, phase, args)
+            (cand, phase, args, Some(arg_unchecked))
         };
         let decl_missing = if self.cx.sources.options.ecj.active {
             self.ecj_decl_missing_info(
@@ -3090,7 +3104,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 messages::BOUND_MISMATCH_METHOD,
                 at_name,
                 &[
-                    name.clone(),
+                    name.to_string(),
                     orig,
                     owner,
                     shown_args,
@@ -3116,7 +3130,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.error(
                 messages::MISSING_TYPE_IN_METHOD,
                 at_name,
-                &[owner, name.clone(), params, missing],
+                &[owner, name.to_string(), params, missing],
             );
             missing_reported = true;
         }
@@ -3139,7 +3153,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.error(
                 messages::MISSING_TYPE_FOR_INFERENCE,
                 at_name,
-                &[owner, name.clone(), params, missing],
+                &[owner, name.to_string(), params, missing],
             );
         } else if !missing_reported && let Some((params, missing, _)) = decl_missing {
             let at_name = Span::new(self.cx.file, name_tok.text_range());
@@ -3147,7 +3161,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.error(
                 messages::MISSING_TYPE_IN_METHOD,
                 at_name,
-                &[owner, name.clone(), params, missing],
+                &[owner, name.to_string(), params, missing],
             );
         }
         if via_type_var
@@ -3194,7 +3208,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.error(
                     messages::CANT_RESOLVE_METHOD,
                     at,
-                    &[name.clone(), args_text, location, simple],
+                    &[name.to_string(), args_text, location, simple],
                 );
             }
             if self.cx.sources.options.ecj.active {
@@ -3232,7 +3246,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 Some(&site_ty),
                 &name,
                 targs.as_deref(),
-                mc.args(),
+                args_node.clone(),
                 &cands,
                 &cand,
                 &args,
@@ -3322,22 +3336,27 @@ impl<'a, 'c> Attr<'a, 'c> {
             &cand,
             phase,
             &args,
-            mc.args(),
+            args_node.clone(),
             crate::gattr::CallCtx {
                 at: call_at,
                 param_missing,
                 site: Some(&site_ty),
+                arg_unchecked,
             },
         );
         if cand.flags.contains(Flags::REQUIRES_IDENTITY) {
-            self.identity_args(cand.method, cand.flags, &args, mc.args());
+            self.identity_args(cand.method, cand.flags, &args, args_node.clone());
         }
         if targs.is_some() {
-            self.identity_type_args(cand.method, mc.type_arguments(), targs.as_deref());
-            if let (Some(ts), Some(m), Some(list)) = (&targs, cand.method, mc.type_arguments()) {
+            self.identity_type_args(cand.method, type_args_node.clone(), targs.as_deref());
+            if let (Some(ts), Some(m), Some(list)) = (&targs, cand.method, type_args_node.clone()) {
                 self.record_call_type_args(&list, m.class, m, ts);
             }
         }
+        if !self.speculative
+            && !self.cx.sources.options.ecj.active
+            && self.cx.sources.options.warn_on_access
+            && (self.serializable_lambda || self.serializable_ctx)
         {
             let owner = cand.method.map(|m| m.class).unwrap_or(cand.owner);
             let lambda = self.serializable_lambda;
@@ -3363,10 +3382,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             cand.ret = ret;
             args
         } else {
-            if self.inaccessible_varargs(&cand, phase, mc.args().as_ref(), pos, None) {
+            if self.inaccessible_varargs(&cand, phase, args_node.as_ref(), pos, None) {
                 return Expr::error(pos);
             }
-            self.warn_inexact_varargs(&cand, phase, &args, mc.args().as_ref());
+            self.warn_inexact_varargs(&cand, phase, &args, args_node.as_ref());
             self.warn_unsafe_varargs_args(&cand, phase, &args);
             self.convert_args(&cand, phase, args, pos)
         };
@@ -3400,7 +3419,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         {
             let call_pos = token_of(node, |k| k == L_PAREN)
                 .or_else(|| {
-                    mc.args()
+                    args_node
+                        .as_ref()
                         .and_then(|a| token_of(a.syntax(), |k| k == L_PAREN))
                 })
                 .map_or(pos, |t| t.text_range().start());
@@ -3430,11 +3450,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                 &merapi_model::types::method_descriptor(&param_types, &cand.ret, self.model()),
             );
         }
+        let is_static = cand.is_static();
         let mut ret = self.types().upper_bound(&cand.ret);
         if name == "getClass"
             && cand.params.is_empty()
             && cand.owner == self.syms().object
-            && !cand.is_static()
+            && !is_static
         {
             let erased = self.types().erasure(&site_ty);
             ret = Type::parameterized(
@@ -3445,11 +3466,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                 None,
             );
         }
-        let thrown = cand.thrown.clone();
-        if cand.is_static()
-            && matches!(site, Site::Value(_))
-            && self.types().is_interface(cand.owner)
-        {
+        let thrown = std::mem::take(&mut cand.thrown);
+        if is_static && matches!(site, Site::Value(_)) && self.types().is_interface(cand.owner) {
             let shown = self.types().class_symbol(cand.owner);
             let call_at = match self
                 .syms()
@@ -3463,11 +3481,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.error(
                 messages::ILLEGAL_STATIC_INTF_METH_CALL,
                 call_at,
-                &[shown, name],
+                &[shown, name.to_string()],
             );
             return Expr::error(pos);
         }
-        if cand.is_static() {
+        if is_static {
             if self.cx.sources.options.ecj.active {
                 let keys = self.ecj_capture_keys(&ret);
                 self.cx
@@ -3525,7 +3543,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if explicit || (self.is_static && !ecj_iface_super) {
                     let params = self.types().display_list(&cand.params);
                     let owner = self.types().class_symbol(site_class);
-                    self.error(messages::NON_STATIC_METHOD, at, &[name, params, owner]);
+                    self.error(
+                        messages::NON_STATIC_METHOD,
+                        at,
+                        &[name.to_string(), params, owner],
+                    );
                     return Expr::error(pos);
                 }
                 if let Some((c, ty)) = &outer_super {
@@ -3540,7 +3562,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                     } else if !level.instance {
                         let params = self.types().display_list(&cand.params);
                         let owner = self.types().class_symbol(site_class);
-                        self.error(messages::NON_STATIC_METHOD, at, &[name, params, owner]);
+                        self.error(
+                            messages::NON_STATIC_METHOD,
+                            at,
+                            &[name.to_string(), params, owner],
+                        );
                         return Expr::error(pos);
                     }
                     Expr::new(
@@ -6857,6 +6883,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         at,
                         param_missing,
                         site: Some(&created),
+                        arg_unchecked: None,
                     },
                 );
                 if let Some(clazz) = &identity_new {

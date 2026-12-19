@@ -178,6 +178,18 @@ impl Cand {
             None => Type::Error,
         }
     }
+
+    pub fn vararg_param_ref(&self, i: usize) -> Option<&Type> {
+        let n = self.params.len();
+        if i + 1 < n {
+            return self.params.get(i);
+        }
+        match self.params.last() {
+            Some(Type::Array(c)) => Some(c),
+            Some(t) => Some(t),
+            None => None,
+        }
+    }
 }
 
 pub enum Selection {
@@ -2341,12 +2353,14 @@ impl Attr<'_, '_> {
 
     fn member_site_base(&self, site_ty: &Type) -> Option<Type> {
         let mt = self.types().mt?;
-        let base = match site_ty {
-            Type::TypeVar(_) | Type::Captured(_) => mt.skip_type_vars(site_ty),
-            Type::Class(_) => site_ty.clone(),
-            _ => return None,
-        };
-        has_wildcard_args(&base).then_some(base)
+        match site_ty {
+            Type::TypeVar(_) | Type::Captured(_) => {
+                let base = mt.skip_type_vars(site_ty);
+                has_wildcard_args(&base).then_some(base)
+            }
+            Type::Class(_) => has_wildcard_args(site_ty).then(|| site_ty.clone()),
+            _ => None,
+        }
     }
 
     fn method_candidates_uncached(
@@ -2376,14 +2390,18 @@ impl Attr<'_, '_> {
             }
             ids.sort_by_key(|m| self.types().is_interface(m.class));
         }
+        let multi = ids.len() > 1;
         let mut out: Vec<Cand> = Vec::with_capacity(ids.len());
         let mut hidden_flags: Option<Flags> = None;
         let mut ecj_first: Option<Cand> = None;
         let mut diag: Vec<Cand> = Vec::new();
         let mut out_diag: Vec<usize> = Vec::new();
         let mut diag_active = false;
-        let mut keys: rustc_hash::FxHashMap<(Vec<Type>, Symbol), Vec<usize>> =
-            rustc_hash::FxHashMap::with_capacity_and_hasher(ids.len(), Default::default());
+        let mut keys: rustc_hash::FxHashMap<(Vec<Type>, Symbol), Vec<usize>> = if multi {
+            rustc_hash::FxHashMap::with_capacity_and_hasher(ids.len(), Default::default())
+        } else {
+            rustc_hash::FxHashMap::default()
+        };
         let lookup = (!self.types().is_interface(site)
             && ids.iter().any(|m| self.types().is_interface(m.class)))
         .then(|| self.interface_lookup(site))
@@ -2419,49 +2437,53 @@ impl Attr<'_, '_> {
             {
                 continue;
             }
-            let key: Vec<Type> = info
-                .params
-                .iter()
-                .map(|p| self.types().member_erasure(site, id.class, p))
-                .collect();
-            let key = (key, info.name);
-            let same_key = keys.get(&key).and_then(|indices| {
-                if self.cx.sources.options.ecj.active {
-                    let mut fallback = None;
-                    for &i in indices {
+            let key = multi.then(|| {
+                let key: Vec<Type> = info
+                    .params
+                    .iter()
+                    .map(|p| self.types().member_erasure(site, id.class, p))
+                    .collect();
+                (key, info.name)
+            });
+            let same_key = key.as_ref().and_then(|key| {
+                keys.get(key).and_then(|indices| {
+                    if self.cx.sources.options.ecj.active {
+                        let mut fallback = None;
+                        for &i in indices {
+                            if out[i].owner == id.class
+                                && (out[i].flags.contains(Flags::CLASH)
+                                    || info.flags.contains(Flags::CLASH))
+                            {
+                                continue;
+                            }
+                            if fallback.is_none() {
+                                fallback = Some(i);
+                            }
+                            if let Some(old) = out[i].method
+                                && (old == id
+                                    || self.ecj_param_subsignature(old, id)
+                                    || self.ecj_param_subsignature(id, old))
+                            {
+                                return Some(i);
+                            }
+                        }
+                        return fallback;
+                    }
+                    indices.iter().copied().find(|&i| {
                         if out[i].owner == id.class
                             && (out[i].flags.contains(Flags::CLASH)
                                 || info.flags.contains(Flags::CLASH))
                         {
-                            continue;
+                            return false;
                         }
-                        if fallback.is_none() {
-                            fallback = Some(i);
-                        }
-                        if let Some(old) = out[i].method
-                            && (old == id
-                                || self.ecj_param_subsignature(old, id)
-                                || self.ecj_param_subsignature(id, old))
-                        {
-                            return Some(i);
-                        }
-                    }
-                    return fallback;
-                }
-                indices.iter().copied().find(|&i| {
-                    if out[i].owner == id.class
-                        && (out[i].flags.contains(Flags::CLASH)
-                            || info.flags.contains(Flags::CLASH))
-                    {
-                        return false;
-                    }
-                    let (Some(mt), Some(old)) = (self.types().mt, out[i].method) else {
-                        return true;
-                    };
-                    mt.override_equivalent(
-                        &mt.method_type(site_ty, id),
-                        &mt.method_type(site_ty, old),
-                    )
+                        let (Some(mt), Some(old)) = (self.types().mt, out[i].method) else {
+                            return true;
+                        };
+                        mt.override_equivalent(
+                            &mt.method_type(site_ty, id),
+                            &mt.method_type(site_ty, old),
+                        )
+                    })
                 })
             });
             if let Some(i) = same_key
@@ -2646,7 +2668,9 @@ impl Attr<'_, '_> {
                 }
                 continue;
             }
-            keys.entry(key).or_default().push(out.len());
+            if let Some(key) = key {
+                keys.entry(key).or_default().push(out.len());
+            }
             let mut cand = self.member_cand(site_ty, id.class, info, targs);
             cand.method = Some(id);
             if diag_active {
@@ -2869,6 +2893,11 @@ impl Attr<'_, '_> {
     }
 
     pub fn compatible(&self, arg: &Expr, param: &Type, loose: bool) -> bool {
+        match (&arg.ty, param) {
+            (Type::Error, _) | (_, Type::Error) => return true,
+            (Type::Primitive(a), Type::Primitive(b)) => return prim_widens(*a, *b),
+            _ => {}
+        }
         let syms = self.syms();
         let owned_s;
         let owned_t;
@@ -3010,10 +3039,10 @@ impl Attr<'_, '_> {
             _ => {
                 c.varargs
                     && args.len() + 1 >= c.params.len()
-                    && args
-                        .iter()
-                        .enumerate()
-                        .all(|(i, a)| self.compatible(a, &c.vararg_param(i), true))
+                    && args.iter().enumerate().all(|(i, a)| {
+                        c.vararg_param_ref(i)
+                            .is_none_or(|p| self.compatible(a, p, true))
+                    })
             }
         }
     }
@@ -3030,6 +3059,11 @@ impl Attr<'_, '_> {
             }
             std::borrow::Cow::Owned(t)
         }
+        let subtype =
+            |a: &Cand, b: &Cand, i: usize| match (a.vararg_param_ref(i), b.vararg_param_ref(i)) {
+                (Some(a), Some(b)) => types.is_subtype(&lower(a), b),
+                _ => true,
+            };
         if phase < 3 {
             return m1.params.len() == m2.params.len()
                 && m1
@@ -3038,9 +3072,9 @@ impl Attr<'_, '_> {
                     .zip(m2.params.iter())
                     .all(|(a, b)| types.is_subtype(&lower(a), b));
         }
-        let ok = (0..k).all(|i| types.is_subtype(&lower(&m1.vararg_param(i)), &m2.vararg_param(i)));
+        let ok = (0..k).all(|i| subtype(m1, m2, i));
         if m2.params.len() == k + 1 {
-            ok && types.is_subtype(&lower(&m1.vararg_param(k)), &m2.vararg_param(k))
+            ok && subtype(m1, m2, k)
         } else {
             ok
         }
@@ -3048,19 +3082,30 @@ impl Attr<'_, '_> {
 
     pub fn select(&self, cands: &[Cand], args: &[Expr]) -> Selection {
         let k = args.len();
+        let mut inline = [0usize; 8];
+        let mut heap = Vec::new();
         for phase in 1..=3u8 {
-            let mut applicable: Vec<usize> = Vec::with_capacity(cands.len());
+            let mut len = 0usize;
+            let applicable: &mut [usize] = if cands.len() <= inline.len() {
+                &mut inline[..cands.len()]
+            } else {
+                heap.clear();
+                heap.resize(cands.len(), 0);
+                &mut heap
+            };
             for (i, c) in cands.iter().enumerate() {
                 if self.applicable(c, args, phase) {
-                    applicable.push(i);
+                    applicable[len] = i;
+                    len += 1;
                 }
             }
-            if applicable.is_empty() {
+            if len == 0 {
                 continue;
             }
-            sort_scope_order(cands, &mut applicable);
+            let applicable = &mut applicable[..len];
+            sort_scope_order(cands, applicable);
             let mut best: Option<Pick> = None;
-            for m in applicable {
+            for &m in applicable.iter() {
                 best = Some(match best {
                     None => Pick::Found(m),
                     Some(Pick::Found(b)) => self.pick_pair(cands, m, b, phase, k),
@@ -4071,18 +4116,24 @@ impl Attr<'_, '_> {
 
     pub fn convert_args(&self, c: &Cand, phase: u8, args: Vec<Expr>, pos: TextSize) -> Vec<Expr> {
         if phase < 3 {
-            return args
-                .into_iter()
-                .zip(c.params.iter())
-                .map(|(a, p)| self.coerce(a, p))
-                .collect();
+            let mut args = args;
+            for (a, p) in args.iter_mut().zip(c.params.iter()) {
+                if a.ty == *p || a.is_error() || matches!(p, Type::Error) {
+                    continue;
+                }
+                let e = std::mem::replace(a, Expr::error(pos));
+                *a = self.coerce(e, p);
+            }
+            return args;
         }
         let n = c.params.len();
         let mut out = Vec::with_capacity(n);
         let mut rest = Vec::new();
         for (i, a) in args.into_iter().enumerate() {
-            let p = c.vararg_param(i);
-            let a = self.coerce(a, &p);
+            let a = match c.vararg_param_ref(i) {
+                Some(p) => self.coerce(a, p),
+                None => a,
+            };
             if i + 1 < n {
                 out.push(a);
             } else {

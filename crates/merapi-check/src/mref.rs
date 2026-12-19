@@ -473,7 +473,12 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn may_contain_bad_class(&self, t: &Type) -> bool {
-        self.may_contain_bad_class_inner(t, &mut HashSet::new(), &mut HashSet::new())
+        match t {
+            Type::Class(c) if c.args.is_empty() && c.outer.is_none() => {
+                self.may_contain_bad_class_head(c.class)
+            }
+            _ => self.may_contain_bad_class_inner(t, &mut HashSet::new(), &mut HashSet::new()),
+        }
     }
 
     fn may_contain_bad_class_inner(
@@ -1309,7 +1314,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .candidates
                 .iter()
                 .filter(|c| {
-                    c.phase == res.phase && matches!(c.outcome, CandidateOutcome::Applicable(_))
+                    c.phase == res.phase && matches!(c.outcome, CandidateOutcome::Applicable)
                 })
                 .map(|c| from_flags(mt.method_flags(c.method)))
                 .fold(StaticKind::Undefined, reduce),
@@ -1791,7 +1796,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 s.res.as_ref().and_then(|r| {
                     r.candidates
                         .iter()
-                        .find(|c| matches!(c.outcome, CandidateOutcome::Applicable(_)))
+                        .find(|c| matches!(c.outcome, CandidateOutcome::Applicable))
                         .map(|c| c.method)
                 })
             })

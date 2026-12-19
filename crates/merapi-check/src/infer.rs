@@ -45,6 +45,16 @@ pub enum Outcome {
     Failed,
 }
 
+pub(crate) fn capture_identity(t: &Type) -> bool {
+    match t {
+        Type::Class(c) => {
+            !c.args.iter().any(|a| matches!(a, Type::Wildcard(_)))
+                && c.outer.as_ref().is_none_or(capture_identity)
+        }
+        _ => true,
+    }
+}
+
 fn strip(e: &ast::Expr) -> ast::Expr {
     let mut e = e.clone();
     while let ast::Expr::ParenExpr(p) = &e {
@@ -165,6 +175,30 @@ impl<'a, 'c> Attr<'a, 'c> {
             ),
             D::Inference(e) => self.inference_message(e),
             D::Other(s) => s.clone(),
+        }
+    }
+
+    fn mentions_method_tvar(&self, ty: &Type) -> bool {
+        match ty {
+            Type::TypeVar(v) => matches!(
+                self.model().type_var_info(*v).map(|i| i.owner),
+                Some(merapi_model::TypeVarOwner::Method(_))
+            ),
+            Type::Class(c) => {
+                c.args.iter().any(|a| self.mentions_method_tvar(a))
+                    || c.outer
+                        .as_ref()
+                        .is_some_and(|o| self.mentions_method_tvar(o))
+            }
+            Type::Array(e) => self.mentions_method_tvar(e),
+            Type::Wildcard(w) => match &**w {
+                merapi_model::Wildcard::Unbounded => false,
+                merapi_model::Wildcard::Extends(b) | merapi_model::Wildcard::Super(b) => {
+                    self.mentions_method_tvar(b)
+                }
+            },
+            Type::Intersection(i) => i.components.iter().any(|c| self.mentions_method_tvar(c)),
+            _ => false,
         }
     }
 
@@ -484,14 +518,20 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub fn call_args(&mut self, list: Option<ast::ArgList>) -> CallArgs<'c> {
-        let mut out = CallArgs {
-            exprs: Vec::new(),
-            types: Vec::new(),
-            poly: Vec::new(),
-            list: list.clone(),
-        };
         let Some(list) = list else {
-            return out;
+            return CallArgs {
+                exprs: Vec::new(),
+                types: Vec::new(),
+                poly: Vec::new(),
+                list: None,
+            };
+        };
+        let cap = list.syntax().children().count();
+        let mut out = CallArgs {
+            exprs: Vec::with_capacity(cap),
+            types: Vec::with_capacity(cap),
+            poly: Vec::with_capacity(cap),
+            list: Some(list.clone()),
         };
         for a in list.args() {
             let (e, t, poly) = self.arg_of(&a);
@@ -565,7 +605,9 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub(crate) fn arg_capture(&self, e: &Expr) -> Type {
-        if matches!(e.ty, Type::Class(_)) {
+        if matches!(e.ty, Type::Class(_))
+            && (self.cx.sources.options.ecj.active || !capture_identity(&e.ty))
+        {
             self.mref_capture(e.pos, crate::mref::CAPTURE_ARG, &e.ty)
         } else {
             e.ty.clone()
@@ -878,6 +920,93 @@ impl<'a, 'c> Attr<'a, 'c> {
             Type::Class(c) if diamond.is_some() => c.outer.clone(),
             _ => None,
         };
+        if !self.cx.sources.options.ecj.active
+            && !poly
+            && targs.is_none()
+            && cands.len() == 1
+            && cargs
+                .types
+                .iter()
+                .all(|t| matches!(t, ArgType::Standalone(_)))
+            && let Some(m) = cands[0].method
+        {
+            let fast_target = if diamond.is_some() {
+                expected.is_none().then_some(Target::None)
+            } else if cands[0].infer {
+                let info = self.model().method(m);
+                let mentions = info.is_some_and(|info| self.mentions_method_tvar(&info.ret));
+                let top_level = info.is_some_and(|info| {
+                    matches!(&info.ret, Type::TypeVar(v) if matches!(
+                        self.model().type_var_info(*v).map(|i| i.owner),
+                        Some(merapi_model::TypeVarOwner::Method(_))
+                    ))
+                });
+                if !mentions || (expected.is_none() && !top_level) {
+                    Some(match &expected {
+                        Some(t) => Target::Assign(t),
+                        None => Target::None,
+                    })
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some(target) = fast_target {
+                for phase in Phase::ALL {
+                    if phase.varargs() && !cands[0].varargs {
+                        continue;
+                    }
+                    let checked = match diamond {
+                        Some(c) => mt.check_diamond(
+                            c,
+                            diamond_outer.as_ref(),
+                            m,
+                            &cargs.types,
+                            phase,
+                            target,
+                        ),
+                        None => mt.check_method(&site, m, &cargs.types, targs, phase, target),
+                    };
+                    let inst = match checked {
+                        Ok(inst) => inst,
+                        Err(_) => continue,
+                    };
+                    let phase_num = phase_number(phase);
+                    match inst {
+                        Instantiation::Done(i) => {
+                            let mut cand = cands[0].clone();
+                            cand.params = i.method_type.params.iter().cloned().collect();
+                            cand.ret = i.method_type.ret.clone();
+                            cand.thrown = i.method_type.throws.clone();
+                            cand.unchecked_infer = i.unchecked;
+                            cand.infer = false;
+                            cand.bad_type_args = None;
+                            self.reattribute_poly(
+                                &cand,
+                                phase_num,
+                                cargs,
+                                &i.poly_args,
+                                i.nested(),
+                                expected_missing,
+                            );
+                            if let Some(log) = self.resolved.as_mut() {
+                                let mut i = *i;
+                                i.logged_target = Some(expected.clone());
+                                log.push((key, i));
+                            }
+                            return Outcome::Selected(Box::new(cand), phase_num);
+                        }
+                        Instantiation::Partial(p) => {
+                            let ret = p.return_type(mt);
+                            p.set_key(key);
+                            self.last_partial = Some(Rc::clone(&p));
+                            return Outcome::Partial(ret);
+                        }
+                    }
+                }
+            }
+        }
         let mut ids = Vec::with_capacity(cands.len());
         for c in cands {
             if let Some(m) = c.method {
@@ -1077,7 +1206,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             }
                             match &c.outcome {
                                 CandidateOutcome::Inapplicable(e) => Some(e.clone()),
-                                CandidateOutcome::Applicable(_) => None,
+                                CandidateOutcome::Applicable => None,
                             }
                         })?;
                         Some((cand_of(*m)?, err))

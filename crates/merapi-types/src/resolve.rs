@@ -272,6 +272,20 @@ impl SpecificCx<'_, '_> {
 #[derive(Default)]
 pub struct PendingNodes<'d>(Vec<DeferredNode<'d>>);
 
+fn inst_map(ic: &InferenceContext) -> (Vec<Type>, Vec<Type>) {
+    let mut from = Vec::new();
+    let mut to = Vec::new();
+    for t in ic.inference_vars() {
+        if let Type::Infer(v) = &t
+            && let Some(inst) = ic.instantiation(*v)
+        {
+            from.push(t);
+            to.push(inst);
+        }
+    }
+    (from, to)
+}
+
 #[derive(Clone)]
 struct DeferredNode<'d> {
     arg: Rc<dyn DeferredArg + 'd>,
@@ -1115,7 +1129,7 @@ enum Raw<'d> {
         unchecked: bool,
         nested: Option<Arc<[(u32, Instantiated)]>>,
     },
-    Applicable(MethodType),
+    Applicable,
     Partial(Rc<PartialCall<'d>>),
     Propagated {
         mt: MethodType,
@@ -1128,7 +1142,7 @@ enum Raw<'d> {
 
 #[derive(Clone, Debug)]
 pub enum CandidateOutcome {
-    Applicable(MethodType),
+    Applicable,
     Inapplicable(MethodCheckError),
 }
 
@@ -1345,7 +1359,7 @@ impl Types<'_> {
             )?;
             self.complete_deferred(&ic, nodes, mode, warn)?;
             if matches!(ri, Ri::ApplicabilityCheck) {
-                return Ok(Raw::Applicable(mt));
+                return Ok(Raw::Applicable);
             }
             return Ok(Raw::Done {
                 mt,
@@ -1356,6 +1370,16 @@ impl Types<'_> {
             });
         }
         if sig.tvars.is_empty() {
+            if let Args::Actual(actuals) = args {
+                let mismatch = if phase.varargs() {
+                    sig.params.is_empty()
+                } else {
+                    actuals.len() != sig.params.len()
+                };
+                if mismatch {
+                    return Err(MethodCheckError::ArityMismatch { infer_vars: None });
+                }
+            }
             let (from, to) = crate::subst::align(&sig.from, &sig.to);
             let mut params_owned: Option<Vec<Type>> = None;
             let formals: &[Type] = if from.is_empty() {
@@ -1384,6 +1408,9 @@ impl Types<'_> {
                 warn,
             )?;
             self.complete_deferred(&ic, nodes, mode, warn)?;
+            if matches!(ri, Ri::ApplicabilityCheck) {
+                return Ok(Raw::Applicable);
+            }
             let mt = if let Some(params) = params_owned {
                 let subst = |t: &Type| self.subst_opt(t, from, to).unwrap_or_else(|| t.clone());
                 MethodType {
@@ -1396,9 +1423,6 @@ impl Types<'_> {
             } else {
                 self.sig_method_type(sig, &sig.from, &sig.to)
             };
-            if matches!(ri, Ri::ApplicabilityCheck) {
-                return Ok(Raw::Applicable(mt));
-            }
             return Ok(Raw::Done {
                 mt,
                 type_args: Vec::new(),
@@ -1406,6 +1430,18 @@ impl Types<'_> {
                 unchecked: warn.has_non_silent_unchecked(),
                 nested: self.finish_records(&ic),
             });
+        }
+        if let Args::Actual(actuals) = args {
+            let mismatch = if phase.varargs() {
+                sig.params.is_empty()
+            } else {
+                actuals.len() != sig.params.len()
+            };
+            if mismatch {
+                return Err(MethodCheckError::ArityMismatch {
+                    infer_vars: Some(sig.tvars.iter().map(|&v| Type::TypeVar(v)).collect()),
+                });
+            }
         }
         let ic = InferenceContext::new(self);
         let ivars: Vec<InferVar> = sig.tvars.iter().map(|_| ic.fresh_var(self)).collect();
@@ -1557,12 +1593,20 @@ impl Types<'_> {
                 Ok(()) => return Err(err),
             }
         }
+        let (inst_from, inst_to) = inst_map(&ic);
+        let apply = |t: &Type| {
+            if inst_from.is_empty() {
+                t.clone()
+            } else {
+                self.subst(t, &inst_from, &inst_to)
+            }
+        };
         let mt = MethodType {
             tvars: Box::new([]),
             bounds: None,
-            params: ic.as_inst_types(self, &mt.params).into_boxed_slice(),
-            ret: ic.as_inst_type(self, &mt.ret),
-            throws: ic.as_inst_types(self, &mt.throws).into_boxed_slice(),
+            params: mt.params.iter().map(&apply).collect(),
+            ret: apply(&mt.ret),
+            throws: mt.throws.iter().map(&apply).collect(),
         };
         {
             let strict = !phase.boxing();
@@ -1638,11 +1682,11 @@ impl Types<'_> {
             }
         }
         if matches!(ri, Ri::ApplicabilityCheck) {
-            return Ok(Raw::Applicable(mt));
+            return Ok(Raw::Applicable);
         }
         let type_args = ivars
             .iter()
-            .map(|&v| ic.as_inst_type(self, &Type::Infer(v)))
+            .map(|&v| ic.instantiation(v).unwrap_or(Type::Infer(v)))
             .collect();
         let poly = poly
             .into_iter()
@@ -1967,12 +2011,20 @@ impl Types<'_> {
                 poly,
                 captured_ret,
             } => {
+                let (inst_from, inst_to) = inst_map(ic);
+                let apply = |t: &Type| {
+                    if inst_from.is_empty() {
+                        t.clone()
+                    } else {
+                        self.subst(t, &inst_from, &inst_to)
+                    }
+                };
                 let inst = MethodType {
                     tvars: Box::new([]),
                     bounds: None,
-                    params: ic.as_inst_types(self, &mt.params).into_boxed_slice(),
-                    ret: ic.as_inst_type(self, &mt.ret),
-                    throws: ic.as_inst_types(self, &mt.throws).into_boxed_slice(),
+                    params: mt.params.iter().map(&apply).collect(),
+                    ret: apply(&mt.ret),
+                    throws: mt.throws.iter().map(&apply).collect(),
                 };
                 Instantiated {
                     method: *method,
@@ -1980,7 +2032,7 @@ impl Types<'_> {
                     inferred: inst,
                     type_args: ivars
                         .iter()
-                        .map(|&v| ic.as_inst_type(self, &Type::Infer(v)))
+                        .map(|&v| ic.instantiation(v).unwrap_or(Type::Infer(v)))
                         .collect(),
                     unchecked: false,
                     varargs: *varargs,
@@ -2418,6 +2470,26 @@ impl Types<'_> {
         let ics = [ic];
         match arg {
             ArgType::Standalone(found) => {
+                if found == formal && !matches!(found, Type::Void) {
+                    return Ok(None);
+                }
+                if let Type::Infer(v) = formal
+                    && ic.owns(*v)
+                    && ic.kind_of(*v) != Some(VarKind::Captured)
+                    && !matches!(found, Type::Void)
+                {
+                    let u = self.cvar_upper_bound(found);
+                    let mut captured = self.capture(&u);
+                    if !strict && captured.is_primitive() {
+                        captured = self.boxed_type_or_type(&captured);
+                    }
+                    if !matches!(captured, Type::Void) {
+                        if !matches!(captured, Type::Null | Type::Error) {
+                            ic.add_bound(self, *v, BoundKind::Lower, captured);
+                        }
+                        return Ok(None);
+                    }
+                }
                 let u = if found == formal {
                     found.clone()
                 } else {
@@ -2568,7 +2640,7 @@ impl Types<'_> {
         warn: &mut Warner,
         ics: &[&InferenceContext],
     ) -> Result<(), MethodCheckDetail> {
-        if matches!(req, Type::Error) {
+        if matches!(req, Type::Error) || (found == req && !matches!(found, Type::Void)) {
             return Ok(());
         }
         let ok = !matches!(found, Type::Void)
@@ -2656,7 +2728,15 @@ impl Types<'_> {
         nested
             .solve(self, &mut nw)
             .map_err(MethodCheckDetail::Inference)?;
-        let inferred_ret = nested.as_inst_type(self, &mt.ret);
+        let (inst_from, inst_to) = inst_map(&nested);
+        let apply = |t: &Type| {
+            if inst_from.is_empty() {
+                t.clone()
+            } else {
+                self.subst(t, &inst_from, &inst_to)
+            }
+        };
+        let inferred_ret = apply(&mt.ret);
         let ret = if partial.unchecked {
             self.erasure(&inferred_ret)
         } else {
@@ -2667,9 +2747,9 @@ impl Types<'_> {
         let inferred = MethodType {
             tvars: Box::new([]),
             bounds: None,
-            params: nested.as_inst_types(self, &mt.params).into_boxed_slice(),
+            params: mt.params.iter().map(&apply).collect(),
             ret: inferred_ret,
-            throws: nested.as_inst_types(self, &mt.throws).into_boxed_slice(),
+            throws: mt.throws.iter().map(&apply).collect(),
         };
         let mut method_type = inferred.clone();
         if partial.unchecked {
@@ -2683,7 +2763,7 @@ impl Types<'_> {
             type_args: partial
                 .ivars
                 .iter()
-                .map(|&v| nested.as_inst_type(self, &Type::Infer(v)))
+                .map(|&v| nested.instantiation(v).unwrap_or(Type::Infer(v)))
                 .collect(),
             unchecked: partial.unchecked,
             varargs: partial.varargs,
@@ -2733,22 +2813,7 @@ impl Types<'_> {
     fn finish<'d>(&self, raw: Raw<'d>, sig: &CallSig<'_>, phase: Phase) -> Instantiation<'d> {
         match raw {
             Raw::Partial(p) => Instantiation::Partial(p),
-            Raw::Applicable(mt) => {
-                let inferred = mt.clone();
-                Instantiation::Done(Box::new(Instantiated {
-                    method: sig.method,
-                    method_type: mt,
-                    inferred,
-                    type_args: Vec::new(),
-                    unchecked: false,
-                    varargs: phase.varargs() && sig.varargs,
-                    poly_args: Vec::new(),
-                    nested: None,
-                    captured_ret: None,
-                    phase,
-                    logged_target: None,
-                }))
-            }
+            Raw::Applicable => unreachable!(),
             Raw::Done {
                 mut mt,
                 type_args,
@@ -2873,8 +2938,9 @@ impl Types<'_> {
             Ri::Applicability,
             &mut warn,
         )? {
-            Raw::Applicable(mt) | Raw::Done { mt, .. } | Raw::Propagated { mt, .. } => Ok(mt),
+            Raw::Done { mt, .. } | Raw::Propagated { mt, .. } => Ok(mt),
             Raw::Partial(p) => Ok(p.mt.clone()),
+            Raw::Applicable => unreachable!(),
         }
     }
 
@@ -3013,20 +3079,17 @@ impl Types<'_> {
                         });
                         inapplicable += 1;
                     }
-                    Ok(raw) => {
-                        let mt = match raw {
-                            Raw::Applicable(mt)
-                            | Raw::Done { mt, .. }
-                            | Raw::Propagated { mt, .. } => mt,
-                            Raw::Partial(p) => p.mt.clone(),
-                        };
-                        records.push(Candidate {
-                            phase,
-                            method: m,
-                            outcome: CandidateOutcome::Applicable(mt),
-                        });
-                        applicable.push(m);
-                    }
+                    Ok(raw) => match raw {
+                        Raw::Applicable => {
+                            records.push(Candidate {
+                                phase,
+                                method: m,
+                                outcome: CandidateOutcome::Applicable,
+                            });
+                            applicable.push(m);
+                        }
+                        _ => unreachable!(),
+                    },
                 }
             }
             let mut best = match inapplicable {
@@ -3084,22 +3147,21 @@ impl Types<'_> {
                 break;
             }
         }
-        let failing: Vec<MethodId> = {
-            let mut v: Vec<MethodId> = Vec::new();
-            for c in records.iter().filter(|c| c.phase == prev_phase) {
-                if !v.contains(&c.method) {
-                    v.push(c.method);
-                }
-            }
-            sort_scope_order(candidates, &mut v);
-            v.reverse();
-            v
-        };
         let selection = match prev {
             Best::Found(m) => Selection::Found(m),
             Best::Ambiguous(v) => Selection::Ambiguous(v.into_iter().rev().collect()),
             Best::Absent => Selection::NotFound,
-            Best::WrongMth | Best::WrongMths => Selection::Inapplicable(failing),
+            Best::WrongMth | Best::WrongMths => {
+                let mut v: Vec<MethodId> = Vec::new();
+                for c in records.iter().filter(|c| c.phase == prev_phase) {
+                    if !v.contains(&c.method) {
+                        v.push(c.method);
+                    }
+                }
+                sort_scope_order(candidates, &mut v);
+                v.reverse();
+                Selection::Inapplicable(v)
+            }
         };
         Resolution {
             selection,

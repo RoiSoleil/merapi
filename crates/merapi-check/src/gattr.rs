@@ -14,6 +14,7 @@ pub struct CallCtx<'x> {
     pub at: Span,
     pub param_missing: bool,
     pub site: Option<&'x Type>,
+    pub arg_unchecked: Option<bool>,
 }
 
 impl Attr<'_, '_> {
@@ -249,27 +250,22 @@ impl Attr<'_, '_> {
         ctx: CallCtx<'_>,
     ) {
         let (at, param_missing, site) = (ctx.at, ctx.param_missing, ctx.site);
-        let nodes: Vec<ast::Expr> = nodes
-            .as_ref()
-            .map(|l| l.args().collect())
-            .unwrap_or_default();
         let mut unchecked = Vec::new();
-        for (i, a) in args.iter().enumerate() {
-            let p = if phase < 3 {
-                cand.params.get(i).cloned().unwrap_or(Type::Error)
-            } else {
-                let n = cand.params.len();
-                if i + 1 < n {
-                    cand.params[i].clone()
+        let mut node_list: Option<Vec<ast::Expr>> = None;
+        if ctx.arg_unchecked != Some(false) {
+            for (i, a) in args.iter().enumerate() {
+                let p = if phase < 3 {
+                    cand.params.get(i)
                 } else {
-                    match cand.params.last() {
-                        Some(Type::Array(c)) => (**c).clone(),
-                        _ => Type::Error,
-                    }
+                    cand.vararg_param_ref(i)
+                };
+                if let Some(p) = p
+                    && a.ty.is_reference()
+                    && p.is_reference()
+                    && self.is_unchecked_conversion(&a.ty, p)
+                {
+                    unchecked.push((i, a.ty.clone(), p.clone()));
                 }
-            };
-            if self.is_unchecked_conversion(&a.ty, &p) {
-                unchecked.push((i, a.ty.clone(), p));
             }
         }
         if self.syms().ecj {
@@ -464,7 +460,10 @@ impl Attr<'_, '_> {
                 &where_,
             );
             for (i, s, t) in unchecked {
-                let at = match nodes.get(i) {
+                let at = match nodes.as_ref().and_then(|l| {
+                    let list = node_list.get_or_insert_with(|| l.args().collect());
+                    list.get(i)
+                }) {
                     Some(n) => self.span_of(n.syntax()),
                     None => at,
                 };
