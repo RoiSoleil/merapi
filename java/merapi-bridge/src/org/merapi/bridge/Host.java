@@ -299,7 +299,7 @@ public final class Host {
             }
             return types.isEmpty() ? null : supported;
         } finally {
-            if (loader instanceof java.io.Closeable closeable) {
+            if (!(fm instanceof CachingJavacFileManager) && loader instanceof java.io.Closeable closeable) {
                 closeable.close();
             }
         }
@@ -368,7 +368,7 @@ public final class Host {
             }
             return false;
         } finally {
-            if (loader instanceof java.io.Closeable closeable) {
+            if (!(fm instanceof CachingJavacFileManager) && loader instanceof java.io.Closeable closeable) {
                 closeable.close();
             }
         }
@@ -1317,7 +1317,14 @@ public final class Host {
             System.setErr(new PrintStream(new ErrForwarder(), true, savedErr.charset()));
         }
         try {
-            standard = compiler.getStandardFileManager(collector, null, null);
+            try {
+                standard = CachingJavacFileManager.create(collector);
+            } catch (Throwable e) {
+                standard = null;
+            }
+            if (standard == null) {
+                standard = compiler.getStandardFileManager(collector, null, null);
+            }
             collector.outputs = fileManager;
             Iterable<? extends JavaFileObject> units = standard.getJavaFileObjects(files);
             JavaCompiler.CompilationTask task = compiler.getTask(out, standard, collector,
@@ -1325,6 +1332,9 @@ public final class Host {
             Reemitter reemitter = null;
             if (task instanceof com.sun.tools.javac.api.BasicJavacTask basic) {
                 collector.context = basic.getContext();
+                if (standard instanceof CachingJavacFileManager cached) {
+                    cached.configure(basic.getContext());
+                }
             }
             if (task instanceof JavacTask javacTask) {
                 javacTask.addTaskListener(collector);

@@ -159,6 +159,13 @@ pub(crate) fn reported_by_host(d: &Diagnostic, warnings: &mut Vec<(String, Strin
 }
 
 fn utf16_to_byte(text: &str, position: u64) -> TextSize {
+    let bytes = text.as_bytes();
+    if position <= bytes.len() as u64 {
+        let limit = position as usize;
+        if bytes[..limit].is_ascii() {
+            return TextSize::new(position as u32);
+        }
+    }
     let mut units = 0u64;
     for (index, c) in text.char_indices() {
         if units >= position {
@@ -173,6 +180,8 @@ fn utf16_to_byte(text: &str, position: u64) -> TextSize {
 pub(crate) struct Files<'s> {
     sources: &'s SourceMap,
     known: FxHashMap<PathBuf, FileId>,
+    canonical: Option<FxHashMap<PathBuf, FileId>>,
+    files: Vec<FileId>,
     charset: crate::encoding::Charset,
 }
 
@@ -182,26 +191,45 @@ impl<'s> Files<'s> {
         files: &[FileId],
         charset: crate::encoding::Charset,
     ) -> Files<'s> {
-        let known = files
-            .iter()
-            .map(|&f| (crate::pipeline::canonical(sources.get(f).path()), f))
-            .collect();
+        let mut known = FxHashMap::default();
+        for &file in files {
+            known.insert(sources.get(file).path().to_path_buf(), file);
+        }
         Files {
             sources,
             known,
+            canonical: None,
+            files: files.to_vec(),
             charset,
         }
     }
 
     pub(crate) fn load(&mut self, path: &Path) -> Option<FileId> {
+        if let Some(&id) = self.known.get(path) {
+            return Some(id);
+        }
         let key = crate::pipeline::canonical(path);
-        if let Some(&id) = self.known.get(&key) {
+        if self.canonical.is_none() {
+            let mut map = FxHashMap::default();
+            for &file in &self.files {
+                map.insert(
+                    crate::pipeline::canonical(self.sources.get(file).path()),
+                    file,
+                );
+            }
+            self.canonical = Some(map);
+        }
+        if let Some(&id) = self.canonical.as_ref().and_then(|map| map.get(&key)) {
             return Some(id);
         }
         let bytes = std::fs::read(crate::pipeline::absolute(path)).ok()?;
         let text = self.charset.decode_lossy(&bytes);
         let id = self.sources.add(path.to_path_buf(), text);
-        self.known.insert(key, id);
+        self.known.insert(path.to_path_buf(), id);
+        self.files.push(id);
+        if let Some(map) = &mut self.canonical {
+            map.insert(key, id);
+        }
         Some(id)
     }
 }

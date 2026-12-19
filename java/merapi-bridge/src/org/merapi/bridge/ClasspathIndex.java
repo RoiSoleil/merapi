@@ -33,6 +33,7 @@ import java.util.jar.Manifest;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import javax.tools.JavaFileObject;
 
 final class ClasspathIndex {
     static final class Entry {
@@ -43,6 +44,9 @@ final class ClasspathIndex {
         private final Path jar;
         private final JarKey key;
         private final String jarEntry;
+        private final String virtualPath;
+        private final String jarName;
+        private final long entryModified;
         private byte[] bytes;
 
         Entry(String qualifiedName, URI uri, long modified, Path directory) {
@@ -53,6 +57,9 @@ final class ClasspathIndex {
             this.jar = null;
             this.key = null;
             this.jarEntry = null;
+            this.virtualPath = null;
+            this.jarName = null;
+            this.entryModified = modified;
         }
 
         Entry(String qualifiedName, URI uri, long modified, Path jar, JarKey key, String jarEntry) {
@@ -63,6 +70,39 @@ final class ClasspathIndex {
             this.jar = jar;
             this.key = key;
             this.jarEntry = jarEntry;
+            this.virtualPath = jarEntry;
+            this.jarName = null;
+            this.entryModified = modified;
+        }
+
+        Entry(String qualifiedName, URI uri, long modified, Path jar, JarKey key, String jarEntry,
+                String virtualPath, String jarName, long entryModified) {
+            this.qualifiedName = qualifiedName;
+            this.uri = uri;
+            this.modified = modified;
+            this.directory = null;
+            this.jar = jar;
+            this.key = key;
+            this.jarEntry = jarEntry;
+            this.virtualPath = virtualPath;
+            this.jarName = jarName;
+            this.entryModified = entryModified;
+        }
+
+        String virtualPath() {
+            return virtualPath == null ? jarEntry : virtualPath;
+        }
+
+        String jarName() {
+            return jarName != null ? jarName : jar == null ? null : jar.toString();
+        }
+
+        long entryModified() {
+            return entryModified;
+        }
+
+        Path jarRealPath() {
+            return jar;
         }
 
         synchronized byte[] bytes() throws IOException {
@@ -140,18 +180,58 @@ final class ClasspathIndex {
         }
     }
 
-    private static final class JarIndex {
-        final LinkedHashMap<String, String> classes;
-        final Set<String> sources;
-        final Map<String, List<String>> packages;
-        final Map<String, List<String>> sourcePackages;
+    private record Item(String actual, long modified) {}
 
-        JarIndex(LinkedHashMap<String, String> classes, Set<String> sources,
-                Map<String, List<String>> packages, Map<String, List<String>> sourcePackages) {
-            this.classes = classes;
-            this.sources = sources;
+    private static final class JarIndex {
+        final LinkedHashMap<String, Item> entries;
+        final Map<String, List<String>> packages;
+        final boolean hasSources;
+
+        JarIndex(LinkedHashMap<String, Item> entries, Map<String, List<String>> packages,
+                boolean hasSources) {
+            this.entries = entries;
             this.packages = packages;
-            this.sourcePackages = sourcePackages;
+            this.hasSources = hasSources;
+        }
+
+        boolean hasSource(String path) {
+            return path.endsWith(".java") && entries.containsKey(path);
+        }
+
+        boolean hasSourceIn(String packageDir) {
+            if (!hasSources) {
+                return false;
+            }
+            List<String> names = packages.get(packageDir);
+            if (names == null) {
+                return false;
+            }
+            for (String name : names) {
+                if (name.endsWith(".java")) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    static final class Segment {
+        final Path directory;
+        final List<Entry> entries;
+
+        Segment(Path directory, List<Entry> entries) {
+            this.directory = directory;
+            this.entries = entries;
+        }
+    }
+
+    static final class PackageListing {
+        final List<Segment> segments;
+        final boolean fallback;
+
+        PackageListing(List<Segment> segments, boolean fallback) {
+            this.segments = segments;
+            this.fallback = fallback;
         }
     }
 
@@ -188,7 +268,7 @@ final class ClasspathIndex {
         }
     }
 
-    private static final int MAX_JARS = 512;
+    static final int MAX_JARS = 512;
     private static final int MAX_CLASSES = 500_000;
     private static final long MAX_BYTES = 64L * 1024 * 1024;
     private static final int MAX_ENTRY_BYTES = 8 * 1024 * 1024;
@@ -472,7 +552,7 @@ final class ClasspathIndex {
                 try {
                     JarIndex index = resolved.archive().index();
                     for (String source : sourceCandidates) {
-                        if (index.sources.contains(source)) {
+                        if (index.hasSource(source)) {
                             return new Lookup(null, false);
                         }
                     }
@@ -529,23 +609,24 @@ final class ClasspathIndex {
             try {
                 Archive archive = resolved.archive();
                 JarIndex index = archive.index();
-                if (classpath.sourcesOnClasspath && !index.sources.isEmpty()) {
+                if (classpath.sourcesOnClasspath && index.hasSources) {
                     for (String source : sourceCandidates) {
-                        if (index.sources.contains(source)) {
+                        if (index.hasSource(source)) {
                             return new Lookup(null, false);
                         }
                     }
                 }
                 if (found == null) {
-                    String actual = index.classes.get(relative);
-                    if (actual != null) {
+                    Item item = index.entries.get(relative);
+                    if (item != null) {
+                        String actual = item.actual();
                         URI uri = new URI("jar:" + archive.real().toUri() + "!/" + actual);
                         found = new Entry(className, uri, archive.modified(), archive.real(), archive.key(), actual);
                     }
                 }
                 if (withNested && found == null && nested != Existence.PRESENT) {
                     for (String variant : variants) {
-                        if (index.classes.containsKey(variant)) {
+                        if (index.entries.containsKey(variant)) {
                             nested = Existence.PRESENT;
                             break;
                         }
@@ -610,8 +691,7 @@ final class ClasspathIndex {
                     Archive archive = resolved.archive();
                     JarIndex index = archive.index();
                     String packageDir = prefix.isEmpty() ? "" : prefix.substring(0, prefix.length() - 1);
-                    List<String> packageSources = index.sourcePackages.get(packageDir);
-                    if (packageSources != null && !packageSources.isEmpty()) {
+                    if (index.hasSourceIn(packageDir)) {
                         return PackageResult.fallback();
                     }
                 } catch (RuntimeException e) {
@@ -685,24 +765,25 @@ final class ClasspathIndex {
                 JarKey key = archive.key();
                 JarIndex index = archive.index();
                 String packageDir = prefix.isEmpty() ? "" : prefix.substring(0, prefix.length() - 1);
-                if (classpath.sourcesOnClasspath && !index.sourcePackages.isEmpty()) {
-                    List<String> packageSources = index.sourcePackages.get(packageDir);
-                    if (packageSources != null && !packageSources.isEmpty()) {
-                        return PackageResult.fallback();
-                    }
+                if (classpath.sourcesOnClasspath && index.hasSourceIn(packageDir)) {
+                    return PackageResult.fallback();
                 }
                 List<String> names = index.packages.get(packageDir);
                 if (names != null) {
                     int start = packageDir.isEmpty() ? 0 : packageDir.length() + 1;
                     for (int i = names.size() - 1; i >= 0; i--) {
                         String base = names.get(i);
+                        if (!base.endsWith(".class")) {
+                            continue;
+                        }
                         String rest = base.substring(start);
                         String simple = rest.substring(0, rest.length() - 6);
                         String qualified = packageName.isEmpty() ? simple : packageName + "." + simple;
-                        String actual = index.classes.get(base);
-                        if (actual == null) {
+                        Item item = index.entries.get(base);
+                        if (item == null) {
                             continue;
                         }
+                        String actual = item.actual();
                         if (simple.equals("package-info")) {
                             if (packageInfo == null) {
                                 URI uri = new URI("jar:" + real.toUri() + "!/" + actual);
@@ -726,6 +807,126 @@ final class ClasspathIndex {
             }
         }
         return new PackageResult(new ArrayList<>(classes.values()), packageInfo, false);
+    }
+
+    static PackageListing listPackage(Session session, Classpath classpath, String packageName,
+            int version, Set<JavaFileObject.Kind> kinds) {
+        List<Segment> segments = new ArrayList<>();
+        String packageDir = packageName.isEmpty() ? "" : packageName.replace('.', '/');
+        for (Slot slot : classpath.slots) {
+            Resolution resolved = slot.resolve(session, version);
+            if (resolved.missing()) {
+                continue;
+            }
+            if (resolved.fallback()) {
+                return new PackageListing(null, true);
+            }
+            if (resolved.directory()) {
+                segments.add(new Segment(slot.path, null));
+                continue;
+            }
+            try {
+                Archive archive = resolved.archive();
+                JarIndex index = archive.index();
+                List<String> names = index.packages.get(packageDir);
+                if (names == null || names.isEmpty()) {
+                    continue;
+                }
+                String jarName = slot.path.toString();
+                List<Entry> entries = new ArrayList<>();
+                for (int i = names.size() - 1; i >= 0; i--) {
+                    String base = names.get(i);
+                    JavaFileObject.Kind kind = kindOf(base);
+                    if (!kinds.contains(kind)) {
+                        continue;
+                    }
+                    Item item = index.entries.get(base);
+                    if (item == null) {
+                        continue;
+                    }
+                    URI uri = archiveUri(slot.path, item.actual());
+                    entries.add(new Entry(binaryName(base), uri, archive.modified(),
+                            archive.real(), archive.key(), item.actual(), base, jarName,
+                            item.modified()));
+                }
+                if (!entries.isEmpty()) {
+                    segments.add(new Segment(null, entries));
+                }
+            } catch (URISyntaxException | RuntimeException e) {
+                return new PackageListing(null, true);
+            }
+        }
+        return new PackageListing(segments, false);
+    }
+
+    private static JavaFileObject.Kind kindOf(String path) {
+        int slash = path.lastIndexOf('/');
+        String name = slash < 0 ? path : path.substring(slash + 1);
+        if (name.endsWith(JavaFileObject.Kind.CLASS.extension)) {
+            return JavaFileObject.Kind.CLASS;
+        }
+        if (name.endsWith(JavaFileObject.Kind.SOURCE.extension)) {
+            return JavaFileObject.Kind.SOURCE;
+        }
+        if (name.endsWith(JavaFileObject.Kind.HTML.extension)) {
+            return JavaFileObject.Kind.HTML;
+        }
+        return JavaFileObject.Kind.OTHER;
+    }
+
+    private static String binaryName(String path) {
+        int dot = path.lastIndexOf('.');
+        String base = dot < 0 ? path : path.substring(0, dot);
+        return base.replace('/', '.');
+    }
+
+    private static URI archiveUri(Path userJar, String actual) throws URISyntaxException {
+        String base = decodeUri(userJar.toUri().toString());
+        return new URI("jar", base + "!/" + "/" + actual, null);
+    }
+
+    private static String decodeUri(String s) {
+        int n = s.length();
+        if (n == 0 || s.indexOf('%') < 0) {
+            return s;
+        }
+        StringBuilder sb = new StringBuilder(n);
+        byte[] bytes = new byte[n];
+        boolean brackets = false;
+        for (int i = 0; i < n;) {
+            char c = s.charAt(i);
+            if (c == '[') {
+                brackets = true;
+            } else if (brackets && c == ']') {
+                brackets = false;
+            }
+            if (c != '%' || brackets) {
+                sb.append(c);
+                i++;
+                continue;
+            }
+            int count = 0;
+            while (c == '%') {
+                bytes[count++] = (byte) (((hex(s.charAt(i + 1)) & 0xf) << 4) | (hex(s.charAt(i + 2)) & 0xf));
+                i += 3;
+                if (i >= n) {
+                    break;
+                }
+                c = s.charAt(i);
+            }
+            sb.append(new String(bytes, 0, count, java.nio.charset.StandardCharsets.UTF_8));
+        }
+        return sb.toString();
+    }
+
+    private static int hex(char c) {
+        if (c >= '0' && c <= '9') {
+            return c - '0';
+        }
+        if (c >= 'A' && c <= 'F') {
+            return c - 'A' + 10;
+        }
+        return c - 'a' + 10;
     }
 
     static boolean bootPackage(String packageName) {
@@ -985,14 +1186,14 @@ final class ClasspathIndex {
                 return cached;
             }
             JARS.put(key, built);
-            jarEntries += built.classes.size() + built.sources.size();
+            jarEntries += built.entries.size();
             while (JARS.size() > MAX_JARS || jarEntries > MAX_CLASSES) {
                 var iterator = JARS.entrySet().iterator();
                 if (!iterator.hasNext()) {
                     break;
                 }
                 var eldest = iterator.next();
-                jarEntries -= eldest.getValue().classes.size() + eldest.getValue().sources.size();
+                jarEntries -= eldest.getValue().entries.size();
                 iterator.remove();
             }
             return built;
@@ -1008,16 +1209,19 @@ final class ClasspathIndex {
                 multi = value != null && value.equalsIgnoreCase("true");
             }
             boolean allowVersions = multi && version >= 9;
-            LinkedHashMap<String, String> classes = new LinkedHashMap<>();
-            Map<String, String> versioned = allowVersions ? new LinkedHashMap<>() : null;
+            LinkedHashMap<String, Item> entries = new LinkedHashMap<>();
+            Map<String, Item> versioned = allowVersions ? new LinkedHashMap<>() : null;
             Map<String, Integer> best = allowVersions ? new LinkedHashMap<>() : null;
-            Set<String> sources = new HashSet<>();
             Map<String, List<String>> packages = new java.util.HashMap<>();
-            Map<String, List<String>> sourcePackages = new java.util.HashMap<>();
-            Enumeration<JarEntry> entries = jar.entries();
+            boolean hasSources = false;
+            Enumeration<JarEntry> jarEntries = jar.entries();
             String prefix = "META-INF/versions/";
-            while (entries.hasMoreElements()) {
-                String name = entries.nextElement().getName();
+            while (jarEntries.hasMoreElements()) {
+                JarEntry entry = jarEntries.nextElement();
+                String name = entry.getName();
+                if (name.endsWith("/")) {
+                    continue;
+                }
                 if (name.startsWith(prefix)) {
                     if (!allowVersions) {
                         continue;
@@ -1036,42 +1240,38 @@ final class ClasspathIndex {
                         continue;
                     }
                     String baseName = name.substring(slash + 1);
-                    if (baseName.startsWith("META-INF/")) {
-                        continue;
-                    }
-                    if (baseName.endsWith(".java")) {
-                        sources.add(baseName);
-                        sourcePackages.computeIfAbsent(packageDir(baseName), key -> new ArrayList<>()).add(baseName);
-                        continue;
-                    }
-                    if (!baseName.endsWith(".class")) {
+                    if (baseName.isEmpty() || baseName.startsWith("META-INF/")) {
                         continue;
                     }
                     Integer previous = best.get(baseName);
                     if (previous == null || previous < v) {
                         best.put(baseName, v);
-                        versioned.put(baseName, name);
+                        versioned.put(baseName, new Item(name, entry.getTime()));
                     }
-                } else if (name.endsWith(".class") && !name.startsWith("META-INF/")) {
-                    if (!classes.containsKey(name)) {
-                        classes.put(name, name);
-                        packages.computeIfAbsent(packageDir(name), key -> new ArrayList<>()).add(name);
+                } else if (!name.startsWith("META-INF/")) {
+                    if (entries.containsKey(name)) {
+                        continue;
                     }
-                } else if (name.endsWith(".java") && !name.startsWith("META-INF/")) {
-                    sources.add(name);
-                    sourcePackages.computeIfAbsent(packageDir(name), key -> new ArrayList<>()).add(name);
+                    if (name.endsWith(".java")) {
+                        hasSources = true;
+                    }
+                    entries.put(name, new Item(name, entry.getTime()));
+                    packages.computeIfAbsent(packageDir(name), key -> new ArrayList<>()).add(name);
                 }
             }
             if (versioned != null) {
-                for (Map.Entry<String, String> entry : versioned.entrySet()) {
+                for (Map.Entry<String, Item> entry : versioned.entrySet()) {
                     String base = entry.getKey();
-                    if (!classes.containsKey(base)) {
+                    if (!entries.containsKey(base)) {
                         packages.computeIfAbsent(packageDir(base), key -> new ArrayList<>()).add(base);
                     }
-                    classes.put(base, entry.getValue());
+                    if (base.endsWith(".java")) {
+                        hasSources = true;
+                    }
+                    entries.put(base, entry.getValue());
                 }
             }
-            return new JarIndex(classes, sources, packages, sourcePackages);
+            return new JarIndex(entries, packages, hasSources);
         } catch (IOException | RuntimeException e) {
             return null;
         }
