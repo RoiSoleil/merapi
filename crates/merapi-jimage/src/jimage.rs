@@ -560,6 +560,9 @@ impl JImage {
             return Ok(entries);
         }
         let entries = Arc::new(self.compute_package_link_entries(package)?);
+        if entries.is_empty() {
+            return Ok(entries);
+        }
         self.package_links
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

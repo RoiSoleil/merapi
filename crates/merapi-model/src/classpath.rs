@@ -1019,6 +1019,10 @@ mod tests {
         let third = Entry::open(&path, Some(21)).unwrap().unwrap();
         assert_eq!(third.classes("p"), vec!["p/B".to_string()]);
         assert_eq!(third.read("p/A").unwrap(), None);
+        assert_eq!(
+            third.read("p/B").unwrap().as_deref(),
+            Some(b"other".as_slice())
+        );
         let (third_index, _) = jar_index(third);
         assert!(!std::sync::Arc::ptr_eq(&first_index, &third_index));
     }
