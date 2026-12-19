@@ -19,9 +19,11 @@ impl Types<'_> {
 
     pub(crate) fn subst_opt(&self, t: &Type, from: &[Type], to: &[Type]) -> Option<Type> {
         match t {
-            Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_) => {
-                from.iter().position(|f| f == t).map(|i| to[i].clone())
-            }
+            Type::TypeVar(_) | Type::Infer(_) => from
+                .iter()
+                .position(|f| f == t)
+                .and_then(|i| (&to[i] != t).then(|| to[i].clone())),
+            Type::Captured(_) => from.iter().position(|f| f == t).map(|i| to[i].clone()),
             Type::Class(c) => {
                 if c.args.is_empty() && c.outer.is_none() {
                     return None;
@@ -70,19 +72,20 @@ impl Types<'_> {
                 }
             },
             Type::Intersection(i) => {
-                let mut changed = false;
-                let comps: Vec<Type> = i
-                    .components
-                    .iter()
-                    .map(|c| match self.subst_opt(c, from, to) {
-                        Some(n) => {
-                            changed = true;
-                            n
-                        }
-                        None => c.clone(),
-                    })
-                    .collect();
-                changed.then(|| Type::intersection(comps, i.all_interfaces))
+                let mut comps: Option<Vec<Type>> = None;
+                for (n, c) in i.components.iter().enumerate() {
+                    if let Some(replaced) = self.subst_opt(c, from, to) {
+                        let out = comps.get_or_insert_with(|| {
+                            let mut out = Vec::with_capacity(i.components.len());
+                            out.extend(i.components[..n].iter().cloned());
+                            out
+                        });
+                        out.push(replaced);
+                    } else if let Some(out) = comps.as_mut() {
+                        out.push(c.clone());
+                    }
+                }
+                comps.map(|comps| Type::intersection(comps, i.all_interfaces))
             }
             _ => None,
         }

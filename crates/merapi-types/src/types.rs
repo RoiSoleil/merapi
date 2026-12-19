@@ -245,11 +245,22 @@ impl<'m> Types<'m> {
     pub fn type_var_bounds(&self, var: TypeVarId) -> Vec<Type> {
         match self.model.type_var_info(var) {
             Some(info) => {
-                let bounds: Vec<Type> = info.bounds().cloned().collect();
-                if bounds.is_empty() {
-                    vec![self.object_type()]
-                } else {
-                    bounds
+                let extra = info.interface_bounds.len();
+                match &info.class_bound {
+                    None if extra == 0 => vec![self.object_type()],
+                    None if extra == 1 => vec![info.interface_bounds[0].clone()],
+                    None => {
+                        let mut out = Vec::with_capacity(extra);
+                        out.extend(info.interface_bounds.iter().cloned());
+                        out
+                    }
+                    Some(first) if extra == 0 => vec![first.clone()],
+                    Some(first) => {
+                        let mut out = Vec::with_capacity(1 + extra);
+                        out.push(first.clone());
+                        out.extend(info.interface_bounds.iter().cloned());
+                        out
+                    }
                 }
             }
             None => vec![self.object_type()],
@@ -260,8 +271,28 @@ impl<'m> Types<'m> {
         if let Some(t) = self.tvar_upper.read().get(&var) {
             return t.clone();
         }
-        let bounds = self.type_var_bounds(var);
-        let upper = self.bounds_to_upper(bounds);
+        let upper = match self.model.type_var_info(var) {
+            Some(info) => {
+                let extra = info.interface_bounds.len();
+                match &info.class_bound {
+                    None if extra == 0 => self.object_type(),
+                    None if extra == 1 => info.interface_bounds[0].clone(),
+                    None => {
+                        let mut all = Vec::with_capacity(extra);
+                        all.extend(info.interface_bounds.iter().cloned());
+                        self.make_intersection(all)
+                    }
+                    Some(first) if extra == 0 => first.clone(),
+                    Some(first) => {
+                        let mut all = Vec::with_capacity(1 + extra);
+                        all.push(first.clone());
+                        all.extend(info.interface_bounds.iter().cloned());
+                        self.make_intersection(all)
+                    }
+                }
+            }
+            None => self.object_type(),
+        };
         self.tvar_upper.write().insert(var, upper.clone());
         upper
     }
@@ -293,11 +324,20 @@ impl<'m> Types<'m> {
     pub fn get_bounds(&self, t: &Type) -> Vec<Type> {
         match t {
             Type::TypeVar(v) => self.type_var_bounds(*v),
-            _ => match self.upper_bound(t) {
+            Type::Captured(c) => match c.upper() {
                 Type::Intersection(i) => i.explicit_components().to_vec(),
                 Type::Error => vec![Type::Error],
-                u => vec![u],
+                u => vec![u.clone()],
             },
+            Type::Infer(v) => match self.ivars.upper(*v) {
+                Some(Type::Intersection(i)) => i.explicit_components().to_vec(),
+                Some(Type::Error) => vec![Type::Error],
+                Some(u) => vec![u],
+                None => vec![self.object_type()],
+            },
+            Type::Intersection(i) => i.explicit_components().to_vec(),
+            Type::Error => vec![Type::Error],
+            _ => vec![t.clone()],
         }
     }
 
@@ -353,7 +393,10 @@ impl<'m> Types<'m> {
 
     pub fn elemtype(&self, t: &Type) -> Option<Type> {
         match t {
-            Type::Wildcard(_) => self.elemtype(&self.wild_upper_bound(t)),
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Extends(b) => self.elemtype(b),
+                Wildcard::Unbounded | Wildcard::Super(_) => None,
+            },
             Type::Array(e) => Some((**e).clone()),
             Type::Error => Some(Type::Error),
             _ => None,
@@ -434,8 +477,31 @@ impl<'m> Types<'m> {
     pub fn erasure(&self, t: &Type) -> Type {
         match t {
             Type::Primitive(_) | Type::Null | Type::Void | Type::Error => t.clone(),
-            Type::Class(c) if c.args.is_empty() && c.outer.is_none() => t.clone(),
-            _ => t.erasure(self),
+            Type::Class(c) => {
+                if c.args.is_empty() && c.outer.is_none() {
+                    t.clone()
+                } else {
+                    Type::class(c.class)
+                }
+            }
+            Type::Array(e) => {
+                if erasure_identity(e) {
+                    t.clone()
+                } else {
+                    Type::array(self.erasure(e))
+                }
+            }
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Extends(b) => self.erasure(b),
+                Wildcard::Unbounded | Wildcard::Super(_) => self.object_type(),
+            },
+            Type::Intersection(i) => match i.explicit_components().first() {
+                Some(first) => self.erasure(first),
+                None => self.object_type(),
+            },
+            Type::Captured(c) => self.erasure(c.upper()),
+            Type::Infer(_) => self.object_type(),
+            Type::TypeVar(_) => t.erasure(self),
         }
     }
 
@@ -458,10 +524,19 @@ impl<'m> Types<'m> {
         match t {
             Type::Intersection(_) => false,
             Type::Class(_) => {
-                if !self.is_parameterized(t) {
-                    return true;
+                let mut current = t;
+                loop {
+                    let Type::Class(c) = current else {
+                        return true;
+                    };
+                    if !c.args.iter().all(|p| self.is_unbound(p)) {
+                        return false;
+                    }
+                    match &c.outer {
+                        Some(outer) => current = outer,
+                        None => return true,
+                    }
                 }
-                self.allparams(t).iter().all(|p| self.is_unbound(p))
             }
             Type::Array(e) => self.is_reifiable(e),
             Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_) => false,
@@ -516,6 +591,15 @@ impl TypeContext for Types<'_> {
 
     fn object_class(&self) -> ClassId {
         self.syms.object
+    }
+}
+
+fn erasure_identity(t: &Type) -> bool {
+    match t {
+        Type::Primitive(_) | Type::Null | Type::Void | Type::Error => true,
+        Type::Class(c) => c.args.is_empty() && c.outer.is_none(),
+        Type::Array(e) => erasure_identity(e),
+        _ => false,
     }
 }
 

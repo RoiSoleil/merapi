@@ -1,4 +1,4 @@
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::hash::{Hash, Hasher};
 use std::ptr;
 use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
@@ -62,7 +62,8 @@ impl PrimitiveType {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[allow(clippy::derived_hash_with_manual_eq)]
+#[derive(Clone, Eq, Hash, Debug)]
 pub enum Type {
     Primitive(PrimitiveType),
     Class(Arc<ClassType>),
@@ -271,6 +272,25 @@ impl TypeVarInfo {
     }
 }
 
+impl PartialEq for Type {
+    fn eq(&self, other: &Type) -> bool {
+        match (self, other) {
+            (Type::Primitive(a), Type::Primitive(b)) => a == b,
+            (Type::Class(a), Type::Class(b)) => Arc::ptr_eq(a, b) || **a == **b,
+            (Type::Array(a), Type::Array(b)) => Arc::ptr_eq(a, b) || **a == **b,
+            (Type::TypeVar(a), Type::TypeVar(b)) => a == b,
+            (Type::Wildcard(a), Type::Wildcard(b)) => Arc::ptr_eq(a, b) || **a == **b,
+            (Type::Null, Type::Null) | (Type::Void, Type::Void) | (Type::Error, Type::Error) => {
+                true
+            }
+            (Type::Intersection(a), Type::Intersection(b)) => Arc::ptr_eq(a, b) || **a == **b,
+            (Type::Captured(a), Type::Captured(b)) => Arc::ptr_eq(a, b) || **a == **b,
+            (Type::Infer(a), Type::Infer(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
 pub trait TypeContext {
     fn class_name(&self, class: ClassId) -> Symbol;
     fn type_var(&self, var: TypeVarId) -> Option<&TypeVarInfo>;
@@ -326,6 +346,9 @@ impl Type {
     }
 
     pub fn parameterized(class: ClassId, args: Vec<Type>, outer: Option<Type>) -> Type {
+        if args.is_empty() && outer.is_none() {
+            return Type::class(class);
+        }
         Type::Class(Arc::new(ClassType {
             class,
             args: args.into_boxed_slice(),
@@ -385,57 +408,90 @@ impl Type {
     }
 
     pub fn erasure(&self, cx: &dyn TypeContext) -> Type {
-        self.erasure_with(cx, &mut Vec::new())
+        match self {
+            Type::Primitive(_) | Type::Null | Type::Void | Type::Error => self.clone(),
+            Type::Class(c) if c.args.is_empty() && c.outer.is_none() => self.clone(),
+            Type::Array(e) if type_erasure_identity(e) => self.clone(),
+            _ => self.erasure_with(cx, &mut Vec::new()),
+        }
     }
 
     fn erasure_with(&self, cx: &dyn TypeContext, visiting: &mut Vec<TypeVarId>) -> Type {
+        self.erasure_opt(cx, visiting)
+            .unwrap_or_else(|| self.clone())
+    }
+
+    fn erasure_opt(&self, cx: &dyn TypeContext, visiting: &mut Vec<TypeVarId>) -> Option<Type> {
         match self {
             Type::Class(c) => {
                 if c.args.is_empty() && c.outer.is_none() {
-                    self.clone()
+                    None
                 } else {
-                    Type::class(c.class)
+                    Some(Type::class(c.class))
                 }
             }
-            Type::Array(component) => match **component {
-                Type::Primitive(_) => self.clone(),
-                _ => Type::array(component.erasure_with(cx, visiting)),
-            },
+            Type::Array(component) => {
+                if matches!(**component, Type::Primitive(_)) {
+                    None
+                } else {
+                    component.erasure_opt(cx, visiting).map(Type::array)
+                }
+            }
             Type::TypeVar(var) => {
                 if visiting.contains(var) {
-                    return Type::class(cx.object_class());
+                    return Some(Type::class(cx.object_class()));
                 }
                 match cx.type_var(*var).and_then(|v| v.bounds().next()) {
+                    Some(bound) if type_erasure_identity(bound) => Some(bound.clone()),
                     Some(bound) => {
                         visiting.push(*var);
-                        let erased = bound.erasure_with(cx, visiting);
+                        let erased = bound.erasure_opt(cx, visiting);
                         visiting.pop();
-                        erased
+                        Some(erased.unwrap_or_else(|| bound.clone()))
                     }
-                    None => Type::class(cx.object_class()),
+                    None => Some(Type::class(cx.object_class())),
                 }
             }
             Type::Wildcard(w) => match &**w {
-                Wildcard::Extends(bound) => bound.erasure_with(cx, visiting),
-                Wildcard::Unbounded | Wildcard::Super(_) => Type::class(cx.object_class()),
+                Wildcard::Extends(bound) => {
+                    let erased = bound.erasure_opt(cx, visiting);
+                    Some(erased.unwrap_or_else(|| bound.clone()))
+                }
+                Wildcard::Unbounded | Wildcard::Super(_) => Some(Type::class(cx.object_class())),
             },
             Type::Intersection(i) => match i.explicit_components().first() {
-                Some(first) => first.erasure_with(cx, visiting),
-                None => Type::class(cx.object_class()),
+                Some(first) => {
+                    let erased = first.erasure_opt(cx, visiting);
+                    Some(erased.unwrap_or_else(|| first.clone()))
+                }
+                None => Some(Type::class(cx.object_class())),
             },
-            Type::Captured(c) => c.upper().erasure_with(cx, visiting),
-            Type::Infer(_) => Type::class(cx.object_class()),
-            Type::Primitive(_) | Type::Null | Type::Void | Type::Error => self.clone(),
+            Type::Captured(c) => {
+                let upper = c.upper();
+                let erased = upper.erasure_opt(cx, visiting);
+                Some(erased.unwrap_or_else(|| upper.clone()))
+            }
+            Type::Infer(_) => Some(Type::class(cx.object_class())),
+            Type::Primitive(_) | Type::Null | Type::Void | Type::Error => None,
         }
     }
 
     pub fn descriptor(&self, cx: &dyn TypeContext) -> String {
-        let mut out = String::new();
+        let mut out = String::with_capacity(32);
         self.write_descriptor(cx, &mut out);
         out
     }
 
     pub fn write_descriptor(&self, cx: &dyn TypeContext, out: &mut String) {
+        self.write_descriptor_with(cx, out, &mut Vec::new());
+    }
+
+    fn write_descriptor_with(
+        &self,
+        cx: &dyn TypeContext,
+        out: &mut String,
+        visiting: &mut Vec<TypeVarId>,
+    ) {
         match self {
             Type::Primitive(p) => out.push(p.descriptor()),
             Type::Void => out.push('V'),
@@ -446,23 +502,40 @@ impl Type {
             }
             Type::Array(component) => {
                 out.push('[');
-                component.write_descriptor(cx, out);
+                component.write_descriptor_with(cx, out, visiting);
             }
-            Type::TypeVar(_)
-            | Type::Wildcard(_)
-            | Type::Intersection(_)
-            | Type::Captured(_)
-            | Type::Infer(_) => self.erasure(cx).write_descriptor(cx, out),
-            Type::Null | Type::Error => {
-                out.push('L');
-                out.push_str(cx.class_name(cx.object_class()).as_str());
-                out.push(';');
+            Type::TypeVar(var) => {
+                if visiting.contains(var) {
+                    write_object_descriptor(cx, out);
+                    return;
+                }
+                match cx.type_var(*var).and_then(|v| v.bounds().next()) {
+                    Some(bound) if type_erasure_identity(bound) => {
+                        bound.write_descriptor_with(cx, out, visiting);
+                    }
+                    Some(bound) => {
+                        visiting.push(*var);
+                        bound.write_descriptor_with(cx, out, visiting);
+                        visiting.pop();
+                    }
+                    None => write_object_descriptor(cx, out),
+                }
             }
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Extends(bound) => bound.write_descriptor_with(cx, out, visiting),
+                Wildcard::Unbounded | Wildcard::Super(_) => write_object_descriptor(cx, out),
+            },
+            Type::Intersection(i) => match i.explicit_components().first() {
+                Some(first) => first.write_descriptor_with(cx, out, visiting),
+                None => write_object_descriptor(cx, out),
+            },
+            Type::Captured(c) => c.upper().write_descriptor_with(cx, out, visiting),
+            Type::Infer(_) | Type::Null | Type::Error => write_object_descriptor(cx, out),
         }
     }
 
     pub fn signature(&self, cx: &dyn TypeContext) -> String {
-        let mut out = String::new();
+        let mut out = String::with_capacity(64);
         self.write_signature(cx, &mut out);
         out
     }
@@ -502,7 +575,7 @@ impl Type {
     }
 
     pub fn display(&self, cx: &dyn TypeContext) -> String {
-        let mut out = String::new();
+        let mut out = String::with_capacity(32);
         self.write_display(cx, &mut out);
         out
     }
@@ -560,13 +633,13 @@ impl Type {
             }
             Type::Captured(c) => {
                 out.push_str("capture#");
-                out.push_str(&c.id.to_string());
+                let _ = write!(out, "{}", c.id);
                 out.push_str(" of ");
                 c.wildcard.write_display(cx, out);
             }
             Type::Infer(v) => {
                 out.push_str("ivar#");
-                out.push_str(&v.0.to_string());
+                let _ = write!(out, "{}", v.0);
             }
         }
     }
@@ -595,6 +668,21 @@ fn simple_suffix(cx: &dyn TypeContext, class: ClassId, outer: &Type) -> &'static
         .map(|o| cx.class_name(o).as_str().len() + 1)
         .unwrap_or(0);
     name.get(prefix..).unwrap_or(name)
+}
+
+fn type_erasure_identity(t: &Type) -> bool {
+    match t {
+        Type::Primitive(_) | Type::Null | Type::Void | Type::Error => true,
+        Type::Class(c) => c.args.is_empty() && c.outer.is_none(),
+        Type::Array(e) => type_erasure_identity(e),
+        _ => false,
+    }
+}
+
+fn write_object_descriptor(cx: &dyn TypeContext, out: &mut String) {
+    out.push('L');
+    out.push_str(cx.class_name(cx.object_class()).as_str());
+    out.push(';');
 }
 
 fn any_params(t: &Type) -> bool {
@@ -648,7 +736,8 @@ pub fn write_type_parameters(vars: &[TypeVarId], cx: &dyn TypeContext, out: &mut
 }
 
 pub fn method_descriptor(params: &[Type], ret: &Type, cx: &dyn TypeContext) -> String {
-    let mut out = String::from("(");
+    let mut out = String::with_capacity(64);
+    out.push('(');
     for p in params {
         p.write_descriptor(cx, &mut out);
     }
@@ -658,7 +747,7 @@ pub fn method_descriptor(params: &[Type], ret: &Type, cx: &dyn TypeContext) -> S
 }
 
 pub fn display_list(types: &[Type], cx: &dyn TypeContext) -> String {
-    let mut out = String::new();
+    let mut out = String::with_capacity(types.len().saturating_mul(16));
     for (i, t) in types.iter().enumerate() {
         if i > 0 {
             out.push(',');
