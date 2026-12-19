@@ -1314,7 +1314,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .candidates
                 .iter()
                 .filter(|c| {
-                    c.phase == res.phase && matches!(c.outcome, CandidateOutcome::Applicable)
+                    c.phase == res.phase && matches!(c.outcome, CandidateOutcome::Applicable(_))
                 })
                 .map(|c| from_flags(mt.method_flags(c.method)))
                 .fold(StaticKind::Undefined, reduce),
@@ -1796,7 +1796,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 s.res.as_ref().and_then(|r| {
                     r.candidates
                         .iter()
-                        .find(|c| matches!(c.outcome, CandidateOutcome::Applicable))
+                        .find(|c| matches!(c.outcome, CandidateOutcome::Applicable(_)))
                         .map(|c| c.method)
                 })
             })
