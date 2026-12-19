@@ -168,15 +168,7 @@ impl Cand {
     }
 
     pub fn vararg_param(&self, i: usize) -> Type {
-        let n = self.params.len();
-        if i + 1 < n {
-            return self.params[i].clone();
-        }
-        match self.params.last() {
-            Some(Type::Array(c)) => (**c).clone(),
-            Some(t) => t.clone(),
-            None => Type::Error,
-        }
+        self.vararg_param_ref(i).cloned().unwrap_or(Type::Error)
     }
 
     pub fn vararg_param_ref(&self, i: usize) -> Option<&Type> {

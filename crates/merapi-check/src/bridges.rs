@@ -569,16 +569,14 @@ impl Bridges<'_> {
                 .iter()
                 .filter(|m| m.name == meth.name && m.descriptor == meth.descriptor)
             {
-                if cand.owner == meth.owner && cand.descriptor == meth.descriptor {
+                if cand.owner == meth.owner {
                     return Some(cand.clone());
                 }
                 let direct = self.overridable_in(meth, cand.owner)
-                    && self.is_subclass(cand.owner, meth.owner)
-                    && cand.descriptor == meth.descriptor;
+                    && self.is_subclass(cand.owner, meth.owner);
                 let inherited = !cand.flags.contains(Flags::ABSTRACT)
                     && self.overridable_in(meth, origin)
-                    && self.is_member_of(cand, origin)
-                    && cand.descriptor == meth.descriptor;
+                    && self.is_member_of(cand, origin);
                 if direct || inherited {
                     return Some(cand.clone());
                 }

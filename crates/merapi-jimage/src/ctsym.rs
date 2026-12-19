@@ -229,6 +229,9 @@ impl CtSym {
         let (sections, candidates) = self.scan(Some(&code))?;
         let _ = self.sections.set(Ok(sections));
         let candidates = Arc::new(candidates);
+        if code.len() != 1 || candidates.is_empty() {
+            return Ok(candidates);
+        }
         self.candidates
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
