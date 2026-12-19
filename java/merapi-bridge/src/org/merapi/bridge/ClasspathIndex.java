@@ -45,6 +45,7 @@ final class ClasspathIndex {
         private final JarKey key;
         private final String jarEntry;
         private final String virtualPath;
+        private final Path userJar;
         private final String jarName;
         private final long entryModified;
         private byte[] bytes;
@@ -58,6 +59,7 @@ final class ClasspathIndex {
             this.key = null;
             this.jarEntry = null;
             this.virtualPath = null;
+            this.userJar = null;
             this.jarName = null;
             this.entryModified = modified;
         }
@@ -71,12 +73,13 @@ final class ClasspathIndex {
             this.key = key;
             this.jarEntry = jarEntry;
             this.virtualPath = jarEntry;
+            this.userJar = null;
             this.jarName = null;
             this.entryModified = modified;
         }
 
         Entry(String qualifiedName, URI uri, long modified, Path jar, JarKey key, String jarEntry,
-                String virtualPath, String jarName, long entryModified) {
+                String virtualPath, Path userJar, long entryModified) {
             this.qualifiedName = qualifiedName;
             this.uri = uri;
             this.modified = modified;
@@ -85,12 +88,17 @@ final class ClasspathIndex {
             this.key = key;
             this.jarEntry = jarEntry;
             this.virtualPath = virtualPath;
-            this.jarName = jarName;
+            this.userJar = userJar;
+            this.jarName = userJar == null ? null : userJar.toString();
             this.entryModified = entryModified;
         }
 
         String virtualPath() {
             return virtualPath == null ? jarEntry : virtualPath;
+        }
+
+        Path userJarPath() {
+            return userJar == null ? jar : userJar;
         }
 
         String jarName() {
@@ -182,6 +190,20 @@ final class ClasspathIndex {
 
     private record Item(String actual, long modified) {}
 
+    private static final class VersionedEntry {
+        final String path;
+        int maxVersion;
+        Item item;
+
+        VersionedEntry(String path, int maxVersion, Item item) {
+            this.path = path;
+            this.maxVersion = maxVersion;
+            this.item = item;
+        }
+    }
+
+    private record Alias(String path, int version, int order) {}
+
     private static final class JarIndex {
         final LinkedHashMap<String, Item> entries;
         final Map<String, List<String>> packages;
@@ -232,6 +254,34 @@ final class ClasspathIndex {
         PackageListing(List<Segment> segments, boolean fallback) {
             this.segments = segments;
             this.fallback = fallback;
+        }
+    }
+
+    static final class FileLookup {
+        final Entry entry;
+        final boolean fallback;
+        final boolean directory;
+
+        FileLookup(Entry entry, boolean fallback, boolean directory) {
+            this.entry = entry;
+            this.fallback = fallback;
+            this.directory = directory;
+        }
+
+        static FileLookup found(Entry entry) {
+            return new FileLookup(entry, false, false);
+        }
+
+        static FileLookup fallback() {
+            return new FileLookup(null, true, false);
+        }
+
+        static FileLookup directory() {
+            return new FileLookup(null, false, true);
+        }
+
+        static FileLookup none() {
+            return new FileLookup(null, false, false);
         }
     }
 
@@ -301,15 +351,20 @@ final class ClasspathIndex {
         private final boolean sourcesOnClasspath;
 
         Classpath(List<Path> paths, List<Path> sources, boolean sourcesOnClasspath) {
+            this(paths, sources, sourcesOnClasspath, false);
+        }
+
+        Classpath(List<Path> paths, List<Path> sources, boolean sourcesOnClasspath,
+                boolean frozen) {
             this.sourcesOnClasspath = sourcesOnClasspath;
             this.slots = new Slot[paths.size() + sources.size()];
             boolean cache = paths.size() <= MAX_JARS;
             int index = 0;
             for (Path path : paths) {
-                slots[index++] = new Slot(path, cache, false);
+                slots[index++] = new Slot(path, cache, false, frozen);
             }
             for (Path path : sources) {
-                slots[index++] = new Slot(path, false, true);
+                slots[index++] = new Slot(path, false, true, frozen);
             }
         }
     }
@@ -426,15 +481,26 @@ final class ClasspathIndex {
         final Path path;
         final boolean cache;
         final boolean sourceOnly;
+        final boolean frozen;
         volatile Resolution cached;
 
-        Slot(Path path, boolean cache, boolean sourceOnly) {
+        Slot(Path path, boolean cache, boolean sourceOnly, boolean frozen) {
             this.path = path;
             this.cache = cache;
             this.sourceOnly = sourceOnly;
+            this.frozen = frozen;
         }
 
         Resolution resolve(Session session, int version) {
+            if (frozen) {
+                Resolution current = cached;
+                if (current != null) {
+                    return current;
+                }
+                Resolution resolved = resolveFresh(session, path, version);
+                cached = resolved;
+                return resolved;
+            }
             if (!cache) {
                 return resolveFresh(session, path, version);
             }
@@ -771,8 +837,7 @@ final class ClasspathIndex {
                 List<String> names = index.packages.get(packageDir);
                 if (names != null) {
                     int start = packageDir.isEmpty() ? 0 : packageDir.length() + 1;
-                    for (int i = names.size() - 1; i >= 0; i--) {
-                        String base = names.get(i);
+                    for (String base : names) {
                         if (!base.endsWith(".class")) {
                             continue;
                         }
@@ -832,10 +897,8 @@ final class ClasspathIndex {
                 if (names == null || names.isEmpty()) {
                     continue;
                 }
-                String jarName = slot.path.toString();
                 List<Entry> entries = new ArrayList<>();
-                for (int i = names.size() - 1; i >= 0; i--) {
-                    String base = names.get(i);
+                for (String base : names) {
                     JavaFileObject.Kind kind = kindOf(base);
                     if (!kinds.contains(kind)) {
                         continue;
@@ -846,7 +909,7 @@ final class ClasspathIndex {
                     }
                     URI uri = archiveUri(slot.path, item.actual());
                     entries.add(new Entry(binaryName(base), uri, archive.modified(),
-                            archive.real(), archive.key(), item.actual(), base, jarName,
+                            archive.real(), archive.key(), item.actual(), base, slot.path,
                             item.modified()));
                 }
                 if (!entries.isEmpty()) {
@@ -857,6 +920,51 @@ final class ClasspathIndex {
             }
         }
         return new PackageListing(segments, false);
+    }
+
+    static FileLookup file(Session session, Classpath classpath, String packageName,
+            String relativeName, int version) {
+        String packageDir = packageName.isEmpty() ? "" : packageName.replace('.', '/');
+        String virtual = packageDir.isEmpty() ? relativeName : packageDir + "/" + relativeName;
+        for (Slot slot : classpath.slots) {
+            Resolution resolved = slot.resolve(session, version);
+            if (resolved.missing()) {
+                continue;
+            }
+            if (resolved.fallback()) {
+                return FileLookup.fallback();
+            }
+            if (resolved.directory()) {
+                try {
+                    Path file = packageDir.isEmpty() ? slot.path.resolve(relativeName)
+                            : slot.path.resolve(packageDir).resolve(relativeName);
+                    if (Files.exists(file)) {
+                        return FileLookup.directory();
+                    }
+                } catch (RuntimeException e) {
+                    return FileLookup.directory();
+                }
+                continue;
+            }
+            try {
+                Archive archive = resolved.archive();
+                JarIndex index = archive.index();
+                if (!validPackageDir(packageDir(virtual))) {
+                    continue;
+                }
+                Item item = index.entries.get(virtual);
+                if (item == null) {
+                    continue;
+                }
+                URI uri = archiveUri(slot.path, item.actual());
+                return FileLookup.found(new Entry(binaryName(virtual), uri, archive.modified(),
+                        archive.real(), archive.key(), item.actual(), virtual,
+                        slot.path, item.modified()));
+            } catch (URISyntaxException | RuntimeException e) {
+                return FileLookup.fallback();
+            }
+        }
+        return FileLookup.none();
     }
 
     private static JavaFileObject.Kind kindOf(String path) {
@@ -882,7 +990,8 @@ final class ClasspathIndex {
 
     private static URI archiveUri(Path userJar, String actual) throws URISyntaxException {
         String base = decodeUri(userJar.toUri().toString());
-        return new URI("jar", base + "!/" + "/" + actual, null);
+        String entry = actual.startsWith("/") ? actual : "/" + actual;
+        return new URI("jar", base + "!" + entry, null);
     }
 
     private static String decodeUri(String s) {
@@ -1202,16 +1311,10 @@ final class ClasspathIndex {
 
     private static JarIndex build(Path path, int version) {
         try (JarFile jar = new JarFile(path.toFile(), false, ZipFile.OPEN_READ)) {
-            Manifest manifest = jar.getManifest();
-            boolean multi = false;
-            if (manifest != null) {
-                String value = manifest.getMainAttributes().getValue("Multi-Release");
-                multi = value != null && value.equalsIgnoreCase("true");
-            }
-            boolean allowVersions = multi && version >= 9;
+            JarEntry manifestEntry = null;
             LinkedHashMap<String, Item> entries = new LinkedHashMap<>();
-            Map<String, Item> versioned = allowVersions ? new LinkedHashMap<>() : null;
-            Map<String, Integer> best = allowVersions ? new LinkedHashMap<>() : null;
+            Map<String, VersionedEntry> versioned = null;
+            Map<Integer, LinkedHashMap<String, Item>> versionEntries = null;
             Map<String, List<String>> packages = new java.util.HashMap<>();
             boolean hasSources = false;
             Enumeration<JarEntry> jarEntries = jar.entries();
@@ -1219,13 +1322,19 @@ final class ClasspathIndex {
             while (jarEntries.hasMoreElements()) {
                 JarEntry entry = jarEntries.nextElement();
                 String name = entry.getName();
+                if (invalidEntryPath(name)) {
+                    return null;
+                }
                 if (name.endsWith("/")) {
+                    if (name.substring(0, name.length() - 1).equals("META-INF/MANIFEST.MF")) {
+                        return null;
+                    }
                     continue;
                 }
-                if (name.startsWith(prefix)) {
-                    if (!allowVersions) {
-                        continue;
-                    }
+                if (name.equals("META-INF/MANIFEST.MF")) {
+                    manifestEntry = entry;
+                }
+                if (version > 0 && name.startsWith(prefix)) {
                     int slash = name.indexOf('/', prefix.length());
                     if (slash < 0) {
                         continue;
@@ -1236,44 +1345,165 @@ final class ClasspathIndex {
                     } catch (NumberFormatException e) {
                         continue;
                     }
-                    if (v < 9 || v > version) {
+                    if (v > version) {
                         continue;
                     }
                     String baseName = name.substring(slash + 1);
                     if (baseName.isEmpty() || baseName.startsWith("META-INF/")) {
                         continue;
                     }
-                    Integer previous = best.get(baseName);
-                    if (previous == null || previous < v) {
-                        best.put(baseName, v);
-                        versioned.put(baseName, new Item(name, entry.getTime()));
+                    Item item = new Item(name, entry.getTime());
+                    if (versionEntries == null) {
+                        versionEntries = new java.util.HashMap<>();
+                        versioned = new java.util.HashMap<>();
                     }
-                } else if (!name.startsWith("META-INF/")) {
-                    if (entries.containsKey(name)) {
-                        continue;
+                    LinkedHashMap<String, Item> perVersion =
+                            versionEntries.computeIfAbsent(v, key -> new LinkedHashMap<>());
+                    perVersion.put(baseName, item);
+                    VersionedEntry current = versioned.get(baseName);
+                    if (current == null) {
+                        versioned.put(baseName, new VersionedEntry(baseName, v, item));
+                    } else if (v >= current.maxVersion) {
+                        current.maxVersion = v;
+                        current.item = item;
                     }
+                    continue;
+                }
+                if (name.startsWith("META-INF/")) {
+                    continue;
+                }
+                boolean fresh = !entries.containsKey(name);
+                entries.put(name, new Item(name, entry.getTime()));
+                if (fresh) {
                     if (name.endsWith(".java")) {
                         hasSources = true;
                     }
-                    entries.put(name, new Item(name, entry.getTime()));
-                    packages.computeIfAbsent(packageDir(name), key -> new ArrayList<>()).add(name);
+                    String packageDir = packageDir(name);
+                    if (validPackageDir(packageDir)) {
+                        packages.computeIfAbsent(packageDir, key -> new ArrayList<>()).add(name);
+                    }
                 }
             }
-            if (versioned != null) {
-                for (Map.Entry<String, Item> entry : versioned.entrySet()) {
-                    String base = entry.getKey();
-                    if (!entries.containsKey(base)) {
-                        packages.computeIfAbsent(packageDir(base), key -> new ArrayList<>()).add(base);
+            boolean multi = false;
+            if (manifestEntry != null) {
+                try (InputStream input = jar.getInputStream(manifestEntry)) {
+                    Manifest manifest = new Manifest(input);
+                    String value = manifest.getMainAttributes().getValue("Multi-Release");
+                    multi = value != null && value.equalsIgnoreCase("true");
+                }
+            }
+            Map<String, List<Alias>> aliases = null;
+            if (multi && version > 0 && versioned != null && versionEntries != null) {
+                Set<String> baseFiles = new java.util.HashSet<>(entries.keySet());
+                for (VersionedEntry entry : versioned.values()) {
+                    if (baseFiles.contains(entry.path)) {
+                        entries.put(entry.path, entry.item);
+                        if (entry.path.endsWith(".java")) {
+                            hasSources = true;
+                        }
                     }
-                    if (base.endsWith(".java")) {
-                        hasSources = true;
+                }
+                List<Integer> versions = new ArrayList<>(versionEntries.keySet());
+                versions.sort(java.util.Comparator.reverseOrder());
+                for (int v : versions) {
+                    int order = 0;
+                    for (String base : versionEntries.get(v).keySet()) {
+                        order++;
+                        if (baseFiles.contains(base)) {
+                            continue;
+                        }
+                        VersionedEntry best = versioned.get(base);
+                        entries.put(base, best.item);
+                        if (base.endsWith(".java")) {
+                            hasSources = true;
+                        }
+                        String packageDir = packageDir(base);
+                        if (validPackageDir(packageDir)) {
+                            if (aliases == null) {
+                                aliases = new java.util.HashMap<>();
+                            }
+                            aliases.computeIfAbsent(packageDir, key -> new ArrayList<>())
+                                    .add(new Alias(base, v, order));
+                        }
                     }
-                    entries.put(base, entry.getValue());
+                }
+            }
+            for (List<String> names : packages.values()) {
+                java.util.Collections.reverse(names);
+            }
+            if (aliases != null) {
+                for (Map.Entry<String, List<Alias>> entry : aliases.entrySet()) {
+                    List<Alias> list = new ArrayList<>(entry.getValue());
+                    list.sort((first, second) -> {
+                        int byVersion = Integer.compare(second.version, first.version);
+                        if (byVersion != 0) {
+                            return byVersion;
+                        }
+                        return Integer.compare(first.order, second.order);
+                    });
+                    List<String> base = packages.get(entry.getKey());
+                    List<String> names = new ArrayList<>(
+                            list.size() + (base == null ? 0 : base.size()));
+                    for (Alias alias : list) {
+                        names.add(alias.path);
+                    }
+                    if (base != null) {
+                        names.addAll(base);
+                    }
+                    packages.put(entry.getKey(), names);
                 }
             }
             return new JarIndex(entries, packages, hasSources);
         } catch (IOException | RuntimeException e) {
             return null;
+        }
+    }
+
+    private static boolean invalidEntryPath(String path) {
+        if (path.isEmpty()) {
+            return true;
+        }
+        int start = 0;
+        int length = path.length();
+        while (true) {
+            int slash = path.indexOf('/', start);
+            int end = slash < 0 ? length : slash;
+            int size = end - start;
+            if (size == 0 && slash >= 0) {
+                return true;
+            }
+            if (size == 1 && path.charAt(start) == '.') {
+                return true;
+            }
+            if (size == 2 && path.charAt(start) == '.' && path.charAt(start + 1) == '.') {
+                return true;
+            }
+            if (slash < 0) {
+                return false;
+            }
+            start = slash + 1;
+        }
+    }
+
+    private static boolean validPackageDir(String packageDir) {
+        if (packageDir.isEmpty()) {
+            return true;
+        }
+        if (packageDir.indexOf('/') < 0) {
+            return javax.lang.model.SourceVersion.isIdentifier(packageDir);
+        }
+        int start = 0;
+        while (true) {
+            int slash = packageDir.indexOf('/', start);
+            String part = slash < 0 ? packageDir.substring(start)
+                    : packageDir.substring(start, slash);
+            if (!javax.lang.model.SourceVersion.isIdentifier(part)) {
+                return false;
+            }
+            if (slash < 0) {
+                return true;
+            }
+            start = slash + 1;
         }
     }
 

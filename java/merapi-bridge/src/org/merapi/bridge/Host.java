@@ -260,9 +260,13 @@ public final class Host {
                         .startsWith("com.sun.tools.javac.platform.JDKPlatformProvider")) {
             return null;
         }
-        ClassLoader loader = fm.hasLocation(javax.tools.StandardLocation.ANNOTATION_PROCESSOR_PATH)
-                ? fm.getClassLoader(javax.tools.StandardLocation.ANNOTATION_PROCESSOR_PATH)
-                : fm.getClassLoader(javax.tools.StandardLocation.CLASS_PATH);
+        javax.tools.StandardLocation location = fm.hasLocation(
+                javax.tools.StandardLocation.ANNOTATION_PROCESSOR_PATH)
+                        ? javax.tools.StandardLocation.ANNOTATION_PROCESSOR_PATH
+                        : javax.tools.StandardLocation.CLASS_PATH;
+        ClassLoader loader = fm instanceof CachingJavacFileManager cached
+                ? cached.probeClassLoader(location)
+                : fm.getClassLoader(location);
         if (loader == null) {
             return null;
         }
@@ -359,7 +363,9 @@ public final class Host {
                         return true;
                     }
                     if (loader == null) {
-                        loader = fm.getClassLoader(javax.tools.StandardLocation.CLASS_PATH);
+                        loader = fm instanceof CachingJavacFileManager cached
+                                ? cached.probeClassLoader(javax.tools.StandardLocation.CLASS_PATH)
+                                : fm.getClassLoader(javax.tools.StandardLocation.CLASS_PATH);
                     }
                     if (loader == null || !typeUseOnly(loader, candidate)) {
                         return true;

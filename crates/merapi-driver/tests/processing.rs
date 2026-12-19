@@ -2248,3 +2248,646 @@ fn probe_sourcepath_existing_generated_sources_match_javac() {
         "{rest}"
     );
 }
+
+const JAR_BUILDER: &str = r#"import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
+
+public final class JarBuilder {
+    public static void main(String[] args) throws IOException {
+        Path jar = Path.of(args[0]);
+        String manifestName = args[1];
+        String manifestSource = args[2];
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
+            if (!manifestName.equals("-")) {
+                JarEntry entry = new JarEntry(manifestName);
+                entry.setTime(1577930646000L);
+                out.putNextEntry(entry);
+                out.write(Files.readAllBytes(Path.of(manifestSource)));
+                out.closeEntry();
+            }
+            for (int i = 3; i + 1 < args.length; i += 2) {
+                JarEntry entry = new JarEntry(args[i]);
+                entry.setTime(1577930646000L);
+                out.putNextEntry(entry);
+                out.write(Files.readAllBytes(Path.of(args[i + 1])));
+                out.closeEntry();
+            }
+        }
+    }
+}
+"#;
+
+const FILE_MANAGER_PROBE: &str = r#"package probe;
+
+import com.sun.tools.javac.processing.JavacProcessingEnvironment;
+import com.sun.tools.javac.util.Context;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Set;
+import javax.annotation.processing.AbstractProcessor;
+import javax.annotation.processing.ProcessingEnvironment;
+import javax.annotation.processing.RoundEnvironment;
+import javax.annotation.processing.SupportedAnnotationTypes;
+import javax.annotation.processing.SupportedOptions;
+import javax.lang.model.SourceVersion;
+import javax.lang.model.element.TypeElement;
+import javax.tools.FileObject;
+import javax.tools.JavaFileManager;
+import javax.tools.JavaFileObject;
+import javax.tools.StandardJavaFileManager;
+import javax.tools.StandardLocation;
+
+@SupportedAnnotationTypes("*")
+@SupportedOptions({"probe.out", "probe.copyFrom", "probe.switchTo"})
+public final class FileManagerProbe extends AbstractProcessor {
+    private final StringBuilder out = new StringBuilder();
+
+    private String list(JavaFileManager fm, StandardJavaFileManager sfm,
+            JavaFileManager.Location loc, String label) {
+        StringBuilder result = new StringBuilder();
+        try {
+            int index = 0;
+            for (JavaFileObject fo : fm.list(loc, "dep",
+                    EnumSet.allOf(JavaFileObject.Kind.class), false)) {
+                result.append(label).append(' ').append(index++).append(' ')
+                        .append(fo.getKind()).append('\n');
+                result.append("name=").append(fo.getName()).append('\n');
+                result.append("uri=").append(fo.toUri()).append('\n');
+                result.append("toString=").append(fo.toString()).append('\n');
+                result.append("lastModified=").append(fo.getLastModified()).append('\n');
+                result.append("infer=").append(fm.inferBinaryName(loc, fo)).append('\n');
+                Path asPath = null;
+                try {
+                    asPath = sfm.asPath(fo);
+                    result.append("asPath=").append(asPath).append('\n');
+                } catch (Throwable e) {
+                    result.append("asPath=ERR").append('\n');
+                }
+                if (asPath != null) {
+                    try {
+                        result.append("pathSize=").append(Files.size(asPath)).append('\n');
+                    } catch (Throwable e) {
+                        result.append("pathSize=ERR").append('\n');
+                    }
+                    try {
+                        result.append("pathModified=")
+                                .append(Files.getLastModifiedTime(asPath).toMillis())
+                                .append('\n');
+                    } catch (Throwable e) {
+                        result.append("pathModified=ERR").append('\n');
+                    }
+                }
+                try {
+                    result.append("contains=").append(fm.contains(loc, fo)).append('\n');
+                } catch (Throwable e) {
+                    result.append("contains=ERR").append('\n');
+                }
+                Path savedPath = null;
+                byte[] savedBytes = null;
+                java.nio.file.attribute.FileTime savedTime = null;
+                if ("file".equals(fo.toUri().getScheme())) {
+                    try {
+                        Path candidate = Path.of(fo.toUri());
+                        savedBytes = Files.readAllBytes(candidate);
+                        savedTime = Files.getLastModifiedTime(candidate);
+                        savedPath = candidate;
+                    } catch (Throwable e) {
+                        savedPath = null;
+                    }
+                }
+                for (String operation : new String[] {"delete", "openOutputStream", "openWriter"}) {
+                    try {
+                        if (operation.equals("delete")) {
+                            result.append("delete=").append(fo.delete()).append('\n');
+                        } else if (operation.equals("openOutputStream")) {
+                            try (java.io.OutputStream ignored = fo.openOutputStream()) {
+                            }
+                            result.append("openOutputStream=OK\n");
+                        } else {
+                            try (java.io.Writer ignored = fo.openWriter()) {
+                            }
+                            result.append("openWriter=OK\n");
+                        }
+                    } catch (Throwable e) {
+                        result.append(operation).append("=ERR:")
+                                .append(e.getClass().getName()).append('\n');
+                    }
+                }
+                if (savedPath != null) {
+                    try {
+                        Files.write(savedPath, savedBytes);
+                        Files.setLastModifiedTime(savedPath, savedTime);
+                    } catch (Throwable e) {
+                        result.append("restoreERR=").append(e.getClass().getName()).append('\n');
+                    }
+                }
+                String binary = fm.inferBinaryName(loc, fo);
+                if (binary != null) {
+                    int dot = binary.lastIndexOf('.');
+                    String simple = binary.substring(dot + 1);
+                    result.append("compat=")
+                            .append(fo.isNameCompatible(simple, fo.getKind())).append('\n');
+                    if (fo.getKind() == JavaFileObject.Kind.CLASS
+                            || fo.getKind() == JavaFileObject.Kind.SOURCE) {
+                        JavaFileObject other = null;
+                        try {
+                            other = fm.getJavaFileForInput(loc, binary, fo.getKind());
+                        } catch (Throwable e) {
+                        }
+                        if (other != null) {
+                            result.append("javaFileEquals=").append(fo.equals(other))
+                                    .append('\n');
+                            result.append("javaFileSame=").append(fm.isSameFile(fo, other))
+                                    .append('\n');
+                            result.append("javaFileSameReverse=")
+                                    .append(fm.isSameFile(other, fo)).append('\n');
+                            result.append("javaFileName=").append(other.getName()).append('\n');
+                            result.append("javaFileUri=").append(other.toUri()).append('\n');
+                        }
+                        if (dot >= 0) {
+                            String pkg = binary.substring(0, dot);
+                            String rel = simple + fo.getKind().extension;
+                            try {
+                                FileObject resource = sfm.getFileForInput(loc, pkg, rel);
+                                if (resource != null) {
+                                    result.append("fileSame=")
+                                            .append(fm.isSameFile(fo, resource)).append('\n');
+                                    result.append("fileName=").append(resource.getName())
+                                            .append('\n');
+                                } else {
+                                    result.append("fileSame=null\n");
+                                }
+                            } catch (Throwable e) {
+                                result.append("fileSame=ERR\n");
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Throwable e) {
+            result.append(label).append(" ERR=").append(e).append('\n');
+        }
+        return result.toString();
+    }
+
+    @Override
+    public synchronized void init(ProcessingEnvironment env) {
+        super.init(env);
+        Context context = ((JavacProcessingEnvironment) env).getContext();
+        JavaFileManager fm = context.get(JavaFileManager.class);
+        StandardJavaFileManager sfm = (StandardJavaFileManager) fm;
+        for (JavaFileManager.Location loc : new JavaFileManager.Location[] {
+                StandardLocation.CLASS_PATH, StandardLocation.SOURCE_PATH
+        }) {
+            out.append("LOCATION ").append(loc).append('\n');
+            out.append("has=").append(fm.hasLocation(loc)).append('\n');
+            List<Path> paths = new ArrayList<>();
+            try {
+                Iterable<? extends Path> iterable = sfm.getLocationAsPaths(loc);
+                if (iterable != null) {
+                    for (Path path : iterable) {
+                        paths.add(path);
+                    }
+                }
+            } catch (Throwable e) {
+            }
+            out.append("paths=").append(paths).append('\n');
+            if (!fm.hasLocation(loc)) {
+                continue;
+            }
+            if (loc == StandardLocation.CLASS_PATH) {
+                ClassLoader first = fm.getClassLoader(loc);
+                ClassLoader second = fm.getClassLoader(loc);
+                out.append("loaderSame=").append(first == second).append('\n');
+            }
+            out.append(list(fm, sfm, loc, "ENTRY"));
+            String copy = env.getOptions().get("probe.copyFrom");
+            if (copy != null && loc == StandardLocation.CLASS_PATH) {
+                Path jar = null;
+                for (Path path : paths) {
+                    if (path.toString().endsWith(".jar")) {
+                        jar = path;
+                        break;
+                    }
+                }
+                if (jar != null) {
+                    try {
+                        Files.copy(Path.of(copy), jar, StandardCopyOption.REPLACE_EXISTING);
+                    } catch (Throwable e) {
+                        out.append("copyERR=").append(e).append('\n');
+                    }
+                }
+                out.append(list(fm, sfm, loc, "AFTER"));
+            }
+            String target = env.getOptions().get("probe.switchTo");
+            if (target != null && loc == StandardLocation.CLASS_PATH) {
+                try {
+                    sfm.setLocationFromPaths(StandardLocation.CLASS_PATH,
+                            List.of(Path.of(target)));
+                } catch (Throwable e) {
+                    out.append("switchERR=").append(e).append('\n');
+                }
+                out.append(list(fm, sfm, loc, "SWITCHED"));
+                out.append(list(fm, sfm, loc, "SWITCHED2"));
+            }
+        }
+        try {
+            Files.writeString(Path.of(env.getOptions().get("probe.out")), out.toString());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    @Override
+    public SourceVersion getSupportedSourceVersion() {
+        return SourceVersion.latestSupported();
+    }
+
+    @Override
+    public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment roundEnv) {
+        return false;
+    }
+}
+"#;
+
+fn compile_probe_tools(root: &Path, jdk: &merapi_testkit::Jdk) -> PathBuf {
+    let sources = root.join("probe-tools-src");
+    let classes = root.join("probe-tools");
+    let probe = sources.join("probe/FileManagerProbe.java");
+    let jar_builder = sources.join("JarBuilder.java");
+    std::fs::create_dir_all(probe.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(&classes).unwrap();
+    std::fs::write(&probe, FILE_MANAGER_PROBE).unwrap();
+    std::fs::write(&jar_builder, JAR_BUILDER).unwrap();
+    let status = Command::new(jdk.javac())
+        .args([
+            "-source",
+            "21",
+            "-target",
+            "21",
+            "-Xlint:-options",
+            "-proc:none",
+            "--add-exports",
+            "jdk.compiler/com.sun.tools.javac.processing=ALL-UNNAMED",
+            "--add-exports",
+            "jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED",
+            "-d",
+        ])
+        .arg(&classes)
+        .arg(&probe)
+        .arg(&jar_builder)
+        .status()
+        .unwrap();
+    assert!(status.success(), "cannot compile probe tools");
+    classes
+}
+
+fn build_jar(
+    root: &Path,
+    jdk: &merapi_testkit::Jdk,
+    classes: &Path,
+    name: &str,
+    manifest_entry: &str,
+    manifest: Option<&str>,
+    entries: &[(&str, &Path)],
+) -> PathBuf {
+    let jar = root.join(name);
+    let mut command = Command::new(jdk.java());
+    command
+        .current_dir(root)
+        .arg("-cp")
+        .arg(classes)
+        .arg("JarBuilder")
+        .arg(&jar);
+    let manifest_file = root.join(format!("{name}.manifest"));
+    if let Some(text) = manifest {
+        std::fs::write(&manifest_file, text).unwrap();
+        command.arg(manifest_entry).arg(&manifest_file);
+    } else {
+        command.arg("-").arg("-");
+    }
+    for (entry, source) in entries {
+        command.arg(entry).arg(source);
+    }
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    jar
+}
+
+fn probe_file_manager(
+    root: &Path,
+    jdk: &merapi_testkit::Jdk,
+    classes: &Path,
+    label: &str,
+    class_path: &str,
+    extra: &[&str],
+    reset: Option<(&Path, &Path)>,
+) {
+    let source = root.join("src/p/Plain.java");
+    let javac_out = root.join(format!("javac-{label}.txt"));
+    if let Some((from, to)) = reset {
+        std::fs::copy(from, to).unwrap();
+    }
+    let expected = Command::new(jdk.javac())
+        .current_dir(root)
+        .arg("-proc:only")
+        .arg("-d")
+        .arg(format!("out-javac-{label}"))
+        .arg("-J--add-exports=jdk.compiler/com.sun.tools.javac.processing=ALL-UNNAMED")
+        .arg("-J--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED")
+        .arg("-cp")
+        .arg(format!(
+            "{}{}{}",
+            class_path,
+            if cfg!(windows) { ";" } else { ":" },
+            classes.display()
+        ))
+        .arg("-processorpath")
+        .arg(classes)
+        .arg("-processor")
+        .arg("probe.FileManagerProbe")
+        .arg(format!("-Aprobe.out={}", javac_out.display()))
+        .args(extra)
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(
+        expected.status.success(),
+        "javac {}: {}",
+        label,
+        text(&expected.stderr)
+    );
+    let mut merapi_outputs = Vec::new();
+    for jobs in ["--jobs=1", "--jobs=4"] {
+        if let Some((from, to)) = reset {
+            std::fs::copy(from, to).unwrap();
+        }
+        let merapi_out = root.join(format!("merapi-{label}-{}.txt", &jobs[7..]));
+        let actual = merapi(root, jdk, &["--mode=javac", jobs, "-proc:only"])
+            .arg("-d")
+            .arg(format!("out-merapi-{label}-{}", &jobs[7..]))
+            .arg("-cp")
+            .arg(format!(
+                "{}{}{}",
+                class_path,
+                if cfg!(windows) { ";" } else { ":" },
+                classes.display()
+            ))
+            .arg("-processorpath")
+            .arg(classes)
+            .arg("-processor")
+            .arg("probe.FileManagerProbe")
+            .arg(format!("-Aprobe.out={}", merapi_out.display()))
+            .args(extra)
+            .arg(&source)
+            .output()
+            .unwrap();
+        check(&actual);
+        let got = text(&std::fs::read(&merapi_out).unwrap());
+        merapi_outputs.push((jobs, got));
+    }
+    let want = text(&std::fs::read(&javac_out).unwrap());
+    for (jobs, got) in merapi_outputs {
+        assert_eq!(want, got, "{label} {jobs}");
+    }
+}
+
+#[test]
+fn host_file_manager_matches_javac_objects_order_and_changes() {
+    let Some((dir, _, jdk)) = setup() else {
+        return;
+    };
+    let root = dir.path();
+    let tools = compile_probe_tools(root, &jdk);
+    let dep_src = root.join("dep-src/dep");
+    std::fs::create_dir_all(&dep_src).unwrap();
+    std::fs::write(dep_src.join("A.java"), "package dep;\npublic class A {}\n").unwrap();
+    std::fs::write(dep_src.join("B.java"), "package dep;\npublic class B {}\n").unwrap();
+    let classes = root.join("classes");
+    let status = Command::new(jdk.javac())
+        .arg("-d")
+        .arg(&classes)
+        .arg(dep_src.join("A.java"))
+        .arg(dep_src.join("B.java"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::fs::write(classes.join("dep/res.txt"), "resource\n").unwrap();
+    let class_a = classes.join("dep/A.class");
+    let class_b = classes.join("dep/B.class");
+    let resource = classes.join("dep/res.txt");
+    let source = root.join("dep-src/dep/Src.java");
+    std::fs::write(&source, "package dep;\npublic class Src {}\n").unwrap();
+    std::fs::write(
+        root.join("src/p/Plain.java"),
+        "package p;\npublic class Plain {}\n",
+    )
+    .unwrap();
+    let dep_jar = build_jar(
+        root,
+        &jdk,
+        &tools,
+        "dep.jar",
+        "-",
+        None,
+        &[
+            ("dep/B.class", &class_b),
+            ("dep/res.txt", &resource),
+            ("dep/A.class", &class_a),
+        ],
+    );
+    let dep2_jar = build_jar(
+        root,
+        &jdk,
+        &tools,
+        "dep2.jar",
+        "-",
+        None,
+        &[
+            ("dep/NewType.class", &class_b),
+            ("dep/Second.class", &class_b),
+        ],
+    );
+    let manifest_cp = build_jar(
+        root,
+        &jdk,
+        &tools,
+        "manifestcp.jar",
+        "META-INF/MANIFEST.MF",
+        Some("Manifest-Version: 1.0\nClass-Path: dep2.jar\n\n"),
+        &[("dep/A.class", &class_a)],
+    );
+    let mr_jar = build_jar(
+        root,
+        &jdk,
+        &tools,
+        "mr.jar",
+        "META-INF/MANIFEST.MF",
+        Some("Manifest-Version: 1.0\nMulti-Release: true\n\n"),
+        &[
+            ("dep/B.class", &class_b),
+            ("dep/A.class", &class_a),
+            ("META-INF/versions/8/dep/V8.class", &class_b),
+            ("META-INF/versions/9/dep/Z9.class", &class_b),
+            ("META-INF/versions/9/dep/M9.class", &class_b),
+            ("META-INF/versions/17/dep/C17.class", &class_b),
+            ("META-INF/versions/17/dep/N17.class", &class_b),
+            ("META-INF/versions/17/dep/M9.class", &class_a),
+            ("META-INF/versions/17/dep/Z9.class", &class_a),
+            ("META-INF/versions/17/dep/A.class", &class_b),
+        ],
+    );
+    let mr_lower = build_jar(
+        root,
+        &jdk,
+        &tools,
+        "mrlower.jar",
+        "meta-inf/manifest.mf",
+        Some("Manifest-Version: 1.0\nMulti-Release: true\n\n"),
+        &[
+            ("dep/A.class", &class_a),
+            ("META-INF/versions/17/dep/Lower.class", &class_b),
+        ],
+    );
+    let source_jar = build_jar(
+        root,
+        &jdk,
+        &tools,
+        "source.jar",
+        "-",
+        None,
+        &[("dep/Src.java", &source)],
+    );
+    let jar2 = build_jar(
+        root,
+        &jdk,
+        &tools,
+        "jar2.jar",
+        "-",
+        None,
+        &[("dep/NewType.class", &class_b), ("dep/A.class", &class_a)],
+    );
+    let source_path = join_class_path(&[classes.as_path(), source_jar.as_path()]);
+    probe_file_manager(
+        root,
+        &jdk,
+        &tools,
+        "jar",
+        &join_class_path(&[dep_jar.as_path(), tools.as_path()]),
+        &[],
+        None,
+    );
+    probe_file_manager(
+        root,
+        &jdk,
+        &tools,
+        "mixed-dir-first",
+        &join_class_path(&[classes.as_path(), dep_jar.as_path(), tools.as_path()]),
+        &[],
+        None,
+    );
+    probe_file_manager(
+        root,
+        &jdk,
+        &tools,
+        "mixed-jar-first",
+        &join_class_path(&[dep_jar.as_path(), classes.as_path(), tools.as_path()]),
+        &[],
+        None,
+    );
+    probe_file_manager(
+        root,
+        &jdk,
+        &tools,
+        "sorted",
+        &join_class_path(&[classes.as_path(), dep_jar.as_path(), tools.as_path()]),
+        &["-XDsortFiles=reverse"],
+        None,
+    );
+    probe_file_manager(
+        root,
+        &jdk,
+        &tools,
+        "manifestcp",
+        &join_class_path(&[manifest_cp.as_path(), tools.as_path()]),
+        &[],
+        None,
+    );
+    probe_file_manager(
+        root,
+        &jdk,
+        &tools,
+        "mr",
+        &join_class_path(&[mr_jar.as_path(), tools.as_path()]),
+        &[],
+        None,
+    );
+    probe_file_manager(
+        root,
+        &jdk,
+        &tools,
+        "mr17",
+        &join_class_path(&[mr_jar.as_path(), tools.as_path()]),
+        &["--release", "17"],
+        None,
+    );
+    probe_file_manager(
+        root,
+        &jdk,
+        &tools,
+        "mrlower",
+        &join_class_path(&[mr_lower.as_path(), tools.as_path()]),
+        &[],
+        None,
+    );
+    probe_file_manager(
+        root,
+        &jdk,
+        &tools,
+        "mrlower17",
+        &join_class_path(&[mr_lower.as_path(), tools.as_path()]),
+        &["--release", "17"],
+        None,
+    );
+    probe_file_manager(
+        root,
+        &jdk,
+        &tools,
+        "sourcepath",
+        &join_class_path(&[dep_jar.as_path(), tools.as_path()]),
+        &["-sourcepath", &source_path],
+        None,
+    );
+    let copy_jar = root.join("work-copy.jar");
+    std::fs::copy(&dep_jar, &copy_jar).unwrap();
+    let copy_from = format!("-Aprobe.copyFrom={}", jar2.display());
+    probe_file_manager(
+        root,
+        &jdk,
+        &tools,
+        "mutate",
+        &join_class_path(&[copy_jar.as_path(), tools.as_path()]),
+        &[&copy_from],
+        Some((&dep_jar, &copy_jar)),
+    );
+    let switch_to = format!("-Aprobe.switchTo={}", jar2.display());
+    probe_file_manager(
+        root,
+        &jdk,
+        &tools,
+        "switch",
+        &join_class_path(&[dep_jar.as_path(), tools.as_path()]),
+        &[&switch_to],
+        None,
+    );
+    assert!(dep2_jar.is_file());
+}

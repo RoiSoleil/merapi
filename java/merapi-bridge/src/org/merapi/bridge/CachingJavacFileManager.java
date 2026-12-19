@@ -3,6 +3,7 @@ package org.merapi.bridge;
 import com.sun.tools.javac.api.ClientCodeWrapper;
 import com.sun.tools.javac.file.CacheFSInfo;
 import com.sun.tools.javac.file.JavacFileManager;
+import com.sun.tools.javac.file.PathFileObject;
 import com.sun.tools.javac.jvm.Target;
 import com.sun.tools.javac.main.Option;
 import com.sun.tools.javac.util.Context;
@@ -20,23 +21,26 @@ import java.net.URLClassLoader;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.stream.Stream;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.NestingKind;
 import javax.tools.DiagnosticListener;
+import javax.tools.FileObject;
 import javax.tools.JavaFileManager;
 import javax.tools.JavaFileObject;
 import javax.tools.StandardJavaFileManager;
@@ -45,6 +49,7 @@ import javax.tools.StandardLocation;
 @ClientCodeWrapper.Trusted
 final class CachingJavacFileManager extends JavacFileManager {
     private final ClasspathIndex.Session session = new ClasspathIndex.Session();
+    private final Context ownContext;
     private boolean enabled;
     private int version;
     private boolean sortForward;
@@ -57,11 +62,14 @@ final class CachingJavacFileManager extends JavacFileManager {
     private List<Path> sourcepathPaths = List.of();
     private boolean sourcepathArchives;
     private boolean sourcepathKnown;
-    private final Map<JavaFileManager.Location, ClassLoader> loaders = new HashMap<>();
-    private final List<ClassLoader> created = new ArrayList<>();
+    private Options taskOptions;
+    private JavacFileManager pathFiles;
+    private final Map<JavaFileManager.Location, ClassLoader> probeLoaders = new HashMap<>();
+    private final List<ClassLoader> ownedLoaders = new ArrayList<>();
 
     private CachingJavacFileManager(Context context, boolean register, Charset charset) {
         super(context, register, charset);
+        this.ownContext = context;
     }
 
     static StandardJavaFileManager create(DiagnosticListener<? super JavaFileObject> listener) {
@@ -78,13 +86,17 @@ final class CachingJavacFileManager extends JavacFileManager {
     void configure(Context context) {
         try {
             Options options = Options.instance(context);
-            if (disabled(options) || moduleLocations()) {
+            taskOptions = options;
+            if (disabled(this.options) || disabled(options) || moduleLocations()) {
                 enabled = false;
                 return;
             }
             String release = Target.instance(context).multiReleaseValue();
             version = release == null ? 0 : Integer.parseInt(release.trim());
             String sort = options.get("sortFiles");
+            if (sort == null) {
+                sort = this.options.get("sortFiles");
+            }
             sortForward = sort != null && !sort.equals("reverse");
             sortReverse = "reverse".equals(sort);
             enabled = true;
@@ -94,6 +106,9 @@ final class CachingJavacFileManager extends JavacFileManager {
     }
 
     private static boolean disabled(Options options) {
+        if (options == null) {
+            return false;
+        }
         Option[] names = {
             Option.MODULE,
             Option.MODULE_SOURCE_PATH,
@@ -138,10 +153,28 @@ final class CachingJavacFileManager extends JavacFileManager {
 
     @Override
     public ClassLoader getClassLoader(JavaFileManager.Location location) {
-        ClassLoader cached = loaders.get(location);
-        if (cached != null) {
-            return cached;
+        ClassLoader shared = probeLoaders.remove(location);
+        if (shared != null) {
+            probeLoaders.clear();
+            return shared;
         }
+        return createClassLoader(location);
+    }
+
+    ClassLoader probeClassLoader(JavaFileManager.Location location) {
+        ClassLoader existing = probeLoaders.get(location);
+        if (existing != null) {
+            return existing;
+        }
+        ClassLoader created = createClassLoader(location);
+        if (created != null) {
+            probeLoaders.put(location, created);
+            ownedLoaders.add(created);
+        }
+        return created;
+    }
+
+    private ClassLoader createClassLoader(JavaFileManager.Location location) {
         if (location == null) {
             throw new NullPointerException();
         }
@@ -160,50 +193,70 @@ final class CachingJavacFileManager extends JavacFileManager {
                 throw new AssertionError(e);
             }
         }
-        URLClassLoader loaded = new URLClassLoader(urls.toArray(new java.net.URL[0]),
-                JavacFileManager.class.getClassLoader());
-        loaders.put(location, loaded);
-        created.add(loaded);
-        return loaded;
+        java.net.URL[] array = urls.toArray(new java.net.URL[0]);
+        ClassLoader parent = JavacFileManager.class.getClassLoader();
+        String classLoaderClass = taskOptions == null ? null : taskOptions.get("procloader");
+        if (classLoaderClass == null && options != null) {
+            classLoaderClass = options.get("procloader");
+        }
+        if (classLoaderClass != null) {
+            try {
+                Class<? extends ClassLoader> type = Class.forName(classLoaderClass, true, parent)
+                        .asSubclass(ClassLoader.class);
+                return type.getConstructor(java.net.URL[].class, ClassLoader.class)
+                        .newInstance(array, parent);
+            } catch (ReflectiveOperationException e) {
+            }
+        }
+        return new URLClassLoader(array, parent);
     }
 
     @Override
     public boolean handleOption(Option option, String value) {
-        boolean accepted = super.handleOption(option, value);
-        loaders.clear();
-        return accepted;
+        return super.handleOption(option, value);
     }
 
     @Override
-    public void setLocation(JavaFileManager.Location location, Iterable<? extends java.io.File> files)
-            throws IOException {
-        super.setLocation(location, files);
-        loaders.remove(location);
-    }
-
-    @Override
-    public void setLocationFromPaths(JavaFileManager.Location location,
-            Collection<? extends Path> paths) throws IOException {
-        super.setLocationFromPaths(location, paths);
-        loaders.remove(location);
+    public void flush() {
+        super.flush();
+        if (pathFiles != null) {
+            pathFiles.flush();
+        }
     }
 
     @Override
     public void close() throws IOException {
         try {
-            super.close();
+            if (pathFiles != null) {
+                pathFiles.close();
+            }
         } finally {
-            for (ClassLoader loader : created) {
-                if (loader instanceof java.io.Closeable closeable) {
-                    try {
-                        closeable.close();
-                    } catch (IOException e) {
+            try {
+                super.close();
+            } finally {
+                for (ClassLoader loader : ownedLoaders) {
+                    if (loader instanceof java.io.Closeable closeable) {
+                        try {
+                            closeable.close();
+                        } catch (IOException e) {
+                        }
                     }
                 }
+                ownedLoaders.clear();
+                probeLoaders.clear();
             }
-            created.clear();
-            loaders.clear();
         }
+    }
+
+    private JavacFileManager pathManager() {
+        if (pathFiles == null) {
+            JavacFileManager manager = new JavacFileManager(ownContext, false, null);
+            if (version > 0) {
+                manager.handleOption(Option.MULTIRELEASE, Integer.toString(version));
+            }
+            pathFiles = manager;
+        }
+        return pathFiles;
     }
 
     private static boolean hasArchives(List<Path> paths) {
@@ -229,7 +282,7 @@ final class CachingJavacFileManager extends JavacFileManager {
                 classpathPaths = list;
                 classpathArchives = hasArchives(list);
                 classpath = classpathArchives
-                        ? new ClasspathIndex.Classpath(list, List.of(), true) : null;
+                        ? new ClasspathIndex.Classpath(list, List.of(), true, true) : null;
             }
             return classpathArchives ? classpath : null;
         }
@@ -238,7 +291,7 @@ final class CachingJavacFileManager extends JavacFileManager {
             sourcepathPaths = list;
             sourcepathArchives = hasArchives(list);
             sourcepath = sourcepathArchives
-                    ? new ClasspathIndex.Classpath(List.of(), list, true) : null;
+                    ? new ClasspathIndex.Classpath(List.of(), list, true, true) : null;
         }
         return sourcepathArchives ? sourcepath : null;
     }
@@ -251,6 +304,8 @@ final class CachingJavacFileManager extends JavacFileManager {
                         && location != StandardLocation.SOURCE_PATH)) {
             return super.list(location, packageName, kinds, recurse);
         }
+        Objects.requireNonNull(packageName);
+        Objects.requireNonNull(kinds);
         Collection<? extends Path> paths = getLocationAsPaths(location);
         if (paths == null || paths.size() > ClasspathIndex.MAX_JARS) {
             return super.list(location, packageName, kinds, recurse);
@@ -277,42 +332,11 @@ final class CachingJavacFileManager extends JavacFileManager {
         return out;
     }
 
-    private void listDirectory(Path root, String packageName, Set<JavaFileObject.Kind> kinds,
-            List<JavaFileObject> out) throws IOException {
-        String relative = packageName.isEmpty() ? "" : packageName.replace('.', '/');
-        Path directory;
+    private static Path canonicalPath(Path path) {
         try {
-            directory = relative.isEmpty() ? root : root.resolve(relative);
-        } catch (InvalidPathException e) {
-            return;
-        }
-        if (!Files.exists(directory) || !caseMapCheck(directory, relative)) {
-            return;
-        }
-        List<Path> files;
-        try (Stream<Path> stream = Files.list(directory)) {
-            files = stream.toList();
-        } catch (IOException | RuntimeException e) {
-            return;
-        }
-        if (sortForward) {
-            files.sort(Comparator.comparing(path -> path.getFileName().toString()));
-        } else if (sortReverse) {
-            files.sort((a, b) -> b.getFileName().toString().compareTo(a.getFileName().toString()));
-        }
-        for (Path file : files) {
-            String name = file.getFileName().toString();
-            if (name.endsWith("/")) {
-                name = name.substring(0, name.length() - 1);
-            }
-            if (Files.isDirectory(file) || !kinds.contains(kindOf(name))) {
-                continue;
-            }
-            try {
-                out.add(getJavaFileObjects(file).iterator().next());
-            } catch (InvalidPathException e) {
-                throw new IOException("error accessing directory " + root + e);
-            }
+            return path.toRealPath();
+        } catch (IOException e) {
+            return path.toAbsolutePath().normalize();
         }
     }
 
@@ -350,6 +374,52 @@ final class CachingJavacFileManager extends JavacFileManager {
         return j < 0;
     }
 
+    private void listDirectory(Path root, String packageName, Set<JavaFileObject.Kind> kinds,
+            List<JavaFileObject> out) throws IOException {
+        String relative = packageName.isEmpty() ? "" : packageName.replace('.', '/');
+        Path directory;
+        try {
+            directory = relative.isEmpty() ? root : root.resolve(relative);
+        } catch (InvalidPathException e) {
+            return;
+        }
+        if (!Files.exists(directory) || !caseMapCheck(directory, relative)) {
+            return;
+        }
+        List<Path> files;
+        try (java.util.stream.Stream<Path> stream = Files.list(directory)) {
+            files = stream.toList();
+        } catch (IOException | RuntimeException e) {
+            return;
+        }
+        if (sortForward) {
+            files = new ArrayList<>(files);
+            files.sort(Comparator.comparing(path -> path.getFileName()));
+        } else if (sortReverse) {
+            files = new ArrayList<>(files);
+            files.sort((first, second) -> second.getFileName().compareTo(first.getFileName()));
+        }
+        Path canonicalRoot = canonicalPath(root);
+        for (Path file : files) {
+            String name = file.getFileName().toString();
+            if (name.endsWith("/")) {
+                name = name.substring(0, name.length() - 1);
+            }
+            if (Files.isDirectory(file) || !kinds.contains(kindOf(name))) {
+                continue;
+            }
+            String relativeFile = relative.isEmpty() ? name : relative + "/" + name;
+            try {
+                Path canonicalFile = canonicalRoot.resolve(relativeFile);
+                Path userFile = root.resolve(relativeFile);
+                out.add(new DirectoryFileObject(canonicalFile, root, userFile, relativeFile,
+                        name));
+            } catch (InvalidPathException e) {
+                throw new IOException("error accessing directory " + root + e);
+            }
+        }
+    }
+
     private static JavaFileObject.Kind kindOf(String name) {
         if (name.endsWith(JavaFileObject.Kind.CLASS.extension)) {
             return JavaFileObject.Kind.CLASS;
@@ -365,28 +435,326 @@ final class CachingJavacFileManager extends JavacFileManager {
 
     @Override
     public String inferBinaryName(JavaFileManager.Location location, JavaFileObject file) {
-        if (file instanceof ListedFileObject listed) {
-            return listed.qualifiedName();
+        if (file instanceof ListedFileObject || file instanceof DirectoryFileObject) {
+            Objects.requireNonNull(location);
+            if (location.isModuleOrientedLocation()) {
+                throw new IllegalArgumentException("location is module-oriented: " + location.getName());
+            }
+            Collection<? extends Path> paths = getLocationAsPaths(location);
+            if (paths == null) {
+                return null;
+            }
+            if (file instanceof ListedFileObject listed) {
+                return listed.qualifiedName();
+            }
+            return ((DirectoryFileObject) file).binaryName;
         }
         return super.inferBinaryName(location, file);
     }
 
     @Override
-    public boolean isSameFile(javax.tools.FileObject a, javax.tools.FileObject b) {
-        if (a instanceof ListedFileObject || b instanceof ListedFileObject) {
-            return a instanceof ListedFileObject first && b instanceof ListedFileObject second
-                    && first.equals(second);
+    public boolean isSameFile(FileObject a, FileObject b) {
+        if (a instanceof ListedFileObject listed && b instanceof PathFileObject file) {
+            return listed.sameFile(file);
+        }
+        if (a instanceof PathFileObject file && b instanceof ListedFileObject listed) {
+            return listed.sameFile(file);
+        }
+        if (a instanceof DirectoryFileObject first && b instanceof PathFileObject file) {
+            return first.path().equals(file.getPath());
+        }
+        if (a instanceof PathFileObject file && b instanceof DirectoryFileObject second) {
+            return second.path().equals(file.getPath());
+        }
+        if (a instanceof DirectoryFileObject first && b instanceof DirectoryFileObject second) {
+            return first.path().equals(second.path());
         }
         return super.isSameFile(a, b);
     }
 
     @Override
-    public boolean contains(JavaFileManager.Location location, javax.tools.FileObject file)
-            throws IOException {
-        if (file instanceof ListedFileObject) {
+    public FileObject getFileForInput(JavaFileManager.Location location, String packageName,
+            String relativeName) throws IOException {
+        Objects.requireNonNull(location);
+        if (location.isModuleOrientedLocation()) {
+            throw new IllegalArgumentException("location is module-oriented: " + location.getName());
+        }
+        Objects.requireNonNull(packageName);
+        if (!isRelativeUri(relativeName)) {
+            throw new IllegalArgumentException("Invalid relative name: " + relativeName);
+        }
+        if (enabled && (location == StandardLocation.CLASS_PATH
+                || location == StandardLocation.SOURCE_PATH)) {
+            Collection<? extends Path> paths = getLocationAsPaths(location);
+            if (paths != null && paths.size() <= ClasspathIndex.MAX_JARS) {
+                StandardLocation standard = (StandardLocation) location;
+                ClasspathIndex.Classpath snapshot = classpath(standard, paths);
+                if (snapshot != null) {
+                    ClasspathIndex.FileLookup lookup = ClasspathIndex.file(session, snapshot,
+                            packageName, relativeName, version);
+                    if (lookup.entry != null) {
+                        return new ListedFileObject(lookup.entry);
+                    }
+                    if (!lookup.fallback && !lookup.directory) {
+                        return null;
+                    }
+                }
+            }
+        }
+        return super.getFileForInput(location, packageName, relativeName);
+    }
+
+    @Override
+    public JavaFileObject getJavaFileForInput(JavaFileManager.Location location, String className,
+            JavaFileObject.Kind kind) throws IOException {
+        Objects.requireNonNull(location);
+        if (location.isModuleOrientedLocation()) {
+            throw new IllegalArgumentException("location is module-oriented: " + location.getName());
+        }
+        Objects.requireNonNull(className);
+        Objects.requireNonNull(kind);
+        if (kind != JavaFileObject.Kind.SOURCE && kind != JavaFileObject.Kind.CLASS) {
+            throw new IllegalArgumentException("Invalid kind: " + kind);
+        }
+        if (className.startsWith(".")) {
+            return super.getJavaFileForInput(location, className, kind);
+        }
+        int dot = className.lastIndexOf('.');
+        String packageName = dot < 0 ? "" : className.substring(0, dot);
+        String simpleName = dot < 0 ? className : className.substring(dot + 1);
+        return (JavaFileObject) getFileForInput(location, packageName,
+                simpleName + kind.extension);
+    }
+
+    @Override
+    public Path asPath(FileObject file) {
+        if (file instanceof ListedFileObject listed) {
+            return listed.path();
+        }
+        if (file instanceof DirectoryFileObject directory) {
+            return directory.path();
+        }
+        return super.asPath(file);
+    }
+
+    private PathFileObject listedFile(ListedFileObject listed) {
+        String virtual = listed.virtualPath();
+        int slash = virtual.lastIndexOf('/');
+        String packageName = slash < 0 ? "" : virtual.substring(0, slash).replace('/', '.');
+        String relativeName = slash < 0 ? virtual : virtual.substring(slash + 1);
+        try {
+            JavacFileManager manager = pathManager();
+            manager.setLocationFromPaths(StandardLocation.CLASS_PATH,
+                    List.of(listed.jarPath()));
+            FileObject file = null;
+            try {
+                file = manager.getFileForInput(StandardLocation.CLASS_PATH, packageName,
+                        relativeName);
+            } catch (IOException | RuntimeException e) {
+            }
+            if (file instanceof PathFileObject pathFile) {
+                return pathFile;
+            }
+            for (JavaFileObject candidate : manager.list(StandardLocation.CLASS_PATH,
+                    packageName, EnumSet.allOf(JavaFileObject.Kind.class), false)) {
+                if (candidate instanceof PathFileObject pathFile
+                        && pathFile.getPath().toString().equals("/" + virtual)) {
+                    return pathFile;
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+        }
+        return null;
+    }
+
+    private final class DirectoryFileObject implements JavaFileObject {
+        private final Path path;
+        private final Path userRoot;
+        private final Path userPath;
+        private final String relativePath;
+        private final String shortName;
+        private final String binaryName;
+        private final JavaFileObject.Kind kind;
+
+        DirectoryFileObject(Path path, Path userRoot, Path userPath, String relativePath,
+                String name) {
+            this.path = path;
+            this.userRoot = userRoot;
+            this.userPath = userPath;
+            this.relativePath = relativePath;
+            this.shortName = name;
+            int dot = relativePath.lastIndexOf('.');
+            String base = dot < 0 ? relativePath : relativePath.substring(0, dot);
+            this.binaryName = base.replace('/', '.');
+            this.kind = kindOf(name);
+        }
+
+        Path path() {
+            return path;
+        }
+
+        @Override
+        public URI toUri() {
+            return path.toUri();
+        }
+
+        @Override
+        public String getName() {
+            return userPath.toString();
+        }
+
+        public String getShortName() {
+            return shortName;
+        }
+
+        private void ensureParentDirectoriesExist() throws IOException {
+            Path parent = path.getParent();
+            if (parent != null && !Files.isDirectory(parent)) {
+                try {
+                    Files.createDirectories(parent);
+                } catch (IOException e) {
+                    throw new IOException("could not create parent directories", e);
+                }
+            }
+        }
+
+        @Override
+        public InputStream openInputStream() throws IOException {
+            return Files.newInputStream(path);
+        }
+
+        @Override
+        public OutputStream openOutputStream() throws IOException {
+            CachingJavacFileManager.this.flushCache(this);
+            ensureParentDirectoriesExist();
+            return Files.newOutputStream(path);
+        }
+
+        @Override
+        public Reader openReader(boolean ignoreEncodingErrors) throws IOException {
+            return new InputStreamReader(openInputStream(),
+                    CachingJavacFileManager.this.getDecoder(
+                            CachingJavacFileManager.this.getEncodingName(), ignoreEncodingErrors));
+        }
+
+        @Override
+        public CharSequence getCharContent(boolean ignoreEncodingErrors) throws IOException {
+            CharBuffer cached = CachingJavacFileManager.this.getCachedContent(this);
+            if (cached != null) {
+                return cached;
+            }
+            try (InputStream in = openInputStream()) {
+                ByteBuffer buffer = CachingJavacFileManager.this.makeByteBuffer(in);
+                JavaFileObject previous = CachingJavacFileManager.this.log.useSource(this);
+                try {
+                    cached = CachingJavacFileManager.this.decode(buffer, ignoreEncodingErrors);
+                } finally {
+                    CachingJavacFileManager.this.log.useSource(previous);
+                }
+                CachingJavacFileManager.this.recycleByteBuffer(buffer);
+                if (!ignoreEncodingErrors) {
+                    CachingJavacFileManager.this.cache(this, cached);
+                }
+            }
+            return cached;
+        }
+
+        @Override
+        public Writer openWriter() throws IOException {
+            CachingJavacFileManager.this.flushCache(this);
+            ensureParentDirectoriesExist();
+            return new java.io.OutputStreamWriter(Files.newOutputStream(path),
+                    CachingJavacFileManager.this.getEncodingName());
+        }
+
+        @Override
+        public long getLastModified() {
+            try {
+                return Files.getLastModifiedTime(path).toMillis();
+            } catch (IOException e) {
+                return 0;
+            }
+        }
+
+        @Override
+        public boolean delete() {
+            try {
+                Files.delete(path);
+                return true;
+            } catch (IOException e) {
+                return false;
+            }
+        }
+
+        @Override
+        public JavaFileObject.Kind getKind() {
+            return kind;
+        }
+
+        @Override
+        public boolean isNameCompatible(String simpleName, JavaFileObject.Kind requested) {
+            Objects.requireNonNull(simpleName);
+            Objects.requireNonNull(requested);
+            if (requested == JavaFileObject.Kind.OTHER && kind != JavaFileObject.Kind.OTHER) {
+                return false;
+            }
+            String expected = simpleName + requested.extension;
+            String name = path.getFileName().toString();
+            if (name.equals(expected)) {
+                return true;
+            }
+            if (path.getFileSystem() == java.nio.file.FileSystems.getDefault()) {
+                if (System.getProperty("os.name", "").contains("OS X")
+                        && java.text.Normalizer.isNormalized(name, java.text.Normalizer.Form.NFD)
+                        && java.text.Normalizer.isNormalized(expected,
+                                java.text.Normalizer.Form.NFC)) {
+                    String normalized = java.text.Normalizer.normalize(name,
+                            java.text.Normalizer.Form.NFC);
+                    if (normalized.equals(expected)) {
+                        return true;
+                    }
+                }
+                if (name.equalsIgnoreCase(expected)) {
+                    try {
+                        return path.toRealPath(LinkOption.NOFOLLOW_LINKS).getFileName()
+                                .toString().equals(expected);
+                    } catch (IOException e) {
+                    }
+                }
+            }
             return false;
         }
-        return super.contains(location, file);
+
+        @Override
+        public NestingKind getNestingKind() {
+            return null;
+        }
+
+        @Override
+        public Modifier getAccessLevel() {
+            return null;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (other instanceof DirectoryFileObject directory) {
+                return path.equals(directory.path);
+            }
+            if (other instanceof PathFileObject file) {
+                return path.equals(file.getPath());
+            }
+            return false;
+        }
+
+        @Override
+        public int hashCode() {
+            return path.hashCode();
+        }
+
+        @Override
+        public String toString() {
+            return "DirectoryFileObject[" + userRoot + ":" + relativePath + "]";
+        }
     }
 
     private final class ListedFileObject implements JavaFileObject {
@@ -394,6 +762,7 @@ final class CachingJavacFileManager extends JavacFileManager {
         private final JavaFileObject.Kind kind;
         private final String binaryName;
         private final String shortName;
+        private Path path;
 
         ListedFileObject(ClasspathIndex.Entry entry) {
             this.entry = entry;
@@ -409,6 +778,35 @@ final class CachingJavacFileManager extends JavacFileManager {
 
         String qualifiedName() {
             return binaryName;
+        }
+
+        String virtualPath() {
+            return entry.virtualPath();
+        }
+
+        Path jarPath() {
+            return entry.userJarPath();
+        }
+
+        Path path() {
+            if (path == null) {
+                PathFileObject file = listedFile(this);
+                if (file != null) {
+                    path = file.getPath();
+                }
+            }
+            if (path == null) {
+                throw new IllegalArgumentException(getName());
+            }
+            return path;
+        }
+
+        boolean sameFile(PathFileObject other) {
+            try {
+                return path().equals(other.getPath());
+            } catch (RuntimeException e) {
+                return false;
+            }
         }
 
         @Override
@@ -432,7 +830,7 @@ final class CachingJavacFileManager extends JavacFileManager {
 
         @Override
         public OutputStream openOutputStream() {
-            throw new UnsupportedOperationException();
+            throw new java.nio.file.ReadOnlyFileSystemException();
         }
 
         @Override
@@ -466,7 +864,7 @@ final class CachingJavacFileManager extends JavacFileManager {
 
         @Override
         public Writer openWriter() {
-            throw new UnsupportedOperationException();
+            throw new java.nio.file.ReadOnlyFileSystemException();
         }
 
         @Override
@@ -476,7 +874,7 @@ final class CachingJavacFileManager extends JavacFileManager {
 
         @Override
         public boolean delete() {
-            return false;
+            throw new java.nio.file.ReadOnlyFileSystemException();
         }
 
         @Override
@@ -514,8 +912,7 @@ final class CachingJavacFileManager extends JavacFileManager {
 
         @Override
         public int hashCode() {
-            return Objects.hash(System.identityHashCode(CachingJavacFileManager.this),
-                    entry.jarRealPath(), entry.virtualPath());
+            return Arrays.hashCode(("/" + entry.virtualPath()).getBytes(StandardCharsets.UTF_8));
         }
 
         CachingJavacFileManager outer() {
@@ -524,7 +921,7 @@ final class CachingJavacFileManager extends JavacFileManager {
 
         @Override
         public String toString() {
-            return "JarFileObject[" + "/" + entry.virtualPath() + "]";
+            return "JarFileObject[" + entry.jarName() + ":" + "/" + entry.virtualPath() + "]";
         }
     }
 }
