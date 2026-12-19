@@ -8513,11 +8513,12 @@ impl TypeScope<'_> {
             }
         }
         let package = self.sources.files[self.file_index].package;
-        let internal = if package.as_str().is_empty() {
-            name.to_string()
-        } else {
-            format!("{package}/{name}")
-        };
+        let mut internal = String::with_capacity(package.as_str().len() + 1 + name.len());
+        if !package.as_str().is_empty() {
+            internal.push_str(package.as_str());
+            internal.push('/');
+        }
+        internal.push_str(name);
         let find = |internal: &str| self.sources.find(self.model, self.file_index, internal);
         if let Some(c) = find(&internal).filter(|&c| !self.javac_flat_name_rejected(c, name)) {
             return Lookup::Found(c);
@@ -8526,6 +8527,13 @@ impl TypeScope<'_> {
         if self.model.source_requested(&internal) {
             return Lookup::Found(self.model.enter_class(module, &internal));
         }
+        let mut find_in_package = |prefix: &str| {
+            internal.clear();
+            internal.push_str(prefix);
+            internal.push('/');
+            internal.push_str(name);
+            find(&internal)
+        };
         let importable = |c: &ClassId| {
             self.sources
                 .import_accessible(self.model, *c, package, module)
@@ -8540,7 +8548,7 @@ impl TypeScope<'_> {
                 let p = &scope.on_demand[i];
                 match find(p.as_str()) {
                     Some(owner) => self.sources.find_member_type(self.model, owner, name),
-                    None => find(&format!("{p}/{name}")),
+                    None => find_in_package(p.as_str()),
                 }
             };
             let candidate = match candidate {
@@ -8572,7 +8580,7 @@ impl TypeScope<'_> {
         }
         if found.is_none() {
             for p in &scope.module_packages {
-                if let Some(c) = find(&format!("{p}/{name}")).filter(importable) {
+                if let Some(c) = find_in_package(p.as_str()).filter(importable) {
                     match found {
                         Some(prev) if prev != c => return Lookup::Ambiguous(c, prev),
                         _ => found = Some(c),
