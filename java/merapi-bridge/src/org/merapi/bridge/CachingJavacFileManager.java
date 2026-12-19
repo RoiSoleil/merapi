@@ -109,6 +109,11 @@ final class CachingJavacFileManager extends JavacFileManager {
         if (options == null) {
             return false;
         }
+        if (options.isSet("fileManager.deferClose") || options.isSet(Option.XLINT)
+                || options.isSet(Option.XLINT_CUSTOM, "all")
+                || options.isSet(Option.XLINT_CUSTOM, "output-file-clash")) {
+            return true;
+        }
         Option[] names = {
             Option.MODULE,
             Option.MODULE_SOURCE_PATH,
@@ -209,11 +214,6 @@ final class CachingJavacFileManager extends JavacFileManager {
             }
         }
         return new URLClassLoader(array, parent);
-    }
-
-    @Override
-    public boolean handleOption(Option option, String value) {
-        return super.handleOption(option, value);
     }
 
     @Override
