@@ -3627,7 +3627,24 @@ struct SuperThisChecker {
 }
 
 impl SuperThisChecker {
+    fn may_call_constructor(node: &rowan::GreenNodeData, depth: u8) -> bool {
+        use merapi_syntax::SyntaxKind::{self, SUPER_KW, THIS_KW};
+        if depth == 64 {
+            return true;
+        }
+        let call = SyntaxKind::from_raw(node.kind().0) == METHOD_CALL;
+        node.children().any(|child| match child {
+            rowan::NodeOrToken::Node(n) => Self::may_call_constructor(n, depth + 1),
+            rowan::NodeOrToken::Token(t) => {
+                call && matches!(SyntaxKind::from_raw(t.kind().0), THIS_KW | SUPER_KW)
+            }
+        })
+    }
+
     fn method(&mut self, m: &SyntaxNode) {
+        if m.kind() == METHOD_DECL && !Self::may_call_constructor(&m.green(), 0) {
+            return;
+        }
         self.constructor = matches!(m.kind(), CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL);
         self.body = m.children().find(|c| c.kind() == BLOCK);
         if let Some(body) = self.body.clone() {
