@@ -252,18 +252,12 @@ fn truncated_detail(len: usize) -> BadClassDetail {
 
 struct SymbolCache {
     slots: Vec<Option<Symbol>>,
-    classes: Vec<(u16, Symbol)>,
-    modules: Vec<(u16, Symbol)>,
-    packages: Vec<(u16, Symbol)>,
 }
 
 impl SymbolCache {
     fn new(len: usize) -> Self {
         Self {
             slots: vec![None; len],
-            classes: Vec::new(),
-            modules: Vec::new(),
-            packages: Vec::new(),
         }
     }
 
@@ -287,18 +281,10 @@ impl SymbolCache {
         cp: &ConstantPool<'_>,
         index: u16,
     ) -> std::result::Result<Symbol, String> {
-        if let Some(&(_, symbol)) = self.classes.iter().find(|&&(i, _)| i == index) {
-            return Ok(symbol);
+        match cp.get(index) {
+            Ok(Constant::Class { name }) => self.symbol(cp, name),
+            _ => sym(cp.class_name(index).map_err(fmt_err)?),
         }
-        let symbol = match cp.get(index) {
-            Ok(Constant::Class { name }) => self.symbol(cp, name)?,
-            _ => {
-                let name = cp.class_name(index).map_err(fmt_err)?;
-                sym(name)?
-            }
-        };
-        self.classes.push((index, symbol));
-        Ok(symbol)
     }
 
     fn optional_class_symbol(
@@ -317,18 +303,10 @@ impl SymbolCache {
         cp: &ConstantPool<'_>,
         index: u16,
     ) -> std::result::Result<Symbol, String> {
-        if let Some(&(_, symbol)) = self.modules.iter().find(|&&(i, _)| i == index) {
-            return Ok(symbol);
+        match cp.get(index) {
+            Ok(Constant::Module { name }) => self.symbol(cp, name),
+            _ => sym(cp.module_name(index).map_err(fmt_err)?),
         }
-        let symbol = match cp.get(index) {
-            Ok(Constant::Module { name }) => self.symbol(cp, name)?,
-            _ => {
-                let name = cp.module_name(index).map_err(fmt_err)?;
-                sym(name)?
-            }
-        };
-        self.modules.push((index, symbol));
-        Ok(symbol)
     }
 
     fn package_symbol(
@@ -336,18 +314,10 @@ impl SymbolCache {
         cp: &ConstantPool<'_>,
         index: u16,
     ) -> std::result::Result<Symbol, String> {
-        if let Some(&(_, symbol)) = self.packages.iter().find(|&&(i, _)| i == index) {
-            return Ok(symbol);
+        match cp.get(index) {
+            Ok(Constant::Package { name }) => self.symbol(cp, name),
+            _ => sym(cp.package_name(index).map_err(fmt_err)?),
         }
-        let symbol = match cp.get(index) {
-            Ok(Constant::Package { name }) => self.symbol(cp, name)?,
-            _ => {
-                let name = cp.package_name(index).map_err(fmt_err)?;
-                sym(name)?
-            }
-        };
-        self.packages.push((index, symbol));
-        Ok(symbol)
     }
 
     fn name_and_type_symbols(

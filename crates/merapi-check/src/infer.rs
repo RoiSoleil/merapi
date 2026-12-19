@@ -1206,7 +1206,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             }
                             match &c.outcome {
                                 CandidateOutcome::Inapplicable(e) => Some(e.clone()),
-                                CandidateOutcome::Applicable => None,
+                                CandidateOutcome::Applicable(_) => None,
                             }
                         })?;
                         Some((cand_of(*m)?, err))

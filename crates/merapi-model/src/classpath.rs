@@ -860,8 +860,9 @@ impl Entry {
                 let Some(&offset) = jar.index.offsets.get(name.as_str()) else {
                     return Ok(None);
                 };
-                if let Some(cache_id) = jar.cache_id
-                    && let Some(bytes) = class_cache().lock().get(cache_id, offset)
+                if let Some(bytes) = jar
+                    .cache_id
+                    .and_then(|id| class_cache().lock().get(id, offset))
                 {
                     return Ok(Some(bytes.to_vec()));
                 }
@@ -869,7 +870,9 @@ impl Entry {
                     Error::io(format!("{}({name}): {}", jar.path.display(), e.detail()))
                 })?;
                 let bytes = bytes.into_owned();
-                if let Some(cache_id) = jar.cache_id {
+                if let Some(cache_id) = jar.cache_id
+                    && bytes.len() <= CLASS_CACHE_BYTES - 64
+                {
                     let shared: Arc<[u8]> = Arc::from(bytes.as_slice());
                     class_cache().lock().insert(cache_id, offset, shared);
                 }

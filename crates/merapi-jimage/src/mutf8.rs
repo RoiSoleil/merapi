@@ -32,9 +32,6 @@ fn push_unit(out: &mut Vec<u8>, unit: u16) {
 }
 
 pub(crate) fn decode(bytes: &[u8]) -> Cow<'_, str> {
-    if bytes.is_ascii() {
-        return Cow::Borrowed(unsafe { std::str::from_utf8_unchecked(bytes) });
-    }
     if let Ok(s) = std::str::from_utf8(bytes) {
         return Cow::Borrowed(s);
     }

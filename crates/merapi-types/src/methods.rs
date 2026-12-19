@@ -109,16 +109,6 @@ impl Types<'_> {
 
     pub fn method_type(&self, site: &Type, m: MethodId) -> Arc<MethodType> {
         let tracked = self.model.completion_reads_tracked();
-        if !tracked
-            && matches!(
-                site,
-                Type::Error | Type::Primitive(_) | Type::Null | Type::Void
-            )
-        {
-            return self
-                .declared_cached(m)
-                .unwrap_or_else(|| Arc::new(MethodType::new(Vec::new(), Type::Error, Vec::new())));
-        }
         let plain_class = match site {
             Type::Class(c) if c.args.is_empty() && c.outer.is_none() => Some(c.class),
             _ => None,

@@ -32,7 +32,6 @@ struct Entry {
 
 struct Table {
     slots: Box<[AtomicPtr<Entry>]>,
-    mask: usize,
 }
 
 impl Table {
@@ -40,10 +39,7 @@ impl Table {
         let slots: Box<[AtomicPtr<Entry>]> = (0..capacity)
             .map(|_| AtomicPtr::new(ptr::null_mut()))
             .collect();
-        Box::into_raw(Box::new(Table {
-            slots,
-            mask: capacity - 1,
-        }))
+        Box::into_raw(Box::new(Table { slots }))
     }
 }
 
@@ -71,69 +67,11 @@ static INTERNER: Interner = Interner {
     grow: Mutex::new(()),
 };
 
-#[inline]
-unsafe fn text_eq_short(a: &str, b: &str) -> bool {
-    let len = a.len();
-    let pa = a.as_ptr();
-    let pb = b.as_ptr();
-    if len <= 16 {
-        if len >= 8 {
-            return unsafe {
-                pa.cast::<u64>().read_unaligned() == pb.cast::<u64>().read_unaligned()
-                    && pa.add(len - 8).cast::<u64>().read_unaligned()
-                        == pb.add(len - 8).cast::<u64>().read_unaligned()
-            };
-        }
-        if len >= 4 {
-            return unsafe {
-                pa.cast::<u32>().read_unaligned() == pb.cast::<u32>().read_unaligned()
-                    && pa.add(len - 4).cast::<u32>().read_unaligned()
-                        == pb.add(len - 4).cast::<u32>().read_unaligned()
-            };
-        }
-        if len >= 2 {
-            return unsafe {
-                pa.cast::<u16>().read_unaligned() == pb.cast::<u16>().read_unaligned()
-                    && pa.add(len - 2).cast::<u16>().read_unaligned()
-                        == pb.add(len - 2).cast::<u16>().read_unaligned()
-            };
-        }
-        return len == 0 || unsafe { *pa == *pb };
-    }
-    unsafe {
-        pa.cast::<u128>().read_unaligned() == pb.cast::<u128>().read_unaligned()
-            && pa.add(len - 16).cast::<u128>().read_unaligned()
-                == pb.add(len - 16).cast::<u128>().read_unaligned()
-    }
-}
-
-#[inline]
-unsafe fn find_short<'a>(table: &'a Table, hash: u64, text: &str) -> Option<&'a Entry> {
-    let mask = table.mask;
-    let mut index = (hash as usize) & mask;
-    loop {
-        let slot = unsafe { table.slots.get_unchecked(index) }.load(Ordering::Acquire);
-        if slot.is_null() {
-            return None;
-        }
-        let entry = unsafe { &*slot };
-        if entry.hash == hash
-            && entry.text.len() == text.len()
-            && (ptr::eq(entry.text.as_ptr(), text.as_ptr())
-                || unsafe { text_eq_short(entry.text, text) })
-        {
-            return Some(entry);
-        }
-        index = (index + 1) & mask;
-    }
-}
-
-#[inline]
 unsafe fn find<'a>(table: &'a Table, hash: u64, text: &str) -> Option<&'a Entry> {
-    let mask = table.mask;
+    let mask = table.slots.len() - 1;
     let mut index = (hash as usize) & mask;
     loop {
-        let slot = unsafe { table.slots.get_unchecked(index) }.load(Ordering::Acquire);
+        let slot = table.slots[index].load(Ordering::Acquire);
         if slot.is_null() {
             return None;
         }
@@ -150,57 +88,16 @@ unsafe fn find<'a>(table: &'a Table, hash: u64, text: &str) -> Option<&'a Entry>
 }
 
 unsafe fn insert_into(table: &Table, entry: *mut Entry) {
-    let mask = table.mask;
+    let mask = table.slots.len() - 1;
     let mut index = (unsafe { (*entry).hash } as usize) & mask;
     loop {
-        let slot = unsafe { table.slots.get_unchecked(index) };
+        let slot = &table.slots[index];
         if slot.load(Ordering::Relaxed).is_null() {
             slot.store(entry, Ordering::Release);
             return;
         }
         index = (index + 1) & mask;
     }
-}
-
-const SEED0: u64 = 0x243f_6a88_85a3_08d3;
-const SEED1: u64 = 0x1319_8a2e_0370_7344;
-const K: u64 = 0x9e37_79b9_7f4a_7c15;
-
-#[inline]
-fn multiply_mix(x: u64, y: u64) -> u64 {
-    let full = (x as u128).wrapping_mul(y as u128);
-    (full as u64) ^ ((full >> 64) as u64)
-}
-
-#[inline]
-fn hash_text(text: &str) -> u64 {
-    if text.len() > 16 {
-        return FxBuildHasher.hash_one(text);
-    }
-    let bytes = text.as_bytes();
-    let len = bytes.len();
-    let pa = bytes.as_ptr();
-    let (s0, s1) = if len >= 8 {
-        (unsafe { pa.cast::<u64>().read_unaligned() }, unsafe {
-            pa.add(len - 8).cast::<u64>().read_unaligned()
-        })
-    } else if len >= 4 {
-        (
-            unsafe { pa.cast::<u32>().read_unaligned() } as u64,
-            unsafe { pa.add(len - 4).cast::<u32>().read_unaligned() } as u64,
-        )
-    } else if len >= 2 {
-        (
-            unsafe { pa.cast::<u16>().read_unaligned() } as u64,
-            unsafe { pa.add(len - 2).cast::<u16>().read_unaligned() } as u64,
-        )
-    } else if len == 1 {
-        (unsafe { *pa } as u64, 0)
-    } else {
-        (0, 0)
-    };
-    let h = multiply_mix(s0 ^ SEED0, s1 ^ SEED1) ^ (len as u64);
-    h.wrapping_mul(K).rotate_left(26)
 }
 
 impl Interner {
@@ -232,22 +129,8 @@ impl Interner {
 
     #[inline]
     fn intern(&self, text: &str) -> Symbol {
-        let hash = hash_text(text);
+        let hash = FxBuildHasher.hash_one(text);
         let shard = &self.shards[((hash >> 58) as usize) & (SHARDS - 1)];
-        if text.len() > 32 {
-            return self.intern_long(shard, text, hash);
-        }
-        let table = shard.table.load(Ordering::Acquire);
-        if !table.is_null()
-            && let Some(entry) = unsafe { find_short(&*table, hash, text) }
-        {
-            return entry.symbol;
-        }
-        self.intern_slow(shard, text, hash)
-    }
-
-    #[inline(never)]
-    fn intern_long(&self, shard: &Shard, text: &str, hash: u64) -> Symbol {
         let table = shard.table.load(Ordering::Acquire);
         if !table.is_null()
             && let Some(entry) = unsafe { find(&*table, hash, text) }

@@ -1129,7 +1129,7 @@ enum Raw<'d> {
         unchecked: bool,
         nested: Option<Arc<[(u32, Instantiated)]>>,
     },
-    Applicable,
+    Applicable(MethodType),
     Partial(Rc<PartialCall<'d>>),
     Propagated {
         mt: MethodType,
@@ -1142,7 +1142,7 @@ enum Raw<'d> {
 
 #[derive(Clone, Debug)]
 pub enum CandidateOutcome {
-    Applicable,
+    Applicable(MethodType),
     Inapplicable(MethodCheckError),
 }
 
@@ -1359,7 +1359,7 @@ impl Types<'_> {
             )?;
             self.complete_deferred(&ic, nodes, mode, warn)?;
             if matches!(ri, Ri::ApplicabilityCheck) {
-                return Ok(Raw::Applicable);
+                return Ok(Raw::Applicable(mt));
             }
             return Ok(Raw::Done {
                 mt,
@@ -1408,9 +1408,6 @@ impl Types<'_> {
                 warn,
             )?;
             self.complete_deferred(&ic, nodes, mode, warn)?;
-            if matches!(ri, Ri::ApplicabilityCheck) {
-                return Ok(Raw::Applicable);
-            }
             let mt = if let Some(params) = params_owned {
                 let subst = |t: &Type| self.subst_opt(t, from, to).unwrap_or_else(|| t.clone());
                 MethodType {
@@ -1423,6 +1420,9 @@ impl Types<'_> {
             } else {
                 self.sig_method_type(sig, &sig.from, &sig.to)
             };
+            if matches!(ri, Ri::ApplicabilityCheck) {
+                return Ok(Raw::Applicable(mt));
+            }
             return Ok(Raw::Done {
                 mt,
                 type_args: Vec::new(),
@@ -1682,11 +1682,11 @@ impl Types<'_> {
             }
         }
         if matches!(ri, Ri::ApplicabilityCheck) {
-            return Ok(Raw::Applicable);
+            return Ok(Raw::Applicable(mt));
         }
         let type_args = ivars
             .iter()
-            .map(|&v| ic.instantiation(v).unwrap_or(Type::Infer(v)))
+            .map(|&v| ic.as_inst_type(self, &Type::Infer(v)))
             .collect();
         let poly = poly
             .into_iter()
@@ -2473,23 +2473,6 @@ impl Types<'_> {
                 if found == formal && !matches!(found, Type::Void) {
                     return Ok(None);
                 }
-                if let Type::Infer(v) = formal
-                    && ic.owns(*v)
-                    && ic.kind_of(*v) != Some(VarKind::Captured)
-                    && !matches!(found, Type::Void)
-                {
-                    let u = self.cvar_upper_bound(found);
-                    let mut captured = self.capture(&u);
-                    if !strict && captured.is_primitive() {
-                        captured = self.boxed_type_or_type(&captured);
-                    }
-                    if !matches!(captured, Type::Void) {
-                        if !matches!(captured, Type::Null | Type::Error) {
-                            ic.add_bound(self, *v, BoundKind::Lower, captured);
-                        }
-                        return Ok(None);
-                    }
-                }
                 let u = if found == formal {
                     found.clone()
                 } else {
@@ -2813,7 +2796,22 @@ impl Types<'_> {
     fn finish<'d>(&self, raw: Raw<'d>, sig: &CallSig<'_>, phase: Phase) -> Instantiation<'d> {
         match raw {
             Raw::Partial(p) => Instantiation::Partial(p),
-            Raw::Applicable => unreachable!(),
+            Raw::Applicable(mt) => {
+                let inferred = mt.clone();
+                Instantiation::Done(Box::new(Instantiated {
+                    method: sig.method,
+                    method_type: mt,
+                    inferred,
+                    type_args: Vec::new(),
+                    unchecked: false,
+                    varargs: phase.varargs() && sig.varargs,
+                    poly_args: Vec::new(),
+                    nested: None,
+                    captured_ret: None,
+                    phase,
+                    logged_target: None,
+                }))
+            }
             Raw::Done {
                 mut mt,
                 type_args,
@@ -2938,9 +2936,8 @@ impl Types<'_> {
             Ri::Applicability,
             &mut warn,
         )? {
-            Raw::Done { mt, .. } | Raw::Propagated { mt, .. } => Ok(mt),
+            Raw::Applicable(mt) | Raw::Done { mt, .. } | Raw::Propagated { mt, .. } => Ok(mt),
             Raw::Partial(p) => Ok(p.mt.clone()),
-            Raw::Applicable => unreachable!(),
         }
     }
 
@@ -3079,17 +3076,20 @@ impl Types<'_> {
                         });
                         inapplicable += 1;
                     }
-                    Ok(raw) => match raw {
-                        Raw::Applicable => {
-                            records.push(Candidate {
-                                phase,
-                                method: m,
-                                outcome: CandidateOutcome::Applicable,
-                            });
-                            applicable.push(m);
-                        }
-                        _ => unreachable!(),
-                    },
+                    Ok(raw) => {
+                        let mt = match raw {
+                            Raw::Applicable(mt)
+                            | Raw::Done { mt, .. }
+                            | Raw::Propagated { mt, .. } => mt,
+                            Raw::Partial(p) => p.mt.clone(),
+                        };
+                        records.push(Candidate {
+                            phase,
+                            method: m,
+                            outcome: CandidateOutcome::Applicable(mt),
+                        });
+                        applicable.push(m);
+                    }
                 }
             }
             let mut best = match inapplicable {
