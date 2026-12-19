@@ -34,11 +34,12 @@ const REQUIRES_IDENTITY_INTERNAL: &[u8] = b"Ljdk/internal/RequiresIdentity+Annot
 fn annotation_type_list(
     cp: &ConstantPool<'_>,
     annotations: &Annotations<'_>,
+    symbols: &mut SymbolCache,
 ) -> std::result::Result<Vec<Symbol>, String> {
     let mut out = Vec::new();
     for a in annotations.iter() {
         let a = a.map_err(fmt_err)?;
-        out.push(sym(cp.utf8(a.type_index).map_err(fmt_err)?)?);
+        out.push(symbols.symbol(cp, a.type_index)?);
     }
     Ok(out)
 }
@@ -47,6 +48,7 @@ fn type_anno_entries(
     cp: &ConstantPool<'_>,
     annotations: &TypeAnnotations<'_>,
     out: &mut Vec<crate::symbols::TypeAnnoEntry>,
+    symbols: &mut SymbolCache,
 ) -> std::result::Result<(), String> {
     for ta in annotations.iter() {
         let ta = ta.map_err(fmt_err)?;
@@ -72,7 +74,7 @@ fn type_anno_entries(
             index,
             sub,
             path: path.into_boxed_slice(),
-            ty: sym(cp.utf8(ta.annotation.type_index).map_err(fmt_err)?)?,
+            ty: symbols.symbol(cp, ta.annotation.type_index)?,
         });
     }
     Ok(())
@@ -81,16 +83,19 @@ fn type_anno_entries(
 fn element_names(
     cp: &ConstantPool<'_>,
     value: merapi_classfile::ElementValue<'_>,
+    symbols: &mut SymbolCache,
 ) -> std::result::Result<Vec<Symbol>, String> {
     let mut names = Vec::new();
     let mut push = |v: &merapi_classfile::ElementValue<'_>| -> std::result::Result<(), String> {
         match v {
             merapi_classfile::ElementValue::Enum { const_name, .. } => {
-                names.push(sym(cp.utf8(*const_name).map_err(fmt_err)?)?);
+                names.push(symbols.symbol(cp, *const_name)?);
             }
             merapi_classfile::ElementValue::Const { tag: b'Z', index } => {
-                let on =
-                    matches!(cp.get(*index), Ok(merapi_classfile::Constant::Integer(i)) if i != 0);
+                let on = matches!(
+                    cp.get(*index),
+                    Ok(merapi_classfile::Constant::Integer(i)) if i != 0
+                );
                 names.push(Symbol::intern(if on { "true" } else { "false" }));
             }
             _ => {}
@@ -112,20 +117,21 @@ fn anno_summaries(
     cp: &ConstantPool<'_>,
     annotations: &Annotations<'_>,
     out: &mut Vec<crate::symbols::AnnoSummary>,
+    symbols: &mut SymbolCache,
 ) -> std::result::Result<(), String> {
     for a in annotations.iter() {
         let a = a.map_err(fmt_err)?;
         let mut value = None;
         for pair in a.elements.iter() {
             let pair = pair.map_err(fmt_err)?;
-            if sym(cp.utf8(pair.name_index).map_err(fmt_err)?)?.as_str() != "value" {
+            if symbols.symbol(cp, pair.name_index)?.as_str() != "value" {
                 continue;
             }
-            let names = element_names(cp, pair.value)?;
+            let names = element_names(cp, pair.value, symbols)?;
             value = Some(names.into_boxed_slice());
         }
         out.push(crate::symbols::AnnoSummary {
-            ty: sym(cp.utf8(a.type_index).map_err(fmt_err)?)?,
+            ty: symbols.symbol(cp, a.type_index)?,
             value,
         });
     }
@@ -244,6 +250,126 @@ fn truncated_detail(len: usize) -> BadClassDetail {
     }
 }
 
+struct SymbolCache {
+    slots: Vec<Option<Symbol>>,
+    classes: Vec<(u16, Symbol)>,
+    modules: Vec<(u16, Symbol)>,
+    packages: Vec<(u16, Symbol)>,
+}
+
+impl SymbolCache {
+    fn new(len: usize) -> Self {
+        Self {
+            slots: vec![None; len],
+            classes: Vec::new(),
+            modules: Vec::new(),
+            packages: Vec::new(),
+        }
+    }
+
+    fn store(&mut self, index: u16, symbol: Symbol) {
+        if let Some(slot) = self.slots.get_mut(index as usize) {
+            *slot = Some(symbol);
+        }
+    }
+
+    fn symbol(&mut self, cp: &ConstantPool<'_>, index: u16) -> std::result::Result<Symbol, String> {
+        if let Some(symbol) = self.slots.get(index as usize).copied().flatten() {
+            return Ok(symbol);
+        }
+        let symbol = sym(cp.utf8(index).map_err(fmt_err)?)?;
+        self.store(index, symbol);
+        Ok(symbol)
+    }
+
+    fn class_symbol(
+        &mut self,
+        cp: &ConstantPool<'_>,
+        index: u16,
+    ) -> std::result::Result<Symbol, String> {
+        if let Some(&(_, symbol)) = self.classes.iter().find(|&&(i, _)| i == index) {
+            return Ok(symbol);
+        }
+        let symbol = match cp.get(index) {
+            Ok(Constant::Class { name }) => self.symbol(cp, name)?,
+            _ => {
+                let name = cp.class_name(index).map_err(fmt_err)?;
+                sym(name)?
+            }
+        };
+        self.classes.push((index, symbol));
+        Ok(symbol)
+    }
+
+    fn optional_class_symbol(
+        &mut self,
+        cp: &ConstantPool<'_>,
+        index: u16,
+    ) -> std::result::Result<Option<Symbol>, String> {
+        if index == 0 {
+            return Ok(None);
+        }
+        self.class_symbol(cp, index).map(Some)
+    }
+
+    fn module_symbol(
+        &mut self,
+        cp: &ConstantPool<'_>,
+        index: u16,
+    ) -> std::result::Result<Symbol, String> {
+        if let Some(&(_, symbol)) = self.modules.iter().find(|&&(i, _)| i == index) {
+            return Ok(symbol);
+        }
+        let symbol = match cp.get(index) {
+            Ok(Constant::Module { name }) => self.symbol(cp, name)?,
+            _ => {
+                let name = cp.module_name(index).map_err(fmt_err)?;
+                sym(name)?
+            }
+        };
+        self.modules.push((index, symbol));
+        Ok(symbol)
+    }
+
+    fn package_symbol(
+        &mut self,
+        cp: &ConstantPool<'_>,
+        index: u16,
+    ) -> std::result::Result<Symbol, String> {
+        if let Some(&(_, symbol)) = self.packages.iter().find(|&&(i, _)| i == index) {
+            return Ok(symbol);
+        }
+        let symbol = match cp.get(index) {
+            Ok(Constant::Package { name }) => self.symbol(cp, name)?,
+            _ => {
+                let name = cp.package_name(index).map_err(fmt_err)?;
+                sym(name)?
+            }
+        };
+        self.packages.push((index, symbol));
+        Ok(symbol)
+    }
+
+    fn name_and_type_symbols(
+        &mut self,
+        cp: &ConstantPool<'_>,
+        index: u16,
+    ) -> std::result::Result<(Symbol, Symbol), String> {
+        let (name, descriptor) = cp.name_and_type(index).map_err(fmt_err)?;
+        if let Ok(Constant::NameAndType {
+            name: name_index,
+            descriptor: descriptor_index,
+        }) = cp.get(index)
+        {
+            return Ok((
+                self.symbol(cp, name_index)?,
+                self.symbol(cp, descriptor_index)?,
+            ));
+        }
+        Ok((sym(name)?, sym(descriptor)?))
+    }
+}
+
 struct Reader<'m> {
     model: &'m Model,
     class: ClassId,
@@ -253,7 +379,7 @@ struct Reader<'m> {
     method_vars: Option<(usize, usize)>,
     enclosing_method: Option<EnclosingMethodInfo>,
     enclosing_class: Option<ClassId>,
-    symbols: Vec<Option<Symbol>>,
+    symbols: SymbolCache,
 }
 
 impl<'m> Reader<'m> {
@@ -266,14 +392,40 @@ impl<'m> Reader<'m> {
     }
 
     fn symbol(&mut self, cp: &ConstantPool<'_>, index: u16) -> std::result::Result<Symbol, String> {
-        if let Some(symbol) = self.symbols.get(index as usize).copied().flatten() {
-            return Ok(symbol);
-        }
-        let symbol = sym(cp.utf8(index).map_err(fmt_err)?)?;
-        if let Some(slot) = self.symbols.get_mut(index as usize) {
-            *slot = Some(symbol);
-        }
-        Ok(symbol)
+        self.symbols.symbol(cp, index)
+    }
+
+    fn class_symbol(
+        &mut self,
+        cp: &ConstantPool<'_>,
+        index: u16,
+    ) -> std::result::Result<Symbol, String> {
+        self.symbols.class_symbol(cp, index)
+    }
+
+    fn optional_class_symbol(
+        &mut self,
+        cp: &ConstantPool<'_>,
+        index: u16,
+    ) -> std::result::Result<Option<Symbol>, String> {
+        self.symbols.optional_class_symbol(cp, index)
+    }
+
+    fn class_ref_index(
+        &mut self,
+        cp: &ConstantPool<'_>,
+        index: u16,
+    ) -> std::result::Result<ClassId, String> {
+        let symbol = self.symbols.class_symbol(cp, index)?;
+        Ok(self.model.enter_class_sym(self.module, symbol))
+    }
+
+    fn name_and_type_symbols(
+        &mut self,
+        cp: &ConstantPool<'_>,
+        index: u16,
+    ) -> std::result::Result<(Symbol, Symbol), String> {
+        self.symbols.name_and_type_symbols(cp, index)
     }
 
     fn find_local_var(&self, name: &str) -> Option<TypeVarId> {
@@ -762,7 +914,7 @@ fn read_class_inner(
         method_vars: None,
         enclosing_method: None,
         enclosing_class: None,
-        symbols: vec![None; cp.len()],
+        symbols: SymbolCache::new(cp.len()),
     };
     let mut annotation_meta = AnnotationMeta::default();
     let mut class_annotation_types: Vec<Symbol> = Vec::new();
@@ -804,18 +956,17 @@ fn read_class_inner(
             Attribute::SourceFile(index) => source_file = Some(reader.symbol(cp, index)?),
             Attribute::InnerClasses(table) => {
                 for entry in table.iter() {
-                    let inner = sym(cp.class_name(entry.inner_class).map_err(fmt_err)?)?;
-                    let outer = cp.optional_class_name(entry.outer_class).map_err(fmt_err)?;
+                    let inner = reader.class_symbol(cp, entry.inner_class)?;
+                    let outer = reader.optional_class_symbol(cp, entry.outer_class)?;
                     if inner == name {
                         let inner_name = if entry.inner_name == 0 {
                             None
                         } else {
-                            Some(sym(cp.utf8(entry.inner_name).map_err(fmt_err)?)?)
+                            Some(reader.symbol(cp, entry.inner_name)?)
                         };
-                        inner_self =
-                            Some((outer.map(sym).transpose()?, inner_name, entry.access_flags));
+                        inner_self = Some((outer, inner_name, entry.access_flags));
                     } else if let Some(outer) = outer
-                        && sym(outer)? == name
+                        && outer == name
                         && (!ecj
                             || (entry.outer_class == cf.this_class
                                 && entry.inner_name != 0
@@ -825,37 +976,32 @@ fn read_class_inner(
                         member_names.push(if entry.inner_name == 0 {
                             None
                         } else {
-                            Some(sym(cp.utf8(entry.inner_name).map_err(fmt_err)?)?)
+                            Some(reader.symbol(cp, entry.inner_name)?)
                         });
                     }
                 }
             }
             Attribute::EnclosingMethod(em) => {
-                let owner = reader.class_ref_sym(sym(cp.class_name(em.class).map_err(fmt_err)?)?);
+                let owner = reader.class_ref_index(cp, em.class)?;
                 let method = if em.method == 0 {
                     None
                 } else {
-                    let (n, d) = cp.name_and_type(em.method).map_err(fmt_err)?;
-                    Some((sym(n)?, sym(d)?))
+                    Some(reader.name_and_type_symbols(cp, em.method)?)
                 };
                 enclosing_method = Some(EnclosingMethodInfo {
                     class: owner,
                     method,
                 });
             }
-            Attribute::NestHost(index) => {
-                nest_host = Some(reader.class_ref_sym(sym(cp.class_name(index).map_err(fmt_err)?)?))
-            }
+            Attribute::NestHost(index) => nest_host = Some(reader.class_ref_index(cp, index)?),
             Attribute::NestMembers(table) => {
                 for index in table.iter() {
-                    nest_members
-                        .push(reader.class_ref_sym(sym(cp.class_name(index).map_err(fmt_err)?)?));
+                    nest_members.push(reader.class_ref_index(cp, index)?);
                 }
             }
             Attribute::PermittedSubclasses(table) => {
                 for index in table.iter() {
-                    permitted
-                        .push(reader.class_ref_sym(sym(cp.class_name(index).map_err(fmt_err)?)?));
+                    permitted.push(reader.class_ref_index(cp, index)?);
                 }
             }
             Attribute::Record(components) => record = Some(components),
@@ -863,15 +1009,15 @@ fn read_class_inner(
             | Attribute::RuntimeInvisibleTypeAnnotations(a) => {
                 identity_type_params(cp, &a, 0x00, &mut class_identity)?;
                 if collect_types {
-                    type_anno_entries(cp, &a, &mut class_type_annos)?;
+                    type_anno_entries(cp, &a, &mut class_type_annos, &mut reader.symbols)?;
                 }
             }
             Attribute::RuntimeVisibleAnnotations(a) | Attribute::RuntimeInvisibleAnnotations(a)
                 if collect_annotations =>
             {
-                class_annotation_types.extend(annotation_type_list(cp, &a)?);
+                class_annotation_types.extend(annotation_type_list(cp, &a, &mut reader.symbols)?);
                 if collect_types {
-                    anno_summaries(cp, &a, &mut class_anno_summaries)?;
+                    anno_summaries(cp, &a, &mut class_anno_summaries, &mut reader.symbols)?;
                 }
             }
             _ => {}
@@ -1011,15 +1157,14 @@ fn read_class_inner(
             (superclass, interfaces)
         }
         None => {
-            let superclass = cf
-                .super_name()
-                .map_err(fmt_err)?
-                .map(|n| text(n).map(|n| Type::class(reader.class_ref(&n))))
-                .transpose()?;
+            let superclass = if cf.super_class == 0 {
+                None
+            } else {
+                Some(Type::class(reader.class_ref_index(cp, cf.super_class)?))
+            };
             let mut interfaces = Vec::with_capacity(cf.interfaces.len());
-            for i in cf.interface_names() {
-                let n = text(i.map_err(fmt_err)?)?;
-                interfaces.push(Type::class(reader.class_ref(&n)));
+            for i in cf.interfaces.iter() {
+                interfaces.push(Type::class(reader.class_ref_index(cp, i)?));
             }
             (superclass, interfaces.into_boxed_slice())
         }
@@ -1064,16 +1209,20 @@ fn read_class_inner(
                 | Attribute::RuntimeInvisibleAnnotations(a)
                     if collect_annotations =>
                 {
-                    field_annotation_types.extend(annotation_type_list(cp, &a)?);
+                    field_annotation_types.extend(annotation_type_list(
+                        cp,
+                        &a,
+                        &mut reader.symbols,
+                    )?);
                     if collect_types {
-                        anno_summaries(cp, &a, &mut field_summaries)?;
+                        anno_summaries(cp, &a, &mut field_summaries, &mut reader.symbols)?;
                     }
                 }
                 Attribute::RuntimeVisibleTypeAnnotations(a)
                 | Attribute::RuntimeInvisibleTypeAnnotations(a)
                     if collect_types =>
                 {
-                    type_anno_entries(cp, &a, &mut field_annos)?;
+                    type_anno_entries(cp, &a, &mut field_annos, &mut reader.symbols)?;
                 }
                 _ => {}
             }
@@ -1180,23 +1329,27 @@ fn read_class_inner(
                 Attribute::Signature(i) => msig = Some(cp.utf8(i).map_err(fmt_err)?),
                 Attribute::Exceptions(table) => {
                     for i in table.iter() {
-                        let n = text(cp.class_name(i).map_err(fmt_err)?)?;
-                        exceptions.push(Type::class(reader.class_ref(&n)));
+                        exceptions.push(Type::class(reader.class_ref_index(cp, i)?));
                     }
                 }
                 Attribute::AnnotationDefault(v) => {
                     mflags |= Flags::ANNOTATION_DEFAULT;
                     if collect_types {
-                        method_default = Some(element_names(cp, v)?.into_boxed_slice());
+                        method_default =
+                            Some(element_names(cp, v, &mut reader.symbols)?.into_boxed_slice());
                     }
                 }
                 Attribute::RuntimeVisibleAnnotations(a)
                 | Attribute::RuntimeInvisibleAnnotations(a)
                     if collect_annotations =>
                 {
-                    method_annotation_types.extend(annotation_type_list(cp, &a)?);
+                    method_annotation_types.extend(annotation_type_list(
+                        cp,
+                        &a,
+                        &mut reader.symbols,
+                    )?);
                     if collect_types {
-                        anno_summaries(cp, &a, &mut method_summaries)?;
+                        anno_summaries(cp, &a, &mut method_summaries, &mut reader.symbols)?;
                     }
                 }
                 Attribute::RuntimeVisibleParameterAnnotations(table)
@@ -1208,7 +1361,7 @@ fn read_class_inner(
                         }
                         if collect_types {
                             let mut found = Vec::new();
-                            anno_summaries(cp, &a, &mut found)?;
+                            anno_summaries(cp, &a, &mut found, &mut reader.symbols)?;
                             if !found.is_empty() {
                                 param_summaries.push((i, table.len(), found));
                             }
@@ -1217,7 +1370,7 @@ fn read_class_inner(
                             if merged_parameter_annotation_types.len() <= i {
                                 merged_parameter_annotation_types.resize_with(i + 1, Vec::new);
                             }
-                            for ty in annotation_type_list(cp, &a)? {
+                            for ty in annotation_type_list(cp, &a, &mut reader.symbols)? {
                                 if !merged_parameter_annotation_types[i].contains(&ty) {
                                     merged_parameter_annotation_types[i].push(ty);
                                 }
@@ -1229,15 +1382,14 @@ fn read_class_inner(
                 | Attribute::RuntimeInvisibleTypeAnnotations(a) => {
                     identity_type_params(cp, &a, 0x01, &mut identity_vars)?;
                     if collect_types {
-                        type_anno_entries(cp, &a, &mut method_annos)?;
+                        type_anno_entries(cp, &a, &mut method_annos, &mut reader.symbols)?;
                     }
                     if collect_annotations {
                         for ta in a.iter() {
                             let ta = ta.map_err(fmt_err)?;
                             if ta.target_type == 0x15 {
-                                receiver_annotation_types.push(sym(cp
-                                    .utf8(ta.annotation.type_index)
-                                    .map_err(fmt_err)?)?);
+                                receiver_annotation_types
+                                    .push(reader.symbol(cp, ta.annotation.type_index)?);
                             }
                         }
                     }
@@ -1248,7 +1400,7 @@ fn read_class_inner(
                         let pname = if p.name == 0 {
                             None
                         } else {
-                            Some(sym(cp.utf8(p.name).map_err(fmt_err)?)?)
+                            Some(reader.symbol(cp, p.name)?)
                         };
                         parameters.push(ParameterInfo {
                             name: pname,
@@ -1491,16 +1643,21 @@ pub(crate) fn read_module_info(bytes: &[u8]) -> Result<ModuleInfo> {
     read_module_inner(bytes).map_err(|m| Error::bad_class("module-info", m))
 }
 
-fn opt_sym(cp: &ConstantPool<'_>, index: u16) -> std::result::Result<Option<Symbol>, String> {
+fn opt_sym(
+    symbols: &mut SymbolCache,
+    cp: &ConstantPool<'_>,
+    index: u16,
+) -> std::result::Result<Option<Symbol>, String> {
     if index == 0 {
         return Ok(None);
     }
-    Ok(Some(sym(cp.utf8(index).map_err(fmt_err)?)?))
+    symbols.symbol(cp, index).map(Some)
 }
 
 fn read_module_inner(bytes: &[u8]) -> std::result::Result<ModuleInfo, String> {
     let cf = ClassFile::parse(bytes).map_err(fmt_err)?;
     let cp = &cf.constant_pool;
+    let mut symbols = SymbolCache::new(cp.len());
     let mut module = None;
     let mut packages = Vec::new();
     let mut main_class = None;
@@ -1516,12 +1673,10 @@ fn read_module_inner(bytes: &[u8]) -> std::result::Result<ModuleInfo, String> {
             Attribute::Module(m) => module = Some(m),
             Attribute::ModulePackages(table) => {
                 for i in table.iter() {
-                    packages.push(sym(cp.package_name(i).map_err(fmt_err)?)?);
+                    packages.push(symbols.package_symbol(cp, i)?);
                 }
             }
-            Attribute::ModuleMainClass(i) => {
-                main_class = Some(sym(cp.class_name(i).map_err(fmt_err)?)?)
-            }
+            Attribute::ModuleMainClass(i) => main_class = Some(symbols.class_symbol(cp, i)?),
             _ => {}
         }
     }
@@ -1531,34 +1686,35 @@ fn read_module_inner(bytes: &[u8]) -> std::result::Result<ModuleInfo, String> {
         .iter()
         .map(|r| {
             Ok(RequiresInfo {
-                module: sym(cp.module_name(r.module).map_err(fmt_err)?)?,
+                module: symbols.module_symbol(cp, r.module)?,
                 flags: Flags::from_access(r.flags),
-                version: opt_sym(cp, r.version)?,
+                version: opt_sym(&mut symbols, cp, r.version)?,
             })
         })
         .collect::<std::result::Result<Box<[_]>, String>>()?;
-    let exports_of = |seq: merapi_classfile::Seq<'_, merapi_classfile::ModuleExport<'_>>| {
+    let exports_of = |seq: merapi_classfile::Seq<'_, merapi_classfile::ModuleExport<'_>>,
+                      symbols: &mut SymbolCache| {
         seq.iter()
             .map(|e| {
                 let e = e.map_err(fmt_err)?;
                 Ok(ExportsInfo {
-                    package: sym(cp.package_name(e.package).map_err(fmt_err)?)?,
+                    package: symbols.package_symbol(cp, e.package)?,
                     flags: Flags::from_access(e.flags),
                     to: e
                         .to
                         .iter()
-                        .map(|t| sym(cp.module_name(t).map_err(fmt_err)?))
+                        .map(|t| symbols.module_symbol(cp, t))
                         .collect::<std::result::Result<Box<[_]>, String>>()?,
                 })
             })
             .collect::<std::result::Result<Box<[_]>, String>>()
     };
-    let exports = exports_of(m.exports)?;
-    let opens = exports_of(m.opens)?;
+    let exports = exports_of(m.exports, &mut symbols)?;
+    let opens = exports_of(m.opens, &mut symbols)?;
     let uses = m
         .uses
         .iter()
-        .map(|u| sym(cp.class_name(u).map_err(fmt_err)?))
+        .map(|u| symbols.class_symbol(cp, u))
         .collect::<std::result::Result<Box<[_]>, String>>()?;
     let provides = m
         .provides
@@ -1566,19 +1722,19 @@ fn read_module_inner(bytes: &[u8]) -> std::result::Result<ModuleInfo, String> {
         .map(|p| {
             let p = p.map_err(fmt_err)?;
             Ok(ProvidesInfo {
-                service: sym(cp.class_name(p.service).map_err(fmt_err)?)?,
+                service: symbols.class_symbol(cp, p.service)?,
                 with: p
                     .with
                     .iter()
-                    .map(|w| sym(cp.class_name(w).map_err(fmt_err)?))
+                    .map(|w| symbols.class_symbol(cp, w))
                     .collect::<std::result::Result<Box<[_]>, String>>()?,
             })
         })
         .collect::<std::result::Result<Box<[_]>, String>>()?;
     Ok(ModuleInfo {
-        name: sym(cp.module_name(m.name).map_err(fmt_err)?)?,
+        name: symbols.module_symbol(cp, m.name)?,
         flags: Flags::from_access(m.flags),
-        version: opt_sym(cp, m.version)?,
+        version: opt_sym(&mut symbols, cp, m.version)?,
         requires,
         exports,
         opens,
