@@ -1291,7 +1291,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         match e {
             ast::Expr::NameExpr(n) => {
                 let tok = n.name()?;
-                let name = ast::token_name(&tok).to_string();
+                let name = ast::token_name(&tok);
                 match self.scope.lookup_type(&name, node) {
                     crate::enter::Lookup::Found(c) => {
                         self.check_class_ref(c, pref(node), node);
@@ -1310,7 +1310,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             ast::Expr::FieldAccess(f) => {
                 let recv = f.receiver()?;
-                let name = ast::token_name(&f.name()?).to_string();
+                let fname = f.name()?;
+                let name = ast::token_name(&fname);
                 match self.type_named(&recv) {
                     Some(Resolved::Type(c)) => {
                         let m = self.cx.scope.member_type(c, &name)?;
@@ -2836,7 +2837,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let location = match &site {
                     Site::Value(v) => self.value_location(v, node),
                     _ if let Some(loc) = &bound_location => loc.clone(),
-                    _ if mc.receiver().is_none()
+                    _ if receiver_node.is_none()
                         && self.cx.sources.class_index(site_class).is_some_and(|i| {
                             self.cx.sources.generic_location_type(i).is_some()
                         }) =>
@@ -2852,8 +2853,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                 };
                 let simple = self.ecj_site_name(&site_ty, site_class);
                 if !self.cx.sources.options.ecj.active
-                    && mc
-                        .receiver()
+                    && receiver_node
+                        .as_ref()
                         .is_some_and(|r| crate::resolve::this_or_super(r.syntax()))
                 {
                     self.error(
@@ -3242,7 +3243,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.cx.sources.options.ecj.active {
             self.ecj_record_inferred(node, &cand, targs.is_some());
             self.ecj_call_casts(
-                mc.receiver().as_ref(),
+                receiver_node.as_ref(),
                 Some(&site_ty),
                 &name,
                 targs.as_deref(),
@@ -6478,7 +6479,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .iter()
                 .map(|a| merapi_types::ArgType::Standalone(a.ty.clone()))
                 .collect(),
-            poly: vec![None; args.len()],
+            poly: Vec::new(),
             list: None,
             exprs: args,
         };
@@ -6540,9 +6541,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                 list.args()
                     .zip(&cargs.exprs)
                     .zip(&cargs.types)
-                    .zip(&cargs.poly)
-                    .any(|(((node, expr), ty), poly)| {
-                        self.ecj_arg_error(&node, expr, ty, poly.is_some())
+                    .enumerate()
+                    .any(|(i, ((node, expr), ty))| {
+                        self.ecj_arg_error(
+                            &node,
+                            expr,
+                            ty,
+                            cargs.poly.get(i).is_some_and(Option::is_some),
+                        )
                     })
             });
         let (cands, hidden) = if diamond && self.types().is_interface(site) {
@@ -6607,10 +6613,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                     .args()
                     .zip(&cargs.exprs)
                     .zip(&cargs.types)
-                    .zip(&cargs.poly)
-                    .map(|(((node, expr), ty), poly)| {
+                    .enumerate()
+                    .map(|(i, ((node, expr), ty))| {
                         let mut e = expr.clone();
-                        e.ty = self.ecj_arg_pseudo_type(&node, expr, ty, poly.is_some());
+                        e.ty = self.ecj_arg_pseudo_type(
+                            &node,
+                            expr,
+                            ty,
+                            cargs.poly.get(i).is_some_and(Option::is_some),
+                        );
                         e
                     })
                     .collect(),

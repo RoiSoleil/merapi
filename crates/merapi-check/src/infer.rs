@@ -71,8 +71,17 @@ pub(crate) type PolyArgCache<'c> = rustc_hash::FxHashMap<
     (Expr, std::rc::Rc<merapi_types::PartialCall<'c>>),
 >;
 
+fn is_conditional_expr(e: &ast::Expr) -> bool {
+    match e {
+        ast::Expr::ConditionalExpr(_) => true,
+        ast::Expr::ParenExpr(_) => matches!(strip(e), ast::Expr::ConditionalExpr(_)),
+        _ => false,
+    }
+}
+
 pub fn is_poly_call(e: &ast::Expr) -> bool {
-    match strip(e) {
+    let owned = matches!(e, ast::Expr::ParenExpr(_)).then(|| strip(e));
+    match owned.as_ref().unwrap_or(e) {
         ast::Expr::MethodCall(mc) => !mc.is_constructor_invocation(),
         ast::Expr::NewExpr(n) => n
             .ty()
@@ -378,7 +387,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Some(node) = cargs.poly.get(idx).and_then(|p| p.as_ref()) else {
             return false;
         };
-        let ast::Expr::NewExpr(n) = strip(node) else {
+        let owned = matches!(node, ast::Expr::ParenExpr(_)).then(|| strip(node));
+        let ast::Expr::NewExpr(n) = owned.as_ref().unwrap_or(node) else {
             return false;
         };
         let Some(ct) = n.ty() else {
@@ -530,14 +540,20 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mut out = CallArgs {
             exprs: Vec::with_capacity(cap),
             types: Vec::with_capacity(cap),
-            poly: Vec::with_capacity(cap),
+            poly: Vec::new(),
             list: Some(list.clone()),
         };
         for a in list.args() {
             let (e, t, poly) = self.arg_of(&a);
+            let idx = out.exprs.len();
             out.exprs.push(e);
             out.types.push(t);
-            out.poly.push(poly);
+            if !out.poly.is_empty() {
+                out.poly.push(poly);
+            } else if poly.is_some() {
+                out.poly.resize(idx, None);
+                out.poly.push(poly);
+            }
         }
         out
     }
@@ -545,21 +561,22 @@ impl<'a, 'c> Attr<'a, 'c> {
     pub(crate) fn arg_of(&mut self, a: &ast::Expr) -> (Expr, ArgType<'c>, Option<ast::Expr>) {
         let speculate = self.types().mt.is_some();
         if speculate {
-            match strip(a) {
+            let owned = matches!(a, ast::Expr::ParenExpr(_)).then(|| strip(a));
+            match owned.as_ref().unwrap_or(a) {
                 ast::Expr::LambdaExpr(l) => {
                     let pos = crate::attr::start(a.syntax());
                     let placeholder = Expr::new(ExprKind::Error, Type::Error, pos);
-                    return (placeholder, self.lambda_arg(&l), Some(a.clone()));
+                    return (placeholder, self.lambda_arg(l), Some(a.clone()));
                 }
                 ast::Expr::ConditionalExpr(c) => {
-                    if let Some(t) = self.conditional_arg(&c) {
+                    if let Some(t) = self.conditional_arg(c) {
                         let pos = crate::attr::start(a.syntax());
                         let placeholder = Expr::new(ExprKind::Error, Type::Error, pos);
                         return (placeholder, t, Some(a.clone()));
                     }
                 }
                 ast::Expr::SwitchExpr(sw) => {
-                    if let Some((_, Some(t))) = self.switch_arg(&sw) {
+                    if let Some((_, Some(t))) = self.switch_arg(sw) {
                         let pos = crate::attr::start(a.syntax());
                         let placeholder = Expr::new(ExprKind::Error, Type::Error, pos);
                         return (placeholder, t, Some(a.clone()));
@@ -568,7 +585,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 ast::Expr::MethodRef(m) => {
                     let pos = crate::attr::start(a.syntax());
                     let placeholder = Expr::new(ExprKind::Error, Type::Error, pos);
-                    return match self.method_ref_arg(&m, pos) {
+                    return match self.method_ref_arg(m, pos) {
                         Some(t) => (placeholder, t, Some(a.clone())),
                         None => (placeholder, ArgType::Standalone(Type::Error), None),
                     };
@@ -1360,7 +1377,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 });
             }
             self.expected = Some(formal);
-            if matches!(strip(node), ast::Expr::ConditionalExpr(_)) {
+            if is_conditional_expr(node) {
                 let _ = self.expr_targeted(node, &self.expected.clone().unwrap_or(Type::Error));
             } else {
                 let _ = self.value(node);
@@ -1422,7 +1439,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 });
             }
             let prev_suppress = std::mem::replace(&mut self.suppress_ctor_errors, false);
-            let e = if matches!(strip(&node), ast::Expr::ConditionalExpr(_)) {
+            let e = if is_conditional_expr(&node) {
                 self.expr_targeted(&node, &formal)
             } else {
                 self.expected = Some(formal);

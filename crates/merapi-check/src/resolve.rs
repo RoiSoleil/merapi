@@ -392,7 +392,11 @@ impl Attr<'_, '_> {
     }
 
     pub fn lookup_field(&self, class: ClassId, name: &str, site: ClassId) -> FieldLookup {
-        match self.lookup_accessible_field(class, name, site) {
+        self.lookup_field_sym(class, Symbol::intern(name), site)
+    }
+
+    fn lookup_field_sym(&self, class: ClassId, name: Symbol, site: ClassId) -> FieldLookup {
+        match self.lookup_accessible_field_sym(class, name, site) {
             (FieldLookup::NotFound, inaccessible) => {
                 inaccessible.map_or(FieldLookup::NotFound, FieldLookup::Found)
             }
@@ -406,8 +410,17 @@ impl Attr<'_, '_> {
         name: &str,
         site: ClassId,
     ) -> (FieldLookup, Option<FieldId>) {
+        self.lookup_accessible_field_sym(class, Symbol::intern(name), site)
+    }
+
+    fn lookup_accessible_field_sym(
+        &self,
+        class: ClassId,
+        name: Symbol,
+        site: ClassId,
+    ) -> (FieldLookup, Option<FieldId>) {
         let mut inaccessible = None;
-        let found = self.lookup_field_in(class, Symbol::intern(name), site, 0, &mut inaccessible);
+        let found = self.lookup_field_in(class, name, site, 0, &mut inaccessible);
         (found, inaccessible)
     }
 
@@ -1239,20 +1252,20 @@ impl Attr<'_, '_> {
         allow_type: bool,
         allow_pkg: bool,
     ) -> Resolved {
-        let name = ast::token_name(tok).to_string();
-        let sym = Symbol::intern(&name);
+        let name = ast::token_name(tok);
         let pos = tok.text_range().start();
-        let at = self.span_at(pos, node);
-        let kind = self.simple_field_problem_kind(node);
+        let sym = Symbol::intern(&name);
         if let Some(id) = self.lookup_local(sym) {
             return Resolved::Value(self.local_expr(id, pos));
         }
+        let at = self.span_at(pos, node);
+        let kind = self.simple_field_problem_kind(node);
         let model = self.model();
         let mut inaccessible: Option<(ClassId, FieldId)> = None;
         let lookup = if self.class_header {
             FieldLookup::NotFound
         } else {
-            self.lookup_field(self.cx.class, &name, self.cx.class)
+            self.lookup_field_sym(self.cx.class, sym, self.cx.class)
         };
         let mut field_ambiguity: Option<(FieldId, FieldId)> = None;
         if let FieldLookup::Ambiguous(a, b) = lookup {
@@ -1311,7 +1324,7 @@ impl Attr<'_, '_> {
                 mark_simple(&mut e);
                 return Resolved::Value(e);
             }
-            if let FieldLookup::Found(f) = self.lookup_field(c, &name, c)
+            if let FieldLookup::Found(f) = self.lookup_field_sym(c, sym, c)
                 && let Some(info) = model.field(f)
                 && info.flags.contains(Flags::STATIC)
                 && (!on_demand
@@ -1335,7 +1348,7 @@ impl Attr<'_, '_> {
                             self.error(
                                 messages::REF_AMBIGUOUS,
                                 at,
-                                &[name.clone(), var.clone(), first, var, second],
+                                &[name.to_string(), var.clone(), first, var, second],
                             );
                             return Resolved::Error;
                         }
@@ -1357,7 +1370,7 @@ impl Attr<'_, '_> {
                         self.error(
                             messages::REF_AMBIGUOUS,
                             at,
-                            &[name.clone(), var.clone(), first, var, second],
+                            &[name.to_string(), var.clone(), first, var, second],
                         );
                         ambiguous = Some(f);
                     }
@@ -1397,7 +1410,7 @@ impl Attr<'_, '_> {
                         .sources
                         .scope(model, self.cx.scope.file_index)
                         .single
-                        .get(&Symbol::intern(&name))
+                        .get(&sym)
                         == Some(&c);
                     let d = if single {
                         crate::enter::bad_class_file(model, c, at)
@@ -1428,7 +1441,7 @@ impl Attr<'_, '_> {
                     return Resolved::Error;
                 }
                 Lookup::TypeVar(_, true) => {
-                    self.error(messages::NON_STATIC_TYPE_VAR, at, &[name]);
+                    self.error(messages::NON_STATIC_TYPE_VAR, at, &[name.to_string()]);
                     return Resolved::Error;
                 }
                 Lookup::TypeVar(v, false) => return Resolved::TypeVar(v),
@@ -1437,7 +1450,7 @@ impl Attr<'_, '_> {
             }
         }
         if allow_pkg {
-            return Resolved::Package(name);
+            return Resolved::Package(name.into_owned());
         }
         if let Some((site, f)) = inaccessible {
             let e = self.field_expr(site, f, None, pos, at, at, kind, at, false, None);
@@ -1446,11 +1459,15 @@ impl Attr<'_, '_> {
         if (self.ecj_mref_lhs || self.ecj_undefined_name == Some((self.cx.file, pos)))
             && self.cx.sources.options.ecj.active
         {
-            self.error(messages::UNDEFINED_NAME, at, &[name]);
+            self.error(messages::UNDEFINED_NAME, at, &[name.to_string()]);
             return Resolved::Error;
         }
         let location = self.location();
-        self.error(messages::CANT_RESOLVE_VAR, at, &[name, location]);
+        self.error(
+            messages::CANT_RESOLVE_VAR,
+            at,
+            &[name.to_string(), location],
+        );
         Resolved::Error
     }
 
@@ -1463,7 +1480,7 @@ impl Attr<'_, '_> {
         allow_type: bool,
         allow_pkg: bool,
     ) -> Resolved {
-        let name = ast::token_name(tok).to_string();
+        let name = ast::token_name(tok);
         let pos = crate::attr::pref(node);
         let at = self.span_at(pos, node);
         let model = self.model();
@@ -1633,13 +1650,13 @@ impl Attr<'_, '_> {
                     self.error(
                         messages::CANT_RESOLVE_TYPE,
                         at,
-                        &[name, format!("package {p}")],
+                        &[name.to_string(), format!("package {p}")],
                     );
                 }
                 Resolved::Error
             }
             Resolved::Type(c) => {
-                self.start_missing_lookup(c, Some(&name), at, None);
+                self.start_missing_lookup(c, Some(name.as_ref()), at, None);
                 self.ecj_missing_field(c, &name, node);
                 let lookup = self.lookup_field(c, &name, c);
                 if let FieldLookup::Ambiguous(a, b) = lookup {
@@ -1745,16 +1762,28 @@ impl Attr<'_, '_> {
                     return Resolved::Error;
                 }
                 if this_or_super(site_node) && !self.cx.sources.options.ecj.active {
-                    self.error(messages::CANT_RESOLVE_VAR_NO_LOCATION, at, &[name]);
+                    self.error(
+                        messages::CANT_RESOLVE_VAR_NO_LOCATION,
+                        at,
+                        &[name.to_string()],
+                    );
                     return Resolved::Error;
                 }
                 if self.cx.sources.options.ecj.active {
                     let name_at = Span::new(self.cx.file, tok.text_range());
-                    self.error(messages::CANT_RESOLVE_VAR_NO_LOCATION, name_at, &[name]);
+                    self.error(
+                        messages::CANT_RESOLVE_VAR_NO_LOCATION,
+                        name_at,
+                        &[name.to_string()],
+                    );
                     return Resolved::Error;
                 }
                 let location = self.types().location(c);
-                self.error(messages::CANT_RESOLVE_VAR, at, &[name, location]);
+                self.error(
+                    messages::CANT_RESOLVE_VAR,
+                    at,
+                    &[name.to_string(), location],
+                );
                 Resolved::Error
             }
             Resolved::TypeVar(v) => {
@@ -1780,7 +1809,7 @@ impl Attr<'_, '_> {
                             .is_some_and(|i| i.flags.contains(Flags::PRIVATE))
                         {
                             let owner = self.types().class_symbol(f.class);
-                            self.error(messages::PRIVATE_ACCESS, at, &[name, owner]);
+                            self.error(messages::PRIVATE_ACCESS, at, &[name.to_string(), owner]);
                             return Resolved::Error;
                         }
                         let whole_at = crate::enter::span(
@@ -1812,14 +1841,22 @@ impl Attr<'_, '_> {
                 }
                 if self.cx.sources.options.ecj.active {
                     let name_at = Span::new(self.cx.file, tok.text_range());
-                    self.error(messages::CANT_RESOLVE_VAR_NO_LOCATION, name_at, &[name]);
+                    self.error(
+                        messages::CANT_RESOLVE_VAR_NO_LOCATION,
+                        name_at,
+                        &[name.to_string()],
+                    );
                     return Resolved::Error;
                 }
                 let location = match self.upper_intersection(&Type::TypeVar(v)) {
                     Some(t) => format!("bound of type variable {}", self.types().display(&t)),
                     None => self.types().location(bounds[0]),
                 };
-                self.error(messages::CANT_RESOLVE_VAR, at, &[name, location]);
+                self.error(
+                    messages::CANT_RESOLVE_VAR,
+                    at,
+                    &[name.to_string(), location],
+                );
                 Resolved::Error
             }
             Resolved::Value(e) => {
@@ -1828,7 +1865,9 @@ impl Attr<'_, '_> {
                 }
                 let e = array_bounded_site(e);
                 match &e.ty {
-                    Type::Array(_) if name == "length" && !self.site_type_accessible(&e.ty) => {
+                    Type::Array(_)
+                        if name.as_ref() == "length" && !self.site_type_accessible(&e.ty) =>
+                    {
                         if self.cx.sources.options.ecj.active {
                             let mut element = e.ty.clone();
                             while let Type::Array(inner) = element {
@@ -1848,7 +1887,7 @@ impl Attr<'_, '_> {
                         self.error(messages::NOT_DEF_ACCESS_CLASS_INTF, at, &args);
                         Resolved::Error
                     }
-                    Type::Array(_) if name == "length" => Resolved::Value(Expr::new(
+                    Type::Array(_) if name.as_ref() == "length" => Resolved::Value(Expr::new(
                         ExprKind::ArrayLength(Box::new(e)),
                         Type::Primitive(PrimitiveType::Int),
                         pos,
@@ -1866,7 +1905,7 @@ impl Attr<'_, '_> {
                             }
                             return Resolved::Error;
                         }
-                        self.start_missing_lookup(class, Some(&name), at, Some(e.pos));
+                        self.start_missing_lookup(class, Some(name.as_ref()), at, Some(e.pos));
                         self.ecj_missing_field(class, &name, node);
                         let lookup = self.lookup_field(class, &name, class);
                         if let FieldLookup::Ambiguous(a, b) = lookup {
@@ -1942,29 +1981,53 @@ impl Attr<'_, '_> {
                         }
                         if self.cx.sources.options.ecj.active {
                             let name_at = Span::new(self.cx.file, tok.text_range());
-                            self.error(messages::CANT_RESOLVE_VAR_NO_LOCATION, name_at, &[name]);
+                            self.error(
+                                messages::CANT_RESOLVE_VAR_NO_LOCATION,
+                                name_at,
+                                &[name.to_string()],
+                            );
                             return Resolved::Error;
                         }
                         if this_or_super(site_node) {
-                            self.error(messages::CANT_RESOLVE_VAR_NO_LOCATION, at, &[name]);
+                            self.error(
+                                messages::CANT_RESOLVE_VAR_NO_LOCATION,
+                                at,
+                                &[name.to_string()],
+                            );
                             return Resolved::Error;
                         }
                         let location = self.value_location(&e, site_node);
-                        self.error(messages::CANT_RESOLVE_VAR, at, &[name, location]);
+                        self.error(
+                            messages::CANT_RESOLVE_VAR,
+                            at,
+                            &[name.to_string(), location],
+                        );
                         Resolved::Error
                     }
                     Type::Primitive(p) => {
-                        self.error(messages::CANT_DEREF, at, &[p.keyword().to_string(), name]);
+                        self.error(
+                            messages::CANT_DEREF,
+                            at,
+                            &[p.keyword().to_string(), name.to_string()],
+                        );
                         Resolved::Error
                     }
                     _ if self.cx.sources.options.ecj.active => {
                         let name_at = Span::new(self.cx.file, tok.text_range());
-                        self.error(messages::CANT_RESOLVE_VAR_NO_LOCATION, name_at, &[name]);
+                        self.error(
+                            messages::CANT_RESOLVE_VAR_NO_LOCATION,
+                            name_at,
+                            &[name.to_string()],
+                        );
                         Resolved::Error
                     }
                     other => {
                         let location = format!("class {}", self.display(other));
-                        self.error(messages::CANT_RESOLVE_VAR, at, &[name, location]);
+                        self.error(
+                            messages::CANT_RESOLVE_VAR,
+                            at,
+                            &[name.to_string(), location],
+                        );
                         Resolved::Error
                     }
                 }
@@ -2090,7 +2153,7 @@ impl Attr<'_, '_> {
         } else {
             info.ret.clone()
         };
-        let mut type_params = info.type_params.to_vec();
+        let mut type_params: &[TypeVarId] = &info.type_params;
         let mut thrown: Vec<Type> = info.throws.to_vec();
         let mut raw_site = None;
         let mut erased_params_changed = false;
@@ -2102,7 +2165,7 @@ impl Attr<'_, '_> {
                 params = params.iter().map(|p| p.erasure(model)).collect();
                 ret = ret.erasure(model);
                 thrown = thrown.iter().map(|t| t.erasure(model)).collect();
-                type_params.clear();
+                type_params = &[];
                 raw_site = Some(base);
             } else {
                 site_members = true;
@@ -2133,7 +2196,7 @@ impl Attr<'_, '_> {
                             } else {
                                 b
                             };
-                            let bound = types.subst(&b, &type_params, ta);
+                            let bound = types.subst(&b, type_params, ta);
                             if track_bad_bound
                                 && bad_bound.is_none()
                                 && self.may_be_bad_class(&bound)
@@ -2153,12 +2216,12 @@ impl Attr<'_, '_> {
                     }
                     params = params
                         .iter()
-                        .map(|p| types.subst(p, &type_params, ta))
+                        .map(|p| types.subst(p, type_params, ta))
                         .collect();
-                    ret = types.subst(&ret, &type_params, ta);
+                    ret = types.subst(&ret, type_params, ta);
                     thrown = thrown
                         .iter()
-                        .map(|t| types.subst(t, &type_params, ta))
+                        .map(|t| types.subst(t, type_params, ta))
                         .collect();
                 }
                 Some(_) => {
@@ -2170,7 +2233,7 @@ impl Attr<'_, '_> {
                 None => {
                     infer = true;
                     if track_bad_bound {
-                        for v in &type_params {
+                        for v in type_params {
                             if bad_bound.is_some() {
                                 break;
                             }
@@ -3074,6 +3137,14 @@ impl Attr<'_, '_> {
 
     pub fn select(&self, cands: &[Cand], args: &[Expr]) -> Selection {
         let k = args.len();
+        if cands.len() == 1 {
+            for phase in 1..=3u8 {
+                if self.applicable(&cands[0], args, phase) {
+                    return Selection::Found(0, phase);
+                }
+            }
+            return Selection::None;
+        }
         let mut inline = [0usize; 8];
         let mut heap = Vec::new();
         for phase in 1..=3u8 {
@@ -3093,6 +3164,9 @@ impl Attr<'_, '_> {
             }
             if len == 0 {
                 continue;
+            }
+            if len == 1 {
+                return Selection::Found(applicable[0], phase);
             }
             let applicable = &mut applicable[..len];
             sort_scope_order(cands, applicable);
