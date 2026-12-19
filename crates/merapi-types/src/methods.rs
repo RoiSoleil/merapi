@@ -112,26 +112,6 @@ impl Types<'_> {
             .unwrap_or_else(|| Arc::new(MethodType::new(Vec::new(), Type::Error, Vec::new())))
     }
 
-    fn class_has_formals(&self, class: ClassId) -> bool {
-        let Ok(info) = self.model.complete(class) else {
-            return false;
-        };
-        if !info.type_params.is_empty() {
-            return true;
-        }
-        if let merapi_model::Nesting::Member { outer } = info.nesting
-            && !info.flags.contains(Flags::STATIC)
-            && !info.is_interface()
-            && self
-                .model
-                .complete(outer)
-                .is_ok_and(|outer_info| !outer_info.is_interface())
-        {
-            return self.class_has_formals(outer);
-        }
-        false
-    }
-
     pub fn method_type(&self, site: &Type, m: MethodId) -> Arc<MethodType> {
         if matches!(
             site,
@@ -797,9 +777,8 @@ impl Types<'_> {
         }
         let other_flags = other_info.map(|i| i.flags).unwrap_or_default();
         let no_owner_formals = !self.model.completion_reads_tracked()
-            && !self.class_has_formals(m.class)
-            && !self.class_has_formals(other.class)
-            && !self.model.completion_reads_tracked();
+            && !self.is_generic(m.class)
+            && !self.is_generic(other.class);
         if no_owner_formals
             && let Some(other_info) = other_info
             && info.type_params.is_empty()

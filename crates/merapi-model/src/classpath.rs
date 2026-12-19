@@ -276,24 +276,10 @@ fn split(internal: &str) -> (&str, &str) {
 }
 
 #[inline]
-fn ascii_name(bytes: &[u8]) -> bool {
-    let (chunks, remainder) = bytes.as_chunks::<8>();
-    for chunk in chunks {
-        if u64::from_ne_bytes(*chunk) & 0x8080_8080_8080_8080 != 0 {
-            return false;
-        }
-    }
-    remainder.iter().all(|&b| b < 0x80)
-}
-
-#[inline]
 fn decode_name(bytes: &[u8]) -> Cow<'_, str> {
-    if ascii_name(bytes) {
-        return Cow::Borrowed(unsafe { std::str::from_utf8_unchecked(bytes) });
-    }
     match std::str::from_utf8(bytes) {
         Ok(text) => Cow::Borrowed(text),
-        Err(_) => Cow::Owned(String::from_utf8_lossy(bytes).into_owned()),
+        Err(_) => String::from_utf8_lossy(bytes),
     }
 }
 
