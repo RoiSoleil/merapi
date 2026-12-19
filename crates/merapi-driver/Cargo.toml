@@ -27,7 +27,7 @@ merapi-syntax = { path = "../merapi-syntax" }
 rayon = "1.10"
 rustc-hash = "2.1.1"
 merapi-span = { version = "0.1.0", path = "../merapi-span" }
-mimalloc = { version = "0.1.52", default-features = false }
+mimalloc = { version = "0.1.52", default-features = false, features = ["no_thp"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
