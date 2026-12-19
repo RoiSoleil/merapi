@@ -1,3 +1,4 @@
+use std::hash::Hasher;
 use std::num::NonZeroU32;
 
 use merapi_diag::MessageKey;
@@ -1185,7 +1186,7 @@ pub(crate) fn build_tree(lexed: &Lexed<'_>, mut events: Vec<Event>) -> (rowan::G
     let mut builder = Builder {
         lexed,
         pos: 0,
-        inner: GreenSink::new(lexed.len() / 8 + 16),
+        inner: GreenSink::new(),
         depth: 0,
         max_depth: 0,
     };
@@ -1232,6 +1233,40 @@ type GreenElement = rowan::NodeOrToken<rowan::GreenNode, rowan::GreenToken>;
 
 const INTERNED_TOKEN_LEN: usize = 32;
 const NODE_CACHE_LEN: usize = 1024;
+const TOKEN_CACHE_LEN: usize = 2048;
+const FIXED_START: usize = ABSTRACT_KW as usize;
+const FIXED_LEN: usize = USHREQ as usize - FIXED_START + 1;
+
+struct TokenCache {
+    slots: Box<[Option<rowan::GreenToken>; TOKEN_CACHE_LEN]>,
+}
+
+impl TokenCache {
+    fn new() -> TokenCache {
+        TokenCache {
+            slots: vec![None; TOKEN_CACHE_LEN]
+                .into_boxed_slice()
+                .try_into()
+                .unwrap(),
+        }
+    }
+
+    fn get(&mut self, kind: SyntaxKind, text: &str) -> rowan::GreenToken {
+        let mut hasher = rustc_hash::FxHasher::default();
+        hasher.write(&(kind as u16).to_le_bytes());
+        hasher.write(text.as_bytes());
+        let index = (hasher.finish() as usize) & (TOKEN_CACHE_LEN - 1);
+        if let Some(token) = &self.slots[index]
+            && token.kind().0 == kind as u16
+            && token.text() == text
+        {
+            return token.clone();
+        }
+        let token = rowan::GreenToken::new(kind.into(), text);
+        self.slots[index] = Some(token.clone());
+        token
+    }
+}
 
 struct NodeCache {
     keys: Box<[[usize; 4]; NODE_CACHE_LEN]>,
@@ -1265,38 +1300,37 @@ impl NodeCache {
 }
 
 thread_local! {
-    static FIXED_TOKENS: std::cell::RefCell<[Option<rowan::GreenToken>; SyntaxKind::__LAST as usize]> =
-        const { std::cell::RefCell::new([const { None }; SyntaxKind::__LAST as usize]) };
+    static FIXED_TOKENS: std::cell::RefCell<[Option<rowan::GreenToken>; FIXED_LEN]> =
+        const { std::cell::RefCell::new([const { None }; FIXED_LEN]) };
     static NODE_CACHE: std::cell::RefCell<Option<NodeCache>> = const { std::cell::RefCell::new(None) };
+    static TOKEN_CACHE: std::cell::RefCell<Option<TokenCache>> = const { std::cell::RefCell::new(None) };
 }
 
-struct GreenSink<'s> {
+struct GreenSink {
     parents: Vec<(SyntaxKind, usize)>,
     children: Vec<GreenElement>,
-    tokens: FxHashMap<(SyntaxKind, &'s str), rowan::GreenToken>,
+    tokens: TokenCache,
     cache: NodeCache,
-    fixed: [Option<rowan::GreenToken>; SyntaxKind::__LAST as usize],
-    fixed_len: [u8; SyntaxKind::__LAST as usize],
+    fixed: [Option<rowan::GreenToken>; FIXED_LEN],
+    fixed_len: [u8; FIXED_LEN],
 }
 
-type FxHashMap<K, V> =
-    std::collections::HashMap<K, V, std::hash::BuildHasherDefault<rustc_hash::FxHasher>>;
-
-impl<'s> GreenSink<'s> {
-    fn new(capacity: usize) -> GreenSink<'s> {
+impl GreenSink {
+    fn new() -> GreenSink {
         GreenSink {
             parents: Vec::with_capacity(64),
             children: Vec::with_capacity(256),
-            tokens: FxHashMap::with_capacity_and_hasher(capacity, Default::default()),
+            tokens: TOKEN_CACHE
+                .with(|slot| slot.borrow_mut().take().unwrap_or_else(TokenCache::new)),
             cache: NODE_CACHE.with(|slot| slot.borrow_mut().take().unwrap_or_else(NodeCache::new)),
             fixed: std::array::from_fn(|_| None),
-            fixed_len: [0; SyntaxKind::__LAST as usize],
+            fixed_len: [0; FIXED_LEN],
         }
     }
 
-    fn token(&mut self, kind: SyntaxKind, text: &'s str) {
+    fn token(&mut self, kind: SyntaxKind, text: &str) {
         if (kind as u16) >= ABSTRACT_KW as u16 && (kind as u16) <= USHREQ as u16 {
-            let idx = kind as usize;
+            let idx = kind as usize - FIXED_START;
             let len = self.fixed_len[idx];
             if len != 0 {
                 if len as usize == text.len() {
@@ -1325,10 +1359,7 @@ impl<'s> GreenSink<'s> {
             }
         }
         let token = if text.len() <= INTERNED_TOKEN_LEN {
-            self.tokens
-                .entry((kind, text))
-                .or_insert_with(|| rowan::GreenToken::new(kind.into(), text))
-                .clone()
+            self.tokens.get(kind, text)
         } else {
             rowan::GreenToken::new(kind.into(), text)
         };
@@ -1391,6 +1422,9 @@ impl<'s> GreenSink<'s> {
         NODE_CACHE.with(|slot| {
             *slot.borrow_mut() = Some(cache);
         });
+        TOKEN_CACHE.with(|slot| {
+            *slot.borrow_mut() = Some(self.tokens);
+        });
         match self.children.pop() {
             Some(rowan::NodeOrToken::Node(node)) if self.children.is_empty() => node,
             Some(element) => {
@@ -1405,7 +1439,7 @@ impl<'s> GreenSink<'s> {
 struct Builder<'a, 'b> {
     lexed: &'a Lexed<'b>,
     pos: usize,
-    inner: GreenSink<'b>,
+    inner: GreenSink,
     depth: usize,
     max_depth: usize,
 }
