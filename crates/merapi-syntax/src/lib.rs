@@ -132,7 +132,7 @@ pub fn parse(text: &str) -> Parse {
 }
 
 pub fn parse_with(text: &str, options: ParseOptions) -> Parse {
-    let mut lexed = Lexed::with_templates(text, options.string_templates);
+    let mut lexed = Lexed::with_templates_recycled(text, options.string_templates);
     let input = parser::Input::new(&lexed);
     let (events, parse_errors) = {
         let mut p = parser::Parser::new(&input, &lexed);
@@ -189,6 +189,7 @@ pub fn parse_with(text: &str, options: ParseOptions) -> Parse {
         .collect();
     drop(input);
     let (green, depth) = parser::build_tree(&lexed, events);
+    lexed.recycle();
     ordered.extend(parse_errors.into_iter().map(|(order, e)| (order, 1, e)));
     ordered.sort_by_key(|(order, source, _)| (*order, *source));
     let errors = ordered.into_iter().map(|(_, _, e)| e).collect();

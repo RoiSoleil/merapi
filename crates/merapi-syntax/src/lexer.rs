@@ -26,10 +26,18 @@ impl<'a> Lexed<'a> {
     }
 
     pub fn with_templates(text: &'a str, templates: bool) -> Lexed<'a> {
+        Lexed::with_templates_impl(text, templates, false)
+    }
+
+    pub(crate) fn with_templates_recycled(text: &'a str, templates: bool) -> Lexed<'a> {
+        Lexed::with_templates_impl(text, templates, true)
+    }
+
+    fn with_templates_impl(text: &'a str, templates: bool, recycle: bool) -> Lexed<'a> {
         assert!(text.len() < u32::MAX as usize);
         if unicode::has_unicode_escape(text) {
             let translated = unicode::translate(text);
-            let mut lexed = Lexer::new(&translated.text, templates).run();
+            let mut lexed = Lexer::with_tokens(&translated.text, templates, recycle).run();
             for token in lexed.tokens.iter_mut() {
                 token.0 = translated.raw_offset(token.0);
             }
@@ -84,13 +92,26 @@ impl<'a> Lexed<'a> {
                 errors: lexed.errors,
             }
         } else {
-            let lexed = Lexer::new(text, templates).run();
+            let lexed = Lexer::with_tokens(text, templates, recycle).run();
             Lexed {
                 text,
                 tokens: lexed.tokens,
                 end: text.len() as u32,
                 errors: lexed.errors,
             }
+        }
+    }
+
+    pub(crate) fn recycle(self) {
+        let mut tokens = self.tokens;
+        tokens.clear();
+        if tokens.capacity() <= LEXED_TOKEN_POOL_MAX {
+            TOKEN_POOL.with(|slot| {
+                let mut slot = slot.borrow_mut();
+                if slot.is_none() {
+                    *slot = Some(tokens);
+                }
+            });
         }
     }
 
@@ -153,6 +174,13 @@ pub fn tokenize(text: &str) -> Lexed<'_> {
     Lexed::new(text)
 }
 
+const LEXED_TOKEN_POOL_MAX: usize = 2048;
+
+thread_local! {
+    static TOKEN_POOL: std::cell::RefCell<Option<Vec<(u32, SyntaxKind, SyntaxKind)>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 struct RawLexed {
     tokens: Vec<(u32, SyntaxKind, SyntaxKind)>,
     errors: Vec<LexError>,
@@ -196,14 +224,26 @@ const ASCII_IDENT: [u8; 256] = {
 };
 
 impl<'a> Lexer<'a> {
-    fn new(src: &'a str, templates: bool) -> Lexer<'a> {
+    fn with_tokens(src: &'a str, templates: bool, recycle: bool) -> Lexer<'a> {
         let estimate = src.len() / 4 + 16;
+        let tokens = if recycle {
+            let mut tokens = TOKEN_POOL
+                .with(|slot| slot.borrow_mut().take())
+                .unwrap_or_default();
+            tokens.clear();
+            if tokens.capacity() < estimate {
+                tokens.reserve(estimate);
+            }
+            tokens
+        } else {
+            Vec::with_capacity(estimate)
+        };
         Lexer {
             src,
             bytes: src.as_bytes(),
             pos: 0,
             out: RawLexed {
-                tokens: Vec::with_capacity(estimate),
+                tokens,
                 errors: Vec::new(),
                 emitted: Vec::new(),
             },

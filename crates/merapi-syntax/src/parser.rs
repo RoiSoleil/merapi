@@ -1,4 +1,3 @@
-use std::hash::Hasher;
 use std::num::NonZeroU32;
 
 use merapi_diag::MessageKey;
@@ -40,51 +39,74 @@ pub(crate) fn guarded<R>(f: impl FnOnce() -> R) -> R {
     stacker::maybe_grow(RED_ZONE, STACK_SEGMENT, f)
 }
 
+#[derive(Clone, Copy)]
+struct InputToken {
+    raw: u32,
+    kind: SyntaxKind,
+    contextual: SyntaxKind,
+}
+
+const INPUT_TOKEN_POOL_MAX: usize = 2048;
+
+thread_local! {
+    static INPUT_TOKENS: std::cell::RefCell<Option<Vec<InputToken>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 pub(crate) struct Input {
-    tokens: Vec<(SyntaxKind, SyntaxKind, bool)>,
-    raw: Vec<u32>,
+    tokens: Vec<InputToken>,
+    end: u32,
 }
 
 impl Input {
     pub(crate) fn new(lexed: &Lexed<'_>) -> Input {
         let n = lexed.len();
         let capacity = n * 3 / 4 + 16;
-        let mut tokens: Vec<(SyntaxKind, SyntaxKind, bool)> = Vec::with_capacity(capacity);
-        let mut raw = Vec::with_capacity(capacity);
-        let mut prev_raw: Option<usize> = None;
+        let mut tokens: Vec<InputToken> = INPUT_TOKENS
+            .with(|slot| slot.borrow_mut().take())
+            .unwrap_or_default();
+        tokens.clear();
+        if tokens.capacity() < capacity {
+            tokens.reserve(capacity);
+        }
         for i in 0..n {
             let kind = lexed.kind(i);
             if kind.is_trivia() {
                 continue;
             }
-            if let Some(p) = prev_raw
-                && p + 1 == i
-                && let Some(last) = tokens.last_mut()
-            {
-                last.2 = true;
-            }
-            tokens.push((kind, lexed.contextual_kind(i), false));
-            raw.push(i as u32);
-            prev_raw = Some(i);
+            tokens.push(InputToken {
+                raw: i as u32,
+                kind,
+                contextual: lexed.contextual_kind(i),
+            });
         }
-        raw.push(n as u32);
-        Input { tokens, raw }
+        Input {
+            tokens,
+            end: n as u32,
+        }
     }
 
     pub(crate) fn kind(&self, i: usize) -> SyntaxKind {
-        self.tokens.get(i).map(|token| token.0).unwrap_or(EOF)
+        self.tokens.get(i).map(|token| token.kind).unwrap_or(EOF)
     }
 
     pub(crate) fn contextual(&self, i: usize) -> SyntaxKind {
-        self.tokens.get(i).map(|token| token.1).unwrap_or(EOF)
+        self.tokens
+            .get(i)
+            .map(|token| token.contextual)
+            .unwrap_or(EOF)
     }
 
     pub(crate) fn is_joint(&self, i: usize) -> bool {
-        self.tokens.get(i).map(|token| token.2).unwrap_or(false)
+        self.tokens.get(i).is_some_and(|token| {
+            self.tokens
+                .get(i + 1)
+                .is_some_and(|next| next.raw == token.raw + 1)
+        })
     }
 
     pub(crate) fn raw_index(&self, i: usize) -> usize {
-        self.raw[i.min(self.tokens.len())] as usize
+        self.tokens.get(i).map_or(self.end, |token| token.raw) as usize
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -92,7 +114,23 @@ impl Input {
     }
 
     pub(crate) fn token_index_for_raw(&self, raw: usize) -> usize {
-        self.raw[..self.tokens.len()].partition_point(|&r| (r as usize) < raw)
+        self.tokens
+            .partition_point(|token| (token.raw as usize) < raw)
+    }
+}
+
+impl Drop for Input {
+    fn drop(&mut self) {
+        let mut tokens = std::mem::take(&mut self.tokens);
+        tokens.clear();
+        if tokens.capacity() <= INPUT_TOKEN_POOL_MAX {
+            INPUT_TOKENS.with(|slot| {
+                let mut slot = slot.borrow_mut();
+                if slot.is_none() {
+                    *slot = Some(tokens);
+                }
+            });
+        }
     }
 }
 
@@ -196,6 +234,32 @@ pub(crate) struct Parser<'t> {
     ecj_brace_balance: Option<i64>,
     error_end: Option<usize>,
     last_completed: Option<(u32, usize)>,
+}
+
+impl Drop for Parser<'_> {
+    fn drop(&mut self) {
+        let mut eof_frames = std::mem::take(&mut self.eof_frames);
+        let mut lambda_array_params = std::mem::take(&mut self.lambda_array_params);
+        let mut type_annotation_starts = std::mem::take(&mut self.type_annotation_starts);
+        if eof_frames.capacity() <= EOF_FRAMES_POOL_MAX
+            && lambda_array_params.capacity() <= PARSER_VEC_POOL_MAX
+            && type_annotation_starts.capacity() <= PARSER_VEC_POOL_MAX
+        {
+            eof_frames.clear();
+            lambda_array_params.clear();
+            type_annotation_starts.clear();
+            PARSER_SCRATCH.with(|slot| {
+                let mut slot = slot.borrow_mut();
+                if slot.is_none() {
+                    *slot = Some(ParserScratch {
+                        eof_frames,
+                        lambda_array_params,
+                        type_annotation_starts,
+                    });
+                }
+            });
+        }
+    }
 }
 
 pub(crate) struct ParserSnapshot {
@@ -334,17 +398,69 @@ impl CompletedMarker {
     }
 }
 
+const EVENTS_POOL_MAX: usize = 6144;
+const FORWARD_PARENTS_POOL_MAX: usize = 64;
+
+thread_local! {
+    static EVENT_POOL: std::cell::RefCell<Option<Vec<Event>>> =
+        const { std::cell::RefCell::new(None) };
+    static FORWARD_PARENTS_POOL: std::cell::RefCell<Option<Vec<SyntaxKind>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+const EOF_FRAMES_POOL_MAX: usize = 128;
+const PARSER_VEC_POOL_MAX: usize = 256;
+
+struct ParserScratch {
+    eof_frames: Vec<EofFrame>,
+    lambda_array_params: Vec<(&'static str, &'static str, TextRange)>,
+    type_annotation_starts: Vec<TextRange>,
+}
+
+impl ParserScratch {
+    fn new() -> ParserScratch {
+        ParserScratch {
+            eof_frames: Vec::new(),
+            lambda_array_params: Vec::new(),
+            type_annotation_starts: Vec::new(),
+        }
+    }
+}
+
+thread_local! {
+    static PARSER_SCRATCH: std::cell::RefCell<Option<ParserScratch>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 impl<'t> Parser<'t> {
     pub(crate) fn new(input: &'t Input, lexed: &'t Lexed<'t>) -> Parser<'t> {
+        let mut events = EVENT_POOL
+            .with(|slot| slot.borrow_mut().take())
+            .unwrap_or_default();
+        events.clear();
+        let capacity = input.len() * 3 + 16;
+        if events.capacity() < capacity {
+            events.reserve(capacity);
+        }
+        let ParserScratch {
+            mut eof_frames,
+            mut lambda_array_params,
+            mut type_annotation_starts,
+        } = PARSER_SCRATCH
+            .with(|slot| slot.borrow_mut().take())
+            .unwrap_or_else(ParserScratch::new);
+        eof_frames.clear();
+        lambda_array_params.clear();
+        type_annotation_starts.clear();
         Parser {
             input,
             lexed,
             pos: 0,
-            events: Vec::with_capacity(input.len() * 2 + 16),
+            events,
             errors: Vec::new(),
             last_error: None,
             eof_reported: false,
-            eof_frames: Vec::new(),
+            eof_frames,
             eof_inserted: false,
             bare_stmt_depth: 0,
             local_type_depth: 0,
@@ -366,11 +482,11 @@ impl<'t> Parser<'t> {
             source_level: 0,
             ecj: false,
             restricted_array_bracket: false,
-            lambda_array_params: Vec::new(),
+            lambda_array_params,
             last_declarator_name: None,
             semi_list_started: false,
             last_modifier_flags: 0,
-            type_annotation_starts: Vec::new(),
+            type_annotation_starts,
             collect_type_annotations: 0,
             decl_is_sealed: false,
             type_allowed_head: false,
@@ -1190,7 +1306,10 @@ pub(crate) fn build_tree(lexed: &Lexed<'_>, mut events: Vec<Event>) -> (rowan::G
         depth: 0,
         max_depth: 0,
     };
-    let mut forward_parents: Vec<SyntaxKind> = Vec::new();
+    let mut forward_parents: Vec<SyntaxKind> = FORWARD_PARENTS_POOL
+        .with(|slot| slot.borrow_mut().take())
+        .unwrap_or_default();
+    forward_parents.clear();
     for i in 0..events.len() {
         match events[i] {
             Event::Start {
@@ -1226,19 +1345,70 @@ pub(crate) fn build_tree(lexed: &Lexed<'_>, mut events: Vec<Event>) -> (rowan::G
             Event::Tombstone => {}
         }
     }
-    builder.finish()
+    let result = builder.finish();
+    events.clear();
+    if events.capacity() <= EVENTS_POOL_MAX {
+        EVENT_POOL.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            if slot.is_none() {
+                *slot = Some(events);
+            }
+        });
+    }
+    forward_parents.clear();
+    if forward_parents.capacity() <= FORWARD_PARENTS_POOL_MAX {
+        FORWARD_PARENTS_POOL.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            if slot.is_none() {
+                *slot = Some(forward_parents);
+            }
+        });
+    }
+    result
 }
 
 type GreenElement = rowan::NodeOrToken<rowan::GreenNode, rowan::GreenToken>;
 
 const INTERNED_TOKEN_LEN: usize = 32;
-const NODE_CACHE_LEN: usize = 1024;
+const NODE_CACHE_LEN: usize = 2048;
+const NODE_CACHE_MAX_CHILDREN: usize = 8;
 const TOKEN_CACHE_LEN: usize = 2048;
+const WHITESPACE_CACHE_LEN: usize = 256;
 const FIXED_START: usize = ABSTRACT_KW as usize;
 const FIXED_LEN: usize = USHREQ as usize - FIXED_START + 1;
+const SINK_PARENTS_POOL_MAX: usize = 256;
+const SINK_CHILDREN_POOL_MAX: usize = 512;
+
+#[inline]
+fn token_slot_hash(kind: SyntaxKind, text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    let mut h = (kind as u64) ^ ((len as u64) << 32);
+    if len >= 8 {
+        let first = u64::from_le_bytes(bytes[..8].try_into().unwrap());
+        let last = u64::from_le_bytes(bytes[len - 8..].try_into().unwrap());
+        h ^= first.wrapping_mul(0x9e3779b97f4a7c15);
+        h ^= last.rotate_left(29).wrapping_mul(0xbf58476d1ce4e5b9);
+        if len >= 16 {
+            let mid = u64::from_le_bytes(bytes[len / 2..len / 2 + 8].try_into().unwrap());
+            h ^= mid.rotate_left(13).wrapping_mul(0x94d049bb133111eb);
+        }
+    } else {
+        let mut packed = 0u64;
+        let mut i = 0;
+        while i < len {
+            packed |= (bytes[i] as u64) << (i * 8);
+            i += 1;
+        }
+        h ^= packed.wrapping_mul(0x9e3779b97f4a7c15);
+    }
+    h ^= h >> 31;
+    (h.wrapping_mul(0xd6e8feb86659fd93) >> 16) as usize
+}
 
 struct TokenCache {
     slots: Box<[Option<rowan::GreenToken>; TOKEN_CACHE_LEN]>,
+    whitespace: Box<[Option<rowan::GreenToken>; WHITESPACE_CACHE_LEN]>,
 }
 
 impl TokenCache {
@@ -1248,28 +1418,39 @@ impl TokenCache {
                 .into_boxed_slice()
                 .try_into()
                 .unwrap(),
+            whitespace: vec![None; WHITESPACE_CACHE_LEN]
+                .into_boxed_slice()
+                .try_into()
+                .unwrap(),
         }
     }
 
     fn get(&mut self, kind: SyntaxKind, text: &str) -> rowan::GreenToken {
-        let mut hasher = rustc_hash::FxHasher::default();
-        hasher.write(&(kind as u16).to_le_bytes());
-        hasher.write(text.as_bytes());
-        let index = (hasher.finish() as usize) & (TOKEN_CACHE_LEN - 1);
-        if let Some(token) = &self.slots[index]
+        let (slot, index): (&mut [Option<rowan::GreenToken>], usize) = if kind == WHITESPACE {
+            (
+                &mut self.whitespace[..],
+                token_slot_hash(kind, text) & (WHITESPACE_CACHE_LEN - 1),
+            )
+        } else {
+            (
+                &mut self.slots[..],
+                token_slot_hash(kind, text) & (TOKEN_CACHE_LEN - 1),
+            )
+        };
+        if let Some(token) = &slot[index]
             && token.kind().0 == kind as u16
             && token.text() == text
         {
             return token.clone();
         }
         let token = rowan::GreenToken::new(kind.into(), text);
-        self.slots[index] = Some(token.clone());
+        slot[index] = Some(token.clone());
         token
     }
 }
 
 struct NodeCache {
-    keys: Box<[[usize; 4]; NODE_CACHE_LEN]>,
+    hashes: Box<[u64; NODE_CACHE_LEN]>,
     nodes: Box<[Option<rowan::GreenNode>; NODE_CACHE_LEN]>,
     used: Vec<u16>,
 }
@@ -1277,7 +1458,7 @@ struct NodeCache {
 impl NodeCache {
     fn new() -> NodeCache {
         NodeCache {
-            keys: vec![[0; 4]; NODE_CACHE_LEN]
+            hashes: vec![0; NODE_CACHE_LEN]
                 .into_boxed_slice()
                 .try_into()
                 .unwrap(),
@@ -1292,18 +1473,23 @@ impl NodeCache {
     fn clear(&mut self) {
         for &index in &self.used {
             let index = index as usize;
-            self.keys[index] = [0; 4];
+            self.hashes[index] = 0;
             self.nodes[index] = None;
         }
         self.used.clear();
     }
 }
 
+struct SinkScratch {
+    parents: Vec<(SyntaxKind, usize)>,
+    children: Vec<GreenElement>,
+    fixed: [Option<rowan::GreenToken>; FIXED_LEN],
+}
+
 thread_local! {
-    static FIXED_TOKENS: std::cell::RefCell<[Option<rowan::GreenToken>; FIXED_LEN]> =
-        const { std::cell::RefCell::new([const { None }; FIXED_LEN]) };
     static NODE_CACHE: std::cell::RefCell<Option<NodeCache>> = const { std::cell::RefCell::new(None) };
     static TOKEN_CACHE: std::cell::RefCell<Option<TokenCache>> = const { std::cell::RefCell::new(None) };
+    static SINK_SCRATCH: std::cell::RefCell<Option<SinkScratch>> = const { std::cell::RefCell::new(None) };
 }
 
 struct GreenSink {
@@ -1317,13 +1503,24 @@ struct GreenSink {
 
 impl GreenSink {
     fn new() -> GreenSink {
+        let SinkScratch {
+            parents,
+            children,
+            fixed,
+        } = SINK_SCRATCH
+            .with(|slot| slot.borrow_mut().take())
+            .unwrap_or_else(|| SinkScratch {
+                parents: Vec::with_capacity(64),
+                children: Vec::with_capacity(256),
+                fixed: std::array::from_fn(|_| None),
+            });
         GreenSink {
-            parents: Vec::with_capacity(64),
-            children: Vec::with_capacity(256),
+            parents,
+            children,
             tokens: TOKEN_CACHE
                 .with(|slot| slot.borrow_mut().take().unwrap_or_else(TokenCache::new)),
             cache: NODE_CACHE.with(|slot| slot.borrow_mut().take().unwrap_or_else(NodeCache::new)),
-            fixed: std::array::from_fn(|_| None),
+            fixed,
             fixed_len: [0; FIXED_LEN],
         }
     }
@@ -1341,19 +1538,15 @@ impl GreenSink {
             } else if let Some(fixed) = kind.text()
                 && fixed == text
             {
-                let token = FIXED_TOKENS.with(|cache| {
-                    let mut cache = cache.borrow_mut();
-                    match &cache[idx] {
-                        Some(token) if token.text() == text => token.clone(),
-                        _ => {
-                            let token = rowan::GreenToken::new(kind.into(), text);
-                            cache[idx] = Some(token.clone());
-                            token
-                        }
+                let token = match &self.fixed[idx] {
+                    Some(token) => token.clone(),
+                    None => {
+                        let token = rowan::GreenToken::new(kind.into(), text);
+                        self.fixed[idx] = Some(token.clone());
+                        token
                     }
-                });
+                };
                 self.fixed_len[idx] = text.len() as u8;
-                self.fixed[idx] = Some(token.clone());
                 self.children.push(rowan::NodeOrToken::Token(token));
                 return;
             }
@@ -1375,10 +1568,11 @@ impl GreenSink {
             return;
         };
         let leaf = &self.children[first..];
-        if !leaf.is_empty() && leaf.len() <= 3 {
-            let mut ptrs = [0usize; 3];
-            for (slot, element) in ptrs.iter_mut().zip(leaf) {
-                *slot = match element {
+        let count = leaf.len();
+        if count != 0 && count <= NODE_CACHE_MAX_CHILDREN {
+            let mut h = (kind as u64).wrapping_mul(0x9e3779b97f4a7c15);
+            for element in leaf {
+                let ptr = match element {
                     rowan::NodeOrToken::Token(token) => {
                         std::ptr::from_ref::<rowan::GreenTokenData>(token) as usize
                     }
@@ -1386,25 +1580,40 @@ impl GreenSink {
                         std::ptr::from_ref::<rowan::GreenNodeData>(node) as usize
                     }
                 };
+                h = (h ^ (ptr as u64).wrapping_mul(0xbf58476d1ce4e5b9))
+                    .rotate_left(13)
+                    .wrapping_mul(0x94d049bb133111eb);
             }
-            let key = [ptrs[0], ptrs[1], ptrs[2], kind as usize];
-            let mut h = (kind as u64).wrapping_mul(0x9e3779b97f4a7c15)
-                ^ (ptrs[0] as u64).wrapping_mul(0xbf58476d1ce4e5b9)
-                ^ (ptrs[1] as u64).wrapping_mul(0x94d049bb133111eb)
-                ^ (ptrs[2] as u64).wrapping_mul(0xd6e8feb86659fd93);
             h ^= h >> 32;
             let index = (h as usize) & (NODE_CACHE_LEN - 1);
-            if self.cache.keys[index] == key {
-                let node = self.cache.nodes[index].as_ref().unwrap().clone();
+            if self.cache.hashes[index] == h
+                && let Some(cached) = &self.cache.nodes[index]
+                && cached.kind().0 == kind as u16
+                && cached.children().len() == count
+                && cached.children().zip(leaf.iter()).all(|(child, element)| {
+                    match (child, element) {
+                        (rowan::NodeOrToken::Token(token), rowan::NodeOrToken::Token(element)) => {
+                            std::ptr::from_ref::<rowan::GreenTokenData>(token)
+                                == std::ptr::from_ref::<rowan::GreenTokenData>(element)
+                        }
+                        (rowan::NodeOrToken::Node(node), rowan::NodeOrToken::Node(element)) => {
+                            std::ptr::from_ref::<rowan::GreenNodeData>(node)
+                                == std::ptr::from_ref::<rowan::GreenNodeData>(element)
+                        }
+                        _ => false,
+                    }
+                })
+            {
+                let node = cached.clone();
                 self.children.truncate(first);
                 self.children.push(rowan::NodeOrToken::Node(node));
                 return;
             }
             let node = rowan::GreenNode::new(kind.into(), self.children.drain(first..));
-            if self.cache.keys[index][3] == 0 {
+            if self.cache.nodes[index].is_none() {
                 self.cache.used.push(index as u16);
             }
-            self.cache.keys[index] = key;
+            self.cache.hashes[index] = h;
             self.cache.nodes[index] = Some(node.clone());
             self.children.push(rowan::NodeOrToken::Node(node));
             return;
@@ -1417,22 +1626,46 @@ impl GreenSink {
         while !self.parents.is_empty() {
             self.finish_node();
         }
-        let mut cache = self.cache;
-        cache.clear();
-        NODE_CACHE.with(|slot| {
-            *slot.borrow_mut() = Some(cache);
-        });
-        TOKEN_CACHE.with(|slot| {
-            *slot.borrow_mut() = Some(self.tokens);
-        });
-        match self.children.pop() {
+        let node = match self.children.pop() {
             Some(rowan::NodeOrToken::Node(node)) if self.children.is_empty() => node,
             Some(element) => {
                 self.children.push(element);
                 rowan::GreenNode::new(COMPILATION_UNIT.into(), self.children.drain(..))
             }
             None => rowan::GreenNode::new(COMPILATION_UNIT.into(), std::iter::empty()),
+        };
+        let GreenSink {
+            tokens,
+            mut cache,
+            mut parents,
+            mut children,
+            fixed,
+            ..
+        } = self;
+        cache.clear();
+        NODE_CACHE.with(|slot| {
+            *slot.borrow_mut() = Some(cache);
+        });
+        TOKEN_CACHE.with(|slot| {
+            *slot.borrow_mut() = Some(tokens);
+        });
+        parents.clear();
+        children.clear();
+        if parents.capacity() <= SINK_PARENTS_POOL_MAX
+            && children.capacity() <= SINK_CHILDREN_POOL_MAX
+        {
+            SINK_SCRATCH.with(|slot| {
+                let mut slot = slot.borrow_mut();
+                if slot.is_none() {
+                    *slot = Some(SinkScratch {
+                        parents,
+                        children,
+                        fixed,
+                    });
+                }
+            });
         }
+        node
     }
 }
 

@@ -55,24 +55,36 @@ pub fn int_literal_digits(text: &str) -> IntDigits {
 }
 
 fn integral_value(text: &str, negated: bool, bits: u32) -> Result<u64, IntLiteralError> {
-    let IntDigits {
-        radix,
-        digits,
-        digit_offsets,
-    } = int_literal_digits(text);
-    if digits.is_empty() {
-        return Err(IntLiteralError::Malformed);
+    let decoded = decode_unicode_escapes(text);
+    let bytes = decoded.as_bytes();
+    let mut end = bytes.len();
+    if end > 0 && matches!(bytes[end - 1], b'l' | b'L') {
+        end -= 1;
     }
+    let (radix, start) = if end >= 2 && bytes[0] == b'0' && matches!(bytes[1], b'x' | b'X') {
+        (16, 2)
+    } else if end >= 2 && bytes[0] == b'0' && matches!(bytes[1], b'b' | b'B') {
+        (2, 2)
+    } else if end >= 2 && bytes[0] == b'0' {
+        (8, 0)
+    } else {
+        (10, 0)
+    };
     let unsigned_max: u128 = (1u128 << bits) - 1;
     let signed_max: u128 = (1u128 << (bits - 1)) - 1;
     let mut value: u128 = 0;
     let mut overflow = false;
-    for (i, c) in digits.chars().enumerate() {
-        let Some(d) = c.to_digit(radix) else {
+    let mut any = false;
+    for (i, &b) in bytes[start..end].iter().enumerate() {
+        if b == b'_' {
+            continue;
+        }
+        any = true;
+        let Some(d) = (b as char).to_digit(radix) else {
             if radix == 2 || radix == 8 {
                 return Err(IntLiteralError::IllegalDigit {
                     radix,
-                    offset: digit_offsets[i],
+                    offset: start + i,
                 });
             }
             return Err(IntLiteralError::Malformed);
@@ -83,6 +95,9 @@ fn integral_value(text: &str, negated: bool, bits: u32) -> Result<u64, IntLitera
                 overflow = true;
             }
         }
+    }
+    if !any {
+        return Err(IntLiteralError::Malformed);
     }
     if overflow {
         return Err(IntLiteralError::TooLarge);
@@ -104,14 +119,23 @@ pub fn long_literal_value(text: &str, negated: bool) -> Result<i64, IntLiteralEr
     integral_value(text, negated, 64).map(|v| v as i64)
 }
 
-fn float_body(text: &str) -> (String, bool) {
-    let text = decode_unicode_escapes(text);
-    let mut s: String = text.chars().filter(|&c| c != '_').collect();
+fn float_body(text: &str) -> (Cow<'_, str>, bool) {
+    if !text.as_bytes().contains(&b'_') && !crate::unicode::has_unicode_escape(text) {
+        let bytes = text.as_bytes();
+        let mut end = bytes.len();
+        if end > 0 && matches!(bytes[end - 1], b'f' | b'F' | b'd' | b'D') {
+            end -= 1;
+        }
+        let body = &text[..end];
+        return (Cow::Borrowed(body), is_hex_prefix(body));
+    }
+    let decoded = decode_unicode_escapes(text);
+    let mut s: String = decoded.chars().filter(|&c| c != '_').collect();
     if matches!(s.as_bytes().last(), Some(b'f' | b'F' | b'd' | b'D')) {
         s.pop();
     }
     let hex = is_hex_prefix(&s);
-    (s, hex)
+    (Cow::Owned(s), hex)
 }
 
 fn is_hex_prefix(s: &str) -> bool {
@@ -255,7 +279,7 @@ pub fn double_literal_value(text: &str) -> Result<f64, FloatLiteralError> {
     } else {
         s.parse::<f64>().map_err(|_| FloatLiteralError::Malformed)?
     };
-    check_float(value == 0.0, value.is_infinite(), &s).map(|_| value)
+    check_float(value == 0.0, value.is_infinite(), s.as_ref()).map(|_| value)
 }
 
 pub fn float_literal_value(text: &str) -> Result<f32, FloatLiteralError> {
@@ -266,7 +290,7 @@ pub fn float_literal_value(text: &str) -> Result<f32, FloatLiteralError> {
     } else {
         s.parse::<f32>().map_err(|_| FloatLiteralError::Malformed)?
     };
-    check_float(value == 0.0, value.is_infinite(), &s).map(|_| value)
+    check_float(value == 0.0, value.is_infinite(), s.as_ref()).map(|_| value)
 }
 
 fn check_float(zero: bool, infinite: bool, s: &str) -> Result<(), FloatLiteralError> {

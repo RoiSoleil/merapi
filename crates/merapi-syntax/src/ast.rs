@@ -4,7 +4,7 @@ use merapi_span::{TextRange, TextSize};
 
 use crate::SyntaxKind::{self, *};
 use crate::literals;
-use crate::{SyntaxElement, SyntaxNode, SyntaxToken};
+use crate::{SyntaxElement, SyntaxNode, SyntaxNodeChildren, SyntaxToken};
 
 pub trait AstNode: Sized {
     fn can_cast(kind: SyntaxKind) -> bool;
@@ -13,17 +13,68 @@ pub trait AstNode: Sized {
 }
 
 pub struct AstChildren<N> {
-    next: Option<SyntaxNode>,
+    node: SyntaxNode,
+    inner: SyntaxNodeChildren,
+    next_index: usize,
     _marker: std::marker::PhantomData<N>,
+}
+
+fn remaining_children<N: AstNode>(node: &SyntaxNode, from: usize) -> usize {
+    if from == usize::MAX {
+        return 0;
+    }
+    node.green()
+        .children()
+        .skip(from)
+        .filter(|child| {
+            matches!(child, rowan::NodeOrToken::Node(_))
+                && N::can_cast(SyntaxKind::from_raw(child.kind().0))
+        })
+        .count()
 }
 
 impl<N: AstNode> Iterator for AstChildren<N> {
     type Item = N;
 
     fn next(&mut self) -> Option<N> {
-        let node = self.next.take()?;
-        self.next = node.next_sibling_by_kind(&N::can_cast);
-        N::cast(node)
+        for node in self.inner.by_ref() {
+            if N::can_cast(node.kind()) {
+                self.next_index = node.index() + 1;
+                return N::cast(node);
+            }
+        }
+        self.next_index = usize::MAX;
+        None
+    }
+
+    fn count(self) -> usize {
+        remaining_children::<N>(&self.node, self.next_index)
+    }
+
+    fn last(self) -> Option<N> {
+        if self.next_index == usize::MAX {
+            return None;
+        }
+        let green = self.node.green();
+        let mut offset = self.node.text_range().start();
+        let mut last = None;
+        for (index, element) in green.children().enumerate() {
+            let len = element.text_len();
+            if index >= self.next_index && matches!(element, rowan::NodeOrToken::Node(_)) {
+                let kind = SyntaxKind::from_raw(element.kind().0);
+                if N::can_cast(kind) {
+                    last = Some((index, kind, offset, len));
+                }
+            }
+            offset += len;
+        }
+        let (index, kind, start, len) = last?;
+        child_node_at(&self.node, index, kind, start, len)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = remaining_children::<N>(&self.node, self.next_index);
+        (remaining, Some(remaining))
     }
 }
 
@@ -33,7 +84,9 @@ fn child<N: AstNode>(node: &SyntaxNode) -> Option<N> {
 
 fn children<N: AstNode>(node: &SyntaxNode) -> AstChildren<N> {
     AstChildren {
-        next: node.first_child_by_kind(&N::can_cast),
+        node: node.clone(),
+        inner: node.children(),
+        next_index: 0,
         _marker: std::marker::PhantomData,
     }
 }
@@ -627,10 +680,13 @@ impl ProvidesDirective {
 
 impl Name {
     pub fn segments(&self) -> impl Iterator<Item = SyntaxToken> + '_ {
-        self.syntax
-            .children_with_tokens()
-            .by_kind(|kind| matches!(kind, IDENT | UNDERSCORE))
-            .filter_map(|e| e.into_token())
+        let mut children = self.syntax.children_with_tokens();
+        std::iter::from_fn(move || {
+            children.by_ref().find_map(|element| {
+                let token = element.into_token()?;
+                matches!(token.kind(), IDENT | UNDERSCORE).then_some(token)
+            })
+        })
     }
 
     pub fn text(&self) -> String {
@@ -658,10 +714,14 @@ impl Modifiers {
     }
 
     pub fn keywords(&self) -> impl Iterator<Item = SyntaxToken> + '_ {
-        self.syntax
-            .children_with_tokens()
-            .by_kind(|kind| kind.is_reserved_keyword() || kind.is_contextual_keyword())
-            .filter_map(|e| e.into_token())
+        let mut children = self.syntax.children_with_tokens();
+        std::iter::from_fn(move || {
+            children.by_ref().find_map(|element| {
+                let token = element.into_token()?;
+                (token.kind().is_reserved_keyword() || token.kind().is_contextual_keyword())
+                    .then_some(token)
+            })
+        })
     }
 
     pub fn has(&self, kind: SyntaxKind) -> bool {
@@ -1548,13 +1608,15 @@ impl StringTemplate {
     }
 
     pub fn embedded(&self) -> Vec<Option<Expr>> {
+        let green = self.syntax.green();
+        let mut offset = self.syntax.text_range().start();
         let mut out: Vec<Option<Expr>> = Vec::new();
         let mut open = false;
-        for e in self.syntax.children_with_tokens().by_kind(|kind| {
-            matches!(kind, TEMPLATE_BEGIN | TEMPLATE_MID | TEMPLATE_END) || Expr::can_cast(kind)
-        }) {
-            match e {
-                rowan::NodeOrToken::Token(t) => match t.kind() {
+        for (index, element) in green.children().enumerate() {
+            let kind = SyntaxKind::from_raw(element.kind().0);
+            let len = element.text_len();
+            match element {
+                rowan::NodeOrToken::Token(_) => match kind {
                     TEMPLATE_BEGIN | TEMPLATE_MID => {
                         out.push(None);
                         open = true;
@@ -1562,22 +1624,35 @@ impl StringTemplate {
                     TEMPLATE_END => open = false,
                     _ => {}
                 },
-                rowan::NodeOrToken::Node(n) => {
+                rowan::NodeOrToken::Node(_) => {
                     if open
+                        && Expr::can_cast(kind)
                         && let Some(slot) = out.last_mut()
                         && slot.is_none()
                     {
-                        *slot = Expr::cast(n);
+                        *slot = child_node_at(&self.syntax, index, kind, offset, len);
                     }
                 }
             }
+            offset += len;
         }
         out
     }
 
     pub fn fragments(&self) -> Vec<Vec<u16>> {
-        let tokens = self.fragment_tokens();
-        let texts: Vec<&str> = tokens.iter().map(|t| t.text()).collect();
+        let green = self.syntax.green();
+        let mut texts: Vec<&str> = Vec::new();
+        for element in green.children() {
+            if let rowan::NodeOrToken::Token(token) = element {
+                let kind = SyntaxKind::from_raw(token.kind().0);
+                if matches!(
+                    kind,
+                    STRING_LITERAL | TEXT_BLOCK | TEMPLATE_BEGIN | TEMPLATE_MID | TEMPLATE_END
+                ) {
+                    texts.push(token.text());
+                }
+            }
+        }
         literals::template_fragments(&texts)
     }
 }
