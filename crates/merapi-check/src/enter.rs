@@ -10506,13 +10506,11 @@ impl TypeScope<'_> {
     ) -> (Type, bool) {
         let _pos_guard =
             ResolvePosGuard::new(self.file_index, u32::from(ct.syntax().text_range().start()));
-        let resolved = self.resolve_generic_class_inner(ct, diagnostics, denied);
+        let token = ct.name();
+        let resolved = self.resolve_generic_class_inner(ct, token.clone(), diagnostics, denied);
         self.report_indirect_missing(ct, &resolved.0);
-        let restricted = match ct
-            .name()
-            .map(|t| ast::token_name(&t).to_string())
-            .as_deref()
-        {
+        let name = token.as_ref().map(ast::token_name);
+        let restricted = match name.as_deref() {
             Some("yield") => self.sources.options.source >= 14,
             Some("var") => self.sources.options.source >= 10,
             _ => false,
@@ -10520,10 +10518,10 @@ impl TypeScope<'_> {
         let warn = !restricted
             && !self.sources.options.ecj.active
             && resolved.0.class_id().is_some()
-            && ct.name().is_some_and(|t| ast::token_name(&t) == "yield");
+            && name.as_deref() == Some("yield");
         if (restricted || warn)
             && resolved.0.class_id().is_some()
-            && let Some(tok) = ct.name()
+            && let Some(tok) = token.as_ref()
         {
             let pos = match ct.qualifier() {
                 Some(_) => first_token(ct.syntax(), DOT).map(|d| d.text_range().start()),
@@ -10540,7 +10538,7 @@ impl TypeScope<'_> {
             }
             diagnostics.push(
                 Diagnostic::error(messages::ILLEGAL_REF_TO_RESTRICTED_TYPE)
-                    .arg(ast::token_name(&tok).to_string())
+                    .arg(ast::token_name(tok).into_owned())
                     .at(node_span(self.file_id(), pos, ct.syntax())),
             );
             return (Type::Error, false);
@@ -11336,6 +11334,7 @@ impl TypeScope<'_> {
     fn resolve_generic_class_inner(
         &self,
         ct: &ast::ClassType,
+        token: Option<SyntaxToken>,
         diagnostics: &mut Vec<Diagnostic>,
         denied: &mut bool,
     ) -> (Type, bool) {
@@ -11409,7 +11408,7 @@ impl TypeScope<'_> {
                 }
             }
         }
-        let name_tok = ct.name().or_else(|| {
+        let name_tok = token.or_else(|| {
             ct.syntax()
                 .children()
                 .find_map(ast::NameExpr::cast)
@@ -11418,7 +11417,7 @@ impl TypeScope<'_> {
         let mut explicit_outer = None;
         let class = match ct.qualifier() {
             None => {
-                let Some(tok) = name_tok.clone() else {
+                let Some(tok) = name_tok else {
                     return (Type::Error, false);
                 };
                 let name = ast::token_name(&tok).to_string();
@@ -11530,7 +11529,7 @@ impl TypeScope<'_> {
                     self.resolve_javac_error_args(ct, diagnostics, strip_args);
                     return (Type::Error, false);
                 }
-                let Some(tok) = name_tok.clone() else {
+                let Some(tok) = name_tok else {
                     self.resolve_javac_error_args(ct, diagnostics, strip_args);
                     return (Type::Error, false);
                 };
