@@ -218,16 +218,13 @@ impl JImage {
         {
             cache.tick = cache.tick.wrapping_add(1);
             let tick = cache.tick;
-            if cache
-                .paths
-                .get(path)
-                .is_some_and(|entry| entry.fingerprint == fingerprint)
-            {
-                let entry = cache.paths.get_mut(path).unwrap();
-                entry.used = tick;
-                return Ok(entry.image.clone());
+            if let Some(entry) = cache.paths.get_mut(path) {
+                if entry.fingerprint == fingerprint {
+                    entry.used = tick;
+                    return Ok(entry.image.clone());
+                }
+                cache.paths.remove(path);
             }
-            cache.paths.remove(path);
         }
         let image = Arc::new(JImage::open(path)?);
         cache_image(path, fingerprint, &image);

@@ -1,7 +1,69 @@
-use std::io::Read;
+use std::cell::RefCell;
+use std::io;
+
+use flate2::{Decompress, FlushDecompress, Status};
 
 use crate::error::Result;
 use crate::jimage::{JImage, MAX_RESOURCE_SIZE};
+
+thread_local! {
+    static INFLATER: RefCell<Decompress> = RefCell::new(Decompress::new(false));
+}
+
+pub(crate) fn inflate_into(
+    zlib_header: bool,
+    input: &[u8],
+    out: &mut Vec<u8>,
+    limit: u64,
+) -> io::Result<()> {
+    INFLATER.with(|cell| {
+        let mut decoder = cell.borrow_mut();
+        decoder.reset(zlib_header);
+        let mut at = 0usize;
+        while (out.len() as u64) < limit {
+            if out.len() == out.capacity() {
+                let room = (limit - out.len() as u64).min(32 * 1024) as usize;
+                out.reserve_exact(room.max(1));
+            }
+            let before_in = decoder.total_in();
+            let before_out = decoder.total_out();
+            let flush = if at == input.len() {
+                FlushDecompress::Finish
+            } else {
+                FlushDecompress::None
+            };
+            let status = decoder
+                .decompress_vec(&input[at..], out, flush)
+                .map_err(|_| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "corrupt deflate stream")
+                })?;
+            let consumed = (decoder.total_in() - before_in) as usize;
+            at += consumed;
+            let produced = decoder.total_out() != before_out;
+            match status {
+                Status::StreamEnd => break,
+                Status::Ok | Status::BufError => {
+                    if produced {
+                        continue;
+                    }
+                    if at == input.len() {
+                        return Err(io::Error::new(
+                            io::ErrorKind::UnexpectedEof,
+                            "incomplete deflate stream",
+                        ));
+                    }
+                    if consumed == 0 {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            "corrupt deflate stream",
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    })
+}
 
 const HEADER_MAGIC: u32 = 0xCAFE_FAFA;
 const HEADER_SIZE: usize = 29;
@@ -44,9 +106,7 @@ fn inflate(image: &JImage, input: &[u8], uncompressed: u64) -> Result<Vec<u8>> {
     }
     let size = uncompressed as usize;
     let mut out = Vec::with_capacity(size.min(input.len().saturating_mul(4)));
-    flate2::bufread::ZlibDecoder::new(input)
-        .take(uncompressed)
-        .read_to_end(&mut out)
+    inflate_into(true, input, &mut out, uncompressed)
         .map_err(|e| image.corrupt(format!("zip decompression failed: {e}")))?;
     if out.len() != size {
         return Err(image.corrupt("resource content size mismatch"));

@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -232,16 +233,17 @@ pub fn exact_file(dir: &Path, name: &str) -> Option<PathBuf> {
     .then_some(path)
 }
 
+const MANIFEST: &[u8] = b"META-INF/MANIFEST.MF";
+
 struct JarIndex {
     offsets: FxHashMap<Arc<str>, u32>,
     packages: FxHashMap<Box<str>, Vec<Arc<str>>>,
-    entries: FxHashSet<Arc<str>>,
-    versioned: FxHashMap<Box<str>, Box<str>>,
+    versioned: FxHashMap<Box<str>, (u32, Box<str>)>,
+    manifest: Option<u32>,
     bytes: usize,
 }
 
 pub(crate) struct Jar {
-    path: PathBuf,
     zip: Zip,
     index: Arc<JarIndex>,
     cache_id: Option<u64>,
@@ -249,23 +251,55 @@ pub(crate) struct Jar {
 
 const VERSIONS: &str = "META-INF/versions/";
 
-fn manifest(zip: &Zip, offsets: &FxHashMap<Arc<str>, u32>) -> Option<Vec<u8>> {
-    let bytes = zip.read(*offsets.get("META-INF/MANIFEST.MF")?).ok()?;
+fn manifest(zip: &Zip, offset: Option<u32>) -> Option<Vec<u8>> {
+    let bytes = zip.read(offset?).ok()?;
     Some(bytes.into_owned())
 }
 
-fn multi_release(zip: &Zip, offsets: &FxHashMap<Arc<str>, u32>) -> bool {
-    manifest(zip, offsets).is_some_and(|text| {
+fn multi_release(zip: &Zip, manifest_offset: Option<u32>) -> bool {
+    manifest(zip, manifest_offset).is_some_and(|text| {
         main_attribute(&text, "Multi-Release")
             .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
     })
 }
 
 fn split(internal: &str) -> (&str, &str) {
-    match internal.rfind('/') {
-        Some(slash) => (&internal[..slash], &internal[slash + 1..]),
-        None => ("", internal),
+    let bytes = internal.as_bytes();
+    let mut i = bytes.len();
+    while i > 0 {
+        i -= 1;
+        if bytes[i] == b'/' {
+            return (&internal[..i], &internal[i + 1..]);
+        }
     }
+    ("", internal)
+}
+
+#[inline]
+fn ascii_name(bytes: &[u8]) -> bool {
+    let (chunks, remainder) = bytes.as_chunks::<8>();
+    for chunk in chunks {
+        if u64::from_ne_bytes(*chunk) & 0x8080_8080_8080_8080 != 0 {
+            return false;
+        }
+    }
+    remainder.iter().all(|&b| b < 0x80)
+}
+
+#[inline]
+fn decode_name(bytes: &[u8]) -> Cow<'_, str> {
+    if ascii_name(bytes) {
+        return Cow::Borrowed(unsafe { std::str::from_utf8_unchecked(bytes) });
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(text) => Cow::Borrowed(text),
+        Err(_) => Cow::Owned(String::from_utf8_lossy(bytes).into_owned()),
+    }
+}
+
+#[inline]
+fn decode_name_arc(bytes: &[u8]) -> Arc<str> {
+    Arc::from(decode_name(bytes).as_ref())
 }
 
 fn is_listed_class(base: &str) -> bool {
@@ -274,65 +308,110 @@ fn is_listed_class(base: &str) -> bool {
 
 impl JarIndex {
     fn build(zip: &Zip, release: Option<u32>) -> Result<JarIndex> {
-        let mut names: Vec<(Arc<str>, u32)> = Vec::new();
-        let mut name_bytes = 0usize;
-        zip.scan_names(|offset, name| {
-            let decoded: Arc<str> = match std::str::from_utf8(name) {
-                Ok(text) => Arc::from(text),
-                Err(_) => Arc::from(String::from_utf8_lossy(name).into_owned()),
-            };
-            name_bytes = name_bytes.saturating_add(decoded.len());
-            names.push((decoded, offset));
-        })
-        .map_err(|e| Error::io(e.to_string()))?;
-        let offsets: FxHashMap<Arc<str>, u32> = names
-            .iter()
-            .map(|(name, offset)| (Arc::clone(name), *offset))
-            .collect();
+        let mut offsets: FxHashMap<Arc<str>, u32> =
+            FxHashMap::with_capacity_and_hasher(zip.entry_count_hint(), Default::default());
         let mut packages: FxHashMap<Box<str>, Vec<Arc<str>>> = FxHashMap::default();
-        let mut entries: FxHashSet<Arc<str>> = FxHashSet::default();
-        let mut versioned: FxHashMap<Box<str>, (u32, Box<str>)> = FxHashMap::default();
-        let versions = release.filter(|&r| {
-            r >= 9
-                && names.iter().any(|(n, _)| n.starts_with(VERSIONS))
-                && multi_release(zip, &offsets)
-        });
-        for (name, _) in &names {
-            let Some(mut internal) = name.strip_suffix(".class") else {
-                continue;
-            };
-            if let Some(rest) = internal.strip_prefix(VERSIONS) {
-                let Some(max) = versions else {
-                    continue;
+        let mut name_bytes = 0usize;
+        let mut has_versioned = false;
+        let mut manifest_offset = None;
+        let release_for_versions = release.filter(|&r| r >= 9);
+        let mut raw_versioned: FxHashMap<Box<str>, (u32, u32, Box<str>)> = FxHashMap::default();
+        zip.scan_names(|offset, name| {
+            if name.starts_with(VERSIONS.as_bytes()) {
+                has_versioned = true;
+                let Some(max) = release_for_versions else {
+                    return;
                 };
-                let Some((version, inner)) = rest.split_once('/') else {
-                    continue;
+                let Some(internal) = name.strip_suffix(b".class") else {
+                    return;
                 };
-                let Ok(version) = version.parse::<u32>() else {
-                    continue;
+                let Some(rest) = internal.strip_prefix(VERSIONS.as_bytes()) else {
+                    return;
+                };
+                let Some(slash) = rest.iter().position(|&b| b == b'/') else {
+                    return;
+                };
+                let version = &rest[..slash];
+                let inner = &rest[slash + 1..];
+                let Some(version) = std::str::from_utf8(version)
+                    .ok()
+                    .and_then(|v| v.parse::<u32>().ok())
+                else {
+                    return;
                 };
                 if version < 9 || version > max {
-                    continue;
+                    return;
                 }
-                if versioned.get(inner).is_none_or(|(v, _)| *v < version) {
-                    versioned.insert(inner.into(), (version, name.as_ref().into()));
+                let inner = decode_name(inner);
+                if raw_versioned
+                    .get(inner.as_ref())
+                    .is_none_or(|(v, _, _)| *v < version)
+                {
+                    let full = decode_name(name);
+                    name_bytes = name_bytes
+                        .saturating_add(full.len())
+                        .saturating_add(inner.len());
+                    raw_versioned.insert(
+                        inner.as_ref().into(),
+                        (version, offset, full.as_ref().into()),
+                    );
                 }
-                internal = inner;
-            } else if internal.starts_with("META-INF/") {
+                return;
+            }
+            if name.ends_with(b".class") {
+                let raw = &name[..name.len() - 6];
+                let internal = decode_name_arc(raw);
+                name_bytes = name_bytes.saturating_add(internal.len());
+                if raw.starts_with(b"META-INF/") {
+                    offsets.insert(internal, offset);
+                } else {
+                    let (package, base) = split(&internal);
+                    if is_listed_class(base) {
+                        if offsets.insert(internal.clone(), offset).is_none() {
+                            if let Some(classes) = packages.get_mut(package) {
+                                classes.push(internal);
+                            } else {
+                                packages.insert(package.into(), vec![internal]);
+                            }
+                        }
+                    } else {
+                        offsets.insert(internal, offset);
+                    }
+                }
+            } else if name == MANIFEST {
+                manifest_offset = Some(offset);
+            }
+        })
+        .map_err(|e| Error::io(e.to_string()))?;
+        let versioned: FxHashMap<Box<str>, (u32, Box<str>)> = if has_versioned
+            && release_for_versions.is_some()
+            && multi_release(zip, manifest_offset)
+        {
+            raw_versioned
+                .into_iter()
+                .map(|(name, (_, offset, full))| (name, (offset, full)))
+                .collect()
+        } else {
+            FxHashMap::default()
+        };
+        for name in versioned.keys() {
+            if name.starts_with("META-INF/") || offsets.contains_key(name.as_ref()) {
                 continue;
             }
-            let (package, base) = split(internal);
-            let internal: Arc<str> = Arc::from(internal);
-            if !entries.insert(internal.clone()) {
-                continue;
-            }
+            let (package, base) = split(name);
             if !is_listed_class(base) {
                 continue;
             }
-            packages.entry(package.into()).or_default().push(internal);
+            let internal: Arc<str> = Arc::from(name.as_ref());
+            if let Some(classes) = packages.get_mut(package) {
+                classes.push(internal);
+            } else {
+                packages.insert(package.into(), vec![internal]);
+            }
         }
         for classes in packages.values_mut() {
-            classes.sort();
+            classes.sort_unstable();
+            classes.dedup();
         }
         let (package_classes, package_slots) =
             packages.values().fold((0usize, 0usize), |state, classes| {
@@ -341,9 +420,8 @@ impl JarIndex {
                     state.1.saturating_add(classes.capacity()),
                 )
             });
-        let string_objects = names
+        let string_objects = offsets
             .len()
-            .saturating_add(entries.len())
             .saturating_add(packages.len())
             .saturating_add(package_classes)
             .saturating_add(versioned.len().saturating_mul(2));
@@ -355,11 +433,6 @@ impl JarIndex {
             .saturating_add(packages.capacity().saturating_mul(
                 std::mem::size_of::<(Box<str>, Vec<Box<str>>)>().saturating_add(16),
             ))
-            .saturating_add(
-                entries
-                    .capacity()
-                    .saturating_mul(std::mem::size_of::<Box<str>>().saturating_add(16)),
-            )
             .saturating_add(
                 versioned
                     .capacity()
@@ -375,8 +448,8 @@ impl JarIndex {
         Ok(JarIndex {
             offsets,
             packages,
-            entries,
-            versioned: versioned.into_iter().map(|(k, (_, v))| (k, v)).collect(),
+            versioned,
+            manifest: manifest_offset,
             bytes,
         })
     }
@@ -384,7 +457,7 @@ impl JarIndex {
 
 impl Jar {
     pub(crate) fn automatic_module_name(&self) -> Option<String> {
-        let text = manifest(&self.zip, &self.index.offsets)?;
+        let text = manifest(&self.zip, self.index.manifest)?;
         main_attribute(&text, "Automatic-Module-Name")
     }
 }
@@ -581,17 +654,13 @@ impl JarCache {
     ) -> Option<(Arc<JarIndex>, u64)> {
         self.tick = self.tick.wrapping_add(1);
         let tick = self.tick;
-        if self
-            .paths
-            .get(path)
-            .is_some_and(|entry| entry.fingerprint != *fingerprint)
-        {
+        let entry = self.paths.get_mut(path)?;
+        if entry.fingerprint != *fingerprint {
             if let Some(removed) = self.paths.remove(path) {
                 self.bytes -= removed.bytes;
             }
             return None;
         }
-        let entry = self.paths.get_mut(path)?;
         entry.used = tick;
         let id = entry.id;
         entry
@@ -732,7 +801,6 @@ impl Entry {
             && stable
         {
             return Ok(Some(Entry::Jar(Box::new(Jar {
-                path: path.to_path_buf(),
                 zip,
                 index,
                 cache_id: Some(cache_id),
@@ -745,7 +813,6 @@ impl Entry {
                 return Err(error);
             }
         };
-        let mut cache_id = None;
         if stable {
             let final_fingerprint = std::fs::metadata(path)
                 .ok()
@@ -753,17 +820,16 @@ impl Entry {
             if final_fingerprint == after
                 && let Some(fingerprint) = final_fingerprint
             {
-                cache_id =
+                let _ =
                     jar_cache()
                         .lock()
                         .insert_with_id(path, fingerprint, release, index.clone());
             }
         }
         Ok(Some(Entry::Jar(Box::new(Jar {
-            path: path.to_path_buf(),
             zip,
             index,
-            cache_id,
+            cache_id: None,
         }))))
     }
 
@@ -777,13 +843,29 @@ impl Entry {
             Entry::Jar(jar) => {
                 let mut out: Vec<String> = jar
                     .index
-                    .entries
-                    .iter()
-                    .filter(|e| !e.starts_with("META-INF/"))
-                    .filter(|e| split(e).1 != "module-info")
-                    .map(|e| split(e).0.to_string())
-                    .filter(|p| !p.is_empty())
+                    .offsets
+                    .keys()
+                    .filter_map(|name| {
+                        if name.starts_with("META-INF/") {
+                            return None;
+                        }
+                        let (package, base) = split(name);
+                        if package.is_empty() || base == "module-info" {
+                            return None;
+                        }
+                        Some(package.to_string())
+                    })
                     .collect();
+                out.extend(jar.index.versioned.keys().filter_map(|name| {
+                    if name.starts_with("META-INF/") {
+                        return None;
+                    }
+                    let (package, base) = split(name);
+                    if package.is_empty() || base == "module-info" {
+                        return None;
+                    }
+                    Some(package.to_string())
+                }));
                 out.sort();
                 out.dedup();
                 out
@@ -794,7 +876,7 @@ impl Entry {
     pub(crate) fn path(&self) -> &Path {
         match self {
             Entry::Directory(dir) => dir.path(),
-            Entry::Jar(jar) => &jar.path,
+            Entry::Jar(jar) => jar.zip.path(),
         }
     }
 
@@ -836,7 +918,12 @@ impl Entry {
     pub(crate) fn contains(&self, internal: &str) -> bool {
         match self {
             Entry::Directory(dir) => dir.contains(&format!("{internal}.class")),
-            Entry::Jar(jar) => jar.index.entries.contains(internal),
+            Entry::Jar(jar) => {
+                if jar.index.versioned.contains_key(internal) {
+                    return true;
+                }
+                !internal.starts_with("META-INF/") && jar.index.offsets.contains_key(internal)
+            }
         }
     }
 
@@ -853,12 +940,13 @@ impl Entry {
                 }
             }
             Entry::Jar(jar) => {
-                let name = match jar.index.versioned.get(internal) {
-                    Some(entry) => entry.to_string(),
-                    None => format!("{internal}.class"),
-                };
-                let Some(&offset) = jar.index.offsets.get(name.as_str()) else {
-                    return Ok(None);
+                let versioned = jar.index.versioned.get(internal);
+                let offset = match versioned {
+                    Some((offset, _)) => *offset,
+                    None => match jar.index.offsets.get(internal) {
+                        Some(&offset) => offset,
+                        None => return Ok(None),
+                    },
                 };
                 if let Some(bytes) = jar
                     .cache_id
@@ -867,7 +955,15 @@ impl Entry {
                     return Ok(Some(bytes.to_vec()));
                 }
                 let bytes = jar.zip.read(offset).map_err(|e| {
-                    Error::io(format!("{}({name}): {}", jar.path.display(), e.detail()))
+                    let name = match versioned {
+                        Some((_, name)) => name.to_string(),
+                        None => format!("{internal}.class"),
+                    };
+                    Error::io(format!(
+                        "{}({name}): {}",
+                        jar.zip.path().display(),
+                        e.detail()
+                    ))
                 })?;
                 let bytes = bytes.into_owned();
                 if let Some(cache_id) = jar.cache_id
@@ -1081,8 +1177,8 @@ mod tests {
             Arc::new(JarIndex {
                 offsets: Default::default(),
                 packages: Default::default(),
-                entries: Default::default(),
                 versioned: Default::default(),
+                manifest: None,
                 bytes,
             })
         };

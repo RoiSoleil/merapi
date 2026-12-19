@@ -1,7 +1,6 @@
 use std::borrow::Cow;
 use std::fs::File;
-use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
@@ -75,15 +74,24 @@ impl Fingerprint {
 
 struct CachedCentral {
     fingerprint: Fingerprint,
+    path: Arc<Path>,
     central: Arc<Vec<u8>>,
     base: u64,
+    entries: usize,
     bytes: usize,
     used: u64,
 }
 
+struct CachedZip {
+    path: Arc<Path>,
+    central: Arc<Vec<u8>>,
+    base: u64,
+    entries: usize,
+}
+
 #[derive(Default)]
 struct ZipCache {
-    paths: FxHashMap<PathBuf, CachedCentral>,
+    paths: FxHashMap<Arc<Path>, CachedCentral>,
     bytes: usize,
     tick: u64,
 }
@@ -95,30 +103,32 @@ fn zip_cache() -> &'static Mutex<ZipCache> {
 }
 
 impl ZipCache {
-    fn lookup(&mut self, path: &Path, fingerprint: Fingerprint) -> Option<(Arc<Vec<u8>>, u64)> {
+    fn lookup(&mut self, path: &Path, fingerprint: Fingerprint) -> Option<CachedZip> {
         self.tick = self.tick.wrapping_add(1);
         let tick = self.tick;
-        if self
-            .paths
-            .get(path)
-            .is_some_and(|entry| entry.fingerprint != fingerprint)
-        {
+        let entry = self.paths.get_mut(path)?;
+        if entry.fingerprint != fingerprint {
             if let Some(removed) = self.paths.remove(path) {
                 self.bytes = self.bytes.saturating_sub(removed.bytes);
             }
             return None;
         }
-        let entry = self.paths.get_mut(path)?;
         entry.used = tick;
-        Some((entry.central.clone(), entry.base))
+        Some(CachedZip {
+            path: entry.path.clone(),
+            central: entry.central.clone(),
+            base: entry.base,
+            entries: entry.entries,
+        })
     }
 
     fn insert(
         &mut self,
-        path: PathBuf,
+        path: Arc<Path>,
         fingerprint: Fingerprint,
         central: Arc<Vec<u8>>,
         base: u64,
+        entries: usize,
     ) {
         self.tick = self.tick.wrapping_add(1);
         let tick = self.tick;
@@ -129,21 +139,23 @@ impl ZipCache {
         if size > ZIP_CACHE_BYTES {
             if self
                 .paths
-                .get(&path)
+                .get(path.as_ref())
                 .is_some_and(|entry| entry.fingerprint != fingerprint)
-                && let Some(removed) = self.paths.remove(&path)
+                && let Some(removed) = self.paths.remove(path.as_ref())
             {
                 self.bytes = self.bytes.saturating_sub(removed.bytes);
             }
             return;
         }
-        if let Some(entry) = self.paths.get_mut(&path) {
+        if let Some(entry) = self.paths.get_mut(path.as_ref()) {
             if entry.fingerprint != fingerprint {
                 self.bytes = self.bytes.saturating_sub(entry.bytes);
                 *entry = CachedCentral {
                     fingerprint,
+                    path,
                     central,
                     base,
+                    entries,
                     bytes: size,
                     used: tick,
                 };
@@ -153,11 +165,13 @@ impl ZipCache {
             }
         } else {
             self.paths.insert(
-                path,
+                path.clone(),
                 CachedCentral {
                     fingerprint,
+                    path,
                     central,
                     base,
+                    entries,
                     bytes: size,
                     used: tick,
                 },
@@ -181,11 +195,12 @@ impl ZipCache {
 }
 
 pub struct Zip {
-    path: PathBuf,
+    path: Arc<Path>,
     storage: Storage,
     central_start: usize,
     central_end: usize,
     base: u64,
+    entries_hint: usize,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -238,6 +253,7 @@ struct Layout {
     central_pos: u64,
     central_size: u64,
     base: u64,
+    entries: usize,
 }
 
 fn find_layout(
@@ -268,6 +284,7 @@ fn find_layout(
     }
     let eocd = found.ok_or_else(|| corrupt("zip end of central directory not found"))?;
     let mut end_pos = tail_start + eocd as u64;
+    let mut entries = le16(&tail, eocd + 10).unwrap_or(0) as usize;
     let mut size = u64::from(le32(&tail, eocd + 12).unwrap_or(0));
     let mut offset = u64::from(le32(&tail, eocd + 16).unwrap_or(0));
     if eocd >= ZIP64_LOCATOR_SIZE
@@ -287,6 +304,7 @@ fn find_layout(
             {
                 size = le64(&bytes, 40).unwrap_or(0);
                 offset = le64(&bytes, 48).unwrap_or(0);
+                entries = le64(&bytes, 32).unwrap_or(0) as usize;
                 end_pos = record;
                 found = true;
                 break;
@@ -307,10 +325,13 @@ fn find_layout(
             "zip central directory beyond 4 GiB is not supported",
         ));
     }
+    let central_size = size as usize;
+    let entries = entries.min(central_size / CENTRAL_HEADER_SIZE + 1);
     Ok(Layout {
         central_pos,
         central_size: size,
         base,
+        entries,
     })
 }
 
@@ -324,11 +345,12 @@ impl Zip {
         })?;
         let central_start = layout.central_pos as usize;
         Ok(Zip {
-            path: path.to_path_buf(),
+            path: Arc::from(path),
             storage: Storage::Mapped(map),
             central_start,
             central_end: central_start + layout.central_size as usize,
             base: layout.base,
+            entries_hint: layout.entries,
         })
     }
 
@@ -343,14 +365,18 @@ impl Zip {
                 .ok()
                 .and_then(|mut cache| cache.lookup(path, fingerprint))
         });
-        if let Some((central, base)) = cached {
-            let central_end = central.len();
+        if let Some(cached) = cached {
+            let central_end = cached.central.len();
             return Ok(Zip {
-                path: path.to_path_buf(),
-                storage: Storage::File { file, central },
+                path: cached.path,
+                storage: Storage::File {
+                    file,
+                    central: cached.central,
+                },
                 central_start: 0,
                 central_end,
-                base,
+                base: cached.base,
+                entries_hint: cached.entries,
             });
         }
         let read = |at: u64, n: usize| {
@@ -362,6 +388,7 @@ impl Zip {
             read(layout.central_pos, layout.central_size as usize)
                 .map_err(|e| Error::io(path, e))?,
         );
+        let path: Arc<Path> = Arc::from(path);
         if let Some(fingerprint) = fingerprint
             && file
                 .metadata()
@@ -371,24 +398,30 @@ impl Zip {
             && let Ok(mut cache) = zip_cache().lock()
         {
             cache.insert(
-                path.to_path_buf(),
+                path.clone(),
                 fingerprint,
                 central.clone(),
                 layout.base,
+                layout.entries,
             );
         }
         let central_end = central.len();
         Ok(Zip {
-            path: path.to_path_buf(),
+            path,
             storage: Storage::File { file, central },
             central_start: 0,
             central_end,
             base: layout.base,
+            entries_hint: layout.entries,
         })
     }
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub fn entry_count_hint(&self) -> usize {
+        self.entries_hint
     }
 
     fn corrupt(&self, message: impl Into<String>) -> Error {
@@ -420,6 +453,34 @@ impl Zip {
                     Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Err(out_of_range()),
                     Err(e) => Err(Error::io(&self.path, e)),
                 }
+            }
+        }
+    }
+
+    fn local_header(&self, at: u64) -> Result<(u16, u16)> {
+        let invalid = || self.corrupt("invalid zip local header");
+        match &self.storage {
+            Storage::Mapped(map) => {
+                let start = usize::try_from(at).map_err(|_| invalid())?;
+                let header = start
+                    .checked_add(LOCAL_HEADER_SIZE)
+                    .and_then(|end| map.get(start..end))
+                    .ok_or_else(invalid)?;
+                if le32(header, 0) != Some(LOCAL_SIGNATURE) {
+                    return Err(invalid());
+                }
+                Ok((le16(header, 26).unwrap_or(0), le16(header, 28).unwrap_or(0)))
+            }
+            Storage::File { file, .. } => {
+                let mut header = [0u8; LOCAL_HEADER_SIZE];
+                read_exact_at(file, &mut header, at).map_err(|_| invalid())?;
+                if le32(&header, 0) != Some(LOCAL_SIGNATURE) {
+                    return Err(invalid());
+                }
+                Ok((
+                    le16(&header, 26).unwrap_or(0),
+                    le16(&header, 28).unwrap_or(0),
+                ))
             }
         }
     }
@@ -493,16 +554,9 @@ impl Zip {
             .ok_or_else(|| self.corrupt("bad zip local offset"))?;
         let compressed =
             usize::try_from(compressed).map_err(|_| self.corrupt("bad zip entry size"))?;
-        let header = self
-            .data(local, LOCAL_HEADER_SIZE)
-            .map_err(|_| self.corrupt("invalid zip local header"))?;
-        if le32(&header, 0) != Some(LOCAL_SIGNATURE) {
-            return Err(self.corrupt("invalid zip local header"));
-        }
-        let data_start = local
-            + LOCAL_HEADER_SIZE as u64
-            + u64::from(le16(&header, 26).unwrap_or(0))
-            + u64::from(le16(&header, 28).unwrap_or(0));
+        let (name_len, extra_len) = self.local_header(local)?;
+        let data_start =
+            local + LOCAL_HEADER_SIZE as u64 + u64::from(name_len) + u64::from(extra_len);
         let data = self.data(data_start, compressed)?;
         match method {
             0 if uncompressed != data.len() as u64 => Err(self.corrupt("zip entry size mismatch")),
@@ -511,11 +565,14 @@ impl Zip {
                 if uncompressed > MAX_ENTRY_SIZE {
                     return Err(self.corrupt(format!("bad uncompressed size: {uncompressed}")));
                 }
-                let mut out =
-                    Vec::with_capacity((uncompressed as usize).min(data.len().saturating_mul(4)));
-                flate2::bufread::DeflateDecoder::new(&data[..])
-                    .take(uncompressed + 1)
-                    .read_to_end(&mut out)
+                let limit = uncompressed + 1;
+                let mut out = Vec::with_capacity(
+                    (uncompressed as usize)
+                        .min(data.len().saturating_mul(4))
+                        .saturating_add(32)
+                        .min(limit as usize),
+                );
+                crate::decompress::inflate_into(false, &data[..], &mut out, limit)
                     .map_err(|e| self.corrupt(format!("zip inflate failed: {e}")))?;
                 if out.len() as u64 != uncompressed {
                     return Err(self.corrupt("zip entry size mismatch"));

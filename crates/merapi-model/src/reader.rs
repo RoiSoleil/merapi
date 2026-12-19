@@ -3,9 +3,8 @@ use std::sync::Arc;
 
 use merapi_classfile::{
     Annotations, Attribute, ClassFile, ClassSignature, ClassTypeSignature, Constant, ConstantPool,
-    ElementType, ElementValue, FieldType, JavaStr, JavaTypeSignature, MethodDescriptor,
-    MethodSignature, ReferenceTypeSignature, TargetInfo, ThrowsSignature, TypeAnnotations,
-    TypeArgument, TypeParameter,
+    ElementValue, JavaStr, JavaTypeSignature, MethodSignature, ReferenceTypeSignature, TargetInfo,
+    ThrowsSignature, TypeAnnotations, TypeArgument, TypeParameter,
 };
 use merapi_span::Symbol;
 
@@ -242,6 +241,13 @@ fn fmt_err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+fn descriptor_error(at: usize) -> String {
+    fmt_err(merapi_classfile::Error::new(
+        merapi_classfile::ErrorKind::BadDescriptor,
+        at,
+    ))
+}
+
 fn truncated_detail(len: usize) -> BadClassDetail {
     BadClassDetail {
         text: format!("class file truncated at offset {len}"),
@@ -267,10 +273,19 @@ impl SymbolCache {
         }
     }
 
+    #[inline]
     fn symbol(&mut self, cp: &ConstantPool<'_>, index: u16) -> std::result::Result<Symbol, String> {
-        if let Some(symbol) = self.slots.get(index as usize).copied().flatten() {
+        if let Some(Some(symbol)) = self.slots.get(index as usize).copied() {
             return Ok(symbol);
         }
+        self.symbol_slow(cp, index)
+    }
+
+    fn symbol_slow(
+        &mut self,
+        cp: &ConstantPool<'_>,
+        index: u16,
+    ) -> std::result::Result<Symbol, String> {
         let symbol = sym(cp.utf8(index).map_err(fmt_err)?)?;
         self.store(index, symbol);
         Ok(symbol)
@@ -513,15 +528,133 @@ impl<'m> Reader<'m> {
         }))
     }
 
-    fn field_type(&self, t: &FieldType<'_>) -> Type {
-        let mut ty = match t.element {
-            ElementType::Base(b) => primitive(b.char() as u8),
-            ElementType::Object(name) => Type::class(self.class_ref(name)),
+    #[inline]
+    fn descriptor_field_type(
+        &self,
+        s: &str,
+        at: usize,
+    ) -> std::result::Result<(Type, usize), String> {
+        let b = s.as_bytes();
+        let mut i = at;
+        let mut dims = 0usize;
+        while b.get(i) == Some(&b'[') {
+            dims += 1;
+            i += 1;
+        }
+        if dims > 255 {
+            return Err(descriptor_error(at));
+        }
+        let c = *b.get(i).ok_or_else(|| descriptor_error(i))?;
+        let (mut ty, end) = if c == b'L' {
+            let start = i + 1;
+            let mut end = start;
+            let mut empty = true;
+            let mut invalid = false;
+            while end < b.len() && b[end] != b';' {
+                let ch = b[end];
+                if ch == b'/' {
+                    if empty {
+                        invalid = true;
+                    }
+                    empty = true;
+                } else {
+                    if ch == b'.' || ch == b'[' {
+                        invalid = true;
+                    }
+                    empty = false;
+                }
+                end += 1;
+            }
+            if end >= b.len() {
+                return Err(descriptor_error(i));
+            }
+            if invalid || empty {
+                return Err(descriptor_error(start));
+            }
+            let name = &s[start..end];
+            (Type::class(self.class_ref(name)), end + 1)
+        } else {
+            let p = PrimitiveType::from_descriptor(c).ok_or_else(|| descriptor_error(i))?;
+            (Type::Primitive(p), i + 1)
         };
-        for _ in 0..t.dimensions {
+        for _ in 0..dims {
             ty = Type::array(ty);
         }
-        ty
+        Ok((ty, end))
+    }
+
+    fn descriptor_field(&self, s: &str) -> std::result::Result<Type, String> {
+        let (ty, end) = self.descriptor_field_type(s, 0)?;
+        if end != s.len() {
+            return Err(descriptor_error(end));
+        }
+        Ok(ty)
+    }
+
+    fn descriptor_method(&self, s: &str) -> std::result::Result<(Vec<Type>, Type), String> {
+        let b = s.as_bytes();
+        if b.first() != Some(&b'(') {
+            return Err(descriptor_error(0));
+        }
+        let mut i = 1;
+        let mut hint = 0usize;
+        let mut at = 1;
+        while at < b.len() && b[at] != b')' {
+            match b[at] {
+                b'[' => at += 1,
+                b'L' => {
+                    hint += 1;
+                    at += 1;
+                    while at < b.len() && b[at] != b';' {
+                        at += 1;
+                    }
+                    if at < b.len() {
+                        at += 1;
+                    }
+                }
+                _ => {
+                    hint += 1;
+                    at += 1;
+                }
+            }
+        }
+        let mut slots = 0usize;
+        let mut params = Vec::with_capacity(hint);
+        loop {
+            match b.get(i) {
+                Some(b')') => break,
+                Some(_) => {
+                    let (ty, end) = self.descriptor_field_type(s, i)?;
+                    slots += if matches!(
+                        &ty,
+                        Type::Primitive(PrimitiveType::Long | PrimitiveType::Double)
+                    ) {
+                        2
+                    } else {
+                        1
+                    };
+                    params.push(ty);
+                    i = end;
+                }
+                None => return Err(descriptor_error(i)),
+            }
+        }
+        if slots > 255 {
+            return Err(descriptor_error(i));
+        }
+        i += 1;
+        let ret = if b.get(i) == Some(&b'V') {
+            i += 1;
+            Type::Void
+        } else {
+            let (ty, end) = self.descriptor_field_type(s, i)?;
+            i = end;
+            ty
+        };
+        if i != b.len() {
+            return Err(descriptor_error(i));
+        }
+        Ok((params, ret))
     }
 
     fn declare_type_params(
@@ -914,7 +1047,9 @@ fn read_class_inner(
         if let Some(c) = collector.as_mut() {
             c.attribute(cp, &attribute, Place::Class);
         }
-        rejected(&mut collector, detail)?;
+        if collector.is_some() {
+            rejected(&mut collector, detail)?;
+        }
         member_flags(cp, &attribute, &mut extra)?;
         if let Attribute::RuntimeVisibleAnnotations(a) = &attribute
             && cf.access_flags & 0x2000 != 0
@@ -1170,7 +1305,9 @@ fn read_class_inner(
             if let Some(c) = collector.as_mut() {
                 c.attribute(cp, &attribute, Place::Field);
             }
-            rejected(&mut collector, detail)?;
+            if collector.is_some() {
+                rejected(&mut collector, detail)?;
+            }
             member_flags(cp, &attribute, &mut extra)?;
             match attribute {
                 Attribute::Signature(index) => fsig = Some(cp.utf8(index).map_err(fmt_err)?),
@@ -1207,14 +1344,18 @@ fn read_class_inner(
                 let s = text(s)?;
                 reader.reference(&ReferenceTypeSignature::parse_field(&s).map_err(fmt_err)?)
             }
-            None => reader.field_type(&FieldType::parse(fdesc.as_str()).map_err(fmt_err)?),
+            None => reader.descriptor_field(fdesc.as_str())?,
         };
         let mut constant_value = None;
         if let Some(index) = const_index
             && fflags.contains(Flags::FINAL)
         {
             let value = constant(cp, index)?;
-            let erased = reader.field_type(&FieldType::parse(fdesc.as_str()).map_err(fmt_err)?);
+            let erased = if fsig.is_some() {
+                reader.descriptor_field(fdesc.as_str())?
+            } else {
+                ty.clone()
+            };
             let string_like = match &erased {
                 Type::Class(c) => model.class_name(c.class).as_str() == "java/lang/String",
                 _ => true,
@@ -1293,7 +1434,9 @@ fn read_class_inner(
             if let Some(c) = collector.as_mut() {
                 c.attribute(cp, &attribute, Place::Method);
             }
-            rejected(&mut collector, detail)?;
+            if collector.is_some() {
+                rejected(&mut collector, detail)?;
+            }
             member_flags(cp, &attribute, &mut extra)?;
             match attribute {
                 Attribute::Signature(i) => msig = Some(cp.utf8(i).map_err(fmt_err)?),
@@ -1385,7 +1528,9 @@ fn read_class_inner(
         if let Some(c) = collector.as_mut() {
             c.end_method(cp, mname.as_str().as_bytes(), mdesc.as_str());
         }
-        rejected(&mut collector, detail)?;
+        if collector.is_some() {
+            rejected(&mut collector, detail)?;
+        }
         if is_interface
             && !mflags.intersects(Flags::ABSTRACT)
             && mname.as_str() != "<clinit>"
@@ -1441,19 +1586,10 @@ fn read_class_inner(
                 (params, ret, throws)
             }
             None => {
-                let parsed = MethodDescriptor::parse(mdesc.as_str()).map_err(fmt_err)?;
-                let mut params: Vec<Type> = parsed
-                    .parameters
-                    .iter()
-                    .map(|p| reader.field_type(p))
-                    .collect();
+                let (mut params, ret) = reader.descriptor_method(mdesc.as_str())?;
                 if has_outer_instance && mname.as_str() == "<init>" && !params.is_empty() {
                     params.remove(0);
                 }
-                let ret = match &parsed.return_type {
-                    Some(r) => reader.field_type(r),
-                    None => Type::Void,
-                };
                 (
                     params.into_boxed_slice(),
                     ret,
@@ -1556,7 +1692,7 @@ fn read_class_inner(
                     let s = text(s)?;
                     reader.reference(&ReferenceTypeSignature::parse_field(&s).map_err(fmt_err)?)
                 }
-                None => reader.field_type(&FieldType::parse(cdesc.as_str()).map_err(fmt_err)?),
+                None => reader.descriptor_field(cdesc.as_str())?,
             };
             record_components.push(RecordComponentInfo {
                 name: cname,

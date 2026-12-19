@@ -112,16 +112,13 @@ impl CtSym {
         {
             cache.tick = cache.tick.wrapping_add(1);
             let tick = cache.tick;
-            if cache
-                .paths
-                .get(path)
-                .is_some_and(|entry| entry.fingerprint == fingerprint)
-            {
-                let entry = cache.paths.get_mut(path).unwrap();
-                entry.used = tick;
-                return Ok(entry.ctsym.clone());
+            if let Some(entry) = cache.paths.get_mut(path) {
+                if entry.fingerprint == fingerprint {
+                    entry.used = tick;
+                    return Ok(entry.ctsym.clone());
+                }
+                cache.paths.remove(path);
             }
-            cache.paths.remove(path);
         }
         let ctsym = Arc::new(CtSym::open(path)?);
         if let Some(fingerprint) = fingerprint {
