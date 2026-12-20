@@ -161,18 +161,11 @@ $('#copy').onclick = async () => {
   reset = setTimeout(setup,2200);
 };
 const modal = $('#movie'), video = $('video');
-$('#play').onclick = () => {
-  $('#full').hidden = false;
-  video.src = 'assets/demo.mp4';
+$('#play').onclick = $('#watch').onclick = () => {
   modal.showModal();
+  video.currentTime = 0;
   video.play().catch(() => {});
 };
-$('#full').onclick = () => {
-  $('#full').hidden = true;
-  video.src = 'assets/merapi-promo.mp4';
-  video.play().catch(() => {});
-};
-$('#watch').onclick=()=>{modal.showModal();$('#full').click();};
 modal.onclose = () => video.pause();
 modal.onclick = event => { if (event.target === modal) modal.close(); };
 benchmark();

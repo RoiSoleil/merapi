@@ -9,9 +9,9 @@
 <link rel="icon" href="assets/merapi-favicon.svg">
 <link rel="preload" href="assets/space.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="preload" href="assets/merapi.webp" as="image">
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
 <script defer src="results.js?v=4"></script>
-<script defer src="app.js?v=4"></script>
+<script defer src="app.js?v=5"></script>
 </head>
 <body>
 <header><div class="wrap row">
@@ -33,7 +33,7 @@
     <h1><span>Compile Java.</span><br><em>Wait less.</em></h1>
     <p>Merapi brings a parallel compiler written in Rust to your Java projects. Keep your <code>javac</code> flags, your JDK and your build tools.</p>
     <div class="actions"><a class="btn primary" href="#start"><span>Get started</span><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></a>
-    <button class="btn" id="play"><svg width="15" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3 2q0-2 2-1l10 6q1.5 1 0 2L5 15q-2 1-2-1z"/></svg><span>Watch demo</span><small>0:21</small></button></div>
+    <button class="btn" id="play"><svg width="15" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3 2q0-2 2-1l10 6q1.5 1 0 2L5 15q-2 1-2-1z"/></svg><span>Watch demo</span><small>1:14</small></button></div>
     <div class="platform">
       <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M5 17C4 13 8 10 8 7Q8 2 12 2T16 7C16 11 20 12 19 17M9 20q3 1 6 0M3 19l3-4 4 6-7-1zM21 19l-3-4-4 6 7-1zM9 8l3 2 3-2-3-1zM10 5v1m4-1v1"/></svg>Linux</span>
       <span><svg viewBox="0 0 24 24" fill="currentColor"><path d="M17 1c.1 2.7-2 5.2-4.8 5.3C12 3.8 14 1.4 17 1Zm3.7 16.3c-.8 2.3-2.9 5.7-4.9 5.7-1.3 0-2.2-1-3.9-1s-2.6 1-3.9 1C5.4 23 2 17 2 12.9 2 9.2 4.5 6.5 7.6 6.5c1.8 0 3 1.1 4.4 1.1 1.2 0 2.8-1.2 4.6-1.2 1.5 0 3.3.8 4.3 2.3-4.4 2.5-3.4 7.2-.2 8.6Z"/></svg>macOS</span>
@@ -99,10 +99,17 @@
     <a id="guide" href="https://github.com/RoiSoleil/merapi#use-from-the-command-line">Setup guide ↗</a>
   </div>
 </section>
-<aside class="wrap"><b>Preview</b> <span>Keep a javac build as a reference. Some inference cases and warnings still differ.</span> <a href="https://github.com/RoiSoleil/merapi#known-limitations-of-this-preview">Known limitations ↗</a></aside>
+<aside class="wrap"><b>Preview</b> Keep a javac build as a reference and compare generated classes and test results.
+  <details id="known-limitations"><summary>Known limitations</summary>
+    <p><strong>Compiler options.</strong> The native compiler accepts <code>-Xdoclint</code> and <code>-verbose</code> without running doclint or printing javac’s verbose trace. Legacy boot class path options do not change native class lookup.</p>
+    <p><strong>Annotation processing.</strong> A processor may be initialized twice if Merapi’s initial check falls back to the full javac host. Processors with side effects in <code>init()</code> can repeat them.</p>
+    <p><strong>ECJ mode.</strong> Some diagnostics and source ranges still differ. Merapi targets javac-style bytecode even in ECJ mode.</p>
+    <p><a href="https://github.com/RoiSoleil/merapi/blob/main/docs/javac-options.md">Option coverage ↗</a> · <a href="https://github.com/RoiSoleil/merapi/blob/main/docs/ecj-mode.md">ECJ compatibility ↗</a></p>
+  </details>
+</aside>
 </main>
 <footer class="wrap row"><a href="#top"><img class="logo" src="assets/merapi-lockup.svg" alt="Merapi"></a><a href="https://github.com/RoiSoleil/merapi/blob/main/LICENSE">EPL-2.0</a><a href="https://github.com/RoiSoleil/merapi/issues">Report an issue ↗</a><a href="#top">Back to top ↑</a></footer>
 <dialog id="finder" aria-label="Find a benchmark"><div class="row"><input id="query" type="search" placeholder="Find a Java project…" aria-label="Project name" autocomplete="off"><form method="dialog"><button aria-label="Close">×</button></form></div><div id="matches"></div></dialog>
-<dialog id="movie" aria-label="Merapi"><form method="dialog"><button aria-label="Close">×</button></form><button id="full">Play full video · 1:14</button><video controls playsinline preload="none" poster="assets/poster.webp" src="assets/demo.mp4"></video></dialog>
+<dialog id="movie" aria-label="Merapi"><form method="dialog"><button aria-label="Close">×</button></form><video controls playsinline preload="none" poster="assets/poster.webp" src="assets/merapi-promo.mp4"></video></dialog>
 </body>
 </html>
