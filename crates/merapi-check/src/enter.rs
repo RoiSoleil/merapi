@@ -710,10 +710,7 @@ fn decl_base_types(decl: &ast::TypeDecl) -> Vec<ast::Type> {
 
 fn annotation_names(ann: &ast::Annotation, out: &mut Vec<Vec<String>>) {
     if let Some(name) = ann.name() {
-        let segments: Vec<String> = name
-            .segments()
-            .map(|t| ast::token_name(&t).to_string())
-            .collect();
+        let segments = green_name_texts(name.syntax());
         if segments.len() >= 2 {
             out.push(segments);
         }
@@ -2834,11 +2831,7 @@ impl Sources {
             let Some(name) = import.name() else {
                 continue;
             };
-            let segments: Vec<SyntaxToken> = name.segments().collect();
-            let texts: Vec<String> = segments
-                .iter()
-                .map(|t| ast::token_name(t).to_string())
-                .collect();
+            let texts = green_name_texts(name.syntax());
             if import.is_module() {
                 let mname = texts.join(".");
                 match model.module(&mname) {
@@ -2926,9 +2919,8 @@ impl Sources {
                     Err(Some((_, j))) => j + 1,
                     _ => (known + 1).min(n),
                 };
-                let end = segments
-                    .get(shown - 1)
-                    .map_or(import_end, |t| t.text_range().end());
+                let end =
+                    green_name_range(name.syntax(), shown - 1).map_or(import_end, |r| r.end());
                 Diagnostic::error(messages::IMPORT_CANT_RESOLVE)
                     .arg(texts[shown - 1].clone())
                     .arg(String::new())
@@ -2965,7 +2957,7 @@ impl Sources {
                         .then(|| crate::modules::PackageSite {
                             kind: crate::modules::PackageSiteKind::OnDemand,
                             full: texts.join("."),
-                            ranges: segments.iter().map(|t| t.text_range()).collect(),
+                            ranges: green_name_ranges(name.syntax()),
                             file: fid,
                             west: None,
                             east: None,
@@ -2997,9 +2989,11 @@ impl Sources {
                                         .at(span(
                                             fid,
                                             name.syntax().text_range().start(),
-                                            segments
-                                                .last()
-                                                .map_or(import_end, |t| t.text_range().end()),
+                                            green_name_range(
+                                                name.syntax(),
+                                                texts.len().saturating_sub(1),
+                                            )
+                                            .map_or(import_end, |r| r.end()),
                                         ))
                                 })
                             } else {
@@ -3183,10 +3177,7 @@ impl Sources {
                     .then(|| crate::modules::PackageSite {
                         kind: crate::modules::PackageSiteKind::SingleImport,
                         full: texts[..class_segments].join("."),
-                        ranges: segments[..class_segments]
-                            .iter()
-                            .map(|t| t.text_range())
-                            .collect(),
+                        ranges: green_name_ranges(name.syntax())[..class_segments].to_vec(),
                         file: fid,
                         west: None,
                         east: None,
@@ -6809,7 +6800,7 @@ impl Sources {
                     0
                 };
                 infos.push(ParameterInfo {
-                    name: green_name_tok(p.syntax()).map(|t| Symbol::intern(&t.text)),
+                    name: green_name_tok(p.syntax()).map(|t| Symbol::intern(t.as_str())),
                     flags: Flags(flags),
                 });
                 params.push(ty);
@@ -7665,8 +7656,30 @@ fn local_sig(
 }
 
 pub(crate) struct NameTok {
-    pub(crate) text: String,
+    token: rowan::GreenToken,
+    owned: Option<Box<str>>,
     pub(crate) range: TextRange,
+}
+
+impl NameTok {
+    pub(crate) fn from_green(token: &rowan::GreenTokenData, range: TextRange) -> NameTok {
+        let owned = match merapi_syntax::literals::identifier_text(token.text()) {
+            std::borrow::Cow::Borrowed(_) => None,
+            std::borrow::Cow::Owned(text) => Some(text.into_boxed_str()),
+        };
+        NameTok {
+            token: token.to_owned(),
+            owned,
+            range,
+        }
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        match &self.owned {
+            Some(text) => text,
+            None => self.token.text(),
+        }
+    }
 }
 
 pub(crate) fn green_name_tok(node: &SyntaxNode) -> Option<NameTok> {
@@ -7677,15 +7690,136 @@ pub(crate) fn green_name_tok(node: &SyntaxNode) -> Option<NameTok> {
         if let rowan::NodeOrToken::Token(token) = child {
             let kind = merapi_syntax::SyntaxKind::from_raw(token.kind().0);
             if matches!(kind, IDENT | UNDERSCORE) {
-                return Some(NameTok {
-                    text: merapi_syntax::literals::identifier_text(token.text()).into_owned(),
-                    range: TextRange::at(offset, token.text_len()),
-                });
+                return Some(NameTok::from_green(
+                    token,
+                    TextRange::at(offset, token.text_len()),
+                ));
             }
         }
         offset += child.text_len();
     }
     None
+}
+
+fn green_name_expr_tok(node: &SyntaxNode) -> Option<NameTok> {
+    let base = node.text_range().start();
+    let green = node.green();
+    let mut offset = base;
+    for child in green.children() {
+        if let rowan::NodeOrToken::Node(name_expr) = child
+            && name_expr.kind().0 == NAME_EXPR as u16
+        {
+            let mut inner_offset = offset;
+            for inner in name_expr.children() {
+                if let rowan::NodeOrToken::Token(token) = inner
+                    && matches!(
+                        merapi_syntax::SyntaxKind::from_raw(token.kind().0),
+                        IDENT | UNDERSCORE
+                    )
+                {
+                    return Some(NameTok::from_green(
+                        token,
+                        TextRange::at(inner_offset, token.text_len()),
+                    ));
+                }
+                inner_offset += inner.text_len();
+            }
+            return None;
+        }
+        offset += child.text_len();
+    }
+    None
+}
+
+pub(crate) fn green_name_texts(node: &SyntaxNode) -> Vec<String> {
+    let green = node.green();
+    let mut out = Vec::new();
+    for child in green.children() {
+        if let rowan::NodeOrToken::Token(token) = child {
+            let kind = merapi_syntax::SyntaxKind::from_raw(token.kind().0);
+            if matches!(kind, IDENT | UNDERSCORE) {
+                out.push(merapi_syntax::literals::identifier_text(token.text()).into_owned());
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn green_name_range(node: &SyntaxNode, index: usize) -> Option<TextRange> {
+    let base = node.text_range().start();
+    let green = node.green();
+    let mut offset = base;
+    let mut seen = 0usize;
+    for child in green.children() {
+        if let rowan::NodeOrToken::Token(token) = child {
+            let kind = merapi_syntax::SyntaxKind::from_raw(token.kind().0);
+            if matches!(kind, IDENT | UNDERSCORE) {
+                if seen == index {
+                    return Some(TextRange::at(offset, token.text_len()));
+                }
+                seen += 1;
+            }
+        }
+        offset += child.text_len();
+    }
+    None
+}
+
+pub(crate) fn green_name_ranges(node: &SyntaxNode) -> Vec<TextRange> {
+    let base = node.text_range().start();
+    let green = node.green();
+    let mut offset = base;
+    let mut out = Vec::new();
+    for child in green.children() {
+        if let rowan::NodeOrToken::Token(token) = child {
+            let kind = merapi_syntax::SyntaxKind::from_raw(token.kind().0);
+            if matches!(kind, IDENT | UNDERSCORE) {
+                out.push(TextRange::at(offset, token.text_len()));
+            }
+        }
+        offset += child.text_len();
+    }
+    out
+}
+
+pub(crate) fn green_token_range(
+    node: &SyntaxNode,
+    pred: impl Fn(merapi_syntax::SyntaxKind) -> bool,
+) -> Option<TextRange> {
+    green_token_range_impl(node, pred, false)
+}
+
+pub(crate) fn green_token_range_last(
+    node: &SyntaxNode,
+    pred: impl Fn(merapi_syntax::SyntaxKind) -> bool,
+) -> Option<TextRange> {
+    green_token_range_impl(node, pred, true)
+}
+
+fn green_token_range_impl(
+    node: &SyntaxNode,
+    pred: impl Fn(merapi_syntax::SyntaxKind) -> bool,
+    last: bool,
+) -> Option<TextRange> {
+    let base = node.text_range().start();
+    let green = node.green();
+    let mut offset = base;
+    let mut found = None;
+    for child in green.children() {
+        if let rowan::NodeOrToken::Token(token) = child {
+            let kind = merapi_syntax::SyntaxKind::from_raw(token.kind().0);
+            if pred(kind) {
+                let range = TextRange::at(offset, token.text_len());
+                if last {
+                    found = Some(range);
+                } else {
+                    return Some(range);
+                }
+            }
+        }
+        offset += child.text_len();
+    }
+    found
 }
 
 fn green_child_of(green: &rowan::GreenNodeData, kind: u16) -> Option<&rowan::GreenNodeData> {
@@ -7743,6 +7877,51 @@ fn green_token_positions(
         }
     }
     go(green, base, kind, out, 0);
+}
+
+thread_local! {
+    static LOOKUP_BUF: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+struct LookupBuf(String);
+
+impl LookupBuf {
+    fn take() -> LookupBuf {
+        LookupBuf(
+            LOOKUP_BUF
+                .with(|slot| slot.borrow_mut().take())
+                .unwrap_or_default(),
+        )
+    }
+}
+
+impl std::ops::Deref for LookupBuf {
+    type Target = String;
+
+    fn deref(&self) -> &String {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for LookupBuf {
+    fn deref_mut(&mut self) -> &mut String {
+        &mut self.0
+    }
+}
+
+impl Drop for LookupBuf {
+    fn drop(&mut self) {
+        let mut text = std::mem::take(&mut self.0);
+        text.clear();
+        if text.capacity() <= 4096 {
+            LOOKUP_BUF.with(|slot| {
+                let mut slot = slot.borrow_mut();
+                if slot.is_none() {
+                    *slot = Some(text);
+                }
+            });
+        }
+    }
 }
 
 fn green_name_is(green: &rowan::GreenNodeData, name: &str) -> bool {
@@ -8435,8 +8614,8 @@ pub fn annotation_arg(a: &ast::Annotation, element: &str) -> Option<SyntaxNode> 
     }
     nodes.into_iter().find_map(|n| {
         let pair = ast::AnnotationPair::cast(n)?;
-        let name = pair.name()?;
-        if ast::token_name(&name) != element {
+        let name = green_name_tok(pair.syntax())?;
+        if name.as_str() != element {
             return None;
         }
         pair.syntax().children().last()
@@ -8444,19 +8623,67 @@ pub fn annotation_arg(a: &ast::Annotation, element: &str) -> Option<SyntaxNode> 
 }
 
 pub fn last_ident(node: &SyntaxNode) -> Option<String> {
-    node.descendants_with_tokens()
-        .filter_map(|e| e.into_token())
-        .filter(|t| matches!(t.kind(), IDENT | UNDERSCORE))
-        .last()
-        .map(|t| ast::token_name(&t).to_string())
+    fn walk(green: &rowan::GreenNodeData, depth: u32) -> Option<String> {
+        if depth != 0 && depth & 0xff == 0 {
+            return stacker::maybe_grow(128 * 1024, 8 * 1024 * 1024, || walk_inner(green, depth));
+        }
+        walk_inner(green, depth)
+    }
+    fn walk_inner(green: &rowan::GreenNodeData, depth: u32) -> Option<String> {
+        for child in green.children().rev() {
+            match child {
+                rowan::NodeOrToken::Node(n) => {
+                    if let Some(found) = walk(n, depth + 1) {
+                        return Some(found);
+                    }
+                }
+                rowan::NodeOrToken::Token(t) => {
+                    if matches!(
+                        merapi_syntax::SyntaxKind::from_raw(t.kind().0),
+                        IDENT | UNDERSCORE
+                    ) {
+                        return Some(
+                            merapi_syntax::literals::identifier_text(t.text()).into_owned(),
+                        );
+                    }
+                }
+            }
+        }
+        None
+    }
+    let green = node.green();
+    walk(&green, 0)
 }
 
 pub fn ident_segments(node: &SyntaxNode) -> Vec<String> {
-    node.descendants_with_tokens()
-        .filter_map(|e| e.into_token())
-        .filter(|t| matches!(t.kind(), IDENT | UNDERSCORE))
-        .map(|t| ast::token_name(&t).to_string())
-        .collect()
+    fn walk(green: &rowan::GreenNodeData, out: &mut Vec<String>, depth: u32) {
+        if depth != 0 && depth & 0xff == 0 {
+            stacker::maybe_grow(128 * 1024, 8 * 1024 * 1024, || {
+                walk_inner(green, out, depth)
+            });
+            return;
+        }
+        walk_inner(green, out, depth);
+    }
+    fn walk_inner(green: &rowan::GreenNodeData, out: &mut Vec<String>, depth: u32) {
+        for child in green.children() {
+            match child {
+                rowan::NodeOrToken::Node(n) => walk(n, out, depth + 1),
+                rowan::NodeOrToken::Token(t) => {
+                    if matches!(
+                        merapi_syntax::SyntaxKind::from_raw(t.kind().0),
+                        IDENT | UNDERSCORE
+                    ) {
+                        out.push(merapi_syntax::literals::identifier_text(t.text()).into_owned());
+                    }
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let green = node.green();
+    walk(&green, &mut out, 0);
+    out
 }
 
 impl Sources {
@@ -8473,10 +8700,7 @@ impl Sources {
             let Some(name) = a.name() else {
                 continue;
             };
-            let segments: Vec<String> = name
-                .segments()
-                .map(|t| ast::token_name(&t).to_string())
-                .collect();
+            let segments = green_name_texts(name.syntax());
             let Some(c) = scope.resolve_dotted(&segments, a.syntax()) else {
                 continue;
             };
@@ -8803,7 +9027,13 @@ impl TypeScope<'_> {
             }
         }
         let package = self.sources.files[self.file_index].package;
-        let mut internal = String::with_capacity(package.as_str().len() + 1 + name.len());
+        let mut internal = LookupBuf::take();
+        internal.clear();
+        let needed = package.as_str().len() + 1 + name.len();
+        if internal.capacity() < needed {
+            let extra = needed.saturating_sub(internal.len());
+            internal.reserve_exact(extra);
+        }
         if !package.as_str().is_empty() {
             internal.push_str(package.as_str());
             internal.push('/');
@@ -10796,7 +11026,7 @@ impl TypeScope<'_> {
         let token = green_name_tok(ct.syntax());
         let resolved = self.resolve_generic_class_inner(ct, token.as_ref(), diagnostics, denied);
         self.report_indirect_missing(ct, &resolved.0);
-        let name = token.as_ref().map(|t| t.text.as_str());
+        let name = token.as_ref().map(|t| t.as_str());
         let restricted = match name {
             Some("yield") => self.sources.options.source >= 14,
             Some("var") => self.sources.options.source >= 10,
@@ -10825,7 +11055,7 @@ impl TypeScope<'_> {
             }
             diagnostics.push(
                 Diagnostic::error(messages::ILLEGAL_REF_TO_RESTRICTED_TYPE)
-                    .arg(tok.text.clone())
+                    .arg(tok.as_str().to_string())
                     .at(node_span(self.file_id(), pos, ct.syntax())),
             );
             return (Type::Error, false);
@@ -11701,15 +11931,7 @@ impl TypeScope<'_> {
         let name_tok = match token {
             Some(tok) => Some(tok),
             None => {
-                fallback_name = ct
-                    .syntax()
-                    .children()
-                    .find_map(ast::NameExpr::cast)
-                    .and_then(|n| n.name())
-                    .map(|tok| NameTok {
-                        text: ast::token_name(&tok).into_owned(),
-                        range: tok.text_range(),
-                    });
+                fallback_name = green_name_expr_tok(ct.syntax());
                 fallback_name.as_ref()
             }
         };
@@ -11719,7 +11941,7 @@ impl TypeScope<'_> {
                 let Some(tok) = name_tok else {
                     return (Type::Error, false);
                 };
-                let name = tok.text.as_str();
+                let name = tok.as_str();
                 match self.lookup_type(name, ct.syntax()) {
                     Lookup::TypeVar(var, static_error) => {
                         if static_error {
@@ -11757,7 +11979,7 @@ impl TypeScope<'_> {
                     {
                         if !self.same_package_class(c) {
                             diagnostics.push(self.cant_resolve_unqualified(
-                                tok.text.clone(),
+                                tok.as_str().to_string(),
                                 Span::new(self.file_id(), tok.range),
                             ));
                         }
@@ -11769,7 +11991,7 @@ impl TypeScope<'_> {
                             && self.ecj_flat_name(name).is_some() =>
                     {
                         diagnostics.push(self.ecj_flat_name_error(
-                            tok.text.clone(),
+                            tok.as_str().to_string(),
                             ct.syntax(),
                             Span::new(self.file_id(), tok.range),
                         ));
@@ -11777,7 +11999,7 @@ impl TypeScope<'_> {
                     }
                     Lookup::Found(c) if self.javac_flat_name_rejected(c, name) => {
                         diagnostics.push(self.cant_resolve_unqualified(
-                            tok.text.clone(),
+                            tok.as_str().to_string(),
                             Span::new(self.file_id(), tok.range),
                         ));
                         self.resolve_javac_error_args(ct, diagnostics, strip_args);
@@ -11831,7 +12053,7 @@ impl TypeScope<'_> {
                     self.resolve_javac_error_args(ct, diagnostics, strip_args);
                     return (Type::Error, false);
                 };
-                let name = tok.text.as_str();
+                let name = tok.as_str();
                 let via_type_var = matches!(qt, Type::TypeVar(_));
                 let qual_name = q
                     .name()
@@ -12517,76 +12739,72 @@ impl TypeScope<'_> {
         allow_package: bool,
     ) -> TypeOrPackage {
         let file = self.file_id();
-        let Some(name_tok) = ct.name().or_else(|| {
-            ct.syntax()
-                .children()
-                .find_map(ast::NameExpr::cast)
-                .and_then(|n| n.name())
-        }) else {
+        let Some(name_tok) =
+            green_name_tok(ct.syntax()).or_else(|| green_name_expr_tok(ct.syntax()))
+        else {
             return TypeOrPackage::Missing;
         };
-        let name = ast::token_name(&name_tok).to_string();
-        let dot = first_token(ct.syntax(), DOT);
+        let name = name_tok.as_str();
+        let name_span = Span::new(file, name_tok.range);
         match ct.qualifier() {
-            None => match self.lookup_type(&name, ct.syntax()) {
+            None => match self.lookup_type(name, ct.syntax()) {
                 Lookup::Found(c) if STATIC_TYPE_ERROR.with(|e| e.take()) == Some(c) => {
                     diagnostics.push(
                         Diagnostic::error(messages::NON_STATIC_CLASS)
                             .arg(if self.sources.options.ecj.active {
-                                name.clone()
+                                name.to_string()
                             } else {
                                 self.sources.canonical_name(self.model, c)
                             })
-                            .at(token_span(file, &name_tok)),
+                            .at(name_span),
                     );
                     TypeOrPackage::Missing
                 }
-                Lookup::Found(c) if self.erroneous_simple(&name, c) => {
+                Lookup::Found(c) if self.erroneous_simple(name, c) => {
                     if !self.same_package_class(c) {
                         diagnostics
-                            .push(self.cant_resolve_unqualified(name, token_span(file, &name_tok)));
+                            .push(self.cant_resolve_unqualified(name.to_string(), name_span));
                     }
                     TypeOrPackage::Missing
                 }
                 Lookup::Found(_) | Lookup::NotFound
-                    if self.sources.options.ecj.active && self.ecj_flat_name(&name).is_some() =>
+                    if self.sources.options.ecj.active && self.ecj_flat_name(name).is_some() =>
                 {
                     diagnostics.push(self.ecj_flat_name_error(
-                        name,
+                        name.to_string(),
                         ct.syntax(),
-                        token_span(file, &name_tok),
+                        name_span,
                     ));
                     TypeOrPackage::Missing
                 }
-                Lookup::Found(c) if self.javac_flat_name_rejected(c, &name) => {
-                    diagnostics
-                        .push(self.cant_resolve_unqualified(name, token_span(file, &name_tok)));
+                Lookup::Found(c) if self.javac_flat_name_rejected(c, name) => {
+                    diagnostics.push(self.cant_resolve_unqualified(name.to_string(), name_span));
                     TypeOrPackage::Missing
                 }
                 Lookup::Found(c) => TypeOrPackage::Type(c),
                 Lookup::Erroneous => TypeOrPackage::Missing,
                 Lookup::Ambiguous(..) | Lookup::NotFound if allow_package => {
-                    TypeOrPackage::Package(name)
+                    TypeOrPackage::Package(name.to_string())
                 }
                 Lookup::Ambiguous(a, b) => {
                     let d = self
                         .sources
-                        .ambiguity_args(self.model, &name, a, b)
+                        .ambiguity_args(self.model, name, a, b)
                         .into_iter()
                         .fold(Diagnostic::error(messages::REF_AMBIGUOUS), Diagnostic::arg);
-                    diagnostics.push(d.at(token_span(file, &name_tok)));
+                    diagnostics.push(d.at(name_span));
                     TypeOrPackage::Missing
                 }
                 _ => {
-                    diagnostics
-                        .push(self.cant_resolve_unqualified(name, token_span(file, &name_tok)));
+                    diagnostics.push(self.cant_resolve_unqualified(name.to_string(), name_span));
                     TypeOrPackage::Missing
                 }
             },
             Some(q) => {
-                let at = match &dot {
-                    Some(d) => span(file, d.text_range().start(), ct.syntax().text_range().end()),
-                    None => token_span(file, &name_tok),
+                let dot = green_token_range(ct.syntax(), |k| k == DOT);
+                let at = match dot {
+                    Some(d) => span(file, d.start(), ct.syntax().text_range().end()),
+                    None => name_span,
                 };
                 match self.type_or_package(&q, diagnostics, true) {
                     TypeOrPackage::Denied(owner, _) => TypeOrPackage::Denied(owner, false),
@@ -12600,7 +12818,7 @@ impl TypeScope<'_> {
                         TypeOrPackage::Missing
                     }
                     TypeOrPackage::Type(owner) => {
-                        let found = self.member_type(owner, &name);
+                        let found = self.member_type(owner, name);
                         if let Some(c) = found
                             && self.erroneous_applies(c)
                         {
@@ -12630,7 +12848,7 @@ impl TypeScope<'_> {
                                                 .at(span(
                                                     file,
                                                     Self::class_type_span_start(ct),
-                                                    name_tok.text_range().end(),
+                                                    name_tok.range.end(),
                                                 )),
                                         );
                                     }
@@ -12676,11 +12894,8 @@ impl TypeScope<'_> {
                             return TypeOrPackage::Missing;
                         }
                         if nested && self.sources.options.ecj.active {
-                            let at_name = span(
-                                file,
-                                q.syntax().text_range().start(),
-                                name_tok.text_range().end(),
-                            );
+                            let at_name =
+                                span(file, q.syntax().text_range().start(), name_tok.range.end());
                             let missing_outer = found
                                 .filter(|&c| self.sources.class_index(c).is_none())
                                 .and_then(|c| self.model.complete(c).ok())
@@ -12757,7 +12972,7 @@ impl TypeScope<'_> {
                                     span(
                                         file,
                                         q.syntax().text_range().start(),
-                                        name_tok.text_range().end(),
+                                        name_tok.range.end(),
                                     )
                                 } else {
                                     at
@@ -12785,10 +13000,8 @@ impl TypeScope<'_> {
                             self.sources.files.iter().any(|f| {
                                 f.package.as_str() == package && f.module == file_data.module
                             });
-                        let package_at = match first_token(q.syntax(), DOT) {
-                            Some(d) => {
-                                span(file, d.text_range().start(), q.syntax().text_range().end())
-                            }
+                        let package_at = match green_token_range(q.syntax(), |k| k == DOT) {
+                            Some(d) => span(file, d.start(), q.syntax().text_range().end()),
                             None => span(
                                 file,
                                 q.syntax().text_range().start(),
@@ -12830,7 +13043,7 @@ impl TypeScope<'_> {
                                         .at(span(
                                             file,
                                             Self::class_type_span_start(ct),
-                                            name_tok.text_range().end(),
+                                            name_tok.range.end(),
                                         )),
                                 );
                             }

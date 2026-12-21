@@ -102,6 +102,10 @@ impl<'a> Lexed<'a> {
         }
     }
 
+    pub(crate) fn raw_tokens(&self) -> &[(u32, SyntaxKind, SyntaxKind)] {
+        &self.tokens
+    }
+
     pub(crate) fn recycle(self) {
         let mut tokens = self.tokens;
         tokens.clear();

@@ -808,23 +808,39 @@ fn ctor_call_from(p: &mut Parser<'_>, cm: CompletedMarker) -> CompletedMarker {
     done
 }
 
-enum Chain {
-    One(CompletedMarker),
-    Many(Vec<CompletedMarker>),
+struct Chain {
+    inline: [CompletedMarker; 4],
+    len: usize,
+    extra: Option<Vec<CompletedMarker>>,
 }
 
 impl Chain {
+    fn new(first: CompletedMarker) -> Chain {
+        Chain {
+            inline: [first; 4],
+            len: 1,
+            extra: None,
+        }
+    }
+
     fn push(&mut self, cm: CompletedMarker) {
-        match self {
-            Chain::One(first) => *self = Chain::Many(vec![*first, cm]),
-            Chain::Many(v) => v.push(cm),
+        if let Some(v) = &mut self.extra {
+            v.push(cm);
+        } else if self.len < self.inline.len() {
+            self.inline[self.len] = cm;
+            self.len += 1;
+        } else {
+            let mut v = Vec::with_capacity(self.inline.len() * 2);
+            v.extend_from_slice(&self.inline[..self.len]);
+            v.push(cm);
+            self.extra = Some(v);
         }
     }
 
     fn iter_mut(&mut self) -> &mut [CompletedMarker] {
-        match self {
-            Chain::One(cm) => std::slice::from_mut(cm),
-            Chain::Many(v) => v,
+        match &mut self.extra {
+            Some(v) => v,
+            None => &mut self.inline[..self.len],
         }
     }
 }
@@ -839,7 +855,7 @@ fn name_chain(p: &mut Parser<'_>, type_allowed: bool) -> CompletedMarker {
     let m = p.start();
     ident_or_error(p);
     let mut cm = m.complete(p, NAME_EXPR);
-    let mut chain = Chain::One(cm);
+    let mut chain = Chain::new(cm);
     loop {
         match p.current() {
             L_BRACK => {

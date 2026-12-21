@@ -388,7 +388,7 @@ pub fn method_with<'a>(
             let Some(tok) = crate::enter::green_name_tok(p.syntax()) else {
                 continue;
             };
-            let name = Symbol::intern(&tok.text);
+            let name = Symbol::intern(tok.as_str());
             let at = node_span(cx.file, tok.range.start(), p.syntax());
             let pmods = p.modifiers();
             attr.deprecated_no_effect(pmods.as_ref(), at);

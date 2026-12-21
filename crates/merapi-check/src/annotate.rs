@@ -225,17 +225,31 @@ fn separates(kind: DeclKind) -> bool {
     )
 }
 
-fn targets(cx: &ClassCx<'_>, c: ClassId) -> Option<Vec<Symbol>> {
+fn targets<'a>(cx: &ClassCx<'a>, c: ClassId) -> Option<&'a [Symbol]> {
     cx.model
         .complete(c)
         .ok()
-        .and_then(|i| i.annotation_meta.targets.as_ref().map(|t| t.to_vec()))
+        .and_then(|i| i.annotation_meta.targets.as_deref())
 }
 
-fn target_names(cx: &ClassCx<'_>, c: ClassId) -> Vec<String> {
+enum TargetSet<'a> {
+    Default,
+    Explicit(&'a [Symbol]),
+}
+
+impl TargetSet<'_> {
+    fn any(&self, pred: impl Fn(&str) -> bool) -> bool {
+        match self {
+            TargetSet::Default => DEFAULT_TARGETS.iter().any(|t| pred(t)),
+            TargetSet::Explicit(list) => list.iter().any(|t| pred(t.as_str())),
+        }
+    }
+}
+
+fn target_set<'a>(cx: &ClassCx<'a>, c: ClassId) -> TargetSet<'a> {
     match targets(cx, c) {
-        Some(t) => t.iter().map(|s| s.as_str().to_string()).collect(),
-        None => DEFAULT_TARGETS.iter().map(|s| s.to_string()).collect(),
+        Some(t) => TargetSet::Explicit(t),
+        None => TargetSet::Default,
     }
 }
 
@@ -276,12 +290,9 @@ impl Attr<'_, '_> {
 
     pub(crate) fn resolve_annotation_type(&mut self, a: &ast::Annotation) -> Option<ClassId> {
         let name = a.name()?;
-        let tokens: Vec<_> = name.segments().collect();
-        let segments: Vec<String> = tokens
-            .iter()
-            .map(|t| ast::token_name(t).to_string())
-            .collect();
-        let ranges: Vec<merapi_span::TextRange> = tokens.iter().map(|t| t.text_range()).collect();
+        let segments = crate::enter::green_name_texts(name.syntax());
+        let ranges = crate::enter::green_name_ranges(name.syntax());
+        let first_range = *ranges.first()?;
         let parent = a.syntax().parent();
         let on_type_param = parent
             .as_ref()
@@ -323,11 +334,7 @@ impl Attr<'_, '_> {
                     .scope
                     .ecj_declaration_type_var(&segments[0], a.syntax()))
         {
-            let at = crate::enter::span(
-                self.cx.file,
-                tokens[0].text_range().start(),
-                tokens[0].text_range().end(),
-            );
+            let at = crate::enter::span(self.cx.file, first_range.start(), first_range.end());
             self.error(messages::NON_STATIC_TYPE_VAR, at, &[segments[0].clone()]);
             return None;
         }
@@ -351,7 +358,7 @@ impl Attr<'_, '_> {
                         .any(|p| p.name().is_some_and(|t| ast::token_name(&t) == segments[0]))
                 });
             if is_method_param {
-                let at = node_span(self.cx.file, tokens[0].text_range().start(), name.syntax());
+                let at = node_span(self.cx.file, first_range.start(), name.syntax());
                 self.error(messages::NOT_ANNOTATION_TYPE, at, &[segments[0].clone()]);
                 return None;
             }
@@ -359,30 +366,29 @@ impl Attr<'_, '_> {
         if !declaration_annotation {
             match self.scope.ecj_type_var_path(&segments, &ranges, a.syntax()) {
                 crate::enter::EcjTypeVarPath::Unbounded(var) => {
-                    let at = node_span(self.cx.file, tokens[0].text_range().start(), name.syntax());
+                    let at = node_span(self.cx.file, first_range.start(), name.syntax());
                     self.error(messages::ILLEGAL_ACCESS_FROM_TYPE_VARIABLE, at, &[var]);
                     return None;
                 }
                 crate::enter::EcjTypeVarPath::Missing { shown, end } => {
-                    let at = crate::enter::span(self.cx.file, tokens[0].text_range().start(), end);
+                    let at = crate::enter::span(self.cx.file, first_range.start(), end);
                     self.error(messages::CANT_RESOLVE_TYPE, at, &[shown]);
                     return None;
                 }
                 crate::enter::EcjTypeVarPath::Ambiguous { shown, end } => {
-                    let at = crate::enter::span(self.cx.file, tokens[0].text_range().start(), end);
+                    let at = crate::enter::span(self.cx.file, first_range.start(), end);
                     self.error(messages::AMBIGUOUS_TYPE, at, &[shown]);
                     return None;
                 }
                 crate::enter::EcjTypeVarPath::NotVisible { shown, end, .. } => {
-                    let at = crate::enter::span(self.cx.file, tokens[0].text_range().start(), end);
+                    let at = crate::enter::span(self.cx.file, first_range.start(), end);
                     self.error(messages::ECJ_TYPE_NOT_VISIBLE, at, &[shown]);
                     return None;
                 }
                 crate::enter::EcjTypeVarPath::Resolved(c, shown) => {
                     let class = c.class_id()?;
                     if !self.is_annotation_type(class) {
-                        let at =
-                            node_span(self.cx.file, tokens[0].text_range().start(), name.syntax());
+                        let at = node_span(self.cx.file, first_range.start(), name.syntax());
                         self.error(messages::NOT_ANNOTATION_TYPE, at, &[shown]);
                         return None;
                     }
@@ -394,23 +400,23 @@ impl Attr<'_, '_> {
         if let Some(c) = self.scope.resolve_dotted(&segments, a.syntax()) {
             if !ecj
                 && crate::enter::is_bad_class_file(self.model(), c)
-                && let Some(d) = self.bad_annotation_class(a, c, &segments, &tokens, &name)
+                && let Some(d) = self.bad_annotation_class(a, c, &segments, first_range, &name)
             {
                 self.diags.push(d);
                 return None;
             }
             if ecj && self.scope.inaccessible_member_type(&Type::class(c)) {
-                let at = node_span(self.cx.file, tokens[0].text_range().start(), name.syntax());
+                let at = node_span(self.cx.file, first_range.start(), name.syntax());
                 self.error(messages::ECJ_TYPE_NOT_VISIBLE, at, &[segments.join(".")]);
             }
             return Some(c);
         }
-        let first = tokens.first()?;
+        let first = first_range.start();
         let file = self.cx.file;
         if let crate::enter::Lookup::Ambiguous(c1, c2) =
             self.scope.lookup_type(&segments[0], a.syntax())
         {
-            let at = node_span(file, first.text_range().start(), name.syntax());
+            let at = node_span(file, first, name.syntax());
             let args = self
                 .cx
                 .sources
@@ -419,11 +425,10 @@ impl Attr<'_, '_> {
             return None;
         }
         if segments.len() == 1 {
-            let at = node_span(file, first.text_range().start(), name.syntax());
+            let at = node_span(file, first, name.syntax());
             let (key, args) = self.cant_resolve_annotation(a, &segments[0]);
             self.error(key, at, &args);
         } else if self.cx.sources.options.ecj.active {
-            let ranges: Vec<TextRange> = tokens.iter().map(|t| t.text_range()).collect();
             if let Some((shown, at)) =
                 self.scope
                     .ecj_missing_annotation_type(&segments, &ranges, a.syntax())
@@ -431,14 +436,9 @@ impl Attr<'_, '_> {
                 self.error(messages::CANT_RESOLVE_TYPE_NO_LOCATION, at, &[shown]);
             }
         } else {
-            let dot = name
-                .syntax()
-                .children_with_tokens()
-                .filter_map(|e| e.into_token())
-                .filter(|t| t.kind() == DOT)
-                .last()
-                .map(|t| t.text_range().start())
-                .unwrap_or_else(|| first.text_range().start());
+            let dot = crate::enter::green_token_range_last(name.syntax(), |k| k == DOT)
+                .map(|r| r.start())
+                .unwrap_or(first);
             let at = node_span(file, dot, name.syntax());
             let prefix = segments[..segments.len() - 1].join(".");
             self.error(messages::PACKAGE_DOES_NOT_EXIST, at, &[prefix]);
@@ -451,19 +451,14 @@ impl Attr<'_, '_> {
         a: &ast::Annotation,
         c: ClassId,
         segments: &[String],
-        tokens: &[merapi_syntax::SyntaxToken],
+        first_range: TextRange,
         name: &ast::Name,
     ) -> Option<Diagnostic> {
         let file = self.cx.file;
         let model = self.model();
         if segments.len() > 1 {
-            let dot = name
-                .syntax()
-                .children_with_tokens()
-                .filter_map(|e| e.into_token())
-                .filter(|t| t.kind() == DOT)
-                .last()?;
-            let at = node_span(file, dot.text_range().start(), name.syntax());
+            let dot = crate::enter::green_token_range_last(name.syntax(), |k| k == DOT)?;
+            let at = node_span(file, dot.start(), name.syntax());
             let sources = self.cx.sources;
             return crate::enter::bad_member_class_file(
                 model,
@@ -473,7 +468,7 @@ impl Attr<'_, '_> {
                 |outer| sources.location(model, outer),
             );
         }
-        let at = node_span(file, tokens.first()?.text_range().start(), name.syntax());
+        let at = node_span(file, first_range.start(), name.syntax());
         let simple = Symbol::intern(&segments[0]);
         let single = self
             .cx
@@ -592,15 +587,15 @@ impl Attr<'_, '_> {
             let (name, name_pos, value) = if elided {
                 (Symbol::intern("value"), start(arg), arg.clone())
             } else if let Some(pair) = ast::AnnotationPair::cast(arg.clone()) {
-                let Some(tok) = pair.name() else {
+                let Some(name_tok) = crate::enter::green_name_tok(pair.syntax()) else {
                     continue;
                 };
                 let Some(value) = pair.syntax().children().last() else {
                     continue;
                 };
                 (
-                    Symbol::intern(&ast::token_name(&tok)),
-                    tok.text_range().start(),
+                    Symbol::intern(name_tok.as_str()),
+                    name_tok.range.start(),
                     value,
                 )
             } else {
@@ -987,17 +982,17 @@ impl Attr<'_, '_> {
             let Some(compound) = self.compound(&a, None) else {
                 continue;
             };
-            let names = target_names(self.cx, compound.ty);
-            let mut is_decl = names.iter().any(|t| decl_applicable(t, kind));
-            let mut is_type = names.iter().any(|t| t == "TYPE_USE") && type_use_applicable(kind);
+            let names = target_set(self.cx, compound.ty);
+            let mut is_decl = names.any(|t| decl_applicable(t, kind));
+            let mut is_type = names.any(|t| t == "TYPE_USE") && type_use_applicable(kind);
             if !separates(kind) && is_type {
                 is_decl = true;
                 is_type = false;
             }
             if kind == DeclKind::RecordComponent {
-                let applies = names.iter().any(|t| {
+                let applies = names.any(|t| {
                     matches!(
-                        t.as_str(),
+                        t,
                         "FIELD" | "PARAMETER" | "METHOD" | "TYPE_USE" | "RECORD_COMPONENT"
                     )
                 });
@@ -1058,12 +1053,11 @@ impl Attr<'_, '_> {
             if let Some(container) = self.repeated_container(&group, kind, element, None) {
                 let first = group[0];
                 containers.push((container.ty, first.pos, first.node.clone()));
-                let names = target_names(self.cx, container.ty);
-                let c_decl = names.iter().any(|t| decl_applicable(t, kind))
-                    || (!separates(kind) && names.iter().any(|t| t == "TYPE_USE"));
-                let c_type = separates(kind)
-                    && names.iter().any(|t| t == "TYPE_USE")
-                    && type_use_applicable(kind);
+                let names = target_set(self.cx, container.ty);
+                let c_decl = names.any(|t| decl_applicable(t, kind))
+                    || (!separates(kind) && names.any(|t| t == "TYPE_USE"));
+                let c_type =
+                    separates(kind) && names.any(|t| t == "TYPE_USE") && type_use_applicable(kind);
                 if first.is_decl && c_decl {
                     out.decl.push(container.clone());
                 }
@@ -1164,12 +1158,11 @@ impl Attr<'_, '_> {
         };
         let first = group[0];
         let at = self.span_at(first.pos, &first.node);
-        let names = target_names(self.cx, container);
+        let names = target_set(self.cx, container);
         match type_use {
             Some(type_param) => {
-                let applicable = names
-                    .iter()
-                    .any(|t| t == "TYPE_USE" || (type_param && t == "TYPE_PARAMETER"));
+                let applicable =
+                    names.any(|t| t == "TYPE_USE" || (type_param && t == "TYPE_PARAMETER"));
                 if !applicable && type_param {
                     self.error(
                         messages::INVALID_REPEATABLE_ANNOTATION_NOT_APPLICABLE,
@@ -1185,8 +1178,8 @@ impl Attr<'_, '_> {
                 }
             }
             None => {
-                let applicable = names.iter().any(|t| decl_applicable(t, kind))
-                    || (names.iter().any(|t| t == "TYPE_USE") && type_use_applicable(kind));
+                let applicable = names.any(|t| decl_applicable(t, kind))
+                    || (names.any(|t| t == "TYPE_USE") && type_use_applicable(kind));
                 if !applicable && kind != DeclKind::RecordComponent {
                     self.error(
                         messages::INVALID_REPEATABLE_ANNOTATION_NOT_APPLICABLE,
@@ -1343,7 +1336,7 @@ impl Attr<'_, '_> {
         }
         let mut out = Vec::new();
         if let Some(t) = ty
-            && t.syntax().descendants().any(|n| n.kind() == ANNOTATION)
+            && green_has_annotation(&t.syntax().green())
         {
             let mark = self.diags.len();
             let saved = self.no_static_fallback;
@@ -1413,7 +1406,7 @@ impl Attr<'_, '_> {
         let preceding = mods_annos;
         let preceding_nodes: Vec<SyntaxNode> =
             preceding.iter().map(|a| a.syntax().clone()).collect();
-        if preceding.is_empty() && !ty.syntax().descendants().any(|n| n.kind() == ANNOTATION) {
+        if preceding.is_empty() && !green_has_annotation(&ty.syntax().green()) {
             return (Vec::new(), 0);
         }
         let mut type_dims = 0usize;
@@ -1480,10 +1473,10 @@ impl Attr<'_, '_> {
         }
         let mut names: Vec<String> = Vec::new();
         for s in segs.iter().rev() {
-            let Some(tok) = s.name() else {
+            let Some(tok) = crate::enter::green_name_tok(s.syntax()) else {
                 return Vec::new();
             };
-            names.push(ast::token_name(&tok).to_string());
+            names.push(tok.as_str().to_string());
         }
         self.scope
             .resolve_dotted(&names, leaf_seg.syntax())
@@ -1497,16 +1490,12 @@ impl Attr<'_, '_> {
     }
 
     fn pure_type_use(&self, class: ClassId) -> bool {
-        targets(self.cx, class)
-            .is_some_and(|t| !t.is_empty() && t.iter().all(|n| n.as_str() == "TYPE_USE"))
+        matches!(targets(self.cx, class), Some(t) if !t.is_empty() && t.iter().all(|n| n.as_str() == "TYPE_USE"))
     }
 
     fn anno_class(&self, a: &ast::Annotation) -> Option<ClassId> {
         let name = a.name()?;
-        let segments: Vec<String> = name
-            .segments()
-            .map(|t| ast::token_name(&t).to_string())
-            .collect();
+        let segments = crate::enter::green_name_texts(name.syntax());
         self.scope.resolve_dotted(&segments, a.syntax())
     }
 
@@ -1676,10 +1665,7 @@ impl Attr<'_, '_> {
             let Some(name) = a.name() else {
                 continue;
             };
-            let segments: Vec<String> = name
-                .segments()
-                .map(|t| ast::token_name(&t).to_string())
-                .collect();
+            let segments = crate::enter::green_name_texts(name.syntax());
             let Some(c) = self.scope.resolve_dotted(&segments, a.syntax()) else {
                 continue;
             };
@@ -1700,7 +1686,7 @@ impl Attr<'_, '_> {
     fn type_use(&mut self, a: &ast::Annotation, type_param: bool) -> Option<Compound> {
         let c = self.compound(a, None)?;
         let found = targets(self.cx, c.ty);
-        let ok = match &found {
+        let ok = match found {
             Some(t) => t.iter().any(|n| {
                 n.as_str() == "TYPE_USE" || (type_param && n.as_str() == "TYPE_PARAMETER")
             }),
@@ -2101,6 +2087,9 @@ impl ClassCx<'_> {
         let Some(syntax) = syntax else {
             return Vec::new();
         };
+        if !green_has_annotation(&syntax.syntax().green()) {
+            return Vec::new();
+        }
         let mut out = Vec::new();
         let base = vec![(0u8, 0u8); dims];
         attr.inner_type_annotations(syntax, &strip_arrays(ty, dims), base, &mut out);
@@ -2119,6 +2108,9 @@ impl ClassCx<'_> {
         let Some(syntax) = syntax else {
             return Vec::new();
         };
+        if !green_has_annotation(&syntax.syntax().green()) {
+            return Vec::new();
+        }
         let depth = type_array_depth(Some(syntax));
         let mut out = Vec::new();
         let base = vec![(0u8, 0u8); dims];
@@ -2133,24 +2125,30 @@ impl ClassCx<'_> {
         tps: Option<ast::TypeParameters>,
         vars: &[merapi_model::TypeVarId],
         class: bool,
-        element: &str,
+        element: impl FnOnce() -> String,
     ) -> Vec<TypeCompound> {
         let mut out = Vec::new();
         let Some(tps) = tps else {
             return out;
         };
+        let mut make_element = Some(element);
+        let mut element: Option<String> = None;
         for (i, tp) in tps.params().enumerate() {
             let target = if class {
                 TypeTarget::ClassTypeParameter(i as u8)
             } else {
                 TypeTarget::MethodTypeParameter(i as u8)
             };
-            for c in attr.type_use_list(tp.annotations().collect(), true, element) {
-                out.push(TypeCompound {
-                    anno: c,
-                    target,
-                    path: Vec::new(),
-                });
+            let annos: Vec<ast::Annotation> = tp.annotations().collect();
+            if !annos.is_empty() {
+                let shown = element.get_or_insert_with(|| (make_element.take().unwrap())());
+                for c in attr.type_use_list(annos, true, shown.as_str()) {
+                    out.push(TypeCompound {
+                        anno: c,
+                        target,
+                        path: Vec::new(),
+                    });
+                }
             }
             let info = vars
                 .get(i)
@@ -2436,7 +2434,7 @@ fn collect_annotations(
             sources.decl_type_params(index),
             &info.type_params,
             true,
-            &cx.types.class_symbol(cx.class),
+            || cx.types.class_symbol(cx.class),
         );
         attr.class_header = false;
         let (superclass, interfaces): (Option<ast::Type>, Vec<ast::Type>) = match d {
@@ -2500,7 +2498,7 @@ fn collect_annotations(
     }
     let members = cx.members();
     let header = cx.header;
-    let constants = sources.enum_constants(index);
+    let mut constants: Option<Vec<ast::EnumConstant>> = None;
     for (fi, source) in header.fields.iter().enumerate() {
         let Some(finfo) = info.fields.get(fi) else {
             continue;
@@ -2509,6 +2507,7 @@ fn collect_annotations(
         let mut raw: Option<(ast::Type, usize, Option<ast::VariableDeclarator>)> = None;
         let mut field_decls: Option<Vec<ast::VariableDeclarator>> = None;
         let (mods, syntax, decl_node, pos, kind) = if member == usize::MAX {
+            let constants = constants.get_or_insert_with(|| sources.enum_constants(index));
             let Some(c) = constants.get(declarator) else {
                 continue;
             };
@@ -2528,18 +2527,23 @@ fn collect_annotations(
             let Some(ast::Member::FieldDecl(f)) = members.get(member) else {
                 continue;
             };
-            let declarators: Vec<ast::VariableDeclarator> = f.declarators().collect();
-            let d = declarators.get(declarator).cloned();
+            let d = if f.declarators().count() == 1 {
+                f.declarators().next()
+            } else {
+                let declarators: Vec<ast::VariableDeclarator> = f.declarators().collect();
+                let d = declarators.get(declarator).cloned();
+                field_decls = Some(declarators);
+                d
+            };
             let pos = d
                 .as_ref()
-                .and_then(|d| d.name())
-                .map(|t| t.text_range().start())
+                .and_then(|d| crate::enter::green_name_tok(d.syntax()))
+                .map(|t| t.range.start())
                 .unwrap_or_else(|| start(f.syntax()));
             let dims = d.as_ref().map_or(0, |d| d.dims());
             let f_ty = f.ty();
             let syntax = if dims > 0 { None } else { f_ty.clone() };
             raw = f_ty.map(|t| (t, dims, d.clone()));
-            field_decls = Some(declarators);
             (
                 f.modifiers(),
                 syntax,
@@ -2609,10 +2613,6 @@ fn collect_annotations(
             ast::Member::CompactConstructorDecl(d) => (d.modifiers(), None, d.syntax().clone()),
             _ => continue,
         };
-        let method_params: Vec<ast::Parameter> = params_list
-            .as_ref()
-            .map(|list| list.params().collect())
-            .unwrap_or_default();
         let extra_dims = match m {
             ast::Member::MethodDecl(d) => d.extra_dims(),
             _ => 0,
@@ -2644,7 +2644,6 @@ fn collect_annotations(
                 void: matches!(minfo.ret, Type::Void),
             }
         };
-        let shown = member_display(cx, minfo.name, &minfo.params);
         let pos = start(&node);
         let mut list: Vec<ast::Annotation> = mods
             .as_ref()
@@ -2655,6 +2654,11 @@ fn collect_annotations(
                 .into_iter()
                 .filter_map(ast::Annotation::cast),
         );
+        let shown = if list.is_empty() {
+            String::new()
+        } else {
+            member_display(cx, minfo.name, &minfo.params)
+        };
         let a = attr.annotate_list(list, kind, &shown);
         let ret_ty = if ctor {
             Type::class(cx.class)
@@ -2689,12 +2693,13 @@ fn collect_annotations(
         if let Some((t, dims)) = &raw_ret {
             inner_ret.extend(cx.inner(attr, Some(t), &ret_ty, *dims, TypeTarget::Return));
         }
-        let element = format!(
-            "{}{}",
-            crate::check::type_params_prefix(&cx.types, &minfo.type_params),
-            member_display(cx, minfo.name, &minfo.params)
-        );
-        let tp_types = cx.type_parameters(attr, tparams, &minfo.type_params, false, &element);
+        let tp_types = cx.type_parameters(attr, tparams, &minfo.type_params, false, || {
+            format!(
+                "{}{}",
+                crate::check::type_params_prefix(&cx.types, &minfo.type_params),
+                member_display(cx, minfo.name, &minfo.params)
+            )
+        });
         let mut receiver_types = Vec::new();
         let mut receiver_inner = Vec::new();
         let mut param_elements: Vec<TypeCompound> = Vec::new();
@@ -2728,12 +2733,11 @@ fn collect_annotations(
             }
             let mut element_segments: Vec<Vec<TypeCompound>> = Vec::new();
             let mut rest_segments: Vec<Vec<TypeCompound>> = Vec::new();
-            for (i, p) in method_params.iter().enumerate() {
-                let name = crate::enter::green_name_tok(p.syntax())
-                    .map(|t| t.text)
-                    .unwrap_or_default();
+            for (i, p) in list.params().enumerate() {
+                let name_tok = crate::enter::green_name_tok(p.syntax());
+                let name = name_tok.as_ref().map_or("", |t| t.as_str());
                 let pmods = p.modifiers();
-                let pa = attr.annotate(pmods.as_ref(), DeclKind::Parameter, &name);
+                let pa = attr.annotate(pmods.as_ref(), DeclKind::Parameter, name);
                 let pty = minfo.params.get(i).cloned().unwrap_or(Type::Error);
                 let dims = p.dims();
                 let p_is_varargs = p.is_varargs();
@@ -2877,17 +2881,17 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
         let mut method = Vec::new();
         let mut param = Vec::new();
         for compound in &a.decl {
-            let names = target_names(cx, compound.ty);
-            if names.iter().any(|t| t == "RECORD_COMPONENT") {
+            let names = target_set(cx, compound.ty);
+            if names.any(|t| t == "RECORD_COMPONENT") {
                 constant_attr.push(compound.clone());
             }
-            if names.iter().any(|t| t == "FIELD") {
+            if names.any(|t| t == "FIELD") {
                 field.push(compound.clone());
             }
-            if names.iter().any(|t| t == "METHOD") {
+            if names.any(|t| t == "METHOD") {
                 method.push(compound.clone());
             }
-            if names.iter().any(|t| t == "PARAMETER") {
+            if names.any(|t| t == "PARAMETER") {
                 param.push(compound.clone());
             }
         }
@@ -2900,11 +2904,11 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
             a.decl
                 .iter()
                 .filter_map(|c| {
-                    let names = target_names(cx, c.ty);
+                    let names = target_set(cx, c.ty);
                     let only = ["FIELD", "METHOD", "PARAMETER"]
                         .iter()
-                        .any(|p| !names.iter().any(|t| t == p));
-                    (names.iter().any(|t| t == "TYPE_USE") && (report || !only || !qualified))
+                        .any(|p| !names.any(|t| t == *p));
+                    (names.any(|t| t == "TYPE_USE") && (report || !only || !qualified))
                         .then(|| (c.clone(), only))
                 })
                 .collect()
@@ -3317,16 +3321,27 @@ fn validate_repeatable(
             &[cname.clone(), shown.clone()],
         );
     }
-    let container_targets = target_names(cx, container);
-    let contained_targets = target_names(cx, contained);
-    let subset = container_targets.iter().all(|n2| {
-        contained_targets.iter().any(|n1| {
-            n1 == n2
-                || (n1 == "TYPE" && n2 == "ANNOTATION_TYPE")
-                || (n1 == "TYPE_USE"
-                    && matches!(n2.as_str(), "TYPE" | "ANNOTATION_TYPE" | "TYPE_PARAMETER"))
-        })
-    });
+    let container_targets = target_set(cx, container);
+    let contained_targets = target_set(cx, contained);
+    let subset = match &container_targets {
+        TargetSet::Default => DEFAULT_TARGETS.iter().all(|n2| {
+            contained_targets.any(|n1| {
+                n1 == *n2
+                    || (n1 == "TYPE" && *n2 == "ANNOTATION_TYPE")
+                    || (n1 == "TYPE_USE"
+                        && matches!(*n2, "TYPE" | "ANNOTATION_TYPE" | "TYPE_PARAMETER"))
+            })
+        }),
+        TargetSet::Explicit(list) => list.iter().all(|n2| {
+            let n2 = n2.as_str();
+            contained_targets.any(|n1| {
+                n1 == n2
+                    || (n1 == "TYPE" && n2 == "ANNOTATION_TYPE")
+                    || (n1 == "TYPE_USE"
+                        && matches!(n2, "TYPE" | "ANNOTATION_TYPE" | "TYPE_PARAMETER"))
+            })
+        }),
+    };
     if !subset {
         attr.error(
             messages::INVALID_REPEATABLE_ANNOTATION_INCOMPATIBLE_TARGET,

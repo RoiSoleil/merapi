@@ -92,6 +92,69 @@ fn children<N: AstNode>(node: &SyntaxNode) -> AstChildren<N> {
     }
 }
 
+struct RawTokenIter<'a> {
+    node: &'a SyntaxNode,
+    next_index: usize,
+    offset: TextSize,
+    pred: fn(u16) -> bool,
+}
+
+impl Iterator for RawTokenIter<'_> {
+    type Item = SyntaxToken;
+
+    fn next(&mut self) -> Option<SyntaxToken> {
+        if self.next_index == usize::MAX {
+            return None;
+        }
+        let node = self.node;
+        let green = node.green();
+        for (index, element) in green.children().enumerate().skip(self.next_index) {
+            let start = self.offset;
+            let len = element.text_len();
+            self.offset = start + len;
+            if let rowan::NodeOrToken::Token(token) = element {
+                let raw = token.kind().0;
+                if (self.pred)(raw) {
+                    self.next_index = index + 1;
+                    if let Some(item) =
+                        child_token_at(node, index, SyntaxKind::from_raw(raw), start, len)
+                    {
+                        return Some(item);
+                    }
+                }
+            }
+        }
+        self.next_index = usize::MAX;
+        None
+    }
+}
+
+fn raw_tokens(node: &SyntaxNode, pred: fn(u16) -> bool) -> RawTokenIter<'_> {
+    RawTokenIter {
+        node,
+        next_index: 0,
+        offset: node.text_range().start(),
+        pred,
+    }
+}
+
+fn is_name_segment(raw: u16) -> bool {
+    raw == IDENT as u16 || raw == UNDERSCORE as u16
+}
+
+fn is_modifier_keyword(raw: u16) -> bool {
+    (raw >= ABSTRACT_KW as u16 && raw <= UNDERSCORE as u16)
+        || (raw >= EXPORTS_KW as u16 && raw <= NON_KW as u16)
+}
+
+fn is_template_fragment(raw: u16) -> bool {
+    raw == STRING_LITERAL as u16
+        || raw == TEXT_BLOCK as u16
+        || raw == TEMPLATE_BEGIN as u16
+        || raw == TEMPLATE_MID as u16
+        || raw == TEMPLATE_END as u16
+}
+
 fn child_element_at(
     node: &SyntaxNode,
     index: usize,
@@ -700,14 +763,7 @@ impl ProvidesDirective {
 
 impl Name {
     pub fn segments(&self) -> impl Iterator<Item = SyntaxToken> + '_ {
-        let mut children = self.syntax.children_with_tokens();
-        std::iter::from_fn(move || {
-            children.by_ref().find_map(|element| {
-                let token = element.into_token()?;
-                let raw = token.green().kind().0;
-                (raw == IDENT as u16 || raw == UNDERSCORE as u16).then_some(token)
-            })
-        })
+        raw_tokens(&self.syntax, is_name_segment)
     }
 
     pub fn text(&self) -> String {
@@ -735,16 +791,7 @@ impl Modifiers {
     }
 
     pub fn keywords(&self) -> impl Iterator<Item = SyntaxToken> + '_ {
-        let mut children = self.syntax.children_with_tokens();
-        std::iter::from_fn(move || {
-            children.by_ref().find_map(|element| {
-                let token = element.into_token()?;
-                let raw = token.green().kind().0;
-                ((raw >= ABSTRACT_KW as u16 && raw <= UNDERSCORE as u16)
-                    || (raw >= EXPORTS_KW as u16 && raw <= NON_KW as u16))
-                    .then_some(token)
-            })
-        })
+        raw_tokens(&self.syntax, is_modifier_keyword)
     }
 
     pub fn has(&self, kind: SyntaxKind) -> bool {
@@ -1635,16 +1682,23 @@ impl StringTemplate {
     }
 
     pub fn fragment_tokens(&self) -> Vec<SyntaxToken> {
-        self.syntax
-            .children_with_tokens()
-            .by_kind(|kind| {
-                matches!(
-                    kind,
-                    STRING_LITERAL | TEXT_BLOCK | TEMPLATE_BEGIN | TEMPLATE_MID | TEMPLATE_END
-                )
-            })
-            .filter_map(|e| e.into_token())
-            .collect()
+        let green = self.syntax.green();
+        let mut offset = self.syntax.text_range().start();
+        let mut out = Vec::new();
+        for (index, element) in green.children().enumerate() {
+            let len = element.text_len();
+            if let rowan::NodeOrToken::Token(token) = element {
+                let raw = token.kind().0;
+                if is_template_fragment(raw)
+                    && let Some(item) =
+                        child_token_at(&self.syntax, index, SyntaxKind::from_raw(raw), offset, len)
+                {
+                    out.push(item);
+                }
+            }
+            offset += len;
+        }
+        out
     }
 
     pub fn embedded(&self) -> Vec<Option<Expr>> {

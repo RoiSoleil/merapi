@@ -60,7 +60,8 @@ pub(crate) struct Input {
 
 impl Input {
     pub(crate) fn new(lexed: &Lexed<'_>) -> Input {
-        let n = lexed.len();
+        let raw = lexed.raw_tokens();
+        let n = raw.len();
         let capacity = n * 3 / 4 + 16;
         let mut tokens: Vec<InputToken> = if n <= INPUT_TOKEN_POOL_MAX {
             let mut tokens = INPUT_TOKENS
@@ -74,15 +75,14 @@ impl Input {
         } else {
             Vec::with_capacity(capacity)
         };
-        for i in 0..n {
-            let kind = lexed.kind(i);
+        for (i, &(_, kind, contextual)) in raw.iter().enumerate() {
             if kind.is_trivia() {
                 continue;
             }
             tokens.push(InputToken {
                 raw: i as u32,
                 kind,
-                contextual: lexed.contextual_kind(i),
+                contextual,
             });
         }
         Input {
@@ -1382,6 +1382,7 @@ type GreenElement = rowan::NodeOrToken<rowan::GreenNode, rowan::GreenToken>;
 const INTERNED_TOKEN_LEN: usize = 32;
 const NODE_CACHE_LEN: usize = 2048;
 const NODE_CACHE_MAX_CHILDREN: usize = 8;
+const NODE_CACHE_PROBES: usize = 8;
 const TOKEN_CACHE_LEN: usize = 2048;
 const WHITESPACE_CACHE_LEN: usize = 256;
 const FIXED_START: usize = ABSTRACT_KW as usize;
@@ -1579,7 +1580,7 @@ impl GreenSink {
         };
         let leaf = &self.children[first..];
         let count = leaf.len();
-        if count != 0 && count <= NODE_CACHE_MAX_CHILDREN {
+        if count <= NODE_CACHE_MAX_CHILDREN {
             let mut h = (kind as u64).wrapping_mul(0x9e3779b97f4a7c15);
             for element in leaf {
                 let ptr = match element {
@@ -1598,7 +1599,7 @@ impl GreenSink {
             let start = (h as usize) & (NODE_CACHE_LEN - 1);
             let mut insert_index = start;
             let mut hit = None;
-            for step in 0..4 {
+            for step in 0..NODE_CACHE_PROBES {
                 let index = (start + step) & (NODE_CACHE_LEN - 1);
                 if let Some(cached) = &self.cache.nodes[index] {
                     if self.cache.hashes[index] == h

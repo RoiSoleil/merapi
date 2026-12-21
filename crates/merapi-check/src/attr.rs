@@ -1611,10 +1611,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let decl = f.variable();
         let declarator = decl.as_ref().and_then(|d| d.declarators().next());
-        let name_tok = declarator.as_ref().and_then(|d| d.name());
+        let name_tok = declarator
+            .as_ref()
+            .and_then(|d| crate::enter::green_name_tok(d.syntax()));
         let marked = name_tok
             .as_ref()
-            .is_some_and(|t| self.find_local_marked(t.text_range().start()));
+            .is_some_and(|t| self.find_local_marked(t.range.start()));
         let declared = match decl.as_ref().and_then(|d| d.ty()) {
             Some(_) if marked => {
                 let ty = component.as_ref().map_or(Type::Error, |t| self.upward(t));
@@ -1718,7 +1720,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             if incompatible {
                 let at = match f.iterable() {
                     Some(e) => self.span_of(e.syntax()),
-                    None => node_span(self.cx.file, tok.text_range().start(), node),
+                    None => node_span(self.cx.file, tok.range.start(), node),
                 };
                 let key = if self.cx.sources.options.ecj.active {
                     messages::INCOMPATIBLE_TYPES_IN_FOREACH
@@ -1736,7 +1738,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             {
                 let at = match f.iterable() {
                     Some(e) => self.span_of(e.syntax()),
-                    None => node_span(self.cx.file, tok.text_range().start(), node),
+                    None => node_span(self.cx.file, tok.range.start(), node),
                 };
                 let suppressed = decl.as_ref().and_then(|d| d.modifiers()).is_some_and(|m| {
                     crate::lint::variable_suppressions(Some(&m))
@@ -1755,13 +1757,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let var = match &name_tok {
             Some(tok) => {
-                let name = Symbol::intern(&ast::token_name(tok));
-                let at = node_span(self.cx.file, tok.text_range().start(), node);
+                let name = Symbol::intern(tok.as_str());
+                let at = node_span(self.cx.file, tok.range.start(), node);
                 self.deprecated_no_effect(decl.as_ref().and_then(|d| d.modifiers()).as_ref(), at);
                 let id = self.declare_local(
                     name,
                     declared.clone(),
-                    tok.text_range().start(),
+                    tok.range.start(),
                     Some(at),
                     LocalInfo {
                         is_final,
@@ -1930,15 +1932,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         let is_var_decl = matches!(&ty_node, Some(ast::Type::ClassType(c)) if self.is_var_type(c));
         let mut decl_annos = Vec::new();
         if !self.speculative {
-            let name = decl
+            let name_tok = decl
                 .declarators()
                 .next()
-                .and_then(|d| d.name())
-                .map(|t| ast::token_name(&t).to_string())
-                .unwrap_or_default();
+                .and_then(|d| crate::enter::green_name_tok(d.syntax()));
+            let name = name_tok.as_ref().map_or("", |t| t.as_str());
             let kind = crate::annotate::DeclKind::Local { var: is_var_decl };
             let ty = if is_var_decl { None } else { ty_node.as_ref() };
-            decl_annos = self.body_annotations(decl.modifiers().as_ref(), ty, kind, &name);
+            decl_annos = self.body_annotations(decl.modifiers().as_ref(), ty, kind, name);
         }
         let diag_mark = self.diags.len();
         let base = match (&ty_node, is_var_decl) {
@@ -1960,11 +1961,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             .then(|| decl.declarators().last().map_or(0, |d| d.dims()));
         let mut merge_group = 0;
         for d in decl.declarators() {
-            let Some(name_tok) = d.name() else {
+            let Some(name_tok) = crate::enter::green_name_tok(d.syntax()) else {
                 continue;
             };
-            let name = Symbol::intern(&ast::token_name(&name_tok));
-            let name_pos = name_tok.text_range().start();
+            let name = Symbol::intern(name_tok.as_str());
+            let name_pos = name_tok.range.start();
             let at = node_span(self.cx.file, name_pos, d.syntax());
             let init_node = d.initializer();
             self.deprecated_no_effect(decl.modifiers().as_ref(), at);
@@ -3164,8 +3165,9 @@ pub fn attribute_with<'a>(
                                 .is_some_and(|t| matches!(t, ast::Type::VoidType(_)))
                     )
                 });
-        attr.validate_type_params(sources.decl_type_params(index));
-        attr.note_fused_bound_annotation_errors(sources.decl_type_params(index), target_void);
+        let type_params = sources.decl_type_params(index);
+        attr.validate_type_params(type_params.clone());
+        attr.note_fused_bound_annotation_errors(type_params, target_void);
         let (extends, implements) = match decl {
             ast::TypeDecl::ClassDecl(d) => (d.extends_clause(), d.implements_clause()),
             ast::TypeDecl::InterfaceDecl(d) => (d.extends_clause(), None),
@@ -3203,21 +3205,13 @@ pub fn attribute_with<'a>(
     let mut constant_inits = Vec::new();
     let mut init_order = Vec::new();
     let mut methods = Vec::new();
-    let field_of_member = |member: usize| -> Vec<usize> {
-        header
-            .fields
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| f.member == member)
-            .map(|(i, _)| i)
-            .collect()
-    };
     let method_of_member = |member: usize| -> Option<usize> {
         header
             .methods
             .iter()
             .position(|m| *m == MethodSource::Declared { member })
     };
+    let mut field_cursor = 0usize;
     let mut enum_constants = Vec::new();
     fields.extend(crate::records::component_fields(&cx));
     if header.record.is_some() {
@@ -3323,30 +3317,44 @@ pub fn attribute_with<'a>(
                     attr.validate_node(&t, true);
                     diagnostics.extend(attr.diags);
                 }
-                for fi in field_of_member(member_index) {
+                while field_cursor < header.fields.len()
+                    && (header.fields[field_cursor].member >= usize::MAX - 1
+                        || header.fields[field_cursor].member < member_index)
+                {
+                    field_cursor += 1;
+                }
+                let field_start = field_cursor;
+                while field_cursor < header.fields.len()
+                    && header.fields[field_cursor].member == member_index
+                {
+                    field_cursor += 1;
+                }
+                for fi in field_start..field_cursor {
                     let FieldSource { declarator, .. } = header.fields[fi];
                     let finfo = &info.fields[fi];
                     let d = f.declarators().nth(declarator);
                     let constant = crate::body::field_constant(&cx, fi);
                     let init = d.as_ref().and_then(|d| d.initializer());
                     let is_static = finfo.flags.contains(Flags::STATIC);
-                    let field_pos = d
+                    let name_tok = d
                         .as_ref()
-                        .and_then(|d| d.name())
-                        .map(|t| t.text_range().start())
+                        .and_then(|d| crate::enter::green_name_tok(d.syntax()));
+                    let field_pos = name_tok
+                        .as_ref()
+                        .map(|t| t.range.start())
                         .unwrap_or_else(|| start(f.syntax()));
                     let has_init = init.is_some();
                     {
                         let mut attr = Attr::new(&cx, is_static);
                         attr.suppress |= crate::lint::suppressions(f.modifiers().as_ref());
                         let at = attr.span_at(field_pos, f.syntax());
-                        if let Some(name) = d.as_ref().and_then(|d| d.name()) {
+                        if let Some(name) = &name_tok {
                             attr.check_field_hiding(
                                 merapi_model::FieldId {
                                     class: cx.class,
                                     index: fi as u32,
                                 },
-                                Span::new(cx.file, name.text_range()),
+                                Span::new(cx.file, name.range),
                             );
                         }
                         attr.lint_dep_ann(

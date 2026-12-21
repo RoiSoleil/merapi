@@ -339,37 +339,41 @@ pub fn text_block_checks(text: &str) -> (bool, bool) {
         return (false, false);
     }
     let opt_out = content.ends_with(['\n', '\r']);
-    let normalized = content.replace("\r\n", "\n").replace('\r', "\n");
-    let mut lines: Vec<Vec<char>> = normalized
-        .split('\n')
-        .map(|l| l.chars().collect())
-        .collect();
+    let normalized: std::borrow::Cow<'_, str> = if content.contains('\r') {
+        std::borrow::Cow::Owned(content.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        std::borrow::Cow::Borrowed(content)
+    };
+    let mut lines: Vec<&str> = normalized.split('\n').collect();
     while lines.last().is_some_and(|l| l.is_empty()) {
         lines.pop();
     }
-    let last: Vec<char> = lines.last().cloned().unwrap_or_default();
-    let as_str = |l: &[char]| l.iter().collect::<String>();
+    let last = lines.last().copied().unwrap_or("");
     let mut outdent = 0;
     if !opt_out {
-        outdent = indent_of(&as_str(&last));
+        outdent = indent_of(last);
         for line in &lines {
-            let line = as_str(line);
-            if !blank(&line) {
-                outdent = outdent.min(indent_of(&line));
+            if !blank(line) {
+                outdent = outdent.min(indent_of(line));
                 if outdent == 0 {
                     break;
                 }
             }
         }
     }
-    let start = &last[..outdent.min(last.len())];
+    let last_chars = last.chars().count();
+    let start_bytes = last
+        .char_indices()
+        .nth(outdent.min(last_chars))
+        .map_or(last.len(), |(i, _)| i);
+    let start = &last[..start_bytes];
     let mut inconsistent = false;
     let mut trailing = false;
     for line in &lines {
-        if !blank(&as_str(line)) && !line.starts_with(start) {
+        if !blank(line) && !line.starts_with(start) {
             inconsistent = true;
         }
-        if outdent < line.len() && line.last().is_some_and(|c| java_whitespace(*c)) {
+        if outdent < line.chars().count() && line.chars().last().is_some_and(java_whitespace) {
             trailing = true;
         }
     }
@@ -382,41 +386,79 @@ pub fn text_block_warnings(
     suppressible: bool,
 ) -> Vec<Diagnostic> {
     use merapi_syntax::SyntaxKind::{TEMPLATE_BEGIN, TEMPLATE_END, TEMPLATE_MID, TEXT_BLOCK};
-    let mut out = Vec::new();
-    let mut templates: Vec<Option<(merapi_syntax::SyntaxToken, String)>> = Vec::new();
-    let mut blocks: Vec<(merapi_syntax::SyntaxToken, String)> = Vec::new();
-    for t in root
-        .descendants_with_tokens()
-        .filter_map(|e| e.into_token())
-    {
-        match t.kind() {
-            TEXT_BLOCK => blocks.push((t.clone(), t.text().to_string())),
-            TEMPLATE_BEGIN => templates.push(t.text().starts_with("\"\"\"").then(|| {
-                let text = t.text().strip_suffix("\\{").unwrap_or(t.text());
-                (t.clone(), format!("{text}\\{{}}"))
-            })),
-            TEMPLATE_MID => {
-                if let Some(Some((_, text))) = templates.last_mut() {
-                    let part = t.text().strip_prefix('}').unwrap_or(t.text());
-                    text.push_str(part.strip_suffix("\\{").unwrap_or(part));
-                    text.push_str("\\{}");
+    fn walk(
+        green: &rowan::GreenNodeData,
+        offset: merapi_span::TextSize,
+        templates: &mut Vec<Option<(merapi_span::TextSize, String)>>,
+        blocks: &mut Vec<(merapi_span::TextSize, String)>,
+        depth: u32,
+    ) {
+        if depth != 0 && depth & 0xff == 0 {
+            stacker::maybe_grow(128 * 1024, 8 * 1024 * 1024, || {
+                walk_inner(green, offset, templates, blocks, depth)
+            });
+            return;
+        }
+        walk_inner(green, offset, templates, blocks, depth);
+    }
+    fn walk_inner(
+        green: &rowan::GreenNodeData,
+        offset: merapi_span::TextSize,
+        templates: &mut Vec<Option<(merapi_span::TextSize, String)>>,
+        blocks: &mut Vec<(merapi_span::TextSize, String)>,
+        depth: u32,
+    ) {
+        let mut pos = offset;
+        for child in green.children() {
+            match child {
+                rowan::NodeOrToken::Node(node) => {
+                    walk(node, pos, templates, blocks, depth + 1);
+                }
+                rowan::NodeOrToken::Token(token) => {
+                    let kind = merapi_syntax::SyntaxKind::from_raw(token.kind().0);
+                    let text = token.text();
+                    match kind {
+                        TEXT_BLOCK => blocks.push((pos, text.to_string())),
+                        TEMPLATE_BEGIN => templates.push(text.starts_with("\"\"\"").then(|| {
+                            let body = text.strip_suffix("\\{").unwrap_or(text);
+                            (pos, format!("{body}\\{{}}"))
+                        })),
+                        TEMPLATE_MID => {
+                            if let Some(Some((_, acc))) = templates.last_mut() {
+                                let part = text.strip_prefix('}').unwrap_or(text);
+                                acc.push_str(part.strip_suffix("\\{").unwrap_or(part));
+                                acc.push_str("\\{}");
+                            }
+                        }
+                        TEMPLATE_END => {
+                            if let Some(Some((first, mut acc))) = templates.pop() {
+                                acc.push_str(text.strip_prefix('}').unwrap_or(text));
+                                blocks.push((first, acc));
+                            }
+                        }
+                        _ => {}
+                    }
                 }
             }
-            TEMPLATE_END => {
-                if let Some(Some((first, mut text))) = templates.pop() {
-                    text.push_str(t.text().strip_prefix('}').unwrap_or(t.text()));
-                    blocks.push((first, text));
-                }
-            }
-            _ => {}
+            pos += child.text_len();
         }
     }
-    blocks.sort_by_key(|(t, _)| t.text_range().start());
-    for (t, text) in blocks {
+    let mut out = Vec::new();
+    let mut templates: Vec<Option<(merapi_span::TextSize, String)>> = Vec::new();
+    let mut blocks: Vec<(merapi_span::TextSize, String)> = Vec::new();
+    let green = root.green();
+    walk(
+        &green,
+        root.text_range().start(),
+        &mut templates,
+        &mut blocks,
+        0,
+    );
+    blocks.sort_by_key(|(start, _)| *start);
+    for (start, text) in blocks {
         let (inconsistent, trailing) =
             text_block_checks(&merapi_syntax::unicode::decode_unicode_escapes(&text));
-        let at =
-            merapi_span::Span::new(file, merapi_span::TextRange::empty(t.text_range().start()));
+        let at = merapi_span::Span::new(file, merapi_span::TextRange::empty(start));
         let keys = if suppressible {
             [
                 crate::lint_messages::INCONSISTENT_WHITE_SPACE_INDENTATION,
