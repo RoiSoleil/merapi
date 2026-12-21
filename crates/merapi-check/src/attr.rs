@@ -266,33 +266,86 @@ fn labels_loop(l: &ast::LabeledStmt) -> bool {
     )
 }
 
-pub(crate) fn start(node: &SyntaxNode) -> TextSize {
-    let green = node.green();
-    let mut current = &*green;
-    let mut pos = node.text_range().start();
+fn green_start(green: &rowan::GreenNodeData, base: TextSize) -> TextSize {
+    fn first_non_trivia(green: &rowan::GreenNodeData, offset: TextSize) -> Option<TextSize> {
+        fn go(green: &rowan::GreenNodeData, offset: TextSize, depth: u32) -> Option<TextSize> {
+            if depth != 0 && depth & 0xff == 0 {
+                return stacker::maybe_grow(128 * 1024, 8 * 1024 * 1024, || {
+                    go_inner(green, offset, depth)
+                });
+            }
+            go_inner(green, offset, depth)
+        }
+        fn go_inner(
+            green: &rowan::GreenNodeData,
+            mut offset: TextSize,
+            depth: u32,
+        ) -> Option<TextSize> {
+            for child in green.children() {
+                match child {
+                    rowan::NodeOrToken::Node(node) => {
+                        if let Some(pos) = go(node, offset, depth + 1) {
+                            return Some(pos);
+                        }
+                    }
+                    rowan::NodeOrToken::Token(token) => {
+                        if !SyntaxKind::from_raw(token.kind().0).is_trivia() {
+                            return Some(offset);
+                        }
+                    }
+                }
+                offset += child.text_len();
+            }
+            None
+        }
+        go(green, offset, 0)
+    }
+    let mut current = green;
+    let mut pos = base;
     'descend: loop {
         for child in current.children() {
             match child {
-                rowan::NodeOrToken::Node(n) if n.children().len() != 0 => {
-                    current = n;
+                rowan::NodeOrToken::Node(node) if node.children().len() != 0 => {
+                    current = node;
                     continue 'descend;
                 }
                 rowan::NodeOrToken::Node(_) => {}
-                rowan::NodeOrToken::Token(t) => {
-                    if !SyntaxKind::from_raw(t.kind().0).is_trivia() {
+                rowan::NodeOrToken::Token(token) => {
+                    if !SyntaxKind::from_raw(token.kind().0).is_trivia() {
                         return pos;
                     }
-                    pos += t.text_len();
+                    pos += token.text_len();
                 }
             }
         }
         break;
     }
-    node.descendants_with_tokens()
-        .filter_map(|e| e.into_token())
-        .find(|t| !t.kind().is_trivia())
-        .map(|t| t.text_range().start())
-        .unwrap_or_else(|| node.text_range().start())
+    first_non_trivia(green, base).unwrap_or(base)
+}
+
+pub(crate) fn start(node: &SyntaxNode) -> TextSize {
+    let base = node.text_range().start();
+    let green = node.green();
+    green_start(&green, base)
+}
+
+fn green_token_start(
+    green: &rowan::GreenNodeData,
+    base: TextSize,
+    pred: impl Fn(SyntaxKind) -> bool,
+) -> Option<TextSize> {
+    let mut offset = base;
+    for child in green.children() {
+        let kind = SyntaxKind::from_raw(child.kind().0);
+        if pred(kind) {
+            return match child {
+                rowan::NodeOrToken::Token(_) => Some(offset),
+                rowan::NodeOrToken::Node(_) => None,
+            };
+        }
+        offset += child.text_len();
+    }
+    None
 }
 
 pub(crate) fn token_of(
@@ -302,32 +355,54 @@ pub(crate) fn token_of(
     node.first_child_or_token_by_kind(&pred)?.into_token()
 }
 
-pub(crate) fn pref(node: &SyntaxNode) -> TextSize {
-    let found = match node.kind() {
-        FIELD_ACCESS => token_of(node, |k| k == DOT),
-        METHOD_CALL => {
-            return node
-                .first_child_by_kind(&|k| k == ARG_LIST)
-                .map(|n| start(&n))
-                .unwrap_or_else(|| start(node));
+fn token_start_of(node: &SyntaxNode, pred: impl Fn(SyntaxKind) -> bool) -> Option<TextSize> {
+    let green = node.green();
+    green_token_start(&green, node.text_range().start(), pred)
+}
+
+fn green_child_node(
+    green: &rowan::GreenNodeData,
+    base: TextSize,
+    pred: impl Fn(SyntaxKind) -> bool,
+) -> Option<(&rowan::GreenNodeData, TextSize)> {
+    let mut offset = base;
+    for child in green.children() {
+        if let rowan::NodeOrToken::Node(node) = child
+            && pred(SyntaxKind::from_raw(node.kind().0))
+        {
+            return Some((node, offset));
         }
-        BINARY_EXPR | ASSIGN_EXPR => token_of(node, |k| k.is_punct()),
-        INSTANCEOF_EXPR => token_of(node, |k| k == INSTANCEOF_KW),
-        CLASS_LITERAL => token_of(node, |k| k == DOT),
-        CONDITIONAL_EXPR => token_of(node, |k| k == QUESTION),
-        POSTFIX_EXPR => token_of(node, |k| matches!(k, PLUS2 | MINUS2)),
-        ARRAY_ACCESS => token_of(node, |k| k == L_BRACK),
-        NEW_EXPR => token_of(node, |k| k == NEW_KW),
-        STRING_TEMPLATE => token_of(node, |k| {
+        offset += child.text_len();
+    }
+    None
+}
+
+pub(crate) fn pref(node: &SyntaxNode) -> TextSize {
+    let base = node.text_range().start();
+    let green = node.green();
+    let found = match node.kind() {
+        FIELD_ACCESS => green_token_start(&green, base, |k| k == DOT),
+        METHOD_CALL => green_child_node(&green, base, |k| k == ARG_LIST)
+            .map(|(arg_list, at)| green_start(arg_list, at)),
+        BINARY_EXPR | ASSIGN_EXPR => green_token_start(&green, base, |k| k.is_punct()),
+        INSTANCEOF_EXPR => green_token_start(&green, base, |k| k == INSTANCEOF_KW),
+        CLASS_LITERAL => green_token_start(&green, base, |k| k == DOT),
+        CONDITIONAL_EXPR => green_token_start(&green, base, |k| k == QUESTION),
+        POSTFIX_EXPR => green_token_start(&green, base, |k| matches!(k, PLUS2 | MINUS2)),
+        ARRAY_ACCESS => green_token_start(&green, base, |k| k == L_BRACK),
+        NEW_EXPR => green_token_start(&green, base, |k| k == NEW_KW),
+        STRING_TEMPLATE => green_token_start(&green, base, |k| {
             matches!(k, STRING_LITERAL | TEXT_BLOCK | TEMPLATE_BEGIN)
         }),
-        LOCAL_VAR_DECL => node
-            .first_child_by_kind(&|k| k == VARIABLE_DECLARATOR)
-            .and_then(|d| token_of(&d, |k| matches!(k, IDENT | UNDERSCORE))),
+        LOCAL_VAR_DECL => {
+            green_child_node(&green, base, |k| k == VARIABLE_DECLARATOR).and_then(|(decl, at)| {
+                green_token_start(decl, at, |k| matches!(k, IDENT | UNDERSCORE))
+            })
+        }
         _ => None,
     };
     match found {
-        Some(t) => t.text_range().start(),
+        Some(pos) => pos,
         None => start(node),
     }
 }
@@ -1278,9 +1353,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             },
             ast::Stmt::EmptyStmt(_) => StmtKind::Empty,
             ast::Stmt::InterfaceDecl(_) if self.cx.sources.options.source < 16 => {
-                let pos = token_of(node, |k| k == INTERFACE_KW)
-                    .map(|t| t.text_range().start())
-                    .unwrap_or_else(|| start(node));
+                let pos =
+                    token_start_of(node, |k| k == INTERFACE_KW).unwrap_or_else(|| start(node));
                 let at = self.span_at(pos, node);
                 self.error(messages::INTF_NOT_ALLOWED_HERE, at, &[]);
                 self.local_class_stmt(node)
@@ -1291,9 +1365,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             | ast::Stmt::RecordDecl(_) => self.local_class_stmt(node),
             ast::Stmt::AnnotationTypeDecl(d) => {
                 if !self.local_annotation_sealed_cascade(d) {
-                    let pos = token_of(node, |k| k == INTERFACE_KW)
-                        .map(|t| t.text_range().start())
-                        .unwrap_or_else(|| start(node));
+                    let pos =
+                        token_start_of(node, |k| k == INTERFACE_KW).unwrap_or_else(|| start(node));
                     let at = self.span_at(pos, node);
                     self.error(messages::ANNOTATION_DECL_NOT_ALLOWED_HERE, at, &[]);
                 }
@@ -2295,8 +2368,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             return true;
         }
         let pos = list
-            .and_then(|l| token_of(l.syntax(), |k| k == merapi_syntax::SyntaxKind::L_PAREN))
-            .map_or(fallback, |t| t.text_range().start());
+            .and_then(|l| token_start_of(l.syntax(), |k| k == merapi_syntax::SyntaxKind::L_PAREN))
+            .unwrap_or(fallback);
         let at = Span::new(self.cx.file, merapi_span::TextRange::empty(pos));
         let shown = [
             self.types().display(&erased),
@@ -2878,21 +2951,23 @@ pub fn attribute_with<'a>(
     let cx = ClassCx::build(model, mt, sources, index, outers)?;
     let info = cx.info;
     let header = cx.header;
+    let decl = sources.decl(index);
+    let decl_mods = decl.as_ref().and_then(crate::enter::decl_modifiers);
     let mut diagnostics = Vec::new();
     if sources.classes()[index].kind == crate::enter::NestKind::Local
-        && let Some(d) = sources.decl(index)
+        && let Some(d) = &decl
         && (matches!(
             d,
             ast::TypeDecl::ClassDecl(_) | ast::TypeDecl::InterfaceDecl(_)
         ) || sources.options.ecj.active)
     {
-        let mods = crate::enter::decl_modifiers(&d);
-        let flags = crate::enter::modifier_flags(mods.as_ref());
-        let pos = crate::enter::decl_keyword_pos(&d);
+        let mods = decl_mods.as_ref();
+        let flags = crate::enter::modifier_flags(mods);
+        let pos = crate::enter::decl_keyword_pos(d);
         diagnostics.extend(crate::enter::strictfp_warnings(
             sources.options.ecj.active,
             sources.options.source,
-            mods.as_ref(),
+            mods,
             flags,
             crate::enter::node_span(cx.file, pos, d.syntax()),
         ));
@@ -2906,7 +2981,6 @@ pub fn attribute_with<'a>(
         diagnostics.extend(sources.header_diagnostics(model, header));
     }
     let receiver_at = diagnostics.len();
-    let decl = sources.decl(index);
     let is_enum = sources.is_enum(index);
     let decl_pos = sources.class_pos(index);
     let class_node = sources.class_node(index)?;
@@ -2918,13 +2992,7 @@ pub fn attribute_with<'a>(
         crate::hiding::check_member_enclosing_collision(&cx);
     }
     let mut unit_flags = info.flags;
-    if crate::enter::decl_deprecation(
-        &class_node,
-        decl.as_ref()
-            .and_then(crate::enter::decl_modifiers)
-            .as_ref(),
-    ) != 0
-    {
+    if crate::enter::decl_deprecation(&class_node, decl_mods.as_ref()) != 0 {
         unit_flags = Flags(unit_flags.0 | Flags::DEPRECATED.0);
     }
     let own_abstract = if is_enum && !sources.specialized_enum(index) {
@@ -3469,12 +3537,11 @@ pub fn attribute_with<'a>(
     ));
     {
         let mut attr = Attr::new(&cx, false);
-        let mods = decl.as_ref().and_then(crate::enter::decl_modifiers);
         let at = attr.span_at(decl_pos, &class_node);
         attr.lint_dep_ann(
             crate::enter::javadoc_deprecated(&class_node)
-                && crate::enter::deprecation_flags(mods.as_ref()) == 0,
-            mods.as_ref(),
+                && crate::enter::deprecation_flags(decl_mods.as_ref()) == 0,
+            decl_mods.as_ref(),
             at,
         );
         attr.lint_equals_hashcode(at);

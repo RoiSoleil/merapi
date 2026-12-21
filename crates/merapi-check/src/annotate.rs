@@ -1743,8 +1743,10 @@ impl Attr<'_, '_> {
         path: &[(u8, u8)],
         out: &mut Vec<PathAnno>,
     ) {
-        let list: Vec<ast::Annotation> =
-            node.children().filter_map(ast::Annotation::cast).collect();
+        let list: Vec<ast::Annotation> = green_annotation_nodes(node)
+            .into_iter()
+            .filter_map(ast::Annotation::cast)
+            .collect();
         for c in self.type_use_list(list, false, "") {
             out.push((c, path.to_vec(), 0));
         }
@@ -1754,7 +1756,21 @@ impl Attr<'_, '_> {
         let dims_node = if parent.kind() == DIMS {
             Some(parent.clone())
         } else {
-            parent.children().find(|n| n.kind() == DIMS)
+            let base = parent.text_range().start();
+            let green = parent.green();
+            let mut pos = base;
+            let mut found = None;
+            for child in green.children() {
+                if let Some(node) = child.as_node()
+                    && node.kind().0 == DIMS as u16
+                {
+                    let range = TextRange::at(pos, node.text_len());
+                    found = child_node_at(parent, range);
+                    break;
+                }
+                pos += child.text_len();
+            }
+            found
         };
         let Some(dims_node) = dims_node else {
             return Vec::new();
@@ -1762,14 +1778,21 @@ impl Attr<'_, '_> {
         let mut out = Vec::new();
         let mut group: Vec<ast::Annotation> = Vec::new();
         let mut k = 0usize;
-        for e in dims_node.children_with_tokens() {
-            match e {
-                rowan::NodeOrToken::Node(n) => {
-                    if let Some(a) = ast::Annotation::cast(n) {
+        let base = dims_node.text_range().start();
+        let green = dims_node.green();
+        let mut pos = base;
+        for child in green.children() {
+            match child {
+                rowan::NodeOrToken::Node(node) => {
+                    if node.kind().0 == ANNOTATION as u16
+                        && let Some(n) =
+                            child_node_at(&dims_node, TextRange::at(pos, node.text_len()))
+                        && let Some(a) = ast::Annotation::cast(n)
+                    {
                         group.push(a);
                     }
                 }
-                rowan::NodeOrToken::Token(t) if t.kind() == L_BRACK => {
+                rowan::NodeOrToken::Token(token) if token.kind().0 == L_BRACK as u16 => {
                     if !group.is_empty() {
                         let path = vec![(0u8, 0u8); offset + k];
                         for c in self.type_use_list(std::mem::take(&mut group), false, "") {
@@ -1780,6 +1803,7 @@ impl Attr<'_, '_> {
                 }
                 _ => {}
             }
+            pos += child.text_len();
         }
         out
     }
@@ -1827,7 +1851,7 @@ impl Attr<'_, '_> {
     }
 
     pub(crate) fn expr_type_annotations(&mut self, node: &SyntaxNode) -> Vec<PathAnno> {
-        if self.speculative || !node.descendants().any(|n| n.kind() == ANNOTATION) {
+        if self.speculative || (node.kind() != ANNOTATION && !green_has_annotation(&node.green())) {
             return Vec::new();
         }
         let mark = self.diags.len();
@@ -1975,11 +1999,7 @@ impl Attr<'_, '_> {
                     if k >= 1
                         && let Some(&next) = chain.get(k - 1)
                     {
-                        let annos: Vec<SyntaxNode> = seg
-                            .syntax()
-                            .children()
-                            .filter(|n| n.kind() == ANNOTATION)
-                            .collect();
+                        let annos = green_annotation_nodes(seg.syntax());
                         self.reject_static_qualifier_annos(&annos, next);
                     }
                     let Some(t) = current.clone() else {
@@ -2487,13 +2507,13 @@ fn collect_annotations(
         };
         let FieldSource { member, declarator } = *source;
         let mut raw: Option<(ast::Type, usize, Option<ast::VariableDeclarator>)> = None;
+        let mut field_decls: Option<Vec<ast::VariableDeclarator>> = None;
         let (mods, syntax, decl_node, pos, kind) = if member == usize::MAX {
             let Some(c) = constants.get(declarator) else {
                 continue;
             };
-            let pos = c
-                .name()
-                .map(|t| t.text_range().start())
+            let pos = crate::enter::green_name_tok(c.syntax())
+                .map(|t| t.range.start())
                 .unwrap_or_else(|| start(c.syntax()));
             (
                 c.modifiers(),
@@ -2508,15 +2528,18 @@ fn collect_annotations(
             let Some(ast::Member::FieldDecl(f)) = members.get(member) else {
                 continue;
             };
-            let d = f.declarators().nth(declarator);
+            let declarators: Vec<ast::VariableDeclarator> = f.declarators().collect();
+            let d = declarators.get(declarator).cloned();
             let pos = d
                 .as_ref()
                 .and_then(|d| d.name())
                 .map(|t| t.text_range().start())
                 .unwrap_or_else(|| start(f.syntax()));
             let dims = d.as_ref().map_or(0, |d| d.dims());
-            raw = f.ty().map(|t| (t, dims, d.clone()));
-            let syntax = if dims > 0 { None } else { f.ty() };
+            let f_ty = f.ty();
+            let syntax = if dims > 0 { None } else { f_ty.clone() };
+            raw = f_ty.map(|t| (t, dims, d.clone()));
+            field_decls = Some(declarators);
             (
                 f.modifiers(),
                 syntax,
@@ -2547,10 +2570,10 @@ fn collect_annotations(
         }
         if let Some((t, dims, _)) = &raw {
             let mut inner = cx.inner(attr, Some(t), &finfo.ty, *dims, TypeTarget::Field);
-            if let Some(ast::Member::FieldDecl(f)) = members.get(member)
-                && f.declarators().count() > 1
+            if let Some(decls) = &field_decls
+                && decls.len() > 1
             {
-                let last = f.declarators().last().map_or(0, |d| d.dims());
+                let last = decls.last().map_or(0, |d| d.dims());
                 for tc in &mut inner {
                     rebase_dims(&mut tc.path, *dims, last);
                 }
@@ -2580,24 +2603,38 @@ fn collect_annotations(
         let Some(m) = members.get(member) else {
             continue;
         };
-        let (mods, params, ret_syntax, node) = match m {
-            ast::Member::MethodDecl(d) => (
-                d.modifiers(),
-                d.parameters(),
-                if d.extra_dims() > 0 {
-                    None
-                } else {
-                    d.return_type()
-                },
-                d.syntax().clone(),
-            ),
-            ast::Member::ConstructorDecl(d) => {
-                (d.modifiers(), d.parameters(), None, d.syntax().clone())
-            }
-            ast::Member::CompactConstructorDecl(d) => {
-                (d.modifiers(), None, None, d.syntax().clone())
-            }
+        let (mods, params_list, node) = match m {
+            ast::Member::MethodDecl(d) => (d.modifiers(), d.parameters(), d.syntax().clone()),
+            ast::Member::ConstructorDecl(d) => (d.modifiers(), d.parameters(), d.syntax().clone()),
+            ast::Member::CompactConstructorDecl(d) => (d.modifiers(), None, d.syntax().clone()),
             _ => continue,
+        };
+        let method_params: Vec<ast::Parameter> = params_list
+            .as_ref()
+            .map(|list| list.params().collect())
+            .unwrap_or_default();
+        let extra_dims = match m {
+            ast::Member::MethodDecl(d) => d.extra_dims(),
+            _ => 0,
+        };
+        let method_ret = match m {
+            ast::Member::MethodDecl(d) => d.return_type(),
+            _ => None,
+        };
+        let ret_syntax = if extra_dims > 0 {
+            None
+        } else {
+            method_ret.clone()
+        };
+        let tparams = match m {
+            ast::Member::MethodDecl(d) => d.type_parameters(),
+            ast::Member::ConstructorDecl(d) => d.type_parameters(),
+            _ => None,
+        };
+        let throws = match m {
+            ast::Member::MethodDecl(d) => d.throws_clause(),
+            ast::Member::ConstructorDecl(d) => d.throws_clause(),
+            _ => None,
         };
         let ctor = minfo.is_constructor();
         let kind = if ctor {
@@ -2613,7 +2650,11 @@ fn collect_annotations(
             .as_ref()
             .map(|m| m.annotations().collect())
             .unwrap_or_default();
-        list.extend(node.children().filter_map(ast::Annotation::cast));
+        list.extend(
+            green_annotation_nodes(&node)
+                .into_iter()
+                .filter_map(ast::Annotation::cast),
+        );
         let a = attr.annotate_list(list, kind, &shown);
         let ret_ty = if ctor {
             Type::class(cx.class)
@@ -2633,14 +2674,9 @@ fn collect_annotations(
             type_at,
             &node,
         );
-        let (raw_ret, tparams, throws) = match m {
-            ast::Member::MethodDecl(d) => (
-                d.return_type().map(|t| (t, d.extra_dims())),
-                d.type_parameters(),
-                d.throws_clause(),
-            ),
-            ast::Member::ConstructorDecl(d) => (None, d.type_parameters(), d.throws_clause()),
-            _ => (None, None, None),
+        let raw_ret = match m {
+            ast::Member::MethodDecl(_) => method_ret.map(|t| (t, extra_dims)),
+            _ => None,
         };
         let mut ret_dims = Vec::new();
         if matches!(m, ast::Member::MethodDecl(_)) {
@@ -2664,7 +2700,7 @@ fn collect_annotations(
         let mut param_elements: Vec<TypeCompound> = Vec::new();
         let mut param_rest: Vec<TypeCompound> = Vec::new();
         let mut param_annos = Vec::new();
-        if let Some(list) = &params {
+        if let Some(list) = &params_list {
             if let Some(recv) = list.receiver() {
                 let recv_mods = recv.syntax().children().find_map(ast::Modifiers::cast);
                 let ra = attr.annotate(recv_mods.as_ref(), DeclKind::Parameter, "this");
@@ -2692,19 +2728,22 @@ fn collect_annotations(
             }
             let mut element_segments: Vec<Vec<TypeCompound>> = Vec::new();
             let mut rest_segments: Vec<Vec<TypeCompound>> = Vec::new();
-            for (i, p) in list.params().enumerate() {
-                let name = p
-                    .name()
-                    .map(|t| ast::token_name(&t).to_string())
+            for (i, p) in method_params.iter().enumerate() {
+                let name = crate::enter::green_name_tok(p.syntax())
+                    .map(|t| t.text)
                     .unwrap_or_default();
-                let pa = attr.annotate(p.modifiers().as_ref(), DeclKind::Parameter, &name);
+                let pmods = p.modifiers();
+                let pa = attr.annotate(pmods.as_ref(), DeclKind::Parameter, &name);
                 let pty = minfo.params.get(i).cloned().unwrap_or(Type::Error);
-                let syntax = if p.dims() > 0 || p.is_varargs() {
+                let dims = p.dims();
+                let p_is_varargs = p.is_varargs();
+                let pty_node = p.ty();
+                let syntax = if dims > 0 || p_is_varargs {
                     None
                 } else {
-                    p.ty()
+                    pty_node.clone()
                 };
-                let at = p.ty().map(|t| start(t.syntax())).unwrap_or(pos);
+                let at = pty_node.as_ref().map(|t| start(t.syntax())).unwrap_or(pos);
                 element_segments.push(cx.type_compounds(
                     attr,
                     pa.types,
@@ -2714,9 +2753,9 @@ fn collect_annotations(
                     at,
                     p.syntax(),
                 ));
-                let varargs = usize::from(p.is_varargs());
-                let va_path = if p.is_varargs() {
-                    vec![(0u8, 0u8); p.dims() + type_array_depth(p.ty().as_ref())]
+                let varargs = usize::from(p_is_varargs);
+                let va_path = if p_is_varargs {
+                    vec![(0u8, 0u8); dims + type_array_depth(pty_node.as_ref())]
                 } else {
                     Vec::new()
                 };
@@ -2726,9 +2765,9 @@ fn collect_annotations(
                 );
                 rest.extend(cx.inner_varargs(
                     attr,
-                    p.ty().as_ref(),
+                    pty_node.as_ref(),
                     &pty,
-                    p.dims(),
+                    dims,
                     varargs,
                     TypeTarget::Parameter(i as u8),
                 ));
@@ -2757,10 +2796,18 @@ fn collect_annotations(
         types.extend(receiver_inner);
         types.extend(param_rest);
         let default = match m {
-            ast::Member::MethodDecl(d) => d.default_value().and_then(|dv| {
+            ast::Member::MethodDecl(_) => match m {
+                ast::Member::MethodDecl(d) => d.default_value(),
+                _ => None,
+            }
+            .and_then(|dv| {
                 let value = dv.syntax().children().last()?;
                 if !is_annotation {
-                    let name_pos = d.name().map(|t| t.text_range().start()).unwrap_or(pos);
+                    let name_pos = match m {
+                        ast::Member::MethodDecl(d) => d.name().map(|t| t.text_range().start()),
+                        _ => None,
+                    }
+                    .unwrap_or(pos);
                     let at = node_span(cx.file, name_pos, &node);
                     let mark = attr.diags.len();
                     attr.error(messages::DEFAULT_ALLOWED_IN_INTF_ANNOTATION_MEMBER, at, &[]);
@@ -3304,11 +3351,44 @@ fn validate_repeatable(
     }
 }
 
-fn green_has_annotation(g: &rowan::GreenNodeData) -> bool {
-    g.children().any(|c| match c {
-        rowan::NodeOrToken::Node(n) => {
-            merapi_syntax::SyntaxKind::from_raw(n.kind().0) == ANNOTATION || green_has_annotation(n)
+fn green_annotation_nodes(node: &SyntaxNode) -> Vec<SyntaxNode> {
+    let mut out = Vec::new();
+    let base = node.text_range().start();
+    let green = node.green();
+    let mut pos = base;
+    for child in green.children() {
+        if let Some(n) = child.as_node()
+            && n.kind().0 == ANNOTATION as u16
+            && let Some(node) = child_node_at(node, TextRange::at(pos, n.text_len()))
+        {
+            out.push(node);
         }
-        rowan::NodeOrToken::Token(_) => false,
-    })
+        pos += child.text_len();
+    }
+    out
+}
+
+fn child_node_at(parent: &SyntaxNode, range: TextRange) -> Option<SyntaxNode> {
+    match parent.child_or_token_at_range(range)? {
+        rowan::NodeOrToken::Node(node) => Some(node),
+        rowan::NodeOrToken::Token(_) => None,
+    }
+}
+
+fn green_has_annotation(g: &rowan::GreenNodeData) -> bool {
+    fn go(g: &rowan::GreenNodeData, depth: u32) -> bool {
+        if depth != 0 && depth & 0xff == 0 {
+            return stacker::maybe_grow(128 * 1024, 8 * 1024 * 1024, || go_inner(g, depth));
+        }
+        go_inner(g, depth)
+    }
+    fn go_inner(g: &rowan::GreenNodeData, depth: u32) -> bool {
+        g.children().any(|c| match c {
+            rowan::NodeOrToken::Node(n) => {
+                merapi_syntax::SyntaxKind::from_raw(n.kind().0) == ANNOTATION || go(n, depth + 1)
+            }
+            rowan::NodeOrToken::Token(_) => false,
+        })
+    }
+    go_inner(g, 0)
 }

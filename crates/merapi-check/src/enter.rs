@@ -800,23 +800,39 @@ fn callable_names(node: &SyntaxNode, out: &mut Vec<Vec<String>>) {
 
 pub fn decl_keyword_pos(decl: &ast::TypeDecl) -> TextSize {
     let node = decl.syntax();
-    node.children_with_tokens()
-        .filter_map(|e| e.into_token())
-        .find(|t| matches!(t.kind(), CLASS_KW | INTERFACE_KW | ENUM_KW | RECORD_KW))
-        .or_else(|| {
-            node.children_with_tokens()
-                .filter_map(|e| e.into_token())
-                .find(|t| t.kind() == AT)
-        })
-        .map(|t| t.text_range().start())
-        .unwrap_or_else(|| node.text_range().start())
+    let base = node.text_range().start();
+    let green = node.green();
+    let mut offset = base;
+    let mut keyword = None;
+    let mut at = None;
+    for child in green.children() {
+        if let rowan::NodeOrToken::Token(token) = child {
+            let kind = merapi_syntax::SyntaxKind::from_raw(token.kind().0);
+            if keyword.is_none() && matches!(kind, CLASS_KW | INTERFACE_KW | ENUM_KW | RECORD_KW) {
+                keyword = Some(offset);
+            }
+            if at.is_none() && kind == AT {
+                at = Some(offset);
+            }
+        }
+        offset += child.text_len();
+    }
+    keyword.or(at).unwrap_or(base)
 }
 
 pub fn modifier_flags(mods: Option<&ast::Modifiers>) -> Flags {
+    let Some(mods) = mods else {
+        return Flags(0);
+    };
+    let green = mods.syntax().green();
     let mut flags = 0u32;
-    if let Some(mods) = mods {
-        for kw in mods.keywords() {
-            flags |= match kw.kind() {
+    for child in green.children() {
+        if let rowan::NodeOrToken::Token(token) = child {
+            let kind = merapi_syntax::SyntaxKind::from_raw(token.kind().0);
+            if !kind.is_reserved_keyword() && !kind.is_contextual_keyword() {
+                continue;
+            }
+            flags |= match kind {
                 PUBLIC_KW => Flags::PUBLIC.0,
                 PRIVATE_KW => Flags::PRIVATE.0,
                 PROTECTED_KW => Flags::PROTECTED.0,
@@ -2844,15 +2860,20 @@ impl Sources {
                 }
                 continue;
             }
-            let dots: Vec<SyntaxToken> = import
-                .syntax()
-                .descendants_with_tokens()
-                .filter_map(|e| e.into_token())
-                .filter(|t| t.kind() == DOT)
-                .collect();
+            let dots: Vec<TextSize> = {
+                let green = import.syntax().green();
+                let mut out = Vec::new();
+                green_token_positions(
+                    &green,
+                    import.syntax().text_range().start(),
+                    DOT as u16,
+                    &mut out,
+                );
+                out
+            };
             let dot_pos = |i: usize| -> TextSize {
                 dots.get(i)
-                    .map(|t| t.text_range().start())
+                    .copied()
                     .unwrap_or_else(|| import.syntax().text_range().start())
             };
             let import_end = import.syntax().text_range().end();
@@ -3084,7 +3105,8 @@ impl Sources {
                     (
                         name.syntax().text_range().start(),
                         dots.get(class_segments - 1)
-                            .map_or(name.syntax().text_range().end(), |d| d.text_range().start()),
+                            .copied()
+                            .unwrap_or_else(|| name.syntax().text_range().end()),
                     )
                 } else {
                     (dot_pos(class_segments - 2), import_end)
@@ -4728,11 +4750,13 @@ impl Sources {
         let types = Types::new(model, &self.syms);
         let mut scope = self.type_scope(model, index);
         scope.header = true;
+        let decl = self.decl(index);
+        let decl_tps = self.decl_type_params(index);
         let mut type_vars: Vec<TypeVarInfo> = Vec::new();
-        let class_params = match self.decl_type_params(index) {
+        let class_params = match &decl_tps {
             Some(tps) => self.declare_type_params(
                 &mut scope,
-                &tps,
+                tps,
                 TypeVarOwner::Class(id),
                 &mut type_vars,
                 id,
@@ -4743,7 +4767,6 @@ impl Sources {
         };
         scope.header = false;
         let scope = scope;
-        let decl = self.decl(index);
         let mods = decl.as_ref().and_then(decl_modifiers);
         let mut flags = modifier_flags(mods.as_ref());
         let class_strict = flags.0 & Flags::STRICT.0;
@@ -4815,6 +4838,7 @@ impl Sources {
         let mut field_sources = Vec::new();
         let mut methods: Vec<MethodInfo> = Vec::new();
         let mut method_sources = Vec::new();
+        let members = self.members(index);
         let is_enum = class.node.kind == ENUM_DECL;
         if is_enum {
             class_flags |= Flags::ENUM.0;
@@ -4828,7 +4852,7 @@ impl Sources {
             if class.kind == NestKind::Member {
                 class_flags |= Flags::STATIC.0;
             }
-            let declares_abstract = self.members(index).iter().any(|m| {
+            let declares_abstract = members.iter().any(|m| {
                 matches!(m, ast::Member::MethodDecl(d)
                     if d.modifiers().is_some_and(|mods| mods.has(ABSTRACT_KW)))
             });
@@ -4854,7 +4878,6 @@ impl Sources {
                 d
             }
         };
-        let members = self.members(index);
         let ecj_members = if self.options.ecj.active {
             members.clone()
         } else {
@@ -4862,7 +4885,7 @@ impl Sources {
         };
         let mut ecj_reported: Vec<usize> = Vec::new();
         let is_record = class.node.kind == RECORD_DECL;
-        if self.is_sealed(index) {
+        if mods.as_ref().is_some_and(|m| m.has(SEALED_KW)) {
             class_flags |= Flags::SEALED.0;
             flags = Flags(class_flags);
         }
@@ -6014,7 +6037,7 @@ impl Sources {
                 .into_iter()
                 .any(|a| internal_annotation(model, &scope, &a, "RequiresIdentity"))
         };
-        if let Some(tps) = self.decl_type_params(index) {
+        if let Some(tps) = decl_tps.clone() {
             for (p, v) in tps.params().zip(class_params.iter()) {
                 if identity(p.annotations()) {
                     type_vars[v.index as usize].requires_identity = true;
@@ -6780,9 +6803,13 @@ impl Sources {
                     ty = Type::array(ty);
                     varargs = true;
                 }
-                let flags = modifier_flags(p.modifiers().as_ref()).0 & Flags::FINAL.0;
+                let flags = if ast::has_modifier(p.syntax(), FINAL_KW) {
+                    Flags::FINAL.0
+                } else {
+                    0
+                };
                 infos.push(ParameterInfo {
-                    name: p.name().map(|t| Symbol::intern(&ast::token_name(&t))),
+                    name: green_name_tok(p.syntax()).map(|t| Symbol::intern(&t.text)),
                     flags: Flags(flags),
                 });
                 params.push(ty);
@@ -7637,37 +7664,258 @@ fn local_sig(
     format!("{prefix}{name}({})", shown.join(","))
 }
 
-pub fn deprecation_flags(mods: Option<&ast::Modifiers>) -> u32 {
-    let Some(mods) = mods else {
-        return 0;
-    };
+pub(crate) struct NameTok {
+    pub(crate) text: String,
+    pub(crate) range: TextRange,
+}
+
+pub(crate) fn green_name_tok(node: &SyntaxNode) -> Option<NameTok> {
+    let base = node.text_range().start();
+    let green = node.green();
+    let mut offset = base;
+    for child in green.children() {
+        if let rowan::NodeOrToken::Token(token) = child {
+            let kind = merapi_syntax::SyntaxKind::from_raw(token.kind().0);
+            if matches!(kind, IDENT | UNDERSCORE) {
+                return Some(NameTok {
+                    text: merapi_syntax::literals::identifier_text(token.text()).into_owned(),
+                    range: TextRange::at(offset, token.text_len()),
+                });
+            }
+        }
+        offset += child.text_len();
+    }
+    None
+}
+
+fn green_child_of(green: &rowan::GreenNodeData, kind: u16) -> Option<&rowan::GreenNodeData> {
+    for child in green.children() {
+        if let Some(node) = child.as_node()
+            && node.kind().0 == kind
+        {
+            return Some(node);
+        }
+    }
+    None
+}
+
+fn green_token_positions(
+    green: &rowan::GreenNodeData,
+    base: TextSize,
+    kind: u16,
+    out: &mut Vec<TextSize>,
+) {
+    fn go(
+        green: &rowan::GreenNodeData,
+        base: TextSize,
+        kind: u16,
+        out: &mut Vec<TextSize>,
+        depth: u32,
+    ) {
+        if depth != 0 && depth & 0xff == 0 {
+            stacker::maybe_grow(128 * 1024, 8 * 1024 * 1024, || {
+                go_inner(green, base, kind, out, depth)
+            });
+            return;
+        }
+        go_inner(green, base, kind, out, depth);
+    }
+    fn go_inner(
+        green: &rowan::GreenNodeData,
+        base: TextSize,
+        kind: u16,
+        out: &mut Vec<TextSize>,
+        depth: u32,
+    ) {
+        let mut offset = base;
+        for child in green.children() {
+            match child {
+                rowan::NodeOrToken::Node(node) => {
+                    go(node, offset, kind, out, depth + 1);
+                }
+                rowan::NodeOrToken::Token(token) => {
+                    if token.kind().0 == kind {
+                        out.push(offset);
+                    }
+                }
+            }
+            offset += child.text_len();
+        }
+    }
+    go(green, base, kind, out, 0);
+}
+
+fn green_name_is(green: &rowan::GreenNodeData, name: &str) -> bool {
+    let mut rest = name;
+    let mut first = true;
+    for child in green.children() {
+        if let rowan::NodeOrToken::Token(token) = child {
+            let kind = merapi_syntax::SyntaxKind::from_raw(token.kind().0);
+            if matches!(kind, IDENT | UNDERSCORE) {
+                if !first {
+                    let Some(next) = rest.strip_prefix('.') else {
+                        return false;
+                    };
+                    rest = next;
+                }
+                first = false;
+                let text = merapi_syntax::literals::identifier_text(token.text());
+                let Some(next) = rest.strip_prefix(text.as_ref()) else {
+                    return false;
+                };
+                rest = next;
+            }
+        }
+    }
+    !first && rest.is_empty()
+}
+
+fn green_text_into(green: &rowan::GreenNodeData, out: &mut String) {
+    fn go(green: &rowan::GreenNodeData, out: &mut String, depth: u32) {
+        if depth != 0 && depth & 0xff == 0 {
+            stacker::maybe_grow(128 * 1024, 8 * 1024 * 1024, || go_inner(green, out, depth));
+            return;
+        }
+        go_inner(green, out, depth);
+    }
+    fn go_inner(green: &rowan::GreenNodeData, out: &mut String, depth: u32) {
+        for child in green.children() {
+            match child {
+                rowan::NodeOrToken::Node(node) => go(node, out, depth + 1),
+                rowan::NodeOrToken::Token(token) => out.push_str(token.text()),
+            }
+        }
+    }
+    go(green, out, 0);
+}
+
+pub(crate) fn green_deprecation_flags_node(green: &rowan::GreenNodeData) -> u32 {
     let mut out = 0;
-    for a in mods.annotations() {
-        let named = a.name().is_some_and(|n| {
-            let t = n.text();
-            t == "Deprecated" || t == "java.lang.Deprecated"
-        });
-        if !named {
+    for child in green.children() {
+        let Some(annotation) = child.as_node() else {
+            continue;
+        };
+        if annotation.kind().0 != ANNOTATION as u16 {
+            continue;
+        }
+        let Some(name) = green_child_of(annotation, NAME as u16) else {
+            continue;
+        };
+        if !green_name_is(name, "Deprecated") && !green_name_is(name, "java.lang.Deprecated") {
             continue;
         }
         out |= Flags::DEPRECATED.0;
-        let for_removal = a.args().is_some_and(|args| {
-            args.syntax()
-                .children()
-                .filter_map(ast::AnnotationPair::cast)
-                .any(|pair| {
-                    pair.name().is_some_and(|n| n.text() == "forRemoval")
-                        && pair
-                            .syntax()
-                            .last_child()
-                            .is_some_and(|value| value.text().to_string().trim() == "true")
-                })
-        });
+        let mut for_removal = false;
+        if let Some(args) = green_child_of(annotation, ANNOTATION_ARGS as u16) {
+            for child in args.children() {
+                let Some(pair) = child.as_node() else {
+                    continue;
+                };
+                if pair.kind().0 != ANNOTATION_PAIR as u16 {
+                    continue;
+                }
+                let mut pair_name = None;
+                for part in pair.children() {
+                    if let rowan::NodeOrToken::Token(token) = part {
+                        let kind = merapi_syntax::SyntaxKind::from_raw(token.kind().0);
+                        if matches!(kind, IDENT | UNDERSCORE) {
+                            pair_name = Some(token.text());
+                            break;
+                        }
+                    }
+                }
+                if pair_name != Some("forRemoval") {
+                    continue;
+                }
+                let mut value_text = None;
+                for part in pair.children() {
+                    if let Some(node) = part.as_node() {
+                        let mut text = String::new();
+                        green_text_into(node, &mut text);
+                        value_text = Some(text);
+                    }
+                }
+                let Some(text) = value_text else {
+                    continue;
+                };
+                if text.trim() == "true" {
+                    for_removal = true;
+                    break;
+                }
+            }
+        }
         if for_removal {
             out |= Flags::DEPRECATED_REMOVAL.0;
         }
     }
     out
+}
+
+fn green_collect_suppressions(green: &rowan::GreenNodeData, out: &mut crate::lint::LintSet) {
+    fn go(green: &rowan::GreenNodeData, out: &mut crate::lint::LintSet, depth: u32) {
+        if depth != 0 && depth & 0xff == 0 {
+            stacker::maybe_grow(128 * 1024, 8 * 1024 * 1024, || go_inner(green, out, depth));
+            return;
+        }
+        go_inner(green, out, depth);
+    }
+    fn go_inner(green: &rowan::GreenNodeData, out: &mut crate::lint::LintSet, depth: u32) {
+        for child in green.children() {
+            match child {
+                rowan::NodeOrToken::Node(node) => go(node, out, depth + 1),
+                rowan::NodeOrToken::Token(token) => {
+                    if token.kind().0 == STRING_LITERAL as u16 {
+                        let name = token.text().trim_matches('"');
+                        if crate::lint::suppressible(name) {
+                            *out |= crate::lint::category_bit(name);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    go(green, out, 0);
+}
+
+pub(crate) fn green_variable_suppressions_node(
+    green: &rowan::GreenNodeData,
+) -> crate::lint::LintSet {
+    let mut out = 0;
+    for child in green.children() {
+        let Some(annotation) = child.as_node() else {
+            continue;
+        };
+        if annotation.kind().0 != ANNOTATION as u16 {
+            continue;
+        }
+        let Some(name) = green_child_of(annotation, NAME as u16) else {
+            continue;
+        };
+        if !green_name_is(name, "SuppressWarnings")
+            && !green_name_is(name, "java.lang.SuppressWarnings")
+        {
+            continue;
+        }
+        green_collect_suppressions(annotation, &mut out);
+    }
+    out
+}
+
+pub(crate) fn green_suppressions_node(green: &rowan::GreenNodeData) -> crate::lint::LintSet {
+    let deprecated = if green_deprecation_flags_node(green) != 0 {
+        crate::lint::DEPRECATION
+    } else {
+        0
+    };
+    deprecated | green_variable_suppressions_node(green)
+}
+
+pub fn deprecation_flags(mods: Option<&ast::Modifiers>) -> u32 {
+    let Some(mods) = mods else {
+        return 0;
+    };
+    let green = mods.syntax().green();
+    green_deprecation_flags_node(&green)
 }
 
 pub fn decl_deprecation(decl: &SyntaxNode, mods: Option<&ast::Modifiers>) -> u32 {
@@ -7679,19 +7927,44 @@ pub fn decl_deprecation(decl: &SyntaxNode, mods: Option<&ast::Modifiers>) -> u32
     }
 }
 
-pub fn javadoc_deprecated(decl: &SyntaxNode) -> bool {
-    for t in decl
-        .descendants_with_tokens()
-        .filter_map(|e| e.into_token())
-    {
-        if !t.kind().is_trivia() {
-            break;
+fn green_leading_deprecated(green: &rowan::GreenNodeData) -> Option<bool> {
+    fn go(green: &rowan::GreenNodeData, depth: u32) -> Option<bool> {
+        if depth != 0 && depth & 0xff == 0 {
+            return stacker::maybe_grow(128 * 1024, 8 * 1024 * 1024, || go_inner(green, depth));
         }
-        if t.kind() == DOC_COMMENT && doc_deprecated(t.text()) {
-            return true;
-        }
+        go_inner(green, depth)
     }
-    false
+    fn go_inner(green: &rowan::GreenNodeData, depth: u32) -> Option<bool> {
+        for child in green.children() {
+            match child {
+                rowan::NodeOrToken::Node(node) => {
+                    if let Some(result) = go(node, depth + 1) {
+                        return Some(result);
+                    }
+                }
+                rowan::NodeOrToken::Token(token) => {
+                    let kind = merapi_syntax::SyntaxKind::from_raw(token.kind().0);
+                    if !kind.is_trivia() {
+                        return Some(false);
+                    }
+                    if kind == DOC_COMMENT && doc_deprecated(token.text()) {
+                        return Some(true);
+                    }
+                }
+            }
+        }
+        None
+    }
+    go(green, 0)
+}
+
+pub(crate) fn green_javadoc_deprecated_node(green: &rowan::GreenNodeData) -> bool {
+    green_leading_deprecated(green).unwrap_or(false)
+}
+
+pub fn javadoc_deprecated(decl: &SyntaxNode) -> bool {
+    let green = decl.green();
+    green_javadoc_deprecated_node(&green)
 }
 
 fn doc_deprecated(text: &str) -> bool {
@@ -7897,11 +8170,31 @@ pub(crate) fn is_class_level(node: &SyntaxNode) -> bool {
             .is_some_and(|p| matches!(p.kind(), NEW_EXPR | ENUM_CONSTANT))
 }
 
-fn type_param_named(tps: Option<ast::TypeParameters>, name: &str) -> bool {
-    tps.is_some_and(|tps| {
-        tps.params()
-            .any(|p| p.name().is_some_and(|t| ast::token_name(&t) == name))
-    })
+fn type_param_named(node: &SyntaxNode, name: &str) -> bool {
+    let green = node.green();
+    let Some(tps) = green_child_of(&green, TYPE_PARAMETERS as u16) else {
+        return false;
+    };
+    for child in tps.children() {
+        let Some(param) = child.as_node() else {
+            continue;
+        };
+        if param.kind().0 != TYPE_PARAMETER as u16 {
+            continue;
+        }
+        for part in param.children() {
+            if let rowan::NodeOrToken::Token(token) = part {
+                let kind = merapi_syntax::SyntaxKind::from_raw(token.kind().0);
+                if matches!(kind, IDENT | UNDERSCORE) {
+                    if merapi_syntax::literals::identifier_text(token.text()).as_ref() == name {
+                        return true;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    false
 }
 
 struct MemberVisit {
@@ -8361,10 +8654,7 @@ impl TypeScope<'_> {
                     }
                 }
                 METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL => {
-                    let tps = anc
-                        .first_child_by_kind(&ast::TypeParameters::can_cast)
-                        .and_then(ast::TypeParameters::cast);
-                    if type_param_named(tps, name) {
+                    if type_param_named(&anc, name) {
                         if !crossed {
                             if let Some((_, v, _)) =
                                 self.vars.iter().rev().find(|(n, _, c)| !*c && *n == sym)
@@ -9242,10 +9532,7 @@ impl TypeScope<'_> {
                     }
                 }
                 METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL => {
-                    let tps = anc
-                        .first_child_by_kind(&ast::TypeParameters::can_cast)
-                        .and_then(ast::TypeParameters::cast);
-                    if type_param_named(tps, name) {
+                    if type_param_named(&anc, name) {
                         return true;
                     }
                 }
@@ -10506,11 +10793,11 @@ impl TypeScope<'_> {
     ) -> (Type, bool) {
         let _pos_guard =
             ResolvePosGuard::new(self.file_index, u32::from(ct.syntax().text_range().start()));
-        let token = ct.name();
-        let resolved = self.resolve_generic_class_inner(ct, token.clone(), diagnostics, denied);
+        let token = green_name_tok(ct.syntax());
+        let resolved = self.resolve_generic_class_inner(ct, token.as_ref(), diagnostics, denied);
         self.report_indirect_missing(ct, &resolved.0);
-        let name = token.as_ref().map(ast::token_name);
-        let restricted = match name.as_deref() {
+        let name = token.as_ref().map(|t| t.text.as_str());
+        let restricted = match name {
             Some("yield") => self.sources.options.source >= 14,
             Some("var") => self.sources.options.source >= 10,
             _ => false,
@@ -10518,7 +10805,7 @@ impl TypeScope<'_> {
         let warn = !restricted
             && !self.sources.options.ecj.active
             && resolved.0.class_id().is_some()
-            && name.as_deref() == Some("yield");
+            && name == Some("yield");
         if (restricted || warn)
             && resolved.0.class_id().is_some()
             && let Some(tok) = token.as_ref()
@@ -10527,7 +10814,7 @@ impl TypeScope<'_> {
                 Some(_) => first_token(ct.syntax(), DOT).map(|d| d.text_range().start()),
                 None => None,
             }
-            .unwrap_or_else(|| tok.text_range().start());
+            .unwrap_or_else(|| tok.range.start());
             if warn {
                 diagnostics.push(
                     Diagnostic::warning(messages::ILLEGAL_REF_TO_RESTRICTED_TYPE_WARN)
@@ -10538,7 +10825,7 @@ impl TypeScope<'_> {
             }
             diagnostics.push(
                 Diagnostic::error(messages::ILLEGAL_REF_TO_RESTRICTED_TYPE)
-                    .arg(ast::token_name(tok).into_owned())
+                    .arg(tok.text.clone())
                     .at(node_span(self.file_id(), pos, ct.syntax())),
             );
             return (Type::Error, false);
@@ -11334,10 +11621,12 @@ impl TypeScope<'_> {
     fn resolve_generic_class_inner(
         &self,
         ct: &ast::ClassType,
-        token: Option<SyntaxToken>,
+        token: Option<&NameTok>,
         diagnostics: &mut Vec<Diagnostic>,
         denied: &mut bool,
     ) -> (Type, bool) {
+        let qualifier = ct.qualifier();
+        let type_args = ct.type_arguments();
         let strip_args = !self.sources.options.ecj.active
             && SUPERTYPE_STRIP_ARGS.with(|s| {
                 s.get().is_some_and(|(start, end)| {
@@ -11346,7 +11635,7 @@ impl TypeScope<'_> {
                 })
             });
         if self.sources.options.ecj.active
-            && ct.qualifier().is_some()
+            && qualifier.clone().is_some()
             && !ct.syntax().ancestors().any(|a| a.kind() == PERMITS_CLAUSE)
         {
             let mut parameterized = false;
@@ -11408,33 +11697,43 @@ impl TypeScope<'_> {
                 }
             }
         }
-        let name_tok = token.or_else(|| {
-            ct.syntax()
-                .children()
-                .find_map(ast::NameExpr::cast)
-                .and_then(|n| n.name())
-        });
+        let fallback_name;
+        let name_tok = match token {
+            Some(tok) => Some(tok),
+            None => {
+                fallback_name = ct
+                    .syntax()
+                    .children()
+                    .find_map(ast::NameExpr::cast)
+                    .and_then(|n| n.name())
+                    .map(|tok| NameTok {
+                        text: ast::token_name(&tok).into_owned(),
+                        range: tok.text_range(),
+                    });
+                fallback_name.as_ref()
+            }
+        };
         let mut explicit_outer = None;
-        let class = match ct.qualifier() {
+        let class = match qualifier.clone() {
             None => {
                 let Some(tok) = name_tok else {
                     return (Type::Error, false);
                 };
-                let name = ast::token_name(&tok).to_string();
-                match self.lookup_type(&name, ct.syntax()) {
+                let name = tok.text.as_str();
+                match self.lookup_type(name, ct.syntax()) {
                     Lookup::TypeVar(var, static_error) => {
                         if static_error {
                             diagnostics.push(
                                 Diagnostic::error(messages::NON_STATIC_TYPE_VAR)
                                     .arg(name)
-                                    .at(token_span(self.file_id(), &tok)),
+                                    .at(Span::new(self.file_id(), tok.range)),
                             );
                             self.resolve_javac_error_args(ct, diagnostics, strip_args);
                             return (Type::Error, false);
                         }
-                        if !strip_args && let Some(args) = ct.type_arguments() {
+                        if !strip_args && let Some(args) = type_args.clone() {
                             let at = if args.is_diamond() {
-                                token_span(self.file_id(), &tok)
+                                Span::new(self.file_id(), tok.range)
                             } else {
                                 node_span(
                                     self.file_id(),
@@ -11454,34 +11753,33 @@ impl TypeScope<'_> {
                     }
                     Lookup::Found(c)
                         if STATIC_TYPE_ERROR.with(|e| e.get()) != Some(c)
-                            && self.erroneous_simple(&name, c) =>
+                            && self.erroneous_simple(name, c) =>
                     {
                         if !self.same_package_class(c) {
-                            diagnostics.push(
-                                self.cant_resolve_unqualified(
-                                    name,
-                                    token_span(self.file_id(), &tok),
-                                ),
-                            );
+                            diagnostics.push(self.cant_resolve_unqualified(
+                                tok.text.clone(),
+                                Span::new(self.file_id(), tok.range),
+                            ));
                         }
                         self.resolve_javac_error_args(ct, diagnostics, strip_args);
                         return (Type::Error, false);
                     }
                     Lookup::Found(_)
                         if self.sources.options.ecj.active
-                            && self.ecj_flat_name(&name).is_some() =>
+                            && self.ecj_flat_name(name).is_some() =>
                     {
                         diagnostics.push(self.ecj_flat_name_error(
-                            name,
+                            tok.text.clone(),
                             ct.syntax(),
-                            token_span(self.file_id(), &tok),
+                            Span::new(self.file_id(), tok.range),
                         ));
                         return (Type::Error, false);
                     }
-                    Lookup::Found(c) if self.javac_flat_name_rejected(c, &name) => {
-                        diagnostics.push(
-                            self.cant_resolve_unqualified(name, token_span(self.file_id(), &tok)),
-                        );
+                    Lookup::Found(c) if self.javac_flat_name_rejected(c, name) => {
+                        diagnostics.push(self.cant_resolve_unqualified(
+                            tok.text.clone(),
+                            Span::new(self.file_id(), tok.range),
+                        ));
                         self.resolve_javac_error_args(ct, diagnostics, strip_args);
                         return (Type::Error, false);
                     }
@@ -11492,12 +11790,12 @@ impl TypeScope<'_> {
                     }
                     _ => match self.type_or_package(ct, diagnostics, false) {
                         TypeOrPackage::Type(c) => c,
-                        _ => match self.unresolved_class_id(&name) {
+                        _ => match self.unresolved_class_id(name) {
                             Some(c) => c,
                             None => {
                                 if self.sources.options.ecj.active
                                     && !self.force_preserve_active()
-                                    && let Some(args) = ct.type_arguments()
+                                    && let Some(args) = type_args.clone()
                                     && !args.is_diamond()
                                 {
                                     let _ = self.type_args(&args, diagnostics);
@@ -11533,7 +11831,7 @@ impl TypeScope<'_> {
                     self.resolve_javac_error_args(ct, diagnostics, strip_args);
                     return (Type::Error, false);
                 };
-                let name = ast::token_name(&tok).to_string();
+                let name = tok.text.as_str();
                 let via_type_var = matches!(qt, Type::TypeVar(_));
                 let qual_name = q
                     .name()
@@ -11552,7 +11850,7 @@ impl TypeScope<'_> {
                             d.text_range().start(),
                             ct.syntax().text_range().end(),
                         ),
-                        None => token_span(self.file_id(), &tok),
+                        None => Span::new(self.file_id(), tok.range),
                     };
                     if own && !self.sources.options.ecj.active {
                         let none = if self.sources.syms.raw {
@@ -11579,18 +11877,16 @@ impl TypeScope<'_> {
                         );
                         let found: Vec<ClassId> = bounds
                             .iter()
-                            .filter_map(|b| b.class_id().and_then(|c| self.member_type(c, &name)))
+                            .filter_map(|b| b.class_id().and_then(|c| self.member_type(c, name)))
                             .collect();
                         if let Some(&other) = found.iter().find(|&&c| c != found[0]) {
                             let d = self
                                 .sources
-                                .ambiguity_args(self.model, &name, found[0], other)
+                                .ambiguity_args(self.model, name, found[0], other)
                                 .into_iter()
                                 .fold(Diagnostic::error(messages::REF_AMBIGUOUS), Diagnostic::arg);
-                            let pos = first_token(ct.syntax(), DOT).map_or_else(
-                                || tok.text_range().start(),
-                                |d| d.text_range().start(),
-                            );
+                            let pos = first_token(ct.syntax(), DOT)
+                                .map_or_else(|| tok.range.start(), |d| d.text_range().start());
                             diagnostics.push(d.at(span(self.file_id(), pos, pos)));
                             self.resolve_javac_error_args(ct, diagnostics, strip_args);
                             return (Type::Error, false);
@@ -11599,7 +11895,7 @@ impl TypeScope<'_> {
                             .iter()
                             .find(|b| {
                                 b.class_id()
-                                    .is_some_and(|c| self.member_type(c, &name).is_some())
+                                    .is_some_and(|c| self.member_type(c, name).is_some())
                             })
                             .or(bounds.first())
                             .cloned()
@@ -11609,12 +11905,12 @@ impl TypeScope<'_> {
                 };
                 let Some(owner) = qt.class_id() else {
                     self.resolve_javac_error_args(ct, diagnostics, strip_args);
-                    return match self.unresolved_class_id(&name) {
+                    return match self.unresolved_class_id(name) {
                         Some(c) => (Type::class(c), false),
                         None => (Type::Error, false),
                     };
                 };
-                match self.member_type(owner, &name) {
+                match self.member_type(owner, name) {
                     Some(c) if is_bad_class_file(self.model, c) => {
                         self.record_member_type_use(c, ct.syntax());
                         c
@@ -11658,14 +11954,14 @@ impl TypeScope<'_> {
                         } else if !access_denied
                             && !via_type_var
                             && (strip_args
-                                || ct.type_arguments().is_none()
+                                || type_args.clone().is_none()
                                 || ct.annotations().next().is_none())
                             && !(self.sources.syms.ecj && q.type_arguments().is_none())
                             && !(!self.sources.options.ecj.active
                                 && SUPERTYPE_BASE_PASS.with(|d| d.get() > 0))
                         {
                             if !self.sources.options.ecj.active
-                                && let Some(args) = ct.type_arguments()
+                                && let Some(args) = type_args.clone()
                                 && !args.is_diamond()
                             {
                                 let _ = self.with_preserve(|| self.type_args(&args, diagnostics));
@@ -11711,12 +12007,12 @@ impl TypeScope<'_> {
                     }
                     None => {
                         if self.preserve_active() && self.type_mentions_unresolved(&qt) {
-                            if let Some(args) = ct.type_arguments()
+                            if let Some(args) = type_args.clone()
                                 && !args.is_diamond()
                             {
                                 let _ = self.with_preserve(|| self.type_args(&args, diagnostics));
                             }
-                            return match self.unresolved_class_id(&name) {
+                            return match self.unresolved_class_id(name) {
                                 Some(c) => (Type::class(c), false),
                                 None => (Type::Error, false),
                             };
@@ -11736,7 +12032,7 @@ impl TypeScope<'_> {
                                 );
                             }
                             if !self.force_preserve_active()
-                                && let Some(args) = ct.type_arguments()
+                                && let Some(args) = type_args.clone()
                                 && !args.is_diamond()
                             {
                                 let _ = self.type_args(&args, diagnostics);
@@ -11748,7 +12044,7 @@ impl TypeScope<'_> {
                                     d.text_range().start(),
                                     ct.syntax().text_range().end(),
                                 ),
-                                None => token_span(self.file_id(), &tok),
+                                None => Span::new(self.file_id(), tok.range),
                             };
                             diagnostics.push(
                                 Diagnostic::error(messages::CANT_RESOLVE_TYPE)
@@ -11779,7 +12075,7 @@ impl TypeScope<'_> {
                             continue;
                         }
                         if !self.sources.options.ecj.active
-                            && let Some(args) = ct.type_arguments()
+                            && let Some(args) = type_args.clone()
                             && !args.is_diamond()
                         {
                             let _ = self.with_preserve(|| self.type_args(&args, diagnostics));
@@ -11855,7 +12151,7 @@ impl TypeScope<'_> {
                             None => {
                                 if self.sources.options.ecj.active
                                     && !self.force_preserve_active()
-                                    && let Some(args) = ct.type_arguments()
+                                    && let Some(args) = type_args.clone()
                                     && !args.is_diamond()
                                 {
                                     let _ = self.type_args(&args, diagnostics);
@@ -11876,17 +12172,17 @@ impl TypeScope<'_> {
             false
         };
         let outer = explicit_outer.or_else(|| {
-            if ct.qualifier().is_none() {
+            if qualifier.clone().is_none() {
                 self.implicit_outer(
                     class,
                     ct.syntax(),
-                    !strip_args && ct.type_arguments().is_some(),
+                    !strip_args && type_args.clone().is_some(),
                 )
             } else {
                 None
             }
         });
-        let Some(args) = ct.type_arguments().filter(|_| !strip_args) else {
+        let Some(args) = type_args.clone().filter(|_| !strip_args) else {
             if bad || missing {
                 return (Type::class(class), false);
             }

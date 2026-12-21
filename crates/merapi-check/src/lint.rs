@@ -1,5 +1,5 @@
 use merapi_diag::{Diagnostic, MessageKey};
-use merapi_syntax::SyntaxKind::STRING_LITERAL;
+use merapi_syntax::SyntaxKind;
 use merapi_syntax::ast::{self, AstNode};
 
 pub type LintSet = u64;
@@ -209,40 +209,19 @@ pub fn decl_suppressions(
 }
 
 pub fn suppressions(mods: Option<&ast::Modifiers>) -> LintSet {
-    let deprecated = if crate::enter::deprecation_flags(mods) != 0 {
-        DEPRECATION
-    } else {
-        0
+    let Some(mods) = mods else {
+        return 0;
     };
-    deprecated | variable_suppressions(mods)
+    let green = mods.syntax().green();
+    crate::enter::green_suppressions_node(&green)
 }
 
 pub fn variable_suppressions(mods: Option<&ast::Modifiers>) -> LintSet {
     let Some(mods) = mods else {
         return 0;
     };
-    let mut out = 0;
-    for a in mods.annotations() {
-        let is_suppress = a.name().is_some_and(|n| {
-            let text = n.text();
-            text == "SuppressWarnings" || text == "java.lang.SuppressWarnings"
-        });
-        if !is_suppress {
-            continue;
-        }
-        for t in a
-            .syntax()
-            .descendants_with_tokens()
-            .filter_map(|e| e.into_token())
-            .filter(|t| t.kind() == STRING_LITERAL)
-        {
-            let name = t.text().trim_matches('"');
-            if suppressible(name) {
-                out |= category_bit(name);
-            }
-        }
-    }
-    out
+    let green = mods.syntax().green();
+    crate::enter::green_variable_suppressions_node(&green)
 }
 
 pub fn is_proprietary(model: &merapi_model::Model, class: merapi_model::ClassId) -> bool {
@@ -257,41 +236,83 @@ pub fn proprietary_warning(simple: &str, at: merapi_span::Span) -> Diagnostic {
 }
 
 pub fn suppression_ranges(green: &rowan::GreenNode) -> Vec<(merapi_span::TextRange, LintSet)> {
-    let root = merapi_syntax::SyntaxNode::new_root(green.clone());
-    let mut out = Vec::new();
-    use merapi_syntax::SyntaxKind::*;
-    for node in root.descendants() {
-        if node.kind() == MODIFIERS
-            && let Some(decl) = node.parent()
-        {
-            let mods = ast::Modifiers::cast(node);
-            let set = if matches!(
-                decl.kind(),
-                LOCAL_VAR_DECL | PARAMETER | RESOURCE | CATCH_PARAMETER | PACKAGE_DECL
-            ) {
-                variable_suppressions(mods.as_ref())
-            } else {
-                suppressions(mods.as_ref())
-            };
-            if set != 0 {
-                out.push((decl.text_range(), set));
+    use SyntaxKind::*;
+    fn walk(
+        green: &rowan::GreenNodeData,
+        offset: merapi_span::TextSize,
+        parent: Option<SyntaxKind>,
+        parent_range: Option<merapi_span::TextRange>,
+        out: &mut Vec<(merapi_span::TextRange, LintSet)>,
+    ) {
+        fn go(
+            green: &rowan::GreenNodeData,
+            offset: merapi_span::TextSize,
+            parent: Option<SyntaxKind>,
+            parent_range: Option<merapi_span::TextRange>,
+            out: &mut Vec<(merapi_span::TextRange, LintSet)>,
+            depth: u32,
+        ) {
+            if depth != 0 && depth & 0xff == 0 {
+                stacker::maybe_grow(128 * 1024, 8 * 1024 * 1024, || {
+                    go_inner(green, offset, parent, parent_range, out, depth)
+                });
+                return;
             }
-        } else if matches!(
-            node.kind(),
-            CLASS_DECL
-                | INTERFACE_DECL
-                | ENUM_DECL
-                | RECORD_DECL
-                | ANNOTATION_TYPE_DECL
-                | FIELD_DECL
-                | METHOD_DECL
-                | CONSTRUCTOR_DECL
-                | ENUM_CONSTANT
-        ) && crate::enter::javadoc_deprecated(&node)
-        {
-            out.push((node.text_range(), DEPRECATION));
+            go_inner(green, offset, parent, parent_range, out, depth);
         }
+        fn go_inner(
+            green: &rowan::GreenNodeData,
+            offset: merapi_span::TextSize,
+            parent: Option<SyntaxKind>,
+            parent_range: Option<merapi_span::TextRange>,
+            out: &mut Vec<(merapi_span::TextRange, LintSet)>,
+            depth: u32,
+        ) {
+            let kind = SyntaxKind::from_raw(green.kind().0);
+            let range = merapi_span::TextRange::at(offset, green.text_len());
+            if kind == MODIFIERS {
+                if let Some(parent) = parent
+                    && let Some(parent_range) = parent_range
+                {
+                    let set = if matches!(
+                        parent,
+                        LOCAL_VAR_DECL | PARAMETER | RESOURCE | CATCH_PARAMETER | PACKAGE_DECL
+                    ) {
+                        crate::enter::green_variable_suppressions_node(green)
+                    } else {
+                        crate::enter::green_suppressions_node(green)
+                    };
+                    if set != 0 {
+                        out.push((parent_range, set));
+                    }
+                }
+            } else if matches!(
+                kind,
+                CLASS_DECL
+                    | INTERFACE_DECL
+                    | ENUM_DECL
+                    | RECORD_DECL
+                    | ANNOTATION_TYPE_DECL
+                    | FIELD_DECL
+                    | METHOD_DECL
+                    | CONSTRUCTOR_DECL
+                    | ENUM_CONSTANT
+            ) && crate::enter::green_javadoc_deprecated_node(green)
+            {
+                out.push((range, DEPRECATION));
+            }
+            let mut child_offset = offset;
+            for child in green.children() {
+                if let rowan::NodeOrToken::Node(node) = child {
+                    go(node, child_offset, Some(kind), Some(range), out, depth + 1);
+                }
+                child_offset += child.text_len();
+            }
+        }
+        go(green, offset, parent, parent_range, out, 0);
     }
+    let mut out = Vec::new();
+    walk(green, 0.into(), None, None, &mut out);
     out
 }
 

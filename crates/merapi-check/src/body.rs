@@ -195,14 +195,47 @@ pub fn method_with<'a>(
             attr.scope.vars.push((info.name, *v, false));
         }
     }
-    attr.suppress |= crate::lint::suppressions(
-        match member {
-            ast::Member::MethodDecl(m) => m.modifiers(),
-            ast::Member::ConstructorDecl(c) => c.modifiers(),
-            _ => None,
-        }
-        .as_ref(),
-    );
+    let mods = match member {
+        ast::Member::MethodDecl(m) => m.modifiers(),
+        ast::Member::ConstructorDecl(c) => c.modifiers(),
+        _ => None,
+    };
+    let params_node = match member {
+        ast::Member::MethodDecl(m) => m.parameters(),
+        ast::Member::ConstructorDecl(c) => c.parameters(),
+        _ => None,
+    };
+    let ast_params: Vec<ast::Parameter> = params_node
+        .as_ref()
+        .map(|list| list.params().collect())
+        .unwrap_or_default();
+    let type_params = match member {
+        ast::Member::MethodDecl(m) => m.type_parameters(),
+        ast::Member::ConstructorDecl(c) => c.type_parameters(),
+        _ => None,
+    };
+    let ret_type = match member {
+        ast::Member::MethodDecl(m) => m.return_type(),
+        _ => None,
+    };
+    let throws_clause = match member {
+        ast::Member::MethodDecl(m) => m.throws_clause(),
+        ast::Member::ConstructorDecl(c) => c.throws_clause(),
+        _ => None,
+    };
+    let name_token = match member {
+        ast::Member::MethodDecl(m) => crate::enter::green_name_tok(m.syntax()),
+        ast::Member::ConstructorDecl(c) => crate::enter::green_name_tok(c.syntax()),
+        ast::Member::CompactConstructorDecl(c) => crate::enter::green_name_tok(c.syntax()),
+        _ => None,
+    };
+    let body_node = match member {
+        ast::Member::MethodDecl(m) => m.body(),
+        ast::Member::ConstructorDecl(c) => c.body(),
+        ast::Member::CompactConstructorDecl(c) => c.body(),
+        _ => None,
+    };
+    attr.suppress |= crate::lint::suppressions(mods.as_ref());
     if minfo.flags.contains(Flags::DEPRECATED) {
         attr.suppress |= crate::lint::DEPRECATION;
     }
@@ -221,66 +254,53 @@ pub fn method_with<'a>(
     };
     if let ast::Member::MethodDecl(_) | ast::Member::ConstructorDecl(_) = member {
         let node = member.syntax();
-        let mods = match member {
-            ast::Member::MethodDecl(m) => m.modifiers(),
-            ast::Member::ConstructorDecl(c) => c.modifiers(),
-            _ => None,
-        };
         let at = attr.span_at(crate::lints::name_pos(node), node);
         attr.lint_dep_ann(minfo.flags.contains(Flags::DEPRECATED), mods.as_ref(), at);
     }
-    let receiver = match member {
-        ast::Member::MethodDecl(m) => m.parameters().and_then(|l| l.receiver()),
-        ast::Member::ConstructorDecl(c) => c.parameters().and_then(|l| l.receiver()),
-        _ => None,
-    };
+    let receiver = params_node.as_ref().and_then(|l| l.receiver());
     if let Some(r) = receiver {
         attr.receiver_annotations(&r);
     }
     attr.signature_types = true;
     match member {
-        ast::Member::MethodDecl(m) => {
-            let target_void = m
-                .return_type()
+        ast::Member::MethodDecl(_) => {
+            let target_void = ret_type
+                .as_ref()
                 .is_some_and(|t| matches!(t, ast::Type::VoidType(_)));
-            attr.validate_type_params(m.type_parameters());
-            attr.note_fused_bound_annotation_errors(m.type_parameters(), target_void);
-            if let Some(t) = m.return_type() {
-                attr.validate_node(&t, true);
+            attr.validate_type_params(type_params.clone());
+            attr.note_fused_bound_annotation_errors(type_params.clone(), target_void);
+            if let Some(t) = ret_type.as_ref() {
+                attr.validate_node(t, true);
             }
-            if let Some(list) = m.parameters() {
-                for p in list.params() {
-                    if let Some(t) = p.ty() {
-                        attr.validate_node(&t, true);
-                    }
+            for p in &ast_params {
+                if let Some(t) = p.ty() {
+                    attr.validate_node(&t, true);
                 }
             }
             if cx.sources.options.ecj.active
-                && let Some(clause) = m.throws_clause()
+                && let Some(clause) = throws_clause.as_ref()
             {
                 for t in clause.types() {
                     attr.validate_ecj_clause_node(&t);
                 }
             }
-            attr.check_varargs_decl(minfo, m.parameters(), m.modifiers());
+            attr.check_varargs_decl(minfo, params_node.clone(), mods.clone());
         }
-        ast::Member::ConstructorDecl(c) => {
-            attr.validate_type_params(c.type_parameters());
-            if let Some(list) = c.parameters() {
-                for p in list.params() {
-                    if let Some(t) = p.ty() {
-                        attr.validate_node(&t, true);
-                    }
+        ast::Member::ConstructorDecl(_) => {
+            attr.validate_type_params(type_params.clone());
+            for p in &ast_params {
+                if let Some(t) = p.ty() {
+                    attr.validate_node(&t, true);
                 }
             }
             if cx.sources.options.ecj.active
-                && let Some(clause) = c.throws_clause()
+                && let Some(clause) = throws_clause.as_ref()
             {
                 for t in clause.types() {
                     attr.validate_ecj_clause_node(&t);
                 }
             }
-            attr.check_varargs_decl(minfo, c.parameters(), c.modifiers());
+            attr.check_varargs_decl(minfo, params_node.clone(), mods.clone());
         }
         ast::Member::CompactConstructorDecl(c) => {
             if let Some(header) = c
@@ -302,15 +322,11 @@ pub fn method_with<'a>(
             || minfo.type_params.iter().any(|v| hit(&Type::TypeVar(*v)))
             || matches!(member, ast::Member::CompactConstructorDecl(_)))
     {
-        let (params, tparams) = match member {
-            ast::Member::MethodDecl(m) => (m.parameters(), m.type_parameters()),
-            ast::Member::ConstructorDecl(c) => (c.parameters(), c.type_parameters()),
-            _ => (None, None),
-        };
-        for (i, p) in params.iter().flat_map(|l| l.params()).enumerate() {
+        for (i, p) in ast_params.iter().enumerate() {
             if let (Some(t), Some(ty)) = (p.ty(), minfo.params.get(i)) {
                 let saved = attr.suppress;
-                attr.suppress |= crate::lint::variable_suppressions(p.modifiers().as_ref());
+                let pmods = p.modifiers();
+                attr.suppress |= crate::lint::variable_suppressions(pmods.as_ref());
                 attr.identity_decl_node(ty, t.syntax(), saved, p.syntax());
                 attr.suppress = saved;
             }
@@ -326,30 +342,19 @@ pub fn method_with<'a>(
             }
         }
         let outer = cx.class_suppress;
-        attr.identity_type_params(&minfo.type_params, tparams, Some((outer, member.syntax())));
-        if let ast::Member::MethodDecl(m) = member
-            && let Some(t) = m.return_type()
+        attr.identity_type_params(
+            &minfo.type_params,
+            type_params.clone(),
+            Some((outer, member.syntax())),
+        );
+        if let ast::Member::MethodDecl(_) = member
+            && let Some(t) = ret_type.as_ref()
             && minfo.ret != Type::Void
         {
             attr.identity_decl_node(&minfo.ret, t.syntax(), outer, member.syntax());
         }
     }
-    let (params_node, body_node, name_pos) = match member {
-        ast::Member::MethodDecl(m) => (
-            m.parameters(),
-            m.body(),
-            m.name().map(|t| t.text_range().start()),
-        ),
-        ast::Member::ConstructorDecl(c) => (
-            c.parameters(),
-            c.body(),
-            c.name().map(|t| t.text_range().start()),
-        ),
-        ast::Member::CompactConstructorDecl(c) => {
-            (None, c.body(), c.name().map(|t| t.text_range().start()))
-        }
-        _ => (None, None, None),
-    };
+    let name_pos = name_token.as_ref().map(|t| t.range.start());
     let canonical = index.and_then(|i| crate::records::canonical_kind(cx, i));
     let compact = canonical == Some(crate::enter::CanonicalKind::Compact);
     let pos = name_pos.unwrap_or_else(|| start(member.syntax()));
@@ -363,10 +368,10 @@ pub fn method_with<'a>(
     if compact {
         params.extend(attr.declare_components(None));
         attr.in_compact = true;
-        if let ast::Member::CompactConstructorDecl(c) = member
-            && let Some(tok) = c.name()
+        if matches!(member, ast::Member::CompactConstructorDecl(_))
+            && let Some(tok) = name_token.as_ref()
         {
-            attr.compact_at = Some(crate::enter::token_span(cx.file, &tok));
+            attr.compact_at = Some(Span::new(cx.file, tok.range));
         }
     }
     let implicit_ctor_span = match (name_pos, &params_node) {
@@ -376,23 +381,22 @@ pub fn method_with<'a>(
         )),
         _ => None,
     };
-    if let Some(list) = params_node {
+    if params_node.is_some() {
         attr.method_params = true;
-        for (i, p) in list.params().enumerate() {
+        for (i, p) in ast_params.iter().enumerate() {
             let ty = minfo.params.get(i).cloned().unwrap_or(Type::Error);
-            let Some(tok) = p.name() else {
+            let Some(tok) = crate::enter::green_name_tok(p.syntax()) else {
                 continue;
             };
-            let name = Symbol::intern(&ast::token_name(&tok));
-            let at = node_span(cx.file, tok.text_range().start(), p.syntax());
-            attr.deprecated_no_effect(p.modifiers().as_ref(), at);
-            let is_final = p
-                .modifiers()
-                .is_some_and(|m| m.has(merapi_syntax::SyntaxKind::FINAL_KW));
+            let name = Symbol::intern(&tok.text);
+            let at = node_span(cx.file, tok.range.start(), p.syntax());
+            let pmods = p.modifiers();
+            attr.deprecated_no_effect(pmods.as_ref(), at);
+            let is_final = pmods.is_some_and(|m| m.has(merapi_syntax::SyntaxKind::FINAL_KW));
             params.push(attr.declare_local(
                 name,
                 ty,
-                tok.text_range().start(),
+                tok.range.start(),
                 Some(at),
                 LocalInfo {
                     is_final,
@@ -573,20 +577,29 @@ pub fn method_with<'a>(
         enum_flags = crate::records::param_flags_for(kind, &attr.locals, &params);
         canonical_names = params.iter().map(|p| attr.locals[p.index()].name).collect();
     }
-    let header_end = member
-        .syntax()
-        .children()
-        .filter(|c| {
-            matches!(
-                c.kind(),
-                merapi_syntax::SyntaxKind::PARAMETER_LIST
-                    | merapi_syntax::SyntaxKind::THROWS_CLAUSE
-                    | merapi_syntax::SyntaxKind::DIMS
-            )
-        })
-        .map(|c| c.text_range().end())
-        .max()
-        .unwrap_or(pos);
+    let header_end = {
+        let node = member.syntax();
+        let base = node.text_range().start();
+        let green = node.green();
+        let mut offset = base;
+        let mut found: Option<TextSize> = None;
+        for child in green.children() {
+            if let rowan::NodeOrToken::Node(n) = child {
+                let kind = merapi_syntax::SyntaxKind::from_raw(n.kind().0);
+                if matches!(
+                    kind,
+                    merapi_syntax::SyntaxKind::PARAMETER_LIST
+                        | merapi_syntax::SyntaxKind::THROWS_CLAUSE
+                        | merapi_syntax::SyntaxKind::DIMS
+                ) {
+                    let end = offset + n.text_len();
+                    found = Some(found.map_or(end, |max: TextSize| max.max(end)));
+                }
+            }
+            offset += child.text_len();
+        }
+        found.unwrap_or(pos)
+    };
     if cx.sources.options.ecj.super_invocation
         && !attr.ecj_super_invocation
         && let Some(index) = index
