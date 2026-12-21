@@ -1131,6 +1131,10 @@ final class ClasspathIndex {
         }
         List<Segment> segments = new ArrayList<>();
         String packageDir = packageName.isEmpty() ? "" : packageName.replace('.', '/');
+        boolean wantClass = kinds.contains(JavaFileObject.Kind.CLASS);
+        boolean wantSource = kinds.contains(JavaFileObject.Kind.SOURCE);
+        boolean wantHtml = kinds.contains(JavaFileObject.Kind.HTML);
+        boolean wantOther = kinds.contains(JavaFileObject.Kind.OTHER);
         for (Slot slot : classpath.slots) {
             Resolution resolved = slot.resolve(session, version);
             if (resolved.missing()) {
@@ -1156,8 +1160,17 @@ final class ClasspathIndex {
                 }
                 List<Entry> entries = new ArrayList<>();
                 for (String base : names) {
-                    JavaFileObject.Kind kind = kindOf(base);
-                    if (!kinds.contains(kind)) {
+                    boolean wanted;
+                    if (base.endsWith(JavaFileObject.Kind.CLASS.extension)) {
+                        wanted = wantClass;
+                    } else if (base.endsWith(JavaFileObject.Kind.SOURCE.extension)) {
+                        wanted = wantSource;
+                    } else if (base.endsWith(JavaFileObject.Kind.HTML.extension)) {
+                        wanted = wantHtml;
+                    } else {
+                        wanted = wantOther;
+                    }
+                    if (!wanted) {
                         continue;
                     }
                     Item item = index.entries.get(base);
@@ -1231,15 +1244,13 @@ final class ClasspathIndex {
     }
 
     private static JavaFileObject.Kind kindOf(String path) {
-        int slash = path.lastIndexOf('/');
-        String name = slash < 0 ? path : path.substring(slash + 1);
-        if (name.endsWith(JavaFileObject.Kind.CLASS.extension)) {
+        if (path.endsWith(JavaFileObject.Kind.CLASS.extension)) {
             return JavaFileObject.Kind.CLASS;
         }
-        if (name.endsWith(JavaFileObject.Kind.SOURCE.extension)) {
+        if (path.endsWith(JavaFileObject.Kind.SOURCE.extension)) {
             return JavaFileObject.Kind.SOURCE;
         }
-        if (name.endsWith(JavaFileObject.Kind.HTML.extension)) {
+        if (path.endsWith(JavaFileObject.Kind.HTML.extension)) {
             return JavaFileObject.Kind.HTML;
         }
         return JavaFileObject.Kind.OTHER;
@@ -1586,6 +1597,8 @@ final class ClasspathIndex {
             Map<Integer, LinkedHashMap<String, Item>> versionEntries = null;
             Map<String, List<String>> packages = new java.util.HashMap<>();
             boolean hasSources = false;
+            String lastDir = null;
+            boolean lastValid = false;
             Enumeration<? extends ZipEntry> jarEntries = zip.entries();
             String prefix = "META-INF/versions/";
             while (jarEntries.hasMoreElements()) {
@@ -1646,8 +1659,27 @@ final class ClasspathIndex {
                     if (name.endsWith(".java")) {
                         hasSources = true;
                     }
-                    String packageDir = packageDir(name);
-                    if (validPackageDir(packageDir)) {
+                    int slash = name.lastIndexOf('/');
+                    String packageDir;
+                    boolean valid;
+                    boolean same;
+                    if (lastDir == null) {
+                        same = false;
+                    } else if (lastDir.isEmpty()) {
+                        same = slash < 0;
+                    } else {
+                        same = slash == lastDir.length() && name.startsWith(lastDir);
+                    }
+                    if (same) {
+                        packageDir = lastDir;
+                        valid = lastValid;
+                    } else {
+                        packageDir = slash < 0 ? "" : name.substring(0, slash);
+                        valid = validPackageDir(packageDir);
+                        lastDir = packageDir;
+                        lastValid = valid;
+                    }
+                    if (valid) {
                         List<String> names = packages.get(packageDir);
                         if (names == null) {
                             names = new ArrayList<>();

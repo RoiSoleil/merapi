@@ -50,22 +50,26 @@ final class LinePretty extends Pretty {
     }
 
     static int[] lineStarts(String text) {
-        java.util.List<Integer> starts = new java.util.ArrayList<>();
-        starts.add(0);
-        for (int i = 0; i < text.length(); i++) {
+        int length = text.length();
+        int[] starts = new int[Math.max(2, length / 32 + 2)];
+        int size = 1;
+        int i = 0;
+        while (i < length) {
             char c = text.charAt(i);
-            if (c == '\r' && i + 1 < text.length() && text.charAt(i + 1) == '\n') {
-                i++;
-                starts.add(i + 1);
+            if (c == '\r' && i + 1 < length && text.charAt(i + 1) == '\n') {
+                i += 2;
             } else if (c == '\n' || c == '\r') {
-                starts.add(i + 1);
+                i++;
+            } else {
+                i++;
+                continue;
             }
+            if (size == starts.length) {
+                starts = java.util.Arrays.copyOf(starts, starts.length * 2);
+            }
+            starts[size++] = i;
         }
-        int[] out = new int[starts.size()];
-        for (int i = 0; i < out.length; i++) {
-            out[i] = starts.get(i);
-        }
-        return out;
+        return size == starts.length ? starts : java.util.Arrays.copyOf(starts, size);
     }
 
     static int lineOf(int[] starts, long position) {

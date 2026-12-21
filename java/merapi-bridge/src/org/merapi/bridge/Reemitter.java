@@ -62,7 +62,11 @@ final class Reemitter implements TaskListener {
     private static final class Shape extends TreeScanner<Void, Void> {
         long hash = 17;
 
-        private void mix(long value) {
+        void reset() {
+            hash = 17;
+        }
+
+        void mix(long value) {
             hash = (hash ^ value) * 0x100000001b3L;
         }
 
@@ -86,14 +90,16 @@ final class Reemitter implements TaskListener {
         }
     }
 
-    private static long deepShape(Tree tree) {
-        Shape shape = new Shape();
+    private long deepShape(Tree tree) {
+        Shape shape = scanner;
+        shape.reset();
         shape.scan(tree, null);
         return shape.hash;
     }
 
-    private static long shallowShape(Tree tree) {
-        Shape shape = new Shape();
+    private long shallowShape(Tree tree) {
+        Shape shape = scanner;
+        shape.reset();
         shape.mix(System.identityHashCode(tree));
         if (tree instanceof JCTree.JCModifiers mods) {
             shape.mix(mods.flags);
@@ -119,14 +125,28 @@ final class Reemitter implements TaskListener {
         return shape.hash;
     }
 
-    private static long shape(Unit unit, Tree tree) {
+    private long shape(Unit unit, Tree tree) {
         return unit.deep ? deepShape(tree) : shallowShape(tree);
+    }
+
+    private static boolean startsWithLombok(JCTree tree) {
+        JCTree original = tree;
+        boolean access = false;
+        while (tree instanceof JCTree.JCFieldAccess field) {
+            access = true;
+            tree = field.selected;
+        }
+        if (tree instanceof JCTree.JCIdent ident) {
+            String name = ident.name.toString();
+            return name.startsWith("lombok.") || (access && name.equals("lombok"));
+        }
+        return original.toString().startsWith("lombok.");
     }
 
     private static boolean mentionsLombok(CompilationUnitTree cu) {
         for (Tree tree : cu.getImports()) {
             if (tree instanceof com.sun.source.tree.ImportTree imp
-                    && imp.getQualifiedIdentifier().toString().startsWith("lombok.")) {
+                    && startsWithLombok((JCTree) imp.getQualifiedIdentifier())) {
                 return true;
             }
         }
@@ -140,7 +160,7 @@ final class Reemitter implements TaskListener {
 
     private static boolean lombokAnnotation(ModifiersTree mods) {
         for (Tree annotation : mods.getAnnotations()) {
-            if (((JCTree.JCAnnotation) annotation).annotationType.toString().startsWith("lombok.")) {
+            if (startsWithLombok(((JCTree.JCAnnotation) annotation).annotationType)) {
                 return true;
             }
         }
@@ -178,6 +198,7 @@ final class Reemitter implements TaskListener {
     private final SourcePositions positions;
     private final Map<CompilationUnitTree, Unit> units = new LinkedHashMap<>();
     private final Printer printer;
+    private final Shape scanner = new Shape();
 
     Reemitter(JavacTask task) {
         this.positions = Trees.instance(task).getSourcePositions();
@@ -237,11 +258,14 @@ final class Reemitter implements TaskListener {
                 positions.getEndPosition(cu, mods)));
         unit.classStarts.put(c, positions.getStartPosition(cu, c));
         unit.flags.put(c, ((JCTree.JCModifiers) mods).flags);
-        List<long[]> ranges = new ArrayList<>();
+        List<long[]> ranges = null;
         for (Tree annotation : mods.getAnnotations()) {
+            if (ranges == null) {
+                ranges = new ArrayList<>();
+            }
             ranges.add(new long[] {positions.getStartPosition(cu, annotation), positions.getEndPosition(cu, annotation)});
         }
-        unit.annotations.put(c, ranges);
+        unit.annotations.put(c, ranges == null ? List.of() : ranges);
         List<Tree> members = new ArrayList<>(c.getMembers());
         unit.members.put(c, members);
         for (Tree member : members) {
@@ -463,22 +487,28 @@ final class Reemitter implements TaskListener {
                 byStart.computeIfAbsent(before.start(), k -> new ArrayList<>()).add(member);
             }
         }
-        for (Tree member : unit.members.get(c)) {
-            Entry before = unit.entries.get(member);
-            if (before == null || before.start() < 0) {
-                continue;
-            }
-            for (Tree other : unit.members.get(c)) {
-                Entry o = unit.entries.get(other);
-                if (other != member && o != null && o.start() >= 0 && sharesModifiers(member, other)
-                        && byStart.containsKey(before.start()) && !byStart.get(before.start()).contains(other)) {
-                    byStart.get(before.start()).add(other);
+        List<Tree> order = unit.members.get(c);
+        if (!byStart.isEmpty()) {
+            for (Tree member : order) {
+                Entry before = unit.entries.get(member);
+                if (before == null || before.start() < 0) {
+                    continue;
+                }
+                List<Tree> group = byStart.get(before.start());
+                if (group == null) {
+                    continue;
+                }
+                for (Tree other : order) {
+                    Entry o = unit.entries.get(other);
+                    if (other != member && o != null && o.start() >= 0 && sharesModifiers(member, other)
+                            && !group.contains(other)) {
+                        group.add(other);
+                    }
                 }
             }
-        }
-        List<Tree> order = unit.members.get(c);
-        for (List<Tree> group : byStart.values()) {
-            group.sort((a, b) -> Integer.compare(order.indexOf(a), order.indexOf(b)));
+            for (List<Tree> group : byStart.values()) {
+                group.sort((a, b) -> Integer.compare(order.indexOf(a), order.indexOf(b)));
+            }
         }
         List<Long> starts = new ArrayList<>(byStart.keySet());
         Collections.sort(starts);
