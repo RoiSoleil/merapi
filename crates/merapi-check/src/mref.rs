@@ -1889,12 +1889,19 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Some(mt) = self.types().mt else {
             return t.clone();
         };
-        let key = (pos, role, t.clone());
-        if let Some(cap) = self.cx.mref_captures.borrow().get(&key) {
-            return cap.clone();
-        }
-        let cap = mt.capture(t);
-        self.cx.mref_captures.borrow_mut().insert(key, cap.clone());
+        let cap = match self
+            .cx
+            .mref_captures
+            .borrow_mut()
+            .entry((pos, role, t.clone()))
+        {
+            std::collections::hash_map::Entry::Occupied(e) => return e.get().clone(),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                let cap = mt.capture(t);
+                e.insert(cap.clone());
+                cap
+            }
+        };
         if pos != TextSize::from(u32::MAX) && self.cx.sources.options.ecj.active {
             let keys = self.ecj_capture_keys(t);
             self.cx
@@ -3779,7 +3786,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         owner_is_interface: false,
                     },
                     args,
-                    thrown: cand.thrown.clone(),
+                    thrown: cand.thrown,
                     param_types,
                     refs: Vec::new(),
                 },
@@ -3822,7 +3829,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 receiver,
                 method: member,
                 args,
-                thrown: cand.thrown.clone(),
+                thrown: cand.thrown,
                 param_types,
             },
             ret,

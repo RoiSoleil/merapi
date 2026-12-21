@@ -2920,7 +2920,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 at,
                 self.span_at(pos, node),
             ) {
-                crate::infer::Outcome::Selected(c, p) => (*c, p, cargs.exprs, None),
+                crate::infer::Outcome::Selected(c, p) => (c, p, cargs.exprs, None),
                 crate::infer::Outcome::Partial(ty) => {
                     let receiver = match site {
                         Site::Value(v) => Some(v),
@@ -6489,7 +6489,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             forced: None,
         };
         let mut call = self
-            .resolve_ctor_call_typed(site, &site_ty, cargs, ctx, false, None, pos, at)
+            .resolve_ctor_call_typed_with(site, &site_ty, cargs, ctx, false, None, pos, at, false)
             .0;
         if !call.is_error() {
             self.add_ctor_outer(&mut call, site, None, at, pos);
@@ -6509,12 +6509,31 @@ impl<'a, 'c> Attr<'a, 'c> {
         pos: TextSize,
         at: Span,
     ) -> (Expr, Type) {
+        self.resolve_ctor_call_typed_with(site, site_ty, cargs, ctx, diamond, targs, pos, at, true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_ctor_call_typed_with(
+        &mut self,
+        site: ClassId,
+        site_ty: &Type,
+        cargs: crate::infer::CallArgs<'c>,
+        ctx: crate::infer::CallContext,
+        diamond: bool,
+        targs: Option<&[Type]>,
+        pos: TextSize,
+        at: Span,
+        cache_ctor: bool,
+    ) -> (Expr, Type) {
         if !self.cx.sources.options.ecj.active {
-            return self
-                .resolve_ctor_call_inner(site, site_ty, cargs, ctx, diamond, targs, pos, at);
+            return self.resolve_ctor_call_inner(
+                site, site_ty, cargs, ctx, diamond, targs, pos, at, cache_ctor,
+            );
         }
         let saved = self.ecj_site.replace(site_ty.clone());
-        let out = self.resolve_ctor_call_inner(site, site_ty, cargs, ctx, diamond, targs, pos, at);
+        let out = self.resolve_ctor_call_inner(
+            site, site_ty, cargs, ctx, diamond, targs, pos, at, cache_ctor,
+        );
         self.ecj_site = saved;
         out
     }
@@ -6530,6 +6549,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         targs: Option<&[Type]>,
         pos: TextSize,
         at: Span,
+        cache_ctor: bool,
     ) -> (Expr, Type) {
         let identity_new = self.identity_new.take();
         let ecj_decl_ctor = self.ecj_decl_ctor.take();
@@ -6553,9 +6573,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             });
         let (cands, hidden) = if diamond && self.types().is_interface(site) {
             let object = self.syms().object;
-            self.ctor_candidates(&self.syms().object_type(), object, targs)
+            self.ctor_candidates_for(&self.syms().object_type(), object, targs, cache_ctor)
         } else {
-            self.ctor_candidates(site_ty, site, targs)
+            self.ctor_candidates_for(site_ty, site, targs, cache_ctor)
         };
         let name = self.types().class_symbol(site);
         let bad_at = crate::enter::span(at.file, pos, at.range.end());
@@ -6667,7 +6687,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 at,
             ) {
                 crate::infer::Outcome::Selected(c, p) => {
-                    let mut c = *c;
+                    let mut c = c;
                     if diamond {
                         created = std::mem::replace(&mut c.ret, Type::Void);
                     }
@@ -6929,7 +6949,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         ))),
                         method: member,
                         args,
-                        thrown: cand.thrown.clone(),
+                        thrown: cand.thrown,
                         param_types,
                     },
                     Type::Void,
@@ -8701,6 +8721,9 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn with_cached_capture(&mut self, mut e: Expr, target: &Type) -> Expr {
+        if !self.cx.sources.options.ecj.active && crate::infer::capture_identity(&e.ty) {
+            return e;
+        }
         if self.conversion_error(&e, target).is_none() {
             return e;
         }

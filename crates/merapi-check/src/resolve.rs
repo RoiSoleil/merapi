@@ -50,6 +50,22 @@ pub(crate) type CandidateCache = rustc_hash::FxHashMap<
     (Rc<Vec<Cand>>, Option<Rc<HiddenCands>>),
 >;
 
+fn ctor_symbol() -> Symbol {
+    static INIT: std::sync::OnceLock<Symbol> = std::sync::OnceLock::new();
+    *INIT.get_or_init(|| Symbol::intern("<init>"))
+}
+
+enum MemberMap<'a> {
+    Clone,
+    Erase(&'a merapi_types::Types<'a>),
+    Subst {
+        mt: &'a merapi_types::Types<'a>,
+        formals: Arc<[Type]>,
+        params: Vec<Type>,
+    },
+    Fallback,
+}
+
 pub(crate) const CAPTURE_RECEIVER: u32 = 1 << 30;
 pub(crate) const CAPTURE_CLOSE: u32 = (1 << 30) - 2;
 const CAPTURE_CANONICAL: u32 = (1 << 30) - 1;
@@ -2147,46 +2163,87 @@ impl Attr<'_, '_> {
                 inaccessible: false,
             };
         }
-        let mut params: Vec<Type> = info.params.to_vec();
-        let mut ret = if info.is_constructor() {
-            Type::Void
-        } else {
-            info.ret.clone()
-        };
-        let mut type_params: &[TypeVarId] = &info.type_params;
-        let mut thrown: Vec<Type> = info.throws.to_vec();
         let mut raw_site = None;
         let mut erased_params_changed = false;
         let mut site_members = false;
+        let mut raw = false;
+        let mut type_params: &[TypeVarId] = &info.type_params;
         if !is_static && types.is_generic(owner) {
             let base = types.as_super(&types.upper_bound(site_ty), owner);
             if let Some(base) = base.filter(|b| types.is_raw(b)) {
-                erased_params_changed = params.iter().any(|p| p.erasure(model) != *p);
-                params = params.iter().map(|p| p.erasure(model)).collect();
-                ret = ret.erasure(model);
-                thrown = thrown.iter().map(|t| t.erasure(model)).collect();
+                erased_params_changed = info.params.iter().any(|p| p.erasure(model) != *p);
                 type_params = &[];
                 raw_site = Some(base);
+                raw = true;
             } else {
                 site_members = true;
-                params = params
-                    .iter()
-                    .map(|p| types.member_type(site_ty, owner, p))
-                    .collect();
-                ret = types.member_type(site_ty, owner, &ret);
-                thrown = thrown
-                    .iter()
-                    .map(|t| types.member_type(site_ty, owner, t))
-                    .collect();
             }
         }
+        let member_map = if site_members {
+            if let Some(mt) = types.mt
+                && matches!(site_ty, Type::Class(_))
+                && !has_wildcard_args(site_ty)
+            {
+                let site = mt.capture(site_ty);
+                let formals = mt.formals(owner);
+                if formals.is_empty() {
+                    MemberMap::Clone
+                } else if let Some(base) = mt.as_outer_super(&site, owner) {
+                    let params = mt.allparams(&base);
+                    if params.is_empty() {
+                        MemberMap::Erase(mt)
+                    } else {
+                        MemberMap::Subst {
+                            mt,
+                            formals,
+                            params,
+                        }
+                    }
+                } else {
+                    MemberMap::Clone
+                }
+            } else {
+                MemberMap::Fallback
+            }
+        } else {
+            MemberMap::Clone
+        };
+        let map = |t: &Type| -> Type {
+            let mut t = match &member_map {
+                MemberMap::Clone => t.clone(),
+                MemberMap::Erase(mt) => mt.erasure(t),
+                MemberMap::Subst {
+                    mt,
+                    formals,
+                    params,
+                } => mt.subst(t, formals, params),
+                MemberMap::Fallback => types.member_type(site_ty, owner, t),
+            };
+            if raw {
+                t = t.erasure(model);
+            }
+            t
+        };
+        let base_ret = |t: &Type| -> Type {
+            if info.is_constructor() {
+                Type::Void
+            } else {
+                map(t)
+            }
+        };
         let mut infer = false;
         let mut bad_type_args = None;
         let mut bad_bound = None;
         let track_bad_bound = !self.cx.sources.options.ecj.active;
         let mut unchecked_targs = false;
-        let mut unerased_params = None;
-        if !type_params.is_empty() {
+        let mut unerased_params: Option<Arc<[Type]>> = None;
+        let (params, ret, thrown): (Vec<Type>, Type, Vec<Type>) = if type_params.is_empty() {
+            (
+                info.params.iter().map(map).collect(),
+                base_ret(&info.ret),
+                info.throws.iter().map(map).collect(),
+            )
+        } else {
             match targs {
                 Some(ta) if ta.len() == type_params.len() => {
                     for (v, a) in type_params.iter().zip(ta) {
@@ -2214,21 +2271,32 @@ impl Attr<'_, '_> {
                             }
                         }
                     }
-                    params = params
-                        .iter()
-                        .map(|p| types.subst(p, type_params, ta))
-                        .collect();
-                    ret = types.subst(&ret, type_params, ta);
-                    thrown = thrown
-                        .iter()
-                        .map(|t| types.subst(t, type_params, ta))
-                        .collect();
+                    (
+                        info.params
+                            .iter()
+                            .map(|p| types.subst(&map(p), type_params, ta))
+                            .collect(),
+                        if info.is_constructor() {
+                            Type::Void
+                        } else {
+                            types.subst(&map(&info.ret), type_params, ta)
+                        },
+                        info.throws
+                            .iter()
+                            .map(|t| types.subst(&map(t), type_params, ta))
+                            .collect(),
+                    )
                 }
                 Some(_) => {
                     bad_type_args = Some(format!(
                         "wrong number of type arguments; required {}",
                         type_params.len()
                     ));
+                    (
+                        info.params.iter().map(map).collect(),
+                        base_ret(&info.ret),
+                        info.throws.iter().map(map).collect(),
+                    )
                 }
                 None => {
                     infer = true;
@@ -2249,19 +2317,26 @@ impl Attr<'_, '_> {
                             }
                         }
                     }
-                    let unerased = std::mem::take(&mut params);
-                    params = unerased.iter().map(|p| p.erasure(model)).collect();
-                    unerased_params = Some(unerased);
-                    ret = ret.erasure(model);
-                    thrown = thrown.iter().map(|t| t.erasure(model)).collect();
+                    let unerased: Vec<Type> = info.params.iter().map(map).collect();
+                    let erased: Vec<Type> = unerased.iter().map(|p| p.erasure(model)).collect();
+                    unerased_params = Some(Arc::from(unerased.as_slice()));
+                    (
+                        erased,
+                        if info.is_constructor() {
+                            Type::Void
+                        } else {
+                            map(&info.ret).erasure(model)
+                        },
+                        info.throws.iter().map(|t| map(t).erasure(model)).collect(),
+                    )
                 }
             }
-        }
+        };
         Cand {
             owner,
             name: info.name,
             params: params.into(),
-            unerased_params: unerased_params.map(Arc::from),
+            unerased_params,
             varargs: info.is_varargs(),
             flags: info.flags,
             ret,
@@ -2426,8 +2501,10 @@ impl Attr<'_, '_> {
         targs: Option<&[Type]>,
     ) -> (Vec<Cand>, Option<HiddenCands>) {
         let model = self.model();
+        let site_iface = self.types().is_interface(site);
         let mut ids = model.methods_named(site, name).unwrap_or_default();
-        if self.types().is_interface(site) {
+        let mut first_iface = ids.len();
+        if site_iface {
             ids.extend(
                 model
                     .declared_methods(self.syms().object, name)
@@ -2443,7 +2520,19 @@ impl Attr<'_, '_> {
                         .unwrap_or_default(),
                 );
             }
-            ids.sort_by_key(|m| self.types().is_interface(m.class));
+            first_iface = ids.len();
+            for i in 0..ids.len() {
+                if self.types().is_interface(ids[i].class) {
+                    if first_iface == ids.len() {
+                        first_iface = i;
+                    }
+                } else if first_iface != ids.len() {
+                    let id = ids[i];
+                    ids.copy_within(first_iface..i, first_iface + 1);
+                    ids[first_iface] = id;
+                    first_iface += 1;
+                }
+            }
         }
         let multi = ids.len() > 1;
         let mut out: Vec<Cand> = Vec::with_capacity(ids.len());
@@ -2457,16 +2546,15 @@ impl Attr<'_, '_> {
         } else {
             rustc_hash::FxHashMap::default()
         };
-        let lookup = (!self.types().is_interface(site)
-            && ids.iter().any(|m| self.types().is_interface(m.class)))
-        .then(|| self.interface_lookup(site))
-        .flatten();
-        for id in ids {
+        let lookup = (!site_iface && first_iface < ids.len())
+            .then(|| self.interface_lookup(site))
+            .flatten();
+        for (idx, id) in ids.into_iter().enumerate() {
             let Some(info) = model.method(id) else {
                 continue;
             };
             if let Some((abstract_ok, default_ok)) = &lookup
-                && self.types().is_interface(id.class)
+                && idx >= first_iface
                 && !abstract_ok.contains(&id.class)
                 && !(default_ok.contains(&id.class) && self.declares_default(id.class))
             {
@@ -2480,7 +2568,12 @@ impl Attr<'_, '_> {
             }
             if id.class != site
                 && (info.flags.contains(Flags::PRIVATE)
-                    || info.flags.contains(Flags::STATIC) && self.types().is_interface(id.class))
+                    || info.flags.contains(Flags::STATIC)
+                        && if site_iface {
+                            self.types().is_interface(id.class)
+                        } else {
+                            idx >= first_iface
+                        })
             {
                 continue;
             }
@@ -2684,8 +2777,6 @@ impl Attr<'_, '_> {
                         if diag_active {
                             diag.push(candidate.clone());
                             out_diag.push(diag.len() - 1);
-                        } else {
-                            out_diag.push(usize::MAX);
                         }
                         out.push(candidate);
                     } else if !implemented {
@@ -2731,8 +2822,6 @@ impl Attr<'_, '_> {
             if diag_active {
                 diag.push(cand.clone());
                 out_diag.push(diag.len() - 1);
-            } else {
-                out_diag.push(usize::MAX);
             }
             out.push(cand);
         }
@@ -2887,14 +2976,70 @@ impl Attr<'_, '_> {
         site_ty: &Type,
         class: ClassId,
         targs: Option<&[Type]>,
-    ) -> (Vec<Cand>, Option<HiddenCands>) {
+    ) -> (CandidateVec, Option<HiddenCands>) {
+        self.ctor_candidates_for(site_ty, class, targs, true)
+    }
+
+    pub(crate) fn ctor_candidates_for(
+        &self,
+        site_ty: &Type,
+        class: ClassId,
+        targs: Option<&[Type]>,
+        cache: bool,
+    ) -> (CandidateVec, Option<HiddenCands>) {
+        if !cache {
+            let (cands, hidden, _) = self.ctor_candidates_uncached(site_ty, class, targs);
+            return (CandidateVec(Rc::new(cands)), hidden);
+        }
+        let key = (
+            site_ty.clone(),
+            class,
+            ctor_symbol(),
+            targs.map(<[Type]>::to_vec),
+            self.select_super,
+        );
+        if let Some(found) = self.cx.candidates.borrow().get(&key) {
+            return (
+                CandidateVec(found.0.clone()),
+                found.1.as_ref().map(|h| (**h).clone()),
+            );
+        }
+        let (cands, hidden, complete) = self.ctor_candidates_uncached(site_ty, class, targs);
+        let cacheable = complete
+            && !crate::enter::is_bad_class_file(self.model(), class)
+            && !crate::enter::is_erroneous_type(self.model(), site_ty)
+            && !targs.is_some_and(|ts| {
+                ts.iter()
+                    .any(|t| crate::enter::is_erroneous_type(self.model(), t))
+            });
+        if !cacheable {
+            return (CandidateVec(Rc::new(cands)), hidden);
+        }
+        let found = (Rc::new(cands), hidden.map(Rc::new));
+        self.cx.candidates.borrow_mut().insert(key, found.clone());
+        (
+            CandidateVec(found.0),
+            found.1.as_ref().map(|h| (**h).clone()),
+        )
+    }
+
+    fn ctor_candidates_uncached(
+        &self,
+        site_ty: &Type,
+        class: ClassId,
+        targs: Option<&[Type]>,
+    ) -> (Vec<Cand>, Option<HiddenCands>, bool) {
         let model = self.model();
         let mut out = Vec::new();
         let mut hidden_flags: Option<Flags> = None;
         let mut ecj_first: Option<Cand> = None;
         let mut diag: Vec<Cand> = Vec::new();
         let mut diag_active = false;
-        for id in model.declared_methods(class, "<init>").unwrap_or_default() {
+        let ids = match model.declared_methods(class, "<init>") {
+            Ok(ids) => ids,
+            Err(_) => return (out, None, false),
+        };
+        for id in ids {
             let Some(info) = model.method(id) else {
                 continue;
             };
@@ -2933,7 +3078,7 @@ impl Attr<'_, '_> {
             cands: diag,
             ecj_first,
         });
-        (out, hidden)
+        (out, hidden, true)
     }
 
     pub fn unboxed(&self, ty: &Type) -> Option<PrimitiveType> {
@@ -2954,6 +3099,9 @@ impl Attr<'_, '_> {
             _ => {}
         }
         let syms = self.syms();
+        if !matches!(arg.ty, Type::Void) && arg.ty == *param {
+            return true;
+        }
         let owned_s;
         let owned_t;
         let (arg_ty, param_ty) = if crate::enter::mentions_unresolved_class(self.model(), &arg.ty)

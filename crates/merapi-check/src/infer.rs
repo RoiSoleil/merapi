@@ -1,10 +1,12 @@
 use std::rc::Rc;
+use std::sync::Arc;
 
 use merapi_model::{ClassId, MethodId, Type};
 use merapi_span::Span;
 use merapi_syntax::ast::{self, AstNode};
 use merapi_types::{
-    ArgType, CandidateOutcome, Instantiation, MethodCheckError, Phase, Selection, Target,
+    ArgType, CandidateOutcome, Instantiated, Instantiation, MethodCheckError, MethodType, Phase,
+    Selection, Target,
 };
 
 use crate::attr::Attr;
@@ -40,9 +42,65 @@ pub struct CallContext {
 }
 
 pub enum Outcome {
-    Selected(Box<Cand>, u8),
+    Selected(Cand, u8),
     Partial(Type),
     Failed,
+}
+
+fn selected_cand(
+    base: &Cand,
+    params: Arc<[Type]>,
+    ret: Type,
+    thrown: Box<[Type]>,
+    unchecked_infer: bool,
+) -> Cand {
+    Cand {
+        owner: base.owner,
+        name: base.name,
+        params,
+        unerased_params: base.unerased_params.clone(),
+        varargs: base.varargs,
+        flags: base.flags,
+        ret,
+        descriptor: base.descriptor,
+        thrown,
+        infer: false,
+        raw_site: base.raw_site.clone(),
+        erased_params_changed: base.erased_params_changed,
+        bad_type_args: None,
+        bad_bound: base.bad_bound,
+        unchecked_targs: base.unchecked_targs,
+        unchecked_infer,
+        method: base.method,
+        via: base.via,
+        inaccessible: base.inaccessible,
+    }
+}
+
+fn cand_from_method_type(base: &Cand, mt: &MethodType, unchecked: bool) -> Cand {
+    selected_cand(
+        base,
+        mt.params.iter().cloned().collect(),
+        mt.ret.clone(),
+        mt.throws.clone(),
+        unchecked,
+    )
+}
+
+fn cand_from_owned_method_type(base: &Cand, mt: MethodType, unchecked: bool) -> Cand {
+    let MethodType {
+        params: original,
+        ret,
+        throws,
+        ..
+    } = mt;
+    selected_cand(
+        base,
+        original.iter().cloned().collect(),
+        ret,
+        throws,
+        unchecked,
+    )
 }
 
 pub(crate) fn capture_identity(t: &Type) -> bool {
@@ -66,6 +124,60 @@ fn strip(e: &ast::Expr) -> ast::Expr {
     e
 }
 
+fn capture_changes(t: &Type) -> bool {
+    match t {
+        Type::Class(c) => {
+            c.args.iter().any(|a| matches!(a, Type::Wildcard(_)))
+                || c.outer.as_ref().is_some_and(capture_changes)
+        }
+        _ => false,
+    }
+}
+
+fn method_call_is_constructor(mc: &ast::MethodCall) -> bool {
+    use merapi_syntax::SyntaxKind::{IDENT, SUPER_KW, THIS_KW, UNDERSCORE};
+    for child in mc.syntax().green().children() {
+        if matches!(child, rowan::NodeOrToken::Token(_)) {
+            match merapi_syntax::SyntaxKind::from_raw(child.kind().0) {
+                IDENT | UNDERSCORE => return false,
+                THIS_KW | SUPER_KW => return true,
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
+fn new_is_diamond(n: &ast::NewExpr) -> bool {
+    let mut ty = None;
+    let new_green = n.syntax().green();
+    for child in new_green.children() {
+        if let rowan::NodeOrToken::Node(node) = child {
+            let kind = merapi_syntax::SyntaxKind::from_raw(node.kind().0);
+            if ast::ClassType::can_cast(kind) {
+                ty = Some(node);
+            }
+        }
+    }
+    let Some(ty) = ty else {
+        return false;
+    };
+    let mut args = None;
+    for child in ty.children() {
+        if let rowan::NodeOrToken::Node(node) = child {
+            let kind = merapi_syntax::SyntaxKind::from_raw(node.kind().0);
+            if ast::TypeArguments::can_cast(kind) {
+                args = Some(node);
+                break;
+            }
+        }
+    }
+    let Some(args) = args else {
+        return false;
+    };
+    !args.children().any(|child| child.as_node().is_some())
+}
+
 pub(crate) type PolyArgCache<'c> = rustc_hash::FxHashMap<
     (merapi_span::TextRange, merapi_syntax::SyntaxKind),
     (Expr, std::rc::Rc<merapi_types::PartialCall<'c>>),
@@ -82,11 +194,8 @@ fn is_conditional_expr(e: &ast::Expr) -> bool {
 pub fn is_poly_call(e: &ast::Expr) -> bool {
     let owned = matches!(e, ast::Expr::ParenExpr(_)).then(|| strip(e));
     match owned.as_ref().unwrap_or(e) {
-        ast::Expr::MethodCall(mc) => !mc.is_constructor_invocation(),
-        ast::Expr::NewExpr(n) => n
-            .ty()
-            .and_then(|t| t.type_arguments())
-            .is_some_and(|a| a.is_diamond()),
+        ast::Expr::MethodCall(mc) => !method_call_is_constructor(mc),
+        ast::Expr::NewExpr(n) => new_is_diamond(n),
         _ => false,
     }
 }
@@ -536,14 +645,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                 list: None,
             };
         };
-        let cap = list.syntax().children().count();
+        let args = list.args();
+        let cap = args.size_hint().0;
         let mut out = CallArgs {
             exprs: Vec::with_capacity(cap),
             types: Vec::with_capacity(cap),
             poly: Vec::new(),
             list: Some(list.clone()),
         };
-        for a in list.args() {
+        for a in args {
             let (e, t, poly) = self.arg_of(&a);
             let idx = out.exprs.len();
             out.exprs.push(e);
@@ -562,7 +672,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         let speculate = self.types().mt.is_some();
         if speculate {
             let owned = matches!(a, ast::Expr::ParenExpr(_)).then(|| strip(a));
-            match owned.as_ref().unwrap_or(a) {
+            let inner = owned.as_ref().unwrap_or(a);
+            let mut poly_call = false;
+            match inner {
                 ast::Expr::LambdaExpr(l) => {
                     let pos = crate::attr::start(a.syntax());
                     let placeholder = Expr::new(ExprKind::Error, Type::Error, pos);
@@ -590,31 +702,37 @@ impl<'a, 'c> Attr<'a, 'c> {
                         None => (placeholder, ArgType::Standalone(Type::Error), None),
                     };
                 }
+                ast::Expr::MethodCall(mc) => {
+                    poly_call = !method_call_is_constructor(mc);
+                }
+                ast::Expr::NewExpr(n) => {
+                    poly_call = new_is_diamond(n);
+                }
                 _ => {}
             }
-        }
-        if speculate && is_poly_call(a) {
-            let key = (a.syntax().text_range(), a.syntax().kind());
-            if let Some((e, p)) = self.poly_args.get(&key) {
-                return (e.clone(), ArgType::Call(p.clone()), Some(a.clone()));
+            if poly_call {
+                let key = (a.syntax().text_range(), a.syntax().kind());
+                if let Some((e, p)) = self.poly_args.get(&key) {
+                    return (e.clone(), ArgType::Call(p.clone()), Some(a.clone()));
+                }
+                let mark = self.diags.len();
+                let found_mark = crate::find::mark();
+                let nested_mark = self.cx.nested.borrow().len();
+                self.poly_mode = true;
+                self.last_partial = None;
+                let e = self.value(a);
+                self.poly_mode = false;
+                let partial = self.last_partial.take();
+                if let Some(p) = partial.filter(|_| !matches!(e.ty, Type::Error)) {
+                    self.diags.truncate(mark);
+                    crate::find::truncate(found_mark);
+                    self.cx.nested.borrow_mut().truncate(nested_mark);
+                    self.poly_args.insert(key, (e.clone(), p.clone()));
+                    return (e, ArgType::Call(p), Some(a.clone()));
+                }
+                let t = ArgType::Standalone(self.arg_capture(&e));
+                return (e, t, None);
             }
-            let mark = self.diags.len();
-            let found_mark = crate::find::mark();
-            let nested_mark = self.cx.nested.borrow().len();
-            self.poly_mode = true;
-            self.last_partial = None;
-            let e = self.value(a);
-            self.poly_mode = false;
-            let partial = self.last_partial.take();
-            if let Some(p) = partial.filter(|_| !matches!(e.ty, Type::Error)) {
-                self.diags.truncate(mark);
-                crate::find::truncate(found_mark);
-                self.cx.nested.borrow_mut().truncate(nested_mark);
-                self.poly_args.insert(key, (e.clone(), p.clone()));
-                return (e, ArgType::Call(p), Some(a.clone()));
-            }
-            let t = ArgType::Standalone(self.arg_capture(&e));
-            return (e, t, None);
         }
         let e = self.value(a);
         let t = ArgType::Standalone(self.arg_capture(&e));
@@ -894,14 +1012,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         if let Some(i) = forced
             && let Some(m) = i.method
-            && let Some(mut cand) = cands.iter().find(|c| c.method == Some(m)).cloned()
+            && let Some(base) = cands.iter().find(|c| c.method == Some(m))
         {
-            cand.params = i.method_type.params.iter().cloned().collect();
-            cand.ret = i.method_type.ret.clone();
-            cand.thrown = i.method_type.throws.clone();
-            cand.unchecked_infer = i.unchecked;
-            cand.infer = false;
-            cand.bad_type_args = None;
             let phase = phase_number(i.phase);
             if let Some((from, to)) = &i.captured_ret {
                 self.cx.mref_captures.borrow_mut().insert(
@@ -913,6 +1025,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     to.clone(),
                 );
             }
+            let cand = cand_from_method_type(base, &i.method_type, i.unchecked);
             self.reattribute_poly(
                 &cand,
                 phase,
@@ -926,13 +1039,19 @@ impl<'a, 'c> Attr<'a, 'c> {
                 i.logged_target = Some(expected);
                 log.push((key, i));
             }
-            return Outcome::Selected(Box::new(cand), phase);
+            return Outcome::Selected(cand, phase);
         }
         if cargs.has_error() {
             self.finish_failed_call(None, false, cargs);
             return Outcome::Failed;
         }
-        let site = mt.capture(site_ty);
+        let captured_site;
+        let site: &Type = if capture_changes(site_ty) {
+            captured_site = mt.capture(site_ty);
+            &captured_site
+        } else {
+            site_ty
+        };
         let diamond_outer = match site_ty {
             Type::Class(c) if diamond.is_some() => c.outer.clone(),
             _ => None,
@@ -983,7 +1102,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             phase,
                             target,
                         ),
-                        None => mt.check_method(&site, m, &cargs.types, targs, phase, target),
+                        None => mt.check_method(site, m, &cargs.types, targs, phase, target),
                     };
                     let inst = match checked {
                         Ok(inst) => inst,
@@ -992,27 +1111,41 @@ impl<'a, 'c> Attr<'a, 'c> {
                     let phase_num = phase_number(phase);
                     match inst {
                         Instantiation::Done(i) => {
-                            let mut cand = cands[0].clone();
-                            cand.params = i.method_type.params.iter().cloned().collect();
-                            cand.ret = i.method_type.ret.clone();
-                            cand.thrown = i.method_type.throws.clone();
-                            cand.unchecked_infer = i.unchecked;
-                            cand.infer = false;
-                            cand.bad_type_args = None;
+                            let base = &cands[0];
+                            if self.resolved.is_some() {
+                                let cand = cand_from_method_type(base, &i.method_type, i.unchecked);
+                                self.reattribute_poly(
+                                    &cand,
+                                    phase_num,
+                                    cargs,
+                                    &i.poly_args,
+                                    i.nested(),
+                                    expected_missing,
+                                );
+                                if let Some(log) = self.resolved.as_mut() {
+                                    let mut i = *i;
+                                    i.logged_target = Some(expected.clone());
+                                    log.push((key, i));
+                                }
+                                return Outcome::Selected(cand, phase_num);
+                            }
+                            let Instantiated {
+                                method_type,
+                                unchecked,
+                                poly_args,
+                                nested,
+                                ..
+                            } = *i;
+                            let cand = cand_from_owned_method_type(base, method_type, unchecked);
                             self.reattribute_poly(
                                 &cand,
                                 phase_num,
                                 cargs,
-                                &i.poly_args,
-                                i.nested(),
+                                &poly_args,
+                                nested.as_deref().unwrap_or(&[]),
                                 expected_missing,
                             );
-                            if let Some(log) = self.resolved.as_mut() {
-                                let mut i = *i;
-                                i.logged_target = Some(expected.clone());
-                                log.push((key, i));
-                            }
-                            return Outcome::Selected(Box::new(cand), phase_num);
+                            return Outcome::Selected(cand, phase_num);
                         }
                         Instantiation::Partial(p) => {
                             let ret = p.return_type(mt);
@@ -1032,7 +1165,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let mut res = match diamond {
             Some(c) => mt.resolve_diamond(c, diamond_outer.as_ref(), &ids, &cargs.types),
-            None => mt.resolve_method(&site, &ids, &cargs.types, targs),
+            None => mt.resolve_method(site, &ids, &cargs.types, targs),
         };
         if diamond.is_none()
             && let Some(missing) =
@@ -1047,7 +1180,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let cand_of = |m| cands.iter().find(|c| c.method == Some(m)).cloned();
         match res.selection {
             Selection::Found(m) => {
-                let Some(mut cand) = cand_of(m) else {
+                let Some(base) = cands.iter().find(|c| c.method == Some(m)) else {
                     self.finish_failed_call(None, false, cargs);
                     return Outcome::Failed;
                 };
@@ -1068,31 +1201,47 @@ impl<'a, 'c> Attr<'a, 'c> {
                         res.phase,
                         target,
                     ),
-                    None => mt.check_method(&site, m, &cargs.types, targs, res.phase, target),
+                    None => mt.check_method(site, m, &cargs.types, targs, res.phase, target),
                 };
                 match inst {
                     Ok(Instantiation::Done(i)) => {
-                        cand.params = i.method_type.params.iter().cloned().collect();
-                        cand.ret = i.method_type.ret.clone();
-                        cand.thrown = i.method_type.throws.clone();
-                        cand.unchecked_infer = i.unchecked;
-                        cand.infer = false;
-                        cand.bad_type_args = None;
                         let phase = phase_number(res.phase);
-                        self.reattribute_poly(
-                            &cand,
-                            phase,
-                            cargs,
-                            &i.poly_args,
-                            i.nested(),
-                            expected_missing,
-                        );
-                        if !poly && let Some(log) = self.resolved.as_mut() {
-                            let mut i = *i;
-                            i.logged_target = Some(expected.clone());
-                            log.push((key, i));
-                        }
-                        Outcome::Selected(Box::new(cand), phase)
+                        let cand = if !poly && self.resolved.is_some() {
+                            let cand = cand_from_method_type(base, &i.method_type, i.unchecked);
+                            self.reattribute_poly(
+                                &cand,
+                                phase,
+                                cargs,
+                                &i.poly_args,
+                                i.nested(),
+                                expected_missing,
+                            );
+                            if let Some(log) = self.resolved.as_mut() {
+                                let mut i = *i;
+                                i.logged_target = Some(expected.clone());
+                                log.push((key, i));
+                            }
+                            cand
+                        } else {
+                            let Instantiated {
+                                method_type,
+                                unchecked,
+                                poly_args,
+                                nested,
+                                ..
+                            } = *i;
+                            let cand = cand_from_owned_method_type(base, method_type, unchecked);
+                            self.reattribute_poly(
+                                &cand,
+                                phase,
+                                cargs,
+                                &poly_args,
+                                nested.as_deref().unwrap_or(&[]),
+                                expected_missing,
+                            );
+                            cand
+                        };
+                        Outcome::Selected(cand, phase)
                     }
                     Ok(Instantiation::Partial(p)) => {
                         let ret = p.return_type(mt);
@@ -1104,14 +1253,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                         if self.suppress_ctor_errors && cargs.has_poly() {
                             let phase = phase_number(res.phase);
                             self.report_hidden_ctor_arg_errors(
-                                &[&cand],
+                                &[base],
                                 phase,
                                 cargs,
                                 expected_missing,
                             );
                         }
                         if self.compressed_functional(&e) {
-                            self.finish_failed_call(Some(&cand), true, cargs);
+                            self.finish_failed_call(Some(base), true, cargs);
                             return Outcome::Failed;
                         }
                         let nested_vars = if !self.syms().ecj && diamond.is_none() {
@@ -1166,7 +1315,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             && matches!(e, MethodCheckError::ArgMismatch { .. })
                         {
                             self.report_inferred_inapplicable(
-                                &[(cand.clone(), e)],
+                                &[(base.clone(), e)],
                                 cargs,
                                 name,
                                 site_class,
@@ -1176,7 +1325,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 ecj_decl_name,
                                 false,
                             );
-                            self.finish_failed_call(Some(&cand), true, cargs);
+                            self.finish_failed_call(Some(base), true, cargs);
                             return Outcome::Failed;
                         }
                         if let Some(c) = diamond
@@ -1184,7 +1333,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         {
                             let shown = format!("{}<>", self.types().simple_name(c));
                             self.error(messages::CANT_APPLY_DIAMOND, call_at, &[shown]);
-                            self.finish_failed_call(Some(&cand), true, cargs);
+                            self.finish_failed_call(Some(base), true, cargs);
                             return Outcome::Failed;
                         }
                         let tvars = match nested_vars {
@@ -1204,7 +1353,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         });
                         let at = diamond_at.unwrap_or(call_at);
                         self.error(messages::PROB_FOUND_REQ, at, &[msg]);
-                        self.finish_failed_call(Some(&cand), true, cargs);
+                        self.finish_failed_call(Some(base), true, cargs);
                         Outcome::Failed
                     }
                 }
@@ -1259,7 +1408,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     for c in &mut list {
                         if let Some(m) = c.method
                             && let Ok(Instantiation::Done(i)) = mt.check_method(
-                                &site,
+                                site,
                                 m,
                                 &cargs.types,
                                 targs,
