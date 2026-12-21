@@ -619,7 +619,11 @@ pub(crate) fn has_any_params(t: &Type) -> bool {
     }
 }
 
-pub(crate) fn mentions(t: &Type, pred: &mut dyn FnMut(&Type) -> bool) -> bool {
+pub(crate) fn exact_slice_eq(a: &[Type], b: &[Type]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.exact_eq(y))
+}
+
+pub(crate) fn mentions<F: FnMut(&Type) -> bool>(t: &Type, pred: &mut F) -> bool {
     if pred(t) {
         return true;
     }
@@ -639,11 +643,11 @@ pub(crate) fn mentions(t: &Type, pred: &mut dyn FnMut(&Type) -> bool) -> bool {
 }
 
 pub(crate) fn contains_type_ref(t: &Type, target: &Type) -> bool {
-    mentions(t, &mut |x| x == target)
+    mentions(t, &mut |x| x.exact_eq(target))
 }
 
 pub(crate) fn contains_any(t: &Type, targets: &[Type]) -> bool {
-    !targets.is_empty() && mentions(t, &mut |x| targets.contains(x))
+    !targets.is_empty() && mentions(t, &mut |x| targets.iter().any(|target| target.exact_eq(x)))
 }
 
 pub(crate) fn contains_synthetic_var(t: &Type) -> bool {

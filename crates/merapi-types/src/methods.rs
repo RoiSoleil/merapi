@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use merapi_model::{ClassId, Flags, MethodId, Type, TypeVarId, TypeVarInfo, TypeVarOwner};
 
-use crate::types::Types;
+use crate::types::{Types, exact_slice_eq};
 use crate::warn::Warner;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -47,6 +47,17 @@ fn cacheable_site(site: &Type) -> bool {
             Type::Infer(_) | Type::Captured(_) | Type::Intersection(_)
         )
     })
+}
+
+fn method_mentions(mt: &MethodType, targets: &[Type]) -> bool {
+    mt.params
+        .iter()
+        .any(|p| crate::types::contains_any(p, targets))
+        || crate::types::contains_any(&mt.ret, targets)
+        || mt
+            .throws
+            .iter()
+            .any(|t| crate::types::contains_any(t, targets))
 }
 
 impl Types<'_> {
@@ -152,7 +163,13 @@ impl Types<'_> {
             match self.member_subst(site, m.class) {
                 MemberSubst::None => mt,
                 MemberSubst::Erase => Arc::new(self.erase_method_type(&mt)),
-                MemberSubst::Subst(from, to) => Arc::new(self.subst_method_type(&mt, &from, &to)),
+                MemberSubst::Subst(from, to) => {
+                    if mt.tvars.is_empty() && !method_mentions(&mt, &from) {
+                        mt
+                    } else {
+                        Arc::new(self.subst_method_type(&mt, &from, &to))
+                    }
+                }
             }
         };
         if !tracked && merapi_model::transient_failures() == failures {
@@ -188,7 +205,7 @@ impl Types<'_> {
                         if c.args.is_empty() {
                             return MemberSubst::Erase;
                         }
-                        if formals.as_ref() == &*c.args {
+                        if exact_slice_eq(formals.as_ref(), &c.args) {
                             return MemberSubst::None;
                         }
                         return MemberSubst::Subst(formals, c.args.to_vec());
@@ -200,7 +217,7 @@ impl Types<'_> {
                     if params.is_empty() {
                         return MemberSubst::Erase;
                     }
-                    if formals.as_ref() == params.as_slice() {
+                    if exact_slice_eq(formals.as_ref(), &params) {
                         return MemberSubst::None;
                     }
                     return MemberSubst::Subst(formals, params);
@@ -209,14 +226,17 @@ impl Types<'_> {
                     return MemberSubst::None;
                 };
                 let base = if matches!(site, Type::Intersection(_)) {
-                    self.capture(&base)
+                    match self.capture_opt(&base) {
+                        Some(captured) => captured,
+                        None => base,
+                    }
                 } else {
                     base
                 };
                 let params = self.allparams(&base);
                 if params.is_empty() {
                     MemberSubst::Erase
-                } else if formals.as_ref() == params.as_slice() {
+                } else if exact_slice_eq(formals.as_ref(), &params) {
                     MemberSubst::None
                 } else {
                     MemberSubst::Subst(formals, params)
@@ -290,7 +310,7 @@ impl Types<'_> {
     }
 
     fn contains_equiv(&self, t: &Type, s: &Type) -> bool {
-        if t == s {
+        if t.exact_eq(s) {
             return true;
         }
         if matches!(t, Type::Wildcard(_)) {
@@ -300,7 +320,8 @@ impl Types<'_> {
     }
 
     fn params_override_same(&self, a: &[Type], b: &[Type]) -> bool {
-        a == b || (a.len() == b.len() && a.iter().zip(b).all(|(x, y)| self.contains_equiv(x, y)))
+        exact_slice_eq(a, b)
+            || (a.len() == b.len() && a.iter().zip(b).all(|(x, y)| self.contains_equiv(x, y)))
     }
 
     fn erasure_identity(t: &Type) -> bool {
@@ -322,7 +343,7 @@ impl Types<'_> {
     }
 
     fn params_override_sub_signature(&self, a: &[Type], b: &[Type]) -> bool {
-        if a == b {
+        if exact_slice_eq(a, b) {
             return true;
         }
         if a.len() != b.len() {
@@ -361,7 +382,7 @@ impl Types<'_> {
     }
 
     fn params_override_equivalent(&self, a: &[Type], b: &[Type]) -> bool {
-        if a == b {
+        if exact_slice_eq(a, b) {
             return true;
         }
         if a.len() != b.len() {
@@ -452,7 +473,7 @@ impl Types<'_> {
                 .iter()
                 .map(|b| self.subst(b, from, to))
                 .collect();
-            if new_bounds == current_bounds {
+            if exact_slice_eq(&new_bounds, &current_bounds) {
                 return MethodType {
                     tvars: mt.tvars.clone(),
                     bounds: mt.bounds.clone(),

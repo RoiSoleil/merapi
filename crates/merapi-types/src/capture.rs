@@ -7,37 +7,36 @@ use crate::types::Types;
 
 impl Types<'_> {
     pub fn capture(&self, t: &Type) -> Type {
+        self.capture_opt(t).unwrap_or_else(|| t.clone())
+    }
+
+    pub(crate) fn capture_opt(&self, t: &Type) -> Option<Type> {
         let Type::Class(c) = t else {
-            return t.clone();
+            return None;
         };
-        let mut current = t.clone();
+        let mut outer_change: Option<Type> = None;
         if let Some(outer) = &c.outer {
             let captured_outer = self.capture(outer);
-            if &captured_outer != outer {
-                current = Type::Class(Arc::new(ClassType {
-                    class: c.class,
-                    args: c.args.clone(),
-                    outer: Some(captured_outer),
-                }));
+            if !captured_outer.exact_eq(outer) {
+                outer_change = Some(captured_outer);
             }
         }
-        let Type::Class(cls) = &current else {
-            return current;
-        };
-        if cls.args.is_empty() || !cls.args.iter().any(|a| matches!(a, Type::Wildcard(_))) {
-            return current;
+        if c.args.is_empty() || !c.args.iter().any(|a| matches!(a, Type::Wildcard(_))) {
+            let outer = outer_change?;
+            return Some(Type::Class(Arc::new(ClassType {
+                class: c.class,
+                args: c.args.clone(),
+                outer: Some(outer),
+            })));
         }
-        if self.is_raw(&current) {
-            return current;
-        }
-        let formals = self.own_type_params(cls.class);
-        if formals.len() != cls.args.len() {
-            return self.erasure(&current);
+        let formals = self.own_type_params(c.class);
+        if formals.len() != c.args.len() {
+            return Some(self.erasure(t));
         }
         let a: Vec<Type> = formals.iter().map(|&v| Type::TypeVar(v)).collect();
-        let mut s: Vec<Type> = Vec::with_capacity(cls.args.len());
-        let mut caps: Vec<Option<Arc<CapturedType>>> = Vec::with_capacity(cls.args.len());
-        for (i, arg) in cls.args.iter().enumerate() {
+        let mut s: Vec<Type> = Vec::with_capacity(c.args.len());
+        let mut caps: Vec<Option<Arc<CapturedType>>> = Vec::with_capacity(c.args.len());
+        for (i, arg) in c.args.iter().enumerate() {
             match arg {
                 Type::Wildcard(w) => {
                     let initial = match &**w {
@@ -76,11 +75,12 @@ impl Types<'_> {
                 s[i] = upper;
             }
         }
-        Type::Class(Arc::new(ClassType {
-            class: cls.class,
+        let outer = outer_change.or_else(|| c.outer.clone());
+        Some(Type::Class(Arc::new(ClassType {
+            class: c.class,
             args: s.into_boxed_slice(),
-            outer: cls.outer.clone(),
-        }))
+            outer,
+        })))
     }
 
     pub fn capture_all(&self, ts: &[Type]) -> Vec<Type> {

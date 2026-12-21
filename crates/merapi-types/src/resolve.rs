@@ -9,7 +9,7 @@ use merapi_model::{
 
 use crate::infer::{BoundKind, InferenceContext, InferenceError, VarKind};
 use crate::methods::{MemberSubst, MethodType};
-use crate::types::Types;
+use crate::types::{Types, exact_slice_eq};
 use crate::warn::Warner;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -215,8 +215,10 @@ impl SpecificCx<'_, '_> {
         returns: &dyn Fn(&Type, &Type) -> bool,
     ) -> bool {
         let types = self.types;
+        let captured = types.capture_opt(t);
+        let captured_ref = captured.as_ref().unwrap_or(t);
         let (Ok(t_desc), Ok(t_desc_nc), Ok(s_desc)) = (
-            types.find_descriptor_type(&types.capture(t)),
+            types.find_descriptor_type(captured_ref),
             types.find_descriptor_type(t),
             types.find_descriptor_type(s),
         ) else {
@@ -1116,9 +1118,15 @@ struct CallSig<'a> {
     params: Cow<'a, [Type]>,
     ret: Type,
     throws: Cow<'a, [Type]>,
-    from: Vec<Type>,
+    from: Option<Arc<[Type]>>,
     to: Vec<Type>,
     varargs: bool,
+}
+
+impl CallSig<'_> {
+    fn member_from(&self) -> &[Type] {
+        self.from.as_deref().unwrap_or(&[])
+    }
 }
 
 enum Raw<'d> {
@@ -1183,14 +1191,6 @@ impl Best {
     }
 }
 
-fn align_pair(from: &[Type], to: &[Type]) -> (Vec<Type>, Vec<Type>) {
-    if from.len() > to.len() {
-        (from[from.len() - to.len()..].to_vec(), to.to_vec())
-    } else {
-        (from.to_vec(), to[to.len() - from.len()..].to_vec())
-    }
-}
-
 impl Types<'_> {
     fn call_sig(&self, site: &Type, m: MethodId) -> Option<CallSig<'_>> {
         let info = self.model.method(m)?;
@@ -1201,7 +1201,7 @@ impl Types<'_> {
             params: Cow::Borrowed(info.params.as_ref()),
             ret: info.ret.clone(),
             throws: Cow::Borrowed(info.throws.as_ref()),
-            from: Vec::new(),
+            from: None,
             to: Vec::new(),
             varargs,
         };
@@ -1215,15 +1215,21 @@ impl Types<'_> {
                     sig.throws = Cow::Owned(self.erasure_all(sig.throws.as_ref()));
                 }
                 MemberSubst::Subst(from, to) => {
-                    if from.len() > to.len() {
-                        sig.from = from[from.len() - to.len()..].to_vec();
+                    let from_len = from.len();
+                    let to_len = to.len();
+                    if from_len > to_len {
+                        if to_len > 0 {
+                            sig.from = Some(Arc::from(&from[from_len - to_len..]));
+                        }
                         sig.to = to;
                     } else {
-                        sig.from = from.to_vec();
-                        sig.to = if from.len() == to.len() {
+                        if from_len > 0 {
+                            sig.from = Some(from);
+                        }
+                        sig.to = if from_len == to_len {
                             to
                         } else {
-                            to[to.len() - from.len()..].to_vec()
+                            to[to_len - from_len..].to_vec()
                         };
                     }
                 }
@@ -1269,7 +1275,7 @@ impl Types<'_> {
             params: Cow::Borrowed(info.params.as_ref()),
             ret,
             throws: Cow::Borrowed(info.throws.as_ref()),
-            from: Vec::new(),
+            from: None,
             to: Vec::new(),
             varargs: info.flags.contains(Flags::VARARGS),
         };
@@ -1277,11 +1283,21 @@ impl Types<'_> {
             && let Some(oc) = self.outer_instance_class(class)
         {
             let formals = self.formals(oc);
-            let actuals = self.allparams(o);
+            let mut actuals = self.allparams(o);
             if !formals.is_empty() && !actuals.is_empty() {
-                let (f, t) = align_pair(&formals, &actuals);
-                sig.from = f;
-                sig.to = t;
+                let from_len = formals.len();
+                let to_len = actuals.len();
+                if from_len > to_len {
+                    sig.from = Some(Arc::from(&formals[from_len - to_len..]));
+                    sig.to = actuals;
+                } else {
+                    sig.from = Some(formals);
+                    sig.to = if from_len == to_len {
+                        actuals
+                    } else {
+                        actuals.split_off(to_len - from_len)
+                    };
+                }
             }
         }
         Some(sig)
@@ -1326,14 +1342,15 @@ impl Types<'_> {
                     required: sig.tvars.len(),
                 });
             }
-            let mut from = Vec::with_capacity(sig.from.len() + sig.tvars.len());
-            from.extend_from_slice(&sig.from);
+            let from_slice = sig.member_from();
+            let mut from = Vec::with_capacity(from_slice.len() + sig.tvars.len());
+            from.extend_from_slice(from_slice);
             from.extend(sig.tvars.iter().map(|&v| Type::TypeVar(v)));
             let mut to = Vec::with_capacity(sig.to.len() + targs.len());
             to.extend_from_slice(&sig.to);
             to.extend_from_slice(targs);
             for (i, &tv) in sig.tvars.iter().enumerate() {
-                let bounds = self.subst_all(&self.type_var_bounds(tv), &from, &to);
+                let bounds = self.subst_type_var_bounds(tv, &from, &to);
                 for (k, b) in bounds.iter().enumerate() {
                     if !self.is_subtype_unchecked(&targs[i], b, warn) {
                         return Err(MethodCheckError::ExplicitParamDoNotConform {
@@ -1380,20 +1397,14 @@ impl Types<'_> {
                     return Err(MethodCheckError::ArityMismatch { infer_vars: None });
                 }
             }
-            let (from, to) = crate::subst::align(&sig.from, &sig.to);
-            let mut params_owned: Option<Vec<Type>> = None;
-            let formals: &[Type] = if from.is_empty() {
-                sig.params.as_ref()
-            } else if sig
-                .params
-                .iter()
-                .any(|p| self.subst_opt(p, from, to).is_some())
-            {
-                params_owned = Some(sig.params.iter().map(|p| self.subst(p, from, to)).collect());
-                params_owned.as_deref().unwrap_or(&[])
+            let (from, to) = crate::subst::align(sig.member_from(), &sig.to);
+            let subst = |t: &Type| self.subst_opt(t, from, to).unwrap_or_else(|| t.clone());
+            let params_owned: Option<Vec<Type>> = if from.is_empty() {
+                None
             } else {
-                sig.params.as_ref()
+                Some(sig.params.iter().map(&subst).collect())
             };
+            let formals: &[Type] = params_owned.as_deref().unwrap_or(sig.params.as_ref());
             let ic = InferenceContext::new(self);
             let mode = ri.deferred_mode();
             let mut nodes = Vec::new();
@@ -1409,7 +1420,6 @@ impl Types<'_> {
             )?;
             self.complete_deferred(&ic, nodes, mode, warn)?;
             let mt = if let Some(params) = params_owned {
-                let subst = |t: &Type| self.subst_opt(t, from, to).unwrap_or_else(|| t.clone());
                 MethodType {
                     tvars: Box::new([]),
                     bounds: None,
@@ -1418,7 +1428,13 @@ impl Types<'_> {
                     throws: sig.throws.iter().map(&subst).collect(),
                 }
             } else {
-                self.sig_method_type(sig, &sig.from, &sig.to)
+                MethodType {
+                    tvars: Box::new([]),
+                    bounds: None,
+                    params: sig.params.to_vec().into_boxed_slice(),
+                    ret: sig.ret.clone(),
+                    throws: sig.throws.to_vec().into_boxed_slice(),
+                }
             };
             if matches!(ri, Ri::ApplicabilityCheck) {
                 return Ok(Raw::Applicable(mt));
@@ -1445,15 +1461,16 @@ impl Types<'_> {
         }
         let ic = InferenceContext::new(self);
         let ivars: Vec<InferVar> = sig.tvars.iter().map(|_| ic.fresh_var(self)).collect();
-        let mut from = Vec::with_capacity(sig.from.len() + sig.tvars.len());
-        from.extend_from_slice(&sig.from);
+        let from_slice = sig.member_from();
+        let mut from = Vec::with_capacity(from_slice.len() + sig.tvars.len());
+        from.extend_from_slice(from_slice);
         from.extend(sig.tvars.iter().map(|&v| Type::TypeVar(v)));
         let mut to = Vec::with_capacity(sig.to.len() + ivars.len());
         to.extend_from_slice(&sig.to);
         to.extend(ivars.iter().map(|&v| Type::Infer(v)));
         let mt = self.sig_method_type(sig, &from, &to);
         for (i, &tv) in sig.tvars.iter().enumerate() {
-            let mut bounds = self.subst_all(&self.type_var_bounds(tv), &from, &to);
+            let mut bounds = self.subst_type_var_bounds(tv, &from, &to);
             if self.ecj
                 && matches!(
                     self.model.type_var_info(tv).map(|i| i.owner),
@@ -1462,7 +1479,10 @@ impl Types<'_> {
             {
                 bounds.retain(|b| !self.mentions_unresolved_class(b));
             }
-            let throws = (sig.throws.iter().any(|t| t == &Type::TypeVar(tv))
+            let throws = (sig
+                .throws
+                .iter()
+                .any(|t| matches!(t, Type::TypeVar(v) if *v == tv))
                 && (self.ecj
                     || matches!(
                         self.model.type_var_info(tv).map(|i| i.owner),
@@ -1601,12 +1621,16 @@ impl Types<'_> {
                 self.subst(t, &inst_from, &inst_to)
             }
         };
-        let mt = MethodType {
-            tvars: Box::new([]),
-            bounds: None,
-            params: mt.params.iter().map(&apply).collect(),
-            ret: apply(&mt.ret),
-            throws: mt.throws.iter().map(&apply).collect(),
+        let mt = if inst_from.is_empty() {
+            mt
+        } else {
+            MethodType {
+                tvars: Box::new([]),
+                bounds: None,
+                params: mt.params.iter().map(&apply).collect(),
+                ret: apply(&mt.ret),
+                throws: mt.throws.iter().map(&apply).collect(),
+            }
         };
         {
             let strict = !phase.boxing();
@@ -1641,14 +1665,15 @@ impl Types<'_> {
                         continue;
                     }
                     let u_owned;
-                    let u: &Type = if found == formal {
+                    let u: &Type = if found.exact_eq(formal) {
                         found
                     } else {
                         u_owned = self.cvar_upper_bound(found);
                         &u_owned
                     };
-                    let captured = self.capture(u);
-                    self.check_type(&captured, formal, strict, warn, &[&ic])
+                    let captured = self.capture_opt(u);
+                    let target = captured.as_ref().unwrap_or(u);
+                    self.check_type(target, formal, strict, warn, &[&ic])
                         .map_err(|detail| {
                             let infer_vars = self.infer_vars_for_diag(&ic);
                             if varargs {
@@ -1809,8 +1834,9 @@ impl Types<'_> {
             return Ok(());
         }
         let u = self.cvar_upper_bound(found);
-        let captured = self.capture(&u);
-        self.check_type(&captured, formal, strict, warn, &[finish_ic])
+        let captured = self.capture_opt(&u);
+        let target = captured.as_ref().unwrap_or(&u);
+        self.check_type(target, formal, strict, warn, &[finish_ic])
             .map_err(|detail| {
                 let infer_vars = if diag_vars.is_empty() {
                     self.infer_vars_for_diag(finish_ic)
@@ -2103,7 +2129,9 @@ impl Types<'_> {
         let outer = ri.outer();
         let mut from = mt.ret.clone();
         if ic.free(&mt.ret) && ri.outer_nonempty() {
-            from = self.capture(&from);
+            if let Some(captured) = self.capture_opt(&from) {
+                from = captured;
+            }
             let caps: Vec<Type> = self
                 .type_args(&from)
                 .iter()
@@ -2206,13 +2234,13 @@ impl Types<'_> {
     fn cached_capture(&self, cache: Option<&CaptureCache>, t: &Type) -> Type {
         if let Some(c) = cache
             && let Some((f, captured)) = c.borrow().as_ref()
-            && f == t
+            && f.exact_eq(t)
         {
             return captured.clone();
         }
         let captured = self.capture(t);
         if let Some(c) = cache
-            && &captured != t
+            && !captured.exact_eq(t)
         {
             *c.borrow_mut() = Some((t.clone(), captured.clone()));
         }
@@ -2248,10 +2276,16 @@ impl Types<'_> {
         }
         let mut eq_lower = ic.bounds_of(v, BoundKind::Eq);
         eq_lower.extend(ic.bounds_of(v, BoundKind::Lower));
-        let capture_of_to = self.capture(to);
-        if &capture_of_to == to {
+        let capture_of_to = self.capture_opt(to);
+        if capture_of_to
+            .as_ref()
+            .is_none_or(|captured| captured.exact_eq(to))
+        {
             for t in &eq_lower {
-                if &self.capture(t) != t {
+                if self
+                    .capture_opt(t)
+                    .is_some_and(|captured| !captured.exact_eq(t))
+                {
                     return true;
                 }
             }
@@ -2470,16 +2504,18 @@ impl Types<'_> {
         let ics = [ic];
         match arg {
             ArgType::Standalone(found) => {
-                if found == formal && !matches!(found, Type::Void) {
+                let same = found.exact_eq(formal);
+                if same && !matches!(found, Type::Void) {
                     return Ok(None);
                 }
-                let u = if found == formal {
+                let u = if same {
                     found.clone()
                 } else {
                     self.cvar_upper_bound(found)
                 };
-                let captured = self.capture(&u);
-                self.check_type(&captured, formal, strict, warn, &ics)?;
+                let captured = self.capture_opt(&u);
+                let target = captured.as_ref().unwrap_or(&u);
+                self.check_type(target, formal, strict, warn, &ics)?;
                 Ok(None)
             }
             ArgType::Call(partial) => self
@@ -2623,7 +2659,7 @@ impl Types<'_> {
         warn: &mut Warner,
         ics: &[&InferenceContext],
     ) -> Result<(), MethodCheckDetail> {
-        if matches!(req, Type::Error) || (found == req && !matches!(found, Type::Void)) {
+        if matches!(req, Type::Error) || (found.exact_eq(req) && !matches!(found, Type::Void)) {
             return Ok(());
         }
         let ok = !matches!(found, Type::Void)
@@ -2990,7 +3026,7 @@ impl Types<'_> {
             params: Cow::Borrowed(formals),
             ret: ret.clone(),
             throws: Cow::Borrowed(&[]),
-            from: Vec::new(),
+            from: None,
             to: Vec::new(),
             varargs: false,
         };
@@ -3306,11 +3342,11 @@ impl Types<'_> {
             return true;
         };
         i1.params.len() == i2.params.len()
-            && i1
-                .params
-                .iter()
-                .zip(i2.params.iter())
-                .all(|(a, b)| self.erasure(a) == self.erasure(b))
+            && i1.params.iter().zip(i2.params.iter()).all(|(a, b)| {
+                let ea = self.erasure(a);
+                let eb = self.erasure(b);
+                ea.exact_eq(&eb)
+            })
     }
 
     fn signature_more_specific(
@@ -3321,13 +3357,13 @@ impl Types<'_> {
         phase: Phase,
     ) -> bool {
         let owned_args: Vec<Type>;
-        let formals1: &[Type] = if s1.from.is_empty()
+        let formals1: &[Type] = if s1.member_from().is_empty()
             && !s1.params.iter().any(|t| matches!(t, Type::Captured(_)))
             && !(s1.varargs && phase.varargs() && !s1.params.is_empty())
         {
             s1.params.as_ref()
         } else {
-            let p1 = self.subst_all(s1.params.as_ref(), &s1.from, &s1.to);
+            let p1 = self.subst_all(s1.params.as_ref(), s1.member_from(), &s1.to);
             let max_len = s1.params.len().max(actuals.len()).max(s2.params.len());
             let lowered: Vec<Type> = p1.iter().map(|t| self.cvar_lower_bounds_in(t)).collect();
             let lowered = self.subst_member_tvars(s1, &lowered);
@@ -3335,7 +3371,7 @@ impl Types<'_> {
             &owned_args
         };
         let mut note = Warner::new();
-        if s2.tvars.is_empty() && crate::subst::align(&s2.from, &s2.to).0.is_empty() {
+        if s2.tvars.is_empty() && crate::subst::align(s2.member_from(), &s2.to).0.is_empty() {
             let ic = InferenceContext::new(self);
             let mut nodes = Vec::new();
             return self
@@ -3364,15 +3400,20 @@ impl Types<'_> {
     }
 
     fn subst_member_tvars(&self, sig: &CallSig<'_>, params: &[Type]) -> Vec<Type> {
-        if sig.tvars.is_empty() || sig.from.is_empty() {
+        if sig.tvars.is_empty() || sig.member_from().is_empty() {
             return params.to_vec();
         }
         let declared: Vec<Vec<Type>> = sig.tvars.iter().map(|&v| self.type_var_bounds(v)).collect();
         let substituted: Vec<Vec<Type>> = declared
             .iter()
-            .map(|b| self.subst_all(b, &sig.from, &sig.to))
+            .map(|b| self.subst_all(b, sig.member_from(), &sig.to))
             .collect();
-        if declared == substituted {
+        if declared.len() == substituted.len()
+            && declared
+                .iter()
+                .zip(&substituted)
+                .all(|(a, b)| exact_slice_eq(a, b))
+        {
             return params.to_vec();
         }
         let fresh: Vec<_> = sig

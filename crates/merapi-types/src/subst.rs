@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use merapi_model::{ClassType, Type, Wildcard};
+use merapi_model::{ClassType, Type, TypeVarId, Wildcard};
 
 use crate::types::Types;
 
@@ -17,13 +17,42 @@ impl Types<'_> {
         ts.iter().map(|t| self.subst(t, from, to)).collect()
     }
 
+    pub(crate) fn subst_type_var_bounds(
+        &self,
+        var: TypeVarId,
+        from: &[Type],
+        to: &[Type],
+    ) -> Vec<Type> {
+        match self.model.type_var_info(var) {
+            Some(info) => {
+                let mut out = Vec::with_capacity(
+                    info.class_bound.is_some() as usize + info.interface_bounds.len(),
+                );
+                if let Some(first) = &info.class_bound {
+                    out.push(self.subst(first, from, to));
+                }
+                for bound in info.interface_bounds.iter() {
+                    out.push(self.subst(bound, from, to));
+                }
+                if out.is_empty() {
+                    out.push(self.object_type());
+                }
+                out
+            }
+            None => vec![self.object_type()],
+        }
+    }
+
     pub(crate) fn subst_opt(&self, t: &Type, from: &[Type], to: &[Type]) -> Option<Type> {
         match t {
             Type::TypeVar(_) | Type::Infer(_) => from
                 .iter()
-                .position(|f| f == t)
-                .and_then(|i| (&to[i] != t).then(|| to[i].clone())),
-            Type::Captured(_) => from.iter().position(|f| f == t).map(|i| to[i].clone()),
+                .position(|f| f.exact_eq(t))
+                .and_then(|i| (!to[i].exact_eq(t)).then(|| to[i].clone())),
+            Type::Captured(_) => from
+                .iter()
+                .position(|f| f.exact_eq(t))
+                .map(|i| to[i].clone()),
             Type::Class(c) => {
                 if c.args.is_empty() && c.outer.is_none() {
                     return None;

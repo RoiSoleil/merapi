@@ -40,7 +40,10 @@ impl Types<'_> {
         target: &Type,
         params: &[Type],
     ) -> Result<Type, FunctionalInstError> {
-        if &self.capture(target) == target {
+        if self
+            .capture_opt(target)
+            .is_none_or(|captured| captured.exact_eq(target))
+        {
             return Ok(target.clone());
         }
         let Type::Class(ct) = target else {
@@ -54,7 +57,7 @@ impl Types<'_> {
         let from: Vec<Type> = tvars.iter().map(|&v| Type::TypeVar(v)).collect();
         let to: Vec<Type> = ivars.iter().map(|&v| Type::Infer(v)).collect();
         for (i, &tv) in tvars.iter().enumerate() {
-            let bounds = self.subst_all(&self.type_var_bounds(tv), &from, &to);
+            let bounds = self.subst_type_var_bounds(tv, &from, &to);
             ic.add_var(
                 self,
                 ivars[i],

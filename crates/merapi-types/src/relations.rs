@@ -29,6 +29,23 @@ fn is_type_var(t: &Type) -> bool {
     matches!(t, Type::TypeVar(_) | Type::Captured(_))
 }
 
+fn resolved_lower_bound(s: &Type) -> Option<&Type> {
+    let mut cur = s;
+    while let Type::Wildcard(w) = cur {
+        match &**w {
+            Wildcard::Super(b) => cur = b,
+            Wildcard::Unbounded | Wildcard::Extends(_) => return None,
+        }
+    }
+    while let Type::Captured(c) = cur {
+        if c.is_fresh() {
+            break;
+        }
+        cur = &c.lower;
+    }
+    Some(cur)
+}
+
 impl Types<'_> {
     pub(crate) fn undet<'a>(&self, t: &Type, ics: Ics<'a>) -> Option<&'a InferenceContext> {
         match t {
@@ -76,7 +93,7 @@ impl Types<'_> {
     }
 
     pub(crate) fn is_subtype_in(&self, t: &Type, s: &Type, capture: bool, ics: Ics) -> bool {
-        if t == s || matches!(s, Type::Error) {
+        if t.exact_eq(s) || matches!(s, Type::Error) {
             return true;
         }
         if self.undet(s, ics).is_some() {
@@ -95,15 +112,21 @@ impl Types<'_> {
             }
             return true;
         }
-        if self.undet(t, ics).is_none() && !matches!(t, Type::Intersection(_)) {
-            let lower = self.cvar_lower_bound(&self.wild_lower_bound(s));
-            if &lower != s && !matches!(lower, Type::Null) {
-                let tt = if capture { self.capture(t) } else { t.clone() };
-                return self.is_subtype_in(&tt, &lower, false, ics);
+        if self.undet(t, ics).is_none()
+            && !matches!(t, Type::Intersection(_))
+            && let Some(lower) = resolved_lower_bound(s)
+            && !lower.exact_eq(s)
+            && !matches!(lower, Type::Null)
+        {
+            if capture && let Some(tt) = self.capture_opt(t) {
+                return self.is_subtype_in(&tt, lower, false, ics);
             }
+            return self.is_subtype_in(t, lower, false, ics);
         }
-        if capture && matches!(t, Type::Class(_)) {
-            let tt = self.capture(t);
+        if capture
+            && matches!(t, Type::Class(_))
+            && let Some(tt) = self.capture_opt(t)
+        {
             self.is_subtype_visit(&tt, s, ics)
         } else {
             self.is_subtype_visit(t, s, ics)
@@ -117,10 +140,11 @@ impl Types<'_> {
                 _ => false,
             },
             Type::Void => matches!(s, Type::Void),
-            Type::TypeVar(_) | Type::Captured(_) => {
+            Type::TypeVar(_) => {
                 let upper = self.upper_bound(t);
                 self.is_subtype_in(&upper, s, false, ics)
             }
+            Type::Captured(c) => self.is_subtype_in(c.upper(), s, false, ics),
             Type::Null => matches!(
                 s,
                 Type::Null
@@ -152,7 +176,7 @@ impl Types<'_> {
             },
             Type::Infer(_) => match self.undet(t, ics) {
                 Some(ic) => {
-                    if t == s || matches!(s, Type::Error) {
+                    if t.exact_eq(s) || matches!(s, Type::Error) {
                         true
                     } else if matches!(s, Type::Null) {
                         false
@@ -171,6 +195,23 @@ impl Types<'_> {
     }
 
     fn is_subtype_class(&self, t: &Type, s: &Type, ics: Ics) -> bool {
+        if let (Type::Class(tc), Type::Class(sc)) = (t, s)
+            && sc.args.is_empty()
+            && sc.outer.is_none()
+        {
+            if tc.args.is_empty() && tc.outer.is_none() {
+                return self.is_subclass(tc.class, sc.class);
+            }
+            if sc.class == self.syms.object {
+                return true;
+            }
+        }
+        if let (Type::Class(tc), Type::Class(sc)) = (t, s)
+            && tc.class == sc.class
+            && sc.class != self.syms.object
+        {
+            return self.is_subtype_class_sup(t, s, t, ics);
+        }
         let sup = match s {
             Type::Class(sc) => self.as_super(t, sc.class),
             Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_) => self.as_super_var(t, s),
@@ -180,8 +221,12 @@ impl Types<'_> {
         let Some(sup) = sup else {
             return false;
         };
-        let Type::Class(supc) = &sup else {
-            return self.is_subtype_in(&sup, s, false, ics);
+        self.is_subtype_class_sup(t, s, &sup, ics)
+    }
+
+    fn is_subtype_class_sup(&self, t: &Type, s: &Type, sup: &Type, ics: Ics) -> bool {
+        let Type::Class(supc) = sup else {
+            return self.is_subtype_in(sup, s, false, ics);
         };
         let Type::Class(sc) = s else {
             return false;
@@ -189,8 +234,8 @@ impl Types<'_> {
         if supc.class != sc.class {
             return matches!(sup, Type::Error);
         }
-        let wild_uppers = self.captured_wild_uppers(t, &sup, s);
-        if self.is_parameterized(s) && !self.contains_type_recursive(s, &sup, &wild_uppers, ics) {
+        let wild_uppers = self.captured_wild_uppers(t, sup, s);
+        if self.is_parameterized(s) && !self.contains_type_recursive(s, sup, &wild_uppers, ics) {
             return false;
         }
         match (&supc.outer, &sc.outer) {
@@ -256,21 +301,22 @@ impl Types<'_> {
         wild_uppers: &[Option<Type>],
         ics: Ics,
     ) -> bool {
-        let pair = (t.clone(), s.clone());
-        let fresh = CONTAINS_CACHE.with(|c| {
-            let mut c = c.borrow_mut();
-            if c.contains(&pair) {
-                false
-            } else {
-                c.push(pair.clone());
-                true
-            }
+        let present = CONTAINS_CACHE.with(|c| {
+            c.borrow()
+                .iter()
+                .any(|(ct, cs)| ct.exact_eq(t) && cs.exact_eq(s))
         });
-        if fresh {
+        if !present {
+            CONTAINS_CACHE.with(|c| {
+                c.borrow_mut().push((t.clone(), s.clone()));
+            });
             let r = self.contains_class_args(t, s, wild_uppers, ics);
             CONTAINS_CACHE.with(|c| {
                 let mut c = c.borrow_mut();
-                if let Some(p) = c.iter().rposition(|x| *x == pair) {
+                if let Some(p) = c
+                    .iter()
+                    .rposition(|(ct, cs)| ct.exact_eq(t) && cs.exact_eq(s))
+                {
                     c.remove(p);
                 }
             });
@@ -398,7 +444,7 @@ impl Types<'_> {
         match t {
             Type::Error => true,
             Type::Infer(_) if self.undet(t, ics).is_some() => {
-                if t == s || matches!(s, Type::Error | Type::Null) {
+                if t.exact_eq(s) || matches!(s, Type::Error | Type::Null) {
                     return true;
                 }
                 if let Some(ic) = self.undet(t, ics) {
@@ -419,7 +465,7 @@ impl Types<'_> {
     }
 
     pub(crate) fn is_same_type_in(&self, t: &Type, s: &Type, ics: Ics) -> bool {
-        if t == s || matches!(s, Type::Error) {
+        if t.exact_eq(s) || matches!(s, Type::Error) {
             return true;
         }
         if self.undet(s, ics).is_some() && self.undet(t, ics).is_none() {

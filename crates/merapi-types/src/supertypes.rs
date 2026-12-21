@@ -28,8 +28,7 @@ impl Types<'_> {
         self.info(class).map(|i| &*i.interfaces).unwrap_or(&[])
     }
 
-    fn instantiate_member(&self, t: &Type, class: ClassId, member: &Type) -> Type {
-        let formals = self.formals(class);
+    fn instantiate_member_with_formals(&self, t: &Type, member: &Type, formals: &[Type]) -> Type {
         if formals.is_empty() {
             return member.clone();
         }
@@ -39,10 +38,23 @@ impl Types<'_> {
         if let Type::Class(c) = t
             && c.outer.is_none()
         {
-            return self.subst(member, &formals, &c.args);
+            return self.subst(member, formals, &c.args);
         }
         let actuals = self.allparams(&self.class_bound(t));
-        self.subst(member, &formals, &actuals)
+        self.subst(member, formals, &actuals)
+    }
+
+    fn instantiate_member(&self, t: &Type, class: ClassId, member: &Type) -> Type {
+        let formals = self.formals(class);
+        self.instantiate_member_with_formals(t, member, &formals)
+    }
+
+    fn instantiate_member_owned(&self, t: &Type, class: ClassId, member: Type) -> Type {
+        let formals = self.formals(class);
+        if formals.is_empty() {
+            return member;
+        }
+        self.instantiate_member_with_formals(t, &member, &formals)
     }
 
     pub(crate) fn instantiated_member_params(
@@ -104,7 +116,7 @@ impl Types<'_> {
         match t {
             Type::Class(c) => {
                 let st = self.declared_supertype(c.class)?;
-                Some(self.instantiate_member(t, c.class, &st))
+                Some(self.instantiate_member_owned(t, c.class, st))
             }
             Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_) => {
                 let upper = self.upper_bound(t);
@@ -235,7 +247,7 @@ impl Types<'_> {
                     return Some(t.clone());
                 }
                 let generic = self.class_as_super(c.class, sym)?;
-                Some(self.instantiate_member(t, c.class, &generic))
+                Some(self.instantiate_member_owned(t, c.class, generic))
             }
             Type::Array(_) => {
                 let target = self.declared_type(sym);
@@ -289,6 +301,10 @@ impl Types<'_> {
         if let Some(r) = self.as_super_cache.read().get(&(class, sym)) {
             return r.clone();
         }
+        self.class_as_super_miss(class, sym)
+    }
+
+    fn class_as_super_miss(&self, class: ClassId, sym: ClassId) -> Option<Type> {
         let reentrant = AS_SUPER_SEEN.with(|s| {
             let mut s = s.borrow_mut();
             if s.contains(&class) {
@@ -400,7 +416,10 @@ impl Types<'_> {
                     return member.clone();
                 };
                 let base = if matches!(site, Type::Intersection(_)) {
-                    self.capture(&base)
+                    match self.capture_opt(&base) {
+                        Some(captured) => captured,
+                        None => base,
+                    }
                 } else {
                     base
                 };
