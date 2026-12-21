@@ -67,6 +67,97 @@ static INTERNER: Interner = Interner {
     grow: Mutex::new(()),
 };
 
+#[inline]
+fn text_eq(a: &str, b: &str) -> bool {
+    let a = a.as_bytes();
+    let b = b.as_bytes();
+    let len = a.len();
+    if len != b.len() {
+        return false;
+    }
+    if len > 32 {
+        return a == b;
+    }
+    if len >= 16 {
+        let a0 = u128::from_ne_bytes(a[..16].try_into().unwrap());
+        let b0 = u128::from_ne_bytes(b[..16].try_into().unwrap());
+        let a1 = u128::from_ne_bytes(a[len - 16..].try_into().unwrap());
+        let b1 = u128::from_ne_bytes(b[len - 16..].try_into().unwrap());
+        return a0 == b0 && a1 == b1;
+    }
+    if len >= 8 {
+        let a0 = u64::from_ne_bytes(a[..8].try_into().unwrap());
+        let b0 = u64::from_ne_bytes(b[..8].try_into().unwrap());
+        let a1 = u64::from_ne_bytes(a[len - 8..].try_into().unwrap());
+        let b1 = u64::from_ne_bytes(b[len - 8..].try_into().unwrap());
+        return a0 == b0 && a1 == b1;
+    }
+    if len >= 4 {
+        let a0 = u32::from_ne_bytes(a[..4].try_into().unwrap());
+        let b0 = u32::from_ne_bytes(b[..4].try_into().unwrap());
+        let a1 = u32::from_ne_bytes(a[len - 4..].try_into().unwrap());
+        let b1 = u32::from_ne_bytes(b[len - 4..].try_into().unwrap());
+        return a0 == b0 && a1 == b1;
+    }
+    if len >= 2 {
+        let a0 = u16::from_ne_bytes(a[..2].try_into().unwrap());
+        let b0 = u16::from_ne_bytes(b[..2].try_into().unwrap());
+        let a1 = u16::from_ne_bytes(a[len - 2..].try_into().unwrap());
+        let b1 = u16::from_ne_bytes(b[len - 2..].try_into().unwrap());
+        return a0 == b0 && a1 == b1;
+    }
+    len == 0 || a[0] == b[0]
+}
+
+const HASH_SEED0: u64 = 0x243f_6a88_85a3_08d3;
+const HASH_SEED1: u64 = 0x1319_8a2e_0370_7344;
+const HASH_MUL: u64 = 0x9e37_79b9_7f4a_7c15;
+
+#[inline]
+fn hash_text(text: &str) -> u64 {
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    if len > 32 {
+        return FxBuildHasher.hash_one(text);
+    }
+    if len > 16 {
+        let mut h = HASH_SEED0 ^ (len as u64).wrapping_mul(HASH_MUL);
+        let mut i = 0;
+        while i + 8 <= len {
+            let word = u64::from_ne_bytes(bytes[i..i + 8].try_into().unwrap());
+            h = (h.rotate_left(5) ^ word).wrapping_mul(HASH_MUL);
+            i += 8;
+        }
+        let tail = u64::from_ne_bytes(bytes[len - 8..].try_into().unwrap());
+        h = (h.rotate_left(5) ^ tail).wrapping_mul(HASH_MUL);
+        return h ^ (h >> 32);
+    }
+    let (a, b) = if len >= 8 {
+        (
+            u64::from_ne_bytes(bytes[..8].try_into().unwrap()),
+            u64::from_ne_bytes(bytes[len - 8..].try_into().unwrap()),
+        )
+    } else if len >= 4 {
+        (
+            u32::from_ne_bytes(bytes[..4].try_into().unwrap()) as u64,
+            u32::from_ne_bytes(bytes[len - 4..].try_into().unwrap()) as u64,
+        )
+    } else if len >= 2 {
+        (
+            u16::from_ne_bytes(bytes[..2].try_into().unwrap()) as u64,
+            u16::from_ne_bytes(bytes[len - 2..].try_into().unwrap()) as u64,
+        )
+    } else if len == 1 {
+        (u64::from(bytes[0]), 0)
+    } else {
+        (0, 0)
+    };
+    let full = ((a ^ HASH_SEED0) as u128).wrapping_mul((b ^ HASH_SEED1) as u128);
+    let mixed = (full as u64) ^ ((full >> 64) as u64) ^ (len as u64);
+    mixed.wrapping_mul(HASH_MUL).rotate_left(26)
+}
+
+#[inline]
 unsafe fn find<'a>(table: &'a Table, hash: u64, text: &str) -> Option<&'a Entry> {
     let mask = table.slots.len() - 1;
     let mut index = (hash as usize) & mask;
@@ -78,8 +169,7 @@ unsafe fn find<'a>(table: &'a Table, hash: u64, text: &str) -> Option<&'a Entry>
         let entry = unsafe { &*slot };
         if entry.hash == hash
             && entry.text.len() == text.len()
-            && (ptr::eq(entry.text.as_ptr(), text.as_ptr())
-                || entry.text.as_bytes() == text.as_bytes())
+            && (ptr::eq(entry.text.as_ptr(), text.as_ptr()) || text_eq(entry.text, text))
         {
             return Some(entry);
         }
@@ -129,7 +219,7 @@ impl Interner {
 
     #[inline]
     fn intern(&self, text: &str) -> Symbol {
-        let hash = FxBuildHasher.hash_one(text);
+        let hash = hash_text(text);
         let shard = &self.shards[((hash >> 58) as usize) & (SHARDS - 1)];
         let table = shard.table.load(Ordering::Acquire);
         if !table.is_null()

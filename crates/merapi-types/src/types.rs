@@ -64,18 +64,28 @@ pub struct Types<'m> {
     array_super: Type,
     pub(crate) ivars: Arc<IvarRegistry>,
     tvar_upper: RwLock<FxHashMap<TypeVarId, Type>>,
-    pub(crate) as_super_cache: RwLock<FxHashMap<(ClassId, ClassId), Option<Type>>>,
+    pub(crate) as_super_cache: RwLock<FxHashMap<u64, Option<Type>>>,
     pub(crate) closure_cache: RwLock<FxHashMap<crate::closure::ClosureKey, Arc<[Type]>>>,
     pub(crate) wild_captures: RwLock<FxHashMap<Type, Type>>,
     pub(crate) rank_cache: RwLock<FxHashMap<ClassId, u32>>,
     pub(crate) names: RwLock<FxHashMap<ClassId, Arc<str>>>,
     pub(crate) descriptors: DescriptorCache,
-    pub(crate) declared_cache: RwLock<FxHashMap<MethodId, Arc<crate::methods::MethodType>>>,
+    pub(crate) declared_cache: RwLock<FxHashMap<u64, Arc<crate::methods::MethodType>>>,
     pub(crate) method_type_cache:
-        RwLock<FxHashMap<(Type, MethodId), Arc<crate::methods::MethodType>>>,
+        RwLock<FxHashMap<Type, FxHashMap<u64, Arc<crate::methods::MethodType>>>>,
     pub(crate) method_type_plain_cache:
-        RwLock<FxHashMap<(ClassId, MethodId), Arc<crate::methods::MethodType>>>,
+        RwLock<FxHashMap<(u64, u32), Arc<crate::methods::MethodType>>>,
     pub ecj: bool,
+}
+
+#[inline]
+pub(crate) fn pair_key(a: ClassId, b: ClassId) -> u64 {
+    ((a.index() as u64) << 32) | b.index() as u64
+}
+
+#[inline]
+pub(crate) fn method_key(m: MethodId) -> u64 {
+    ((m.class.index() as u64) << 32) | u64::from(m.index)
 }
 
 pub(crate) fn widening_primitive(from: PrimitiveType, to: PrimitiveType) -> bool {
@@ -267,34 +277,45 @@ impl<'m> Types<'m> {
         }
     }
 
-    pub fn type_var_upper(&self, var: TypeVarId) -> Type {
-        if let Some(t) = self.tvar_upper.read().get(&var) {
-            return t.clone();
+    pub(crate) fn with_type_var_upper<R>(&self, var: TypeVarId, f: impl FnOnce(&Type) -> R) -> R {
+        if let Some(info) = self.model.type_var_info(var) {
+            let extra = info.interface_bounds.len();
+            match &info.class_bound {
+                None if extra == 0 => return f(&self.object_type),
+                None if extra == 1 => return f(&info.interface_bounds[0]),
+                Some(first) if extra == 0 => return f(first),
+                _ => {}
+            }
+        } else {
+            return f(&self.object_type);
+        }
+        let cached = self.tvar_upper.read().get(&var).cloned();
+        if let Some(t) = cached {
+            return f(&t);
         }
         let upper = match self.model.type_var_info(var) {
             Some(info) => {
                 let extra = info.interface_bounds.len();
-                match &info.class_bound {
-                    None if extra == 0 => self.object_type(),
-                    None if extra == 1 => info.interface_bounds[0].clone(),
-                    None => {
-                        let mut all = Vec::with_capacity(extra);
-                        all.extend(info.interface_bounds.iter().cloned());
-                        self.make_intersection(all)
-                    }
-                    Some(first) if extra == 0 => first.clone(),
-                    Some(first) => {
-                        let mut all = Vec::with_capacity(1 + extra);
-                        all.push(first.clone());
-                        all.extend(info.interface_bounds.iter().cloned());
-                        self.make_intersection(all)
-                    }
+                let mut all = Vec::with_capacity(info.class_bound.is_some() as usize + extra);
+                if let Some(first) = &info.class_bound {
+                    all.push(first.clone());
                 }
+                all.extend(info.interface_bounds.iter().cloned());
+                self.make_intersection(all)
             }
             None => self.object_type(),
         };
-        self.tvar_upper.write().insert(var, upper.clone());
-        upper
+        let cached = self
+            .tvar_upper
+            .write()
+            .entry(var)
+            .or_insert_with(|| upper.clone())
+            .clone();
+        f(&cached)
+    }
+
+    pub fn type_var_upper(&self, var: TypeVarId) -> Type {
+        self.with_type_var_upper(var, Clone::clone)
     }
 
     pub(crate) fn bounds_to_upper(&self, mut bounds: Vec<Type>) -> Type {

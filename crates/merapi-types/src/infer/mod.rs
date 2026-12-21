@@ -751,12 +751,10 @@ impl InferenceContext {
     fn apply(&self, types: &Types, v: InferVar, action: Action, warn: &mut Warner) -> IResult<()> {
         match action {
             Action::CheckBounds { t, from } => {
-                let to: Vec<BoundKind> = if from == BoundKind::Eq {
-                    ALL_BOUNDS.to_vec()
-                } else {
-                    ALL_BOUNDS.iter().copied().filter(|k| *k != from).collect()
-                };
-                for kind in to {
+                for kind in ALL_BOUNDS {
+                    if from != BoundKind::Eq && kind == from {
+                        continue;
+                    }
                     for b in self.bounds_of(v, kind) {
                         if !self.check_bound(types, &t, &b, from, kind, warn) {
                             return Err(self.report_check_bounds(types, v, from, kind));
@@ -976,15 +974,19 @@ impl InferenceContext {
         }
     }
 
-    fn bound_filter(&self, t: &Type) -> bool {
-        !matches!(t, Type::Error | Type::Null) && !self.free(t)
-    }
-
     fn filtered_bounds(&self, v: InferVar, kind: BoundKind) -> Vec<Type> {
-        self.bounds_of(v, kind)
-            .into_iter()
-            .filter(|t| self.bound_filter(t))
-            .collect()
+        let vars = self.vars.borrow();
+        let Some(data) = vars.iter().find(|d| d.var == v) else {
+            return Vec::new();
+        };
+        let bounds = data.bounds(kind);
+        let mut out = Vec::with_capacity(bounds.len());
+        for t in bounds {
+            if !matches!(t, Type::Error | Type::Null) && !self.free(t) {
+                out.push(t.clone());
+            }
+        }
+        out
     }
 
     fn check_compatible_upper_bounds(&self, types: &Types, v: InferVar) -> IResult<()> {
@@ -1066,23 +1068,25 @@ impl InferenceContext {
         {
             let me = self.inst_or_var(v);
             self.add_bound_internal(types, *v2, kind.complement(), me, false, false);
-            let backwards: Vec<BoundKind> = if kind == BoundKind::Eq {
-                ALL_BOUNDS.to_vec()
+            let backwards: &[BoundKind] = if kind == BoundKind::Eq {
+                &ALL_BOUNDS
             } else {
-                vec![kind]
+                std::slice::from_ref(&kind)
             };
-            for ib2 in backwards {
+            for &ib2 in backwards {
                 for b in self.bounds_of(*v2, ib2) {
                     self.add_bound_internal(types, v, ib2, b, false, false);
                 }
             }
         }
-        let forward: Vec<BoundKind> = if kind == BoundKind::Eq {
-            vec![BoundKind::Eq]
-        } else {
-            ALL_BOUNDS.iter().copied().filter(|k| *k != kind).collect()
-        };
-        for ib2 in forward {
+        for &ib2 in &ALL_BOUNDS {
+            if if kind == BoundKind::Eq {
+                ib2 != BoundKind::Eq
+            } else {
+                ib2 == kind
+            } {
+                continue;
+            }
             for l in self.bounds_of(v, ib2) {
                 if let Type::Infer(v2) = &l
                     && self.kind_of(*v2).is_some_and(|k| k != VarKind::Captured)

@@ -78,7 +78,8 @@ impl Types<'_> {
     }
 
     fn declared_cached(&self, m: MethodId) -> Option<Arc<MethodType>> {
-        let cached = self.declared_cache.read().get(&m).cloned();
+        let key = crate::types::method_key(m);
+        let cached = self.declared_cache.read().get(&key).cloned();
         if let Some(found) = cached {
             if self.model.completion_reads_tracked() {
                 let _ = self.model.complete(m.class);
@@ -93,7 +94,7 @@ impl Types<'_> {
             ret: info.ret.clone(),
             throws: info.throws.clone(),
         });
-        self.declared_cache.write().insert(m, arc.clone());
+        self.declared_cache.write().insert(key, arc.clone());
         Some(arc)
     }
 
@@ -105,6 +106,13 @@ impl Types<'_> {
         match &mt.bounds {
             Some(b) => b[i].clone(),
             None => self.type_var_upper(mt.tvars[i]),
+        }
+    }
+
+    fn with_tvar_upper_in<R>(&self, mt: &MethodType, i: usize, f: impl FnOnce(&Type) -> R) -> R {
+        match &mt.bounds {
+            Some(b) => f(&b[i]),
+            None => self.with_type_var_upper(mt.tvars[i], f),
         }
     }
 
@@ -135,19 +143,18 @@ impl Types<'_> {
             Type::Class(c) if c.args.is_empty() && c.outer.is_none() => Some(c.class),
             _ => None,
         };
+        let method_key = crate::types::method_key(m);
+        let plain_key = plain_class.map(|class| (crate::types::pair_key(class, m.class), m.index));
         if !tracked {
-            let cached = match plain_class {
-                Some(class) => self
-                    .method_type_plain_cache
-                    .read()
-                    .get(&(class, m))
-                    .cloned(),
-                None if matches!(site, Type::Class(_)) => self
+            let cached = match (plain_class, plain_key) {
+                (Some(_), Some(key)) => self.method_type_plain_cache.read().get(&key).cloned(),
+                (None, _) if matches!(site, Type::Class(_)) => self
                     .method_type_cache
                     .read()
-                    .get(&(site.clone(), m))
+                    .get(site)
+                    .and_then(|methods| methods.get(&method_key))
                     .cloned(),
-                None => None,
+                _ => None,
             };
             if let Some(found) = cached {
                 return found;
@@ -173,14 +180,16 @@ impl Types<'_> {
             }
         };
         if !tracked && merapi_model::transient_failures() == failures {
-            if let Some(class) = plain_class {
+            if let Some(key) = plain_key {
                 self.method_type_plain_cache
                     .write()
-                    .insert((class, m), result.clone());
+                    .insert(key, result.clone());
             } else if matches!(site, Type::Class(_)) && cacheable_site(site) {
                 self.method_type_cache
                     .write()
-                    .insert((site.clone(), m), result.clone());
+                    .entry(site.clone())
+                    .or_default()
+                    .insert(method_key, result.clone());
             }
         }
         result
@@ -539,47 +548,42 @@ impl Types<'_> {
         }
     }
 
-    fn strip_forall(&self, mt: &MethodType) -> MethodType {
-        MethodType {
-            tvars: Box::new([]),
-            bounds: None,
-            params: mt.params.clone(),
-            ret: mt.ret.clone(),
-            throws: mt.throws.clone(),
-        }
-    }
-
     pub fn has_same_bounds(&self, t: &MethodType, s: &MethodType) -> bool {
         if t.tvars.len() != s.tvars.len() {
             return false;
         }
-        let from = s.tvar_types();
-        let to = t.tvar_types();
         (0..t.tvars.len()).all(|i| {
-            self.is_same_type(
-                &self.tvar_upper_in(t, i),
-                &self.subst(&self.tvar_upper_in(s, i), &from, &to),
-            )
+            self.with_tvar_upper_in(t, i, |t_bound| {
+                self.with_tvar_upper_in(s, i, |s_bound| {
+                    match self.subst_tvar_opt(s_bound, &s.tvars, &t.tvars) {
+                        Some(substituted) => self.is_same_type(t_bound, &substituted),
+                        None => self.is_same_type(t_bound, s_bound),
+                    }
+                })
+            })
         })
     }
 
     pub fn has_same_args(&self, t: &MethodType, s: &MethodType, strict: bool) -> bool {
         match (t.is_generic(), s.is_generic()) {
             (true, true) => {
-                if !self.has_same_bounds(t, s) {
+                if !self.has_same_bounds(t, s) || t.params.len() != s.params.len() {
                     return false;
                 }
-                let from = s.tvar_types();
-                let to = t.tvar_types();
-                let s2 = self.subst_method_type(&self.strip_forall(s), &from, &to);
-                self.has_same_args(&self.strip_forall(t), &s2, strict)
+                t.params.iter().zip(s.params.iter()).all(|(a, b)| {
+                    match self.subst_tvar_opt(b, &s.tvars, &t.tvars) {
+                        Some(substituted) => self.contains_equiv(a, &substituted),
+                        None => self.contains_equiv(a, b),
+                    }
+                })
             }
             (true, false) => {
-                if strict {
-                    false
-                } else {
-                    self.has_same_args(&self.strip_forall(t), s, strict)
-                }
+                !strict
+                    && t.params.len() == s.params.len()
+                    && t.params
+                        .iter()
+                        .zip(s.params.iter())
+                        .all(|(a, b)| self.contains_equiv(a, b))
             }
             (false, true) => false,
             (false, false) => {
@@ -629,19 +633,27 @@ impl Types<'_> {
 
     pub fn is_same_method_type(&self, t: &MethodType, s: &MethodType) -> bool {
         if t.is_generic() || s.is_generic() {
-            if !self.has_same_bounds(t, s) {
+            if !self.has_same_bounds(t, s) || t.params.len() != s.params.len() {
                 return false;
             }
-            let from = s.tvar_types();
-            let to = t.tvar_types();
-            let s2 = self.subst_method_type(&self.strip_forall(s), &from, &to);
-            return self.is_same_method_type(&self.strip_forall(t), &s2);
+            if !t.params.iter().zip(s.params.iter()).all(|(a, b)| {
+                match self.subst_tvar_opt(b, &s.tvars, &t.tvars) {
+                    Some(substituted) => self.contains_equiv(a, &substituted),
+                    None => self.contains_equiv(a, b),
+                }
+            }) {
+                return false;
+            }
+            return match self.subst_tvar_opt(&s.ret, &s.tvars, &t.tvars) {
+                Some(substituted) => self.is_same_type(&t.ret, &substituted),
+                None => self.is_same_type(&t.ret, &s.ret),
+            };
         }
         self.has_same_args(t, s, true) && self.is_same_type(&t.ret, &s.ret)
     }
 
     pub fn result_subtype(&self, t: &MethodType, s: &MethodType, warn: &mut Warner) -> bool {
-        let sres = self.subst(&s.ret, &s.tvar_types(), &t.tvar_types());
+        let sres = self.subst_tvars(&s.ret, &s.tvars, &t.tvars);
         self.covariant_return_type(&t.ret, &sres, warn)
     }
 
@@ -774,6 +786,20 @@ impl Types<'_> {
         self.covariant_return_type(t_ret, s_ret, &mut w)
     }
 
+    fn method_type_at_declared(
+        &self,
+        site_class: ClassId,
+        m: MethodId,
+        is_static: bool,
+    ) -> Arc<MethodType> {
+        if site_class == m.class || is_static || !self.is_generic(m.class) {
+            self.declared_method_type_arc(m)
+        } else {
+            let site = self.declared_type(site_class);
+            self.method_type(&site, m)
+        }
+    }
+
     pub fn overrides(
         &self,
         m: MethodId,
@@ -839,10 +865,13 @@ impl Types<'_> {
                     self.declared_method_type_arc(other),
                 )
             } else {
-                let owner_type = self.declared_type(m.class);
                 (
-                    self.method_type(&owner_type, m),
-                    self.method_type(&owner_type, other),
+                    self.method_type_at_declared(m.class, m, info.flags.contains(Flags::STATIC)),
+                    self.method_type_at_declared(
+                        m.class,
+                        other,
+                        other_flags.contains(Flags::STATIC),
+                    ),
                 )
             };
             let sub = self.is_sub_signature(&mt, &ot);
@@ -871,10 +900,9 @@ impl Types<'_> {
                 self.declared_method_type_arc(other),
             )
         } else {
-            let origin_type = self.declared_type(origin);
             (
-                self.method_type(&origin_type, m),
-                self.method_type(&origin_type, other),
+                self.method_type_at_declared(origin, m, info.flags.contains(Flags::STATIC)),
+                self.method_type_at_declared(origin, other, other_flags.contains(Flags::STATIC)),
             )
         };
         self.is_sub_signature(&mt, &ot)

@@ -62,7 +62,8 @@ impl PrimitiveType {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[allow(clippy::derived_hash_with_manual_eq)]
+#[derive(Clone, Eq, Hash, Debug)]
 pub enum Type {
     Primitive(PrimitiveType),
     Class(Arc<ClassType>),
@@ -75,6 +76,13 @@ pub enum Type {
     Intersection(Arc<IntersectionType>),
     Captured(Arc<CapturedType>),
     Infer(InferVar),
+}
+
+impl PartialEq for Type {
+    #[inline]
+    fn eq(&self, other: &Type) -> bool {
+        self.exact_eq(other)
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]

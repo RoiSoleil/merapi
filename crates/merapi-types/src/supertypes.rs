@@ -298,7 +298,8 @@ impl Types<'_> {
         if class == sym {
             return Some(self.declared_type(class));
         }
-        if let Some(r) = self.as_super_cache.read().get(&(class, sym)) {
+        let key = crate::types::pair_key(class, sym);
+        if let Some(r) = self.as_super_cache.read().get(&key) {
             return r.clone();
         }
         self.class_as_super_miss(class, sym)
@@ -326,7 +327,7 @@ impl Types<'_> {
         });
         self.as_super_cache
             .write()
-            .insert((class, sym), result.clone());
+            .insert(crate::types::pair_key(class, sym), result.clone());
         result
     }
 
@@ -355,10 +356,14 @@ impl Types<'_> {
         if class == base || base == self.syms.object {
             return true;
         }
-        if let Some(found) = self.as_super_cache.read().get(&(class, base)) {
+        if let Some(found) = self
+            .as_super_cache
+            .read()
+            .get(&crate::types::pair_key(class, base))
+        {
             return found.is_some();
         }
-        self.class_as_super(class, base).is_some()
+        self.class_as_super_miss(class, base).is_some()
     }
 
     pub fn as_outer_super(&self, t: &Type, sym: ClassId) -> Option<Type> {
