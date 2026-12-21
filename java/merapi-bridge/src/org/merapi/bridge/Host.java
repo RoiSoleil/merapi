@@ -146,6 +146,49 @@ public final class Host {
 
     private static final String NL = System.lineSeparator();
 
+    static final class Trace {
+        static final int PRELUDE = 0;
+        static final int DISCOVER = 1;
+        static final int WAIT = 2;
+        static final int EMULATE = 3;
+        static final int CLOSE = 4;
+        private static final String[] PHASES = {"prelude", "discover", "wait", "emulate", "close"};
+        private final long[] nanos = new long[PHASES.length];
+        private final java.util.TreeMap<String, Long> counts = new java.util.TreeMap<>();
+        private long last = System.nanoTime();
+
+        synchronized void mark(int phase) {
+            long now = System.nanoTime();
+            nanos[phase] += now - last;
+            last = now;
+        }
+
+        synchronized void count(String name) {
+            Long known = counts.get(name);
+            counts.put(name, known == null ? 1L : known + 1);
+        }
+
+        synchronized String[] phases() {
+            List<String> out = new ArrayList<>();
+            for (int i = 0; i < PHASES.length; i++) {
+                if (nanos[i] > 0) {
+                    out.add(PHASES[i]);
+                    out.add(Long.toString(nanos[i]));
+                }
+            }
+            return out.toArray(new String[0]);
+        }
+
+        synchronized String[] counts() {
+            List<String> out = new ArrayList<>();
+            for (Map.Entry<String, Long> e : counts.entrySet()) {
+                out.add(e.getKey());
+                out.add(Long.toString(e.getValue()));
+            }
+            return out.toArray(new String[0]);
+        }
+    }
+
     private static void trace(StringWriter out, String header, Throwable t) {
         PrintWriter writer = new PrintWriter(out);
         writer.print(header);
@@ -193,7 +236,7 @@ public final class Host {
     }
 
     private static Object[] result(String status, List<String> fields, RecordingFileManager fileManager,
-            List<String> rewritten, List<String> failures, String out, String stdout) {
+            List<String> rewritten, List<String> failures, String out, String stdout, Trace trace) {
         List<String> sources = fileManager == null ? List.of() : fileManager.sources;
         List<String> classes = fileManager == null ? List.of() : fileManager.classes;
         List<String> resources = fileManager == null ? List.of() : fileManager.resources;
@@ -206,7 +249,9 @@ public final class Host {
             out,
             stdout,
             rewritten.toArray(new String[0]),
-            failures.toArray(new String[0])
+            failures.toArray(new String[0]),
+            trace == null ? new String[0] : trace.phases(),
+            trace == null ? new String[0] : trace.counts()
         };
     }
 
@@ -255,6 +300,22 @@ public final class Host {
     }
 
     private static native void verdict(boolean host);
+
+    static native String stamp(String path);
+
+    private static volatile boolean stamps = true;
+
+    static String stamp(Path path) {
+        if (!stamps) {
+            return null;
+        }
+        try {
+            return stamp(path.toString());
+        } catch (UnsatisfiedLinkError e) {
+            stamps = false;
+            return null;
+        }
+    }
 
     private static final String[] DROPPED = new String[0];
 
@@ -420,7 +481,8 @@ public final class Host {
         return false;
     }
 
-    private static String[] decision(com.sun.tools.javac.util.Context context, StandardJavaFileManager fm) {
+    private static String[] decision(com.sun.tools.javac.util.Context context, StandardJavaFileManager fm,
+            Trace trace) {
         List<String> types;
         boolean modules;
         try {
@@ -428,30 +490,48 @@ public final class Host {
             modules = modules(options);
             types = supportedTypes(context, options, fm, modules);
         } catch (Throwable e) {
+            trace.mark(Trace.DISCOVER);
+            trace.count(failure("host.discover", e));
             return null;
         }
+        trace.mark(Trace.DISCOVER);
         if (types == null) {
+            trace.count("host.unsupported-processors");
             return null;
         }
         String[] mentions = present();
+        trace.mark(Trace.WAIT);
         if (mentions == null) {
             return DROPPED;
         }
         try {
             if (mentioned(types, mentions, fm)) {
+                trace.mark(Trace.DISCOVER);
+                trace.count("host.mentioned");
                 return null;
             }
         } catch (Throwable e) {
+            trace.mark(Trace.DISCOVER);
+            trace.count(failure("host.mention", e));
             return null;
         }
+        trace.mark(Trace.DISCOVER);
         verdict(false);
         String[] present = present();
+        trace.mark(Trace.WAIT);
         if (present == null) {
             return DROPPED;
         }
-        if (present.length == 0 || matches(types, modules, present)) {
+        if (present.length == 0) {
+            trace.count("host.not-quiet");
             return null;
         }
+        if (matches(types, modules, present)) {
+            trace.mark(Trace.DISCOVER);
+            trace.count("host.present");
+            return null;
+        }
+        trace.mark(Trace.DISCOVER);
         return present;
     }
 
@@ -637,17 +717,17 @@ public final class Host {
         }
     }
 
-    private static boolean skip(JavacTaskImpl impl, StandardJavaFileManager standard, String[] present) {
+    private static boolean skip(JavacTaskImpl impl, StandardJavaFileManager standard, String[] present,
+            Trace trace) {
         com.sun.tools.javac.util.Context context = impl.getContext();
         Tripwire trip = new Tripwire();
         try {
-            context.put(JavacElements.class, (com.sun.tools.javac.util.Context.Factory<JavacElements>) c -> {
-                FastElements elements = new FastElements(c, standard, present);
-                return elements;
-            });
-        } catch (Throwable e) {
-        }
-        try {
+            if (context.get(JavacElements.class) == null) {
+                context.put(JavacElements.class, (com.sun.tools.javac.util.Context.Factory<JavacElements>) c ->
+                        new FastElements(c, standard, present, trace));
+            } else {
+                trace.count("elements.preexisting");
+            }
             method(JavacTaskImpl.class, "prepareCompiler", boolean.class).invoke(impl, true);
             java.lang.reflect.Field pending = JavacTaskImpl.class.getDeclaredField("notYetEntered");
             pending.setAccessible(true);
@@ -666,21 +746,37 @@ public final class Host {
             });
             impl.addTaskListener(trip);
         } catch (Throwable e) {
+            trace.mark(Trace.EMULATE);
+            trace.count(failure("skip.prepare", e));
             return false;
         }
         com.sun.tools.javac.main.JavaCompiler javac = com.sun.tools.javac.main.JavaCompiler.instance(context);
         boolean skipped;
         try {
-            skipped = emulate(context, javac, present, trip) && !trip.tripped;
+            skipped = emulate(context, javac, present, trip, trace);
+            if (trip.tripped) {
+                trace.count("skip.tripped");
+                skipped = false;
+            }
         } catch (Throwable e) {
+            trace.count(trip.tripped ? "skip.tripped" : failure("skip.emulate", e));
             skipped = false;
         }
+        trace.mark(Trace.EMULATE);
         try {
             javac.close();
         } catch (Throwable e) {
+            trace.count(failure("skip.close", e));
             skipped = false;
         }
+        trace.mark(Trace.CLOSE);
         return skipped;
+    }
+
+    private static String failure(String step, Throwable e) {
+        Throwable cause = e instanceof java.lang.reflect.InvocationTargetException invocation
+                && invocation.getCause() != null ? invocation.getCause() : e;
+        return step + "." + cause.getClass().getSimpleName();
     }
 
     private static void guard(com.sun.tools.javac.util.Context context, String[] present, Tripwire trip) {
@@ -802,6 +898,7 @@ public final class Host {
         private final java.util.Map<String, Symbol.ClassSymbol> platformSymbols = new java.util.HashMap<>();
         private final ClasspathIndex.Session session = new ClasspathIndex.Session();
         private final boolean explicitSourcePath;
+        private final Trace trace;
         private List<Path> classpath;
         private List<Path> sourcepath;
         private boolean sourceLoaded;
@@ -809,8 +906,10 @@ public final class Host {
         private boolean loaded;
         private boolean entered;
 
-        FastElements(com.sun.tools.javac.util.Context context, StandardJavaFileManager standard, String[] present) {
+        FastElements(com.sun.tools.javac.util.Context context, StandardJavaFileManager standard, String[] present,
+                Trace trace) {
             super(context);
+            this.trace = trace;
             this.context = context;
             this.syms = com.sun.tools.javac.code.Symtab.instance(context);
             this.names = com.sun.tools.javac.util.Names.instance(context);
@@ -887,6 +986,9 @@ public final class Host {
             this.ctSym = ctSymPath;
             this.explicitSourcePath = explicitSourcePath;
             this.fast = ok;
+            if (!ok) {
+                trace.count("elements.disabled");
+            }
         }
 
         private boolean moduleFree() {
@@ -1085,9 +1187,13 @@ public final class Host {
                             done = true;
                         }
                     } catch (Throwable e) {
+                        trace.count(failure("packages.error", e));
                     }
                 }
-                if (!done) {
+                if (done) {
+                    trace.count("packages.fast");
+                } else {
+                    trace.count("packages.javac");
                     original.complete(p);
                 }
             };
@@ -1161,7 +1267,8 @@ public final class Host {
         }
 
         private Symbol.ClassSymbol fallback(javax.lang.model.element.ModuleElement module,
-                CharSequence name, boolean unbound) {
+                CharSequence name, boolean unbound, String reason) {
+            trace.count("elements." + reason);
             return unbound ? super.getTypeElement(name) : super.getTypeElement(module, name);
         }
 
@@ -1179,16 +1286,17 @@ public final class Host {
         private Symbol.ClassSymbol lookup(javax.lang.model.element.ModuleElement module,
                 CharSequence name, boolean unbound) {
             if (!fast || name == null) {
-                return fallback(module, name, unbound);
+                return fallback(module, name, unbound, "disabled");
             }
             String text = name.toString();
-            if (text.indexOf('$') >= 0
-                    || !javax.lang.model.SourceVersion.isName(text)
-                    || guarded(text)) {
-                return fallback(module, name, unbound);
+            if (text.indexOf('$') >= 0 || !javax.lang.model.SourceVersion.isName(text)) {
+                return fallback(module, name, unbound, "name");
+            }
+            if (guarded(text)) {
+                return fallback(module, name, unbound, "guarded");
             }
             if (!unbound && module != syms.unnamedModule) {
-                return fallback(module, name, unbound);
+                return fallback(module, name, unbound, "module");
             }
             ensureEntered();
             boolean platformType = platformClass(text);
@@ -1196,53 +1304,59 @@ public final class Host {
                 if (unbound && platformType) {
                     Symbol.ClassSymbol cached = platformSymbols.get(text);
                     if (cached != null) {
+                        trace.count("elements.fast");
                         return cached;
                     }
-                    Symbol.ClassSymbol result = fallback(module, name, unbound);
+                    Symbol.ClassSymbol result = fallback(module, name, unbound, "platform");
                     if (result != null) {
                         platformSymbols.put(text, result);
                     }
                     return result;
                 }
-                return fallback(module, name, unbound);
+                return fallback(module, name, unbound, "platform");
             }
             ClasspathIndex.Classpath paths = snapshot();
-            if (paths != null) {
-                try {
-                    boolean nestedNeeded = !release && unbound;
-                    ClasspathIndex.Lookup lookup =
-                            ClasspathIndex.find(session, paths, text, version, nestedNeeded);
-                    if (lookup.entry != null) {
-                        Symbol.ClassSymbol symbol = symbol(text, lookup.entry);
-                        if (symbol != null) {
-                            return symbol;
-                        }
-                        return fallback(module, name, unbound);
-                    }
-                    if (!lookup.complete) {
-                        return fallback(module, name, unbound);
-                    }
-                    if (nestedNeeded && lookup.nested == ClasspathIndex.Existence.ABSENT) {
-                        return null;
-                    }
-                } catch (Symbol.CompletionFailure failure) {
-                    failure.dcfh.handleAPICompletionFailure(failure);
-                    return null;
-                } catch (Throwable e) {
-                    return fallback(module, name, unbound);
-                }
+            if (paths == null) {
+                return fallback(module, name, unbound, "classpath");
             }
-            return fallback(module, name, unbound);
+            try {
+                boolean nestedNeeded = !release && unbound;
+                ClasspathIndex.Lookup lookup =
+                        ClasspathIndex.find(session, paths, text, version, nestedNeeded);
+                if (lookup.entry != null) {
+                    Symbol.ClassSymbol symbol = symbol(text, lookup.entry);
+                    if (symbol != null) {
+                        trace.count("elements.fast");
+                        return symbol;
+                    }
+                    return fallback(module, name, unbound, "symbol");
+                }
+                if (!lookup.complete) {
+                    return fallback(module, name, unbound, "incomplete");
+                }
+                if (nestedNeeded && lookup.nested == ClasspathIndex.Existence.ABSENT) {
+                    trace.count("elements.fast");
+                    return null;
+                }
+            } catch (Symbol.CompletionFailure failure) {
+                trace.count("elements.failure");
+                failure.dcfh.handleAPICompletionFailure(failure);
+                return null;
+            } catch (Throwable e) {
+                return fallback(module, name, unbound, failure("error", e));
+            }
+            return fallback(module, name, unbound, "absent");
         }
     }
 
     private static boolean emulate(com.sun.tools.javac.util.Context context,
-            com.sun.tools.javac.main.JavaCompiler javac, String[] present, Tripwire trip)
+            com.sun.tools.javac.main.JavaCompiler javac, String[] present, Tripwire trip, Trace trace)
             throws ReflectiveOperationException {
         com.sun.tools.javac.util.Log log = com.sun.tools.javac.util.Log.instance(context);
         Object handler = member(javac, com.sun.tools.javac.main.JavaCompiler.class, "deferredDiagnosticHandler");
         if (!(Boolean) member(javac, com.sun.tools.javac.main.JavaCompiler.class, "processAnnotations")
                 || log.nerrors > 0 || handler == null || deferredErrors(handler)) {
+            trace.count("skip.setup");
             return false;
         }
         com.sun.tools.javac.processing.JavacProcessingEnvironment env =
@@ -1272,10 +1386,15 @@ public final class Host {
         com.sun.tools.javac.util.List<Object> nil = com.sun.tools.javac.util.List.nil();
         invoke(env, "discoverAndRunProcs", new Class<?>[] {Set.class, com.sun.tools.javac.util.List.class,
             com.sun.tools.javac.util.List.class, com.sun.tools.javac.util.List.class}, annotations, nil, nil, nil);
-        if (trip.tripped || log.nerrors > 0 || deferredErrors(handler)) {
+        if (trip.tripped) {
+            return false;
+        }
+        if (log.nerrors > 0 || deferredErrors(handler)) {
+            trace.count("skip.errors");
             return false;
         }
         if (!((java.util.Collection<?>) member(filer, filer.getClass(), "fileObjectHistory")).isEmpty()) {
+            trace.count("skip.generated");
             return false;
         }
         try {
@@ -1306,24 +1425,25 @@ public final class Host {
     }
 
     public static Object[] probe(String[] options, String[] files, boolean capture, boolean forwardErr) {
-        return process(options, files, new String[0], capture, forwardErr, true);
+        return process(options, files, new String[0], capture, forwardErr, true, new Trace());
     }
 
     public static Object[] process(String[] options, String[] files, String[] classNames, boolean capture,
             boolean forwardErr) {
-        return process(options, files, classNames, capture, forwardErr, false);
+        return process(options, files, classNames, capture, forwardErr, false, null);
     }
 
     private static Object[] process(String[] options, String[] files, String[] classNames, boolean capture,
-            boolean forwardErr, boolean probe) {
+            boolean forwardErr, boolean probe, Trace trace) {
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         Collector collector = new Collector();
         StringWriter out = new StringWriter();
         if (compiler == null) {
             return new Object[] {"unavailable", new String[0], new String[0], new String[0], new String[0], "", "",
-                new String[0], new String[0]};
+                new String[0], new String[0], new String[0], new String[0]};
         }
         String status;
+        boolean skipping = false;
         Routed[] routed = null;
         boolean[] sent = {false};
         int[] marks = new int[3];
@@ -1346,6 +1466,9 @@ public final class Host {
             try {
                 standard = CachingJavacFileManager.create(collector);
             } catch (Throwable e) {
+                if (trace != null) {
+                    trace.count(failure("files.create", e));
+                }
                 standard = null;
             }
             if (standard == null) {
@@ -1355,7 +1478,6 @@ public final class Host {
             Iterable<? extends JavaFileObject> units = standard.getJavaFileObjects(files);
             JavaCompiler.CompilationTask task = compiler.getTask(out, standard, collector,
                     Arrays.asList(options), classNames.length == 0 ? null : Arrays.asList(classNames), units);
-            Reemitter reemitter = null;
             if (task instanceof com.sun.tools.javac.api.BasicJavacTask basic) {
                 collector.context = basic.getContext();
                 if (standard instanceof CachingJavacFileManager cached) {
@@ -1364,46 +1486,55 @@ public final class Host {
             }
             if (task instanceof JavacTask javacTask) {
                 javacTask.addTaskListener(collector);
-                reemitter = new Reemitter(javacTask);
-                if (reemitter.available()) {
-                    javacTask.addTaskListener(reemitter);
-                } else {
-                    reemitter = null;
-                }
             }
-            Reemitter edits = reemitter;
-            RecordingFileManager recorded = fileManager;
-            collector.onAnalysis = () -> {
-                if (collector.frontErrors > 0) {
-                    return;
-                }
-                List<String> done = new ArrayList<>();
-                List<String> failed = new ArrayList<>();
-                if (edits != null) {
-                    pairs(edits.results(), done);
-                    pairs(edits.failures, failed);
-                }
-                System.out.flush();
-                early(result("ok", new ArrayList<>(collector.fields), recorded, done, failed, out.toString(),
-                        stdout.toString()));
-                sent[0] = true;
-                marks[0] = collector.fields.size();
-                marks[1] = out.getBuffer().length();
-                marks[2] = stdout.size();
-            };
-            String[] present = probe && task instanceof JavacTaskImpl impl ? decision(impl.getContext(), standard)
-                    : null;
+            String[] present = null;
+            if (probe && task instanceof JavacTaskImpl impl) {
+                trace.mark(Trace.PRELUDE);
+                present = decision(impl.getContext(), standard, trace);
+            }
             if (present == DROPPED) {
                 status = "dropped";
             } else if (present != null) {
                 routed = new Routed[] {new Routed(true, capture ? savedOut : null), new Routed(false, null)};
+                skipping = true;
                 try {
-                    status = task instanceof JavacTaskImpl impl && skip(impl, standard, present) ? "skip" : "fallback";
+                    status = task instanceof JavacTaskImpl impl && skip(impl, standard, present, trace) ? "skip"
+                            : "fallback";
                 } finally {
                     routed[1].restore();
                     routed[0].restore();
                 }
             } else {
+                Reemitter reemitter = null;
+                if (task instanceof JavacTask javacTask) {
+                    reemitter = new Reemitter(javacTask);
+                    if (reemitter.available()) {
+                        javacTask.addTaskListener(reemitter);
+                    } else {
+                        reemitter = null;
+                    }
+                }
+                Reemitter edits = reemitter;
+                RecordingFileManager recorded = fileManager;
+                Trace reported = trace;
+                collector.onAnalysis = () -> {
+                    if (collector.frontErrors > 0) {
+                        return;
+                    }
+                    List<String> done = new ArrayList<>();
+                    List<String> failed = new ArrayList<>();
+                    if (edits != null) {
+                        pairs(edits.results(), done);
+                        pairs(edits.failures, failed);
+                    }
+                    System.out.flush();
+                    early(result("ok", new ArrayList<>(collector.fields), recorded, done, failed, out.toString(),
+                            stdout.toString(), reported));
+                    sent[0] = true;
+                    marks[0] = collector.fields.size();
+                    marks[1] = out.getBuffer().length();
+                    marks[2] = stdout.size();
+                };
                 if (probe) {
                     verdict(true);
                 }
@@ -1476,9 +1607,13 @@ public final class Host {
                     out.write(e.toString());
                 }
             }
+            if (skipping) {
+                trace.mark(Trace.CLOSE);
+            }
         }
         if (status.equals("skip") && (errors(collector) || out.getBuffer().length() > 0
                 || werror(options, collector))) {
+            trace.count("skip.diagnostics");
             status = "fallback";
         }
         if (status.equals("skip") && routed != null) {
@@ -1488,17 +1623,18 @@ public final class Host {
         }
         if (status.equals("fallback")) {
             verdict(true);
-            return process(options, files, classNames, capture, forwardErr, false);
+            return process(options, files, classNames, capture, forwardErr, false, trace);
         }
         if (status.equals("skip") || status.equals("dropped")) {
-            return result(status, collector.fields, null, List.of(), List.of(), "", stdout.toString());
+            return result(status, collector.fields, null, List.of(), List.of(), "", stdout.toString(), trace);
         }
         if (sent[0]) {
             byte[] bytes = stdout.toByteArray();
             return result(status, collector.fields.subList(marks[0], collector.fields.size()), null, List.of(),
                     List.of(), out.getBuffer().substring(marks[1]),
-                    new String(bytes, marks[2], bytes.length - marks[2]));
+                    new String(bytes, marks[2], bytes.length - marks[2]), null);
         }
-        return result(status, collector.fields, fileManager, rewritten, failures, out.toString(), stdout.toString());
+        return result(status, collector.fields, fileManager, rewritten, failures, out.toString(), stdout.toString(),
+                trace);
     }
 }

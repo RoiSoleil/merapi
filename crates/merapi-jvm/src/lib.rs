@@ -119,6 +119,8 @@ pub struct HostResult {
     pub stdout: String,
     pub rewritten: Vec<(PathBuf, String)>,
     pub failures: Vec<(PathBuf, String)>,
+    pub phases: Vec<(String, u64)>,
+    pub counts: Vec<(String, u64)>,
 }
 
 pub fn bridge_available() -> bool {
@@ -603,7 +605,7 @@ fn run_process(
 
 fn decode(env: &mut JNIEnv, result: JObjectArray) -> jni::errors::Result<HostResult> {
     let mut parts = Vec::new();
-    for i in 0..9 {
+    for i in 0..env.get_array_length(&result)?.clamp(9, 11) {
         parts.push(env.get_object_array_element(&result, i)?);
     }
     let mut parts = parts.into_iter();
@@ -637,6 +639,8 @@ fn decode(env: &mut JNIEnv, result: JObjectArray) -> jni::errors::Result<HostRes
         .iter()
         .map(|pair| (PathBuf::from(&pair[0]), pair[1].clone()))
         .collect();
+    let phases = read_numbers(env, parts.next().unwrap_or_else(|| JObject::null()))?;
+    let counts = read_numbers(env, parts.next().unwrap_or_else(|| JObject::null()))?;
     Ok(HostResult {
         status,
         diagnostics: diagnostics(fields),
@@ -647,7 +651,18 @@ fn decode(env: &mut JNIEnv, result: JObjectArray) -> jni::errors::Result<HostRes
         stdout,
         rewritten,
         failures,
+        phases,
+        counts,
     })
+}
+
+fn read_numbers(env: &mut JNIEnv, object: JObject) -> jni::errors::Result<Vec<(String, u64)>> {
+    Ok(read_strings(env, object)?
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .filter_map(|pair| Some((pair[0].clone(), pair[1].parse().ok()?)))
+        .collect())
 }
 
 fn dedup(paths: Vec<PathBuf>) -> Vec<PathBuf> {
@@ -788,6 +803,11 @@ fn register_callbacks(env: &mut JNIEnv, loader: &GlobalRef) -> jni::errors::Resu
                 sig: "()[Ljava/lang/String;".into(),
                 fn_ptr: present_callback as *mut c_void,
             },
+            jni::NativeMethod {
+                name: "stamp".into(),
+                sig: "(Ljava/lang/String;)Ljava/lang/String;".into(),
+                fn_ptr: stamp_callback as *mut c_void,
+            },
         ],
     )?;
     native_debug_log("register_callbacks done");
@@ -810,6 +830,20 @@ extern "system" fn present_callback<'l>(
     }
 }
 
+extern "system" fn stamp_callback<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    path: JString<'l>,
+) -> sys::jstring {
+    let Ok(path) = env.get_string(&path).map(String::from) else {
+        return std::ptr::null_mut();
+    };
+    match merapi_jimage::file_stamp(Path::new(&path)).map(|stamp| env.new_string(stamp)) {
+        Some(Ok(stamp)) => stamp.into_raw(),
+        _ => std::ptr::null_mut(),
+    }
+}
+
 extern "system" fn verdict_callback<'l>(_env: JNIEnv<'l>, _class: JClass<'l>, host: sys::jboolean) {
     VERDICT.with(|slot| {
         if let Some(sender) = slot.borrow().as_ref() {
@@ -819,7 +853,7 @@ extern "system" fn verdict_callback<'l>(_env: JNIEnv<'l>, _class: JClass<'l>, ho
 }
 
 pub enum ProbeOutcome {
-    Skip(HostResult),
+    Skip(Box<HostResult>),
     Host(Pending),
 }
 
@@ -876,7 +910,7 @@ impl Probe {
             let Some(Message::Done(Ok(result))) = messages.pop() else {
                 unreachable!()
             };
-            return ProbeOutcome::Skip(result);
+            return ProbeOutcome::Skip(Box::new(result));
         }
         let (sender, receiver) = channel();
         for message in messages {
@@ -955,6 +989,8 @@ impl Pending {
         front.diagnostics.extend(rest.diagnostics);
         front.output.push_str(&rest.output);
         front.stdout.push_str(&rest.stdout);
+        front.phases.extend(rest.phases);
+        front.counts.extend(rest.counts);
         Ok(front)
     }
 }

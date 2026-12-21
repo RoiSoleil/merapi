@@ -2,6 +2,7 @@ package org.merapi.bridge;
 
 import com.sun.tools.javac.api.ClientCodeWrapper;
 import com.sun.tools.javac.file.CacheFSInfo;
+import com.sun.tools.javac.file.FSInfo;
 import com.sun.tools.javac.file.JavacFileManager;
 import com.sun.tools.javac.file.PathFileObject;
 import com.sun.tools.javac.jvm.Target;
@@ -108,8 +109,74 @@ final class CachingJavacFileManager extends JavacFileManager {
             context.put(DiagnosticListener.class, listener);
         }
         context.put(Log.errKey, new PrintWriter(System.err, true));
-        CacheFSInfo.preRegister(context);
+        SharedFSInfo.register(context);
         return new CachingJavacFileManager(context, true, null);
+    }
+
+    static final class SharedFSInfo extends CacheFSInfo {
+        private static final int MAX_SHARED = 4096;
+        private static final java.util.LinkedHashMap<Path, Shared> SHARED =
+                new java.util.LinkedHashMap<>(64, 0.75f, true);
+        private final Map<Path, List<Path>> jarClassPaths = new HashMap<>();
+
+        private record Shared(Object stamp, List<Path> paths) {}
+
+        static void register(Context context) {
+            context.put(FSInfo.class, new SharedFSInfo());
+        }
+
+        @Override
+        public List<Path> getJarClassPath(Path file) throws IOException {
+            synchronized (jarClassPaths) {
+                List<Path> known = jarClassPaths.get(file);
+                if (known == null) {
+                    known = shared(file);
+                    jarClassPaths.put(file, known);
+                }
+                return known;
+            }
+        }
+
+        private List<Path> shared(Path file) throws IOException {
+            Object stamp = stamp(file);
+            if (stamp != null) {
+                synchronized (SHARED) {
+                    Shared cached = SHARED.get(file);
+                    if (cached != null && cached.stamp().equals(stamp)) {
+                        return cached.paths();
+                    }
+                }
+            }
+            List<Path> read = super.getJarClassPath(file);
+            if (stamp == null || !stamp.equals(stamp(file))) {
+                return read;
+            }
+            List<Path> paths = List.copyOf(read);
+            synchronized (SHARED) {
+                SHARED.put(file, new Shared(stamp, paths));
+                while (SHARED.size() > MAX_SHARED) {
+                    var iterator = SHARED.entrySet().iterator();
+                    iterator.next();
+                    iterator.remove();
+                }
+            }
+            return paths;
+        }
+
+        private static Object stamp(Path file) {
+            if (file.getFileSystem() != java.nio.file.FileSystems.getDefault()) {
+                return null;
+            }
+            try {
+                Map<String, Object> attrs = Files.readAttributes(file,
+                        "unix:isRegularFile,size,lastModifiedTime,fileKey,ctime");
+                return Boolean.TRUE.equals(attrs.get("isRegularFile")) ? attrs : null;
+            } catch (UnsupportedOperationException e) {
+                return Host.stamp(file);
+            } catch (IOException | RuntimeException e) {
+                return null;
+            }
+        }
     }
 
     void configure(Context context) {

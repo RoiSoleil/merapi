@@ -416,6 +416,7 @@ dependencies = [
  "merapi-testkit",
  "rustc-hash 2.1.4",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -438,6 +439,7 @@ version = "0.1.0"
 dependencies = [
  "jni",
  "libloading",
+ "merapi-jimage",
  "merapi-testkit",
  "tempfile",
 ]

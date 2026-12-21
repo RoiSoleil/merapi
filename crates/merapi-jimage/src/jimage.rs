@@ -138,9 +138,7 @@ fn cache_image(path: &Path, fingerprint: Option<Fingerprint>, image: &Arc<JImage
     let Some(fingerprint) = fingerprint else {
         return;
     };
-    let after = std::fs::metadata(path)
-        .ok()
-        .and_then(|metadata| Fingerprint::of(&metadata));
+    let after = Fingerprint::of_path(path);
     if after != Some(fingerprint) {
         return;
     }
@@ -210,9 +208,7 @@ impl JImage {
     }
 
     pub(crate) fn open_shared(path: &Path) -> Result<Arc<JImage>> {
-        let fingerprint = std::fs::metadata(path)
-            .ok()
-            .and_then(|metadata| Fingerprint::of(&metadata));
+        let fingerprint = Fingerprint::of_path(path);
         if let Some(fingerprint) = fingerprint
             && let Ok(mut cache) = image_cache().lock()
         {

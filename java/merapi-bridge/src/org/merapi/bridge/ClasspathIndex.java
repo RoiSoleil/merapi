@@ -296,11 +296,14 @@ final class ClasspathIndex {
                 new java.util.IdentityHashMap<>();
         private int listingEntries;
 
-        Object fallbackKey(Path path) {
+        synchronized Object fallbackKey(Path path) {
             if (fallbackKeys.containsKey(path)) {
                 return fallbackKeys.get(path);
             }
-            Object key = zipChangeKey(path);
+            Object key = Host.stamp(path);
+            if (key == null) {
+                key = zipChangeKey(path);
+            }
             fallbackKeys.put(path, key);
             return key;
         }
@@ -542,6 +545,31 @@ final class ClasspathIndex {
     private record Attrs(boolean directory, boolean regular, long size, FileTime modified,
             Object fileKey, FileTime ctime) {}
 
+    private static final class ResolutionKey {
+        private final Path path;
+        private final int version;
+        private final int hash;
+
+        ResolutionKey(Path path, int version) {
+            this.path = path;
+            this.version = version;
+            this.hash = 31 * path.hashCode() + version;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof ResolutionKey key && version == key.version && path.equals(key.path);
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+    }
+
+    private static final LinkedHashMap<ResolutionKey, Resolution> RESOLUTIONS =
+            new LinkedHashMap<>(64, 0.75f, true);
+
     private static final class FastAttributes {
         private static final int S_IFMT = 0170000;
         private static final int S_IFDIR = 0040000;
@@ -672,7 +700,8 @@ final class ClasspathIndex {
                 if (current != null) {
                     return current;
                 }
-                Resolution resolved = resolveFresh(session, path, version);
+                Resolution resolved = cache ? resolveShared(session, path, version)
+                        : resolveFresh(session, path, version);
                 cached = resolved;
                 return resolved;
             }
@@ -683,7 +712,7 @@ final class ClasspathIndex {
             if (current != null && unchanged(session, path, current.archive())) {
                 return current;
             }
-            Resolution resolved = resolveFresh(session, path, version);
+            Resolution resolved = resolveShared(session, path, version);
             if (resolved.archive() != null) {
                 cached = resolved;
             } else if (current != null) {
@@ -691,42 +720,57 @@ final class ClasspathIndex {
             }
             return resolved;
         }
+    }
 
-        private boolean unchanged(Session session, Path path, Archive archive) {
-            JarKey key = archive.key();
-            try {
-                Attrs attrs = readAttrs(path);
-                if (attrs.directory() || !attrs.regular()
-                        || attrs.size() != key.size()
-                        || !attrs.modified().equals(key.modified())
-                        || !java.util.Objects.equals(attrs.fileKey(), key.fileKey())) {
-                    return false;
-                }
-                if (attrs.ctime() != null) {
-                    if (!java.util.Objects.equals(attrs.ctime(), key.changeKey())) {
-                        return false;
-                    }
-                } else if (Boolean.TRUE.equals(unixCtime)) {
-                    if (!java.util.Objects.equals(
-                            Files.getAttribute(path, "unix:ctime"), key.changeKey())) {
-                        return false;
-                    }
-                } else if (Boolean.FALSE.equals(unixCtime)) {
-                    if (!java.util.Objects.equals(
-                            session.fallbackKey(archive.real()), key.changeKey())) {
-                        return false;
-                    }
-                } else {
-                    return false;
-                }
-                if (archive.checkReal() && !path.toRealPath().equals(archive.real())) {
-                    return false;
-                }
-                return true;
-            } catch (IOException | RuntimeException e) {
+    private static boolean unchanged(Session session, Path path, Archive archive) {
+        JarKey key = archive.key();
+        try {
+            Attrs attrs = readAttrs(path);
+            if (attrs.directory() || !attrs.regular()
+                    || attrs.size() != key.size()
+                    || !attrs.modified().equals(key.modified())
+                    || !java.util.Objects.equals(attrs.fileKey(), key.fileKey())) {
                 return false;
             }
+            if (!java.util.Objects.equals(changeKey(session, path, archive.real(), attrs), key.changeKey())) {
+                return false;
+            }
+            if (archive.checkReal() && !path.toRealPath().equals(archive.real())) {
+                return false;
+            }
+            return true;
+        } catch (IOException | RuntimeException e) {
+            return false;
         }
+    }
+
+    private static Resolution resolveShared(Session session, Path path, int version) {
+        ResolutionKey key = new ResolutionKey(path, version);
+        Resolution known;
+        synchronized (LOCK) {
+            known = RESOLUTIONS.get(key);
+        }
+        if (known != null && unchanged(session, path, known.archive())) {
+            synchronized (LOCK) {
+                if (JARS.get(known.archive().key()) == known.archive().index()) {
+                    return known;
+                }
+            }
+        }
+        Resolution fresh = resolveFresh(session, path, version);
+        synchronized (LOCK) {
+            if (fresh.archive() == null) {
+                RESOLUTIONS.remove(key);
+            } else {
+                RESOLUTIONS.put(key, fresh);
+                while (RESOLUTIONS.size() > MAX_JARS) {
+                    var iterator = RESOLUTIONS.entrySet().iterator();
+                    iterator.next();
+                    iterator.remove();
+                }
+            }
+        }
+        return fresh;
     }
 
     private static Resolution resolveFresh(Session session, Path path, int version) {
@@ -744,7 +788,7 @@ final class ClasspathIndex {
                 return Resolution.FALLBACK;
             }
             Path real = path.toRealPath();
-            Object changeKey = attrs.ctime() != null ? attrs.ctime() : changeTime(session, real);
+            Object changeKey = changeKey(session, real, real, attrs);
             JarKey key = new JarKey(real, attrs.size(), attrs.modified(),
                     attrs.fileKey(), changeKey, file.endsWith(".jar") ? version : 0);
             JarIndex index = index(key, real);
@@ -1315,7 +1359,7 @@ final class ClasspathIndex {
                 return null;
             }
             Path real = ctSym.toRealPath();
-            Object changeKey = attrs.ctime() != null ? attrs.ctime() : changeTime(session, real);
+            Object changeKey = changeKey(session, real, real, attrs);
             CtSymKey key = new CtSymKey(real, attrs.size(), attrs.modified().toInstant(),
                     attrs.fileKey(), changeKey);
             synchronized (LOCK) {
@@ -1413,19 +1457,22 @@ final class ClasspathIndex {
                 || name.regionMatches(true, length - 4, ".zip", 0, 4));
     }
 
-    private static Object changeTime(Session session, Path path) {
+    private static Object changeKey(Session session, Path path, Path real, Attrs attrs) {
+        if (attrs.ctime() != null) {
+            return attrs.ctime();
+        }
         if (!Boolean.FALSE.equals(unixCtime)) {
             try {
                 Object value = Files.getAttribute(path, "unix:ctime");
                 unixCtime = Boolean.TRUE;
                 return value;
             } catch (IOException e) {
-                return session.fallbackKey(path);
+                return session.fallbackKey(real);
             } catch (RuntimeException e) {
                 unixCtime = Boolean.FALSE;
             }
         }
-        return session.fallbackKey(path);
+        return session.fallbackKey(real);
     }
 
     private static Object zipChangeKey(Path path) {
@@ -1524,6 +1571,8 @@ final class ClasspathIndex {
                 var eldest = iterator.next();
                 jarEntries -= eldest.getValue().entries.size();
                 iterator.remove();
+                JarKey evicted = eldest.getKey();
+                RESOLUTIONS.values().removeIf(resolution -> resolution.archive().key().equals(evicted));
             }
             return built;
         }

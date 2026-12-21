@@ -493,13 +493,16 @@ struct Fingerprint {
     ctime: i64,
     #[cfg(unix)]
     ctime_nsec: i64,
+    #[cfg(windows)]
+    identity: merapi_jimage::FileIdentity,
 }
 
 impl Fingerprint {
-    fn of(metadata: &std::fs::Metadata) -> Option<Fingerprint> {
+    fn of(path: &Path, metadata: &std::fs::Metadata) -> Option<Fingerprint> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
+            let _ = path;
             let dev = metadata.dev();
             let ino = metadata.ino();
             let ctime = metadata.ctime();
@@ -516,10 +519,36 @@ impl Fingerprint {
                 ctime_nsec: metadata.ctime_nsec(),
             })
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
         {
             let _ = metadata;
+            Fingerprint::of_path(path)
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = (path, metadata);
             None
+        }
+    }
+
+    fn of_path(path: &Path) -> Option<Fingerprint> {
+        #[cfg(windows)]
+        {
+            let file = std::fs::File::open(path).ok()?;
+            let metadata = file.metadata().ok()?;
+            let identity = merapi_jimage::FileIdentity::of(&file)?;
+            Some(Fingerprint {
+                len: metadata.len(),
+                modified: metadata.modified().ok(),
+                created: metadata.created().ok(),
+                identity,
+            })
+        }
+        #[cfg(not(windows))]
+        {
+            std::fs::metadata(path)
+                .ok()
+                .and_then(|metadata| Fingerprint::of(path, &metadata))
         }
     }
 }
@@ -766,7 +795,7 @@ impl Entry {
         if !metadata.file_type().is_file() {
             return Ok(None);
         }
-        let fingerprint = Fingerprint::of(&metadata);
+        let fingerprint = Fingerprint::of(path, &metadata);
         let cached = fingerprint
             .as_ref()
             .and_then(|fingerprint| jar_cache().lock().lookup(path, release, fingerprint));
@@ -777,11 +806,9 @@ impl Entry {
                 return Err(Error::io(e.to_string()));
             }
         };
-        let after = fingerprint.as_ref().and_then(|_| {
-            std::fs::metadata(path)
-                .ok()
-                .and_then(|metadata| Fingerprint::of(&metadata))
-        });
+        let after = fingerprint
+            .as_ref()
+            .and_then(|_| Fingerprint::of_path(path));
         let stable = fingerprint.is_some() && after == fingerprint;
         if let Some((index, cache_id)) = cached
             && stable
@@ -800,9 +827,7 @@ impl Entry {
             }
         };
         if stable {
-            let final_fingerprint = std::fs::metadata(path)
-                .ok()
-                .and_then(|metadata| Fingerprint::of(&metadata));
+            let final_fingerprint = Fingerprint::of_path(path);
             if final_fingerprint == after
                 && let Some(fingerprint) = final_fingerprint
             {

@@ -15,7 +15,7 @@ mod release;
 mod report;
 mod times;
 
-pub use pipeline::in_own_pool;
+pub use pipeline::{in_own_pool, in_own_pool_with};
 
 use std::io::{IsTerminal, Write};
 use std::path::Path;
@@ -195,6 +195,23 @@ fn last_mode(args: &[String]) -> Option<Mode> {
     args.iter()
         .rev()
         .find_map(|arg| arg.strip_prefix("--mode=").and_then(Mode::parse))
+}
+
+pub fn requested_jobs(program: &str, args: &[String]) -> Option<usize> {
+    let expanded = argfile::expand(args.to_vec()).ok()?;
+    let mut all = Vec::new();
+    if last_mode(&expanded).unwrap_or(mode_from_program(program)) != Mode::Ecj
+        && let Some(value) = crate::env::var_os("JDK_JAVAC_OPTIONS")
+        && let Ok(tokens) = argfile::tokenize_env(&value.to_string_lossy())
+        && let Ok(tokens) = argfile::expand(tokens)
+    {
+        all = tokens;
+    }
+    all.extend(expanded);
+    all.iter()
+        .rev()
+        .find_map(|arg| arg.strip_prefix("--jobs="))
+        .and_then(options::parse_jobs)
 }
 
 fn last_format(args: &[String]) -> DiagnosticsFormat {
@@ -774,6 +791,33 @@ mod tests {
             "{stderr}"
         );
         assert_eq!(code.code(mode), -1);
+    }
+
+    #[test]
+    fn requested_jobs_follow_the_last_flag_and_argfiles() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("args");
+        std::fs::write(&file, "--jobs=3\nA.java\n").unwrap();
+        let argfile = format!("@{}", file.display());
+        let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(requested_jobs("javac", &args(&["A.java"])), None);
+        assert_eq!(
+            requested_jobs("javac", &args(&["--jobs=2", "A.java"])),
+            Some(2)
+        );
+        assert_eq!(
+            requested_jobs("javac", &args(&["--jobs=2", &argfile])),
+            Some(3)
+        );
+        assert_eq!(
+            requested_jobs("javac", &args(&[&argfile, "--jobs=5"])),
+            Some(5)
+        );
+        assert_eq!(requested_jobs("javac", &args(&["--jobs=0"])), None);
+        assert_eq!(
+            requested_jobs("javac", &args(&["--mode=ecj", "--jobs=4"])),
+            Some(4)
+        );
     }
 
     #[test]

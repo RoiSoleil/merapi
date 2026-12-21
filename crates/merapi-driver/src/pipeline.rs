@@ -429,11 +429,38 @@ fn module_path_classpath_entries(paths: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 static IDLE_POOLS: std::sync::Mutex<Vec<rayon::ThreadPool>> = std::sync::Mutex::new(Vec::new());
+static ACTIVE_POOLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+struct ActivePool;
+
+impl Drop for ActivePool {
+    fn drop(&mut self) {
+        ACTIVE_POOLS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+fn own_pool_threads(jobs: Option<usize>, cores: usize, active: usize) -> usize {
+    jobs.unwrap_or(cores / active.max(1)).max(1)
+}
 
 pub fn in_own_pool<R: Send>(work: impl FnOnce() -> R + Send) -> R {
-    let idle = IDLE_POOLS.lock().ok().and_then(|mut idle| idle.pop());
+    in_own_pool_with(None, work)
+}
+
+pub fn in_own_pool_with<R: Send>(jobs: Option<usize>, work: impl FnOnce() -> R + Send) -> R {
+    let active = ACTIVE_POOLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    let _active = ActivePool;
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let threads = own_pool_threads(jobs, cores, active);
+    let idle = IDLE_POOLS.lock().ok().and_then(|mut idle| {
+        let index = idle
+            .iter()
+            .rposition(|pool| pool.current_num_threads() == threads)?;
+        Some(idle.remove(index))
+    });
     let pool = idle.or_else(|| {
         rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
             .stack_size(crate::WORKER_STACK_SIZE)
             .build()
             .ok()
@@ -443,10 +470,15 @@ pub fn in_own_pool<R: Send>(work: impl FnOnce() -> R + Send) -> R {
     };
     let result = pool.install(work);
     pool.broadcast(|_| merapi_check::clear_thread_caches());
-    let kept = std::thread::available_parallelism().map_or(1, |n| n.get());
-    if let Ok(mut idle) = IDLE_POOLS.lock()
-        && idle.len() < kept
-    {
+    if let Ok(mut idle) = IDLE_POOLS.lock() {
+        let limit = 2 * cores.max(threads);
+        let mut kept: usize = idle
+            .iter()
+            .map(rayon::ThreadPool::current_num_threads)
+            .sum();
+        while kept + threads > limit && !idle.is_empty() {
+            kept -= idle.remove(0).current_num_threads();
+        }
         idle.push(pool);
     }
     result
@@ -3393,6 +3425,27 @@ fn attrib_class_order(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_pools_share_the_cores_between_embedded_compilations() {
+        assert_eq!(own_pool_threads(None, 16, 1), 16);
+        assert_eq!(own_pool_threads(None, 16, 2), 8);
+        assert_eq!(own_pool_threads(None, 12, 5), 2);
+        assert_eq!(own_pool_threads(None, 16, 16), 1);
+        assert_eq!(own_pool_threads(None, 16, 40), 1);
+        assert_eq!(own_pool_threads(None, 1, 1), 1);
+        assert_eq!(own_pool_threads(Some(4), 16, 8), 4);
+        assert_eq!(own_pool_threads(Some(32), 16, 1), 32);
+        for jobs in [1, 2, 3] {
+            let (threads, sum) = in_own_pool_with(Some(jobs), || {
+                (
+                    rayon::current_num_threads(),
+                    (0..1000u64).into_par_iter().sum::<u64>(),
+                )
+            });
+            assert_eq!((threads, sum), (jobs, 499_500));
+        }
+    }
 
     #[test]
     fn own_pool_runs_while_the_global_pool_is_busy() {

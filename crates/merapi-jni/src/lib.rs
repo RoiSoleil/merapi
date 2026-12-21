@@ -66,11 +66,12 @@ pub fn compile(
     task: bool,
 ) -> merapi_driver::ApiResult {
     merapi_jvm::set_embedded();
+    let jobs = merapi_driver::requested_jobs("javac", &args);
     let run = std::thread::Builder::new()
         .name("merapi".to_string())
         .stack_size(merapi_driver::MAIN_STACK_SIZE)
         .spawn(move || {
-            merapi_driver::in_own_pool(move || {
+            merapi_driver::in_own_pool_with(jobs, move || {
                 struct Detach;
                 impl Drop for Detach {
                     fn drop(&mut self) {

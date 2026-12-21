@@ -29,7 +29,7 @@ enum Storage {
     File { file: File, central: Arc<Vec<u8>> },
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Fingerprint {
     len: u64,
     modified: Option<SystemTime>,
@@ -42,31 +42,137 @@ pub(crate) struct Fingerprint {
     ctime: i64,
     #[cfg(unix)]
     ctime_nsec: i64,
+    #[cfg(windows)]
+    identity: FileIdentity,
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileIdentity {
+    volume: u64,
+    id: [u8; 16],
+    change_time: i64,
+}
+
+#[cfg(windows)]
+impl FileIdentity {
+    pub fn of(file: &File) -> Option<FileIdentity> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_BASIC_INFO, FILE_ID_INFO, FileBasicInfo, FileIdInfo, GetFileInformationByHandleEx,
+        };
+        let handle = file.as_raw_handle();
+        let mut id = FILE_ID_INFO::default();
+        let mut basic = FILE_BASIC_INFO::default();
+        let read = unsafe {
+            GetFileInformationByHandleEx(
+                handle,
+                FileIdInfo,
+                (&raw mut id).cast(),
+                std::mem::size_of::<FILE_ID_INFO>() as u32,
+            ) != 0
+                && GetFileInformationByHandleEx(
+                    handle,
+                    FileBasicInfo,
+                    (&raw mut basic).cast(),
+                    std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+                ) != 0
+        };
+        if !read || id.FileId.Identifier == [0; 16] || basic.ChangeTime == 0 {
+            return None;
+        }
+        Some(FileIdentity {
+            volume: id.VolumeSerialNumber,
+            id: id.FileId.Identifier,
+            change_time: basic.ChangeTime,
+        })
+    }
+}
+
+pub fn file_stamp(path: &Path) -> Option<String> {
+    #[cfg(unix)]
+    {
+        let metadata = std::fs::metadata(path).ok()?;
+        if !metadata.is_file() {
+            return None;
+        }
+        Fingerprint::of_metadata(&metadata).map(|fingerprint| format!("{fingerprint:?}"))
+    }
+    #[cfg(windows)]
+    {
+        let file = File::open(path).ok()?;
+        let metadata = file.metadata().ok()?;
+        if !metadata.is_file() {
+            return None;
+        }
+        Fingerprint::of_file(&file, &metadata).map(|fingerprint| format!("{fingerprint:?}"))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        None
+    }
 }
 
 impl Fingerprint {
-    pub(crate) fn of(metadata: &std::fs::Metadata) -> Option<Fingerprint> {
+    #[cfg(unix)]
+    fn of_metadata(metadata: &std::fs::Metadata) -> Option<Fingerprint> {
+        use std::os::unix::fs::MetadataExt;
+        let ino = metadata.ino();
+        let ctime = metadata.ctime();
+        if ino == 0 || ctime == 0 {
+            return None;
+        }
+        Some(Fingerprint {
+            len: metadata.len(),
+            modified: metadata.modified().ok(),
+            created: metadata.created().ok(),
+            dev: metadata.dev(),
+            ino,
+            ctime,
+            ctime_nsec: metadata.ctime_nsec(),
+        })
+    }
+
+    pub(crate) fn of_file(file: &File, metadata: &std::fs::Metadata) -> Option<Fingerprint> {
         #[cfg(unix)]
         {
-            use std::os::unix::fs::MetadataExt;
-            let ino = metadata.ino();
-            let ctime = metadata.ctime();
-            if ino == 0 || ctime == 0 {
-                return None;
-            }
+            let _ = file;
+            Fingerprint::of_metadata(metadata)
+        }
+        #[cfg(windows)]
+        {
+            let identity = FileIdentity::of(file)?;
             Some(Fingerprint {
                 len: metadata.len(),
                 modified: metadata.modified().ok(),
                 created: metadata.created().ok(),
-                dev: metadata.dev(),
-                ino,
-                ctime,
-                ctime_nsec: metadata.ctime_nsec(),
+                identity,
             })
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
-            let _ = metadata;
+            let _ = (file, metadata);
+            None
+        }
+    }
+
+    pub(crate) fn of_path(path: &Path) -> Option<Fingerprint> {
+        #[cfg(unix)]
+        {
+            std::fs::metadata(path)
+                .ok()
+                .and_then(|metadata| Fingerprint::of_metadata(&metadata))
+        }
+        #[cfg(windows)]
+        {
+            let file = File::open(path).ok()?;
+            let metadata = file.metadata().ok()?;
+            Fingerprint::of_file(&file, &metadata)
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            let _ = path;
             None
         }
     }
@@ -358,7 +464,7 @@ impl Zip {
         let file = File::open(path).map_err(|e| Error::io(path, e))?;
         let metadata = file.metadata().map_err(|e| Error::io(path, e))?;
         let len = metadata.len();
-        let fingerprint = Fingerprint::of(&metadata);
+        let fingerprint = Fingerprint::of_file(&file, &metadata);
         let cached = fingerprint.and_then(|fingerprint| {
             zip_cache()
                 .lock()
@@ -393,7 +499,7 @@ impl Zip {
             && file
                 .metadata()
                 .ok()
-                .and_then(|metadata| Fingerprint::of(&metadata))
+                .and_then(|metadata| Fingerprint::of_file(&file, &metadata))
                 == Some(fingerprint)
             && let Ok(mut cache) = zip_cache().lock()
         {

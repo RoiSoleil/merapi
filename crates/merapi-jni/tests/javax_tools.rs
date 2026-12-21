@@ -287,12 +287,14 @@ fn processors_run_in_the_calling_jvm() {
     );
     assert!(
         attached.contains(
-            "probe0 true true false true true probe1 true true false true true probeSourcepath true true false true true cache true\n"
+            "probe0 true true false true true probe1 true true false true true probeSourcepath true true false true true cache true manifest true link true\n"
         ),
         "{attached}"
     );
     assert!(
-        attached.contains("probeSourcepath true true false true true cache true\n"),
+        attached.contains(
+            "probeSourcepath true true false true true cache true manifest true link true\n"
+        ),
         "{attached}"
     );
     let copies: Vec<_> = std::fs::read_dir(dir.path().join("cache").join("jni"))

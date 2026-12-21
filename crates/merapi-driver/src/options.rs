@@ -382,7 +382,7 @@ fn valid_choice_flag(arg: &str) -> bool {
     true
 }
 
-fn parse_jobs(value: &str) -> Option<usize> {
+pub(crate) fn parse_jobs(value: &str) -> Option<usize> {
     value.parse().ok().filter(|jobs| *jobs > 0)
 }
 

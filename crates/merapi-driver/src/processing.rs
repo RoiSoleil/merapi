@@ -14,6 +14,8 @@ pub(crate) struct Report {
     stdout: String,
     output: String,
     diagnostics: Vec<Diagnostic>,
+    phases: Vec<(String, u64)>,
+    counts: Vec<(String, u64)>,
 }
 
 pub(crate) enum Outcome {
@@ -30,6 +32,7 @@ pub(crate) enum Outcome {
 }
 
 pub(crate) fn emit_report(report: Report, reporter: &mut Reporter<'_, '_, '_>) {
+    reporter.times.host(&report.phases, &report.counts);
     if !report.stdout.is_empty() {
         let stdout =
             merapi_diag::without_line_separator(&report.stdout, merapi_diag::LINE_SEPARATOR);
@@ -110,6 +113,8 @@ pub(crate) fn javac_compile(
             stdout: result.stdout,
             output: result.output,
             diagnostics,
+            phases: result.phases,
+            counts: result.counts,
         },
         reporter,
     );
@@ -833,12 +838,15 @@ pub(crate) fn probe_decide(
                 stdout: result.stdout,
                 output: String::new(),
                 diagnostics,
+                phases: result.phases,
+                counts: result.counts,
             })
         }
     }
 }
 
 pub(crate) fn report_skip(report: Report, reporter: &mut Reporter<'_, '_, '_>) {
+    reporter.times.host(&report.phases, &report.counts);
     if !report.stdout.is_empty() {
         let stdout =
             merapi_diag::without_line_separator(&report.stdout, merapi_diag::LINE_SEPARATOR);
@@ -912,6 +920,8 @@ pub(crate) fn finish(
         stdout: result.stdout,
         output: result.output,
         diagnostics,
+        phases: result.phases,
+        counts: result.counts,
     };
     if result.status != HostStatus::Ok || proc_only {
         emit_report(report, reporter);

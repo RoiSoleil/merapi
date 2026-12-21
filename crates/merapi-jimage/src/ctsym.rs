@@ -104,9 +104,7 @@ impl CtSym {
     }
 
     pub(crate) fn open_shared(path: &Path) -> Result<Arc<CtSym>> {
-        let fingerprint = std::fs::metadata(path)
-            .ok()
-            .and_then(|metadata| Fingerprint::of(&metadata));
+        let fingerprint = Fingerprint::of_path(path);
         if let Some(fingerprint) = fingerprint
             && let Ok(mut cache) = ctsym_cache().lock()
         {
@@ -122,9 +120,7 @@ impl CtSym {
         }
         let ctsym = Arc::new(CtSym::open(path)?);
         if let Some(fingerprint) = fingerprint {
-            let after = std::fs::metadata(path)
-                .ok()
-                .and_then(|metadata| Fingerprint::of(&metadata));
+            let after = Fingerprint::of_path(path);
             if after == Some(fingerprint)
                 && let Ok(mut cache) = ctsym_cache().lock()
             {

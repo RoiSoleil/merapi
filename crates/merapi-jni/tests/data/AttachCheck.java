@@ -235,7 +235,49 @@ public class AttachCheck {
                     && after.contains("tag inspect dep.Type dep.Type [<init>,u]")
                     && !before.contains(" processing ") && !after.contains(" processing ");
             cache = cache && stableCache;
-            System.out.println(String.join(" ", lines) + " cache " + cache);
+            Path cpA = root.resolve("cp-a.jar");
+            Path cpB = root.resolve("cp-b.jar");
+            Files.write(cpA, jar1);
+            Files.write(cpB, jar2);
+            byte[] mainA = jarBytes("META-INF/MANIFEST.MF",
+                    "Manifest-Version: 1.0\r\nClass-Path: cp-a.jar\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+            byte[] mainB = jarBytes("META-INF/MANIFEST.MF",
+                    "Manifest-Version: 1.0\r\nClass-Path: cp-b.jar\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+            if (mainA.length != mainB.length) {
+                throw new AssertionError("manifest jar sizes differ: " + mainA.length + " " + mainB.length);
+            }
+            Path mainJar = root.resolve("cp-main.jar");
+            Files.write(mainJar, mainA);
+            java.nio.file.attribute.FileTime mainStamp = Files.getLastModifiedTime(mainJar);
+            String mainClassPath = mainJar + java.io.File.pathSeparator + processors;
+            Path manifestOut = root.resolve("out-manifest");
+            String viaA = runCacheProbe(compiler, root, processors, manifestOut, mainClassPath);
+            Files.write(mainJar, mainB);
+            Files.setLastModifiedTime(mainJar, mainStamp);
+            String viaB = runCacheProbe(compiler, root, processors, manifestOut, mainClassPath);
+            boolean manifest = viaA.contains("tag inspect dep.Type dep.Type [<init>,t]")
+                    && viaB.contains("tag inspect dep.Type dep.Type [<init>,u]")
+                    && !viaA.contains(" processing ") && !viaB.contains(" processing ");
+            boolean link = true;
+            Path linkJar = root.resolve("cp-link.jar");
+            try {
+                Files.createSymbolicLink(linkJar, cpA.getFileName());
+            } catch (UnsupportedOperationException | java.io.IOException e) {
+                linkJar = null;
+            }
+            if (linkJar != null) {
+                String linkClassPath = linkJar + java.io.File.pathSeparator + processors;
+                Path linkOut = root.resolve("out-link");
+                String toA = runCacheProbe(compiler, root, processors, linkOut, linkClassPath);
+                Files.delete(linkJar);
+                Files.createSymbolicLink(linkJar, cpB.getFileName());
+                String toB = runCacheProbe(compiler, root, processors, linkOut, linkClassPath);
+                link = toA.contains("tag inspect dep.Type dep.Type [<init>,t]")
+                        && toB.contains("tag inspect dep.Type dep.Type [<init>,u]")
+                        && !toA.contains(" processing ") && !toB.contains(" processing ");
+            }
+            System.out.println(String.join(" ", lines) + " cache " + cache + " manifest " + manifest
+                    + " link " + link);
         }
         diagnostics.getDiagnostics().forEach(d -> System.out.println("diagnostic " + d.getKind() + " "
                 + (d.getSource() == null ? "-" : Path.of(d.getSource().toUri()).getFileName()) + " "
