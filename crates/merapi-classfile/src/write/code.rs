@@ -152,7 +152,8 @@ pub enum LocalKind {
 #[derive(Clone, Debug, Default)]
 pub struct CodeBuilder {
     items: Vec<Item>,
-    branches_to: std::collections::HashMap<u32, Vec<usize>, FxBuild>,
+    branch_heads: std::collections::HashMap<u32, u32, FxBuild>,
+    branch_sites: Vec<(u32, u32)>,
     next_label: u32,
     pub max_stack: Option<u16>,
     pub max_locals: Option<u16>,
@@ -166,7 +167,7 @@ pub struct CodeBuilder {
 pub(crate) struct CodeScratch {
     item_pos: Vec<u32>,
     label_pos: Vec<u32>,
-    wide: Vec<bool>,
+    wide: Vec<u8>,
     seen: Vec<u8>,
     work: Vec<(usize, u32)>,
     table: Vec<(u16, u16, u16, u16)>,
@@ -181,7 +182,7 @@ impl CodeScratch {
     fn trim_large(&mut self) {
         let bytes = self.item_pos.capacity() * std::mem::size_of::<u32>()
             + self.label_pos.capacity() * std::mem::size_of::<u32>()
-            + self.wide.capacity().div_ceil(8)
+            + self.wide.capacity()
             + self.seen.capacity()
             + self.work.capacity() * std::mem::size_of::<(usize, u32)>()
             + self.table.capacity() * std::mem::size_of::<(u16, u16, u16, u16)>()
@@ -205,7 +206,7 @@ pub(crate) struct MethodContext<'a> {
 struct Layout {
     item_pos: Vec<u32>,
     label_pos: Vec<u32>,
-    wide: Vec<bool>,
+    wide: Vec<u8>,
     len: u32,
     simple: bool,
 }
@@ -259,10 +260,12 @@ impl<'a> Iterator for FrameOrder<'a> {
     }
 }
 
+#[inline]
 fn switch_pad(pos: u32) -> u32 {
     (4 - (pos + 1) % 4) % 4
 }
 
+#[inline]
 fn insn_size(insn: &Insn, pos: u32, wide: bool) -> u32 {
     match insn {
         Insn::Op(_) => 1,
@@ -312,20 +315,24 @@ fn insn_size(insn: &Insn, pos: u32, wide: bool) -> u32 {
 }
 
 impl CodeBuilder {
+    #[inline]
     pub fn new() -> CodeBuilder {
         CodeBuilder::default()
     }
 
+    #[inline]
     pub fn new_label(&mut self) -> Label {
         let l = Label(self.next_label);
         self.next_label += 1;
         l
     }
 
+    #[inline]
     pub fn bind(&mut self, label: Label) {
         self.items.push(Item::Label(label));
     }
 
+    #[inline]
     pub fn here(&mut self) -> Label {
         let l = self.new_label();
         self.bind(l);
@@ -342,20 +349,22 @@ impl CodeBuilder {
         ranks
     }
 
+    #[inline]
     pub fn emit(&mut self, insn: Insn) {
         if let Insn::Branch { target, .. } = &insn {
-            self.branches_to
-                .entry(target.0)
-                .or_default()
-                .push(self.items.len());
+            let site = self.branch_sites.len() as u32;
+            let head = self.branch_heads.insert(target.0, site).unwrap_or(u32::MAX);
+            self.branch_sites.push((head, self.items.len() as u32));
         }
         self.items.push(Item::Insn(insn));
     }
 
+    #[inline]
     pub fn op(&mut self, op: Opcode) {
         self.items.push(Item::Insn(Insn::Op(op)));
     }
 
+    #[inline]
     pub fn branch(&mut self, opcode: Opcode, target: Label) {
         self.emit(Insn::Branch { opcode, target });
     }
@@ -368,31 +377,45 @@ impl CodeBuilder {
     }
 
     pub fn retarget(&mut self, from: Label, to: Label) {
-        let Some(indices) = self.branches_to.remove(&from.0) else {
+        if from == to {
+            return;
+        }
+        let Some(head) = self.branch_heads.remove(&from.0) else {
             return;
         };
-        for &k in &indices {
-            if let Some(Item::Insn(Insn::Branch { target, .. })) = self.items.get_mut(k) {
+        let mut new_head = self.branch_heads.insert(to.0, u32::MAX).unwrap_or(u32::MAX);
+        let mut site = head;
+        while site != u32::MAX {
+            let (next, item) = self.branch_sites[site as usize];
+            if let Some(Item::Insn(Insn::Branch { target, .. })) = self.items.get_mut(item as usize)
+            {
                 *target = to;
             }
+            self.branch_sites[site as usize] = (new_head, item);
+            new_head = site;
+            site = next;
         }
-        self.branches_to.entry(to.0).or_default().extend(indices);
+        self.branch_heads.insert(to.0, new_head);
     }
 
+    #[inline]
     pub fn constant(&mut self, opcode: Opcode, index: u16) {
         self.items
             .push(Item::Insn(Insn::Constant { opcode, index }));
     }
 
+    #[inline]
     pub fn ldc(&mut self, index: u16) {
         self.items
             .push(Item::Insn(Insn::Ldc { index, wide: false }));
     }
 
+    #[inline]
     pub fn ldc2(&mut self, index: u16) {
         self.constant(Opcode::Ldc2W, index);
     }
 
+    #[inline]
     pub fn push_int(&mut self, pool: &mut ConstantPoolBuilder, v: i32) {
         match v {
             -1..=5 => {
@@ -429,14 +452,17 @@ impl CodeBuilder {
         }
     }
 
+    #[inline]
     pub fn load(&mut self, kind: LocalKind, index: u16) {
         self.emit(Self::local_op(kind, false, index));
     }
 
+    #[inline]
     pub fn store(&mut self, kind: LocalKind, index: u16) {
         self.emit(Self::local_op(kind, true, index));
     }
 
+    #[inline]
     pub fn iinc(&mut self, index: u16, delta: i16) {
         self.emit(Insn::Iinc {
             index,
@@ -445,6 +471,7 @@ impl CodeBuilder {
         });
     }
 
+    #[inline]
     pub fn exception_handler(&mut self, start: Label, end: Label, handler: Label, catch_type: u16) {
         self.handlers.push(Handler {
             start,
@@ -498,10 +525,12 @@ impl CodeBuilder {
         l
     }
 
+    #[inline]
     pub fn len(&self) -> usize {
         self.items.len()
     }
 
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
@@ -512,7 +541,7 @@ impl CodeBuilder {
         let mut item_pos = std::mem::take(&mut scratch.item_pos);
         let mut label_pos = std::mem::take(&mut scratch.label_pos);
         wide.clear();
-        wide.resize(n, false);
+        wide.resize(n, 0);
         item_pos.clear();
         item_pos.resize(n, 0);
         label_pos.clear();
@@ -540,7 +569,7 @@ impl CodeBuilder {
                         {
                             simple = false;
                         }
-                        pos += insn_size(i, item_pos[k], wide[k]) as u64;
+                        pos += insn_size(i, item_pos[k], wide[k] != 0) as u64;
                         if pos > 0xFFFF {
                             return Err(WriteError::CodeTooLarge);
                         }
@@ -559,7 +588,7 @@ impl CodeBuilder {
             let mut changed = false;
             for (k, item) in self.items.iter().enumerate() {
                 if let Item::Insn(Insn::Branch { opcode, target }) = item
-                    && !wide[k]
+                    && wide[k] == 0
                     && opcode.format() == OperandFormat::Branch2
                 {
                     let t = label_pos
@@ -569,7 +598,7 @@ impl CodeBuilder {
                         .ok_or(WriteError::UnboundLabel(target.0))?;
                     let off = t as i64 - item_pos[k] as i64;
                     if i16::try_from(off).is_err() {
-                        wide[k] = true;
+                        wide[k] = 1;
                         changed = true;
                     }
                 }
@@ -688,7 +717,7 @@ impl CodeBuilder {
                     if opcode.format() == OperandFormat::Branch4 {
                         out.u1(opcode.code());
                         out.u4(off as u32);
-                    } else if !lay.wide[k] {
+                    } else if lay.wide[k] == 0 {
                         out.u1(opcode.code());
                         out.u2(off as i16 as u16);
                     } else if *opcode == Opcode::Goto || *opcode == Opcode::Jsr {
@@ -782,6 +811,7 @@ impl CodeBuilder {
         Ok(())
     }
 
+    #[inline]
     fn stack_delta(insn: &Insn, pool: &mut ConstantPoolBuilder) -> Result<(u16, u16), WriteError> {
         let bad = |i: u16| WriteError::BadConstant(i);
         Ok(match insn {
@@ -838,16 +868,7 @@ impl CodeBuilder {
             let pos = lay.pos(*l)?;
             Ok(lay.item_pos.partition_point(|&p| p < pos))
         };
-        if self.handlers.is_empty()
-            && !self.items.iter().any(|i| {
-                matches!(
-                    i,
-                    Item::Insn(
-                        Insn::Branch { .. } | Insn::TableSwitch { .. } | Insn::LookupSwitch { .. }
-                    )
-                )
-            })
-        {
+        if lay.simple {
             let mut d = 0u32;
             let mut max = 0u32;
             for item in &self.items {
@@ -998,6 +1019,7 @@ impl CodeBuilder {
         scratch: &mut CodeScratch,
     ) -> Result<(), WriteError> {
         let lay = self.layout(scratch)?;
+        out.reserve(lay.len as usize + 32);
         let header = out.len();
         out.u2(0);
         out.u2(0);
@@ -1027,9 +1049,9 @@ impl CodeBuilder {
         out[header + 2..header + 4].copy_from_slice(&max_locals.to_be_bytes());
         out[header + 4..header + 8].copy_from_slice(&(code_len as u32).to_be_bytes());
         scratch.widened.clear();
-        if lay.wide.iter().any(|&w| w) {
+        if lay.wide.iter().any(|&w| w != 0) {
             for (k, item) in self.items.iter().enumerate() {
-                if lay.wide[k]
+                if lay.wide[k] != 0
                     && matches!(item, Item::Insn(Insn::Branch { opcode, .. }) if opcode.is_conditional_branch())
                 {
                     scratch.widened.push(k);
@@ -1192,19 +1214,23 @@ impl CodeBuilder {
         locals_buf: &mut Vec<RT>,
         stack_buf: &mut Vec<RT>,
     ) -> Result<(), WriteError> {
-        let sorted = {
-            let mut prev = 0u32;
-            let mut sorted = true;
-            for f in frames {
-                let pos = lay.pos(f.label)?;
+        let mut unset: std::collections::HashMap<u32, &Vec<u16>, FxBuild> =
+            std::collections::HashMap::default();
+        let mut prev = 0u32;
+        let mut sorted = true;
+        for f in frames {
+            let pos = lay.pos(f.label)?;
+            if sorted {
                 if pos < prev {
                     sorted = false;
-                    break;
+                } else {
+                    prev = pos;
                 }
-                prev = pos;
             }
-            sorted
-        };
+            if let Some(u) = &f.unset {
+                unset.insert(pos, u);
+            }
+        }
         let ordered = if sorted {
             FrameOrder::Direct(frames.iter(), lay)
         } else {
@@ -1215,15 +1241,10 @@ impl CodeBuilder {
             resolved.sort_by_key(|f| f.0);
             FrameOrder::Sorted(resolved.into_iter())
         };
-        let mut unset: std::collections::HashMap<u32, &Vec<u16>, FxBuild> =
-            std::collections::HashMap::default();
-        for f in frames {
-            if let Some(u) = &f.unset {
-                unset.insert(lay.pos(f.label)?, u);
-            }
-        }
         let larval = |out: &mut Rec, pool: &ConstantPoolBuilder, pos: u32| {
-            if let Some(fields) = unset.get(&pos) {
+            if !unset.is_empty()
+                && let Some(fields) = unset.get(&pos)
+            {
                 out.u1(246);
                 out.u2(fields.len() as u16);
                 for &f in fields.iter() {
@@ -1969,6 +1990,7 @@ fn put_full(
 
 const MAX_LOCAL_LENGTH_DIFF: i64 = 4;
 
+#[inline]
 fn compare_locals(prev: &[RT], next: &[RT]) -> Option<i64> {
     let diff = prev.len() as i64 - next.len() as i64;
     if !(-MAX_LOCAL_LENGTH_DIFF..=MAX_LOCAL_LENGTH_DIFF).contains(&diff) {

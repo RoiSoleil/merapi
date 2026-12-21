@@ -50,6 +50,7 @@ impl PoolEntry {
         }
     }
 
+    #[inline]
     pub fn is_wide(&self) -> bool {
         matches!(self, PoolEntry::Long(_) | PoolEntry::Double(_))
     }
@@ -76,10 +77,22 @@ impl PoolEntry {
 }
 
 #[inline]
+fn has_zero(bytes: &[u8]) -> bool {
+    let (chunks, tail) = bytes.as_chunks::<8>();
+    for &chunk in chunks {
+        let x = u64::from_ne_bytes(chunk);
+        if x.wrapping_sub(0x0101_0101_0101_0101) & !x & 0x8080_8080_8080_8080 != 0 {
+            return true;
+        }
+    }
+    tail.contains(&0)
+}
+
+#[inline]
 fn mutf8(s: &str) -> Cow<'_, [u8]> {
     let bytes = s.as_bytes();
     if bytes.is_ascii() {
-        if !bytes.contains(&0) {
+        if !has_zero(bytes) {
             return Cow::Borrowed(bytes);
         }
     } else if !bytes.iter().any(|&b| b == 0 || b >= 0xF0) {
@@ -153,6 +166,17 @@ impl Hasher for FxHasher {
 
 pub(crate) type FxBuild = BuildHasherDefault<FxHasher>;
 
+const UTF8_HASH_SEED: u64 = 0x0d45_69ee_47d3_c0f2;
+
+#[inline]
+fn hash_utf8(bytes: &[u8]) -> u64 {
+    let mut h = FxHasher(UTF8_HASH_SEED);
+    h.write(bytes);
+    h.write_u64(bytes.len() as u64);
+    h.finish()
+}
+
+#[inline]
 fn hash_parts(tag: u8, a: u64, bytes: &[u8]) -> u64 {
     let mut h = FxHasher::default();
     h.write_u64(tag as u64);
@@ -162,10 +186,11 @@ fn hash_parts(tag: u8, a: u64, bytes: &[u8]) -> u64 {
     h.finish()
 }
 
+#[inline]
 fn hash_entry(e: &PoolEntry) -> u64 {
     let pair = |a: u16, b: u16| ((a as u64) << 16) | b as u64;
     let a = match e {
-        PoolEntry::Utf8(b) => return hash_parts(e.tag(), 0, b),
+        PoolEntry::Utf8(b) => return hash_utf8(b),
         PoolEntry::Integer(v) => *v as u32 as u64,
         PoolEntry::Float(v) => *v as u64,
         PoolEntry::Long(v) => *v as u64,
@@ -193,6 +218,7 @@ struct Index {
 }
 
 impl Index {
+    #[inline]
     fn find(
         &self,
         entries: &[Option<PoolEntry>],
@@ -218,6 +244,7 @@ impl Index {
         }
     }
 
+    #[inline]
     fn insert_slot(slots: &mut [u16], hash: u64, index: u16) {
         let mask = slots.len() - 1;
         let mut i = hash as usize & mask;
@@ -255,7 +282,8 @@ pub struct ConstantPoolBuilder {
     entries: Vec<Option<PoolEntry>>,
     index: Index,
     bootstrap: Vec<(u16, Vec<u16>)>,
-    bootstrap_map: HashMap<(u16, Vec<u16>), u16, FxBuild>,
+    bootstrap_heads: HashMap<u64, u32, FxBuild>,
+    bootstrap_next: Vec<u32>,
     names: Vec<(&'static str, u16)>,
     member_slots: Vec<Option<(u16, u8)>>,
     desc_slots: Vec<Option<(u16, u8)>>,
@@ -284,7 +312,8 @@ impl ConstantPoolBuilder {
                 len: 0,
             },
             bootstrap: Vec::new(),
-            bootstrap_map: HashMap::default(),
+            bootstrap_heads: HashMap::default(),
+            bootstrap_next: Vec::new(),
             names: Vec::new(),
             member_slots: Vec::new(),
             desc_slots: Vec::new(),
@@ -293,22 +322,27 @@ impl ConstantPoolBuilder {
         }
     }
 
+    #[inline]
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.entries.len() <= 1
     }
 
+    #[inline]
     pub fn overflowed(&self) -> bool {
         self.overflow
     }
 
+    #[inline]
     pub fn has_too_long_utf8(&self) -> bool {
         self.too_long
     }
 
+    #[inline]
     pub fn get(&self, index: u16) -> Option<&PoolEntry> {
         self.entries.get(index as usize)?.as_ref()
     }
@@ -341,6 +375,7 @@ impl ConstantPoolBuilder {
         index
     }
 
+    #[inline]
     fn push_new(&mut self, entry: PoolEntry, hash: u64) -> u16 {
         if let PoolEntry::Utf8(b) = &entry
             && b.len() > 0xFFFF
@@ -362,6 +397,7 @@ impl ConstantPoolBuilder {
         index
     }
 
+    #[inline]
     pub fn add(&mut self, entry: PoolEntry) -> u16 {
         let hash = hash_entry(&entry);
         if let Some(i) = self.index.find(&self.entries, hash, |e| *e == entry) {
@@ -382,20 +418,15 @@ impl ConstantPoolBuilder {
         }
     }
 
+    #[inline]
     pub fn utf8(&mut self, s: &str) -> u16 {
-        let bytes = s.as_bytes();
-        if bytes.is_ascii() {
-            if !bytes.contains(&0) {
-                return self.utf8_bytes(bytes);
-            }
-        } else if !bytes.iter().any(|&b| b == 0 || b >= 0xF0) {
-            return self.utf8_bytes(bytes);
+        match mutf8(s) {
+            Cow::Borrowed(bytes) => self.utf8_bytes(bytes),
+            Cow::Owned(bytes) => self.utf8_vec(bytes),
         }
-        let mut b = Vec::with_capacity(bytes.len());
-        encode_mutf8(s, &mut b);
-        self.utf8_vec(b)
     }
 
+    #[inline]
     pub fn utf8_static(&mut self, s: &'static str) -> u16 {
         if let Some(&(_, i)) = self.names.iter().find(|(n, _)| *n == s) {
             return i;
@@ -407,8 +438,9 @@ impl ConstantPoolBuilder {
         i
     }
 
+    #[inline]
     pub fn utf8_bytes(&mut self, mutf8: &[u8]) -> u16 {
-        let hash = hash_parts(crate::constant::tag::UTF8, 0, mutf8);
+        let hash = hash_utf8(mutf8);
         match self.find_utf8_hashed(mutf8, hash) {
             Some(i) => i,
             None => self.push_new(PoolEntry::Utf8(mutf8.into()), hash),
@@ -416,7 +448,7 @@ impl ConstantPoolBuilder {
     }
 
     fn utf8_vec(&mut self, mutf8: Vec<u8>) -> u16 {
-        let hash = hash_parts(crate::constant::tag::UTF8, 0, &mutf8);
+        let hash = hash_utf8(&mutf8);
         if let Some(i) = self.find_utf8_hashed(&mutf8, hash) {
             return i;
         }
@@ -424,9 +456,10 @@ impl ConstantPoolBuilder {
     }
 
     fn find_utf8(&self, mutf8: &[u8]) -> Option<u16> {
-        self.find_utf8_hashed(mutf8, hash_parts(crate::constant::tag::UTF8, 0, mutf8))
+        self.find_utf8_hashed(mutf8, hash_utf8(mutf8))
     }
 
+    #[inline]
     fn find_utf8_hashed(&self, mutf8: &[u8], hash: u64) -> Option<u16> {
         self.index.find(
             &self.entries,
@@ -435,6 +468,7 @@ impl ConstantPoolBuilder {
         )
     }
 
+    #[inline]
     fn find_entry(&self, entry: &PoolEntry) -> Option<u16> {
         self.index
             .find(&self.entries, hash_entry(entry), |e| e == entry)
@@ -442,10 +476,11 @@ impl ConstantPoolBuilder {
 
     #[inline]
     fn lookup_utf8(&self, mutf8: &[u8]) -> Result<u16, u64> {
-        let hash = hash_parts(crate::constant::tag::UTF8, 0, mutf8);
+        let hash = hash_utf8(mutf8);
         self.find_utf8_hashed(mutf8, hash).ok_or(hash)
     }
 
+    #[inline]
     fn utf8_found(&mut self, mutf8: &[u8], found: Result<u16, u64>) -> u16 {
         match found {
             Ok(i) => i,
@@ -462,6 +497,7 @@ impl ConstantPoolBuilder {
         self.find_entry(&PoolEntry::NameAndType(n, d))
     }
 
+    #[inline]
     fn reserve(&mut self) -> u16 {
         if self.entries.len() + 1 > 0xFFFF {
             self.overflow = true;
@@ -487,6 +523,7 @@ impl ConstantPoolBuilder {
         index
     }
 
+    #[inline]
     fn named(&mut self, name: &[u8], make: fn(u16) -> PoolEntry) -> u16 {
         let utf8 = self.lookup_utf8(name);
         if let Ok(n) = utf8 {
@@ -505,7 +542,7 @@ impl ConstantPoolBuilder {
     }
 
     fn named_vec(&mut self, name: Vec<u8>, make: fn(u16) -> PoolEntry) -> u16 {
-        let hash = hash_parts(crate::constant::tag::UTF8, 0, &name);
+        let hash = hash_utf8(&name);
         if let Some(n) = self.find_utf8_hashed(&name, hash) {
             let entry = make(n);
             let hash = hash_entry(&entry);
@@ -526,6 +563,7 @@ impl ConstantPoolBuilder {
         self.fill(index, PoolEntry::NameAndType(n, d))
     }
 
+    #[inline]
     fn member(
         &mut self,
         make: fn(u16, u16) -> PoolEntry,
@@ -616,46 +654,56 @@ impl ConstantPoolBuilder {
         self.fill(index, make(bootstrap_method, nt))
     }
 
+    #[inline]
     pub fn integer(&mut self, v: i32) -> u16 {
         self.add(PoolEntry::Integer(v))
     }
 
+    #[inline]
     pub fn float(&mut self, v: f32) -> u16 {
         self.add(PoolEntry::Float(v.to_bits()))
     }
 
+    #[inline]
     pub fn long(&mut self, v: i64) -> u16 {
         self.add(PoolEntry::Long(v))
     }
 
+    #[inline]
     pub fn double(&mut self, v: f64) -> u16 {
         self.add(PoolEntry::Double(v.to_bits()))
     }
 
+    #[inline]
     pub fn class(&mut self, internal_name: &str) -> u16 {
         self.named(&mutf8(internal_name), PoolEntry::Class)
     }
 
+    #[inline]
     pub fn class_bytes(&mut self, internal_name: &[u8]) -> u16 {
         self.named(internal_name, PoolEntry::Class)
     }
 
+    #[inline]
     pub fn string(&mut self, s: &str) -> u16 {
         self.named(&mutf8(s), PoolEntry::String)
     }
 
+    #[inline]
     pub fn string_utf16(&mut self, units: &[u16]) -> u16 {
         let mut b = Vec::with_capacity(mutf8_utf16_len(units));
         encode_mutf8_utf16(units, &mut b);
         self.named_vec(b, PoolEntry::String)
     }
 
+    #[inline]
     pub fn utf8_utf16(&mut self, units: &[u16]) -> u16 {
         let mut b = Vec::with_capacity(mutf8_utf16_len(units));
         encode_mutf8_utf16(units, &mut b);
         self.utf8_vec(b)
     }
 
+    #[inline]
     pub fn name_and_type(&mut self, name: &str, descriptor: &str) -> u16 {
         let (n, d) = (mutf8(name), mutf8(descriptor));
         if let Some(i) = self.find_nat(&n, &d) {
@@ -665,6 +713,7 @@ impl ConstantPoolBuilder {
         self.fill_nat(index, &n, &d)
     }
 
+    #[inline]
     pub fn field_ref(&mut self, owner: &str, name: &str, descriptor: &str) -> u16 {
         self.member(
             PoolEntry::Fieldref,
@@ -674,6 +723,7 @@ impl ConstantPoolBuilder {
         )
     }
 
+    #[inline]
     pub fn method_ref(&mut self, owner: &str, name: &str, descriptor: &str) -> u16 {
         self.member(
             PoolEntry::Methodref,
@@ -683,6 +733,7 @@ impl ConstantPoolBuilder {
         )
     }
 
+    #[inline]
     pub fn interface_method_ref(&mut self, owner: &str, name: &str, descriptor: &str) -> u16 {
         self.member(
             PoolEntry::InterfaceMethodref,
@@ -692,6 +743,7 @@ impl ConstantPoolBuilder {
         )
     }
 
+    #[inline]
     pub fn unique_interface_method_ref(
         &mut self,
         owner: &str,
@@ -707,14 +759,17 @@ impl ConstantPoolBuilder {
         )
     }
 
+    #[inline]
     pub fn method_handle(&mut self, kind: u8, reference: u16) -> u16 {
         self.add(PoolEntry::MethodHandle(kind, reference))
     }
 
+    #[inline]
     pub fn method_type(&mut self, descriptor: &str) -> u16 {
         self.named(&mutf8(descriptor), PoolEntry::MethodType)
     }
 
+    #[inline]
     pub fn dynamic(&mut self, bootstrap_method: u16, name: &str, descriptor: &str) -> u16 {
         self.with_nat(
             PoolEntry::Dynamic,
@@ -724,6 +779,7 @@ impl ConstantPoolBuilder {
         )
     }
 
+    #[inline]
     pub fn invoke_dynamic(&mut self, bootstrap_method: u16, name: &str, descriptor: &str) -> u16 {
         self.with_nat(
             PoolEntry::InvokeDynamic,
@@ -733,27 +789,64 @@ impl ConstantPoolBuilder {
         )
     }
 
+    #[inline]
     pub fn module(&mut self, name: &str) -> u16 {
         self.named(&mutf8(name), PoolEntry::Module)
     }
 
+    #[inline]
     pub fn package(&mut self, name: &str) -> u16 {
         self.named(&mutf8(name), PoolEntry::Package)
     }
 
+    fn bootstrap_lookup(&self, method_handle: u16, arguments: &[u16]) -> (u64, Option<u32>) {
+        let mut h = FxHasher(method_handle as u64);
+        h.write_u64(arguments.len() as u64);
+        for &a in arguments {
+            h.write_u16(a);
+        }
+        let hash = h.finish();
+        let mut current = self.bootstrap_heads.get(&hash).copied();
+        while let Some(i) = current {
+            let (handle, args) = &self.bootstrap[i as usize];
+            if *handle == method_handle && args.as_slice() == arguments {
+                return (hash, Some(i));
+            }
+            let next = self.bootstrap_next[i as usize];
+            current = (next != u32::MAX).then_some(next);
+        }
+        (hash, None)
+    }
+
+    fn bootstrap_push(
+        &mut self,
+        method_handle: u16,
+        arguments: Vec<u16>,
+        hash: u64,
+        linked: bool,
+    ) -> u16 {
+        let i = self.bootstrap.len() as u16;
+        self.bootstrap.push((method_handle, arguments));
+        if linked {
+            let head = self.bootstrap_heads.get(&hash).copied().unwrap_or(u32::MAX);
+            self.bootstrap_next.push(head);
+            self.bootstrap_heads.insert(hash, i as u32);
+        } else {
+            self.bootstrap_next.push(u32::MAX);
+        }
+        i
+    }
+
     pub fn bootstrap_method(&mut self, method_handle: u16, arguments: &[u16]) -> u16 {
-        let key = (method_handle, arguments.to_vec());
-        if let Some(&i) = self.bootstrap_map.get(&key) {
-            return i;
+        let (hash, found) = self.bootstrap_lookup(method_handle, arguments);
+        if let Some(i) = found {
+            return i as u16;
         }
         if self.bootstrap.len() >= 0xFFFF {
             self.overflow = true;
             return 0;
         }
-        let i = self.bootstrap.len() as u16;
-        self.bootstrap_map.insert(key, i);
-        self.bootstrap.push((method_handle, arguments.to_vec()));
-        i
+        self.bootstrap_push(method_handle, arguments.to_vec(), hash, true)
     }
 
     pub fn push_bootstrap(&mut self, method_handle: u16, arguments: Vec<u16>) -> u16 {
@@ -761,18 +854,15 @@ impl ConstantPoolBuilder {
             self.overflow = true;
             return 0;
         }
-        let i = self.bootstrap.len() as u16;
-        self.bootstrap_map
-            .entry((method_handle, arguments.clone()))
-            .or_insert(i);
-        self.bootstrap.push((method_handle, arguments));
-        i
+        let (hash, found) = self.bootstrap_lookup(method_handle, &arguments);
+        self.bootstrap_push(method_handle, arguments, hash, found.is_none())
     }
 
     pub fn bootstrap_methods(&self) -> &[(u16, Vec<u16>)] {
         &self.bootstrap
     }
 
+    #[inline]
     pub fn utf8_at(&self, index: u16) -> Option<&[u8]> {
         match self.get(index)? {
             PoolEntry::Utf8(b) => Some(b),
@@ -780,6 +870,7 @@ impl ConstantPoolBuilder {
         }
     }
 
+    #[inline]
     pub fn class_name_at(&self, index: u16) -> Option<&[u8]> {
         match self.get(index)? {
             PoolEntry::Class(n) => self.utf8_at(*n),
@@ -787,6 +878,7 @@ impl ConstantPoolBuilder {
         }
     }
 
+    #[inline]
     pub fn name_and_type_at(&self, index: u16) -> Option<(&[u8], &[u8])> {
         match self.get(index)? {
             PoolEntry::NameAndType(n, d) => Some((self.utf8_at(*n)?, self.utf8_at(*d)?)),
@@ -794,16 +886,21 @@ impl ConstantPoolBuilder {
         }
     }
 
+    #[inline]
     pub(crate) fn member_slots(&mut self, index: u16) -> Option<(u16, u8)> {
         if (index as usize) >= self.entries.len() {
             return None;
         }
-        let i = index as usize;
-        if let Some(cell) = self.member_slots.get(i)
+        if let Some(cell) = self.member_slots.get(index as usize)
             && let Some(slots) = *cell
         {
             return Some(slots);
         }
+        self.member_slots_slow(index)
+    }
+
+    fn member_slots_slow(&mut self, index: u16) -> Option<(u16, u8)> {
+        let i = index as usize;
         let (_, _, descriptor) = self.member_at(index)?;
         let desc_index = match self.get(index) {
             Some(
@@ -840,6 +937,7 @@ impl ConstantPoolBuilder {
         Some(slots)
     }
 
+    #[inline]
     pub fn member_at(&self, index: u16) -> Option<(&[u8], &[u8], &[u8])> {
         match self.get(index)? {
             PoolEntry::Fieldref(c, nt)

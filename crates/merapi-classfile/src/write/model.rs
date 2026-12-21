@@ -28,6 +28,7 @@ impl Put for Vec<u8> {
         self.extend_from_slice(&v.to_be_bytes());
     }
 
+    #[inline]
     fn len_u2(&mut self, n: usize, what: &'static str) -> Result<(), WriteError> {
         if n > 0xFFFF {
             return Err(WriteError::TooMany(what));
@@ -36,6 +37,7 @@ impl Put for Vec<u8> {
         Ok(())
     }
 
+    #[inline]
     fn len_u1(&mut self, n: usize, what: &'static str) -> Result<(), WriteError> {
         if n > 0xFF {
             return Err(WriteError::TooMany(what));
@@ -183,6 +185,7 @@ impl Attr {
     }
 }
 
+#[inline]
 pub(crate) fn put_u2_list(
     out: &mut Rec,
     pool: &ConstantPoolBuilder,
@@ -197,6 +200,7 @@ pub(crate) fn put_u2_list(
     Ok(())
 }
 
+#[inline]
 pub(crate) fn put_annotation(
     out: &mut Rec,
     pool: &ConstantPoolBuilder,
@@ -211,6 +215,7 @@ pub(crate) fn put_annotation(
     Ok(())
 }
 
+#[inline]
 pub(crate) fn put_element_value(
     out: &mut Rec,
     pool: &ConstantPoolBuilder,
@@ -248,6 +253,7 @@ pub(crate) fn put_element_value(
     Ok(())
 }
 
+#[inline]
 pub(crate) fn put_annotations(
     out: &mut Rec,
     pool: &ConstantPoolBuilder,
@@ -262,6 +268,7 @@ pub(crate) fn put_annotations(
 
 pub(crate) type CatchResolver<'a, P> = &'a dyn Fn(&P, u16) -> Result<Option<u16>, WriteError>;
 
+#[inline]
 pub(crate) fn put_type_annotations<P>(
     out: &mut Rec,
     pool: &ConstantPoolBuilder,
@@ -352,10 +359,12 @@ pub(crate) fn put_type_annotations<P>(
     Ok(())
 }
 
+#[inline]
 pub(crate) fn to_u16(v: u32) -> Result<u16, WriteError> {
     u16::try_from(v).map_err(|_| WriteError::BadRange)
 }
 
+#[inline]
 pub(crate) fn put_module(
     out: &mut Rec,
     pool: &ConstantPoolBuilder,

@@ -513,9 +513,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         if cond.constant.as_ref().and_then(Const::as_bool) == Some(true) {
             return;
         }
-        let i = self
-            .pool
-            .field_ref(self.assertions_owner.as_str(), "$assertionsDisabled", "Z");
+        let i = self.assertions_field_ref(self.assertions_owner);
         self.op_const(Opcode::Getstatic, i, 0, Some(VT::Int));
         let first = Cond::new(CondOp::Op(Opcode::Ifne)).negate();
         let c = if cond.constant.as_ref().and_then(Const::as_bool) == Some(false) {
@@ -536,7 +534,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         if !c.is_false() {
             self.resolve(c.true_jumps);
             let label = self.here();
-            let class = self.pool.class(self.model.class_name(ctor.owner).as_str());
+            let name = self.model.class_name(ctor.owner);
+            let class = self.class_index(name);
             self.op_const(Opcode::New, class, 0, Some(VT::Uninit(label)));
             self.op(Opcode::Dup, 0, Some(VT::Uninit(label)));
             if let Some(d) = detail {
@@ -555,9 +554,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 
     pub fn gen_assertions_probe(&mut self, pos: TextSize) {
         self.stat_begin(pos);
-        let i = self
-            .pool
-            .field_ref(self.assertions_owner.as_str(), "$assertionsDisabled", "Z");
+        let i = self.assertions_field_ref(self.assertions_owner);
         self.op_const(Opcode::Getstatic, i, 0, Some(VT::Int));
         let c = Cond::new(CondOp::Op(Opcode::Ifne));
         let else_chain = self.jump_false(&c);
@@ -568,14 +565,15 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     pub fn gen_assertions_init(&mut self, pos: TextSize, status_class: Symbol) {
         self.stat_begin(pos);
         let name = self.class_name;
-        let c = self.pool.class(status_class.as_str());
+        let c = self.class_index(status_class);
+        let class_vt = VT::Ref(self.class_symbol());
         self.emit(
             Insn::Ldc {
                 index: c,
                 wide: false,
             },
             0,
-            Some(VT::Ref(Symbol::intern("java/lang/Class"))),
+            Some(class_vt),
         );
         let i = self
             .pool
@@ -583,9 +581,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.op_const(Opcode::Invokevirtual, i, 1, Some(VT::Int));
         let c = Cond::new(CondOp::Op(Opcode::Ifne)).negate();
         self.load_cond(c);
-        let f = self
-            .pool
-            .field_ref(name.as_str(), "$assertionsDisabled", "Z");
+        let f = self.assertions_field_ref(name);
         self.op_const(Opcode::Putstatic, f, 1, None);
     }
 
@@ -925,17 +921,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         if sw.cases.is_empty() {
             let top = self.state.top().cloned().unwrap_or(VT::Null);
             self.op(Opcode::Dup, 0, Some(top));
-            let i = self.pool.method_ref(
-                "java/util/Objects",
-                "requireNonNull",
-                "(Ljava/lang/Object;)Ljava/lang/Object;",
-            );
-            self.op_const(
-                Opcode::Invokestatic,
-                i,
-                1,
-                Some(VT::Ref(Symbol::intern("java/lang/Object"))),
-            );
+            let i = self.require_non_null_ref();
+            let obj = self.object_symbol();
+            self.op_const(Opcode::Invokestatic, i, 1, Some(VT::Ref(obj)));
             self.op(Opcode::Pop, 1, None);
             self.op(Opcode::Pop, 1, None);
             return;
@@ -1020,13 +1008,14 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 let (units, pos) = positions[idx].clone();
                 self.load_local(s, &string);
                 let c = self.pool.string_utf16(&units);
+                let vt = VT::Ref(self.string_symbol());
                 self.emit(
                     Insn::Ldc {
                         index: c,
                         wide: false,
                     },
                     0,
-                    Some(VT::Ref(Symbol::intern("java/lang/String"))),
+                    Some(vt),
                 );
                 let equals =
                     self.pool
@@ -1164,19 +1153,15 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.store_local(slot, &t);
         let me = Symbol::intern("java/lang/MatchException");
         let label = self.here();
-        let c = self.pool.class(me.as_str());
+        let c = self.class_index(me);
         self.op_const(Opcode::New, c, 0, Some(VT::Uninit(label)));
         self.op(Opcode::Dup, 0, Some(VT::Uninit(label)));
         self.load_local(slot, &t);
         let ts = self
             .pool
             .method_ref("java/lang/Throwable", "toString", "()Ljava/lang/String;");
-        self.op_const(
-            Opcode::Invokevirtual,
-            ts,
-            1,
-            Some(VT::Ref(Symbol::intern("java/lang/String"))),
-        );
+        let string = self.string_symbol();
+        self.op_const(Opcode::Invokevirtual, ts, 1, Some(VT::Ref(string)));
         self.load_local(slot, &t);
         let init = self.pool.method_ref(
             "java/lang/MatchException",

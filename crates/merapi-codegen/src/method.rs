@@ -31,6 +31,7 @@ struct Cond {
 }
 
 impl Cond {
+    #[inline]
     fn new(op: CondOp) -> Cond {
         Cond {
             op,
@@ -39,14 +40,17 @@ impl Cond {
         }
     }
 
+    #[inline]
     fn is_true(&self) -> bool {
         self.op == CondOp::Always && self.false_jumps.is_empty()
     }
 
+    #[inline]
     fn is_false(&self) -> bool {
         self.op == CondOp::Never && self.true_jumps.is_empty()
     }
 
+    #[inline]
     fn negate(self) -> Cond {
         let op = match self.op {
             CondOp::Always => CondOp::Never,
@@ -148,11 +152,30 @@ struct OpenVar {
     open_range: Option<(Label, usize)>,
 }
 
+#[derive(Default)]
+pub struct SynthRefs {
+    objects_non_null: Option<u16>,
+    sb_init: Option<u16>,
+    sb_to_string: Option<u16>,
+    sb_class: Option<u16>,
+    sb_symbol: Option<Symbol>,
+    sb_append: [Option<u16>; 8],
+    string_value_of: Option<u16>,
+    string_symbol: Option<Symbol>,
+    object_symbol: Option<Symbol>,
+    class_symbol: Option<Symbol>,
+    assert_field: Option<(Symbol, u16)>,
+    box_value: [Option<u16>; 8],
+    unbox_value: [Option<u16>; 8],
+    box_symbol: [Option<Symbol>; 8],
+}
+
 pub struct MethodGen<'a, 'u> {
     pub model: &'a Model,
     pub source: &'a SourceFile,
     pub opts: &'a CodegenOptions,
     pub pool: &'a mut ConstantPoolBuilder,
+    cache: &'a mut ResolveCache,
     refs: crate::classrefs::ClassRefs<'a, 'u>,
     pub uses_indy: bool,
     pub member_refs: FxHashMap<(MemberRef, bool), u16>,
@@ -209,6 +232,7 @@ pub struct MethodGen<'a, 'u> {
     stored: Vec<bool>,
     suppress_seal: usize,
     unwind_twr_nullable: bool,
+    pub synth: &'a mut SynthRefs,
 }
 
 struct PendingLvt {
@@ -217,6 +241,29 @@ struct PendingLvt {
     name: Symbol,
     descriptor: u32,
     index: u16,
+}
+
+#[derive(Default)]
+pub struct ResolveCache {
+    classes: FxHashMap<Symbol, u16>,
+    names: FxHashMap<Symbol, u16>,
+}
+
+impl ResolveCache {
+    #[inline]
+    pub(crate) fn class(&mut self, pool: &mut ConstantPoolBuilder, name: Symbol) -> u16 {
+        if let Some(&i) = self.classes.get(&name) {
+            return i;
+        }
+        let i = pool.class(name.as_str());
+        self.classes.insert(name, i);
+        i
+    }
+
+    pub fn clear(&mut self) {
+        self.classes.clear();
+        self.names.clear();
+    }
 }
 
 pub struct PendingCode {
@@ -233,7 +280,12 @@ pub struct PendingCode {
 }
 
 impl PendingCode {
-    pub fn resolve(mut self, pool: &mut ConstantPoolBuilder, model: &Model) -> CodeBuilder {
+    pub fn resolve(
+        mut self,
+        pool: &mut ConstantPoolBuilder,
+        model: &Model,
+        cache: &mut ResolveCache,
+    ) -> CodeBuilder {
         let frames = std::mem::take(&mut self.frames);
         let mut last_unset = vec![true; self.strict_fields.len()];
         if !frames.is_empty() {
@@ -258,6 +310,9 @@ impl PendingCode {
             let CodeAttr::StackMapTable(target) = &mut self.code.attributes[at] else {
                 unreachable!()
             };
+            let mut prev_locals: Option<Vec<VT>> = None;
+            let mut prev_comparable = false;
+            let mut first = true;
             for (label, _, locals, stack, unset) in frames {
                 let larval = !strict_fields.is_empty()
                     && locals.contains(&VT::UninitThis)
@@ -273,11 +328,63 @@ impl PendingCode {
                 if larval {
                     last_unset = unset;
                 }
-                let locals = locals.iter().map(|v| v.to_vtype(pool)).collect();
-                let stack = stack.iter().map(|v| v.to_vtype(pool)).collect();
+                let has_uninit = locals.iter().any(|v| matches!(v, VT::Uninit(_)));
+                let spec = if first || !prev_comparable || has_uninit {
+                    let vloc = locals
+                        .iter()
+                        .map(|v| v.to_vtype(pool, &mut cache.classes))
+                        .collect();
+                    let vstack = stack
+                        .iter()
+                        .map(|v| v.to_vtype(pool, &mut cache.classes))
+                        .collect();
+                    FrameSpec::Auto {
+                        locals: vloc,
+                        stack: vstack,
+                    }
+                } else {
+                    let prev = prev_locals.as_ref().unwrap_or_else(|| unreachable!());
+                    let stack_len = stack.len();
+                    if stack_len == 1
+                        && prev.len() == locals.len()
+                        && prev.as_slice() == locals.as_slice()
+                    {
+                        let stack = stack[0].to_vtype(pool, &mut cache.classes);
+                        FrameSpec::SameLocals1 {
+                            stack,
+                            extended: false,
+                        }
+                    } else if stack_len == 0 {
+                        let diff = prev.len() as i64 - locals.len() as i64;
+                        let same_prefix = if (-4..=4).contains(&diff) {
+                            let n = prev.len().min(locals.len());
+                            prev.as_slice()[..n] == locals[..n]
+                        } else {
+                            false
+                        };
+                        if same_prefix && diff == 0 {
+                            FrameSpec::Same { extended: false }
+                        } else if same_prefix && diff > -4 && diff < 0 {
+                            let extra = locals[prev.len()..]
+                                .iter()
+                                .map(|v| v.to_vtype(pool, &mut cache.classes))
+                                .collect();
+                            FrameSpec::Append(extra)
+                        } else if same_prefix && diff > 0 && diff < 4 {
+                            FrameSpec::Chop(diff as u8)
+                        } else {
+                            auto_frame(pool, &mut cache.classes, &locals, &stack)
+                        }
+                    } else {
+                        auto_frame(pool, &mut cache.classes, &locals, &stack)
+                    }
+                };
+                prev_locals = Some(locals);
+                prev_comparable = !has_uninit;
+                first = false;
                 target.push(Frame {
                     label,
-                    spec: FrameSpec::Auto { locals, stack },
+                    spec,
                     unset: fields,
                 });
             }
@@ -292,12 +399,22 @@ impl PendingCode {
         let mut table = |entries: Vec<(u32, PendingLvt)>| -> Vec<Lvt> {
             entries
                 .into_iter()
-                .map(|(_, e)| Lvt {
-                    start: e.start,
-                    end: e.end,
-                    name: pool.utf8(e.name.as_str()),
-                    descriptor: pool.utf8(&strings[e.descriptor as usize]),
-                    index: e.index,
+                .map(|(_, e)| {
+                    let name = match cache.names.get(&e.name) {
+                        Some(&i) => i,
+                        None => {
+                            let i = pool.utf8(e.name.as_str());
+                            cache.names.insert(e.name, i);
+                            i
+                        }
+                    };
+                    Lvt {
+                        start: e.start,
+                        end: e.end,
+                        name,
+                        descriptor: pool.utf8(&strings[e.descriptor as usize]),
+                        index: e.index,
+                    }
                 })
                 .collect()
         };
@@ -355,7 +472,7 @@ impl PendingCode {
             }
             keyed.sort_by_key(|(k, _)| *k);
             entries.extend(keyed.into_iter().map(|(_, entry)| entry));
-            let mut emitter = crate::annotations::Emitter { model };
+            let mut emitter = crate::annotations::Emitter::new(model);
             self.code
                 .attributes
                 .extend(emitter.code_annotations(pool, &entries));
@@ -376,6 +493,7 @@ struct SwitchExprCx {
     cond: Option<(Vec<Label>, Vec<Label>)>,
 }
 
+#[inline]
 fn local_kind(ty: &Type) -> LocalKind {
     match ty {
         Type::Primitive(PrimitiveType::Long) => LocalKind::Long,
@@ -386,6 +504,7 @@ fn local_kind(ty: &Type) -> LocalKind {
     }
 }
 
+#[inline]
 fn is_wide(ty: &Type) -> bool {
     matches!(
         ty,
@@ -393,6 +512,7 @@ fn is_wide(ty: &Type) -> bool {
     )
 }
 
+#[inline]
 fn width(ty: &Type) -> u16 {
     if is_wide(ty) { 2 } else { 1 }
 }
@@ -402,6 +522,7 @@ fn is_bound(bound: &[bool], label: Label) -> bool {
     bound.get(label.id() as usize).copied().unwrap_or(false)
 }
 
+#[inline]
 fn prim(ty: &Type) -> Option<PrimitiveType> {
     match ty {
         Type::Primitive(p) => Some(*p),
@@ -409,6 +530,7 @@ fn prim(ty: &Type) -> Option<PrimitiveType> {
     }
 }
 
+#[inline]
 fn type_index(p: PrimitiveType) -> u8 {
     match p {
         PrimitiveType::Long => 1,
@@ -418,6 +540,7 @@ fn type_index(p: PrimitiveType) -> u8 {
     }
 }
 
+#[inline]
 fn arith(op: BinaryOp, p: PrimitiveType) -> Opcode {
     let k = type_index(p);
     let base = match op {
@@ -437,6 +560,7 @@ fn arith(op: BinaryOp, p: PrimitiveType) -> Opcode {
     Opcode::from_u8(base + k).unwrap_or(Opcode::Nop)
 }
 
+#[inline]
 fn compare_jump(op: BinaryOp, two_operands: bool) -> Opcode {
     match (op, two_operands) {
         (BinaryOp::Eq, true) => Opcode::IfIcmpeq,
@@ -454,6 +578,7 @@ fn compare_jump(op: BinaryOp, two_operands: bool) -> Opcode {
     }
 }
 
+#[inline]
 fn branch_pops(op: Opcode) -> usize {
     match op {
         Opcode::Goto | Opcode::GotoW => 0,
@@ -469,6 +594,7 @@ fn branch_pops(op: Opcode) -> usize {
     }
 }
 
+#[inline]
 fn unbox_method(p: PrimitiveType) -> &'static str {
     match p {
         PrimitiveType::Boolean => "booleanValue",
@@ -482,7 +608,221 @@ fn unbox_method(p: PrimitiveType) -> &'static str {
     }
 }
 
+#[inline]
+fn auto_frame(
+    pool: &mut ConstantPoolBuilder,
+    classes: &mut FxHashMap<Symbol, u16>,
+    locals: &[VT],
+    stack: &[VT],
+) -> FrameSpec {
+    let locals = locals.iter().map(|v| v.to_vtype(pool, classes)).collect();
+    let stack = stack.iter().map(|v| v.to_vtype(pool, classes)).collect();
+    FrameSpec::Auto { locals, stack }
+}
+
+#[inline]
+fn prim_slot(p: PrimitiveType) -> usize {
+    match p {
+        PrimitiveType::Boolean => 0,
+        PrimitiveType::Byte => 1,
+        PrimitiveType::Char => 2,
+        PrimitiveType::Short => 3,
+        PrimitiveType::Int => 4,
+        PrimitiveType::Long => 5,
+        PrimitiveType::Float => 6,
+        PrimitiveType::Double => 7,
+    }
+}
+
 impl<'a, 'u> MethodGen<'a, 'u> {
+    #[inline]
+    fn class_index(&mut self, name: Symbol) -> u16 {
+        self.cache.class(self.pool, name)
+    }
+
+    #[inline]
+    fn object_symbol(&mut self) -> Symbol {
+        if let Some(s) = self.synth.object_symbol {
+            return s;
+        }
+        let s = Symbol::intern("java/lang/Object");
+        self.synth.object_symbol = Some(s);
+        s
+    }
+
+    #[inline]
+    fn string_symbol(&mut self) -> Symbol {
+        if let Some(s) = self.synth.string_symbol {
+            return s;
+        }
+        let s = Symbol::intern("java/lang/String");
+        self.synth.string_symbol = Some(s);
+        s
+    }
+
+    #[inline]
+    fn class_symbol(&mut self) -> Symbol {
+        if let Some(s) = self.synth.class_symbol {
+            return s;
+        }
+        let s = Symbol::intern("java/lang/Class");
+        self.synth.class_symbol = Some(s);
+        s
+    }
+
+    #[inline]
+    fn sb_symbol(&mut self) -> Symbol {
+        if let Some(s) = self.synth.sb_symbol {
+            return s;
+        }
+        let s = Symbol::intern("java/lang/StringBuilder");
+        self.synth.sb_symbol = Some(s);
+        s
+    }
+
+    #[inline]
+    fn sb_class(&mut self) -> u16 {
+        if let Some(i) = self.synth.sb_class {
+            return i;
+        }
+        let i = self.pool.class("java/lang/StringBuilder");
+        self.synth.sb_class = Some(i);
+        i
+    }
+
+    #[inline]
+    fn sb_init_ref(&mut self) -> u16 {
+        if let Some(i) = self.synth.sb_init {
+            return i;
+        }
+        let i = self
+            .pool
+            .method_ref("java/lang/StringBuilder", "<init>", "()V");
+        self.synth.sb_init = Some(i);
+        i
+    }
+
+    #[inline]
+    fn sb_to_string_ref(&mut self) -> u16 {
+        if let Some(i) = self.synth.sb_to_string {
+            return i;
+        }
+        let i = self.pool.method_ref(
+            "java/lang/StringBuilder",
+            "toString",
+            "()Ljava/lang/String;",
+        );
+        self.synth.sb_to_string = Some(i);
+        i
+    }
+
+    #[inline]
+    fn sb_append_ref(&mut self, slot: usize, desc: &'static str) -> u16 {
+        if let Some(i) = self.synth.sb_append[slot] {
+            return i;
+        }
+        let i = self
+            .pool
+            .method_ref("java/lang/StringBuilder", "append", desc);
+        self.synth.sb_append[slot] = Some(i);
+        i
+    }
+
+    #[inline]
+    fn string_value_of_ref(&mut self) -> u16 {
+        if let Some(i) = self.synth.string_value_of {
+            return i;
+        }
+        let i = self.pool.method_ref(
+            "java/lang/String",
+            "valueOf",
+            "(Ljava/lang/Object;)Ljava/lang/String;",
+        );
+        self.synth.string_value_of = Some(i);
+        i
+    }
+
+    #[inline]
+    fn require_non_null_ref(&mut self) -> u16 {
+        if let Some(i) = self.synth.objects_non_null {
+            return i;
+        }
+        let i = self.pool.method_ref(
+            "java/util/Objects",
+            "requireNonNull",
+            "(Ljava/lang/Object;)Ljava/lang/Object;",
+        );
+        self.synth.objects_non_null = Some(i);
+        i
+    }
+
+    #[inline]
+    fn assertions_field_ref(&mut self, owner: Symbol) -> u16 {
+        if let Some((cached_owner, i)) = self.synth.assert_field
+            && cached_owner == owner
+        {
+            return i;
+        }
+        let i = self
+            .pool
+            .field_ref(owner.as_str(), "$assertionsDisabled", "Z");
+        self.synth.assert_field = Some((owner, i));
+        i
+    }
+
+    fn box_value_ref(&mut self, p: PrimitiveType) -> u16 {
+        let slot = prim_slot(p);
+        if let Some(i) = self.synth.box_value[slot] {
+            return i;
+        }
+        let owner = box_name(p);
+        let desc = match p {
+            PrimitiveType::Boolean => "(Z)Ljava/lang/Boolean;",
+            PrimitiveType::Byte => "(B)Ljava/lang/Byte;",
+            PrimitiveType::Char => "(C)Ljava/lang/Character;",
+            PrimitiveType::Short => "(S)Ljava/lang/Short;",
+            PrimitiveType::Int => "(I)Ljava/lang/Integer;",
+            PrimitiveType::Long => "(J)Ljava/lang/Long;",
+            PrimitiveType::Float => "(F)Ljava/lang/Float;",
+            PrimitiveType::Double => "(D)Ljava/lang/Double;",
+        };
+        let i = self.pool.method_ref(owner, "valueOf", desc);
+        self.synth.box_value[slot] = Some(i);
+        i
+    }
+
+    fn unbox_value_ref(&mut self, p: PrimitiveType) -> u16 {
+        let slot = prim_slot(p);
+        if let Some(i) = self.synth.unbox_value[slot] {
+            return i;
+        }
+        let owner = box_name(p);
+        let desc = match p {
+            PrimitiveType::Boolean => "()Z",
+            PrimitiveType::Byte => "()B",
+            PrimitiveType::Char => "()C",
+            PrimitiveType::Short => "()S",
+            PrimitiveType::Int => "()I",
+            PrimitiveType::Long => "()J",
+            PrimitiveType::Float => "()F",
+            PrimitiveType::Double => "()D",
+        };
+        let i = self.pool.method_ref(owner, unbox_method(p), desc);
+        self.synth.unbox_value[slot] = Some(i);
+        i
+    }
+
+    #[inline]
+    fn box_symbol(&mut self, p: PrimitiveType) -> Symbol {
+        let slot = prim_slot(p);
+        if let Some(s) = self.synth.box_symbol[slot] {
+            return s;
+        }
+        let s = Symbol::intern(box_name(p));
+        self.synth.box_symbol[slot] = Some(s);
+        s
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         model: &'a Model,
@@ -490,19 +830,26 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         source: &'a SourceFile,
         opts: &'a CodegenOptions,
         pool: &'a mut ConstantPoolBuilder,
+        cache: &'a mut ResolveCache,
         is_static: bool,
         ctor: bool,
         ret: Type,
+        probe: Option<crate::Probe>,
+        member_refs: FxHashMap<(MemberRef, bool), u16>,
+        const_refs: crate::classrefs::ConstRefs,
+        bsms: Bsms,
+        synth: &'a mut SynthRefs,
     ) -> MethodGen<'a, 'u> {
         let mut g = MethodGen {
             model,
             source,
             opts,
             pool,
+            cache,
             refs: crate::classrefs::ClassRefs::new(model, unit, opts),
             uses_indy: false,
-            member_refs: FxHashMap::default(),
-            const_refs: Default::default(),
+            member_refs,
+            const_refs,
             code: {
                 let mut code = CodeBuilder::new();
                 code.compress_catch_table = true;
@@ -525,7 +872,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             lvt: Vec::new(),
             lvtt: Vec::new(),
             lvt_strings: Vec::new(),
-            bsms: Bsms::default(),
+            bsms,
             close_seq: 0,
             local_annos: Vec::new(),
             code_annos: Vec::new(),
@@ -542,7 +889,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             handlers: Vec::new(),
             max_reg: 0,
             internal_error: None,
-            probe: None,
+            probe,
             switch_exprs: Vec::new(),
             restarts: FxHashMap::default(),
             guarded: false,
@@ -562,6 +909,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             suppress_seal: 0,
             unwind_twr_nullable: false,
             strict_fields: Vec::new(),
+            synth,
         };
         if ctor && opts.value_classes {
             g.strict_fields = unit
@@ -639,6 +987,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.tables.pop();
     }
 
+    #[inline]
     fn putfield(&mut self, field: &MemberRef) {
         let n = self.state.stack.len();
         if n >= 2
@@ -867,6 +1216,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
+    #[inline]
     fn record_annos_here(&mut self, e: &Expr) {
         if e.annos.is_empty() {
             self.fresh.clear();
@@ -877,6 +1227,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.record_annos(e, at);
     }
 
+    #[inline]
     fn slot(&self, id: LocalId) -> u16 {
         self.tables
             .last()
@@ -909,6 +1260,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             })
     }
 
+    #[inline]
     fn local_ty(&self, id: LocalId) -> Type {
         self.tables
             .last()
@@ -916,6 +1268,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             .unwrap_or(Type::Error)
     }
 
+    #[inline]
     fn open_scope(&mut self) -> (u16, usize) {
         self.scopes.push(Vec::new());
         (self.next_reg, self.lvar.len())
@@ -1105,6 +1458,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             .unwrap_or(false)
     }
 
+    #[inline]
     fn code_bound(&self, label: Label) -> bool {
         is_bound(&self.bound, label)
     }
@@ -1177,6 +1531,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         (self.source.line_index(pos) + 1).min(u16::MAX as usize) as u16
     }
 
+    #[inline]
     pub fn stat_begin(&mut self, pos: TextSize) {
         self.pending_line = Some(pos);
     }
@@ -1212,6 +1567,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
+    #[inline]
     fn flush_goto(&mut self) {
         if let Some(target) = self.pending_goto.take() {
             self.code.branch(Opcode::Goto, target);
@@ -1219,6 +1575,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
+    #[inline]
     fn emit(&mut self, insn: Insn, pop: usize, push: Option<VT>) {
         if !self.alive {
             return;
@@ -1234,6 +1591,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
+    #[inline]
     fn op(&mut self, op: Opcode, pop: usize, push: Option<VT>) {
         if !self.alive {
             return;
@@ -1249,6 +1607,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
+    #[inline]
     fn here(&mut self) -> Label {
         self.fresh.clear();
         self.flush_goto();
@@ -1257,6 +1616,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         l
     }
 
+    #[inline]
     fn frame_here(&mut self, label: Label) {
         if self.frames.last().is_some_and(|f| f.1 == self.insns) {
             let frames = &mut self.frames;
@@ -1540,6 +1900,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
+    #[inline]
     pub fn gen_stmt(&mut self, s: &'u Stmt) {
         let Some(start) = self.probe_start() else {
             return self.gen_stmt_inner(s);
@@ -1735,6 +2096,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
+    #[inline]
     fn gen_scoped(&mut self, s: &'u Stmt) {
         let saved = self.open_scope();
         self.gen_stmt(s);
@@ -2110,22 +2472,31 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.resolve(true_chain);
     }
 
+    #[inline]
     fn vt(&self, ty: &Type) -> VT {
         VT::of(ty, self.model)
     }
 
+    #[inline]
     fn class_ref(&mut self, ty: &Type) -> u16 {
         let model = self.model;
         match ty {
-            Type::Class(c) => self.pool.class(model.class_name(c.class).as_str()),
+            Type::Class(c) => {
+                let name = model.class_name(c.class);
+                self.class_index(name)
+            }
             Type::Array(_) => {
                 let d = ty.descriptor(model);
                 self.pool.class(&d)
             }
-            _ => self.pool.class("java/lang/Object"),
+            _ => {
+                let name = Symbol::intern("java/lang/Object");
+                self.class_index(name)
+            }
         }
     }
 
+    #[inline]
     fn push_const(&mut self, c: &Const, ty: &Type) {
         match c {
             Const::Int(v) => {
@@ -2193,18 +2564,20 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             Const::String(units) => {
                 let i = self.pool.string_utf16(units);
                 let _ = ty;
+                let vt = VT::Ref(self.string_symbol());
                 self.emit(
                     Insn::Ldc {
                         index: i,
                         wide: false,
                     },
                     0,
-                    Some(VT::Ref(Symbol::intern("java/lang/String"))),
+                    Some(vt),
                 );
             }
         }
     }
 
+    #[inline]
     fn load_local(&mut self, slot: u16, ty: &Type) {
         let vt = self
             .lvar
@@ -2218,6 +2591,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
+    #[inline]
     fn load_local_id(&mut self, id: LocalId) {
         let slot = self.slot(id);
         if let Some(vt) = self.lvar.get(slot as usize).cloned().flatten() {
@@ -2238,10 +2612,12 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.load_local(slot, &ty);
     }
 
+    #[inline]
     fn store_local(&mut self, slot: u16, ty: &Type) {
         self.store_local_kind(slot, local_kind(ty), is_wide(ty));
     }
 
+    #[inline]
     fn store_local_id(&mut self, slot: u16, id: LocalId) {
         let (kind, wide) = match self.tables.last() {
             Some(table) => {
@@ -2253,6 +2629,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.store_local_kind(slot, kind, wide);
     }
 
+    #[inline]
     fn store_local_kind(&mut self, slot: u16, kind: LocalKind, wide: bool) {
         let insn = local_insn(kind, true, slot);
         let alive = self.alive;
@@ -2377,6 +2754,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             })
     }
 
+    #[inline]
     fn member_ref(&mut self, m: &MemberRef, field: bool) -> u16 {
         if let Some(&i) = self.member_refs.get(&(*m, field)) {
             return i;
@@ -2441,43 +2819,18 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn box_value(&mut self, p: PrimitiveType) {
-        let owner = box_name(p);
-        let desc = match p {
-            PrimitiveType::Boolean => "(Z)Ljava/lang/Boolean;",
-            PrimitiveType::Byte => "(B)Ljava/lang/Byte;",
-            PrimitiveType::Char => "(C)Ljava/lang/Character;",
-            PrimitiveType::Short => "(S)Ljava/lang/Short;",
-            PrimitiveType::Int => "(I)Ljava/lang/Integer;",
-            PrimitiveType::Long => "(J)Ljava/lang/Long;",
-            PrimitiveType::Float => "(F)Ljava/lang/Float;",
-            PrimitiveType::Double => "(D)Ljava/lang/Double;",
-        };
-        let i = self.pool.method_ref(owner, "valueOf", desc);
-        self.op_const(
-            Opcode::Invokestatic,
-            i,
-            1,
-            Some(VT::Ref(Symbol::intern(owner))),
-        );
+        let i = self.box_value_ref(p);
+        let sym = self.box_symbol(p);
+        self.op_const(Opcode::Invokestatic, i, 1, Some(VT::Ref(sym)));
     }
 
     fn unbox_value(&mut self, p: PrimitiveType) {
-        let owner = box_name(p);
-        let desc = match p {
-            PrimitiveType::Boolean => "()Z",
-            PrimitiveType::Byte => "()B",
-            PrimitiveType::Char => "()C",
-            PrimitiveType::Short => "()S",
-            PrimitiveType::Int => "()I",
-            PrimitiveType::Long => "()J",
-            PrimitiveType::Float => "()F",
-            PrimitiveType::Double => "()D",
-        };
-        let i = self.pool.method_ref(owner, unbox_method(p), desc);
+        let i = self.unbox_value_ref(p);
         let vt = self.vt(&Type::Primitive(p));
         self.op_const(Opcode::Invokevirtual, i, 1, Some(vt));
     }
 
+    #[inline]
     fn op_const(&mut self, op: Opcode, index: u16, pop: usize, push: Option<VT>) {
         if !self.alive {
             return;
@@ -2534,6 +2887,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
+    #[inline]
     pub fn gen_discard(&mut self, e: &'u Expr) {
         match &e.kind {
             ExprKind::Assign { .. } | ExprKind::CompoundAssign { .. } | ExprKind::IncDec { .. } => {
@@ -2563,6 +2917,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         args.len()
     }
 
+    #[inline]
     pub fn gen_expr(&mut self, e: &'u Expr) {
         let Some(start) = self.probe_start() else {
             return self.gen_expr_inner(e);
@@ -2576,6 +2931,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
+    #[inline]
     fn probe_start(&self) -> Option<usize> {
         self.probe
             .as_ref()
@@ -2583,6 +2939,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             .map(|_| self.pool.len())
     }
 
+    #[inline]
     fn probe_end(&mut self, start: usize, pos: TextSize) {
         let end = self.pool.len();
         if end == start {
@@ -2652,7 +3009,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.internal_error = Some("an erroneous expression reached code generation");
             }
             ExprKind::ClassLit(ty) => {
-                let class_vt = VT::Ref(Symbol::intern("java/lang/Class"));
+                let class_vt = VT::Ref(self.class_symbol());
                 match ty {
                     Type::Primitive(p) => {
                         let owner = box_name(*p);
@@ -2861,7 +3218,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             } => {
                 let label = self.here();
                 self.record_annos(e, label);
-                let c = self.pool.class(self.model.class_name(*class).as_str());
+                let name = self.model.class_name(*class);
+                let c = self.class_index(name);
                 self.op_const(Opcode::New, c, 0, Some(VT::Uninit(label)));
                 self.op(Opcode::Dup, 0, Some(VT::Uninit(label)));
                 for a in args {
@@ -3104,33 +3462,17 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         let top = self.state.top().cloned().unwrap_or(VT::Null);
         self.op(Opcode::Dup, 0, Some(top));
         self.stat_begin(pos);
-        let i = self.pool.method_ref(
-            "java/util/Objects",
-            "requireNonNull",
-            "(Ljava/lang/Object;)Ljava/lang/Object;",
-        );
-        self.op_const(
-            Opcode::Invokestatic,
-            i,
-            1,
-            Some(VT::Ref(Symbol::intern("java/lang/Object"))),
-        );
+        let i = self.require_non_null_ref();
+        let obj = self.object_symbol();
+        self.op_const(Opcode::Invokestatic, i, 1, Some(VT::Ref(obj)));
         self.op(Opcode::Pop, 1, None);
     }
 
     fn null_check_consuming(&mut self, pos: TextSize) {
         self.stat_begin(pos);
-        let i = self.pool.method_ref(
-            "java/util/Objects",
-            "requireNonNull",
-            "(Ljava/lang/Object;)Ljava/lang/Object;",
-        );
-        self.op_const(
-            Opcode::Invokestatic,
-            i,
-            1,
-            Some(VT::Ref(Symbol::intern("java/lang/Object"))),
-        );
+        let i = self.require_non_null_ref();
+        let obj = self.object_symbol();
+        self.op_const(Opcode::Invokestatic, i, 1, Some(VT::Ref(obj)));
         self.op(Opcode::Pop, 1, None);
     }
 
@@ -3558,53 +3900,40 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn string_builder_start(&mut self) {
-        let sb = "java/lang/StringBuilder";
-        let c = self.pool.class(sb);
+        let c = self.sb_class();
         let label = self.here();
         self.op_const(Opcode::New, c, 0, Some(VT::Uninit(label)));
         self.op(Opcode::Dup, 0, Some(VT::Uninit(label)));
-        let i = self.pool.method_ref(sb, "<init>", "()V");
+        let i = self.sb_init_ref();
         self.op_const(Opcode::Invokespecial, i, 1, None);
-        self.mark_initialized(&VT::Uninit(label), VT::Ref(Symbol::intern(sb)));
+        let sb = self.sb_symbol();
+        self.mark_initialized(&VT::Uninit(label), VT::Ref(sb));
     }
 
     fn append(&mut self, ty: &Type) {
-        let desc = match ty {
+        let (slot, desc) = match ty {
             Type::Primitive(PrimitiveType::Byte | PrimitiveType::Short | PrimitiveType::Int) => {
-                "(I)Ljava/lang/StringBuilder;"
+                (0, "(I)Ljava/lang/StringBuilder;")
             }
-            Type::Primitive(PrimitiveType::Boolean) => "(Z)Ljava/lang/StringBuilder;",
-            Type::Primitive(PrimitiveType::Char) => "(C)Ljava/lang/StringBuilder;",
-            Type::Primitive(PrimitiveType::Long) => "(J)Ljava/lang/StringBuilder;",
-            Type::Primitive(PrimitiveType::Float) => "(F)Ljava/lang/StringBuilder;",
-            Type::Primitive(PrimitiveType::Double) => "(D)Ljava/lang/StringBuilder;",
+            Type::Primitive(PrimitiveType::Boolean) => (1, "(Z)Ljava/lang/StringBuilder;"),
+            Type::Primitive(PrimitiveType::Char) => (2, "(C)Ljava/lang/StringBuilder;"),
+            Type::Primitive(PrimitiveType::Long) => (3, "(J)Ljava/lang/StringBuilder;"),
+            Type::Primitive(PrimitiveType::Float) => (4, "(F)Ljava/lang/StringBuilder;"),
+            Type::Primitive(PrimitiveType::Double) => (5, "(D)Ljava/lang/StringBuilder;"),
             Type::Class(c) if self.model.class_name(c.class).as_str() == "java/lang/String" => {
-                "(Ljava/lang/String;)Ljava/lang/StringBuilder;"
+                (6, "(Ljava/lang/String;)Ljava/lang/StringBuilder;")
             }
-            _ => "(Ljava/lang/Object;)Ljava/lang/StringBuilder;",
+            _ => (7, "(Ljava/lang/Object;)Ljava/lang/StringBuilder;"),
         };
-        let sb = "java/lang/StringBuilder";
-        let i = self.pool.method_ref(sb, "append", desc);
-        self.op_const(
-            Opcode::Invokevirtual,
-            i,
-            2,
-            Some(VT::Ref(Symbol::intern(sb))),
-        );
+        let i = self.sb_append_ref(slot, desc);
+        let sb = self.sb_symbol();
+        self.op_const(Opcode::Invokevirtual, i, 2, Some(VT::Ref(sb)));
     }
 
     fn string_builder_end(&mut self) {
-        let i = self.pool.method_ref(
-            "java/lang/StringBuilder",
-            "toString",
-            "()Ljava/lang/String;",
-        );
-        self.op_const(
-            Opcode::Invokevirtual,
-            i,
-            1,
-            Some(VT::Ref(Symbol::intern("java/lang/String"))),
-        );
+        let i = self.sb_to_string_ref();
+        let string = self.string_symbol();
+        self.op_const(Opcode::Invokevirtual, i, 1, Some(VT::Ref(string)));
     }
 
     fn concat(&mut self, parts: &'u [Expr], first_on_stack: Option<Type>) {
@@ -3680,17 +4009,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             };
             recipe.push(TAG_ARG);
             if self.convert_eagerly(&ty) {
-                let i = self.pool.method_ref(
-                    "java/lang/String",
-                    "valueOf",
-                    "(Ljava/lang/Object;)Ljava/lang/String;",
-                );
-                self.op_const(
-                    Opcode::Invokestatic,
-                    i,
-                    1,
-                    Some(VT::Ref(Symbol::intern("java/lang/String"))),
-                );
+                let i = self.string_value_of_ref();
+                let sv = self.string_symbol();
+                self.op_const(Opcode::Invokestatic, i, 1, Some(VT::Ref(sv)));
                 dynamic.push(string.clone());
             } else {
                 dynamic.push(ty);
@@ -3732,11 +4053,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             .pool
             .invoke_dynamic(bsm, "makeConcatWithConstants", &desc);
         self.uses_indy = true;
-        self.emit(
-            Insn::InvokeDynamic(indy),
-            dynamic.len(),
-            Some(VT::Ref(Symbol::intern("java/lang/String"))),
-        );
+        let vt = VT::Ref(self.string_symbol());
+        self.emit(Insn::InvokeDynamic(indy), dynamic.len(), Some(vt));
     }
 }
 
@@ -3777,6 +4095,7 @@ fn merapi_check_string(c: &Const, ty: &Type) -> Vec<u16> {
     }
 }
 
+#[inline]
 fn local_insn(kind: LocalKind, store: bool, index: u16) -> Insn {
     let k = match kind {
         LocalKind::Int => 0,

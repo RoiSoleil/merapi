@@ -1,4 +1,3 @@
-use std::collections::VecDeque;
 use std::ops::{Deref, DerefMut};
 
 use crate::write::model::Put;
@@ -17,6 +16,7 @@ pub(crate) struct Rec {
 }
 
 impl Rec {
+    #[inline]
     pub(crate) fn new(capacity: usize, order: Option<JavacOrder>) -> Rec {
         Rec {
             buf: Vec::with_capacity(capacity),
@@ -40,10 +40,12 @@ impl Rec {
         }
     }
 
+    #[inline]
     pub(crate) fn order(&self) -> Option<&JavacOrder> {
         self.order.as_ref()
     }
 
+    #[inline]
     pub(crate) fn into_parts(self) -> (Vec<u8>, Option<JavacOrder>) {
         (self.buf, self.order)
     }
@@ -79,10 +81,12 @@ impl Put for Rec {
         self.buf.u4(v);
     }
 
+    #[inline]
     fn len_u2(&mut self, n: usize, what: &'static str) -> Result<(), crate::write::WriteError> {
         self.buf.len_u2(n, what)
     }
 
+    #[inline]
     fn len_u1(&mut self, n: usize, what: &'static str) -> Result<(), crate::write::WriteError> {
         self.buf.len_u1(n, what)
     }
@@ -100,7 +104,7 @@ pub(crate) struct JavacOrder {
     map: Vec<u16>,
     order: Vec<u16>,
     next: u32,
-    queue: VecDeque<u16>,
+    queue: Vec<u16>,
     encoded: usize,
     pub(crate) references: Vec<ClassReference>,
 }
@@ -124,10 +128,10 @@ impl JavacOrder {
         }
         JavacOrder {
             generated,
-            map: vec![0; pool.len() + 16],
+            map: vec![0; pool.len()],
             order: Vec::with_capacity(pool.len().saturating_sub(generated as usize) + 16),
             next: generated as u32,
-            queue: VecDeque::with_capacity(16),
+            queue: Vec::with_capacity(16),
             encoded,
             references,
         }
@@ -157,7 +161,7 @@ impl JavacOrder {
         self.map[old as usize] = self.next.min(0xFFFF) as u16;
         self.next += if wide { 2 } else { 1 };
         self.order.push(old);
-        self.queue.push_back(old);
+        self.queue.push(old);
     }
 
     fn child(&mut self, pool: &ConstantPoolBuilder, old: u16) {
@@ -188,7 +192,10 @@ impl JavacOrder {
     fn touch(&mut self, pool: &ConstantPoolBuilder, old: u16) -> u16 {
         self.assign(pool, old);
         let new = self.map[old as usize];
-        while let Some(o) = self.queue.pop_front() {
+        let mut pos = 0;
+        while pos < self.queue.len() {
+            let o = self.queue[pos];
+            pos += 1;
             match pool.get(o) {
                 Some(PoolEntry::Class(n)) => {
                     let n = *n;
@@ -230,6 +237,7 @@ impl JavacOrder {
                 _ => {}
             }
         }
+        self.queue.clear();
         new
     }
 

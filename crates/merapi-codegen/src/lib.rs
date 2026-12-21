@@ -14,7 +14,7 @@ use merapi_classfile::{InnerClass, ModuleRequire};
 use merapi_model::{Flags, Model, Type};
 use merapi_span::{SourceFile, TextSize};
 
-use crate::method::{MethodGen, PendingCode};
+use crate::method::{MethodGen, PendingCode, ResolveCache, SynthRefs};
 
 #[derive(Clone, Copy, Debug)]
 pub struct CodegenOptions {
@@ -30,6 +30,29 @@ pub struct CodegenOptions {
 }
 
 const NESTED_INIT_CODE_SINCE: u32 = 22;
+
+thread_local! {
+    static RESOLVE_CACHE: std::cell::RefCell<ResolveCache> =
+        std::cell::RefCell::new(ResolveCache::default());
+}
+
+#[inline]
+fn has_byte(bytes: &[u8], needle: u8) -> bool {
+    let mut found = false;
+    for &b in bytes {
+        found |= b == needle;
+    }
+    found
+}
+
+#[inline]
+fn has_dollar_or_dot(bytes: &[u8]) -> bool {
+    let mut found = false;
+    for &b in bytes {
+        found |= b == b'$' || b == b'.';
+    }
+    found
+}
 
 fn flat_init_end(unit: &ClassUnit, m: &MethodUnit, opts: &CodegenOptions) -> Option<TextSize> {
     if opts.javac >= NESTED_INIT_CODE_SINCE
@@ -65,7 +88,7 @@ fn generate_module(
         let i = cb.pool.utf8(unit.source_file.as_str());
         cb.attributes.push(Attr::SourceFile(i));
     }
-    let mut annos = annotations::Emitter { model };
+    let mut annos = annotations::Emitter::new(model);
     let class_annos = annos.declaration(&mut cb.pool, &unit.annotations.class);
     cb.attributes.extend(class_annos);
     let pool = &mut cb.pool;
@@ -244,7 +267,7 @@ pub(crate) fn missing_enclosing_in(
     let mut names = scan_pool(pool, start as u16, end as u16, &[], &[], &mut bootstrap);
     names.extend(bootstrap);
     names.iter().find_map(|n| {
-        if !n.contains(&b'$') {
+        if !has_byte(n, b'$') {
             return None;
         }
         let c = model.find_class(probe.module, std::str::from_utf8(n).ok()?)?;
@@ -282,7 +305,7 @@ fn generate_class(
     if unit.preview {
         cb.minor_version = 0xFFFF;
     }
-    let mut annos = annotations::Emitter { model };
+    let mut annos = annotations::Emitter::new(model);
     let method_mask = if opts.major_version >= 61 {
         0x1DFF & !Flags::STRICT.0
     } else {
@@ -320,6 +343,9 @@ fn generate_class(
         }
     }
     let mut codes: Vec<Option<PendingCode>> = unit.methods.iter().map(|_| None).collect();
+    let mut synth_refs = SynthRefs::default();
+    let mut resolve_cache = RESOLVE_CACHE.with(|cell| std::mem::take(&mut *cell.borrow_mut()));
+    resolve_cache.clear();
     for mi in gen_order(unit) {
         let m = &unit.methods[mi];
         let is_static = m.flags.contains(Flags::STATIC);
@@ -332,14 +358,16 @@ fn generate_class(
                     source,
                     opts,
                     &mut cb.pool,
+                    &mut resolve_cache,
                     is_static,
                     ctor,
                     m.ret.clone(),
+                    enclosing.take(),
+                    std::mem::take(&mut member_refs),
+                    std::mem::take(&mut const_refs),
+                    std::mem::take(&mut bsms),
+                    &mut synth_refs,
                 );
-                g.member_refs = std::mem::take(&mut member_refs);
-                g.probe = enclosing.take();
-                g.const_refs = std::mem::take(&mut const_refs);
-                g.bsms = std::mem::take(&mut bsms);
                 g.enter_table(&m.locals);
                 for &p in &m.params {
                     g.param(p);
@@ -421,14 +449,16 @@ fn generate_class(
             source,
             opts,
             &mut cb.pool,
+            &mut resolve_cache,
             true,
             false,
             Type::Void,
+            enclosing.take(),
+            std::mem::take(&mut member_refs),
+            std::mem::take(&mut const_refs),
+            std::mem::take(&mut bsms),
+            &mut synth_refs,
         );
-        g.member_refs = std::mem::take(&mut member_refs);
-        g.probe = enclosing.take();
-        g.const_refs = std::mem::take(&mut const_refs);
-        g.bsms = std::mem::take(&mut bsms);
         if unit.uses_assert {
             let top = merapi_check::outermost_class(model, unit.class);
             g.gen_assertions_init(unit.decl_pos, model.class_name(top));
@@ -459,9 +489,9 @@ fn generate_class(
     bsms.resolve(&mut cb.pool, model);
     let mut codes: Vec<_> = codes
         .into_iter()
-        .map(|c| c.map(|c| c.resolve(&mut cb.pool, model)))
+        .map(|c| c.map(|c| c.resolve(&mut cb.pool, model, &mut resolve_cache)))
         .collect();
-    let clinit_code = clinit_code.map(|c| c.resolve(&mut cb.pool, model));
+    let clinit_code = clinit_code.map(|c| c.resolve(&mut cb.pool, model, &mut resolve_cache));
     cb.this_class = cb.pool.class(unit.name.as_str());
     cb.super_class = super_name.map_or(0, |s| cb.pool.class(s.as_str()));
     for &i in &unit.interfaces {
@@ -761,7 +791,9 @@ fn generate_class(
         let descriptors = loadable.iter().map(|d| cb.pool.utf8(d)).collect();
         extra.push(Attr::LoadableDescriptors(descriptors));
     }
-    cb.finish_javac_order(w, &extra)
+    let result = cb.finish_javac_order(w, &extra);
+    RESOLVE_CACHE.with(|cell| *cell.borrow_mut() = resolve_cache);
+    result
 }
 
 fn loadable_descriptors(model: &Model, unit: &ClassUnit) -> Vec<String> {
@@ -837,7 +869,7 @@ fn scan_pool(
                 if let Some(n) = pool.class_name_at(i) {
                     if n.first() == Some(&b'[') {
                         descriptor_classes(n, &mut names);
-                    } else if n.contains(&b'$') && !header.iter().any(|h| h.as_slice() == n) {
+                    } else if has_byte(n, b'$') && !header.iter().any(|h| h.as_slice() == n) {
                         names.push(n.to_vec());
                     }
                 }
@@ -849,7 +881,7 @@ fn scan_pool(
                 if let Some(n) = pool.class_name_at(c) {
                     if n.first() == Some(&b'[') {
                         descriptor_classes(n, &mut names);
-                    } else if n.contains(&b'$') {
+                    } else if has_byte(n, b'$') {
                         names.push(n.to_vec());
                     }
                 }
@@ -872,7 +904,7 @@ fn scan_pool(
 }
 
 fn descriptor_classes(d: &[u8], out: &mut Vec<Vec<u8>>) {
-    if !d.contains(&b'$') && !d.contains(&b'.') {
+    if !has_dollar_or_dot(d) {
         return;
     }
     let mut p = SigScan { d, i: 0, out };
@@ -907,7 +939,7 @@ impl SigScan<'_, '_> {
 
     fn keep(&mut self, prefix: &[u8], start: usize) {
         let tail = &self.d[start..self.i];
-        if prefix.contains(&b'$') || tail.contains(&b'$') {
+        if has_byte(prefix, b'$') || has_byte(tail, b'$') {
             let mut name = Vec::with_capacity(prefix.len() + tail.len());
             name.extend_from_slice(prefix);
             name.extend_from_slice(tail);
@@ -1029,6 +1061,19 @@ fn method_annotations<'u>(
     unit.annotations.method(m.name, m.descriptor, m.pos)
 }
 
+fn enter_class_name(
+    model: &Model,
+    module: merapi_model::ModuleId,
+    n: &[u8],
+    entered: &mut Vec<merapi_model::ClassId>,
+) {
+    if let Ok(name) = std::str::from_utf8(n)
+        && let Some(c) = model.find_class(module, name)
+    {
+        enter_inner(model, c, entered);
+    }
+}
+
 fn inner_classes(
     model: &Model,
     unit: &ClassUnit,
@@ -1050,8 +1095,8 @@ fn inner_classes(
                 if let Some(b) = pool.utf8_at(n) {
                     if b.first() == Some(&b'[') {
                         descriptor_classes(b, &mut names);
-                    } else if b.contains(&b'$') {
-                        names.push(b.to_vec());
+                    } else if has_byte(b, b'$') {
+                        enter_class_name(model, module, b, &mut entered);
                     }
                 }
             }
@@ -1077,11 +1122,7 @@ fn inner_classes(
             }
         }
         for n in names.drain(..) {
-            if let Ok(name) = std::str::from_utf8(&n)
-                && let Some(c) = model.find_class(module, name)
-            {
-                enter_inner(model, c, &mut entered);
-            }
+            enter_class_name(model, module, &n, &mut entered);
         }
     }
     let mut out = Vec::new();
@@ -1182,7 +1223,7 @@ fn enter_inner(model: &Model, c: merapi_model::ClassId, entered: &mut Vec<merapi
     if entered.contains(&c) {
         return;
     }
-    if !model.class_name(c).as_str().contains('$') {
+    if !has_byte(model.class_name(c).as_str().as_bytes(), b'$') {
         return;
     }
     if model.class_name(c).as_str() == LOOKUP {

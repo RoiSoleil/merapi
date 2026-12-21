@@ -35,6 +35,7 @@ pub struct MethodBuilder {
 }
 
 impl MethodBuilder {
+    #[inline]
     pub fn set_code(&mut self, code: CodeBuilder) {
         for a in &mut self.attributes {
             if let Attr::Code(c) = a {
@@ -45,6 +46,7 @@ impl MethodBuilder {
         self.attributes.insert(0, Attr::Code(Box::new(code)));
     }
 
+    #[inline]
     pub fn code_mut(&mut self) -> Option<&mut CodeBuilder> {
         self.attributes.iter_mut().find_map(|a| match a {
             Attr::Code(c) => Some(&mut **c),
@@ -106,11 +108,13 @@ impl ClassBuilder {
         }
     }
 
+    #[inline]
     pub fn add_interface(&mut self, name: &str) {
         let i = self.pool.class(name);
         self.interfaces.push(i);
     }
 
+    #[inline]
     pub fn add_field(
         &mut self,
         access_flags: u16,
@@ -128,6 +132,7 @@ impl ClassBuilder {
         self.fields.last_mut().unwrap_or_else(|| unreachable!())
     }
 
+    #[inline]
     pub fn add_method(
         &mut self,
         access_flags: u16,
@@ -214,6 +219,7 @@ impl ClassBuilder {
         Ok(out)
     }
 
+    #[inline]
     fn bootstrap_insert(&self) -> Option<usize> {
         let needs_bootstrap = !self.pool.bootstrap_methods().is_empty()
             && !self
@@ -228,6 +234,7 @@ impl ClassBuilder {
         })
     }
 
+    #[inline]
     fn check_pool(&self) -> Result<(), WriteError> {
         if self.pool.has_too_long_utf8() {
             return Err(WriteError::ConstantTooLong);
@@ -238,6 +245,7 @@ impl ClassBuilder {
         Ok(())
     }
 
+    #[inline]
     fn put_header(&self, out: &mut Vec<u8>) {
         out.u4(0xCAFE_BABE);
         out.u2(self.minor_version);
@@ -281,6 +289,7 @@ impl ClassBuilder {
     }
 }
 
+#[inline]
 pub(crate) fn put_attributes(
     out: &mut Rec,
     attrs: &[Attr],

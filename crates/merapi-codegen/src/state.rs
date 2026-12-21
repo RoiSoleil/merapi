@@ -1,6 +1,7 @@
 use merapi_classfile::write::{ConstantPoolBuilder, Label, VType};
 use merapi_model::{Model, PrimitiveType, Type};
 use merapi_span::Symbol;
+use rustc_hash::FxHashMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VT {
@@ -16,10 +17,12 @@ pub enum VT {
 }
 
 impl VT {
+    #[inline]
     pub fn is_wide(&self) -> bool {
         matches!(self, VT::Long | VT::Double)
     }
 
+    #[inline]
     pub fn of(ty: &Type, model: &Model) -> VT {
         match ty {
             Type::Primitive(p) => match p {
@@ -39,7 +42,12 @@ impl VT {
         }
     }
 
-    pub fn to_vtype(&self, pool: &mut ConstantPoolBuilder) -> VType {
+    #[inline]
+    pub fn to_vtype(
+        &self,
+        pool: &mut ConstantPoolBuilder,
+        cache: &mut FxHashMap<Symbol, u16>,
+    ) -> VType {
         match self {
             VT::Top => VType::Top,
             VT::Int => VType::Integer,
@@ -47,7 +55,14 @@ impl VT {
             VT::Long => VType::Long,
             VT::Double => VType::Double,
             VT::Null => VType::Null,
-            VT::Ref(name) => VType::Object(pool.class(name.as_str())),
+            VT::Ref(name) => {
+                if let Some(&i) = cache.get(name) {
+                    return VType::Object(i);
+                }
+                let i = pool.class(name.as_str());
+                cache.insert(*name, i);
+                VType::Object(i)
+            }
             VT::UninitThis => VType::UninitializedThis,
             VT::Uninit(l) => VType::Uninitialized(*l),
         }
@@ -62,6 +77,7 @@ pub struct State {
 }
 
 impl State {
+    #[inline]
     pub fn define(&mut self, slot: usize, value: bool) {
         if self.defined.len() <= slot {
             self.defined.resize(slot + 1, false);
@@ -69,6 +85,7 @@ impl State {
         self.defined[slot] = value;
     }
 
+    #[inline]
     pub fn is_defined(&self, slot: usize) -> bool {
         self.defined.get(slot).copied().unwrap_or(false)
     }
@@ -89,15 +106,18 @@ impl State {
         }
     }
 
+    #[inline]
     pub fn pop(&mut self, n: usize) {
         let len = self.stack.len().saturating_sub(n);
         self.stack.truncate(len);
     }
 
+    #[inline]
     pub fn push(&mut self, vt: VT) {
         self.stack.push(vt);
     }
 
+    #[inline]
     pub fn top(&self) -> Option<&VT> {
         self.stack.last()
     }

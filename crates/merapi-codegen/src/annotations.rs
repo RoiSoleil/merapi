@@ -19,10 +19,18 @@ pub type LocalAnno = (
 );
 
 pub(crate) struct Emitter<'m> {
-    pub model: &'m Model,
+    model: &'m Model,
+    buf: String,
 }
 
-impl Emitter<'_> {
+impl<'m> Emitter<'m> {
+    pub fn new(model: &'m Model) -> Emitter<'m> {
+        Emitter {
+            model,
+            buf: String::new(),
+        }
+    }
+
     fn retention(&self, c: ClassId) -> Retention {
         self.model
             .complete(c)
@@ -30,14 +38,25 @@ impl Emitter<'_> {
             .unwrap_or(Retention::Class)
     }
 
-    fn class_descriptor(&mut self, c: ClassId) -> String {
-        format!("L{};", self.model.class_name(c))
+    fn class_descriptor_index(&mut self, pool: &mut ConstantPoolBuilder, c: ClassId) -> u16 {
+        let name = self.model.class_name(c);
+        self.buf.clear();
+        self.buf.push('L');
+        self.buf.push_str(name.as_str());
+        self.buf.push(';');
+        pool.utf8(&self.buf)
     }
 
-    fn type_descriptor(&mut self, t: &Type) -> String {
+    fn type_descriptor_index(&mut self, pool: &mut ConstantPoolBuilder, t: &Type) -> u16 {
         match t {
-            Type::Void => "V".to_string(),
-            other => other.erasure(self.model).descriptor(self.model),
+            Type::Void => pool.utf8("V"),
+            other => {
+                let model = self.model;
+                let erased = other.erasure(model);
+                self.buf.clear();
+                erased.write_descriptor(model, &mut self.buf);
+                pool.utf8(&self.buf)
+            }
         }
     }
 
@@ -55,16 +74,13 @@ impl Emitter<'_> {
                 ElementValue::Const { tag: *tag, index }
             }
             AValue::Enum { ty, name } => {
-                let d = self.class_descriptor(*ty);
+                let type_name = self.class_descriptor_index(pool, *ty);
                 ElementValue::Enum {
-                    type_name: pool.utf8(&d),
+                    type_name,
                     const_name: pool.utf8(name.as_str()),
                 }
             }
-            AValue::Class(t) => {
-                let d = self.type_descriptor(t);
-                ElementValue::Class(pool.utf8(&d))
-            }
+            AValue::Class(t) => ElementValue::Class(self.type_descriptor_index(pool, t)),
             AValue::Annotation(c) => ElementValue::Annotation(self.compound(pool, c)),
             AValue::Array(values) => {
                 ElementValue::Array(values.iter().map(|v| self.value(pool, v)).collect())
@@ -73,8 +89,7 @@ impl Emitter<'_> {
     }
 
     fn compound(&mut self, pool: &mut ConstantPoolBuilder, c: &Compound) -> Annotation {
-        let d = self.class_descriptor(c.ty);
-        let type_index = pool.utf8(&d);
+        let type_index = self.class_descriptor_index(pool, c.ty);
         let elements = c
             .values
             .iter()

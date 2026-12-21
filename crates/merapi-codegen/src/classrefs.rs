@@ -27,6 +27,7 @@ impl<'a, 'm> ClassRefs<'a, 'm> {
         }
     }
 
+    #[inline]
     fn field_ref(e: &Expr) -> Option<(&MemberRef, bool)> {
         merapi_check::lower::constant_field_ref(e)
     }
@@ -86,6 +87,7 @@ impl<'a, 'm> ClassRefs<'a, 'm> {
             || self.model.class_package(owner) == self.model.class_package(self.class)
     }
 
+    #[inline]
     fn put_type(&self, pool: &mut ConstantPoolBuilder, ty: &Type) {
         if let Type::Class(c) = ty {
             pool.class(self.model.class_name(c.class).as_str());
