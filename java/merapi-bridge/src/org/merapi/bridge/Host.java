@@ -41,6 +41,9 @@ public final class Host {
 
     static String keysError;
 
+    private static volatile Set<String> cachedJavacKeys;
+    private static final Object JAVAC_KEYS_LOCK = new Object();
+
     static final class Collector implements DiagnosticListener<JavaFileObject>, TaskListener {
         final List<String> fields = new ArrayList<>();
         final Set<String> javacKeys = javacKeys();
@@ -85,14 +88,25 @@ public final class Host {
         }
 
         private static Set<String> javacKeys() {
-            try {
-                Object bundle = Class.forName("com.sun.tools.javac.resources.compiler")
-                        .getConstructor().newInstance();
-                return ((java.util.ResourceBundle) bundle).keySet();
-            } catch (ReflectiveOperationException | RuntimeException e) {
-                keysError = e.toString();
-                return Set.of();
+            Set<String> keys = cachedJavacKeys;
+            if (keys != null) {
+                return keys;
             }
+            synchronized (JAVAC_KEYS_LOCK) {
+                keys = cachedJavacKeys;
+                if (keys == null) {
+                    try {
+                        Object bundle = Class.forName("com.sun.tools.javac.resources.compiler")
+                                .getConstructor().newInstance();
+                        keys = ((java.util.ResourceBundle) bundle).keySet();
+                    } catch (ReflectiveOperationException | RuntimeException e) {
+                        keysError = e.toString();
+                        keys = Set.of();
+                    }
+                    cachedJavacKeys = keys;
+                }
+            }
+            return keys;
         }
 
         @Override
@@ -696,7 +710,7 @@ public final class Host {
 
         @Override
         public URI toUri() {
-            return entry.uri;
+            return entry.uri();
         }
 
         @Override
@@ -764,6 +778,14 @@ public final class Host {
         }
     }
 
+    private static final StandardLocation[] MODULE_LOCATIONS = {
+        StandardLocation.MODULE_PATH,
+        StandardLocation.UPGRADE_MODULE_PATH,
+        StandardLocation.PATCH_MODULE_PATH,
+        StandardLocation.MODULE_SOURCE_PATH,
+        StandardLocation.ANNOTATION_PROCESSOR_MODULE_PATH,
+    };
+
     static final class FastElements extends JavacElements {
         private final com.sun.tools.javac.util.Context context;
         private final com.sun.tools.javac.code.Symtab syms;
@@ -776,6 +798,7 @@ public final class Host {
         private final int version;
         private final Path ctSym;
         private final java.util.Map<String, Boolean> bootClasses = new java.util.HashMap<>();
+        private final java.util.Map<String, Boolean> platformPackages = new java.util.HashMap<>();
         private final java.util.Map<String, Symbol.ClassSymbol> platformSymbols = new java.util.HashMap<>();
         private final ClasspathIndex.Session session = new ClasspathIndex.Session();
         private final boolean explicitSourcePath;
@@ -868,14 +891,7 @@ public final class Host {
 
         private boolean moduleFree() {
             try {
-                StandardLocation[] locations = {
-                    StandardLocation.MODULE_PATH,
-                    StandardLocation.UPGRADE_MODULE_PATH,
-                    StandardLocation.PATCH_MODULE_PATH,
-                    StandardLocation.MODULE_SOURCE_PATH,
-                    StandardLocation.ANNOTATION_PROCESSOR_MODULE_PATH,
-                };
-                for (StandardLocation location : locations) {
+                for (StandardLocation location : MODULE_LOCATIONS) {
                     if (standard.hasLocation(location)) {
                         return false;
                     }
@@ -946,12 +962,15 @@ public final class Host {
                 return true;
             }
             for (String type : guardedClasses) {
-                if (name.startsWith(type + ".")) {
+                if (name.startsWith(type) && name.length() > type.length()
+                        && name.charAt(type.length()) == '.') {
                     return true;
                 }
             }
             for (String pkg : guardedPackages) {
-                if (name.equals(pkg) || name.startsWith(pkg + ".")) {
+                if (name.equals(pkg)
+                        || (name.startsWith(pkg) && name.length() > pkg.length()
+                                && name.charAt(pkg.length()) == '.')) {
                     return true;
                 }
             }
@@ -997,16 +1016,12 @@ public final class Host {
 
         private boolean platformClass(String name) {
             Boolean cached = bootClasses.get(name);
-            if (cached != null && cached) {
-                return true;
-            }
-            if (release && ctSym != null && ClasspathIndex.ctSymContains(session, ctSym, name)) {
-                return true;
-            }
             if (cached != null) {
-                return false;
+                return cached;
             }
-            boolean found = bootClass(name);
+            boolean found = bootClass(name)
+                    || (release && ctSym != null
+                            && ClasspathIndex.ctSymContains(session, ctSym, name));
             bootClasses.put(name, found);
             return found;
         }
@@ -1038,10 +1053,15 @@ public final class Host {
             if (packageName.isEmpty()) {
                 return false;
             }
-            if (ClasspathIndex.bootPackage(packageName)) {
-                return true;
+            Boolean cached = platformPackages.get(packageName);
+            if (cached != null) {
+                return cached;
             }
-            return release && ctSym != null && ClasspathIndex.ctSymContainsPackage(session, ctSym, packageName);
+            boolean found = ClasspathIndex.bootPackage(packageName)
+                    || (release && ctSym != null
+                            && ClasspathIndex.ctSymContainsPackage(session, ctSym, packageName));
+            platformPackages.put(packageName, found);
+            return found;
         }
 
         private void ensurePackageCompleter(Symbol.PackageSymbol pkg) {

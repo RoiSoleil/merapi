@@ -1,7 +1,6 @@
 package org.merapi.bridge;
 
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.InvocationTargetException;
@@ -24,11 +23,9 @@ import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.jar.JarEntry;
-import java.util.jar.JarFile;
+
 import java.util.jar.Manifest;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
@@ -38,7 +35,8 @@ import javax.tools.JavaFileObject;
 final class ClasspathIndex {
     static final class Entry {
         final String qualifiedName;
-        final URI uri;
+        private URI uri;
+        private final boolean rawUri;
         final long modified;
         private final Path directory;
         private final Path jar;
@@ -46,13 +44,14 @@ final class ClasspathIndex {
         private final String jarEntry;
         private final String virtualPath;
         private final Path userJar;
-        private final String jarName;
+        private String jarName;
         private final long entryModified;
         private byte[] bytes;
 
         Entry(String qualifiedName, URI uri, long modified, Path directory) {
             this.qualifiedName = qualifiedName;
             this.uri = uri;
+            this.rawUri = false;
             this.modified = modified;
             this.directory = directory;
             this.jar = null;
@@ -67,6 +66,7 @@ final class ClasspathIndex {
         Entry(String qualifiedName, URI uri, long modified, Path jar, JarKey key, String jarEntry) {
             this.qualifiedName = qualifiedName;
             this.uri = uri;
+            this.rawUri = false;
             this.modified = modified;
             this.directory = null;
             this.jar = jar;
@@ -78,10 +78,27 @@ final class ClasspathIndex {
             this.entryModified = modified;
         }
 
-        Entry(String qualifiedName, URI uri, long modified, Path jar, JarKey key, String jarEntry,
+        Entry(String qualifiedName, long modified, Path jar, JarKey key, String jarEntry,
+                boolean rawUri) {
+            this.qualifiedName = qualifiedName;
+            this.uri = null;
+            this.rawUri = rawUri;
+            this.modified = modified;
+            this.directory = null;
+            this.jar = jar;
+            this.key = key;
+            this.jarEntry = jarEntry;
+            this.virtualPath = jarEntry;
+            this.userJar = null;
+            this.jarName = null;
+            this.entryModified = modified;
+        }
+
+        Entry(String qualifiedName, long modified, Path jar, JarKey key, String jarEntry,
                 String virtualPath, Path userJar, long entryModified) {
             this.qualifiedName = qualifiedName;
-            this.uri = uri;
+            this.uri = null;
+            this.rawUri = false;
             this.modified = modified;
             this.directory = null;
             this.jar = jar;
@@ -89,8 +106,24 @@ final class ClasspathIndex {
             this.jarEntry = jarEntry;
             this.virtualPath = virtualPath;
             this.userJar = userJar;
-            this.jarName = userJar == null ? null : userJar.toString();
+            this.jarName = null;
             this.entryModified = entryModified;
+        }
+
+        URI uri() {
+            URI current = uri;
+            if (current != null) {
+                return current;
+            }
+            try {
+                current = rawUri
+                        ? new URI("jar:" + jar.toUri() + "!/" + jarEntry)
+                        : archiveUri(userJar == null ? jar : userJar, jarEntry);
+            } catch (URISyntaxException e) {
+                throw new IllegalArgumentException(e);
+            }
+            uri = current;
+            return current;
         }
 
         String virtualPath() {
@@ -102,7 +135,17 @@ final class ClasspathIndex {
         }
 
         String jarName() {
-            return jarName != null ? jarName : jar == null ? null : jar.toString();
+            String name = jarName;
+            if (name != null) {
+                return name;
+            }
+            Path path = userJar == null ? jar : userJar;
+            if (path == null) {
+                return null;
+            }
+            name = path.toString();
+            jarName = name;
+            return name;
         }
 
         long entryModified() {
@@ -114,16 +157,19 @@ final class ClasspathIndex {
         }
 
         synchronized byte[] bytes() throws IOException {
-            if (bytes == null) {
-                byte[] read = directory != null
+            byte[] read = bytes;
+            if (read == null) {
+                read = directory != null
                         ? readFile(directory)
                         : readJar(jar, key, jarEntry);
                 if (read == null) {
-                    throw new IOException("cannot read " + uri);
+                    throw new IOException("cannot read " + uri());
                 }
-                bytes = read;
+                if (userJar == null) {
+                    bytes = read;
+                }
             }
-            return bytes;
+            return read;
         }
 
         InputStream openStream() throws IOException {
@@ -169,14 +215,86 @@ final class ClasspathIndex {
         UNKNOWN,
     }
 
-    private record JarKey(Path path, long size, Instant modified, Object fileKey, Object changeKey, int version) {}
+    private static final class JarKey {
+        private final Path path;
+        private final long size;
+        private final FileTime modified;
+        private final Object fileKey;
+        private final Object changeKey;
+        private final int version;
+        private final int hash;
+
+        JarKey(Path path, long size, FileTime modified, Object fileKey, Object changeKey,
+                int version) {
+            this.path = path;
+            this.size = size;
+            this.modified = modified;
+            this.fileKey = fileKey;
+            this.changeKey = changeKey;
+            this.version = version;
+            int value = path.hashCode();
+            value = 31 * value + Long.hashCode(size);
+            value = 31 * value + modified.hashCode();
+            value = 31 * value + java.util.Objects.hashCode(fileKey);
+            value = 31 * value + java.util.Objects.hashCode(changeKey);
+            this.hash = 31 * value + version;
+        }
+
+        Path path() {
+            return path;
+        }
+
+        long size() {
+            return size;
+        }
+
+        FileTime modified() {
+            return modified;
+        }
+
+        Object fileKey() {
+            return fileKey;
+        }
+
+        Object changeKey() {
+            return changeKey;
+        }
+
+        int version() {
+            return version;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (!(other instanceof JarKey key)) {
+                return false;
+            }
+            return version == key.version
+                    && size == key.size
+                    && path.equals(key.path)
+                    && modified.equals(key.modified)
+                    && java.util.Objects.equals(fileKey, key.fileKey)
+                    && java.util.Objects.equals(changeKey, key.changeKey);
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+    }
 
     private record ByteKey(JarKey jar, String entry) {}
 
     private record ZipChangeKey(long offset, long size, long entries, long crc) {}
 
     static final class Session {
+        private static final int MAX_LISTING_PATHS = 8;
+        private static final int MAX_PACKAGE_LISTINGS = 32;
+        private static final int MAX_CACHED_ENTRIES = 4096;
         private final Map<Path, Object> fallbackKeys = new java.util.HashMap<>();
+        private final Map<Classpath, Map<String, PackageListing>> listings =
+                new java.util.IdentityHashMap<>();
+        private int listingEntries;
 
         Object fallbackKey(Path path) {
             if (fallbackKeys.containsKey(path)) {
@@ -185,6 +303,49 @@ final class ClasspathIndex {
             Object key = zipChangeKey(path);
             fallbackKeys.put(path, key);
             return key;
+        }
+
+        static String listingKey(String packageName, int version,
+                Set<JavaFileObject.Kind> kinds) {
+            int mask = 0;
+            for (JavaFileObject.Kind kind : kinds) {
+                mask |= 1 << kind.ordinal();
+            }
+            return packageName + '\0' + version + '\0' + mask;
+        }
+
+        PackageListing listing(Classpath classpath, String key) {
+            Map<String, PackageListing> map = listings.get(classpath);
+            return map == null ? null : map.get(key);
+        }
+
+        void listing(Classpath classpath, String key, PackageListing listing) {
+            int count = 0;
+            if (listing.segments != null) {
+                for (Segment segment : listing.segments) {
+                    if (segment.entries != null) {
+                        count += segment.entries.size();
+                    }
+                }
+            }
+            if (listings.size() >= MAX_LISTING_PATHS
+                    || listingEntries + count > MAX_CACHED_ENTRIES) {
+                listings.clear();
+                listingEntries = 0;
+            }
+            if (count > MAX_CACHED_ENTRIES) {
+                return;
+            }
+            Map<String, PackageListing> map = listings.get(classpath);
+            if (map == null) {
+                map = new java.util.HashMap<>();
+                listings.put(classpath, map);
+            } else if (map.size() >= MAX_PACKAGE_LISTINGS) {
+                map.clear();
+            }
+            if (map.put(key, listing) == null) {
+                listingEntries += count;
+            }
         }
     }
 
@@ -328,6 +489,11 @@ final class ClasspathIndex {
     private static final LinkedHashMap<ByteKey, byte[]> BYTES =
             new LinkedHashMap<>(256, 0.75f, true);
     private static long byteCount;
+    private static final int MAX_MANIFESTS = 256;
+    private static final int MAX_MANIFEST_CHARS = 65536;
+    private static final long MAX_MANIFEST_BYTES = 65536;
+    private static final java.util.Map<String, Integer> MANIFESTS = new java.util.HashMap<>();
+    private static int manifestChars;
     private static final class CtSymIndex {
         final Set<String> classes;
         final Set<String> packages;
@@ -349,6 +515,7 @@ final class ClasspathIndex {
     static final class Classpath {
         private final Slot[] slots;
         private final boolean sourcesOnClasspath;
+        private final boolean frozen;
 
         Classpath(List<Path> paths, List<Path> sources, boolean sourcesOnClasspath) {
             this(paths, sources, sourcesOnClasspath, false);
@@ -357,6 +524,7 @@ final class ClasspathIndex {
         Classpath(List<Path> paths, List<Path> sources, boolean sourcesOnClasspath,
                 boolean frozen) {
             this.sourcesOnClasspath = sourcesOnClasspath;
+            this.frozen = frozen;
             this.slots = new Slot[paths.size() + sources.size()];
             boolean cache = paths.size() <= MAX_JARS;
             int index = 0;
@@ -375,10 +543,13 @@ final class ClasspathIndex {
             Object fileKey, FileTime ctime) {}
 
     private static final class FastAttributes {
+        private static final int S_IFMT = 0170000;
+        private static final int S_IFDIR = 0040000;
+        private static final int S_IFREG = 0100000;
+        private static final Object[] NO_ARGS = new Object[0];
         private final Method get;
-        private final Method directory;
-        private final Method regular;
-        private final Method size;
+        private final java.lang.reflect.Field mode;
+        private final java.lang.reflect.Field size;
         private final Method modified;
         private final Method fileKey;
         private final Method ctime;
@@ -390,12 +561,8 @@ final class ClasspathIndex {
             Class<?> path = Class.forName("sun.nio.fs.UnixPath");
             get = attrs.getDeclaredMethod("get", path, boolean.class);
             get.setAccessible(true);
-            directory = attrs.getDeclaredMethod("isDirectory");
-            directory.setAccessible(true);
-            regular = attrs.getDeclaredMethod("isRegularFile");
-            regular.setAccessible(true);
-            size = attrs.getDeclaredMethod("size");
-            size.setAccessible(true);
+            mode = field(attrs, "st_mode");
+            size = field(attrs, "st_size");
             modified = attrs.getDeclaredMethod("lastModifiedTime");
             modified.setAccessible(true);
             fileKey = attrs.getDeclaredMethod("fileKey");
@@ -405,6 +572,13 @@ final class ClasspathIndex {
             exceptionType = Class.forName("sun.nio.fs.UnixException");
             asIOException = exceptionType.getDeclaredMethod("asIOException", path);
             asIOException.setAccessible(true);
+        }
+
+        private static java.lang.reflect.Field field(Class<?> type, String name)
+                throws NoSuchFieldException {
+            java.lang.reflect.Field field = type.getDeclaredField(name);
+            field.setAccessible(true);
+            return field;
         }
 
         private static FastAttributes create() {
@@ -441,13 +615,14 @@ final class ClasspathIndex {
                 }
                 throw new IOException(cause == null ? e.toString() : cause.toString());
             }
+            int type = mode.getInt(attrs) & S_IFMT;
             return new Attrs(
-                    (Boolean) directory.invoke(attrs),
-                    (Boolean) regular.invoke(attrs),
-                    (Long) size.invoke(attrs),
-                    (FileTime) modified.invoke(attrs),
-                    fileKey.invoke(attrs),
-                    (FileTime) ctime.invoke(attrs));
+                    type == S_IFDIR,
+                    type == S_IFREG,
+                    size.getLong(attrs),
+                    (FileTime) modified.invoke(attrs, NO_ARGS),
+                    fileKey.invoke(attrs, NO_ARGS),
+                    (FileTime) ctime.invoke(attrs, NO_ARGS));
         }
     }
 
@@ -523,7 +698,7 @@ final class ClasspathIndex {
                 Attrs attrs = readAttrs(path);
                 if (attrs.directory() || !attrs.regular()
                         || attrs.size() != key.size()
-                        || !attrs.modified().toInstant().equals(key.modified())
+                        || !attrs.modified().equals(key.modified())
                         || !java.util.Objects.equals(attrs.fileKey(), key.fileKey())) {
                     return false;
                 }
@@ -560,18 +735,28 @@ final class ClasspathIndex {
             if (attrs.directory()) {
                 return Resolution.DIRECTORY;
             }
-            if (!attrs.regular() || !archive(path)) {
+            if (!attrs.regular()) {
+                return Resolution.FALLBACK;
+            }
+            Path name = path.getFileName();
+            String file = name == null ? "" : name.toString();
+            if (!archiveName(file)) {
                 return Resolution.FALLBACK;
             }
             Path real = path.toRealPath();
             Object changeKey = attrs.ctime() != null ? attrs.ctime() : changeTime(session, real);
-            JarKey key = new JarKey(real, attrs.size(), attrs.modified().toInstant(),
-                    attrs.fileKey(), changeKey, versionFor(path, version));
+            JarKey key = new JarKey(real, attrs.size(), attrs.modified(),
+                    attrs.fileKey(), changeKey, file.endsWith(".jar") ? version : 0);
             JarIndex index = index(key, real);
             if (index == null) {
                 return Resolution.FALLBACK;
             }
-            boolean checkReal = !path.isAbsolute() || !path.normalize().equals(real);
+            boolean checkReal = true;
+            if (path.isAbsolute()) {
+                if (path.equals(real) || path.normalize().equals(real)) {
+                    checkReal = false;
+                }
+            }
             return Resolution.archive(
                     new Archive(real, attrs.modified().toMillis(), key, index, checkReal));
         } catch (NoSuchFileException e) {
@@ -686,8 +871,14 @@ final class ClasspathIndex {
                     Item item = index.entries.get(relative);
                     if (item != null) {
                         String actual = item.actual();
-                        URI uri = new URI("jar:" + archive.real().toUri() + "!/" + actual);
-                        found = new Entry(className, uri, archive.modified(), archive.real(), archive.key(), actual);
+                        boolean raw = rawUriSafe(actual);
+                        URI uri = raw ? null
+                                : new URI("jar:" + archive.real().toUri() + "!/" + actual);
+                        found = raw
+                                ? new Entry(className, archive.modified(), archive.real(),
+                                        archive.key(), actual, true)
+                                : new Entry(className, uri, archive.modified(), archive.real(),
+                                        archive.key(), actual);
                     }
                 }
                 if (withNested && found == null && nested != Existence.PRESENT) {
@@ -849,11 +1040,17 @@ final class ClasspathIndex {
                             continue;
                         }
                         String actual = item.actual();
+                        boolean raw = rawUriSafe(actual);
                         if (simple.equals("package-info")) {
                             if (packageInfo == null) {
-                                URI uri = new URI("jar:" + real.toUri() + "!/" + actual);
-                                packageInfo = new Entry(qualified, uri, archive.modified(),
-                                        real, key, actual);
+                                if (raw) {
+                                    packageInfo = new Entry(qualified, archive.modified(),
+                                            real, key, actual, true);
+                                } else {
+                                    URI uri = new URI("jar:" + real.toUri() + "!/" + actual);
+                                    packageInfo = new Entry(qualified, uri, archive.modified(),
+                                            real, key, actual);
+                                }
                             }
                             continue;
                         }
@@ -861,9 +1058,14 @@ final class ClasspathIndex {
                             continue;
                         }
                         if (!classes.containsKey(qualified)) {
-                            URI uri = new URI("jar:" + real.toUri() + "!/" + actual);
-                            classes.put(qualified, new Entry(qualified, uri, archive.modified(),
-                                    real, key, actual));
+                            if (raw) {
+                                classes.put(qualified, new Entry(qualified, archive.modified(),
+                                        real, key, actual, true));
+                            } else {
+                                URI uri = new URI("jar:" + real.toUri() + "!/" + actual);
+                                classes.put(qualified, new Entry(qualified, uri,
+                                        archive.modified(), real, key, actual));
+                            }
                         }
                     }
                 }
@@ -876,6 +1078,13 @@ final class ClasspathIndex {
 
     static PackageListing listPackage(Session session, Classpath classpath, String packageName,
             int version, Set<JavaFileObject.Kind> kinds) {
+        String cacheKey = classpath.frozen ? Session.listingKey(packageName, version, kinds) : null;
+        if (cacheKey != null) {
+            PackageListing cached = session.listing(classpath, cacheKey);
+            if (cached != null) {
+                return cached;
+            }
+        }
         List<Segment> segments = new ArrayList<>();
         String packageDir = packageName.isEmpty() ? "" : packageName.replace('.', '/');
         for (Slot slot : classpath.slots) {
@@ -884,7 +1093,11 @@ final class ClasspathIndex {
                 continue;
             }
             if (resolved.fallback()) {
-                return new PackageListing(null, true);
+                PackageListing result = new PackageListing(null, true);
+                if (cacheKey != null) {
+                    session.listing(classpath, cacheKey, result);
+                }
+                return result;
             }
             if (resolved.directory()) {
                 segments.add(new Segment(slot.path, null));
@@ -907,19 +1120,26 @@ final class ClasspathIndex {
                     if (item == null) {
                         continue;
                     }
-                    URI uri = archiveUri(slot.path, item.actual());
-                    entries.add(new Entry(binaryName(base), uri, archive.modified(),
+                    entries.add(new Entry(binaryName(base), archive.modified(),
                             archive.real(), archive.key(), item.actual(), base, slot.path,
                             item.modified()));
                 }
                 if (!entries.isEmpty()) {
                     segments.add(new Segment(null, entries));
                 }
-            } catch (URISyntaxException | RuntimeException e) {
-                return new PackageListing(null, true);
+            } catch (RuntimeException e) {
+                PackageListing result = new PackageListing(null, true);
+                if (cacheKey != null) {
+                    session.listing(classpath, cacheKey, result);
+                }
+                return result;
             }
         }
-        return new PackageListing(segments, false);
+        PackageListing result = new PackageListing(segments, false);
+        if (cacheKey != null) {
+            session.listing(classpath, cacheKey, result);
+        }
+        return result;
     }
 
     static FileLookup file(Session session, Classpath classpath, String packageName,
@@ -956,11 +1176,10 @@ final class ClasspathIndex {
                 if (item == null) {
                     continue;
                 }
-                URI uri = archiveUri(slot.path, item.actual());
-                return FileLookup.found(new Entry(binaryName(virtual), uri, archive.modified(),
+                return FileLookup.found(new Entry(binaryName(virtual), archive.modified(),
                         archive.real(), archive.key(), item.actual(), virtual,
                         slot.path, item.modified()));
-            } catch (URISyntaxException | RuntimeException e) {
+            } catch (RuntimeException e) {
                 return FileLookup.fallback();
             }
         }
@@ -986,6 +1205,18 @@ final class ClasspathIndex {
         int dot = path.lastIndexOf('.');
         String base = dot < 0 ? path : path.substring(0, dot);
         return base.replace('/', '.');
+    }
+
+    private static boolean rawUriSafe(String path) {
+        for (int i = 0; i < path.length(); i++) {
+            char c = path.charAt(i);
+            if (c <= 0x20 || c >= 0x7f || c == '%' || c == '#' || c == '"' || c == '<' || c == '>'
+                    || c == '\\' || c == '^' || c == '`' || c == '{' || c == '|'
+                    || c == '}' || c == '[' || c == ']') {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static URI archiveUri(Path userJar, String actual) throws URISyntaxException {
@@ -1176,21 +1407,10 @@ final class ClasspathIndex {
         return out;
     }
 
-    private static boolean archive(Path entry) {
-        Path name = entry.getFileName();
-        if (name == null) {
-            return false;
-        }
-        String lower = name.toString().toLowerCase(Locale.ROOT);
-        return lower.endsWith(".jar") || lower.endsWith(".zip");
-    }
-
-    private static int versionFor(Path entry, int version) {
-        Path name = entry.getFileName();
-        if (name != null && name.toString().endsWith(".jar")) {
-            return version;
-        }
-        return 0;
+    private static boolean archiveName(String name) {
+        int length = name.length();
+        return length >= 4 && (name.regionMatches(true, length - 4, ".jar", 0, 4)
+                || name.regionMatches(true, length - 4, ".zip", 0, 4));
     }
 
     private static Object changeTime(Session session, Path path) {
@@ -1310,17 +1530,17 @@ final class ClasspathIndex {
     }
 
     private static JarIndex build(Path path, int version) {
-        try (JarFile jar = new JarFile(path.toFile(), false, ZipFile.OPEN_READ)) {
-            JarEntry manifestEntry = null;
+        try (ZipFile zip = new ZipFile(path.toFile(), ZipFile.OPEN_READ)) {
+            ZipEntry manifestEntry = null;
             LinkedHashMap<String, Item> entries = new LinkedHashMap<>();
             Map<String, VersionedEntry> versioned = null;
             Map<Integer, LinkedHashMap<String, Item>> versionEntries = null;
             Map<String, List<String>> packages = new java.util.HashMap<>();
             boolean hasSources = false;
-            Enumeration<JarEntry> jarEntries = jar.entries();
+            Enumeration<? extends ZipEntry> jarEntries = zip.entries();
             String prefix = "META-INF/versions/";
             while (jarEntries.hasMoreElements()) {
-                JarEntry entry = jarEntries.nextElement();
+                ZipEntry entry = jarEntries.nextElement();
                 String name = entry.getName();
                 if (invalidEntryPath(name)) {
                     return null;
@@ -1372,25 +1592,29 @@ final class ClasspathIndex {
                 if (name.startsWith("META-INF/")) {
                     continue;
                 }
-                boolean fresh = !entries.containsKey(name);
-                entries.put(name, new Item(name, entry.getTime()));
+                boolean fresh = entries.put(name, new Item(name, entry.getTime())) == null;
                 if (fresh) {
                     if (name.endsWith(".java")) {
                         hasSources = true;
                     }
                     String packageDir = packageDir(name);
                     if (validPackageDir(packageDir)) {
-                        packages.computeIfAbsent(packageDir, key -> new ArrayList<>()).add(name);
+                        List<String> names = packages.get(packageDir);
+                        if (names == null) {
+                            names = new ArrayList<>();
+                            packages.put(packageDir, names);
+                        }
+                        names.add(name);
                     }
                 }
             }
             boolean multi = false;
             if (manifestEntry != null) {
-                try (InputStream input = jar.getInputStream(manifestEntry)) {
-                    Manifest manifest = new Manifest(input);
-                    String value = manifest.getMainAttributes().getValue("Multi-Release");
-                    multi = value != null && value.equalsIgnoreCase("true");
+                int state = manifestState(zip, manifestEntry);
+                if (state < 0) {
+                    return null;
                 }
+                multi = state == 1;
             }
             Map<String, List<Alias>> aliases = null;
             if (multi && version > 0 && versioned != null && versionEntries != null) {
@@ -1459,6 +1683,124 @@ final class ClasspathIndex {
         }
     }
 
+    private static int manifestState(ZipFile zip, ZipEntry entry) throws IOException {
+        long size = entry.getSize();
+        if (size > MAX_MANIFEST_BYTES) {
+            try (InputStream input = zip.getInputStream(entry)) {
+                return manifestState(new Manifest(input));
+            }
+        }
+        byte[] bytes;
+        try (InputStream input = zip.getInputStream(entry)) {
+            bytes = limited(input, size > 0 ? (int) size : 0, (int) MAX_MANIFEST_BYTES);
+        }
+        if (bytes == null) {
+            try (InputStream input = zip.getInputStream(entry)) {
+                return manifestState(new Manifest(input));
+            }
+        }
+        String key = new String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1);
+        Integer cached;
+        synchronized (LOCK) {
+            cached = MANIFESTS.get(key);
+        }
+        if (cached != null) {
+            return cached;
+        }
+        boolean cacheable = manifestCacheable(key);
+        int state;
+        try {
+            state = manifestState(new Manifest(new ByteArrayInputStream(bytes)));
+        } catch (IOException | RuntimeException e) {
+            state = -1;
+        }
+        if (cacheable) {
+            synchronized (LOCK) {
+                if (MANIFESTS.size() >= MAX_MANIFESTS
+                        || manifestChars + key.length() > MAX_MANIFEST_CHARS) {
+                    MANIFESTS.clear();
+                    manifestChars = 0;
+                }
+                if (key.length() <= MAX_MANIFEST_CHARS) {
+                    if (MANIFESTS.put(key, state) == null) {
+                        manifestChars += key.length();
+                    }
+                }
+            }
+        }
+        return state;
+    }
+
+    private static boolean manifestCacheable(String manifest) {
+        java.util.HashSet<String> names = new java.util.HashSet<>();
+        int length = manifest.length();
+        int i = 0;
+        while (i < length) {
+            int start = i;
+            while (i < length && manifest.charAt(i) != '\r' && manifest.charAt(i) != '\n') {
+                i++;
+            }
+            int end = i;
+            if (i < length) {
+                char terminator = manifest.charAt(i++);
+                if (terminator == '\r' && i < length && manifest.charAt(i) == '\n') {
+                    i++;
+                }
+            }
+            if (end == start) {
+                break;
+            }
+            if (manifest.charAt(start) == ' ') {
+                if (names.isEmpty()) {
+                    return false;
+                }
+                continue;
+            }
+            if (end - start > 511) {
+                return false;
+            }
+            int colon = manifest.indexOf(':', start);
+            if (colon <= start || colon + 1 >= end || manifest.charAt(colon + 1) != ' ') {
+                return false;
+            }
+            if (colon - start > 70) {
+                return false;
+            }
+            for (int index = start; index < colon; index++) {
+                char c = manifest.charAt(index);
+                if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+                        || (c >= '0' && c <= '9') || c == '_' || c == '-')) {
+                    return false;
+                }
+            }
+            if (!names.add(manifest.substring(start, colon).toUpperCase(java.util.Locale.ROOT))) {
+                return false;
+            }
+        }
+        while (i < length) {
+            int start = i;
+            while (i < length && manifest.charAt(i) != '\r' && manifest.charAt(i) != '\n') {
+                i++;
+            }
+            int end = i;
+            if (i < length) {
+                char terminator = manifest.charAt(i++);
+                if (terminator == '\r' && i < length && manifest.charAt(i) == '\n') {
+                    i++;
+                }
+            }
+            if (end > start) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static int manifestState(Manifest manifest) {
+        String value = manifest.getMainAttributes().getValue("Multi-Release");
+        return value != null && value.equalsIgnoreCase("true") ? 1 : 0;
+    }
+
     private static boolean invalidEntryPath(String path) {
         if (path.isEmpty()) {
             return true;
@@ -1514,11 +1856,12 @@ final class ClasspathIndex {
 
     private static byte[] readFile(Path path) {
         try {
-            if (Files.size(path) > MAX_ENTRY_BYTES) {
+            long size = Files.size(path);
+            if (size > MAX_ENTRY_BYTES) {
                 return null;
             }
             try (InputStream input = Files.newInputStream(path)) {
-                return limited(input, MAX_ENTRY_BYTES);
+                return limited(input, (int) size, MAX_ENTRY_BYTES);
             }
         } catch (IOException | RuntimeException e) {
             return null;
@@ -1540,7 +1883,7 @@ final class ClasspathIndex {
                 return null;
             }
             try (InputStream input = zip.getInputStream(entry)) {
-                read = limited(input, MAX_ENTRY_BYTES);
+                read = limited(input, (int) entry.getSize(), MAX_ENTRY_BYTES);
             }
         } catch (IOException | RuntimeException e) {
             return null;
@@ -1568,20 +1911,34 @@ final class ClasspathIndex {
         }
     }
 
-    private static byte[] limited(InputStream input, int max) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] buffer = new byte[8192];
+    private static byte[] limited(InputStream input, int hint, int max) throws IOException {
+        int initial = hint > 0 && hint <= max ? hint : 8192;
+        byte[] buffer = new byte[Math.min(initial, max)];
         int total = 0;
         while (true) {
-            int read = input.read(buffer);
+            if (total == buffer.length) {
+                int next = input.read();
+                if (next < 0) {
+                    return buffer;
+                }
+                if (total >= max) {
+                    return null;
+                }
+                int capacity = (int) Math.min((long) max,
+                        Math.max(total + 1L, (long) buffer.length * 2L));
+                buffer = java.util.Arrays.copyOf(buffer, capacity);
+                buffer[total++] = (byte) next;
+                continue;
+            }
+            int read = input.read(buffer, total, buffer.length - total);
             if (read < 0) {
-                return out.toByteArray();
+                return total == buffer.length
+                        ? buffer : java.util.Arrays.copyOf(buffer, total);
             }
             total += read;
             if (total > max) {
                 return null;
             }
-            out.write(buffer, 0, read);
         }
     }
 }

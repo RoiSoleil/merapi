@@ -22,6 +22,7 @@ import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
@@ -66,11 +67,39 @@ final class CachingJavacFileManager extends JavacFileManager {
     private JavacFileManager pathFiles;
     private final Map<JavaFileManager.Location, ClassLoader> probeLoaders = new HashMap<>();
     private final List<ClassLoader> ownedLoaders = new ArrayList<>();
+    private final Map<Path, Path> canonicalRoots = new HashMap<>();
 
     private CachingJavacFileManager(Context context, boolean register, Charset charset) {
         super(context, register, charset);
         this.ownContext = context;
     }
+
+    private static final Option[] DISABLED_OPTIONS = {
+        Option.MODULE,
+        Option.MODULE_SOURCE_PATH,
+        Option.MODULE_PATH,
+        Option.UPGRADE_MODULE_PATH,
+        Option.PATCH_MODULE,
+        Option.PROCESSOR_MODULE_PATH,
+        Option.SYSTEM,
+        Option.ADD_MODULES,
+        Option.LIMIT_MODULES,
+        Option.BOOT_CLASS_PATH,
+        Option.XBOOTCLASSPATH,
+        Option.XBOOTCLASSPATH_PREPEND,
+        Option.XBOOTCLASSPATH_APPEND,
+        Option.EXTDIRS,
+        Option.ENDORSEDDIRS,
+        Option.PROFILE,
+    };
+
+    private static final StandardLocation[] MODULE_LOCATIONS = {
+        StandardLocation.MODULE_PATH,
+        StandardLocation.UPGRADE_MODULE_PATH,
+        StandardLocation.PATCH_MODULE_PATH,
+        StandardLocation.MODULE_SOURCE_PATH,
+        StandardLocation.ANNOTATION_PROCESSOR_MODULE_PATH,
+    };
 
     static StandardJavaFileManager create(DiagnosticListener<? super JavaFileObject> listener) {
         Context context = new Context();
@@ -114,25 +143,7 @@ final class CachingJavacFileManager extends JavacFileManager {
                 || options.isSet(Option.XLINT_CUSTOM, "output-file-clash")) {
             return true;
         }
-        Option[] names = {
-            Option.MODULE,
-            Option.MODULE_SOURCE_PATH,
-            Option.MODULE_PATH,
-            Option.UPGRADE_MODULE_PATH,
-            Option.PATCH_MODULE,
-            Option.PROCESSOR_MODULE_PATH,
-            Option.SYSTEM,
-            Option.ADD_MODULES,
-            Option.LIMIT_MODULES,
-            Option.BOOT_CLASS_PATH,
-            Option.XBOOTCLASSPATH,
-            Option.XBOOTCLASSPATH_PREPEND,
-            Option.XBOOTCLASSPATH_APPEND,
-            Option.EXTDIRS,
-            Option.ENDORSEDDIRS,
-            Option.PROFILE,
-        };
-        for (Option option : names) {
+        for (Option option : DISABLED_OPTIONS) {
             if (options.isSet(option)) {
                 return true;
             }
@@ -141,14 +152,7 @@ final class CachingJavacFileManager extends JavacFileManager {
     }
 
     private boolean moduleLocations() {
-        StandardLocation[] locations = {
-            StandardLocation.MODULE_PATH,
-            StandardLocation.UPGRADE_MODULE_PATH,
-            StandardLocation.PATCH_MODULE_PATH,
-            StandardLocation.MODULE_SOURCE_PATH,
-            StandardLocation.ANNOTATION_PROCESSOR_MODULE_PATH,
-        };
-        for (StandardLocation location : locations) {
+        for (StandardLocation location : MODULE_LOCATIONS) {
             if (hasLocation(location)) {
                 return true;
             }
@@ -273,11 +277,25 @@ final class CachingJavacFileManager extends JavacFileManager {
         return false;
     }
 
+    private static boolean samePaths(Collection<? extends Path> paths, List<Path> known) {
+        if (known.size() != paths.size()) {
+            return false;
+        }
+        int index = 0;
+        for (Path path : paths) {
+            if (!known.get(index).equals(path)) {
+                return false;
+            }
+            index++;
+        }
+        return true;
+    }
+
     private ClasspathIndex.Classpath classpath(StandardLocation location,
             Collection<? extends Path> paths) {
-        List<Path> list = new ArrayList<>(paths);
         if (location == StandardLocation.CLASS_PATH) {
-            if (!classpathKnown || !list.equals(classpathPaths)) {
+            if (!classpathKnown || !samePaths(paths, classpathPaths)) {
+                List<Path> list = new ArrayList<>(paths);
                 classpathKnown = true;
                 classpathPaths = list;
                 classpathArchives = hasArchives(list);
@@ -286,7 +304,8 @@ final class CachingJavacFileManager extends JavacFileManager {
             }
             return classpathArchives ? classpath : null;
         }
-        if (!sourcepathKnown || !list.equals(sourcepathPaths)) {
+        if (!sourcepathKnown || !samePaths(paths, sourcepathPaths)) {
+            List<Path> list = new ArrayList<>(paths);
             sourcepathKnown = true;
             sourcepathPaths = list;
             sourcepathArchives = hasArchives(list);
@@ -332,12 +351,19 @@ final class CachingJavacFileManager extends JavacFileManager {
         return out;
     }
 
-    private static Path canonicalPath(Path path) {
-        try {
-            return path.toRealPath();
-        } catch (IOException e) {
-            return path.toAbsolutePath().normalize();
+    private Path canonicalPath(Path path) {
+        Path cached = canonicalRoots.get(path);
+        if (cached != null) {
+            return cached;
         }
+        Path resolved;
+        try {
+            resolved = path.toRealPath();
+        } catch (IOException e) {
+            resolved = path.toAbsolutePath().normalize();
+        }
+        canonicalRoots.put(path, resolved);
+        return resolved;
     }
 
     private static boolean caseMapCheck(Path path, String name) {
@@ -387,16 +413,17 @@ final class CachingJavacFileManager extends JavacFileManager {
             return;
         }
         List<Path> files;
-        try (java.util.stream.Stream<Path> stream = Files.list(directory)) {
-            files = stream.toList();
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(directory)) {
+            files = new ArrayList<>();
+            for (Path file : stream) {
+                files.add(file);
+            }
         } catch (IOException | RuntimeException e) {
             return;
         }
         if (sortForward) {
-            files = new ArrayList<>(files);
             files.sort(Comparator.comparing(path -> path.getFileName()));
         } else if (sortReverse) {
-            files = new ArrayList<>(files);
             files.sort((first, second) -> second.getFileName().compareTo(first.getFileName()));
         }
         Path canonicalRoot = canonicalPath(root);
@@ -760,24 +787,16 @@ final class CachingJavacFileManager extends JavacFileManager {
     private final class ListedFileObject implements JavaFileObject {
         private final ClasspathIndex.Entry entry;
         private final JavaFileObject.Kind kind;
-        private final String binaryName;
-        private final String shortName;
+        private String shortName;
         private Path path;
 
         ListedFileObject(ClasspathIndex.Entry entry) {
             this.entry = entry;
-            String path = entry.virtualPath();
-            int slash = path.lastIndexOf('/');
-            String name = slash < 0 ? path : path.substring(slash + 1);
-            this.kind = kindOf(name);
-            this.shortName = name;
-            int dot = path.lastIndexOf('.');
-            String base = dot < 0 ? path : path.substring(0, dot);
-            this.binaryName = base.replace('/', '.');
+            this.kind = kindOf(entry.virtualPath());
         }
 
         String qualifiedName() {
-            return binaryName;
+            return entry.qualifiedName;
         }
 
         String virtualPath() {
@@ -811,7 +830,7 @@ final class CachingJavacFileManager extends JavacFileManager {
 
         @Override
         public URI toUri() {
-            return entry.uri;
+            return entry.uri();
         }
 
         @Override
@@ -820,7 +839,19 @@ final class CachingJavacFileManager extends JavacFileManager {
         }
 
         String getShortName() {
-            return shortName;
+            return shortName();
+        }
+
+        private String shortName() {
+            String name = shortName;
+            if (name != null) {
+                return name;
+            }
+            String path = entry.virtualPath();
+            int slash = path.lastIndexOf('/');
+            name = slash < 0 ? path : path.substring(slash + 1);
+            shortName = name;
+            return name;
         }
 
         @Override
@@ -889,7 +920,7 @@ final class CachingJavacFileManager extends JavacFileManager {
             if (requested == JavaFileObject.Kind.OTHER && kind != JavaFileObject.Kind.OTHER) {
                 return false;
             }
-            return shortName.equals(simpleName + requested.extension);
+            return shortName().equals(simpleName + requested.extension);
         }
 
         @Override
