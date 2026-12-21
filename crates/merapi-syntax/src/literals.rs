@@ -351,28 +351,136 @@ pub fn translate_escapes(units: &[u16]) -> Vec<u16> {
 }
 
 pub fn char_literal_value(text: &str) -> Option<u16> {
-    let units = decode_unicode_escapes_utf16(text);
+    if !text.as_bytes().contains(&b'\\') {
+        let bytes = text.as_bytes();
+        if bytes.len() < 2 || bytes[0] != b'\'' || bytes[bytes.len() - 1] != b'\'' {
+            return None;
+        }
+        let body = &text[1..text.len() - 1];
+        let mut chars = body.chars();
+        let c = chars.next()?;
+        if chars.next().is_some() || c.len_utf16() != 1 {
+            return None;
+        }
+        return Some(c as u16);
+    }
+    let mut units = decode_unicode_escapes_utf16(text);
     if units.len() < 3 || units[0] != b'\'' as u16 || *units.last()? != b'\'' as u16 {
         return None;
     }
-    let value = translate_escapes(&units[1..units.len() - 1]);
-    if value.len() == 1 {
-        Some(value[0])
-    } else {
-        None
-    }
+    let end = units.len() - 1;
+    let len = translate_escapes_in_place(&mut units, 1, end);
+    if len == 1 { Some(units[0]) } else { None }
 }
 
 pub fn string_literal_value(text: &str) -> Vec<u16> {
-    let units = decode_unicode_escapes_utf16(text);
-    let mut body: &[u16] = &units;
-    if body.first() == Some(&(b'"' as u16)) {
-        body = &body[1..];
+    if !text.as_bytes().contains(&b'\\') {
+        let bytes = text.as_bytes();
+        let mut start = 0;
+        let mut end = bytes.len();
+        if start < end && bytes[start] == b'"' {
+            start += 1;
+        }
+        if end > start && bytes[end - 1] == b'"' {
+            end -= 1;
+        }
+        let body = &text[start..end];
+        let mut out = Vec::with_capacity(body.len());
+        if body.is_ascii() {
+            out.extend(body.bytes().map(u16::from));
+        } else {
+            for c in body.chars() {
+                let mut buf = [0u16; 2];
+                out.extend_from_slice(c.encode_utf16(&mut buf));
+            }
+        }
+        return out;
     }
-    if body.last() == Some(&(b'"' as u16)) && !ends_with_escaped_quote(body) {
-        body = &body[..body.len() - 1];
+    let mut units = decode_unicode_escapes_utf16(text);
+    let mut start = 0;
+    let mut end = units.len();
+    if start < end && units[start] == b'"' as u16 {
+        start += 1;
     }
-    translate_escapes(body)
+    if end > start && units[end - 1] == b'"' as u16 && !ends_with_escaped_quote(&units[start..end])
+    {
+        end -= 1;
+    }
+    let len = translate_escapes_in_place(&mut units, start, end);
+    units.truncate(len);
+    units
+}
+
+fn translate_escapes_in_place(units: &mut [u16], start: usize, end: usize) -> usize {
+    let mut i = start;
+    let mut out = 0usize;
+    while i < end {
+        let u = units[i];
+        if u != b'\\' as u16 || i + 1 >= end {
+            units[out] = u;
+            out += 1;
+            i += 1;
+            continue;
+        }
+        let next = units[i + 1];
+        i += 2;
+        match next {
+            0x62 => {
+                units[out] = 0x08;
+                out += 1;
+            }
+            0x74 => {
+                units[out] = 0x09;
+                out += 1;
+            }
+            0x6E => {
+                units[out] = 0x0A;
+                out += 1;
+            }
+            0x66 => {
+                units[out] = 0x0C;
+                out += 1;
+            }
+            0x72 => {
+                units[out] = 0x0D;
+                out += 1;
+            }
+            0x73 => {
+                units[out] = 0x20;
+                out += 1;
+            }
+            0x22 | 0x27 | 0x5C => {
+                units[out] = next;
+                out += 1;
+            }
+            0x30..=0x37 => {
+                let lead = next;
+                let mut code = (next - 0x30) as u32;
+                let limit = if lead <= 0x33 { 2 } else { 1 };
+                let mut count = 0;
+                while count < limit && i < end && (0x30..=0x37).contains(&units[i]) {
+                    code = code * 8 + (units[i] - 0x30) as u32;
+                    i += 1;
+                    count += 1;
+                }
+                units[out] = code as u16;
+                out += 1;
+            }
+            0x0A => {}
+            0x0D => {
+                if i < end && units[i] == 0x0A {
+                    i += 1;
+                }
+            }
+            _ => {
+                units[out] = u;
+                out += 1;
+                units[out] = next;
+                out += 1;
+            }
+        }
+    }
+    out
 }
 
 fn ends_with_escaped_quote(body: &[u16]) -> bool {

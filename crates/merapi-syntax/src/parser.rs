@@ -62,13 +62,18 @@ impl Input {
     pub(crate) fn new(lexed: &Lexed<'_>) -> Input {
         let n = lexed.len();
         let capacity = n * 3 / 4 + 16;
-        let mut tokens: Vec<InputToken> = INPUT_TOKENS
-            .with(|slot| slot.borrow_mut().take())
-            .unwrap_or_default();
-        tokens.clear();
-        if tokens.capacity() < capacity {
-            tokens.reserve(capacity);
-        }
+        let mut tokens: Vec<InputToken> = if n <= INPUT_TOKEN_POOL_MAX {
+            let mut tokens = INPUT_TOKENS
+                .with(|slot| slot.borrow_mut().take())
+                .unwrap_or_default();
+            tokens.clear();
+            if tokens.capacity() < n {
+                tokens.reserve_exact(n);
+            }
+            tokens
+        } else {
+            Vec::with_capacity(capacity)
+        };
         for i in 0..n {
             let kind = lexed.kind(i);
             if kind.is_trivia() {
@@ -434,14 +439,19 @@ thread_local! {
 
 impl<'t> Parser<'t> {
     pub(crate) fn new(input: &'t Input, lexed: &'t Lexed<'t>) -> Parser<'t> {
-        let mut events = EVENT_POOL
-            .with(|slot| slot.borrow_mut().take())
-            .unwrap_or_default();
-        events.clear();
         let capacity = input.len() * 3 + 16;
-        if events.capacity() < capacity {
-            events.reserve(capacity);
-        }
+        let events = if capacity <= EVENTS_POOL_MAX {
+            let mut events = EVENT_POOL
+                .with(|slot| slot.borrow_mut().take())
+                .unwrap_or_default();
+            events.clear();
+            if events.capacity() < capacity {
+                events.reserve_exact(capacity);
+            }
+            events
+        } else {
+            Vec::with_capacity(capacity)
+        };
         let ParserScratch {
             mut eof_frames,
             mut lambda_array_params,
@@ -1585,36 +1595,54 @@ impl GreenSink {
                     .wrapping_mul(0x94d049bb133111eb);
             }
             h ^= h >> 32;
-            let index = (h as usize) & (NODE_CACHE_LEN - 1);
-            if self.cache.hashes[index] == h
-                && let Some(cached) = &self.cache.nodes[index]
-                && cached.kind().0 == kind as u16
-                && cached.children().len() == count
-                && cached.children().zip(leaf.iter()).all(|(child, element)| {
-                    match (child, element) {
-                        (rowan::NodeOrToken::Token(token), rowan::NodeOrToken::Token(element)) => {
-                            std::ptr::from_ref::<rowan::GreenTokenData>(token)
-                                == std::ptr::from_ref::<rowan::GreenTokenData>(element)
-                        }
-                        (rowan::NodeOrToken::Node(node), rowan::NodeOrToken::Node(element)) => {
-                            std::ptr::from_ref::<rowan::GreenNodeData>(node)
-                                == std::ptr::from_ref::<rowan::GreenNodeData>(element)
-                        }
-                        _ => false,
+            let start = (h as usize) & (NODE_CACHE_LEN - 1);
+            let mut insert_index = start;
+            let mut hit = None;
+            for step in 0..4 {
+                let index = (start + step) & (NODE_CACHE_LEN - 1);
+                if let Some(cached) = &self.cache.nodes[index] {
+                    if self.cache.hashes[index] == h
+                        && cached.kind().0 == kind as u16
+                        && cached.children().len() == count
+                        && cached.children().zip(leaf.iter()).all(|(child, element)| {
+                            match (child, element) {
+                                (
+                                    rowan::NodeOrToken::Token(token),
+                                    rowan::NodeOrToken::Token(element),
+                                ) => {
+                                    std::ptr::from_ref::<rowan::GreenTokenData>(token)
+                                        == std::ptr::from_ref::<rowan::GreenTokenData>(element)
+                                }
+                                (
+                                    rowan::NodeOrToken::Node(node),
+                                    rowan::NodeOrToken::Node(element),
+                                ) => {
+                                    std::ptr::from_ref::<rowan::GreenNodeData>(node)
+                                        == std::ptr::from_ref::<rowan::GreenNodeData>(element)
+                                }
+                                _ => false,
+                            }
+                        })
+                    {
+                        hit = Some(cached.clone());
+                        break;
                     }
-                })
-            {
-                let node = cached.clone();
+                } else {
+                    insert_index = index;
+                    break;
+                }
+            }
+            if let Some(node) = hit {
                 self.children.truncate(first);
                 self.children.push(rowan::NodeOrToken::Node(node));
                 return;
             }
             let node = rowan::GreenNode::new(kind.into(), self.children.drain(first..));
-            if self.cache.nodes[index].is_none() {
-                self.cache.used.push(index as u16);
+            if self.cache.nodes[insert_index].is_none() {
+                self.cache.used.push(insert_index as u16);
             }
-            self.cache.hashes[index] = h;
-            self.cache.nodes[index] = Some(node.clone());
+            self.cache.hashes[insert_index] = h;
+            self.cache.nodes[insert_index] = Some(node.clone());
             self.children.push(rowan::NodeOrToken::Node(node));
             return;
         }

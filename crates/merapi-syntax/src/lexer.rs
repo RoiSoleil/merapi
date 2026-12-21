@@ -226,13 +226,14 @@ const ASCII_IDENT: [u8; 256] = {
 impl<'a> Lexer<'a> {
     fn with_tokens(src: &'a str, templates: bool, recycle: bool) -> Lexer<'a> {
         let estimate = src.len() / 4 + 16;
-        let tokens = if recycle {
+        let tokens = if recycle && estimate <= LEXED_TOKEN_POOL_MAX {
             let mut tokens = TOKEN_POOL
                 .with(|slot| slot.borrow_mut().take())
                 .unwrap_or_default();
             tokens.clear();
-            if tokens.capacity() < estimate {
-                tokens.reserve(estimate);
+            let target = src.len().min(LEXED_TOKEN_POOL_MAX);
+            if tokens.capacity() < target {
+                tokens.reserve_exact(target);
             }
             tokens
         } else {

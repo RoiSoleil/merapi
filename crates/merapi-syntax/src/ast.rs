@@ -38,9 +38,10 @@ impl<N: AstNode> Iterator for AstChildren<N> {
 
     fn next(&mut self) -> Option<N> {
         for node in self.inner.by_ref() {
-            if N::can_cast(node.kind()) {
-                self.next_index = node.index() + 1;
-                return N::cast(node);
+            let index = node.index();
+            if let Some(item) = N::cast(node) {
+                self.next_index = index + 1;
+                return Some(item);
             }
         }
         self.next_index = usize::MAX;
@@ -98,18 +99,27 @@ fn child_element_at(
     start: TextSize,
     len: TextSize,
 ) -> Option<SyntaxElement> {
-    if u32::from(len) > 0 {
-        let range = TextRange::at(start, len);
-        if let Some(element) = node.child_or_token_at_range(range)
-            && element.kind() == kind
-            && element.text_range() == range
-        {
-            return Some(element);
-        }
+    let range = TextRange::at(start, len);
+    if let Some(element) = node.child_or_token_at_range(range)
+        && element.kind() == kind
+        && element.text_range() == range
+        && (u32::from(len) > 0 || element.index() == index)
+    {
+        return Some(element);
     }
     node.children_with_tokens()
         .nth(index)
         .filter(|element| element.kind() == kind)
+}
+
+fn child_syntax_node_at(
+    node: &SyntaxNode,
+    index: usize,
+    kind: SyntaxKind,
+    start: TextSize,
+    len: TextSize,
+) -> Option<SyntaxNode> {
+    child_element_at(node, index, kind, start, len).and_then(rowan::NodeOrToken::into_node)
 }
 
 fn child_node_at<N: AstNode>(
@@ -119,9 +129,7 @@ fn child_node_at<N: AstNode>(
     start: TextSize,
     len: TextSize,
 ) -> Option<N> {
-    child_element_at(node, index, kind, start, len)
-        .and_then(rowan::NodeOrToken::into_node)
-        .and_then(N::cast)
+    child_syntax_node_at(node, index, kind, start, len).and_then(N::cast)
 }
 
 fn child_token_at(
@@ -134,28 +142,31 @@ fn child_token_at(
     child_element_at(node, index, kind, start, len).and_then(rowan::NodeOrToken::into_token)
 }
 
-fn child_between<N: AstNode>(
+fn child_between_raw<N: AstNode>(
     node: &SyntaxNode,
-    from: impl Fn(SyntaxKind) -> bool,
-    until: impl Fn(SyntaxKind) -> bool,
+    from: impl Fn(u16) -> bool,
+    until: impl Fn(u16) -> bool,
 ) -> Option<N> {
     let green = node.green();
     let mut offset = node.text_range().start();
     let mut open = false;
     for (index, element) in green.children().enumerate() {
-        let kind = SyntaxKind::from_raw(element.kind().0);
+        let raw = element.kind().0;
         let len = element.text_len();
         match element {
             rowan::NodeOrToken::Token(_) => {
-                if !open && from(kind) {
+                if !open && from(raw) {
                     open = true;
-                } else if open && until(kind) {
+                } else if open && until(raw) {
                     return None;
                 }
             }
             rowan::NodeOrToken::Node(_) => {
-                if open && N::can_cast(kind) {
-                    return child_node_at(node, index, kind, offset, len);
+                if open {
+                    let kind = SyntaxKind::from_raw(raw);
+                    if N::can_cast(kind) {
+                        return child_node_at(node, index, kind, offset, len);
+                    }
                 }
             }
         }
@@ -164,16 +175,17 @@ fn child_between<N: AstNode>(
     None
 }
 
-fn child_before<N: AstNode>(node: &SyntaxNode, until: impl Fn(SyntaxKind) -> bool) -> Option<N> {
+fn child_before_raw<N: AstNode>(node: &SyntaxNode, until: impl Fn(u16) -> bool) -> Option<N> {
     let green = node.green();
     let mut offset = node.text_range().start();
     for (index, element) in green.children().enumerate() {
-        let kind = SyntaxKind::from_raw(element.kind().0);
+        let raw = element.kind().0;
         let len = element.text_len();
         match element {
-            rowan::NodeOrToken::Token(_) if until(kind) => return None,
+            rowan::NodeOrToken::Token(_) if until(raw) => return None,
             rowan::NodeOrToken::Token(_) => {}
             rowan::NodeOrToken::Node(_) => {
+                let kind = SyntaxKind::from_raw(raw);
                 if N::can_cast(kind) {
                     return child_node_at(node, index, kind, offset, len);
                 }
@@ -184,12 +196,12 @@ fn child_before<N: AstNode>(node: &SyntaxNode, until: impl Fn(SyntaxKind) -> boo
     None
 }
 
-fn child_after<N: AstNode>(node: &SyntaxNode, from: impl Fn(SyntaxKind) -> bool) -> Option<N> {
-    child_between(node, from, |_| false)
+fn child_after_raw<N: AstNode>(node: &SyntaxNode, from: impl Fn(u16) -> bool) -> Option<N> {
+    child_between_raw(node, from, |_| false)
 }
 
-fn is_operator(kind: SyntaxKind) -> bool {
-    kind.is_punct() || kind == INSTANCEOF_KW
+fn is_operator_raw(raw: u16) -> bool {
+    (raw >= L_PAREN as u16 && raw <= USHREQ as u16) || raw == INSTANCEOF_KW as u16
 }
 
 pub fn has_modifier(node: &SyntaxNode, kind: SyntaxKind) -> bool {
@@ -199,8 +211,7 @@ pub fn has_modifier(node: &SyntaxNode, kind: SyntaxKind) -> bool {
     let green = node.green();
     green.children().any(|c| {
         c.as_node().is_some_and(|n| {
-            SyntaxKind::from_raw(n.kind().0) == MODIFIERS
-                && n.children().any(|t| t.kind().0 == kind as u16)
+            n.kind().0 == MODIFIERS as u16 && n.children().any(|t| t.kind().0 == kind as u16)
         })
     })
 }
@@ -221,14 +232,23 @@ fn has_child_node(node: &SyntaxNode, kind: SyntaxKind) -> bool {
         .any(|child| matches!(child, rowan::NodeOrToken::Node(_)) && child.kind().0 == kind as u16)
 }
 
-fn first_token_kind_of(node: &SyntaxNode, pred: impl Fn(SyntaxKind) -> bool) -> Option<SyntaxKind> {
+fn first_token_kind_of_raw(node: &SyntaxNode, pred: impl Fn(u16) -> bool) -> Option<SyntaxKind> {
     for child in node.green().children() {
-        let kind = SyntaxKind::from_raw(child.kind().0);
-        if pred(kind) {
-            return child.into_token().map(|_| kind);
+        let raw = child.kind().0;
+        if pred(raw) {
+            return child.into_token().map(|_| SyntaxKind::from_raw(raw));
         }
     }
     None
+}
+
+fn first_green_token(node: &rowan::GreenNodeData) -> Option<(SyntaxKind, &str)> {
+    match node.children().next()? {
+        rowan::NodeOrToken::Token(token) => {
+            Some((SyntaxKind::from_raw(token.kind().0), token.text()))
+        }
+        rowan::NodeOrToken::Node(node) => first_green_token(node),
+    }
 }
 
 fn first_green_token_kind(node: &rowan::GreenNodeData) -> Option<SyntaxKind> {
@@ -308,7 +328,7 @@ macro_rules! ast_enum {
             fn cast(node: SyntaxNode) -> Option<Self> {
                 let kind = node.kind();
                 $(if $variant::can_cast(kind) {
-                    return $variant::cast(node).map($name::$variant);
+                    return Some($name::$variant($variant { syntax: node }));
                 })*
                 None
             }
@@ -684,7 +704,8 @@ impl Name {
         std::iter::from_fn(move || {
             children.by_ref().find_map(|element| {
                 let token = element.into_token()?;
-                matches!(token.kind(), IDENT | UNDERSCORE).then_some(token)
+                let raw = token.green().kind().0;
+                (raw == IDENT as u16 || raw == UNDERSCORE as u16).then_some(token)
             })
         })
     }
@@ -694,8 +715,8 @@ impl Name {
         let mut first = true;
         for child in self.syntax.green().children() {
             if let rowan::NodeOrToken::Token(token) = child {
-                let kind = SyntaxKind::from_raw(token.kind().0);
-                if matches!(kind, IDENT | UNDERSCORE) {
+                let raw = token.kind().0;
+                if raw == IDENT as u16 || raw == UNDERSCORE as u16 {
                     if !first {
                         out.push('.');
                     }
@@ -718,7 +739,9 @@ impl Modifiers {
         std::iter::from_fn(move || {
             children.by_ref().find_map(|element| {
                 let token = element.into_token()?;
-                (token.kind().is_reserved_keyword() || token.kind().is_contextual_keyword())
+                let raw = token.green().kind().0;
+                ((raw >= ABSTRACT_KW as u16 && raw <= UNDERSCORE as u16)
+                    || (raw >= EXPORTS_KW as u16 && raw <= NON_KW as u16))
                     .then_some(token)
             })
         })
@@ -791,23 +814,23 @@ fn doc_comment(node: &SyntaxNode) -> Option<SyntaxToken> {
     let mut offset = node.text_range().start();
     let mut found = None;
     for (index, element) in green.children().enumerate() {
-        let kind = SyntaxKind::from_raw(element.kind().0);
+        let raw = element.kind().0;
         let len = element.text_len();
         match element {
             rowan::NodeOrToken::Token(_) => {
-                if !kind.is_trivia() {
+                if raw < WHITESPACE as u16 || raw > DOC_COMMENT as u16 {
                     break;
                 }
-                if kind.is_doc_comment() {
-                    found = Some((index, kind, offset, len));
+                if raw == DOC_LINE_COMMENT as u16 || raw == DOC_COMMENT as u16 {
+                    found = Some((index, raw, offset, len));
                 }
             }
             rowan::NodeOrToken::Node(_) => break,
         }
         offset += len;
     }
-    let (index, kind, start, len) = found?;
-    child_token_at(node, index, kind, start, len)
+    let (index, raw, start, len) = found?;
+    child_token_at(node, index, SyntaxKind::from_raw(raw), start, len)
 }
 
 impl ClassDecl {
@@ -1100,7 +1123,16 @@ impl ThrowsClause {
 
 impl PrimitiveType {
     pub fn kind(&self) -> Option<SyntaxKind> {
-        first_token_kind_of(&self.syntax, SyntaxKind::is_primitive_type)
+        first_token_kind_of_raw(&self.syntax, |raw| {
+            raw == BOOLEAN_KW as u16
+                || raw == BYTE_KW as u16
+                || raw == SHORT_KW as u16
+                || raw == INT_KW as u16
+                || raw == LONG_KW as u16
+                || raw == CHAR_KW as u16
+                || raw == FLOAT_KW as u16
+                || raw == DOUBLE_KW as u16
+        })
     }
 }
 
@@ -1161,7 +1193,9 @@ impl TypeArguments {
 
 impl WildcardType {
     pub fn bound_kind(&self) -> Option<SyntaxKind> {
-        first_token_kind_of(&self.syntax, |k| matches!(k, EXTENDS_KW | SUPER_KW))
+        first_token_kind_of_raw(&self.syntax, |raw| {
+            raw == EXTENDS_KW as u16 || raw == SUPER_KW as u16
+        })
     }
 
     pub fn bound(&self) -> Option<Type> {
@@ -1203,11 +1237,11 @@ impl IfStmt {
     }
 
     pub fn then_branch(&self) -> Option<Stmt> {
-        child_before(&self.syntax, |k| k == ELSE_KW)
+        child_before_raw(&self.syntax, |raw| raw == ELSE_KW as u16)
     }
 
     pub fn else_branch(&self) -> Option<Stmt> {
-        child_after(&self.syntax, |k| k == ELSE_KW)
+        child_after_raw(&self.syntax, |raw| raw == ELSE_KW as u16)
     }
 }
 
@@ -1223,7 +1257,7 @@ impl WhileStmt {
 
 impl DoStmt {
     pub fn body(&self) -> Option<Stmt> {
-        child_before(&self.syntax, |k| k == WHILE_KW)
+        child_before_raw(&self.syntax, |raw| raw == WHILE_KW as u16)
     }
 
     pub fn condition(&self) -> Option<Expr> {
@@ -1241,16 +1275,17 @@ impl ForStmt {
         let mut offset = self.syntax.text_range().start();
         let mut semicolons = 0;
         for (index, element) in green.children().enumerate() {
-            let kind = SyntaxKind::from_raw(element.kind().0);
+            let raw = element.kind().0;
             let len = element.text_len();
             match element {
-                rowan::NodeOrToken::Token(_) if kind == SEMICOLON => {
+                rowan::NodeOrToken::Token(_) if raw == SEMICOLON as u16 => {
                     semicolons += 1;
                     if semicolons == 2 {
                         return None;
                     }
                 }
                 rowan::NodeOrToken::Node(_) if semicolons == 1 => {
+                    let kind = SyntaxKind::from_raw(raw);
                     if Expr::can_cast(kind)
                         && let Some(expr) = child_node_at(&self.syntax, index, kind, offset, len)
                     {
@@ -1269,7 +1304,7 @@ impl ForStmt {
     }
 
     pub fn body(&self) -> Option<Stmt> {
-        child_after(&self.syntax, |k| k == R_PAREN)
+        child_after_raw(&self.syntax, |raw| raw == R_PAREN as u16)
     }
 }
 
@@ -1291,15 +1326,19 @@ impl ForUpdate {
 
 impl ForeachStmt {
     pub fn variable(&self) -> Option<LocalVarDecl> {
-        child_before(&self.syntax, |k| k == COLON)
+        child_before_raw(&self.syntax, |raw| raw == COLON as u16)
     }
 
     pub fn iterable(&self) -> Option<Expr> {
-        child_between(&self.syntax, |k| k == COLON, |k| k == R_PAREN)
+        child_between_raw(
+            &self.syntax,
+            |raw| raw == COLON as u16,
+            |raw| raw == R_PAREN as u16,
+        )
     }
 
     pub fn body(&self) -> Option<Stmt> {
-        child_after(&self.syntax, |k| k == R_PAREN)
+        child_after_raw(&self.syntax, |raw| raw == R_PAREN as u16)
     }
 }
 
@@ -1509,11 +1548,11 @@ impl SynchronizedStmt {
 
 impl AssertStmt {
     pub fn condition(&self) -> Option<Expr> {
-        child_before(&self.syntax, |k| k == COLON)
+        child_before_raw(&self.syntax, |raw| raw == COLON as u16)
     }
 
     pub fn detail(&self) -> Option<Expr> {
-        child_after(&self.syntax, |k| k == COLON)
+        child_after_raw(&self.syntax, |raw| raw == COLON as u16)
     }
 }
 
@@ -1546,12 +1585,12 @@ impl Literal {
     }
 
     pub fn value(&self) -> LiteralValue {
-        let Some(tok) = self.token() else {
+        let green = self.syntax.green();
+        let Some((kind, text)) = first_green_token(&green) else {
             return LiteralValue::Invalid;
         };
-        let text = tok.text();
         let negated = self.is_negated();
-        match tok.kind() {
+        match kind {
             INT_LITERAL => literals::int_literal_value(text, negated)
                 .map_or(LiteralValue::Invalid, LiteralValue::Int),
             LONG_LITERAL => literals::long_literal_value(text, negated)
@@ -1591,7 +1630,8 @@ impl FieldAccess {
 
 impl StringTemplate {
     pub fn processor(&self) -> Option<Expr> {
-        child_before(&self.syntax, |k| k == DOT).filter(|_| has_child_token(&self.syntax, DOT))
+        child_before_raw(&self.syntax, |raw| raw == DOT as u16)
+            .filter(|_| has_child_token(&self.syntax, DOT))
     }
 
     pub fn fragment_tokens(&self) -> Vec<SyntaxToken> {
@@ -1613,24 +1653,26 @@ impl StringTemplate {
         let mut out: Vec<Option<Expr>> = Vec::new();
         let mut open = false;
         for (index, element) in green.children().enumerate() {
-            let kind = SyntaxKind::from_raw(element.kind().0);
+            let raw = element.kind().0;
             let len = element.text_len();
             match element {
-                rowan::NodeOrToken::Token(_) => match kind {
-                    TEMPLATE_BEGIN | TEMPLATE_MID => {
+                rowan::NodeOrToken::Token(_) => {
+                    if raw == TEMPLATE_BEGIN as u16 || raw == TEMPLATE_MID as u16 {
                         out.push(None);
                         open = true;
+                    } else if raw == TEMPLATE_END as u16 {
+                        open = false;
                     }
-                    TEMPLATE_END => open = false,
-                    _ => {}
-                },
+                }
                 rowan::NodeOrToken::Node(_) => {
                     if open
-                        && Expr::can_cast(kind)
                         && let Some(slot) = out.last_mut()
                         && slot.is_none()
                     {
-                        *slot = child_node_at(&self.syntax, index, kind, offset, len);
+                        let kind = SyntaxKind::from_raw(raw);
+                        if Expr::can_cast(kind) {
+                            *slot = child_node_at(&self.syntax, index, kind, offset, len);
+                        }
                     }
                 }
             }
@@ -1644,11 +1686,13 @@ impl StringTemplate {
         let mut texts: Vec<&str> = Vec::new();
         for element in green.children() {
             if let rowan::NodeOrToken::Token(token) = element {
-                let kind = SyntaxKind::from_raw(token.kind().0);
-                if matches!(
-                    kind,
-                    STRING_LITERAL | TEXT_BLOCK | TEMPLATE_BEGIN | TEMPLATE_MID | TEMPLATE_END
-                ) {
+                let raw = token.kind().0;
+                if raw == STRING_LITERAL as u16
+                    || raw == TEXT_BLOCK as u16
+                    || raw == TEMPLATE_BEGIN as u16
+                    || raw == TEMPLATE_MID as u16
+                    || raw == TEMPLATE_END as u16
+                {
                     texts.push(token.text());
                 }
             }
@@ -1689,8 +1733,11 @@ impl MethodCall {
     }
 
     pub fn is_constructor_invocation(&self) -> bool {
-        first_token_kind_of(&self.syntax, |k| {
-            matches!(k, IDENT | UNDERSCORE | THIS_KW | SUPER_KW)
+        first_token_kind_of_raw(&self.syntax, |raw| {
+            raw == IDENT as u16
+                || raw == UNDERSCORE as u16
+                || raw == THIS_KW as u16
+                || raw == SUPER_KW as u16
         })
         .is_some_and(|kind| matches!(kind, THIS_KW | SUPER_KW))
     }
@@ -1707,11 +1754,12 @@ impl NewExpr {
         let green = self.syntax.green();
         let mut offset = self.syntax.text_range().start();
         for (index, element) in green.children().enumerate() {
-            let kind = SyntaxKind::from_raw(element.kind().0);
+            let raw = element.kind().0;
             let len = element.text_len();
             match element {
-                rowan::NodeOrToken::Token(_) if kind == NEW_KW => return None,
+                rowan::NodeOrToken::Token(_) if raw == NEW_KW as u16 => return None,
                 rowan::NodeOrToken::Node(_) => {
+                    let kind = SyntaxKind::from_raw(raw);
                     if Expr::can_cast(kind) {
                         return child_node_at(&self.syntax, index, kind, offset, len);
                     }
@@ -1769,21 +1817,29 @@ impl ArrayInitializer {
 
 impl ArrayAccess {
     pub fn array(&self) -> Option<Expr> {
-        child_before(&self.syntax, |k| k == L_BRACK)
+        child_before_raw(&self.syntax, |raw| raw == L_BRACK as u16)
     }
 
     pub fn index(&self) -> Option<Expr> {
-        child_between(&self.syntax, |k| k == L_BRACK, |k| k == R_BRACK)
+        child_between_raw(
+            &self.syntax,
+            |raw| raw == L_BRACK as u16,
+            |raw| raw == R_BRACK as u16,
+        )
     }
 }
 
 impl CastExpr {
     pub fn ty(&self) -> Option<Type> {
-        child_between(&self.syntax, |k| k == L_PAREN, |k| k == R_PAREN)
+        child_between_raw(
+            &self.syntax,
+            |raw| raw == L_PAREN as u16,
+            |raw| raw == R_PAREN as u16,
+        )
     }
 
     pub fn expr(&self) -> Option<Expr> {
-        child_after(&self.syntax, |k| k == R_PAREN)
+        child_after_raw(&self.syntax, |raw| raw == R_PAREN as u16)
     }
 }
 
@@ -1806,21 +1862,21 @@ impl LambdaExpr {
     }
 
     pub fn body_block(&self) -> Option<Block> {
-        child_after(&self.syntax, |k| k == ARROW)
+        child_after_raw(&self.syntax, |raw| raw == ARROW as u16)
     }
 
     pub fn body_expr(&self) -> Option<Expr> {
-        child_after(&self.syntax, |k| k == ARROW)
+        child_after_raw(&self.syntax, |raw| raw == ARROW as u16)
     }
 }
 
 impl MethodRef {
     pub fn qualifier(&self) -> Option<Expr> {
-        child_before(&self.syntax, |k| k == COLON2)
+        child_before_raw(&self.syntax, |raw| raw == COLON2 as u16)
     }
 
     pub fn type_arguments(&self) -> Option<TypeArguments> {
-        child_after(&self.syntax, |k| k == COLON2)
+        child_after_raw(&self.syntax, |raw| raw == COLON2 as u16)
     }
 
     pub fn name(&self) -> Option<SyntaxToken> {
@@ -1828,13 +1884,21 @@ impl MethodRef {
         let mut offset = self.syntax.text_range().start();
         let mut after = false;
         for (index, element) in green.children().enumerate() {
-            let kind = SyntaxKind::from_raw(element.kind().0);
+            let raw = element.kind().0;
             let len = element.text_len();
-            if let rowan::NodeOrToken::Token(_) = element {
-                if kind == COLON2 {
+            if matches!(element, rowan::NodeOrToken::Token(_)) {
+                if raw == COLON2 as u16 {
                     after = true;
-                } else if after && matches!(kind, IDENT | UNDERSCORE | NEW_KW) {
-                    return child_token_at(&self.syntax, index, kind, offset, len);
+                } else if after
+                    && (raw == IDENT as u16 || raw == UNDERSCORE as u16 || raw == NEW_KW as u16)
+                {
+                    return child_token_at(
+                        &self.syntax,
+                        index,
+                        SyntaxKind::from_raw(raw),
+                        offset,
+                        len,
+                    );
                 }
             }
             offset += len;
@@ -1858,7 +1922,7 @@ impl ClassLiteral {
 }
 
 fn operator_kind(node: &SyntaxNode) -> Option<SyntaxKind> {
-    first_token_kind_of(node, is_operator)
+    first_token_kind_of_raw(node, is_operator_raw)
 }
 
 impl PrefixExpr {
@@ -1887,11 +1951,11 @@ impl BinaryExpr {
     }
 
     pub fn lhs(&self) -> Option<Expr> {
-        child_before(&self.syntax, is_operator)
+        child_before_raw(&self.syntax, is_operator_raw)
     }
 
     pub fn rhs(&self) -> Option<Expr> {
-        child_after(&self.syntax, is_operator)
+        child_after_raw(&self.syntax, is_operator_raw)
     }
 }
 
@@ -1901,39 +1965,43 @@ impl AssignExpr {
     }
 
     pub fn lhs(&self) -> Option<Expr> {
-        child_before(&self.syntax, is_operator)
+        child_before_raw(&self.syntax, is_operator_raw)
     }
 
     pub fn rhs(&self) -> Option<Expr> {
-        child_after(&self.syntax, is_operator)
+        child_after_raw(&self.syntax, is_operator_raw)
     }
 }
 
 impl ConditionalExpr {
     pub fn condition(&self) -> Option<Expr> {
-        child_before(&self.syntax, |k| k == QUESTION)
+        child_before_raw(&self.syntax, |raw| raw == QUESTION as u16)
     }
 
     pub fn then_expr(&self) -> Option<Expr> {
-        child_between(&self.syntax, |k| k == QUESTION, |k| k == COLON)
+        child_between_raw(
+            &self.syntax,
+            |raw| raw == QUESTION as u16,
+            |raw| raw == COLON as u16,
+        )
     }
 
     pub fn else_expr(&self) -> Option<Expr> {
-        child_after(&self.syntax, |k| k == COLON)
+        child_after_raw(&self.syntax, |raw| raw == COLON as u16)
     }
 }
 
 impl InstanceofExpr {
     pub fn expr(&self) -> Option<Expr> {
-        child_before(&self.syntax, |k| k == INSTANCEOF_KW)
+        child_before_raw(&self.syntax, |raw| raw == INSTANCEOF_KW as u16)
     }
 
     pub fn ty(&self) -> Option<Type> {
-        child_after(&self.syntax, |k| k == INSTANCEOF_KW)
+        child_after_raw(&self.syntax, |raw| raw == INSTANCEOF_KW as u16)
     }
 
     pub fn pattern(&self) -> Option<Pattern> {
-        child_after(&self.syntax, |k| k == INSTANCEOF_KW)
+        child_after_raw(&self.syntax, |raw| raw == INSTANCEOF_KW as u16)
     }
 }
 
