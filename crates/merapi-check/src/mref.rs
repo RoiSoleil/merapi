@@ -399,14 +399,14 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub(crate) fn may_be_bad_class(&self, t: &Type) -> bool {
-        self.may_be_bad_class_inner(t, &mut HashSet::new(), &mut HashSet::new())
+        self.may_be_bad_class_inner(t, &mut Vec::new(), &mut Vec::new())
     }
 
     fn may_be_bad_class_inner(
         &self,
         t: &Type,
-        seen_vars: &mut HashSet<TypeVarId>,
-        seen_caps: &mut HashSet<u64>,
+        seen_vars: &mut Vec<TypeVarId>,
+        seen_caps: &mut Vec<u64>,
     ) -> bool {
         match t {
             Type::Array(e) => self.may_be_bad_class_inner(e, seen_vars, seen_caps),
@@ -420,9 +420,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                         .is_some_and(|o| self.may_be_bad_class_inner(o, seen_vars, seen_caps))
             }
             Type::TypeVar(v) => {
-                if !seen_vars.insert(*v) {
+                if seen_vars.contains(v) {
                     return false;
                 }
+                seen_vars.push(*v);
                 match self.types().erasure(t).class_id() {
                     Some(c) if self.may_be_bad_class_head(c) => true,
                     _ => self
@@ -439,9 +440,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 Wildcard::Unbounded => false,
             },
             Type::Captured(cap) => {
-                if !seen_caps.insert(cap.id()) {
+                if seen_caps.contains(&cap.id()) {
                     return false;
                 }
+                seen_caps.push(cap.id());
                 self.may_be_bad_class_inner(cap.upper(), seen_vars, seen_caps)
                     || self.may_be_bad_class_inner(&cap.lower, seen_vars, seen_caps)
                     || cap.formal.is_some_and(|v| {
@@ -462,14 +464,19 @@ impl<'a, 'c> Attr<'a, 'c> {
             && (!model.is_completed(class) || model.completion_failed(class))
     }
 
-    fn cand_may_be_bad(&self, c: &Cand) -> bool {
-        c.bad_bound.is_some()
+    pub(crate) fn cand_may_be_bad(&self, c: &Cand) -> bool {
+        if let Some(cached) = c.may_be_bad.get() {
+            return cached;
+        }
+        let bad = c.bad_bound.is_some()
             || (c.bad_type_args.is_none()
                 && c.unerased_params
                     .as_deref()
                     .unwrap_or(&c.params)
                     .iter()
-                    .any(|t| self.may_contain_bad_class(t)))
+                    .any(|t| self.may_contain_bad_class(t)));
+        c.may_be_bad.set(Some(bad));
+        bad
     }
 
     fn may_contain_bad_class(&self, t: &Type) -> bool {
@@ -477,15 +484,15 @@ impl<'a, 'c> Attr<'a, 'c> {
             Type::Class(c) if c.args.is_empty() && c.outer.is_none() => {
                 self.may_contain_bad_class_head(c.class)
             }
-            _ => self.may_contain_bad_class_inner(t, &mut HashSet::new(), &mut HashSet::new()),
+            _ => self.may_contain_bad_class_inner(t, &mut Vec::new(), &mut Vec::new()),
         }
     }
 
     fn may_contain_bad_class_inner(
         &self,
         t: &Type,
-        seen_vars: &mut HashSet<TypeVarId>,
-        seen_caps: &mut HashSet<u64>,
+        seen_vars: &mut Vec<TypeVarId>,
+        seen_caps: &mut Vec<u64>,
     ) -> bool {
         match t {
             Type::Array(e) => self.may_contain_bad_class_inner(e, seen_vars, seen_caps),
@@ -499,9 +506,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                         .is_some_and(|o| self.may_contain_bad_class_inner(o, seen_vars, seen_caps))
             }
             Type::TypeVar(v) => {
-                if !seen_vars.insert(*v) {
+                if seen_vars.contains(v) {
                     return false;
                 }
+                seen_vars.push(*v);
                 match self.types().erasure(t).class_id() {
                     Some(c) if self.may_contain_bad_class_head(c) => true,
                     _ => self
@@ -518,9 +526,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 Wildcard::Unbounded => false,
             },
             Type::Captured(cap) => {
-                if !seen_caps.insert(cap.id()) {
+                if seen_caps.contains(&cap.id()) {
                     return false;
                 }
+                seen_caps.push(cap.id());
                 matches!(self.types().erasure(t).class_id(), Some(c) if self.may_contain_bad_class_head(c))
                     || self.may_contain_bad_class_inner(cap.upper(), seen_vars, seen_caps)
                     || self.may_contain_bad_class_inner(&cap.lower, seen_vars, seen_caps)
@@ -1274,7 +1283,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let prev = std::mem::replace(&mut self.select_super, superref);
         let (mut cands, hidden, cap) =
-            self.method_candidates_at(pos, CAPTURE_SITE, site, class, name, targs);
+            self.method_candidates_at_shared(pos, CAPTURE_SITE, site, class, name, targs);
         if cands.is_empty() && hidden.is_some_and(|h| h.flags.contains(Flags::PRIVATE)) {
             out.private = self.private_member_named(class, name);
         } else if cands.is_empty() {
@@ -1287,7 +1296,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let Some(c) = self.types().erasure(b).class_id() else {
                     continue;
                 };
-                let (mut found, _, _) = self.method_candidates_at(
+                let (mut found, _, _) = self.method_candidates_at_shared(
                     pos,
                     crate::resolve::CAPTURE_RECEIVER + 1 + i as u32,
                     b,
@@ -3746,6 +3755,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             method: Some(method),
             via: None,
             inaccessible: false,
+            may_be_bad: std::cell::Cell::new(None),
         };
         let phase = match lookup.phase {
             Phase::Basic => 1,
@@ -3921,7 +3931,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let prev = std::mem::replace(&mut self.select_super, matches!(q, Qual::Super(..)));
         let pos = start(m.syntax());
         let (cands, _, _) =
-            self.method_candidates_at(pos, CAPTURE_SITE, &site, class, &name, targs);
+            self.method_candidates_at_shared(pos, CAPTURE_SITE, &site, class, &name, targs);
         self.select_super = prev;
         single_exact(&cands, mt)
     }

@@ -45,10 +45,15 @@ pub enum FieldProblemKind {
     UndefinedField,
 }
 
-pub(crate) type CandidateCache = rustc_hash::FxHashMap<
-    (Type, ClassId, Symbol, Option<Vec<Type>>, bool),
-    (Rc<Vec<Cand>>, Option<Rc<HiddenCands>>),
->;
+type CachedCandidates = (Rc<Vec<Cand>>, Option<Rc<HiddenCands>>);
+type PlainCacheKey = (ClassId, ClassId, Symbol, Option<Vec<Type>>, bool);
+type FullCacheKey = (Type, ClassId, Symbol, Option<Vec<Type>>, bool);
+
+#[derive(Default)]
+pub(crate) struct CandidateCache {
+    plain: rustc_hash::FxHashMap<PlainCacheKey, CachedCandidates>,
+    full: rustc_hash::FxHashMap<FullCacheKey, CachedCandidates>,
+}
 
 fn ctor_symbol() -> Symbol {
     static INIT: std::sync::OnceLock<Symbol> = std::sync::OnceLock::new();
@@ -134,6 +139,7 @@ pub struct Cand {
     pub method: Option<MethodId>,
     pub via: Option<ClassId>,
     pub inaccessible: bool,
+    pub may_be_bad: std::cell::Cell<Option<bool>>,
 }
 
 #[derive(Clone, Debug)]
@@ -160,12 +166,53 @@ impl std::ops::DerefMut for CandidateVec {
     }
 }
 
+pub struct CandidateVecIntoIter {
+    owned: Option<std::vec::IntoIter<Cand>>,
+    shared: Option<(Rc<Vec<Cand>>, usize)>,
+}
+
+impl Iterator for CandidateVecIntoIter {
+    type Item = Cand;
+
+    fn next(&mut self) -> Option<Cand> {
+        if let Some(owned) = &mut self.owned {
+            return owned.next();
+        }
+        let (shared, index) = self.shared.as_mut()?;
+        let cand = shared.get(*index).cloned();
+        *index += 1;
+        cand
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        if let Some(owned) = &self.owned {
+            return owned.size_hint();
+        }
+        let Some((shared, index)) = &self.shared else {
+            return (0, Some(0));
+        };
+        let len = shared.len().saturating_sub(*index);
+        (len, Some(len))
+    }
+}
+
+impl ExactSizeIterator for CandidateVecIntoIter {}
+
 impl IntoIterator for CandidateVec {
     type Item = Cand;
-    type IntoIter = std::vec::IntoIter<Cand>;
+    type IntoIter = CandidateVecIntoIter;
 
     fn into_iter(self) -> Self::IntoIter {
-        Rc::unwrap_or_clone(self.0).into_iter()
+        match Rc::try_unwrap(self.0) {
+            Ok(vec) => CandidateVecIntoIter {
+                owned: Some(vec.into_iter()),
+                shared: None,
+            },
+            Err(shared) => CandidateVecIntoIter {
+                owned: None,
+                shared: Some((shared, 0)),
+            },
+        }
     }
 }
 
@@ -2161,6 +2208,7 @@ impl Attr<'_, '_> {
                 method: None,
                 via: None,
                 inaccessible: false,
+                may_be_bad: std::cell::Cell::new(None),
             };
         }
         let mut raw_site = None;
@@ -2352,6 +2400,7 @@ impl Attr<'_, '_> {
             method: None,
             via: None,
             inaccessible: false,
+            may_be_bad: std::cell::Cell::new(None),
         }
     }
 
@@ -2374,15 +2423,35 @@ impl Attr<'_, '_> {
             };
             return (Rc::new(cands), hidden.map(Rc::new));
         }
-        let key = (
-            site_ty.clone(),
-            site,
-            Symbol::intern(name),
-            targs.map(<[Type]>::to_vec),
-            self.select_super,
-        );
-        if let Some(found) = self.cx.candidates.borrow().get(&key) {
-            return found.clone();
+        let sym = Symbol::intern(name);
+        let targs_key = targs.map(<[Type]>::to_vec);
+        let plain = match site_ty {
+            Type::Class(c) if c.args.is_empty() && c.outer.is_none() => Some(c.class),
+            _ => None,
+        };
+        if let Some(plain) = plain {
+            let key = (plain, site, sym, targs_key, self.select_super);
+            if let Some(found_ref) = self.cx.candidates.borrow().plain.get(&key) {
+                return found_ref.clone();
+            }
+            let (cands, hidden) = match &base {
+                Some(base) => {
+                    let canonical = self.canonical_capture(base);
+                    self.method_candidates_uncached(&canonical, site, name, targs)
+                }
+                None => self.method_candidates_uncached(site_ty, site, name, targs),
+            };
+            let found = (Rc::new(cands), hidden.map(Rc::new));
+            self.cx
+                .candidates
+                .borrow_mut()
+                .plain
+                .insert(key, found.clone());
+            return found;
+        }
+        let key = (site_ty.clone(), site, sym, targs_key, self.select_super);
+        if let Some(found_ref) = self.cx.candidates.borrow().full.get(&key) {
+            return found_ref.clone();
         }
         let (cands, hidden) = match &base {
             Some(base) => {
@@ -2392,7 +2461,11 @@ impl Attr<'_, '_> {
             None => self.method_candidates_uncached(site_ty, site, name, targs),
         };
         let found = (Rc::new(cands), hidden.map(Rc::new));
-        self.cx.candidates.borrow_mut().insert(key, found.clone());
+        self.cx
+            .candidates
+            .borrow_mut()
+            .full
+            .insert(key, found.clone());
         found
     }
 
@@ -2407,6 +2480,17 @@ impl Attr<'_, '_> {
         (CandidateVec(cands), hidden.map(|h| (*h).clone()))
     }
 
+    pub(crate) fn method_candidates_shared(
+        &self,
+        site_ty: &Type,
+        site: ClassId,
+        name: &str,
+        targs: Option<&[Type]>,
+    ) -> (CandidateVec, Option<Rc<HiddenCands>>) {
+        let (cands, hidden) = self.method_candidates_cached(site_ty, site, name, targs);
+        (CandidateVec(cands), hidden)
+    }
+
     pub(crate) fn method_candidates_at(
         &self,
         pos: TextSize,
@@ -2416,16 +2500,30 @@ impl Attr<'_, '_> {
         name: &str,
         targs: Option<&[Type]>,
     ) -> (CandidateVec, Option<HiddenCands>, Type) {
+        let (cands, hidden, captured) =
+            self.method_candidates_at_shared(pos, role, site_ty, site, name, targs);
+        (cands, hidden.map(|h| (*h).clone()), captured)
+    }
+
+    pub(crate) fn method_candidates_at_shared(
+        &self,
+        pos: TextSize,
+        role: u32,
+        site_ty: &Type,
+        site: ClassId,
+        name: &str,
+        targs: Option<&[Type]>,
+    ) -> (CandidateVec, Option<Rc<HiddenCands>>, Type) {
         let Some(base) = self.member_site_base(site_ty) else {
-            let (cands, hidden) = self.method_candidates(site_ty, site, name, targs);
+            let (cands, hidden) = self.method_candidates_shared(site_ty, site, name, targs);
             return (cands, hidden, site_ty.clone());
         };
         let captured = self.mref_capture(pos, role, &base);
         if mentions_inference_state(&base) {
             let (cands, hidden) = self.method_candidates_uncached(&captured, site, name, targs);
-            return (CandidateVec(Rc::new(cands)), hidden, captured);
+            return (CandidateVec(Rc::new(cands)), hidden.map(Rc::new), captured);
         }
-        let (mut cands, mut hidden) = self.method_candidates(site_ty, site, name, targs);
+        let (mut cands, mut hidden) = self.method_candidates_shared(site_ty, site, name, targs);
         let Some(types) = self.types().mt else {
             return (cands, hidden, captured);
         };
@@ -2438,32 +2536,48 @@ impl Attr<'_, '_> {
             &mut to,
         );
         if !from.is_empty() {
+            let mentions = |t: &Type| from.iter().any(|f| crate::types::mentions_type(t, f));
             for c in Rc::make_mut(&mut cands.0) {
-                c.params = c
-                    .params
-                    .iter()
-                    .map(|p| types.subst(p, &from, &to))
-                    .collect();
-                c.ret = types.subst(&c.ret, &from, &to);
-                c.thrown = c
-                    .thrown
-                    .iter()
-                    .map(|t| types.subst(t, &from, &to))
-                    .collect();
-            }
-            if let Some(hidden) = &mut hidden {
-                for c in &mut hidden.cands {
+                if c.params.iter().any(&mentions) {
                     c.params = c
                         .params
                         .iter()
                         .map(|p| types.subst(p, &from, &to))
                         .collect();
+                }
+                if mentions(&c.ret) {
                     c.ret = types.subst(&c.ret, &from, &to);
+                }
+                if c.thrown.iter().any(&mentions) {
                     c.thrown = c
                         .thrown
                         .iter()
                         .map(|t| types.subst(t, &from, &to))
                         .collect();
+                }
+                c.may_be_bad.set(None);
+            }
+            if let Some(hidden) = &mut hidden {
+                let hidden = Rc::make_mut(hidden);
+                for c in &mut hidden.cands {
+                    if c.params.iter().any(&mentions) {
+                        c.params = c
+                            .params
+                            .iter()
+                            .map(|p| types.subst(p, &from, &to))
+                            .collect();
+                    }
+                    if mentions(&c.ret) {
+                        c.ret = types.subst(&c.ret, &from, &to);
+                    }
+                    if c.thrown.iter().any(&mentions) {
+                        c.thrown = c
+                            .thrown
+                            .iter()
+                            .map(|t| types.subst(t, &from, &to))
+                            .collect();
+                    }
+                    c.may_be_bad.set(None);
                 }
             }
         }
@@ -2541,7 +2655,7 @@ impl Attr<'_, '_> {
         let mut diag: Vec<Cand> = Vec::new();
         let mut out_diag: Vec<usize> = Vec::new();
         let mut diag_active = false;
-        let mut keys: rustc_hash::FxHashMap<(Vec<Type>, Symbol), Vec<usize>> = if multi {
+        let mut keys: rustc_hash::FxHashMap<Vec<Type>, Vec<usize>> = if multi {
             rustc_hash::FxHashMap::with_capacity_and_hasher(ids.len(), Default::default())
         } else {
             rustc_hash::FxHashMap::default()
@@ -2586,12 +2700,10 @@ impl Attr<'_, '_> {
                 continue;
             }
             let key = multi.then(|| {
-                let key: Vec<Type> = info
-                    .params
+                info.params
                     .iter()
                     .map(|p| self.types().member_erasure(site, id.class, p))
-                    .collect();
-                (key, info.name)
+                    .collect::<Vec<Type>>()
             });
             let same_key = key.as_ref().and_then(|key| {
                 keys.get(key).and_then(|indices| {
@@ -2845,8 +2957,7 @@ impl Attr<'_, '_> {
         let mut abstract_ok = rustc_hash::FxHashSet::default();
         let mut default_ok = rustc_hash::FxHashSet::default();
         let mut phase_abstract = true;
-        let mut chain = vec![site];
-        chain.extend(model.superclass_chain(site).ok()?);
+        let chain = std::iter::once(site).chain(model.superclass_chain(site).ok()?);
         for class in chain {
             let info = model.complete(class).ok()?;
             if !info.flags.intersects(Flags(
@@ -2854,12 +2965,7 @@ impl Attr<'_, '_> {
             )) {
                 phase_abstract = false;
             }
-            let direct: Vec<ClassId> = info
-                .interfaces
-                .iter()
-                .filter_map(|t| t.class_id())
-                .collect();
-            for iface in direct {
+            for iface in info.interfaces.iter().filter_map(|t| t.class_id()) {
                 let target = if phase_abstract {
                     &mut abstract_ok
                 } else {
@@ -2991,14 +3097,44 @@ impl Attr<'_, '_> {
             let (cands, hidden, _) = self.ctor_candidates_uncached(site_ty, class, targs);
             return (CandidateVec(Rc::new(cands)), hidden);
         }
-        let key = (
-            site_ty.clone(),
-            class,
-            ctor_symbol(),
-            targs.map(<[Type]>::to_vec),
-            self.select_super,
-        );
-        if let Some(found) = self.cx.candidates.borrow().get(&key) {
+        let sym = ctor_symbol();
+        let targs_key = targs.map(<[Type]>::to_vec);
+        let plain = match site_ty {
+            Type::Class(c) if c.args.is_empty() && c.outer.is_none() => Some(c.class),
+            _ => None,
+        };
+        if let Some(plain) = plain {
+            let key = (plain, class, sym, targs_key, self.select_super);
+            if let Some(found) = self.cx.candidates.borrow().plain.get(&key) {
+                return (
+                    CandidateVec(found.0.clone()),
+                    found.1.as_ref().map(|h| (**h).clone()),
+                );
+            }
+            let (cands, hidden, complete) = self.ctor_candidates_uncached(site_ty, class, targs);
+            let cacheable = complete
+                && !crate::enter::is_bad_class_file(self.model(), class)
+                && !crate::enter::is_erroneous_type(self.model(), site_ty)
+                && !targs.is_some_and(|ts| {
+                    ts.iter()
+                        .any(|t| crate::enter::is_erroneous_type(self.model(), t))
+                });
+            if !cacheable {
+                return (CandidateVec(Rc::new(cands)), hidden);
+            }
+            let found = (Rc::new(cands), hidden.map(Rc::new));
+            self.cx
+                .candidates
+                .borrow_mut()
+                .plain
+                .insert(key, found.clone());
+            return (
+                CandidateVec(found.0),
+                found.1.as_ref().map(|h| (**h).clone()),
+            );
+        }
+        let key = (site_ty.clone(), class, sym, targs_key, self.select_super);
+        if let Some(found) = self.cx.candidates.borrow().full.get(&key) {
             return (
                 CandidateVec(found.0.clone()),
                 found.1.as_ref().map(|h| (**h).clone()),
@@ -3016,7 +3152,11 @@ impl Attr<'_, '_> {
             return (CandidateVec(Rc::new(cands)), hidden);
         }
         let found = (Rc::new(cands), hidden.map(Rc::new));
-        self.cx.candidates.borrow_mut().insert(key, found.clone());
+        self.cx
+            .candidates
+            .borrow_mut()
+            .full
+            .insert(key, found.clone());
         (
             CandidateVec(found.0),
             found.1.as_ref().map(|h| (**h).clone()),

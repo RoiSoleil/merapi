@@ -74,13 +74,14 @@ fn selected_cand(
         method: base.method,
         via: base.via,
         inaccessible: base.inaccessible,
+        may_be_bad: std::cell::Cell::new(None),
     }
 }
 
 fn cand_from_method_type(base: &Cand, mt: &MethodType, unchecked: bool) -> Cand {
     selected_cand(
         base,
-        mt.params.iter().cloned().collect(),
+        Arc::from(mt.params.as_ref()),
         mt.ret.clone(),
         mt.throws.clone(),
         unchecked,
@@ -94,13 +95,8 @@ fn cand_from_owned_method_type(base: &Cand, mt: MethodType, unchecked: bool) -> 
         throws,
         ..
     } = mt;
-    selected_cand(
-        base,
-        original.iter().cloned().collect(),
-        ret,
-        throws,
-        unchecked,
-    )
+    let params: Arc<[Type]> = original.into();
+    selected_cand(base, params, ret, throws, unchecked)
 }
 
 pub(crate) fn capture_identity(t: &Type) -> bool {
@@ -991,11 +987,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             poly,
             forced,
         } = ctx;
-        let expected_missing = expected.as_ref().is_some_and(|t| {
-            crate::enter::is_erroneous_type(self.model(), t)
-                || crate::enter::mentions_unresolved_class(self.model(), t)
-                || self.may_be_bad_class(t)
-        });
+        let expected_missing = self.cx.sources.options.ecj.active
+            && expected.as_ref().is_some_and(|t| {
+                crate::enter::is_erroneous_type(self.model(), t)
+                    || crate::enter::mentions_unresolved_class(self.model(), t)
+                    || self.may_be_bad_class(t)
+            });
         let key = u32::from(call_at.range.start());
         let forced = match forced {
             None if !poly => self
@@ -1059,113 +1056,206 @@ impl<'a, 'c> Attr<'a, 'c> {
         if !self.cx.sources.options.ecj.active
             && !poly
             && targs.is_none()
-            && cands.len() == 1
             && cargs
                 .types
                 .iter()
                 .all(|t| matches!(t, ArgType::Standalone(_)))
-            && let Some(m) = cands[0].method
         {
-            let fast_target = if diamond.is_some() {
-                expected.is_none().then_some(Target::None)
-            } else if cands[0].infer {
-                let info = self.model().method(m);
-                let mentions = info.is_some_and(|info| self.mentions_method_tvar(&info.ret));
-                let top_level = info.is_some_and(|info| {
-                    matches!(&info.ret, Type::TypeVar(v) if matches!(
-                        self.model().type_var_info(*v).map(|i| i.owner),
-                        Some(merapi_model::TypeVarOwner::Method(_))
-                    ))
-                });
-                if !mentions || (expected.is_none() && !top_level) {
-                    Some(match &expected {
-                        Some(t) => Target::Assign(t),
-                        None => Target::None,
-                    })
-                } else {
-                    None
-                }
+            let nargs = cargs.types.len();
+            let fast_index = if cands.len() == 1 {
+                cands[0].method.is_some().then_some(0)
             } else {
-                None
-            };
-            if let Some(target) = fast_target {
-                for phase in Phase::ALL {
-                    if phase.varargs() && !cands[0].varargs {
+                let mut found = None;
+                let mut multiple_viable = false;
+                for (i, c) in cands.iter().enumerate() {
+                    if c.method.is_none() || c.bad_type_args.is_some() {
                         continue;
                     }
-                    let checked = match diamond {
-                        Some(c) => mt.check_diamond(
-                            c,
-                            diamond_outer.as_ref(),
-                            m,
-                            &cargs.types,
-                            phase,
-                            target,
-                        ),
-                        None => mt.check_method(site, m, &cargs.types, targs, phase, target),
-                    };
-                    let inst = match checked {
-                        Ok(inst) => inst,
-                        Err(_) => continue,
-                    };
-                    let phase_num = phase_number(phase);
-                    match inst {
-                        Instantiation::Done(i) => {
-                            let base = &cands[0];
-                            if self.resolved.is_some() {
-                                let cand = cand_from_method_type(base, &i.method_type, i.unchecked);
+                    let n = c.params.len();
+                    let viable = n == nargs || (c.varargs && n > 0 && nargs + 1 >= n);
+                    if viable {
+                        if found.is_some() {
+                            multiple_viable = true;
+                            break;
+                        }
+                        found = Some(i);
+                    }
+                }
+                if multiple_viable { None } else { found }
+            };
+            let fast_cand = fast_index.and_then(|i| cands.get(i));
+            if let Some(base) = fast_cand
+                && let Some(m) = base.method
+            {
+                let fast_target = if diamond.is_some() {
+                    expected.is_none().then_some(Target::None)
+                } else if base.infer {
+                    let info = self.model().method(m);
+                    let mentions = info.is_some_and(|info| self.mentions_method_tvar(&info.ret));
+                    let top_level = info.is_some_and(|info| {
+                        matches!(&info.ret, Type::TypeVar(v) if matches!(
+                            self.model().type_var_info(*v).map(|i| i.owner),
+                            Some(merapi_model::TypeVarOwner::Method(_))
+                        ))
+                    });
+                    if !mentions || (expected.is_none() && !top_level) {
+                        Some(match &expected {
+                            Some(t) => Target::Assign(t),
+                            None => Target::None,
+                        })
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some(target) = fast_target {
+                    for phase in Phase::ALL {
+                        if phase.varargs() && !base.varargs {
+                            continue;
+                        }
+                        let checked = match diamond {
+                            Some(c) => mt.check_diamond(
+                                c,
+                                diamond_outer.as_ref(),
+                                m,
+                                &cargs.types,
+                                phase,
+                                target,
+                            ),
+                            None => mt.check_method(site, m, &cargs.types, targs, phase, target),
+                        };
+                        let inst = match checked {
+                            Ok(inst) => inst,
+                            Err(_) => continue,
+                        };
+                        let phase_num = phase_number(phase);
+                        match inst {
+                            Instantiation::Done(i) => {
+                                if self.resolved.is_some() {
+                                    let cand =
+                                        cand_from_method_type(base, &i.method_type, i.unchecked);
+                                    self.reattribute_poly(
+                                        &cand,
+                                        phase_num,
+                                        cargs,
+                                        &i.poly_args,
+                                        i.nested(),
+                                        expected_missing,
+                                    );
+                                    if let Some(log) = self.resolved.as_mut() {
+                                        let mut i = *i;
+                                        i.logged_target = Some(expected.clone());
+                                        log.push((key, i));
+                                    }
+                                    return Outcome::Selected(cand, phase_num);
+                                }
+                                let Instantiated {
+                                    method_type,
+                                    unchecked,
+                                    poly_args,
+                                    nested,
+                                    ..
+                                } = *i;
+                                let cand =
+                                    cand_from_owned_method_type(base, method_type, unchecked);
                                 self.reattribute_poly(
                                     &cand,
                                     phase_num,
                                     cargs,
-                                    &i.poly_args,
-                                    i.nested(),
+                                    &poly_args,
+                                    nested.as_deref().unwrap_or(&[]),
                                     expected_missing,
                                 );
-                                if let Some(log) = self.resolved.as_mut() {
-                                    let mut i = *i;
-                                    i.logged_target = Some(expected.clone());
-                                    log.push((key, i));
-                                }
                                 return Outcome::Selected(cand, phase_num);
                             }
-                            let Instantiated {
-                                method_type,
-                                unchecked,
-                                poly_args,
-                                nested,
-                                ..
-                            } = *i;
-                            let cand = cand_from_owned_method_type(base, method_type, unchecked);
-                            self.reattribute_poly(
-                                &cand,
-                                phase_num,
-                                cargs,
-                                &poly_args,
-                                nested.as_deref().unwrap_or(&[]),
-                                expected_missing,
-                            );
-                            return Outcome::Selected(cand, phase_num);
-                        }
-                        Instantiation::Partial(p) => {
-                            let ret = p.return_type(mt);
-                            p.set_key(key);
-                            self.last_partial = Some(Rc::clone(&p));
-                            return Outcome::Partial(ret);
+                            Instantiation::Partial(p) => {
+                                let ret = p.return_type(mt);
+                                p.set_key(key);
+                                self.last_partial = Some(Rc::clone(&p));
+                                return Outcome::Partial(ret);
+                            }
                         }
                     }
                 }
             }
         }
-        let mut ids = Vec::with_capacity(cands.len());
+        let mut ids_storage = Vec::new();
+        let mut ids_inline = [MethodId {
+            class: ClassId::from_index(0),
+            index: 0,
+        }; 8];
+        let mut ids_len = 0usize;
+        let mut all_viable = true;
+        let nargs = cargs.types.len();
         for c in cands {
-            if let Some(m) = c.method {
-                ids.push(m);
+            let Some(m) = c.method else {
+                continue;
+            };
+            if ids_len < ids_inline.len() {
+                ids_inline[ids_len] = m;
+                ids_len += 1;
+            } else {
+                if ids_storage.is_empty() {
+                    ids_storage.extend_from_slice(&ids_inline);
+                }
+                ids_storage.push(m);
+            }
+            let n = c.params.len();
+            if !(n == nargs || (c.varargs && n > 0 && nargs + 1 >= n)) {
+                all_viable = false;
             }
         }
-        let mut res = match diamond {
-            Some(c) => mt.resolve_diamond(c, diamond_outer.as_ref(), &ids, &cargs.types),
-            None => mt.resolve_method(site, &ids, &cargs.types, targs),
+        let ids: &[MethodId] = if ids_storage.is_empty() {
+            &ids_inline[..ids_len]
+        } else {
+            &ids_storage
+        };
+        let resolve_ids = |viable: &[MethodId]| match diamond {
+            Some(c) => mt.resolve_diamond(c, diamond_outer.as_ref(), viable, &cargs.types),
+            None => mt.resolve_viable_method(site, ids, viable, &cargs.types, targs),
+        };
+        let mut res = if all_viable {
+            resolve_ids(ids)
+        } else {
+            let mut viable_storage = Vec::new();
+            let mut viable_inline = [MethodId {
+                class: ClassId::from_index(0),
+                index: 0,
+            }; 8];
+            let mut viable_len = 0usize;
+            for c in cands {
+                let Some(m) = c.method else {
+                    continue;
+                };
+                let n = c.params.len();
+                if !(n == nargs || (c.varargs && n > 0 && nargs + 1 >= n)) {
+                    continue;
+                }
+                if viable_len < viable_inline.len() {
+                    viable_inline[viable_len] = m;
+                    viable_len += 1;
+                } else {
+                    if viable_storage.is_empty() {
+                        viable_storage.extend_from_slice(&viable_inline);
+                    }
+                    viable_storage.push(m);
+                }
+            }
+            let viable_ids: &[MethodId] = if viable_storage.is_empty() {
+                &viable_inline[..viable_len]
+            } else {
+                &viable_storage
+            };
+            let attempt = resolve_ids(viable_ids);
+            if matches!(
+                attempt.selection,
+                Selection::Found(_) | Selection::Ambiguous(_)
+            ) {
+                attempt
+            } else {
+                resolve_ids(ids)
+            }
         };
         if diamond.is_none()
             && let Some(missing) =
@@ -1451,6 +1541,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         nested: &[(u32, merapi_types::Instantiated)],
         expected_missing: bool,
     ) {
+        if cargs.poly.is_empty() {
+            return;
+        }
         let mut installed = Vec::new();
         for (k, i) in nested {
             if let std::collections::hash_map::Entry::Vacant(v) = self.nested_insts.entry(*k) {

@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use merapi_model::{
@@ -2519,7 +2520,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let prev_super = std::mem::replace(&mut self.select_super, matches!(site, Site::Super));
         let (mut cands, mut hidden) = match &site {
             Site::Value(v) => {
-                let (cands, hidden, captured) = self.method_candidates_at(
+                let (cands, hidden, captured) = self.method_candidates_at_shared(
                     v.pos,
                     crate::resolve::CAPTURE_RECEIVER,
                     &site_ty,
@@ -2530,7 +2531,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 site_ty = captured;
                 (cands, hidden)
             }
-            _ => self.method_candidates(&site_ty, site_class, &name, targs.as_deref()),
+            _ => self.method_candidates_shared(&site_ty, site_class, &name, targs.as_deref()),
         };
         self.select_super = prev_super;
         let mut site_class = site_class;
@@ -2538,8 +2539,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mut outer_level = None;
         if cands.is_empty() && matches!(site, Site::Implicit) {
             for level in self.cx.outers.clone() {
-                let (found, h) =
-                    self.method_candidates(&level.this_type, level.class, &name, targs.as_deref());
+                let (found, h) = self.method_candidates_shared(
+                    &level.this_type,
+                    level.class,
+                    &name,
+                    targs.as_deref(),
+                );
                 if !found.is_empty() || h.is_some() {
                     cands = found;
                     hidden = h;
@@ -2555,12 +2560,16 @@ impl<'a, 'c> Attr<'a, 'c> {
             let member = |c: &crate::resolve::Cand| {
                 !c.flags.contains(Flags::PRIVATE) && !(c.is_static() && types.is_interface(c.owner))
             };
-            cands.retain(member);
-            if let Some(h) = &mut hidden {
-                h.cands.retain(member);
+            if cands.iter().any(|c| !member(c)) {
+                cands.retain(member);
             }
-            if hidden.as_ref().is_some_and(|h| h.cands.is_empty()) {
-                hidden = None;
+            if let Some(h) = &mut hidden {
+                if h.cands.iter().any(|c| !member(c)) {
+                    Rc::make_mut(h).cands.retain(member);
+                }
+                if h.cands.is_empty() {
+                    hidden = None;
+                }
             }
         }
         if let Site::Value(v) = &site
@@ -2577,7 +2586,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if c == site_class {
                     continue;
                 }
-                let (found, _, _) = self.method_candidates_at(
+                let (found, _, _) = self.method_candidates_at_shared(
                     v.pos,
                     crate::resolve::CAPTURE_RECEIVER + 1 + i as u32,
                     b,
@@ -2585,7 +2594,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     &name,
                     targs.as_deref(),
                 );
-                for mut f in found {
+                for f in found.iter() {
                     if intersection_members
                         && (f.flags.contains(Flags::PRIVATE)
                             || f.is_static() && self.types().is_interface(f.owner))
@@ -2603,6 +2612,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     });
                     match dup {
                         None => {
+                            let mut f = f.clone();
                             f.via = Some(c);
                             cands.push(f);
                         }
@@ -2611,6 +2621,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 && f.flags.contains(Flags::ABSTRACT)
                                 && self.more_specific_return(&f.ret, &cands[i].ret) =>
                         {
+                            let mut f = f.clone();
                             f.via = Some(c);
                             f.thrown = self
                                 .intersect_thrown(&cands[i].thrown, &f.thrown)
@@ -2660,18 +2671,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                         continue;
                     }
                     let (found, h) =
-                        self.method_candidates(&Type::class(c), c, &name, targs.as_deref());
+                        self.method_candidates_shared(&Type::class(c), c, &name, targs.as_deref());
                     if !on_demand
                         && hidden.is_none()
                         && let Some(h) = h
                     {
-                        hidden = Some(crate::resolve::HiddenCands {
+                        hidden = Some(Rc::new(crate::resolve::HiddenCands {
                             flags: h.flags,
                             cands: Vec::new(),
                             ecj_first: None,
-                        });
+                        }));
                     }
-                    for mut f in found {
+                    for f in found.iter() {
                         let importable = f.flags.contains(Flags::PUBLIC)
                             || !f.flags.contains(Flags::PRIVATE)
                                 && self.model().class_package(f.owner) == importing;
@@ -2687,6 +2698,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             site_class = c;
                             via_static_import = true;
                         }
+                        let mut f = f.clone();
                         f.via = Some(c);
                         cands.push(f);
                     }
@@ -2705,7 +2717,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.cx.sources.options.ecj.active
             && !cands.is_empty()
             && !cargs.has_poly()
-            && let Some(cand) = self.ecj_hidden_applies(hidden.as_ref(), &cands, &cargs.exprs)
+            && let Some(cand) = self.ecj_hidden_applies(hidden.as_deref(), &cands, &cargs.exprs)
         {
             let receiver = match &site {
                 Site::Value(v) => Some(v.ty.clone()),
@@ -2873,34 +2885,48 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.javac_recover_poly_args(&cargs);
             return Expr::error(pos);
         }
-        let combined_storage: Vec<crate::resolve::Cand> = match &hidden {
-            Some(hidden) if !self.cx.sources.options.ecj.active => {
-                let mut combined = hidden.cands.clone();
-                combined.extend(cands.iter().filter(|c| c.via.is_some()).cloned());
-                combined
-            }
-            _ => Vec::new(),
-        };
-        let diag_cands: &[crate::resolve::Cand] =
-            if hidden.is_some() && !self.cx.sources.options.ecj.active {
-                &combined_storage
+        let ecj_active = self.cx.sources.options.ecj.active;
+        let mut combined_storage: Vec<crate::resolve::Cand> = Vec::new();
+        let mut skip_bad = false;
+        if !ecj_active && let Some(h) = &hidden {
+            let may_be_bad = h.cands.iter().any(|c| self.cand_may_be_bad(c))
+                || cands
+                    .iter()
+                    .filter(|c| c.via.is_some())
+                    .any(|c| self.cand_may_be_bad(c));
+            if may_be_bad {
+                combined_storage.extend(h.cands.iter().cloned());
+                combined_storage.extend(cands.iter().filter(|c| c.via.is_some()).cloned());
             } else {
-                &cands
-            };
+                skip_bad = true;
+            }
+        }
+        let diag_cands: &[crate::resolve::Cand] = if hidden.is_some() && !ecj_active {
+            &combined_storage
+        } else {
+            &cands
+        };
         let use_infer =
             self.types().mt.is_some() && (cargs.has_poly() || cands.iter().any(|c| c.infer));
         let mut expected_saved = None;
-        let (mut cand, phase, args, arg_unchecked) = if use_infer {
-            if let Some(class) = self.bad_param_access(
-                diag_cands,
-                &cargs.exprs,
-                &cargs.poly,
-                &cargs.types,
-                &name,
-                site_class,
-                at,
-                at,
-            ) {
+        let (mut cand, phase, args, arg_unchecked): (
+            std::borrow::Cow<'_, crate::resolve::Cand>,
+            u8,
+            Vec<Expr>,
+            Option<bool>,
+        ) = if use_infer {
+            if !skip_bad
+                && let Some(class) = self.bad_param_access(
+                    diag_cands,
+                    &cargs.exprs,
+                    &cargs.poly,
+                    &cargs.types,
+                    &name,
+                    site_class,
+                    at,
+                    at,
+                )
+            {
                 self.bad_arg_types.insert(pos, Type::class(class));
                 return Expr::error(pos);
             }
@@ -2920,7 +2946,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 at,
                 self.span_at(pos, node),
             ) {
-                crate::infer::Outcome::Selected(c, p) => (c, p, cargs.exprs, None),
+                crate::infer::Outcome::Selected(c, p) => {
+                    (std::borrow::Cow::Owned(c), p, cargs.exprs, None)
+                }
                 crate::infer::Outcome::Partial(ty) => {
                     let receiver = match site {
                         Site::Value(v) => Some(v),
@@ -2932,16 +2960,18 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         } else {
             let args = cargs.exprs;
-            if let Some(class) = self.bad_param_access(
-                diag_cands,
-                &args,
-                &[],
-                &cargs.types,
-                &name,
-                site_class,
-                at,
-                at,
-            ) {
+            if !skip_bad
+                && let Some(class) = self.bad_param_access(
+                    diag_cands,
+                    &args,
+                    &[],
+                    &cargs.types,
+                    &name,
+                    site_class,
+                    at,
+                    at,
+                )
+            {
                 self.bad_arg_types.insert(pos, Type::class(class));
                 return Expr::error(pos);
             }
@@ -3046,12 +3076,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                     return Expr::error(pos);
                 }
             };
-            let cand = cands[index].clone();
+            let mut cand = std::borrow::Cow::Borrowed(&cands[index]);
             if cand.infer {
                 self.needs_inference(node, "generic method calls without explicit type arguments");
                 return Expr::error(pos);
             }
-            let mut cand = cand;
             let arg_unchecked = args.iter().enumerate().any(|(i, a)| {
                 if !a.ty.is_reference() {
                     return false;
@@ -3067,6 +3096,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             });
             let unchecked = cand.unchecked_targs || arg_unchecked;
             if unchecked {
+                let cand = cand.to_mut();
                 cand.ret = self.types().erasure(&cand.ret);
                 cand.thrown = cand
                     .thrown
@@ -3380,7 +3410,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let args = if polymorphic {
             let (params, ret) = self.polymorphic_signature(&cand, &args, node);
             param_types = params.into();
-            cand.ret = ret;
+            cand.to_mut().ret = ret;
             args
         } else {
             if self.inaccessible_varargs(&cand, phase, args_node.as_ref(), pos, None) {
@@ -3467,7 +3497,6 @@ impl<'a, 'c> Attr<'a, 'c> {
                 None,
             );
         }
-        let thrown = std::mem::take(&mut cand.thrown);
         if is_static && matches!(site, Site::Value(_)) && self.types().is_interface(cand.owner) {
             let shown = self.types().class_symbol(cand.owner);
             let call_at = match self
@@ -3493,6 +3522,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                     .sources
                     .record_ecj_capture(self.cx.scope.file_index, u32::from(pos), &keys);
             }
+            let thrown = match &mut cand {
+                std::borrow::Cow::Owned(c) => std::mem::take(&mut c.thrown),
+                std::borrow::Cow::Borrowed(c) => c.thrown.clone(),
+            };
             let mut call = Expr::new(
                 ExprKind::Invoke {
                     kind,
@@ -3596,6 +3629,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .sources
                 .record_ecj_capture(self.cx.scope.file_index, u32::from(pos), &keys);
         }
+        let thrown = match &mut cand {
+            std::borrow::Cow::Owned(c) => std::mem::take(&mut c.thrown),
+            std::borrow::Cow::Borrowed(c) => c.thrown.clone(),
+        };
         let mut out = Expr::new(
             ExprKind::Invoke {
                 kind,
@@ -5476,6 +5513,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             method: Some(method),
             via: None,
             inaccessible: false,
+            may_be_bad: std::cell::Cell::new(None),
         };
         let mvars: Vec<TypeVarId> = info.type_params.to_vec();
         let mut seen = HashSet::new();

@@ -399,6 +399,7 @@ errors/abstract-same-signature-different-erasure
 errors/access-protected
 errors/already-defined
 errors/ambiguous
+errors/ambiguous-arity-scope-order
 errors/ambiguous-functional-args
 errors/ambiguous-static-import-field
 errors/annotated-type-qualifier

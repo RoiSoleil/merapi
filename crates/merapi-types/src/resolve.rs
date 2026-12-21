@@ -3053,9 +3053,20 @@ impl Types<'_> {
         args: &[ArgType],
         type_args: Option<&[Type]>,
     ) -> Resolution {
+        self.resolve_viable_method(site, candidates, candidates, args, type_args)
+    }
+
+    pub fn resolve_viable_method(
+        &self,
+        site: &Type,
+        scope: &[MethodId],
+        viable: &[MethodId],
+        args: &[ArgType],
+        type_args: Option<&[Type]>,
+    ) -> Resolution {
         let sigs: Vec<Option<CallSig<'_>>> =
-            candidates.iter().map(|&m| self.call_sig(site, m)).collect();
-        self.resolve_sigs(site, candidates, &sigs, args, type_args)
+            viable.iter().map(|&m| self.call_sig(site, m)).collect();
+        self.resolve_sigs(site, scope, viable, &sigs, args, type_args)
     }
 
     pub fn resolve_diamond(
@@ -3070,12 +3081,13 @@ impl Types<'_> {
             .map(|&m| self.diamond_sig(class, m, outer))
             .collect();
         let site = self.declared_type(class);
-        self.resolve_sigs(&site, ctors, &sigs, args, None)
+        self.resolve_sigs(&site, ctors, ctors, &sigs, args, None)
     }
 
     fn resolve_sigs(
         &self,
         site: &Type,
+        scope: &[MethodId],
         candidates: &[MethodId],
         sigs: &[Option<CallSig<'_>>],
         args: &[ArgType],
@@ -3133,7 +3145,7 @@ impl Types<'_> {
                 1 => Best::WrongMth,
                 _ => Best::WrongMths,
             };
-            sort_scope_order(candidates, &mut applicable);
+            sort_scope_order(scope, &mut applicable);
             for m in applicable.iter().copied() {
                 best = if best.is_error() {
                     Best::Found(m)
@@ -3194,7 +3206,7 @@ impl Types<'_> {
                         v.push(c.method);
                     }
                 }
-                sort_scope_order(candidates, &mut v);
+                sort_scope_order(scope, &mut v);
                 v.reverse();
                 Selection::Inapplicable(v)
             }
@@ -3450,9 +3462,9 @@ impl Types<'_> {
     }
 }
 
-fn sort_scope_order(candidates: &[MethodId], methods: &mut [MethodId]) {
+fn sort_scope_order(scope: &[MethodId], methods: &mut [MethodId]) {
     methods.sort_by_key(|m| {
-        let rank = candidates
+        let rank = scope
             .iter()
             .position(|c| c.class == m.class)
             .unwrap_or(usize::MAX);
