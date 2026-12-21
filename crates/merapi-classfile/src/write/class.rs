@@ -1,5 +1,5 @@
 use crate::write::WriteError;
-use crate::write::code::{CodeBuilder, MethodContext};
+use crate::write::code::{CodeBuilder, CodeScratch, MethodContext};
 use crate::write::model::{
     Attr, Put, put_annotations, put_element_value, put_module, put_type_annotations, put_u2_list,
 };
@@ -147,11 +147,18 @@ impl ClassBuilder {
 
     pub fn to_bytes(&mut self) -> Result<Vec<u8>, WriteError> {
         let mut body = Rec::new(4096, None);
+        let mut scratch = CodeScratch::default();
         let bootstrap_at = self.bootstrap_insert();
-        self.put_members(&mut body)?;
-        put_class_attributes(&mut body, &self.attributes, bootstrap_at, &mut self.pool)?;
+        self.put_members(&mut body, &mut scratch)?;
+        put_class_attributes(
+            &mut body,
+            &self.attributes,
+            bootstrap_at,
+            &mut self.pool,
+            &mut scratch,
+        )?;
         self.check_pool()?;
-        let mut out = Vec::with_capacity(body.len() + 64 * self.pool.len() + 10);
+        let mut out = Vec::with_capacity(10 + self.pool.encoded_len() + body.len());
         self.put_header(&mut out);
         self.pool.write_to(&mut out);
         out.extend_from_slice(&body);
@@ -161,11 +168,18 @@ impl ClassBuilder {
     pub fn begin_javac_order(&mut self, generated: u16) -> Result<JavacOrderWriter, WriteError> {
         let order = JavacOrder::new(&self.pool, generated);
         let mut body = Rec::new(4096, Some(order));
+        let mut scratch = CodeScratch::default();
         let bootstrap_at = self.bootstrap_insert();
-        self.put_members(&mut body)?;
+        self.put_members(&mut body, &mut scratch)?;
         let count = self.attributes.len() + usize::from(bootstrap_at.is_some());
         let count_at = body.len();
-        put_class_attributes(&mut body, &self.attributes, bootstrap_at, &mut self.pool)?;
+        put_class_attributes(
+            &mut body,
+            &self.attributes,
+            bootstrap_at,
+            &mut self.pool,
+            &mut scratch,
+        )?;
         Ok(JavacOrderWriter {
             body,
             count_at,
@@ -178,8 +192,9 @@ impl ClassBuilder {
         mut w: JavacOrderWriter,
         extra: &[Attr],
     ) -> Result<Vec<u8>, WriteError> {
+        let mut scratch = CodeScratch::default();
         for a in extra {
-            put_attribute(&mut w.body, a, &mut self.pool, None)?;
+            put_attribute(&mut w.body, a, &mut self.pool, None, &mut scratch)?;
         }
         let count = w.count + extra.len();
         let count = u16::try_from(count).map_err(|_| WriteError::TooMany("attributes"))?;
@@ -192,7 +207,7 @@ impl ClassBuilder {
         if order.overflowed() {
             return Err(WriteError::PoolOverflow);
         }
-        let mut out = Vec::with_capacity(body.len() + 64 * self.pool.len() + 10);
+        let mut out = Vec::with_capacity(10 + order.encoded_pool_len() + body.len());
         self.put_header(&mut out);
         order.write_pool(&self.pool, &mut out);
         out.extend_from_slice(&body);
@@ -229,7 +244,7 @@ impl ClassBuilder {
         out.u2(self.major_version);
     }
 
-    fn put_members(&mut self, body: &mut Rec) -> Result<(), WriteError> {
+    fn put_members(&mut self, body: &mut Rec, scratch: &mut CodeScratch) -> Result<(), WriteError> {
         let pool = &mut self.pool;
         body.u2(self.access_flags);
         body.cp(pool, self.this_class, RefKind::Plain);
@@ -241,7 +256,7 @@ impl ClassBuilder {
             body.u2(f.access_flags);
             body.cp(pool, f.name, RefKind::Plain);
             body.cp(pool, f.descriptor, RefKind::Descriptor);
-            put_attributes(body, &f.attributes, pool, None)?;
+            put_attributes(body, &f.attributes, pool, None, scratch)?;
         }
         body.len_u2(self.methods.len(), "methods")?;
         let mut desc_buf = Vec::new();
@@ -260,7 +275,7 @@ impl ClassBuilder {
                 is_init,
                 descriptor: std::borrow::Cow::Borrowed(&desc_buf),
             };
-            put_attributes(body, &m.attributes, pool, Some(&ctx))?;
+            put_attributes(body, &m.attributes, pool, Some(&ctx), scratch)?;
         }
         Ok(())
     }
@@ -271,10 +286,11 @@ pub(crate) fn put_attributes(
     attrs: &[Attr],
     pool: &mut ConstantPoolBuilder,
     ctx: Option<&MethodContext>,
+    scratch: &mut CodeScratch,
 ) -> Result<(), WriteError> {
     out.len_u2(attrs.len(), "attributes")?;
     for a in attrs {
-        put_attribute(out, a, pool, ctx)?;
+        put_attribute(out, a, pool, ctx, scratch)?;
     }
     Ok(())
 }
@@ -284,6 +300,7 @@ fn put_class_attributes(
     attrs: &[Attr],
     bootstrap_at: Option<usize>,
     pool: &mut ConstantPoolBuilder,
+    scratch: &mut CodeScratch,
 ) -> Result<(), WriteError> {
     out.len_u2(
         attrs.len() + usize::from(bootstrap_at.is_some()),
@@ -291,12 +308,12 @@ fn put_class_attributes(
     )?;
     for (i, a) in attrs.iter().enumerate() {
         if bootstrap_at == Some(i) {
-            put_attribute(out, &Attr::BootstrapMethods, pool, None)?;
+            put_attribute(out, &Attr::BootstrapMethods, pool, None, scratch)?;
         }
-        put_attribute(out, a, pool, None)?;
+        put_attribute(out, a, pool, None, scratch)?;
     }
     if bootstrap_at == Some(attrs.len()) {
-        put_attribute(out, &Attr::BootstrapMethods, pool, None)?;
+        put_attribute(out, &Attr::BootstrapMethods, pool, None, scratch)?;
     }
     Ok(())
 }
@@ -306,6 +323,7 @@ fn put_attribute(
     attr: &Attr,
     pool: &mut ConstantPoolBuilder,
     ctx: Option<&MethodContext>,
+    scratch: &mut CodeScratch,
 ) -> Result<(), WriteError> {
     let name = match attr {
         Attr::Raw { name, .. } => *name,
@@ -323,7 +341,7 @@ fn put_attribute(
         | Attr::NestHost(i) => out.cp(pool, *i, RefKind::Plain),
         Attr::Code(code) => {
             let ctx = ctx.ok_or(WriteError::MisplacedAttribute("Code"))?;
-            code.encode(pool, ctx, out)?;
+            code.encode(pool, ctx, out, scratch)?;
         }
         Attr::Exceptions(v)
         | Attr::ModulePackages(v)
@@ -387,7 +405,7 @@ fn put_attribute(
             for c in components {
                 out.cp(pool, c.name, RefKind::Plain);
                 out.cp(pool, c.descriptor, RefKind::Descriptor);
-                put_attributes(out, &c.attributes, pool, None)?;
+                put_attributes(out, &c.attributes, pool, None, scratch)?;
             }
         }
         Attr::Raw { data, .. } => out.extend_from_slice(data),

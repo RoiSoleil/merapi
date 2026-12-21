@@ -1,3 +1,4 @@
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use merapi_check::ir::MemberRef;
@@ -5,7 +6,7 @@ use merapi_classfile::method_handle_kind;
 use merapi_classfile::write::ConstantPoolBuilder;
 use merapi_model::Model;
 use merapi_span::Symbol;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHasher};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Member {
@@ -40,17 +41,29 @@ pub(crate) struct Bsm {
 #[derive(Default)]
 pub struct Bsms {
     list: Vec<Bsm>,
-    index: FxHashMap<Bsm, u16>,
+    heads: FxHashMap<u64, u32>,
+    next: Vec<u32>,
 }
 
 impl Bsms {
     pub(crate) fn index(&mut self, bsm: Bsm) -> u16 {
-        if let Some(&i) = self.index.get(&bsm) {
-            return i;
+        let mut hasher = FxHasher::default();
+        bsm.hash(&mut hasher);
+        let hash = hasher.finish();
+        let mut current = self.heads.get(&hash).copied();
+        while let Some(i) = current {
+            if self.list[i as usize] == bsm {
+                return i.min(0xFFFF) as u16;
+            }
+            let n = self.next[i as usize];
+            current = (n != u32::MAX).then_some(n);
         }
         let i = self.list.len().min(0xFFFF) as u16;
-        self.list.push(bsm.clone());
-        self.index.insert(bsm, i);
+        let head = self.heads.get(&hash).copied().unwrap_or(u32::MAX);
+        let index = self.list.len() as u32;
+        self.list.push(bsm);
+        self.next.push(head);
+        self.heads.insert(hash, index);
         i
     }
 

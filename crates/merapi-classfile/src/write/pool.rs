@@ -53,6 +53,26 @@ impl PoolEntry {
     pub fn is_wide(&self) -> bool {
         matches!(self, PoolEntry::Long(_) | PoolEntry::Double(_))
     }
+
+    pub(crate) fn encoded_len(&self) -> usize {
+        match self {
+            PoolEntry::Utf8(b) => 3 + b.len(),
+            PoolEntry::Integer(_) | PoolEntry::Float(_) => 5,
+            PoolEntry::Long(_) | PoolEntry::Double(_) => 9,
+            PoolEntry::Class(_)
+            | PoolEntry::String(_)
+            | PoolEntry::MethodType(_)
+            | PoolEntry::Module(_)
+            | PoolEntry::Package(_) => 3,
+            PoolEntry::Fieldref(..)
+            | PoolEntry::Methodref(..)
+            | PoolEntry::InterfaceMethodref(..)
+            | PoolEntry::NameAndType(..)
+            | PoolEntry::Dynamic(..)
+            | PoolEntry::InvokeDynamic(..) => 5,
+            PoolEntry::MethodHandle(..) => 4,
+        }
+    }
 }
 
 #[inline]
@@ -68,6 +88,21 @@ fn mutf8(s: &str) -> Cow<'_, [u8]> {
     let mut b = Vec::with_capacity(bytes.len());
     encode_mutf8(s, &mut b);
     Cow::Owned(b)
+}
+
+fn mutf8_utf16_len(units: &[u16]) -> usize {
+    units
+        .iter()
+        .map(|&u| {
+            if u != 0 && u < 0x80 {
+                1
+            } else if u < 0x800 {
+                2
+            } else {
+                3
+            }
+        })
+        .sum()
 }
 
 #[derive(Clone, Copy, Default)]
@@ -358,7 +393,7 @@ impl ConstantPoolBuilder {
         }
         let mut b = Vec::with_capacity(bytes.len());
         encode_mutf8(s, &mut b);
-        self.utf8_bytes(&b)
+        self.utf8_vec(b)
     }
 
     pub fn utf8_static(&mut self, s: &'static str) -> u16 {
@@ -378,6 +413,14 @@ impl ConstantPoolBuilder {
             Some(i) => i,
             None => self.push_new(PoolEntry::Utf8(mutf8.into()), hash),
         }
+    }
+
+    fn utf8_vec(&mut self, mutf8: Vec<u8>) -> u16 {
+        let hash = hash_parts(crate::constant::tag::UTF8, 0, &mutf8);
+        if let Some(i) = self.find_utf8_hashed(&mutf8, hash) {
+            return i;
+        }
+        self.push_new(PoolEntry::Utf8(mutf8.into_boxed_slice()), hash)
     }
 
     fn find_utf8(&self, mutf8: &[u8]) -> Option<u16> {
@@ -458,6 +501,22 @@ impl ConstantPoolBuilder {
         let index = self.reserve();
         let Err(hash) = utf8 else { unreachable!() };
         let n = self.push_new(PoolEntry::Utf8(name.into()), hash);
+        self.fill(index, make(n))
+    }
+
+    fn named_vec(&mut self, name: Vec<u8>, make: fn(u16) -> PoolEntry) -> u16 {
+        let hash = hash_parts(crate::constant::tag::UTF8, 0, &name);
+        if let Some(n) = self.find_utf8_hashed(&name, hash) {
+            let entry = make(n);
+            let hash = hash_entry(&entry);
+            if let Some(i) = self.index.find(&self.entries, hash, |e| *e == entry) {
+                return i;
+            }
+            let index = self.reserve();
+            return self.fill_hashed(index, entry, hash);
+        }
+        let index = self.reserve();
+        let n = self.push_new(PoolEntry::Utf8(name.into_boxed_slice()), hash);
         self.fill(index, make(n))
     }
 
@@ -586,15 +645,15 @@ impl ConstantPoolBuilder {
     }
 
     pub fn string_utf16(&mut self, units: &[u16]) -> u16 {
-        let mut b = Vec::with_capacity(units.len());
+        let mut b = Vec::with_capacity(mutf8_utf16_len(units));
         encode_mutf8_utf16(units, &mut b);
-        self.named(&b, PoolEntry::String)
+        self.named_vec(b, PoolEntry::String)
     }
 
     pub fn utf8_utf16(&mut self, units: &[u16]) -> u16 {
-        let mut b = Vec::with_capacity(units.len());
+        let mut b = Vec::with_capacity(mutf8_utf16_len(units));
         encode_mutf8_utf16(units, &mut b);
-        self.utf8_bytes(&b)
+        self.utf8_vec(b)
     }
 
     pub fn name_and_type(&mut self, name: &str, descriptor: &str) -> u16 {
@@ -687,7 +746,14 @@ impl ConstantPoolBuilder {
         if let Some(&i) = self.bootstrap_map.get(&key) {
             return i;
         }
-        self.push_bootstrap(method_handle, arguments.to_vec())
+        if self.bootstrap.len() >= 0xFFFF {
+            self.overflow = true;
+            return 0;
+        }
+        let i = self.bootstrap.len() as u16;
+        self.bootstrap_map.insert(key, i);
+        self.bootstrap.push((method_handle, arguments.to_vec()));
+        i
     }
 
     pub fn push_bootstrap(&mut self, method_handle: u16, arguments: Vec<u16>) -> u16 {
@@ -788,6 +854,14 @@ impl ConstantPoolBuilder {
             }
             _ => None,
         }
+    }
+
+    pub(crate) fn encoded_len(&self) -> usize {
+        self.entries
+            .iter()
+            .flatten()
+            .map(PoolEntry::encoded_len)
+            .sum()
     }
 
     pub fn write_to(&self, out: &mut Vec<u8>) {

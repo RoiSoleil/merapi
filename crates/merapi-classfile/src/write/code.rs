@@ -162,6 +162,39 @@ pub struct CodeBuilder {
     pub compress_catch_table: bool,
 }
 
+#[derive(Default)]
+pub(crate) struct CodeScratch {
+    item_pos: Vec<u32>,
+    label_pos: Vec<u32>,
+    wide: Vec<bool>,
+    seen: Vec<u8>,
+    work: Vec<(usize, u32)>,
+    table: Vec<(u16, u16, u16, u16)>,
+    handler_pcs: Vec<u16>,
+    widened: Vec<usize>,
+    initial: Vec<RT>,
+    locals_buf: Vec<RT>,
+    stack_buf: Vec<RT>,
+}
+
+impl CodeScratch {
+    fn trim_large(&mut self) {
+        let bytes = self.item_pos.capacity() * std::mem::size_of::<u32>()
+            + self.label_pos.capacity() * std::mem::size_of::<u32>()
+            + self.wide.capacity().div_ceil(8)
+            + self.seen.capacity()
+            + self.work.capacity() * std::mem::size_of::<(usize, u32)>()
+            + self.table.capacity() * std::mem::size_of::<(u16, u16, u16, u16)>()
+            + self.handler_pcs.capacity() * std::mem::size_of::<u16>()
+            + self.widened.capacity() * std::mem::size_of::<usize>()
+            + (self.initial.capacity() + self.locals_buf.capacity() + self.stack_buf.capacity())
+                * std::mem::size_of::<RT>();
+        if bytes > 8192 {
+            *self = CodeScratch::default();
+        }
+    }
+}
+
 pub(crate) struct MethodContext<'a> {
     pub this_class: u16,
     pub access_flags: u16,
@@ -174,6 +207,26 @@ struct Layout {
     label_pos: Vec<u32>,
     wide: Vec<bool>,
     len: u32,
+    simple: bool,
+}
+
+#[derive(Clone, Copy)]
+struct SimpleStack {
+    depth: u32,
+    max: u32,
+    done: bool,
+    valid: bool,
+}
+
+impl SimpleStack {
+    fn new() -> SimpleStack {
+        SimpleStack {
+            depth: 0,
+            max: 0,
+            done: false,
+            valid: true,
+        }
+    }
 }
 
 const UNBOUND: u32 = u32::MAX;
@@ -300,7 +353,7 @@ impl CodeBuilder {
     }
 
     pub fn op(&mut self, op: Opcode) {
-        self.emit(Insn::Op(op));
+        self.items.push(Item::Insn(Insn::Op(op)));
     }
 
     pub fn branch(&mut self, opcode: Opcode, target: Label) {
@@ -327,11 +380,13 @@ impl CodeBuilder {
     }
 
     pub fn constant(&mut self, opcode: Opcode, index: u16) {
-        self.emit(Insn::Constant { opcode, index });
+        self.items
+            .push(Item::Insn(Insn::Constant { opcode, index }));
     }
 
     pub fn ldc(&mut self, index: u16) {
-        self.emit(Insn::Ldc { index, wide: false });
+        self.items
+            .push(Item::Insn(Insn::Ldc { index, wide: false }));
     }
 
     pub fn ldc2(&mut self, index: u16) {
@@ -344,8 +399,8 @@ impl CodeBuilder {
                 let op = Opcode::from_u8((Opcode::Iconst0.code() as i32 + v) as u8);
                 self.op(op.unwrap_or(Opcode::Nop));
             }
-            -128..=127 => self.emit(Insn::Bipush(v as i8)),
-            -32768..=32767 => self.emit(Insn::Sipush(v as i16)),
+            -128..=127 => self.items.push(Item::Insn(Insn::Bipush(v as i8))),
+            -32768..=32767 => self.items.push(Item::Insn(Insn::Sipush(v as i16))),
             _ => {
                 let i = pool.integer(v);
                 self.ldc(i);
@@ -451,11 +506,18 @@ impl CodeBuilder {
         self.items.is_empty()
     }
 
-    fn layout(&self) -> Result<Layout, WriteError> {
+    fn layout(&self, scratch: &mut CodeScratch) -> Result<Layout, WriteError> {
         let n = self.items.len();
-        let mut wide = vec![false; n];
-        let mut item_pos = vec![0u32; n];
-        let mut label_pos = vec![UNBOUND; self.next_label as usize];
+        let mut wide = std::mem::take(&mut scratch.wide);
+        let mut item_pos = std::mem::take(&mut scratch.item_pos);
+        let mut label_pos = std::mem::take(&mut scratch.label_pos);
+        wide.clear();
+        wide.resize(n, false);
+        item_pos.clear();
+        item_pos.resize(n, 0);
+        label_pos.clear();
+        label_pos.resize(self.next_label as usize, UNBOUND);
+        let mut simple = self.handlers.is_empty();
         loop {
             let mut pos: u64 = 0;
             for (k, item) in self.items.iter().enumerate() {
@@ -468,6 +530,16 @@ impl CodeBuilder {
                         *slot = item_pos[k];
                     }
                     Item::Insn(i) => {
+                        if simple
+                            && matches!(
+                                i,
+                                Insn::Branch { .. }
+                                    | Insn::TableSwitch { .. }
+                                    | Insn::LookupSwitch { .. }
+                            )
+                        {
+                            simple = false;
+                        }
                         pos += insn_size(i, item_pos[k], wide[k]) as u64;
                         if pos > 0xFFFF {
                             return Err(WriteError::CodeTooLarge);
@@ -481,6 +553,7 @@ impl CodeBuilder {
                     label_pos,
                     wide,
                     len: pos as u32,
+                    simple,
                 });
             }
             let mut changed = false;
@@ -507,12 +580,19 @@ impl CodeBuilder {
                     label_pos,
                     wide,
                     len: pos as u32,
+                    simple,
                 });
             }
         }
     }
 
-    fn emit_code(&self, lay: &Layout, out: &mut Vec<u8>) -> Result<(), WriteError> {
+    fn emit_code(
+        &self,
+        lay: &Layout,
+        out: &mut Vec<u8>,
+        pool: &mut ConstantPoolBuilder,
+        simple_stack: &mut Option<SimpleStack>,
+    ) -> Result<(), WriteError> {
         let start = out.len();
         for (k, item) in self.items.iter().enumerate() {
             let Item::Insn(insn) = item else { continue };
@@ -669,6 +749,34 @@ impl CodeBuilder {
                     }
                 }
             }
+            if let Some(s) = simple_stack.as_mut()
+                && !s.done
+            {
+                match Self::stack_delta(insn, pool) {
+                    Ok((pop, push)) => {
+                        if s.depth < pop as u32 {
+                            s.valid = false;
+                            s.done = true;
+                        } else {
+                            s.depth = s.depth - pop as u32 + push as u32;
+                            s.max = s.max.max(s.depth);
+                            let unconditional = match insn {
+                                Insn::Op(op)
+                                | Insn::Local { opcode: op, .. }
+                                | Insn::Branch { opcode: op, .. } => op.is_unconditional(),
+                                _ => false,
+                            };
+                            if unconditional {
+                                s.done = true;
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        s.valid = false;
+                        s.done = true;
+                    }
+                }
+            }
         }
         debug_assert_eq!((out.len() - start) as u32, lay.len);
         Ok(())
@@ -723,6 +831,7 @@ impl CodeBuilder {
         &self,
         pool: &mut ConstantPoolBuilder,
         lay: &Layout,
+        scratch: &mut CodeScratch,
     ) -> Result<u16, WriteError> {
         let n = self.items.len();
         let target = |l: &Label| -> Result<usize, WriteError> {
@@ -757,9 +866,12 @@ impl CodeBuilder {
             }
             return u16::try_from(max).map_err(|_| WriteError::TooMany("stack slots"));
         }
-        let mut seen = vec![0u8; n];
-        let mut work: Vec<(usize, u32)> =
-            Vec::with_capacity(self.items.len().clamp(1, 64) + self.handlers.len());
+        scratch.seen.clear();
+        scratch.seen.resize(n, 0);
+        let seen = &mut scratch.seen;
+        let work = &mut scratch.work;
+        work.clear();
+        work.reserve(self.items.len().clamp(1, 64) + self.handlers.len());
         work.push((0, 0));
         for h in &self.handlers {
             work.push((target(&h.handler)?, 1));
@@ -883,18 +995,29 @@ impl CodeBuilder {
         pool: &mut ConstantPoolBuilder,
         ctx: &MethodContext,
         out: &mut Rec,
+        scratch: &mut CodeScratch,
     ) -> Result<(), WriteError> {
-        let lay = self.layout()?;
+        let lay = self.layout(scratch)?;
         let header = out.len();
         out.u2(0);
         out.u2(0);
         out.u4(0);
         let code_start = out.len();
-        self.emit_code(&lay, out)?;
+        let mut simple_stack = if self.max_stack.is_none() && lay.simple {
+            Some(SimpleStack::new())
+        } else {
+            None
+        };
+        self.emit_code(&lay, out, pool, &mut simple_stack)?;
         let code_len = out.len() - code_start;
         let max_stack = match self.max_stack {
             Some(v) => v,
-            None => self.compute_max_stack(pool, &lay)?,
+            None => match simple_stack {
+                Some(s) if s.valid => {
+                    u16::try_from(s.max).map_err(|_| WriteError::TooMany("stack slots"))?
+                }
+                _ => self.compute_max_stack(pool, &lay, scratch)?,
+            },
         };
         let max_locals = match self.max_locals {
             Some(v) => v,
@@ -903,7 +1026,20 @@ impl CodeBuilder {
         out[header..header + 2].copy_from_slice(&max_stack.to_be_bytes());
         out[header + 2..header + 4].copy_from_slice(&max_locals.to_be_bytes());
         out[header + 4..header + 8].copy_from_slice(&(code_len as u32).to_be_bytes());
-        let mut table = Vec::with_capacity(self.handlers.len());
+        scratch.widened.clear();
+        if lay.wide.iter().any(|&w| w) {
+            for (k, item) in self.items.iter().enumerate() {
+                if lay.wide[k]
+                    && matches!(item, Item::Insn(Insn::Branch { opcode, .. }) if opcode.is_conditional_branch())
+                {
+                    scratch.widened.push(k);
+                }
+            }
+        }
+        let widened = &scratch.widened[..];
+        let table = &mut scratch.table;
+        table.clear();
+        table.reserve(self.handlers.len());
         for h in &self.handlers {
             let start = to_u16(lay.pos(h.start)?)?;
             let end = to_u16(lay.pos(h.end)?)?;
@@ -911,31 +1047,22 @@ impl CodeBuilder {
             table.push((start, end, handler, h.catch_type));
         }
         if self.compress_catch_table {
-            let handler_pcs: Vec<u16> = table.iter().map(|t| t.2).collect();
+            let pcs = &mut scratch.handler_pcs;
+            pcs.clear();
+            pcs.extend(table.iter().map(|t| t.2));
+            let pcs = &*pcs;
             table.retain(|&(s, e, _, _)| {
-                s != e && !(u32::from(s) + 1 == u32::from(e) && handler_pcs.contains(&s))
+                s != e && !(u32::from(s) + 1 == u32::from(e) && pcs.contains(&s))
             });
         }
+        let table = &*table;
         out.len_u2(table.len(), "exception handlers")?;
-        for &(start, end, handler, catch_type) in &table {
+        for &(start, end, handler, catch_type) in table {
             out.u2(start);
             out.u2(end);
             out.u2(handler);
             out.cp(pool, catch_type, RefKind::Plain);
         }
-        let widened: Vec<usize> = if lay.wide.iter().any(|&w| w) {
-            self.items
-                .iter()
-                .enumerate()
-                .filter(|(k, item)| {
-                    lay.wide[*k]
-                        && matches!(item, Item::Insn(Insn::Branch { opcode, .. }) if opcode.is_conditional_branch())
-                })
-                .map(|(k, _)| k)
-                .collect()
-        } else {
-            Vec::new()
-        };
         let mut first_stack_map = true;
         out.len_u2(self.attributes.len(), "code attributes")?;
         for a in &self.attributes {
@@ -980,9 +1107,19 @@ impl CodeBuilder {
                     }
                 }
                 CodeAttr::StackMapTable(frames) => {
-                    let insert = if first_stack_map { &widened[..] } else { &[] };
+                    let insert = if first_stack_map { widened } else { &[] };
                     first_stack_map = false;
-                    self.encode_stack_map(frames, insert, &lay, pool, ctx, out)?;
+                    self.encode_stack_map(
+                        frames,
+                        insert,
+                        &lay,
+                        pool,
+                        ctx,
+                        out,
+                        &mut scratch.initial,
+                        &mut scratch.locals_buf,
+                        &mut scratch.stack_buf,
+                    )?;
                 }
                 CodeAttr::RuntimeVisibleTypeAnnotations(v)
                 | CodeAttr::RuntimeInvisibleTypeAnnotations(v) => {
@@ -1000,6 +1137,16 @@ impl CodeBuilder {
             let len = out.len() - at - 4;
             out[at..at + 4].copy_from_slice(&(len as u32).to_be_bytes());
         }
+        let Layout {
+            item_pos,
+            label_pos,
+            wide,
+            ..
+        } = lay;
+        scratch.item_pos = item_pos;
+        scratch.label_pos = label_pos;
+        scratch.wide = wide;
+        scratch.trim_large();
         Ok(())
     }
 
@@ -1032,6 +1179,7 @@ impl CodeBuilder {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn encode_stack_map(
         &self,
         frames: &[Frame],
@@ -1040,6 +1188,9 @@ impl CodeBuilder {
         pool: &mut ConstantPoolBuilder,
         ctx: &MethodContext,
         out: &mut Rec,
+        initial_buf: &mut Vec<RT>,
+        locals_buf: &mut Vec<RT>,
+        stack_buf: &mut Vec<RT>,
     ) -> Result<(), WriteError> {
         let sorted = {
             let mut prev = 0u32;
@@ -1119,25 +1270,29 @@ impl CodeBuilder {
                         }
                     }
                     FrameSpec::Full { locals, stack } | FrameSpec::Auto { locals, stack } => {
-                        put_full(
-                            out,
-                            pool,
-                            delta,
-                            &Self::resolve_all(locals, lay)?,
-                            &Self::resolve_all(stack, lay)?,
-                        )?;
+                        Self::resolve_into(locals, lay, locals_buf)?;
+                        Self::resolve_into(stack, lay, stack_buf)?;
+                        put_full(out, pool, delta, locals_buf, stack_buf)?;
                     }
                 }
             }
             return Ok(());
         }
-        let initial = initial_locals(pool, ctx)?;
+        initial_buf.clear();
+        initial_locals_into(pool, ctx, initial_buf)?;
         if widened.is_empty() {
             out.len_u2(frames.len(), "stack map frames")?;
             let mut prev: i64 = -1;
-            let mut prev_locals = initial;
-            let mut locals_buf: Vec<RT> = Vec::with_capacity(prev_locals.len().max(8));
-            let mut stack_buf: Vec<RT> = Vec::with_capacity(8);
+            let mut prev_locals = std::mem::take(initial_buf);
+            locals_buf.clear();
+            let need_locals = prev_locals.len().max(8);
+            if locals_buf.capacity() < need_locals {
+                locals_buf.reserve(need_locals - locals_buf.capacity());
+            }
+            stack_buf.clear();
+            if stack_buf.capacity() < 8 {
+                stack_buf.reserve(8 - stack_buf.capacity());
+            }
             for item in ordered {
                 let (pos, spec) = item?;
                 let delta = pos as i64 - prev - 1;
@@ -1149,13 +1304,13 @@ impl CodeBuilder {
                 larval(out, pool, pos);
                 let (full, use_prev) = match spec {
                     FrameSpec::Auto { locals, stack } => {
-                        Self::resolve_into(locals, lay, &mut locals_buf)?;
-                        Self::resolve_into(stack, lay, &mut stack_buf)?;
+                        Self::resolve_into(locals, lay, locals_buf)?;
+                        Self::resolve_into(stack, lay, stack_buf)?;
                         (false, false)
                     }
                     FrameSpec::Full { locals, stack } => {
-                        Self::resolve_into(locals, lay, &mut locals_buf)?;
-                        Self::resolve_into(stack, lay, &mut stack_buf)?;
+                        Self::resolve_into(locals, lay, locals_buf)?;
+                        Self::resolve_into(stack, lay, stack_buf)?;
                         (true, false)
                     }
                     FrameSpec::Same { .. } => {
@@ -1187,22 +1342,25 @@ impl CodeBuilder {
                         (false, false)
                     }
                 };
-                let locals: &[RT] = if use_prev { &prev_locals } else { &locals_buf };
+                let locals: &[RT] = if use_prev { &prev_locals } else { locals_buf };
                 if full {
-                    put_full(out, pool, delta, locals, &stack_buf)?;
+                    put_full(out, pool, delta, locals, stack_buf)?;
                 } else {
-                    put_compact(out, pool, delta, &prev_locals, locals, &stack_buf)?;
+                    put_compact(out, pool, delta, &prev_locals, locals, stack_buf)?;
                 }
                 if !use_prev {
-                    std::mem::swap(&mut prev_locals, &mut locals_buf);
+                    std::mem::swap(&mut prev_locals, locals_buf);
                 }
             }
+            *initial_buf = prev_locals;
             return Ok(());
         }
         let mut states: Vec<(u32, bool, Vec<RT>, Vec<RT>)> = Vec::with_capacity(frames.len());
         for item in ordered {
             let (pos, spec) = item?;
-            let prev_locals = states.last().map_or(initial.as_slice(), |s| s.2.as_slice());
+            let prev_locals = states
+                .last()
+                .map_or(initial_buf.as_slice(), |s| s.2.as_slice());
             let (full, locals, stack) = match spec {
                 FrameSpec::Auto { locals, stack } => (
                     false,
@@ -1244,13 +1402,14 @@ impl CodeBuilder {
             if states.iter().any(|s| s.0 == at) {
                 continue;
             }
-            let (locals, stack) = self.state_after_branch(k, &states, &initial, lay, pool, ctx)?;
+            let (locals, stack) =
+                self.state_after_branch(k, &states, initial_buf, lay, pool, ctx)?;
             let i = states.partition_point(|s| s.0 < at);
             states.insert(i, (at, false, locals, stack));
         }
         out.len_u2(states.len(), "stack map frames")?;
         let mut prev: i64 = -1;
-        let mut prev_locals: &[RT] = &initial;
+        let mut prev_locals: &[RT] = initial_buf;
         for (pos, full, locals, stack) in &states {
             let delta = *pos as i64 - prev - 1;
             if delta < 0 {
@@ -1687,6 +1846,16 @@ pub(crate) fn initial_locals(
     pool: &mut ConstantPoolBuilder,
     ctx: &MethodContext,
 ) -> Result<Vec<RT>, WriteError> {
+    let mut v = Vec::new();
+    initial_locals_into(pool, ctx, &mut v)?;
+    Ok(v)
+}
+
+fn initial_locals_into(
+    pool: &mut ConstantPoolBuilder,
+    ctx: &MethodContext,
+    v: &mut Vec<RT>,
+) -> Result<(), WriteError> {
     let desc = JavaStr::from_bytes(&ctx.descriptor)
         .to_str()
         .ok_or(WriteError::BadDescriptor)?;
@@ -1695,7 +1864,7 @@ pub(crate) fn initial_locals(
     if b.first() != Some(&b'(') {
         return Err(WriteError::BadDescriptor);
     }
-    let mut v = Vec::new();
+    v.clear();
     if ctx.access_flags & access::STATIC == 0 {
         let is_object = pool.class_name_at(ctx.this_class) == Some(b"java/lang/Object");
         if ctx.is_init && !is_object {
@@ -1732,7 +1901,7 @@ pub(crate) fn initial_locals(
     if i != b.len() {
         return Err(WriteError::BadDescriptor);
     }
-    Ok(v)
+    Ok(())
 }
 
 #[inline]

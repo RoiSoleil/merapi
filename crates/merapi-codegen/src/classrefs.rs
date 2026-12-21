@@ -114,16 +114,38 @@ impl<'a, 'm> ClassRefs<'a, 'm> {
         }
     }
 
+    #[inline]
     pub fn visit(&self, pool: &mut ConstantPoolBuilder, e: &Expr, seen: &mut ConstRefs) {
-        if let Some((field, simple)) = Self::field_ref(e) {
-            if seen.insert((*field, simple)) && !self.replaced(e) {
-                self.reference(pool, e);
-            }
-            return;
-        }
         match &e.kind {
-            ExprKind::Field { receiver, .. } if e.constant.is_some() => {
-                self.put_type(pool, &receiver.ty)
+            ExprKind::StaticField { .. } | ExprKind::Field { .. } => {
+                if e.constant.is_some() {
+                    self.visit_inner(pool, e, seen);
+                }
+            }
+            ExprKind::Binary { .. }
+            | ExprKind::RefCompare { .. }
+            | ExprKind::CondAnd(..)
+            | ExprKind::CondOr(..)
+            | ExprKind::Conditional { .. }
+            | ExprKind::Unary { .. }
+            | ExprKind::Not(_)
+            | ExprKind::CheckCast(_)
+            | ExprKind::Convert { .. }
+            | ExprKind::StringConcat(_) => self.visit_inner(pool, e, seen),
+            _ => {}
+        }
+    }
+
+    fn visit_inner(&self, pool: &mut ConstantPoolBuilder, e: &Expr, seen: &mut ConstRefs) {
+        match &e.kind {
+            ExprKind::StaticField { .. } | ExprKind::Field { .. } if e.constant.is_some() => {
+                if let Some((field, simple)) = Self::field_ref(e) {
+                    if seen.insert((*field, simple)) && !self.replaced(e) {
+                        self.reference(pool, e);
+                    }
+                } else if let ExprKind::Field { receiver, .. } = &e.kind {
+                    self.put_type(pool, &receiver.ty);
+                }
             }
             ExprKind::Binary { lhs, rhs, .. }
             | ExprKind::RefCompare { lhs, rhs, .. }

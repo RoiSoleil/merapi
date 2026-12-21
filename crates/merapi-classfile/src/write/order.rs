@@ -101,6 +101,7 @@ pub(crate) struct JavacOrder {
     order: Vec<u16>,
     next: u32,
     queue: VecDeque<u16>,
+    encoded: usize,
     pub(crate) references: Vec<ClassReference>,
 }
 
@@ -108,13 +109,17 @@ impl JavacOrder {
     pub(crate) fn new(pool: &ConstantPoolBuilder, generated: u16) -> JavacOrder {
         let generated = generated.max(1);
         let mut references = Vec::with_capacity(pool.len());
+        let mut encoded = 0;
         for i in 1..generated {
-            match pool.get(i) {
-                Some(PoolEntry::Class(n)) => references.push(ClassReference::Name(*n)),
-                Some(PoolEntry::NameAndType(_, d)) | Some(PoolEntry::MethodType(d)) => {
-                    references.push(ClassReference::Descriptor(*d))
+            if let Some(e) = pool.get(i) {
+                encoded += e.encoded_len();
+                match e {
+                    PoolEntry::Class(n) => references.push(ClassReference::Name(*n)),
+                    PoolEntry::NameAndType(_, d) | PoolEntry::MethodType(d) => {
+                        references.push(ClassReference::Descriptor(*d))
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
         }
         JavacOrder {
@@ -123,6 +128,7 @@ impl JavacOrder {
             order: Vec::with_capacity(pool.len().saturating_sub(generated as usize) + 16),
             next: generated as u32,
             queue: VecDeque::with_capacity(16),
+            encoded,
             references,
         }
     }
@@ -141,7 +147,13 @@ impl JavacOrder {
         if self.map.len() <= old as usize {
             self.map.resize(pool.len().max(old as usize + 1), 0);
         }
-        let wide = pool.get(old).is_some_and(PoolEntry::is_wide);
+        let wide = match pool.get(old) {
+            Some(e) => {
+                self.encoded += e.encoded_len();
+                e.is_wide()
+            }
+            None => false,
+        };
         self.map[old as usize] = self.next.min(0xFFFF) as u16;
         self.next += if wide { 2 } else { 1 };
         self.order.push(old);
@@ -223,6 +235,10 @@ impl JavacOrder {
 
     pub(crate) fn overflowed(&self) -> bool {
         self.next > 0xFFFF
+    }
+
+    pub(crate) fn encoded_pool_len(&self) -> usize {
+        self.encoded
     }
 
     pub(crate) fn write_pool(&self, pool: &ConstantPoolBuilder, out: &mut Vec<u8>) {

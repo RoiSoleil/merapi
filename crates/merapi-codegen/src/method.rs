@@ -4,8 +4,8 @@ use merapi_classfile::Opcode;
 use merapi_classfile::array_type;
 use merapi_classfile::method_handle_kind;
 use merapi_classfile::write::{
-    CodeAttr, CodeBuilder, ConstantPoolBuilder, FrameSpec, Insn, Label, LocalKind, LocalVar as Lvt,
-    LocalVarTarget, TargetInfo,
+    CodeAttr, CodeBuilder, ConstantPoolBuilder, Frame, FrameSpec, Insn, Label, LocalKind,
+    LocalVar as Lvt, LocalVarTarget, TargetInfo,
 };
 use merapi_model::{Model, PrimitiveType, Type};
 use merapi_span::{SourceFile, Symbol, TextSize};
@@ -236,25 +236,51 @@ impl PendingCode {
     pub fn resolve(mut self, pool: &mut ConstantPoolBuilder, model: &Model) -> CodeBuilder {
         let frames = std::mem::take(&mut self.frames);
         let mut last_unset = vec![true; self.strict_fields.len()];
-        for (label, _, locals, stack, unset) in frames {
-            let larval = !self.strict_fields.is_empty()
-                && locals.contains(&VT::UninitThis)
-                && unset != last_unset;
-            let fields = larval.then(|| {
-                self.strict_fields
-                    .iter()
-                    .zip(&unset)
-                    .filter(|(_, u)| **u)
-                    .map(|(f, _)| pool.name_and_type(f.name.as_str(), f.descriptor.as_str()))
-                    .collect::<Vec<u16>>()
-            });
-            if larval {
-                last_unset = unset;
+        if !frames.is_empty() {
+            let at = self
+                .code
+                .attributes
+                .iter()
+                .position(|a| matches!(a, CodeAttr::StackMapTable(_)));
+            match at {
+                Some(at) => {
+                    if let CodeAttr::StackMapTable(v) = &mut self.code.attributes[at] {
+                        v.reserve(frames.len());
+                    }
+                }
+                None => self
+                    .code
+                    .attributes
+                    .push(CodeAttr::StackMapTable(Vec::with_capacity(frames.len()))),
             }
-            let locals = locals.iter().map(|v| v.to_vtype(pool)).collect();
-            let stack = stack.iter().map(|v| v.to_vtype(pool)).collect();
-            self.code
-                .frame_unset(label, FrameSpec::Auto { locals, stack }, fields);
+            let at = at.unwrap_or(self.code.attributes.len() - 1);
+            let strict_fields = &self.strict_fields;
+            let CodeAttr::StackMapTable(target) = &mut self.code.attributes[at] else {
+                unreachable!()
+            };
+            for (label, _, locals, stack, unset) in frames {
+                let larval = !strict_fields.is_empty()
+                    && locals.contains(&VT::UninitThis)
+                    && unset != last_unset;
+                let fields = larval.then(|| {
+                    strict_fields
+                        .iter()
+                        .zip(&unset)
+                        .filter(|(_, u)| **u)
+                        .map(|(f, _)| pool.name_and_type(f.name.as_str(), f.descriptor.as_str()))
+                        .collect::<Vec<u16>>()
+                });
+                if larval {
+                    last_unset = unset;
+                }
+                let locals = locals.iter().map(|v| v.to_vtype(pool)).collect();
+                let stack = stack.iter().map(|v| v.to_vtype(pool)).collect();
+                target.push(Frame {
+                    label,
+                    spec: FrameSpec::Auto { locals, stack },
+                    unset: fields,
+                });
+            }
         }
         let mut at = self
             .code
@@ -841,6 +867,16 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
+    fn record_annos_here(&mut self, e: &Expr) {
+        if e.annos.is_empty() {
+            self.fresh.clear();
+            self.flush_goto();
+            return;
+        }
+        let at = self.here();
+        self.record_annos(e, at);
+    }
+
     fn slot(&self, id: LocalId) -> u16 {
         self.tables
             .last()
@@ -1160,10 +1196,14 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             return;
         }
         let line = self.line_of(pos);
-        if let Some(last) = self.lines.last()
-            && last.2 == self.insns
-        {
-            self.lines.pop();
+        if self.lines.last().is_some_and(|l| l.2 == self.insns) {
+            let len = self.lines.len();
+            if len >= 2 && self.lines[len - 2].1 == line {
+                self.lines.pop();
+            } else if let Some(last) = self.lines.last_mut() {
+                last.1 = line;
+            }
+            return;
         }
         if self.lines.last().is_none_or(|l| l.1 != line) {
             let label = self.code.here();
@@ -1195,7 +1235,18 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn op(&mut self, op: Opcode, pop: usize, push: Option<VT>) {
-        self.emit(Insn::Op(op), pop, push);
+        if !self.alive {
+            return;
+        }
+        self.flush_goto();
+        self.mark_line();
+        self.code.op(op);
+        self.fresh.clear();
+        self.insns += 1;
+        self.state.pop(pop);
+        if let Some(vt) = push {
+            self.state.push(vt);
+        }
     }
 
     fn here(&mut self) -> Label {
@@ -1207,6 +1258,34 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn frame_here(&mut self, label: Label) {
+        if self.frames.last().is_some_and(|f| f.1 == self.insns) {
+            let frames = &mut self.frames;
+            let lvar = &self.lvar;
+            let state = &self.state;
+            let last = frames.last_mut().unwrap();
+            last.2.clear();
+            let mut slot = 0;
+            while slot < lvar.len() {
+                match &lvar[slot] {
+                    Some(vt) if state.is_defined(slot) => {
+                        last.2.push(vt.clone());
+                        slot += if vt.is_wide() { 2 } else { 1 };
+                    }
+                    _ => {
+                        last.2.push(VT::Top);
+                        slot += 1;
+                    }
+                }
+            }
+            while last.2.last() == Some(&VT::Top) {
+                last.2.pop();
+            }
+            last.3.clear();
+            last.3.extend_from_slice(&state.stack);
+            last.4.clear();
+            last.4.extend_from_slice(&state.unset);
+            return;
+        }
         let mut locals = Vec::with_capacity(self.lvar.len());
         let mut slot = 0;
         while slot < self.lvar.len() {
@@ -1226,14 +1305,6 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
         let stack = self.state.stack.clone();
         let unset = self.state.unset.clone();
-        if let Some(last) = self.frames.last_mut()
-            && last.1 == self.insns
-        {
-            last.2 = locals;
-            last.3 = stack;
-            last.4 = unset;
-            return;
-        }
         self.frames.push((label, self.insns, locals, stack, unset));
     }
 
@@ -1494,8 +1565,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 let slot = self.declare(*local, false);
                 if let Some(init) = init {
                     self.gen_expr(init);
-                    let ty = self.local_ty(*local);
-                    self.store_local(slot, &ty);
+                    self.store_local_id(slot, *local);
                 }
             }
             StmtKind::Block(b) => {
@@ -2142,21 +2212,61 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             .cloned()
             .flatten()
             .unwrap_or_else(|| self.vt(ty));
-        let insn = local_insn(local_kind(ty), false, slot);
-        self.emit(insn, 0, Some(vt));
+        match local_insn(local_kind(ty), false, slot) {
+            Insn::Op(op) => self.op(op, 0, Some(vt)),
+            insn => self.emit(insn, 0, Some(vt)),
+        }
+    }
+
+    fn load_local_id(&mut self, id: LocalId) {
+        let slot = self.slot(id);
+        if let Some(vt) = self.lvar.get(slot as usize).cloned().flatten() {
+            let kind = match vt {
+                VT::Long => LocalKind::Long,
+                VT::Float => LocalKind::Float,
+                VT::Double => LocalKind::Double,
+                VT::Ref(_) | VT::Null | VT::UninitThis | VT::Uninit(_) => LocalKind::Reference,
+                _ => LocalKind::Int,
+            };
+            match local_insn(kind, false, slot) {
+                Insn::Op(op) => self.op(op, 0, Some(vt)),
+                insn => self.emit(insn, 0, Some(vt)),
+            }
+            return;
+        }
+        let ty = self.local_ty(id);
+        self.load_local(slot, &ty);
     }
 
     fn store_local(&mut self, slot: u16, ty: &Type) {
-        let insn = local_insn(local_kind(ty), true, slot);
+        self.store_local_kind(slot, local_kind(ty), is_wide(ty));
+    }
+
+    fn store_local_id(&mut self, slot: u16, id: LocalId) {
+        let (kind, wide) = match self.tables.last() {
+            Some(table) => {
+                let ty = &table.vars[id.index()].ty;
+                (local_kind(ty), is_wide(ty))
+            }
+            None => (LocalKind::Reference, false),
+        };
+        self.store_local_kind(slot, kind, wide);
+    }
+
+    fn store_local_kind(&mut self, slot: u16, kind: LocalKind, wide: bool) {
+        let insn = local_insn(kind, true, slot);
         let alive = self.alive;
-        self.emit(insn, 1, None);
+        match insn {
+            Insn::Op(op) => self.op(op, 1, None),
+            insn => self.emit(insn, 1, None),
+        }
         if alive {
             if self.stored.len() <= slot as usize {
                 self.stored.resize(slot as usize + 1, false);
             }
             self.stored[slot as usize] = true;
             self.state.define(slot as usize, true);
-            if is_wide(ty) {
+            if wide {
                 self.state.define(slot as usize + 1, false);
             }
             let here_needed = self.scopes.iter().flatten().any(|v| {
@@ -2332,8 +2442,17 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 
     fn box_value(&mut self, p: PrimitiveType) {
         let owner = box_name(p);
-        let desc = format!("({})L{};", p.descriptor(), owner);
-        let i = self.pool.method_ref(owner, "valueOf", &desc);
+        let desc = match p {
+            PrimitiveType::Boolean => "(Z)Ljava/lang/Boolean;",
+            PrimitiveType::Byte => "(B)Ljava/lang/Byte;",
+            PrimitiveType::Char => "(C)Ljava/lang/Character;",
+            PrimitiveType::Short => "(S)Ljava/lang/Short;",
+            PrimitiveType::Int => "(I)Ljava/lang/Integer;",
+            PrimitiveType::Long => "(J)Ljava/lang/Long;",
+            PrimitiveType::Float => "(F)Ljava/lang/Float;",
+            PrimitiveType::Double => "(D)Ljava/lang/Double;",
+        };
+        let i = self.pool.method_ref(owner, "valueOf", desc);
         self.op_const(
             Opcode::Invokestatic,
             i,
@@ -2344,14 +2463,34 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 
     fn unbox_value(&mut self, p: PrimitiveType) {
         let owner = box_name(p);
-        let desc = format!("(){}", p.descriptor());
-        let i = self.pool.method_ref(owner, unbox_method(p), &desc);
+        let desc = match p {
+            PrimitiveType::Boolean => "()Z",
+            PrimitiveType::Byte => "()B",
+            PrimitiveType::Char => "()C",
+            PrimitiveType::Short => "()S",
+            PrimitiveType::Int => "()I",
+            PrimitiveType::Long => "()J",
+            PrimitiveType::Float => "()F",
+            PrimitiveType::Double => "()D",
+        };
+        let i = self.pool.method_ref(owner, unbox_method(p), desc);
         let vt = self.vt(&Type::Primitive(p));
         self.op_const(Opcode::Invokevirtual, i, 1, Some(vt));
     }
 
     fn op_const(&mut self, op: Opcode, index: u16, pop: usize, push: Option<VT>) {
-        self.emit(Insn::Constant { opcode: op, index }, pop, push);
+        if !self.alive {
+            return;
+        }
+        self.flush_goto();
+        self.mark_line();
+        self.code.constant(op, index);
+        self.fresh.clear();
+        self.insns += 1;
+        self.state.pop(pop);
+        if let Some(vt) = push {
+            self.state.push(vt);
+        }
     }
 
     fn unboxed(&self, ty: &Type) -> Option<PrimitiveType> {
@@ -2604,11 +2743,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.null_check(e.pos);
             }
             ExprKind::Local(id) => {
-                let slot = self.slot(*id);
-                let ty = self.local_ty(*id);
-                self.load_local(slot, &ty);
-                let at = self.here();
-                self.record_annos(e, at);
+                self.load_local_id(*id);
+                self.record_annos_here(e);
             }
             ExprKind::This => {
                 let vt = self
@@ -2618,8 +2754,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     .flatten()
                     .unwrap_or(VT::Ref(self.class_name));
                 self.emit(Insn::Op(Opcode::Aload0), 0, Some(vt));
-                let at = self.here();
-                self.record_annos(e, at);
+                self.record_annos_here(e);
             }
             ExprKind::StaticField { field: f, .. } => {
                 let i = self.member_ref(f, true);
@@ -2636,8 +2771,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 if let Some(c) = inline {
                     self.null_check_consuming(receiver.pos);
                     self.push_const(c, &e.ty);
-                    let at = self.here();
-                    self.record_annos(e, at);
+                    self.record_annos_here(e);
                     return;
                 }
                 let i = self.member_ref(field, true);
@@ -2739,8 +2873,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.mark_initialized(&VT::Uninit(label), vt);
             }
             ExprKind::NewArray { dims } => {
-                let at = self.here();
-                self.record_annos(e, at);
+                self.record_annos_here(e);
                 for d in dims {
                     self.gen_expr(d);
                 }
@@ -2764,8 +2897,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 }
             }
             ExprKind::ArrayLiteral { elements } => {
-                let at = self.here();
-                self.record_annos(e, at);
+                self.record_annos_here(e);
                 let component = match &e.ty {
                     Type::Array(c) => (**c).clone(),
                     _ => Type::Error,
@@ -2835,8 +2967,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             }
             ExprKind::InstanceOf { expr, test } => {
                 self.gen_expr(expr);
-                let at = self.here();
-                self.record_annos(e, at);
+                self.record_annos_here(e);
                 let c = self.class_ref(test);
                 self.op_const(Opcode::Instanceof, c, 1, Some(VT::Int));
             }
@@ -2959,8 +3090,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.gen_assign(e, true)
             }
             ExprKind::Indy(indy) => {
-                let at = self.code.here();
-                self.record_annos(e, at);
+                if !e.annos.is_empty() {
+                    let at = self.code.here();
+                    self.record_annos(e, at);
+                }
                 self.gen_indy(indy)
             }
             ExprKind::Lambda(_) | ExprKind::MethodRef(_) => {}
@@ -3182,7 +3315,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 
     fn lv_load(&mut self, lv: &Lv) {
         match lv {
-            Lv::Local(slot, ty) => self.load_local(*slot, &ty.clone()),
+            Lv::Local(slot, ty) => self.load_local(*slot, ty),
             Lv::Static(f, ty) => {
                 let i = self.member_ref(f, true);
                 let vt = self.vt(ty);
@@ -3193,19 +3326,19 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 let vt = self.vt(ty);
                 self.op_const(Opcode::Getfield, i, 1, Some(vt));
             }
-            Lv::Array(ty) => self.array_load(&ty.clone()),
+            Lv::Array(ty) => self.array_load(ty),
         }
     }
 
     fn lv_store(&mut self, lv: &Lv) {
         match lv {
-            Lv::Local(slot, ty) => self.store_local(*slot, &ty.clone()),
+            Lv::Local(slot, ty) => self.store_local(*slot, ty),
             Lv::Static(f, _) => {
                 let i = self.member_ref(f, true);
                 self.op_const(Opcode::Putstatic, i, 1, None);
             }
             Lv::Field(f, _) => self.putfield(f),
-            Lv::Array(ty) => self.array_store(&ty.clone()),
+            Lv::Array(ty) => self.array_store(ty),
         }
     }
 
@@ -3436,20 +3569,22 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn append(&mut self, ty: &Type) {
-        let arg = match ty {
+        let desc = match ty {
             Type::Primitive(PrimitiveType::Byte | PrimitiveType::Short | PrimitiveType::Int) => {
-                "I".to_string()
+                "(I)Ljava/lang/StringBuilder;"
             }
-            Type::Primitive(p) => p.descriptor().to_string(),
+            Type::Primitive(PrimitiveType::Boolean) => "(Z)Ljava/lang/StringBuilder;",
+            Type::Primitive(PrimitiveType::Char) => "(C)Ljava/lang/StringBuilder;",
+            Type::Primitive(PrimitiveType::Long) => "(J)Ljava/lang/StringBuilder;",
+            Type::Primitive(PrimitiveType::Float) => "(F)Ljava/lang/StringBuilder;",
+            Type::Primitive(PrimitiveType::Double) => "(D)Ljava/lang/StringBuilder;",
             Type::Class(c) if self.model.class_name(c.class).as_str() == "java/lang/String" => {
-                "Ljava/lang/String;".to_string()
+                "(Ljava/lang/String;)Ljava/lang/StringBuilder;"
             }
-            _ => "Ljava/lang/Object;".to_string(),
+            _ => "(Ljava/lang/Object;)Ljava/lang/StringBuilder;",
         };
         let sb = "java/lang/StringBuilder";
-        let i = self
-            .pool
-            .method_ref(sb, "append", &format!("({arg})Ljava/lang/StringBuilder;"));
+        let i = self.pool.method_ref(sb, "append", desc);
         self.op_const(
             Opcode::Invokevirtual,
             i,
@@ -3482,85 +3617,86 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             self.string_builder_end();
             return;
         }
-        let mut args: Vec<ConcatArg<'_>> = Vec::new();
-        if let Some(ty) = first_on_stack {
-            args.push(ConcatArg::Stack(ty));
-        }
-        args.extend(parts.iter().map(ConcatArg::Expr));
-        let mut chunks: Vec<Vec<ConcatArg<'_>>> = Vec::new();
-        let mut current = Vec::new();
+        let string = Type::class(
+            self.model
+                .enter_class(merapi_model::ModuleId::UNNAMED, "java/lang/String"),
+        );
+        let mut current: Vec<ConcatArg<'u>> = Vec::new();
         let mut slots = 0;
-        for arg in args {
+        let mut count = 0;
+        for arg in first_on_stack
+            .into_iter()
+            .map(ConcatArg::Stack)
+            .chain(parts.iter().map(ConcatArg::Expr))
+        {
             let need = if is_wide(arg.ty()) { 2 } else { 1 };
             if slots + need >= MAX_INDY_CONCAT_ARG_SLOTS {
-                chunks.push(std::mem::take(&mut current));
+                self.emit_concat_chunk(&mut current, &string);
+                count += 1;
                 slots = 0;
             }
             current.push(arg);
             slots += need;
         }
         if !current.is_empty() {
-            chunks.push(current);
-        }
-        let string = Type::class(
-            self.model
-                .enter_class(merapi_model::ModuleId::UNNAMED, "java/lang/String"),
-        );
-        let count = chunks.len();
-        for chunk in chunks {
-            let mut recipe: Vec<u16> = Vec::new();
-            let mut dynamic: Vec<Type> = Vec::new();
-            let mut statics: Vec<Loadable> = Vec::new();
-            for arg in chunk {
-                let ty = match arg {
-                    ConcatArg::Expr(p) => {
-                        if let Some(c) = self.constant_of(p) {
-                            let units = merapi_check_string(c, &p.ty);
-                            if units.is_empty() {
-                                continue;
-                            }
-                            if units.iter().any(|u| *u == TAG_ARG || *u == TAG_CONST) {
-                                recipe.push(TAG_CONST);
-                                statics.push(Loadable::String(units.into()));
-                            } else {
-                                recipe.extend(units);
-                            }
-                            continue;
-                        }
-                        if matches!(p.kind, ExprKind::Null) {
-                            recipe.extend("null".encode_utf16());
-                            continue;
-                        }
-                        self.gen_expr(p);
-                        p.ty.clone()
-                    }
-                    ConcatArg::Stack(ty) => ty,
-                };
-                recipe.push(TAG_ARG);
-                if self.convert_eagerly(&ty) {
-                    let i = self.pool.method_ref(
-                        "java/lang/String",
-                        "valueOf",
-                        "(Ljava/lang/Object;)Ljava/lang/String;",
-                    );
-                    self.op_const(
-                        Opcode::Invokestatic,
-                        i,
-                        1,
-                        Some(VT::Ref(Symbol::intern("java/lang/String"))),
-                    );
-                    dynamic.push(string.clone());
-                } else {
-                    dynamic.push(ty);
-                }
-            }
-            self.indy_concat(&recipe, &statics, &dynamic);
+            self.emit_concat_chunk(&mut current, &string);
+            count += 1;
         }
         if count > 1 {
             let recipe = vec![TAG_ARG; count];
             let dynamic = vec![string; count];
             self.indy_concat(&recipe, &[], &dynamic);
         }
+    }
+
+    fn emit_concat_chunk(&mut self, chunk: &mut Vec<ConcatArg<'u>>, string: &Type) {
+        let mut recipe: Vec<u16> = Vec::new();
+        let mut dynamic: Vec<Type> = Vec::new();
+        let mut statics: Vec<Loadable> = Vec::new();
+        for arg in chunk.drain(..) {
+            let ty = match arg {
+                ConcatArg::Expr(p) => {
+                    if let Some(c) = self.constant_of(p) {
+                        let units = merapi_check_string(c, &p.ty);
+                        if units.is_empty() {
+                            continue;
+                        }
+                        if units.iter().any(|u| *u == TAG_ARG || *u == TAG_CONST) {
+                            recipe.push(TAG_CONST);
+                            statics.push(Loadable::String(units.into()));
+                        } else {
+                            recipe.extend(units);
+                        }
+                        continue;
+                    }
+                    if matches!(p.kind, ExprKind::Null) {
+                        recipe.extend("null".encode_utf16());
+                        continue;
+                    }
+                    self.gen_expr(p);
+                    p.ty.clone()
+                }
+                ConcatArg::Stack(ty) => ty,
+            };
+            recipe.push(TAG_ARG);
+            if self.convert_eagerly(&ty) {
+                let i = self.pool.method_ref(
+                    "java/lang/String",
+                    "valueOf",
+                    "(Ljava/lang/Object;)Ljava/lang/String;",
+                );
+                self.op_const(
+                    Opcode::Invokestatic,
+                    i,
+                    1,
+                    Some(VT::Ref(Symbol::intern("java/lang/String"))),
+                );
+                dynamic.push(string.clone());
+            } else {
+                dynamic.push(ty);
+            }
+        }
+        self.indy_concat(&recipe, &statics, &dynamic);
     }
 
     fn convert_eagerly(&self, ty: &Type) -> bool {
