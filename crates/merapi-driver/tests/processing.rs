@@ -3006,6 +3006,26 @@ public final class LoaderCheck {
         known.put(jar, constructor.newInstance(stamp.invoke(null, jar), true));
     }
 
+    static void audited() throws Exception {
+        Field field = Class.forName("org.merapi.bridge.ProcessorLoaders").getDeclaredField("VERIFIED");
+        field.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        Map<String, String> digests = (Map<String, String>) field.get(null);
+        expect("MapStruct digest", "5a8ffd0d76b60826cff363740937a937",
+                digests.get("mapstruct-processor 1.7.0.Beta2"));
+        expect("Spring Boot digest", "2d7d2cade0403e0e88c81d2aaf236c59",
+                digests.get("spring-boot-configuration-processor 2.7.18"));
+        if (new java.util.HashSet<>(digests.values()).size() != digests.size()) {
+            throw new AssertionError("duplicate digest");
+        }
+        for (Map.Entry<String, String> entry : digests.entrySet()) {
+            if (!entry.getValue().matches("[0-9a-f]{32}") || entry.getKey().startsWith("mapstruct-plus")
+                    || entry.getKey().startsWith("therapi")) {
+                throw new AssertionError("audited: " + entry);
+            }
+        }
+    }
+
     static void mode(String value) {
         if (value == null) {
             System.clearProperty(PROPERTY);
@@ -3027,6 +3047,7 @@ public final class LoaderCheck {
         String second = "count=2 lombok=false active=1";
         boolean unix = java.io.File.separatorChar == '/';
 
+        audited();
         Path verified = root.resolve("verified.jar");
         jar(verified, classes, "Lombok-Version", "1.18.42", null, null);
         mode(null);
@@ -3038,6 +3059,12 @@ public final class LoaderCheck {
         mode("off");
         expect("off", first, run(verified.toString()));
         mode("verified");
+        run(verified.toString(), "-Asleep=1");
+        String changed = run(verified.toString(), "-Afail=true");
+        if (changed.startsWith("count=1 ")) {
+            throw new AssertionError("other options: not reused");
+        }
+        expect("options do not leak", first, run(verified.toString()));
         String before = run(verified.toString());
         expect("explicit processor", first, run(verified.toString(), "-processor", "Counting"));
         expect("custom loader", first, run(verified.toString(), "-XDprocloader=java.net.URLClassLoader"));
