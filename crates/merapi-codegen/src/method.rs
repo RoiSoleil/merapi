@@ -484,13 +484,38 @@ impl PendingCode {
 type CatchRange = ((Label, usize), (Label, usize));
 type FrameEntry = (Label, usize, Vec<VT>, Vec<VT>, Vec<bool>);
 
+#[derive(Clone, Copy)]
+struct Conversion {
+    rounded: Option<PrimitiveType>,
+    exact: bool,
+    to: PrimitiveType,
+}
+
 struct SwitchExprCx {
     target: TargetId,
     stash: Vec<(u16, Type)>,
     base: u16,
     result: Option<(u16, Type)>,
     exit_vt: VT,
+    converted: Option<Conversion>,
     cond: Option<(Vec<Label>, Vec<Label>)>,
+}
+
+fn has_reference_result(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Convert { expr, .. } if e.literal => has_reference_result(expr),
+        ExprKind::Let { expr, .. } => has_reference_result(expr),
+        ExprKind::Conditional {
+            then, otherwise, ..
+        } => has_reference_result(then) || has_reference_result(otherwise),
+        ExprKind::Switch(sw) => sw.info.reference_result,
+        _ => false,
+    }
+}
+
+fn loses_precision(from: PrimitiveType, to: PrimitiveType) -> bool {
+    use PrimitiveType::*;
+    matches!((from, to), (Int | Long, Float) | (Long, Double))
 }
 
 #[inline]
@@ -2813,7 +2838,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
         let narrow = match to {
             Byte if from != Byte => Some(Opcode::I2b),
-            Short if !matches!(from, Short | Byte) => Some(Opcode::I2s),
+            Short if from != Short => Some(Opcode::I2s),
             Char if from != Char => Some(Opcode::I2c),
             Boolean if from == Int => Some(Opcode::I2b),
             _ => None,
@@ -3339,34 +3364,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 cond,
                 then,
                 otherwise,
-            } => {
-                self.stat_begin(cond.pos);
-                let c = self.lowered_cond(cond, then, otherwise);
-                let else_chain = self.jump_false(&c);
-                let mut then_exit = Vec::new();
-                let vt = self.vt(&e.ty);
-                if !c.is_false() {
-                    self.resolve(c.true_jumps);
-                    self.stat_begin(then.pos);
-                    self.gen_expr(then);
-                    if let Some(top) = self.state.stack.last_mut() {
-                        *top = vt.clone();
-                    }
-                    then_exit.extend(self.branch(Opcode::Goto));
-                }
-                if !else_chain.is_empty() {
-                    self.resolve(else_chain);
-                    self.stat_begin(otherwise.pos);
-                    self.gen_expr(otherwise);
-                    if let Some(top) = self.state.stack.last_mut() {
-                        *top = vt.clone();
-                    }
-                }
-                self.resolve(then_exit);
-            }
+            } => self.gen_conditional(cond, then, otherwise, &e.ty, None),
             ExprKind::Switch(sw) => {
                 self.flush_goto();
-                self.gen_switch_expr(sw, &e.ty);
+                self.gen_switch_expr(sw, &e.ty, None);
             }
             ExprKind::Let { stmts, expr } => {
                 self.flush_goto();
@@ -3406,8 +3407,12 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 }
             }
             ExprKind::Convert { expr, from, to } => {
-                self.gen_expr(expr);
-                self.convert(*from, *to);
+                let conversion = Conversion {
+                    rounded: None,
+                    exact: false,
+                    to: *to,
+                };
+                self.gen_converted(expr, *from, conversion)
             }
             ExprKind::Box { expr, prim } => {
                 self.gen_expr(expr);
@@ -3462,6 +3467,127 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             }
             ExprKind::Lambda(_) | ExprKind::MethodRef(_) => {}
         }
+    }
+
+    fn gen_conditional(
+        &mut self,
+        cond: &'u Expr,
+        then: &'u Expr,
+        otherwise: &'u Expr,
+        ty: &Type,
+        converted: Option<Conversion>,
+    ) {
+        let mut converted = converted;
+        if let Type::Primitive(p) = ty
+            && (has_reference_result(then) || has_reference_result(otherwise))
+        {
+            converted = Some(Conversion {
+                rounded: None,
+                exact: true,
+                to: converted.map_or(*p, |c| c.to),
+            });
+        }
+        self.stat_begin(cond.pos);
+        let c = self.lowered_cond(cond, then, otherwise);
+        let else_chain = self.jump_false(&c);
+        let mut then_exit = Vec::new();
+        let vt = match converted {
+            Some(c) => self.vt(&Type::Primitive(c.to)),
+            None => self.vt(ty),
+        };
+        if !c.is_false() {
+            self.resolve(c.true_jumps);
+            self.stat_begin(then.pos);
+            self.gen_result(then, converted);
+            if let Some(top) = self.state.stack.last_mut() {
+                *top = vt.clone();
+            }
+            then_exit.extend(self.branch(Opcode::Goto));
+        }
+        if !else_chain.is_empty() {
+            self.resolve(else_chain);
+            self.stat_begin(otherwise.pos);
+            self.gen_result(otherwise, converted);
+            if let Some(top) = self.state.stack.last_mut() {
+                *top = vt.clone();
+            }
+        }
+        self.resolve(then_exit);
+    }
+
+    fn gen_result(&mut self, e: &'u Expr, converted: Option<Conversion>) {
+        let (Some(conversion), Type::Primitive(ty)) = (converted, &e.ty) else {
+            return self.gen_expr(e);
+        };
+        match &e.kind {
+            ExprKind::Convert { expr, from, .. } if e.literal && e.constant.is_none() => {
+                let rounded = if !conversion.exact && loses_precision(*from, *ty) {
+                    Some(*ty)
+                } else {
+                    conversion.rounded
+                };
+                self.gen_converted(
+                    expr,
+                    *from,
+                    Conversion {
+                        rounded,
+                        ..conversion
+                    },
+                )
+            }
+            _ => self.gen_converted(e, *ty, conversion),
+        }
+    }
+
+    fn gen_converted(&mut self, e: &'u Expr, from: PrimitiveType, conversion: Conversion) {
+        let Conversion { rounded, exact, to } = conversion;
+        if let Some(c) = self.constant_of(e) {
+            let c = match rounded {
+                Some(p) => merapi_check::constfold::convert(c, p),
+                None => Some(c.clone()),
+            };
+            if let Some(c) = c.and_then(|c| merapi_check::constfold::convert(&c, to)) {
+                if self.alive {
+                    self.refs.visit(self.pool, e, &mut self.const_refs);
+                }
+                return self.push_const(&c, &Type::Primitive(to));
+            }
+        }
+        if e.literal {
+            match &e.kind {
+                ExprKind::Conditional {
+                    cond,
+                    then,
+                    otherwise,
+                } if !self.lowers_to_cast(cond, then, otherwise) => {
+                    return self.gen_conditional(cond, then, otherwise, &e.ty, Some(conversion));
+                }
+                ExprKind::Switch(sw) if flowgen::converts_results(sw, from, to, exact) => {
+                    self.flush_goto();
+                    return self.gen_switch_expr(sw, &e.ty, Some(conversion));
+                }
+                _ => {}
+            }
+        }
+        self.gen_expr(e);
+        match rounded.filter(|p| loses_precision(from, *p)) {
+            Some(p) => {
+                self.convert(from, p);
+                self.convert(p, to);
+            }
+            None => self.convert(from, to),
+        }
+    }
+
+    fn lowers_to_cast(&self, cond: &Expr, then: &Expr, otherwise: &Expr) -> bool {
+        let (kept, dropped) = match cond.constant.as_ref().and_then(Const::as_bool) {
+            Some(true) => (then, otherwise),
+            Some(false) => (otherwise, then),
+            None => return false,
+        };
+        matches!(kept.kind, ExprKind::Convert { .. })
+            && kept.literal
+            && self.refs.prunes_expr(cond, dropped)
     }
 
     fn null_check(&mut self, pos: TextSize) {

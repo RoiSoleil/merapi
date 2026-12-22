@@ -2609,6 +2609,15 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.coerce(e, target)
     }
 
+    pub(crate) fn coerce_result(&self, e: Expr, target: &Type) -> Expr {
+        let converted = e.ty != *target;
+        let mut e = self.coerce(e, target);
+        if converted && matches!(e.kind, ExprKind::Convert { .. }) {
+            e.literal = true;
+        }
+        e
+    }
+
     pub fn coerce(&self, e: Expr, target: &Type) -> Expr {
         let syms = self.syms();
         if e.ty == *target || e.is_error() || matches!(target, Type::Error) {

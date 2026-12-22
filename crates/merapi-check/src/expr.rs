@@ -7792,6 +7792,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 out.pos = pos;
                 if target.is_reference() {
                     out.ty = target;
+                } else {
+                    out.literal = false;
+                    clear_reference_result(&mut out);
                 }
                 if !cast_annos.is_empty() && out.constant.is_none() {
                     let ty = out.ty.clone();
@@ -8908,8 +8911,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::error(pos);
         }
         let ty = self.conditional_type(&then, &otherwise);
-        let then = self.coerce(then, &ty);
-        let otherwise = self.coerce(otherwise, &ty);
+        let then = self.coerce_result(then, &ty);
+        let otherwise = self.coerce_result(otherwise, &ty);
         let constant = match (
             cond.constant.as_ref().and_then(Const::as_bool),
             &then.constant,
@@ -8928,6 +8931,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             pos,
         );
         e.constant = constant;
+        e.literal = true;
         e
     }
 
@@ -9285,6 +9289,20 @@ impl<'a, 'c> Attr<'a, 'c> {
             ty,
             pos,
         )
+    }
+}
+
+fn clear_reference_result(e: &mut Expr) {
+    match &mut e.kind {
+        ExprKind::Switch(sw) => sw.info.reference_result = false,
+        ExprKind::Convert { expr, .. } => clear_reference_result(expr),
+        ExprKind::Conditional {
+            then, otherwise, ..
+        } => {
+            clear_reference_result(then);
+            clear_reference_result(otherwise);
+        }
+        _ => {}
     }
 }
 

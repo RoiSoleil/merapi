@@ -660,6 +660,7 @@ pub struct SwitchInfo {
     pub restart: bool,
     pub no_null_check: bool,
     pub endpos_lost: bool,
+    pub reference_result: bool,
 }
 
 #[derive(Clone, Debug, Default)]

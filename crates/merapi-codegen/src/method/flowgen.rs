@@ -5,7 +5,8 @@ use merapi_model::{ModuleId, PrimitiveType, Type};
 use merapi_span::{Symbol, TextSize};
 
 use super::{
-    Cond, CondOp, Env, FinData, FinKind, HandlerEntry, JumpEnv, MethodGen, SwitchExprCx, width,
+    Cond, CondOp, Conversion, Env, FinData, FinKind, HandlerEntry, JumpEnv, MethodGen,
+    SwitchExprCx, width,
 };
 use crate::state::{State, VT};
 
@@ -798,7 +799,13 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
-    fn begin_switch_expr(&mut self, sw: &'u SwitchStmt, ty: &Type, cond: bool) {
+    fn begin_switch_expr(
+        &mut self,
+        sw: &'u SwitchStmt,
+        ty: &Type,
+        cond: bool,
+        converted: Option<Conversion>,
+    ) {
         let mut stash = Vec::new();
         let base = self.next_reg;
         let mut result = None;
@@ -813,24 +820,37 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             }
             stash.reverse();
             if !cond {
-                let slot = self.alloc_temp(ty);
-                result = Some((slot, ty.clone()));
+                let ty = match converted {
+                    Some(c) if c.exact => Type::Primitive(c.to),
+                    _ => ty.clone(),
+                };
+                let slot = self.alloc_temp(&ty);
+                result = Some((slot, ty));
             }
         }
-        let exit_vt = self.yield_vt(sw, ty);
+        let exit_vt = match converted {
+            Some(c) => self.vt(&Type::Primitive(c.to)),
+            None => self.yield_vt(sw, ty),
+        };
         self.switch_exprs.push(SwitchExprCx {
             target: sw.target,
             stash,
             base,
             result,
             exit_vt,
+            converted,
             cond: cond.then(|| (Vec::new(), Vec::new())),
         });
     }
 
-    pub(super) fn gen_switch_expr(&mut self, sw: &'u SwitchStmt, ty: &Type) {
+    pub(super) fn gen_switch_expr(
+        &mut self,
+        sw: &'u SwitchStmt,
+        ty: &Type,
+        converted: Option<Conversion>,
+    ) {
         let limit = self.open_scope();
-        self.begin_switch_expr(sw, ty, false);
+        self.begin_switch_expr(sw, ty, false, converted);
         self.gen_switch(sw);
         self.switch_exprs.pop();
         self.close_scope(limit);
@@ -839,7 +859,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     pub(super) fn gen_switch_cond(&mut self, sw: &'u SwitchStmt) -> Cond {
         let limit = self.open_scope();
         let boolean = Type::Primitive(PrimitiveType::Boolean);
-        self.begin_switch_expr(sw, &boolean, true);
+        self.begin_switch_expr(sw, &boolean, true, None);
         self.gen_switch(sw);
         let cx = self.switch_exprs.pop();
         self.close_scope(limit);
@@ -891,7 +911,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             self.end_gaps(Some(target));
             return;
         }
-        self.gen_expr(value);
+        self.gen_result(value, self.switch_exprs[index].converted);
         let exit_vt = self.switch_exprs[index].exit_vt.clone();
         if let Some(top) = self.state.stack.last_mut() {
             *top = exit_vt;
@@ -1055,6 +1075,18 @@ fn yields_of<'s>(s: &'s Stmt, target: TargetId, f: &mut dyn FnMut(&'s Expr)) {
             yields_of(st, target, f);
         }
     }
+}
+
+pub(super) fn converts_results(
+    sw: &SwitchStmt,
+    from: PrimitiveType,
+    to: PrimitiveType,
+    exact: bool,
+) -> bool {
+    use PrimitiveType::*;
+    let int = |p| matches!(p, Byte | Short | Char | Int);
+    !matches!(sw.kind, SwitchKind::String)
+        && (exact || int(from) && int(to) || !cases_have_try(&sw.cases))
 }
 
 fn cases_have_try(cases: &[Case]) -> bool {

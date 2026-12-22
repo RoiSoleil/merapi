@@ -9,7 +9,7 @@ mod body;
 mod bridges;
 mod capture;
 mod check;
-mod constfold;
+pub mod constfold;
 mod cycles;
 mod dangling;
 mod deferred;

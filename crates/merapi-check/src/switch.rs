@@ -21,6 +21,7 @@ pub(crate) struct YieldCx<'c> {
     pub expected: Option<Type>,
     pub found: Vec<(TextSize, Type, Option<Const>)>,
     pub args: Option<YieldArgs<'c>>,
+    pub reference_result: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -189,6 +190,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             expected: target.clone(),
             found: Vec::new(),
             args,
+            reference_result: false,
         });
         let mut s = self.switch_common(sw.selector(), sw.block(), node, true);
         let cx = self.yields.pop().unwrap_or(YieldCx {
@@ -196,7 +198,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             expected: None,
             found: Vec::new(),
             args: None,
+            reference_result: false,
         });
+        s.info.reference_result = cx.reference_result;
         let at = self.span_at(pos, node);
         if s.cases.is_empty() {
             self.error(messages::SWITCH_EXPRESSION_EMPTY, at, &[]);
@@ -216,7 +220,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 ty
             }
         };
-        (Expr::new(ExprKind::Switch(Box::new(s)), ty, pos), cx.args)
+        let mut e = Expr::new(ExprKind::Switch(Box::new(s)), ty, pos);
+        e.literal = true;
+        (e, cx.args)
     }
 
     fn coerce_yields(&self, s: &mut Stmt, target: TargetId, ty: &Type) {
@@ -224,7 +230,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             && *t == target
         {
             let v = std::mem::replace(value, Expr::error(s.pos));
-            *value = self.coerce(v, ty);
+            *value = self.coerce_result(v, ty);
             return;
         }
         for part in s.parts_mut() {
@@ -366,11 +372,38 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             None => self.value(e),
         };
+        let reference_result = expected.is_none() && self.reference_result(e, &value);
         if let Some(cx) = self.yields.last_mut() {
+            cx.reference_result |= reference_result;
             cx.found
                 .push((pref(e.syntax()), value.ty.clone(), value.constant.clone()));
         }
         value
+    }
+
+    fn reference_result(&self, e: &ast::Expr, value: &Expr) -> bool {
+        let mut value = value;
+        while let ExprKind::Convert { expr, .. }
+        | ExprKind::Unbox { expr, .. }
+        | ExprKind::CheckCast(expr) = &value.kind
+        {
+            value = expr;
+        }
+        match (crate::lambda::strip_parens(e), &value.kind) {
+            (ast::Expr::MethodCall(_), ExprKind::Invoke { .. }) => {
+                self.returns_method_variable(value)
+            }
+            (ast::Expr::SwitchExpr(_), ExprKind::Switch(sw)) => sw.info.reference_result,
+            (
+                ast::Expr::ConditionalExpr(c),
+                ExprKind::Conditional {
+                    then, otherwise, ..
+                },
+            ) => [(c.then_expr(), then), (c.else_expr(), otherwise)]
+                .iter()
+                .any(|(e, v)| e.as_ref().is_some_and(|e| self.reference_result(e, v))),
+            _ => false,
+        }
     }
 
     fn yield_to(&mut self, e: &ast::Expr, target: &Type) -> Expr {
@@ -926,6 +959,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 restart: false,
                 no_null_check: false,
                 endpos_lost: matches!(kind, SelKind::String | SelKind::Enum(_)),
+                reference_result: false,
             },
             missing,
         }

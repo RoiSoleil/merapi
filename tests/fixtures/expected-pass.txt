@@ -55,6 +55,7 @@ basic/conditional-arg-captured-branch
 basic/conditional-arg-pattern-binding
 basic/conditional-explicit-type-argument
 basic/conditional-poly-classification
+basic/conditional-switch-conversions
 basic/constant-field-receiver
 basic/constant-true-assert-dropped
 basic/constants

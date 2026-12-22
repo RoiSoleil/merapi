@@ -1719,7 +1719,7 @@ impl<'a, 'c> Attr<'a, 'c> {
 }
 
 impl Attr<'_, '_> {
-    fn returns_method_variable(&self, call: &Expr) -> bool {
+    pub(crate) fn returns_method_variable(&self, call: &Expr) -> bool {
         let ExprKind::Invoke { method, .. } = &call.kind else {
             return false;
         };
