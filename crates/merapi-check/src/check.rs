@@ -2341,8 +2341,21 @@ impl<'a> ClassCx<'a> {
                 continue;
             }
             let st1 = member_types[i].get_or_insert_with(|| mt.method_type(&chain[k1], id1));
-            if mt.declared_method_type(id1).is_some_and(|d| d == **st1) || !inherited_impl(id1, s1)
-            {
+            let unchanged = if mt.is_raw(&chain[k1]) {
+                let kept = |t: &Type| {
+                    let mut t = t;
+                    while let Type::Array(element) = t {
+                        t = element;
+                    }
+                    matches!(t, Type::Primitive(_) | Type::Void)
+                };
+                s1.type_params.is_empty()
+                    && s1.throws.is_empty()
+                    && s1.params.iter().chain([&s1.ret]).all(kept)
+            } else {
+                mt.declared_method_type(id1).is_some_and(|d| d == **st1)
+            };
+            if unchanged || !inherited_impl(id1, s1) {
                 continue;
             }
             for j in same.iter().map(|&j| j as usize) {
