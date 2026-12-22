@@ -1442,7 +1442,7 @@ public final class Host {
             return new Object[] {"unavailable", new String[0], new String[0], new String[0], new String[0], "", "",
                 new String[0], new String[0], new String[0], new String[0]};
         }
-        String status;
+        String status = "abnormal";
         boolean skipping = false;
         Routed[] routed = null;
         boolean[] sent = {false};
@@ -1481,7 +1481,7 @@ public final class Host {
             if (task instanceof com.sun.tools.javac.api.BasicJavacTask basic) {
                 collector.context = basic.getContext();
                 if (standard instanceof CachingJavacFileManager cached) {
-                    cached.configure(basic.getContext());
+                    cached.configure(basic.getContext(), ProcessorLoaders.mode(!capture));
                 }
             }
             if (task instanceof JavacTask javacTask) {
@@ -1599,6 +1599,10 @@ public final class Host {
             if (forwardErr) {
                 System.err.flush();
                 System.setErr(savedErr);
+            }
+            if (standard instanceof CachingJavacFileManager cached && (status.equals("ok") || status.equals("skip"))
+                    && !errors(collector)) {
+                cached.reusable();
             }
             if (standard != null) {
                 try {

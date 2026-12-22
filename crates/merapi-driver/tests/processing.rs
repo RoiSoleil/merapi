@@ -2920,3 +2920,334 @@ fn host_file_manager_matches_javac_objects_order_and_changes() {
     );
     assert!(dep2_jar.is_file());
 }
+
+const LOADER_CHECK: &str = r#"
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.TimeZone;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.jar.Attributes;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
+
+public final class LoaderCheck {
+    private static final String PROPERTY = "merapi.processor-loaders";
+    private static final String NOTIFIER = "lombok/launch/AnnotationProcessorHider$AstModificationNotifierData.class";
+    private static Path root;
+    private static Path source;
+    private static Method process;
+
+    static void jar(Path jar, Path classes, String title, String version, String classPath, String extra)
+            throws Exception {
+        Manifest manifest = new Manifest();
+        Attributes main = manifest.getMainAttributes();
+        main.put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        if (title != null) {
+            main.putValue(title, version);
+        }
+        if (classPath != null) {
+            main.putValue("Class-Path", classPath);
+        }
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar), manifest)) {
+            for (String name : new String[] {"Counting.class", NOTIFIER}) {
+                out.putNextEntry(new JarEntry(name));
+                out.write(Files.readAllBytes(classes.resolve(name)));
+            }
+            out.putNextEntry(new JarEntry("META-INF/services/javax.annotation.processing.Processor"));
+            out.write("Counting".getBytes());
+            if (extra != null) {
+                out.putNextEntry(new JarEntry(extra));
+                out.write(1);
+            }
+        }
+    }
+
+    static String run(String path, String... extra) throws Exception {
+        Path out = Files.createTempDirectory(root, "out");
+        List<String> options = new ArrayList<>(List.of("-d", out.toString(), "-proc:only", "-implicit:none",
+                "-cp", out.toString(), "-processorpath", path));
+        options.addAll(List.of(extra));
+        Object[] result = (Object[]) process.invoke(null, options.toArray(new String[0]),
+                new String[] {source.toString()}, new String[0], false, false);
+        String text = String.join(" ", (String[]) result[1]);
+        int start = text.indexOf("count=");
+        return start < 0 ? result[0] + " " + text + result[5] : text.substring(start, text.indexOf(';', start));
+    }
+
+    static void expect(String label, String expected, String actual) {
+        if (!expected.equals(actual)) {
+            throw new AssertionError(label + ": expected " + expected + " but got " + actual);
+        }
+    }
+
+    static void verify(Path jar) throws Exception {
+        Class<?> loaders = Class.forName("org.merapi.bridge.ProcessorLoaders");
+        Class<?> archive = Class.forName("org.merapi.bridge.ProcessorLoaders$Archive");
+        Method stamp = Class.forName("org.merapi.bridge.CachingJavacFileManager$SharedFSInfo")
+                .getDeclaredMethod("stamp", Path.class);
+        stamp.setAccessible(true);
+        Constructor<?> constructor = archive.getDeclaredConstructor(Object.class, boolean.class);
+        constructor.setAccessible(true);
+        Field archives = loaders.getDeclaredField("ARCHIVES");
+        archives.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        Map<Path, Object> known = (Map<Path, Object>) archives.get(null);
+        known.put(jar, constructor.newInstance(stamp.invoke(null, jar), true));
+    }
+
+    static void mode(String value) {
+        if (value == null) {
+            System.clearProperty(PROPERTY);
+        } else {
+            System.setProperty(PROPERTY, value);
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        root = Path.of(args[0]);
+        Path classes = Path.of(args[1]);
+        source = root.resolve("Plain.java");
+        Files.writeString(source, "class Plain {}\n");
+        Path services = Files.createDirectories(classes.resolve("META-INF/services"));
+        Files.writeString(services.resolve("javax.annotation.processing.Processor"), "Counting\n");
+        process = Class.forName("org.merapi.bridge.Host").getMethod("process", String[].class, String[].class,
+                String[].class, boolean.class, boolean.class);
+        String first = "count=1 lombok=false active=1";
+        String second = "count=2 lombok=false active=1";
+        boolean unix = java.io.File.separatorChar == '/';
+
+        Path verified = root.resolve("verified.jar");
+        jar(verified, classes, "Lombok-Version", "1.18.42", null, null);
+        mode(null);
+        expect("manifest only", first, run(verified.toString()));
+        expect("manifest only again", first, run(verified.toString()));
+        verify(verified);
+        expect("default", first, run(verified.toString()));
+        expect("default again", unix ? second : first, run(verified.toString()));
+        mode("off");
+        expect("off", first, run(verified.toString()));
+        mode("verified");
+        String before = run(verified.toString());
+        expect("explicit processor", first, run(verified.toString(), "-processor", "Counting"));
+        expect("custom loader", first, run(verified.toString(), "-XDprocloader=java.net.URLClassLoader"));
+        expect("internal API", first, run(verified.toString(), "-XDaccessInternalAPI=true"));
+        if (before.equals(run(verified.toString()))) {
+            throw new AssertionError("verified: not reused after " + before);
+        }
+        System.setProperty("lombok.disableConfig", "true");
+        expect("other property", first, run(verified.toString()));
+        System.clearProperty("lombok.disableConfig");
+        TimeZone zone = TimeZone.getDefault();
+        run(verified.toString());
+        TimeZone.setDefault(TimeZone.getTimeZone(zone.getID().equals("Asia/Tokyo") ? "UTC" : "Asia/Tokyo"));
+        expect("other time zone", first, run(verified.toString()));
+        TimeZone.setDefault(zone);
+        Locale locale = Locale.getDefault();
+        run(verified.toString());
+        Locale.setDefault(locale.equals(Locale.JAPAN) ? Locale.ENGLISH : Locale.JAPAN);
+        expect("other locale", first, run(verified.toString()));
+        Locale.setDefault(locale);
+
+        Path unknown = root.resolve("unknown.jar");
+        jar(unknown, classes, "Lombok-Version", "1.18.999", null, null);
+        Path plain = root.resolve("plain.jar");
+        jar(plain, classes, null, null, null, null);
+        Path chained = root.resolve("chained.jar");
+        jar(chained, classes, "Lombok-Version", "1.18.42", "plain.jar", null);
+        String mixed = verified + java.io.File.pathSeparator + plain;
+        for (String path : new String[] {unknown.toString(), plain.toString(), chained.toString(), mixed,
+                classes.toString()}) {
+            expect("unverified " + path, first, run(path));
+            expect("unverified again " + path, first, run(path));
+        }
+
+        mode("all");
+        expect("all", first, run(plain.toString()));
+        expect("all again", second, run(plain.toString()));
+        expect("directory", first, run(classes.toString()));
+        expect("directory again", first, run(classes.toString()));
+        Object time = Files.getLastModifiedTime(plain);
+        jar(plain, classes, null, null, null, "changed");
+        Files.setLastModifiedTime(plain, (java.nio.file.attribute.FileTime) time);
+        expect("replaced", first, run(plain.toString()));
+        expect("replaced again", second, run(plain.toString()));
+        String failed = run(plain.toString(), "-Afail=true");
+        if (!failed.startsWith("count=3")) {
+            throw new AssertionError("failed: " + failed);
+        }
+        expect("after an error", first, run(plain.toString()));
+
+        for (int i = 0; i < 9; i++) {
+            Path other = root.resolve("other" + i + ".jar");
+            jar(other, classes, null, null, null, null);
+            expect("other " + i, first, run(other.toString()));
+        }
+        expect("evicted", first, run(plain.toString()));
+        expect("kept", second, run(root.resolve("other8.jar").toString()));
+
+        ExecutorService executor = Executors.newFixedThreadPool(4);
+        try {
+            List<Callable<String>> tasks = new ArrayList<>();
+            for (int i = 0; i < 24; i++) {
+                tasks.add(() -> run(verified.toString(), "-Asleep=20"));
+            }
+            for (Future<String> result : executor.invokeAll(tasks)) {
+                if (!result.get().endsWith(" lombok=false active=1")) {
+                    throw new AssertionError("concurrent: " + result.get());
+                }
+            }
+        } finally {
+            executor.shutdown();
+        }
+        System.out.println("done");
+    }
+}
+"#;
+
+const COUNTING_PROCESSOR: &str = r#"
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+import javax.annotation.processing.AbstractProcessor;
+import javax.annotation.processing.ProcessingEnvironment;
+import javax.annotation.processing.RoundEnvironment;
+import javax.annotation.processing.SupportedAnnotationTypes;
+import javax.annotation.processing.SupportedOptions;
+import javax.lang.model.SourceVersion;
+import javax.lang.model.element.TypeElement;
+import javax.tools.Diagnostic;
+import lombok.launch.AnnotationProcessorHider.AstModificationNotifierData;
+
+@SupportedAnnotationTypes("*")
+@SupportedOptions({"fail", "sleep"})
+public final class Counting extends AbstractProcessor {
+    private static final AtomicInteger COUNT = new AtomicInteger();
+    private static final AtomicInteger ACTIVE = new AtomicInteger();
+
+    @Override
+    public synchronized void init(ProcessingEnvironment env) {
+        super.init(env);
+        int active = ACTIVE.incrementAndGet();
+        env.getMessager().printMessage(Diagnostic.Kind.NOTE, "count=" + COUNT.incrementAndGet() + " lombok="
+                + AstModificationNotifierData.lombokInvoked + " active=" + active + ";");
+        AstModificationNotifierData.lombokInvoked = true;
+        if (env.getOptions().containsKey("sleep")) {
+            try {
+                Thread.sleep(Long.parseLong(env.getOptions().get("sleep")));
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        if (env.getOptions().containsKey("fail")) {
+            env.getMessager().printMessage(Diagnostic.Kind.ERROR, "failed");
+        }
+    }
+
+    @Override
+    public SourceVersion getSupportedSourceVersion() {
+        return SourceVersion.latestSupported();
+    }
+
+    @Override
+    public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment round) {
+        if (round.processingOver()) {
+            ACTIVE.decrementAndGet();
+        }
+        return false;
+    }
+}
+"#;
+
+const NOTIFIER_DATA: &str = "package lombok.launch;\npublic class AnnotationProcessorHider {\n    public static class AstModificationNotifierData {\n        public static volatile boolean lombokInvoked;\n    }\n}\n";
+
+#[test]
+fn processor_loaders_are_reused_only_when_verified_and_reset() {
+    let Some(jdk) = merapi_testkit::jdk::latest().filter(|j| j.feature >= 21) else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let sources = root.join("loader-src");
+    std::fs::create_dir_all(&sources).unwrap();
+    for (name, content) in [
+        ("AnnotationProcessorHider.java", NOTIFIER_DATA),
+        ("Counting.java", COUNTING_PROCESSOR),
+        ("LoaderCheck.java", LOADER_CHECK),
+    ] {
+        std::fs::write(sources.join(name), content).unwrap();
+    }
+    let bridge = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../java/merapi-bridge/src/org/merapi/bridge");
+    let packages = [
+        "api",
+        "code",
+        "comp",
+        "file",
+        "jvm",
+        "main",
+        "model",
+        "parser",
+        "processing",
+        "resources",
+        "tree",
+        "util",
+    ];
+    let classes = root.join("loader-classes");
+    let compile = |to: &Path, files: Vec<PathBuf>| {
+        std::fs::create_dir_all(to).unwrap();
+        let mut command = Command::new(jdk.javac());
+        command.args(["-proc:none", "-nowarn", "-encoding", "UTF-8", "-d"]);
+        command.arg(to);
+        for package in packages {
+            command.arg("--add-exports").arg(format!(
+                "jdk.compiler/com.sun.tools.javac.{package}=ALL-UNNAMED"
+            ));
+        }
+        let output = command.args(files).output().unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+    };
+    let processors = root.join("loader-processors");
+    compile(
+        &processors,
+        vec![
+            sources.join("AnnotationProcessorHider.java"),
+            sources.join("Counting.java"),
+        ],
+    );
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&bridge)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    files.push(sources.join("LoaderCheck.java"));
+    compile(&classes, files);
+    let mut command = Command::new(jdk.java());
+    for package in packages {
+        command.arg(format!(
+            "--add-opens=jdk.compiler/com.sun.tools.javac.{package}=ALL-UNNAMED"
+        ));
+    }
+    let output = command
+        .arg("-cp")
+        .arg(&classes)
+        .arg("LoaderCheck")
+        .arg(root)
+        .arg(&processors)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && text(&output.stdout).trim() == "done",
+        "{}{}",
+        text(&output.stdout),
+        text(&output.stderr)
+    );
+}

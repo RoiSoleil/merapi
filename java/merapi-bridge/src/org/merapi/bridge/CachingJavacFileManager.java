@@ -68,6 +68,9 @@ final class CachingJavacFileManager extends JavacFileManager {
     private JavacFileManager pathFiles;
     private final Map<JavaFileManager.Location, ClassLoader> probeLoaders = new HashMap<>();
     private final List<ClassLoader> ownedLoaders = new ArrayList<>();
+    private ProcessorLoaders.Mode loaderMode = ProcessorLoaders.Mode.OFF;
+    private ProcessorLoaders.Lease lease;
+    private boolean reusable;
     private final Map<Path, Path> canonicalRoots = new HashMap<>();
 
     private CachingJavacFileManager(Context context, boolean register, Charset charset) {
@@ -163,7 +166,7 @@ final class CachingJavacFileManager extends JavacFileManager {
             return paths;
         }
 
-        private static Object stamp(Path file) {
+        static Object stamp(Path file) {
             if (file.getFileSystem() != java.nio.file.FileSystems.getDefault()) {
                 return null;
             }
@@ -179,10 +182,11 @@ final class CachingJavacFileManager extends JavacFileManager {
         }
     }
 
-    void configure(Context context) {
+    void configure(Context context, ProcessorLoaders.Mode loaders) {
         try {
             Options options = Options.instance(context);
             taskOptions = options;
+            loaderMode = loaders;
             if (disabled(this.options) || disabled(options) || moduleLocations()) {
                 enabled = false;
                 return;
@@ -283,8 +287,19 @@ final class CachingJavacFileManager extends JavacFileManager {
                         .newInstance(array, parent);
             } catch (ReflectiveOperationException e) {
             }
+        } else if (location == StandardLocation.ANNOTATION_PROCESSOR_PATH && lease == null
+                && taskOptions != null && !taskOptions.isSet("accessInternalAPI")
+                && (loaderMode == ProcessorLoaders.Mode.ALL || !taskOptions.isSet(Option.PROCESSOR))) {
+            lease = ProcessorLoaders.acquire(array, parent, loaderMode);
+            if (lease != null) {
+                return lease.loader();
+            }
         }
         return new URLClassLoader(array, parent);
+    }
+
+    void reusable() {
+        reusable = true;
     }
 
     @Override
@@ -315,6 +330,10 @@ final class CachingJavacFileManager extends JavacFileManager {
                 }
                 ownedLoaders.clear();
                 probeLoaders.clear();
+                if (lease != null) {
+                    ProcessorLoaders.release(lease, reusable);
+                    lease = null;
+                }
             }
         }
     }
