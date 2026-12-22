@@ -6525,6 +6525,12 @@ impl Sources {
                             interface_bounds.push(ty)
                         }
                     }
+                    Type::Array(_) | Type::TypeVar(_) if !self.options.ecj.active => diagnostics
+                        .push(scope.type_found_req(&ty, "class", b.syntax()).at(node_span(
+                            file,
+                            javac_type_pos(b.syntax()),
+                            b.syntax(),
+                        ))),
                     _ => diagnostics.push(
                         Diagnostic::error(messages::INTERFACE_EXPECTED)
                             .arg(Types::new(scope.model, &self.syms).display(&ty))

@@ -7459,6 +7459,52 @@ impl<'a, 'c> Attr<'a, 'c> {
         e
     }
 
+    fn check_cast_bounds(&mut self, node: &ast::IntersectionType, comps: &[Type]) -> Option<Type> {
+        let nodes: Vec<ast::Type> = node.types().collect();
+        let mut target = None;
+        for (t, c) in nodes.iter().zip(comps) {
+            if c.is_primitive() {
+                let d = self.scope.type_found_req(c, "reference", t.syntax());
+                self.diags.push(d);
+                target = Some(Type::Error);
+            }
+        }
+        let mut seen = Vec::new();
+        for (i, (t, c)) in nodes.iter().zip(comps).enumerate() {
+            let at = self.span_at(crate::enter::javac_type_pos(t.syntax()), t.syntax());
+            match c {
+                Type::Class(class) => {
+                    if i > 0 && !self.types().is_interface(class.class) {
+                        self.error(messages::INTERFACE_EXPECTED, at, &[self.display(c)]);
+                        target = Some(Type::Error);
+                    } else if seen.contains(&class.class) {
+                        self.error(messages::REPEATED_INTERFACE, at, &[]);
+                    }
+                    seen.push(class.class);
+                }
+                Type::TypeVar(_) if i == 0 => {
+                    if let Some(next) = nodes.get(1) {
+                        let next = next.syntax();
+                        let at = self.span_at(crate::enter::javac_type_pos(next), next);
+                        self.error(messages::TYPE_VAR_FOLLOWED_BY_BOUNDS, at, &[]);
+                    }
+                    return target.or_else(|| Some(c.clone()));
+                }
+                Type::TypeVar(_) | Type::Array(_) => {
+                    let d = self.scope.type_found_req(c, "class", t.syntax());
+                    self.diags.push(d.at(at));
+                    target = Some(Type::Error);
+                }
+                Type::Error if i == 0 => return Some(Type::Error),
+                _ => {}
+            }
+            if i == 0 && target.is_some() {
+                break;
+            }
+        }
+        target
+    }
+
     fn cast_expr(&mut self, c: &ast::CastExpr) -> Expr {
         let node = c.syntax();
         let pos = start(node);
@@ -7474,7 +7520,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                     let _ = self.collect_type_annos(node, &t, &c);
                     comps.push(c);
                 }
-                if comps.iter().any(|c| matches!(c, Type::Error)) {
+                if !self.syms().ecj
+                    && let Some(target) = self.check_cast_bounds(it, &comps)
+                {
+                    if matches!(target, Type::Error) {
+                        self.expr(&inner);
+                        return Expr::error(pos);
+                    }
+                    comps = vec![target];
+                }
+                if comps.len() == 1 {
+                    (comps.remove(0), Vec::new())
+                } else if comps.iter().any(|c| matches!(c, Type::Error)) {
                     (Type::Error, Vec::new())
                 } else {
                     let t = match self.types().mt {
