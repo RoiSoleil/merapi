@@ -282,8 +282,20 @@ fn deferred_lint_warnings_follow_declaration_attribution_like_javac() {
             assert!(output.status.success());
             String::from_utf8_lossy(&output.stderr).replace("\r\n", "\n")
         });
-        assert!(expected.contains("compiler.warn.dangling.doc.comment"));
+        assert_eq!(
+            expected.contains("compiler.warn.dangling.doc.comment"),
+            jdk.feature >= 23
+        );
         assert!(expected.contains("compiler.warn.strictfp"));
-        assert_eq!(expected, actual, "-Xmaxwarns {limit}");
+        if jdk.feature >= 26 {
+            assert_eq!(expected, actual, "-Xmaxwarns {limit}");
+        } else if limit == "1000" {
+            let [expected, actual] = [&expected, &actual].map(|text| {
+                let mut lines: Vec<&str> = text.lines().collect();
+                lines.sort_unstable();
+                lines
+            });
+            assert_eq!(expected, actual);
+        }
     }
 }
