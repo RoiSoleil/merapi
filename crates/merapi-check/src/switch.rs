@@ -253,7 +253,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             .iter()
             .map(|t| match t {
                 Type::Primitive(p) => Some(*p),
-                other => self.syms().unboxed(other),
+                other if self.syms().ecj => self.syms().unboxed(other),
+                other => self.unboxed(other),
             })
             .collect();
         if unboxed.iter().all(Option::is_some) {
