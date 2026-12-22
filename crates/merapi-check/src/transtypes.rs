@@ -13,6 +13,7 @@ pub struct TransTypes<'a, 'b> {
     fields: FxHashMap<(Option<ClassId>, Symbol), Type>,
     methods: FxHashMap<(Option<ClassId>, Symbol), (Vec<Type>, Type)>,
     yields: Vec<(TargetId, Type)>,
+    erased_yields: bool,
     class: Option<(ClassId, FileId)>,
     diags: Vec<Diagnostic>,
 }
@@ -34,6 +35,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             fields: FxHashMap::default(),
             methods: FxHashMap::default(),
             yields: Vec::new(),
+            erased_yields: true,
             class: None,
             diags: Vec::new(),
         }
@@ -242,6 +244,13 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             || self.types.is_subtype(s, t)
     }
 
+    fn convertible(&self, s: &Type, t: &Type) -> bool {
+        match self.types.mt {
+            Some(mt) => mt.is_convertible(s, t, &mut merapi_types::Warner::new()),
+            None => self.assignable(s, &self.erase(t)),
+        }
+    }
+
     fn needs_checkcast(&self, s: &Type, t: &Type) -> bool {
         if !t.is_reference() || s.is_primitive() || matches!(s, Type::Error | Type::Void) {
             return false;
@@ -264,9 +273,17 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             Some(p) => p.clone(),
             None => return e,
         };
+        self.retype(e, target)
+    }
+
+    fn retype(&mut self, e: Expr, target: Type) -> Expr {
         if target.is_primitive() || self.assignable(&e.ty, &target) {
             return e;
         }
+        self.cast(e, target)
+    }
+
+    fn cast(&mut self, e: Expr, target: Type) -> Expr {
         let pos = e.pos;
         let same_class = match (target.class_id(), e.ty.class_id()) {
             (Some(t), Some(s)) => {
@@ -464,7 +481,12 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 let ty = self.erase(&e.ty);
                 let boolean = Type::Primitive(PrimitiveType::Boolean);
                 self.at_erased(&mut sw.selector);
-                self.yields.push((sw.target, ty.clone()));
+                let pt = if self.erased_yields {
+                    ty.clone()
+                } else {
+                    e.ty.clone()
+                };
+                self.yields.push((sw.target, pt));
                 for c in sw.cases.iter_mut() {
                     if let Some(g) = &mut c.guard {
                         self.at(g, Some(&boolean));
@@ -593,6 +615,21 @@ impl<'a, 'b> TransTypes<'a, 'b> {
         *e = self.expr(v, pt);
     }
 
+    fn retype_yield(&mut self, value: &mut Expr, pt: Type) {
+        if value.ty.is_primitive() || pt.is_primitive() {
+            return;
+        }
+        let v = take(value);
+        *value = if self.erased_yields {
+            self.retype(v, pt)
+        } else if self.convertible(&v.ty, &pt) {
+            v
+        } else {
+            let target = self.erase(&pt);
+            self.cast(v, target)
+        };
+    }
+
     fn at_erased(&mut self, e: &mut Expr) {
         let pt = self.erase(&e.ty);
         self.at(e, Some(&pt));
@@ -683,7 +720,14 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                     .rev()
                     .find(|(t, _)| t == target)
                     .map(|(_, t)| t.clone());
-                self.at(value, pt.as_ref());
+                if self.types.syms.ecj {
+                    self.at(value, pt.as_ref());
+                    return;
+                }
+                self.at_erased(value);
+                if let Some(pt) = pt {
+                    self.retype_yield(value, pt);
+                }
             }
             StmtKind::Synchronized { lock, body, .. } => {
                 self.at_erased(lock);
@@ -781,12 +825,13 @@ pub fn ecj_cast_errors(types: &Types<'_>, unit: &ClassUnit) -> Vec<Diagnostic> {
     if !hidden {
         return Vec::new();
     }
-    translate_class(types, &mut unit.clone())
+    translate_class(types, &mut unit.clone(), 0)
 }
 
-pub fn translate_class(types: &Types<'_>, unit: &mut ClassUnit) -> Vec<Diagnostic> {
+pub fn translate_class(types: &Types<'_>, unit: &mut ClassUnit, javac: u32) -> Vec<Diagnostic> {
     crate::types::clear_captures();
     let class = Some((unit.class, unit.file));
+    let erased_yields = types.syms.ecj || javac >= 25;
     let mut diags = Vec::new();
     for m in unit.methods.iter_mut() {
         let Some(body) = &mut m.body else {
@@ -794,6 +839,7 @@ pub fn translate_class(types: &Types<'_>, unit: &mut ClassUnit) -> Vec<Diagnosti
         };
         let mut tt = TransTypes::new(types, &m.locals, &m.ret);
         tt.class = class;
+        tt.erased_yields = erased_yields;
         tt.block(body);
         diags.append(&mut tt.diags);
     }
@@ -807,6 +853,7 @@ pub fn translate_class(types: &Types<'_>, unit: &mut ClassUnit) -> Vec<Diagnosti
             } => {
                 let mut tt = TransTypes::new(types, locals, &Type::Void);
                 tt.class = class;
+                tt.erased_yields = erased_yields;
                 let pt = tt.field_type(field.owner, field.descriptor);
                 let v = take(value);
                 *value = tt.expr(v, Some(&pt));
@@ -815,6 +862,7 @@ pub fn translate_class(types: &Types<'_>, unit: &mut ClassUnit) -> Vec<Diagnosti
             Initializer::Block { locals, body, .. } => {
                 let mut tt = TransTypes::new(types, locals, &Type::Void);
                 tt.class = class;
+                tt.erased_yields = erased_yields;
                 tt.block(body);
                 diags.append(&mut tt.diags);
             }

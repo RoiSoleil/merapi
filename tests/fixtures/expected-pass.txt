@@ -399,6 +399,7 @@ basic/switch-expression-poly-args
 basic/switch-int
 basic/switch-map-name
 basic/switch-string
+basic/switch-yield-cast
 basic/synchronized
 basic/throw-captured-unchecked
 basic/thrown-inference

@@ -2882,7 +2882,7 @@ pub fn compile(
         let erasure_errors: Vec<Vec<merapi_diag::Diagnostic>> = todo
             .par_iter_mut()
             .map(|unit| {
-                let diags = merapi_check::translate_class(&types, unit);
+                let diags = merapi_check::translate_class(&types, unit, jdk);
                 merapi_check::transpatterns::trans_patterns(&types, unit, major_version, jdk);
                 diags
             })

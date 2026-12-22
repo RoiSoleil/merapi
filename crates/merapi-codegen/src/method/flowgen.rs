@@ -10,6 +10,7 @@ use super::{
 use crate::state::{State, VT};
 
 const SWITCH_EXPR_END_LINE_SINCE: u32 = 22;
+const JOINED_YIELD_TYPES_SINCE: u32 = 25;
 
 #[derive(Clone, Copy)]
 enum TryBody<'u> {
@@ -773,6 +774,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn yield_vt(&self, sw: &SwitchStmt, ty: &Type) -> VT {
+        if !self.opts.ecj && self.opts.javac < JOINED_YIELD_TYPES_SINCE {
+            return self.vt(ty);
+        }
         let mut found: Option<VT> = None;
         let mut same = true;
         let mut visit = |v: &Expr| {
