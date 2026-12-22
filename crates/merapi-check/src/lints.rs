@@ -490,6 +490,13 @@ impl Attr<'_, '_> {
         thrown.iter().any(|t| self.types().is_subtype(&ie, t))
     }
 
+    pub(crate) fn lint_intersection_close(&mut self, site: &Type, at: Span) {
+        if self.interrupted_close(site, false).is_some() {
+            let shown = self.display(site);
+            self.warn("try", lm::TRY_RESOURCE_THROWS_INTERRUPTED_EXC, at, &[shown]);
+        }
+    }
+
     pub(crate) fn lint_resource_close(&mut self, ty: &Type, at: Span) {
         if self.interrupted_close(ty, true).is_some() {
             let shown = self.display(ty);

@@ -1192,6 +1192,7 @@ lints/find-throwaway-passes
 lints/identity
 lints/identity-release
 lints/identity-requires
+lints/intersection-lints
 lints/lambda-mref-raw-unchecked
 lints/lint-key-identity
 lints/lower-error-call-this-escape-find

@@ -2386,6 +2386,40 @@ impl<'a> ClassCx<'a> {
         }
     }
 
+    pub(crate) fn intersection_members(
+        &self,
+        mt: &merapi_types::Types<'_>,
+        site: &Type,
+    ) -> Vec<MethodId> {
+        self.intersection_closure(mt, site)
+            .into_iter()
+            .flat_map(|c| self.method_ids(c).into_iter().rev())
+            .map(|(id, _)| id)
+            .filter(|&id| self.intersection_inherits(site, id))
+            .collect()
+    }
+
+    pub(crate) fn preempts_in_intersection(
+        &self,
+        mt: &merapi_types::Types<'_>,
+        site: &Type,
+        a: MethodId,
+        b: MethodId,
+    ) -> bool {
+        let meth = |id: MethodId| {
+            self.model.method(id).map(|info| Meth {
+                owner: id.class,
+                index: id.index as usize,
+                info,
+            })
+        };
+        a != b
+            && meth(a).zip(meth(b)).is_some_and(|(a, b)| {
+                a.info.name == b.info.name
+                    && self.overrides_in_intersection(mt, site, &a, &b, false)
+            })
+    }
+
     fn intersection_closure(&self, mt: &merapi_types::Types<'_>, site: &Type) -> Vec<ClassId> {
         let mut roots: Vec<ClassId> = mt
             .supertype(site)

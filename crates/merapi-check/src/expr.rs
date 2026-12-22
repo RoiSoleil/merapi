@@ -7541,6 +7541,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                     if !self.speculative && !self.syms().ecj {
                         let found = self.cx.check_intersection(&comps, pos);
                         self.diags.extend(found);
+                        let at = self.span_at(pos, node);
+                        self.lint_intersection(&comps, at);
                     }
                     (t, comps)
                 }

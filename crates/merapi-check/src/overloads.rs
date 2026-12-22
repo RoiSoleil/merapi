@@ -1,4 +1,5 @@
 use merapi_model::{ClassId, Flags, MethodId, Type};
+use merapi_span::Span;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::attr::{Attr, ClassCx};
@@ -151,6 +152,102 @@ impl Attr<'_, '_> {
         (format!("{prefix}{name}({params})"), all)
     }
 
+    fn warn_ambiguous_overload(&mut self, site: &Type, m1: MethodId, m2: MethodId, at: Span) {
+        let (_, tys1) = self.method_shown(site, m1);
+        let (_, tys2) = self.method_shown(site, m2);
+        let mut tys = tys1;
+        tys.extend(tys2);
+        let owner = |c: ClassId| {
+            let s = self.types().class_symbol(c);
+            if self.types().syms.raw {
+                s
+            } else {
+                merapi_diag::names::strip(&s, self.types())
+                    .rsplit('.')
+                    .next()
+                    .unwrap_or_default()
+                    .to_string()
+            }
+        };
+        let args = self.numbered(&tys, || {
+            let (a, _) = self.method_shown(site, m1);
+            let (b, _) = self.method_shown(site, m2);
+            vec![
+                a,
+                owner(m1.class),
+                b,
+                format!("{}{}", owner(m2.class), self.where_clause(&tys)),
+            ]
+        });
+        self.warn("overloads", lm::POTENTIALLY_AMBIGUOUS_OVERLOAD, at, &args);
+    }
+
+    pub(crate) fn lint_intersection(&mut self, bounds: &[Type], at: Span) {
+        let Some(mt) = self.types().mt else {
+            return;
+        };
+        let lints = self.cx.sources.options.lints;
+        if bounds.len() < 2 || !bounds.iter().all(|t| matches!(t, Type::Class(_))) {
+            return;
+        }
+        let site = mt.make_intersection(bounds.to_vec());
+        if lints & crate::lint::category_bit("overloads") != 0 {
+            self.lint_intersection_overloads(mt, &site, bounds, at);
+        }
+        if lints & crate::lint::category_bit("try") != 0 {
+            self.lint_intersection_close(&site, at);
+        }
+    }
+
+    fn lint_intersection_overloads(
+        &mut self,
+        mt: &merapi_types::Types<'_>,
+        site: &Type,
+        bounds: &[Type],
+        at: Span,
+    ) {
+        let object = self.syms().object;
+        let mut groups: std::collections::BTreeMap<String, Vec<MethodId>> = Default::default();
+        for m in self.cx.intersection_members(mt, site) {
+            if m.class != object
+                && let Some(info) = self.model().method(m)
+                && !info.flags.contains(Flags::SYNTHETIC)
+            {
+                groups.entry(info.name.to_string()).or_default().push(m);
+            }
+        }
+        let direct: Vec<Type> = bounds
+            .iter()
+            .filter_map(Type::class_id)
+            .filter(|&c| c != object)
+            .map(|c| mt.declared_type(c))
+            .collect();
+        let mut found = Vec::new();
+        for list in groups.values_mut() {
+            let inherited = |t: &Type, m: MethodId| {
+                let erased = self.types().erasure(t);
+                self.types().is_subtype(&erased, &Type::class(m.class))
+            };
+            remove_preempted(list, |a, b| {
+                self.cx.preempts_in_intersection(mt, site, a, b)
+            });
+            compare_and_remove(list, |m1, m2| {
+                if !self.ambiguous_overload(site, m1, m2)
+                    || direct.iter().any(|t| {
+                        inherited(t, m1) && inherited(t, m2) && self.ambiguous_overload(t, m1, m2)
+                    })
+                {
+                    return 0;
+                }
+                found.push((m1, m2));
+                FIRST | SECOND
+            });
+        }
+        for (m1, m2) in found {
+            self.warn_ambiguous_overload(site, m1, m2, at);
+        }
+    }
+
     pub(crate) fn lint_overloads(&mut self, cx: &ClassCx<'_>, members: &[ast::Member]) {
         let Some(mt) = self.types().mt else {
             return;
@@ -294,33 +391,7 @@ impl Attr<'_, '_> {
                 continue;
             };
             let at = self.span_at(pos, &node);
-            let (_, tys1) = self.method_shown(&site_type, m1);
-            let (_, tys2) = self.method_shown(&site_type, m2);
-            let mut tys = tys1;
-            tys.extend(tys2);
-            let owner = |c: ClassId| {
-                let s = self.types().class_symbol(c);
-                if self.types().syms.raw {
-                    s
-                } else {
-                    merapi_diag::names::strip(&s, self.types())
-                        .rsplit('.')
-                        .next()
-                        .unwrap_or_default()
-                        .to_string()
-                }
-            };
-            let args = self.numbered(&tys, || {
-                let (a, _) = self.method_shown(&site_type, m1);
-                let (b, _) = self.method_shown(&site_type, m2);
-                vec![
-                    a,
-                    owner(m1.class),
-                    b,
-                    format!("{}{}", owner(m2.class), self.where_clause(&tys)),
-                ]
-            });
-            self.warn("overloads", lm::POTENTIALLY_AMBIGUOUS_OVERLOAD, at, &args);
+            self.warn_ambiguous_overload(&site_type, m1, m2, at);
         }
     }
 }

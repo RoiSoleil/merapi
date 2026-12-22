@@ -1431,6 +1431,11 @@ impl Attr<'_, '_> {
         let Some(tps) = tps else {
             return;
         };
+        if !self.cx.sources.options.ecj.active {
+            for p in tps.params() {
+                self.lint_type_param_bounds(&p);
+            }
+        }
         for p in tps.params() {
             for b in p.bounds() {
                 if self.cx.sources.options.ecj.active {
@@ -1438,6 +1443,22 @@ impl Attr<'_, '_> {
                 }
                 self.validate_node(&b, true);
             }
+        }
+    }
+
+    fn lint_type_param_bounds(&mut self, p: &ast::TypeParameter) {
+        let bounds = p.bounds();
+        if bounds.len() < 2 {
+            return;
+        }
+        let mut ignored = Vec::new();
+        let tys: Vec<Type> = bounds
+            .iter()
+            .map(|b| self.scope.resolve_type(b, &mut ignored))
+            .collect();
+        if tys.iter().all(|t| matches!(t, Type::Class(_))) {
+            let at = self.span_at(start(p.syntax()), p.syntax());
+            self.lint_intersection(&tys, at);
         }
     }
 
