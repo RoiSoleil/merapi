@@ -159,6 +159,7 @@ basic/intersection-bound-override-return
 basic/intersection-bound-static-interface-member
 basic/intersection-bound-static-interface-methods
 basic/intersection-bound-thrown
+basic/intersection-bounds-accepted
 basic/intersection-thrown-substituted
 basic/intersection-typevar-covariant-bound
 basic/javac-abstract-overload-specificity
@@ -837,6 +838,7 @@ errors/intersection-bound-incompatible-return
 errors/intersection-bound-member-access
 errors/intersection-bound-thrown
 errors/intersection-bound-weaker-access
+errors/intersection-class-checks
 errors/jumps
 errors/lambda-constant-return-ambiguity
 errors/lambda-diamond-captured-arg

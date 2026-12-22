@@ -194,6 +194,25 @@ impl<'a> SiteMethodTypes<'a> {
     }
 }
 
+fn default_conflict(prov: &[Meth<'_>]) -> Option<(MethodId, MethodId, &'static str)> {
+    let mut defaults = Vec::new();
+    let mut abstracts = Vec::new();
+    for cand in prov {
+        if cand.info.flags.contains(Flags::DEFAULT) {
+            defaults.push(cand.id());
+        } else if cand.info.flags.contains(Flags::ABSTRACT) {
+            abstracts.push(cand.id());
+        }
+        if !defaults.is_empty() && defaults.len() + abstracts.len() >= 2 {
+            return Some(match defaults.get(1) {
+                Some(&second) => (defaults[0], second, "unrelated defaults"),
+                None => (defaults[0], abstracts[0], "abstract and default"),
+            });
+        }
+    }
+    None
+}
+
 pub(crate) fn type_params_prefix(types: &crate::types::Types<'_>, tvars: &[TypeVarId]) -> String {
     if tvars.is_empty() {
         return String::new();
@@ -1598,6 +1617,10 @@ impl<'a> ClassCx<'a> {
     }
 
     fn members_closure_order(&self, site: ClassId) -> Vec<ClassId> {
+        self.members_closure_from(&[site])
+    }
+
+    fn members_closure_from(&self, roots: &[ClassId]) -> Vec<ClassId> {
         fn visit(
             cx: &ClassCx<'_>,
             c: ClassId,
@@ -1618,7 +1641,10 @@ impl<'a> ClassCx<'a> {
             }
         }
         let mut out = Vec::new();
-        visit(self, site, &mut FxHashSet::default(), &mut out);
+        let mut seen = FxHashSet::default();
+        for &root in roots {
+            visit(self, root, &mut seen, &mut out);
+        }
         out
     }
 
@@ -2067,11 +2093,6 @@ impl<'a> ClassCx<'a> {
         let Some(mt) = self.types.mt else {
             return out;
         };
-        let sup = bounds
-            .first()
-            .and_then(Type::class_id)
-            .filter(|&c| !self.is_interface_class(c))
-            .unwrap_or(self.syms.object);
         let site = match bounds {
             [one] => one.clone(),
             _ => mt.make_intersection(bounds.to_vec()),
@@ -2081,7 +2102,6 @@ impl<'a> ClassCx<'a> {
             .iter()
             .filter_map(Type::class_id)
             .collect();
-        let chain = self.superclass_chain(sup);
         for lc in closure {
             let Ok(linfo) = self.model.complete(lc) else {
                 continue;
@@ -2132,45 +2152,8 @@ impl<'a> ClassCx<'a> {
                         info,
                     })
                 });
-                let imp = desc_imp.or_else(|| {
-                    for &c in &chain {
-                        let Ok(info) = self.model.complete(c) else {
-                            continue;
-                        };
-                        let mut best: Option<Meth<'_>> = None;
-                        for (index, m) in info.methods.iter().enumerate() {
-                            let cand = Meth {
-                                owner: c,
-                                index,
-                                info: m,
-                            };
-                            if m.name == absm.name
-                                && !m.is_constructor()
-                                && !m.is_static_init()
-                                && !m
-                                    .flags
-                                    .intersects(Flags(Flags::SYNTHETIC.0 | Flags::BRIDGE.0))
-                                && !m.flags.contains(Flags::PRIVATE)
-                                && (c == sup || self.is_member_of(&cand, sup))
-                            {
-                                let params = seen(&cand);
-                                if params == abs_params || params == abs_erased {
-                                    if !m.flags.contains(Flags::ABSTRACT) {
-                                        best = Some(cand);
-                                        break;
-                                    }
-                                    if best.is_none() {
-                                        best = Some(cand);
-                                    }
-                                }
-                            }
-                        }
-                        if best.is_some() {
-                            return best;
-                        }
-                    }
-                    None
-                });
+                let imp =
+                    desc_imp.or_else(|| self.intersection_implementation(mt, &site, &abs, false));
                 let Some(imp) = imp else {
                     continue;
                 };
@@ -2202,9 +2185,8 @@ impl<'a> ClassCx<'a> {
             let Some(info) = self.model.type_var_info(var) else {
                 continue;
             };
-            if matches!(info.class_bound, Some(Type::TypeVar(_)))
-                || info.class_bound.iter().count() + info.interface_bounds.len() < 2
-            {
+            let count = info.class_bound.iter().count() + info.interface_bounds.len();
+            if count < 2 || info.bound_diagnosed {
                 continue;
             }
             let bounds: Vec<Type> = info
@@ -2213,13 +2195,315 @@ impl<'a> ClassCx<'a> {
                 .chain(info.interface_bounds.iter())
                 .cloned()
                 .collect();
-            out.extend(self.check_synthetic_implementations(
-                &bounds,
-                crate::attr::start(&param),
-                None,
-            ));
+            let pos = crate::attr::start(&param);
+            if ast::TypeParameter::cast(param).is_some_and(|p| p.bounds().len() == count) {
+                out.extend(self.check_intersection(&bounds, pos));
+            }
+        }
+        for (&var, param) in vars
+            .iter()
+            .zip(params.children().filter_map(ast::TypeParameter::cast))
+        {
+            if self
+                .model
+                .type_var_info(var)
+                .is_none_or(|info| info.bound_diagnosed)
+            {
+                continue;
+            }
+            let at = Span::new(
+                self.file,
+                TextRange::empty(crate::attr::start(param.syntax())),
+            );
+            self.report_class_bounds(&mut out, &Type::TypeVar(var), at);
         }
         out
+    }
+
+    pub(crate) fn check_intersection(&self, bounds: &[Type], pos: TextSize) -> Vec<Diagnostic> {
+        let mut out = Vec::new();
+        let Some(mt) = self.types.mt else {
+            return out;
+        };
+        if bounds.len() < 2 || !bounds.iter().all(|t| matches!(t, Type::Class(_))) {
+            return out;
+        }
+        let site = mt.make_intersection(bounds.to_vec());
+        self.check_intersection_supertypes(mt, &mut out, &site, pos);
+        self.check_intersection_defaults(mt, &mut out, &site, pos);
+        let at = Span::new(self.file, TextRange::empty(pos));
+        self.report_class_bounds(&mut out, &site, at);
+        out.extend(self.check_synthetic_implementations(bounds, pos, None));
+        out
+    }
+
+    pub(crate) fn report_class_bounds(&self, out: &mut Vec<Diagnostic>, ty: &Type, at: Span) {
+        let Some(mt) = self.types.mt else {
+            return;
+        };
+        for (class, old, new) in mt.class_bound_conflicts(ty) {
+            out.push(
+                Diagnostic::error(messages::CANT_INHERIT_DIFF_ARG)
+                    .arg(self.types.class_display(class))
+                    .arg(self.plain_type_list(&old))
+                    .arg(self.plain_type_list(&new))
+                    .at(at),
+            );
+        }
+    }
+
+    fn plain_type_list(&self, types: &[Type]) -> String {
+        merapi_diag::names::qualified(&self.types.display_list(types), Some(&self.types))
+            .into_owned()
+    }
+
+    fn check_intersection_supertypes(
+        &self,
+        mt: &merapi_types::Types<'_>,
+        out: &mut Vec<Diagnostic>,
+        site: &Type,
+        pos: TextSize,
+    ) {
+        let mut supertypes = mt.interfaces(site);
+        if let Some(sup) = mt.supertype(site)
+            && sup.class_id().is_some_and(|c| {
+                self.model
+                    .complete(c)
+                    .is_ok_and(|i| i.flags.contains(Flags::ABSTRACT))
+            })
+        {
+            supertypes.insert(0, sup);
+        }
+        let mut inherited = rustc_hash::FxHashMap::default();
+        let mut incompat_cache = rustc_hash::FxHashMap::default();
+        for l in 0..supertypes.len() {
+            let parameterized = matches!(&supertypes[l], Type::Class(c) if !c.args.is_empty());
+            let others = parameterized.then_some(l).into_iter().chain(0..l);
+            for m in others {
+                let known = out.len();
+                let first = mt.capture(&supertypes[l]);
+                if m == l && first != supertypes[l] {
+                    continue;
+                }
+                let second = mt.capture(&supertypes[m]);
+                if !self.compatible_abstracts(
+                    mt,
+                    out,
+                    &first,
+                    &second,
+                    site,
+                    Some(pos),
+                    &mut inherited,
+                    &mut incompat_cache,
+                ) {
+                    for d in &mut out[known..] {
+                        d.where_clause = self.types.take_capture_where();
+                    }
+                    return;
+                }
+            }
+        }
+        self.check_compatible_concretes(mt, out, site, pos);
+    }
+
+    fn check_intersection_defaults(
+        &self,
+        mt: &merapi_types::Types<'_>,
+        out: &mut Vec<Diagnostic>,
+        site: &Type,
+        pos: TextSize,
+    ) {
+        let closure = self.intersection_closure(mt, site);
+        let mut found = Vec::new();
+        for &c in &closure {
+            let Ok(info) = self.model.complete(c) else {
+                continue;
+            };
+            for (index, m) in info.methods.iter().enumerate().rev() {
+                let abs = Meth {
+                    owner: c,
+                    index,
+                    info: m,
+                };
+                if !m.flags.contains(Flags::DEFAULT) || !self.intersection_inherits(site, abs.id())
+                {
+                    continue;
+                }
+                let abs_type = mt.method_type(site, abs.id());
+                let query = self.override_query(&abs);
+                let mut discovered = Vec::new();
+                'candidates: for &owner in &closure {
+                    let Ok(info) = self.model.complete(owner) else {
+                        continue;
+                    };
+                    self.sources
+                        .bridges
+                        .candidates(owner, info, &query, &mut found);
+                    for index in found.iter().rev().map(|&i| i as usize) {
+                        let cand = Meth {
+                            owner,
+                            index,
+                            info: &info.methods[index],
+                        };
+                        if cand
+                            .info
+                            .flags
+                            .intersects(Flags(Flags::SYNTHETIC.0 | Flags::BRIDGE.0))
+                            || !self.intersection_inherits(site, cand.id())
+                            || !mt.override_equivalent(&mt.method_type(site, cand.id()), &abs_type)
+                        {
+                            continue;
+                        }
+                        if !self.is_interface_class(owner) {
+                            discovered.clear();
+                            break 'candidates;
+                        }
+                        discovered.push(cand);
+                    }
+                }
+                let prov = self.prune_interface_candidates(discovered);
+                let Some((s1, s2, verb)) = default_conflict(&prov) else {
+                    continue;
+                };
+                let first = mt.declared_type(s1.class);
+                let second = mt.declared_type(s2.class);
+                out.push(
+                    Diagnostic::error(messages::TYPES_INCOMPATIBLE)
+                        .arg(self.types.display(&first))
+                        .arg(self.types.display(&second))
+                        .arg(format!(
+                            "class {} inherits {verb} for {}({}) from types {} and {}",
+                            self.types.display(site),
+                            m.name,
+                            self.types.display_list(&abs_type.params),
+                            self.types.class_display(s1.class),
+                            self.types.class_display(s2.class)
+                        ))
+                        .at(Span::new(self.file, TextRange::empty(pos))),
+                );
+                return;
+            }
+        }
+    }
+
+    fn intersection_closure(&self, mt: &merapi_types::Types<'_>, site: &Type) -> Vec<ClassId> {
+        let mut roots: Vec<ClassId> = mt
+            .supertype(site)
+            .iter()
+            .filter_map(Type::class_id)
+            .collect();
+        roots.extend(mt.interfaces(site).iter().rev().filter_map(Type::class_id));
+        self.members_closure_from(&roots)
+    }
+
+    fn intersection_superclass(&self, site: &Type) -> ClassId {
+        match site {
+            Type::Intersection(i) => i.components.first().and_then(Type::class_id),
+            _ => None,
+        }
+        .filter(|&c| !self.is_interface_class(c))
+        .unwrap_or(self.syms.object)
+    }
+
+    fn intersection_inherits(&self, site: &Type, id: MethodId) -> bool {
+        let (Some(mt), Some(m)) = (self.types.mt, self.model.method(id)) else {
+            return false;
+        };
+        !m.is_constructor()
+            && !m.is_static_init()
+            && !m.flags.contains(Flags::PRIVATE)
+            && mt.is_inherited_in(id, self.intersection_superclass(site))
+            && !(m.flags.contains(Flags::STATIC) && self.is_interface_class(id.class))
+    }
+
+    fn intersection_implementation<'m>(
+        &'m self,
+        mt: &merapi_types::Types<'_>,
+        site: &Type,
+        ms: &Meth<'_>,
+        check_result: bool,
+    ) -> Option<Meth<'m>> {
+        let sup = self.intersection_superclass(site);
+        let not_concrete = Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0);
+        let query = self.override_query(ms);
+        let mut found = Vec::new();
+        for c in self.superclass_chain(sup) {
+            let info = self.model.complete(c).ok()?;
+            self.sources.bridges.candidates(c, info, &query, &mut found);
+            let mut best = None;
+            for index in found.iter().rev().map(|&i| i as usize) {
+                let cand = Meth {
+                    owner: c,
+                    index,
+                    info: &info.methods[index],
+                };
+                if cand
+                    .info
+                    .flags
+                    .intersects(Flags(Flags::SYNTHETIC.0 | Flags::BRIDGE.0))
+                    || !self.overrides_in_intersection(mt, site, &cand, ms, check_result)
+                {
+                    continue;
+                }
+                let concrete = !cand.info.flags.intersects(not_concrete);
+                best = Some(cand);
+                if concrete {
+                    break;
+                }
+            }
+            if best.is_some() {
+                return best;
+            }
+        }
+        let raw = |t: &Type| {
+            mt.is_raw(t)
+                || t.class_id()
+                    .is_some_and(|c| crate::bridges::derived_raw(self.model, mt, c))
+        };
+        match site {
+            Type::Intersection(i) if i.components.iter().any(raw) => {
+                self.implementation_checked(ms, sup, check_result)
+            }
+            _ => None,
+        }
+    }
+
+    fn overrides_in_intersection(
+        &self,
+        mt: &merapi_types::Types<'_>,
+        site: &Type,
+        m: &Meth<'_>,
+        other: &Meth<'_>,
+        check_result: bool,
+    ) -> bool {
+        if m.id() == other.id() {
+            return true;
+        }
+        if m.info.is_constructor() || other.info.is_constructor() {
+            return false;
+        }
+        if self.types.is_subclass(m.owner, other.owner)
+            && self.overrides_checked(m, other, m.owner, check_result)
+        {
+            return true;
+        }
+        if m.info.flags.contains(Flags::ABSTRACT)
+            || !other
+                .info
+                .flags
+                .intersects(Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0))
+            || !other
+                .info
+                .flags
+                .intersects(Flags(Flags::PUBLIC.0 | Flags::PROTECTED.0))
+            || !self.intersection_inherits(site, m.id())
+        {
+            return false;
+        }
+        let mine = mt.method_type(site, m.id());
+        let theirs = mt.method_type(site, other.id());
+        mt.is_sub_signature(&mine, &theirs)
+            && (!check_result || mt.result_subtype(&mine, &theirs, &mut Warner::new()))
     }
 
     pub fn check_compatible_supertypes(&self) -> Vec<Diagnostic> {
@@ -2250,7 +2534,6 @@ impl<'a> ClassCx<'a> {
                     &supertypes[l],
                     &site,
                     None,
-                    &supertypes,
                     &mut inherited,
                     &mut incompat_cache,
                 )
@@ -2265,7 +2548,6 @@ impl<'a> ClassCx<'a> {
                     &supertypes[m],
                     &site,
                     None,
-                    &supertypes,
                     &mut inherited,
                     &mut incompat_cache,
                 ) {
@@ -2273,7 +2555,7 @@ impl<'a> ClassCx<'a> {
                 }
             }
         }
-        self.check_compatible_concretes(mt, &mut out, &site);
+        self.check_compatible_concretes(mt, &mut out, &site, self.class_pos());
         out
     }
 
@@ -2282,6 +2564,7 @@ impl<'a> ClassCx<'a> {
         mt: &merapi_types::Types<'_>,
         out: &mut Vec<Diagnostic>,
         site: &Type,
+        pos: TextSize,
     ) {
         let Some(sup) = mt.supertype(site).filter(|t| matches!(t, Type::Class(_))) else {
             return;
@@ -2329,10 +2612,17 @@ impl<'a> ClassCx<'a> {
                 index: id.index as usize,
                 info: m,
             };
-            let known = mt.is_inherited_in(id, self.class)
-                && self
-                    .implementation_checked(&meth, self.class, true)
-                    .is_some_and(|imp| imp.owner == id.class && std::ptr::eq(imp.info, m));
+            let imp = match site {
+                Type::Intersection(_) => self
+                    .intersection_inherits(site, id)
+                    .then(|| self.intersection_implementation(mt, site, &meth, true))
+                    .flatten(),
+                _ => mt
+                    .is_inherited_in(id, self.class)
+                    .then(|| self.implementation_checked(&meth, self.class, true))
+                    .flatten(),
+            };
+            let known = imp.is_some_and(|imp| imp.owner == id.class && std::ptr::eq(imp.info, m));
             cache.borrow_mut().insert(id, known);
             known
         };
@@ -2382,7 +2672,7 @@ impl<'a> ClassCx<'a> {
                 }
             }
         }
-        let at = TextRange::empty(self.class_pos());
+        let at = TextRange::empty(pos);
         let params = |m: &MethodInfo| {
             m.params
                 .iter()
@@ -2461,39 +2751,6 @@ impl<'a> ClassCx<'a> {
         }
     }
 
-    pub fn intersection_conflicts(&self, bounds: &[Type], name: TextRange) -> Vec<Diagnostic> {
-        let mut out = Vec::new();
-        let Some(mt) = self.types.mt else {
-            return out;
-        };
-        if bounds.len() < 2 || self.sources.options.ecj.active {
-            return out;
-        }
-        let site = Type::Error;
-        let ecj = self.sources.options.ecj.active;
-        let mut inherited = rustc_hash::FxHashMap::default();
-        let mut incompat_cache = rustc_hash::FxHashMap::default();
-        let bound = |t: &Type| if ecj { t.clone() } else { mt.capture(t) };
-        for l in 0..bounds.len() {
-            for m in 0..l {
-                if !self.compatible_abstracts(
-                    mt,
-                    &mut out,
-                    &bound(&bounds[l]),
-                    &bound(&bounds[m]),
-                    &site,
-                    Some(name),
-                    bounds,
-                    &mut inherited,
-                    &mut incompat_cache,
-                ) {
-                    return out;
-                }
-            }
-        }
-        out
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn compatible_abstracts(
         &self,
@@ -2502,8 +2759,7 @@ impl<'a> ClassCx<'a> {
         t1: &Type,
         t2: &Type,
         site: &Type,
-        compound: Option<TextRange>,
-        roots: &[Type],
+        compound: Option<TextSize>,
         inherited: &mut rustc_hash::FxHashMap<MethodId, (u64, bool)>,
         incompat_cache: &mut rustc_hash::FxHashMap<(Type, Type), (u64, bool)>,
     ) -> bool {
@@ -2526,7 +2782,7 @@ impl<'a> ClassCx<'a> {
                 {
                     continue;
                 }
-                if self.direct_incompatibility(mt, out, t3, t4, site, compound, roots, inherited) {
+                if self.direct_incompatibility(mt, out, t3, t4, site, compound, inherited) {
                     return false;
                 }
                 if cacheable
@@ -2567,13 +2823,12 @@ impl<'a> ClassCx<'a> {
         t1: &Type,
         t2: &Type,
         site: &Type,
-        compound: Option<TextRange>,
-        roots: &[Type],
+        compound: Option<TextSize>,
         inherited: &mut rustc_hash::FxHashMap<MethodId, (u64, bool)>,
     ) -> bool {
-        let pos = compound.map_or_else(|| self.class_pos(), |r| r.start());
+        let pos = compound.unwrap_or_else(|| self.class_pos());
         let common = |id1, id2, st1: &MethodType, st2: &MethodType| {
-            compound.is_none() && self.common_overrider(mt, id1, id2, st1, st2, site)
+            self.common_overrider(mt, id1, id2, st1, st2, site)
         };
         let (Some(c1), Some(c2)) = (t1.class_id(), t2.class_id()) else {
             return false;
@@ -2583,12 +2838,7 @@ impl<'a> ClassCx<'a> {
                 && !m.is_static_init()
                 && !m.flags.contains(Flags::SYNTHETIC)
                 && if compound.is_some() {
-                    !m.flags.contains(Flags::PRIVATE)
-                        && !(m.flags.contains(Flags::STATIC)
-                            && self
-                                .model
-                                .complete(id.class)
-                                .is_ok_and(|i| i.is_interface()))
+                    self.intersection_inherits(site, id)
                 } else if mt.model().completion_reads_tracked() {
                     mt.is_inherited_in(id, self.class)
                 } else {
@@ -2616,19 +2866,13 @@ impl<'a> ClassCx<'a> {
         let mut types2: Option<Vec<Option<std::sync::Arc<MethodType>>>> = None;
         let index2 = self.sources.bridges.index(c2, info2);
         let mut name_indices = Vec::new();
-        let newest_first = !self.sources.options.ecj.active;
-        let count1 = info1.methods.len();
-        for k in 0..count1 {
-            let i1 = if newest_first { count1 - 1 - k } else { k };
-            let s1 = &info1.methods[i1];
+        for (i1, s1) in info1.methods.iter().enumerate().rev() {
             let query = Query::new(self.model, s1.name, &s1.params, true);
             candidates_in(info2, index2.as_deref(), &query, &mut name_indices);
             if name_indices.is_empty() {
                 continue;
             }
-            if newest_first {
-                name_indices.reverse();
-            }
+            name_indices.reverse();
             let id1 = MethodId {
                 class: c1,
                 index: i1 as u32,
@@ -2672,8 +2916,11 @@ impl<'a> ClassCx<'a> {
                 }
                 if !implement_checked {
                     implement_checked = true;
-                    if compound.is_none()
-                        && let Some(imp) = self.implementation(&abs, self.class)
+                    let imp = match compound {
+                        None => self.implementation(&abs, self.class),
+                        Some(_) => self.intersection_implementation(mt, site, &abs, false),
+                    };
+                    if let Some(imp) = imp
                         && !imp
                             .info
                             .flags
@@ -2695,14 +2942,8 @@ impl<'a> ClassCx<'a> {
                     if !same_erasure || common(id1, id2, st1, st2) {
                         continue;
                     }
-                    let p1 = mt
-                        .method_type(if compound.is_some() { t1 } else { site }, id1)
-                        .params
-                        .clone();
-                    let p2 = mt
-                        .method_type(if compound.is_some() { t2 } else { site }, id2)
-                        .params
-                        .clone();
+                    let p1 = mt.method_type(site, id1).params.clone();
+                    let p2 = mt.method_type(site, id2).params.clone();
                     out.push(
                         Diagnostic::error(messages::NAME_CLASH_SAME_ERASURE_NO_OVERRIDE)
                             .arg(s1.name.to_string())
@@ -2723,37 +2964,11 @@ impl<'a> ClassCx<'a> {
                     && !rt2.is_primitive()
                     && !matches!(rt2, Type::Void);
                 let covariant = refs
-                    && if compound.is_some() && self.sources.options.ecj.active {
-                        let class1 = !mt.is_interface(c1);
-                        let class2 = !mt.is_interface(c2);
-                        match (class1, class2) {
-                            (true, false) => {
-                                mt.covariant_return_type(&rt1, &rt2, &mut Warner::new())
-                            }
-                            (false, true) => {
-                                mt.covariant_return_type(&rt2, &rt1, &mut Warner::new())
-                            }
-                            _ => {
-                                mt.covariant_return_type(&rt1, &rt2, &mut Warner::new())
-                                    || mt.covariant_return_type(&rt2, &rt1, &mut Warner::new())
-                            }
-                        }
-                    } else {
-                        mt.covariant_return_type(&rt1, &rt2, &mut Warner::new())
-                            || mt.covariant_return_type(&rt2, &rt1, &mut Warner::new())
-                    };
+                    && (mt.covariant_return_type(&rt1, &rt2, &mut Warner::new())
+                        || mt.covariant_return_type(&rt2, &rt1, &mut Warner::new()));
                 let compat = mt.is_same_type(&rt1, &rt2) || covariant || common(id1, id2, st1, st2);
                 if compat {
                     continue;
-                }
-                if self.sources.options.ecj.active && !mt.is_same_type(t1, t2) {
-                    let range = compound.unwrap_or_else(|| self.ecj_name_range());
-                    out.push(
-                        Diagnostic::error(crate::ecj_messages::INHERITED_INCOMPATIBLE_RETURN_TYPE)
-                            .arg(self.ecj_inherited_list(mt, roots, s1.name, st1))
-                            .at(Span::new(self.file, range)),
-                    );
-                    return true;
                 }
                 let params = self.types.display_list(&st2.params);
                 let at = Span::new(self.file, TextRange::empty(pos));
@@ -2793,7 +3008,14 @@ impl<'a> ClassCx<'a> {
         let st1 = mt.method_type(site, id1);
         let st2 = mt.method_type(site, id2);
         let mut closure = Vec::new();
-        self.type_closure(mt, site, &[], &mut closure);
+        match site {
+            Type::Intersection(i) => {
+                for t in i.components.iter() {
+                    self.type_closure(mt, t, &[], &mut closure);
+                }
+            }
+            _ => self.type_closure(mt, site, &[], &mut closure),
+        }
         let Some(name) = self.model.method(id1).map(|m| m.name) else {
             return false;
         };
@@ -2827,103 +3049,6 @@ impl<'a> ClassCx<'a> {
             }
         }
         false
-    }
-
-    fn ecj_inherited_list(
-        &self,
-        mt: &merapi_types::Types<'_>,
-        roots: &[Type],
-        name: Symbol,
-        sig: &MethodType,
-    ) -> String {
-        let mut closure = Vec::new();
-        for r in roots {
-            self.type_closure(mt, r, &[], &mut closure);
-        }
-        let mut found: Vec<(ClassId, bool, String)> = Vec::new();
-        let mut ids: Vec<MethodId> = Vec::new();
-        for (c, t) in &closure {
-            for (id, m) in self.method_ids(*c) {
-                if ids.contains(&id) {
-                    continue;
-                }
-                ids.push(id);
-                if m.name != name
-                    || m.is_constructor()
-                    || m.flags.intersects(Flags(
-                        Flags::PRIVATE.0 | Flags::STATIC.0 | Flags::SYNTHETIC.0 | Flags::BRIDGE.0,
-                    ))
-                {
-                    continue;
-                }
-                let st = mt.method_type(t, id);
-                if !mt.override_equivalent(&st, sig) {
-                    continue;
-                }
-                let params = st
-                    .params
-                    .iter()
-                    .map(|p| self.types.display(p))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                found.push((
-                    *c,
-                    m.flags.contains(Flags::DEFAULT),
-                    format!("{}.{}({})", self.types.display(t), name, params),
-                ));
-            }
-        }
-        let kept: Vec<&(ClassId, bool, String)> = found
-            .iter()
-            .filter(|(c, _, _)| {
-                !found
-                    .iter()
-                    .any(|(d, _, _)| d != c && self.types.is_subclass(*d, *c))
-            })
-            .collect();
-        let order = self.ecj_interface_order(mt, roots);
-        let rank = |c: ClassId| order.iter().position(|&x| x == c).unwrap_or(usize::MAX);
-        let mut array: Vec<&(ClassId, bool, String)> = kept
-            .iter()
-            .filter(|(c, _, _)| !self.is_interface_class(*c))
-            .copied()
-            .collect();
-        let mut ifaces: Vec<&(ClassId, bool, String)> = kept
-            .iter()
-            .filter(|(c, _, _)| self.is_interface_class(*c))
-            .copied()
-            .collect();
-        ifaces.sort_by_key(|(c, _, _)| std::cmp::Reverse(rank(*c)));
-        array.extend(ifaces);
-        array.sort_by_key(|(_, default, _)| !*default);
-        array
-            .iter()
-            .rev()
-            .map(|(_, _, s)| s.as_str())
-            .collect::<Vec<_>>()
-            .join(", ")
-    }
-
-    fn ecj_interface_order(&self, mt: &merapi_types::Types<'_>, roots: &[Type]) -> Vec<ClassId> {
-        let mut order = Vec::new();
-        for pass_interfaces in [true, false] {
-            for r in roots {
-                let Some(c) = r.class_id() else {
-                    continue;
-                };
-                if self.is_interface_class(c) != pass_interfaces {
-                    continue;
-                }
-                let mut closure = Vec::new();
-                self.type_closure(mt, r, &[], &mut closure);
-                for (k, _) in closure {
-                    if self.is_interface_class(k) && !order.contains(&k) {
-                        order.push(k);
-                    }
-                }
-            }
-        }
-        order
     }
 
     pub fn check_default_method_clashes(&self) -> Vec<Diagnostic> {
@@ -2983,50 +3108,34 @@ impl<'a> ClassCx<'a> {
                 Some(types) => types.get(abs.id()),
                 None => mt.method_type(&site, abs.id()),
             };
-            let mut defaults = Vec::new();
-            let mut abstracts = Vec::new();
-            for cand in &prov {
-                if cand.info.flags.contains(Flags::DEFAULT) {
-                    defaults.push(cand.id());
-                } else if cand.info.flags.contains(Flags::ABSTRACT) {
-                    abstracts.push(cand.id());
-                }
-                if defaults.is_empty() || defaults.len() + abstracts.len() < 2 {
-                    continue;
-                }
-                let s1 = defaults[0];
-                let (s2, verb) = if defaults.len() > 1 {
-                    (defaults[1], "unrelated defaults")
+            let Some((s1, s2, verb)) = default_conflict(&prov) else {
+                continue;
+            };
+            let key = (abs.info.name, mty.params.to_vec());
+            if !reported.contains(&key) {
+                reported.push(key);
+                let kind = if self.info.flags.contains(Flags::ANNOTATION) {
+                    self.types.kind_name(self.class)
                 } else {
-                    (abstracts[0], "abstract and default")
+                    self.types.symbol_kind_name(self.class)
                 };
-                let key = (abs.info.name, mty.params.to_vec());
-                if !reported.contains(&key) {
-                    reported.push(key);
-                    let kind = if self.info.flags.contains(Flags::ANNOTATION) {
-                        self.types.kind_name(self.class)
-                    } else {
-                        self.types.symbol_kind_name(self.class)
-                    };
-                    let frag = format!(
-                        "{} {} inherits {} for {}({}) from types {} and {}",
-                        kind,
-                        self.types.display(&site),
-                        verb,
-                        abs.info.name,
-                        self.types.display_list(&mty.params),
-                        self.types.class_display(s1.class),
-                        self.types.class_display(s2.class)
-                    );
-                    out.push(
-                        Diagnostic::error(messages::TYPES_INCOMPATIBLE)
-                            .arg(self.types.display(&mt.declared_type(s1.class)))
-                            .arg(self.types.display(&mt.declared_type(s2.class)))
-                            .arg(frag)
-                            .at(Span::new(self.file, TextRange::empty(self.class_pos()))),
-                    );
-                }
-                break;
+                let frag = format!(
+                    "{} {} inherits {} for {}({}) from types {} and {}",
+                    kind,
+                    self.types.display(&site),
+                    verb,
+                    abs.info.name,
+                    self.types.display_list(&mty.params),
+                    self.types.class_display(s1.class),
+                    self.types.class_display(s2.class)
+                );
+                out.push(
+                    Diagnostic::error(messages::TYPES_INCOMPATIBLE)
+                        .arg(self.types.display(&mt.declared_type(s1.class)))
+                        .arg(self.types.display(&mt.declared_type(s2.class)))
+                        .arg(frag)
+                        .at(Span::new(self.file, TextRange::empty(self.class_pos()))),
+                );
             }
         }
         out

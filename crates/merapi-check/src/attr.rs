@@ -3113,7 +3113,10 @@ pub fn attribute_with<'a>(
             diagnostics.extend(cx.check_compatible_supertypes());
             diagnostics.extend(cx.check_default_method_clashes());
         }
-        diagnostics.extend(class_bound_conflicts(&cx, &class_node, decl_pos));
+        if let Some(mt) = mt {
+            let at = node_span(cx.file, decl_pos, &class_node);
+            cx.report_class_bounds(&mut diagnostics, &mt.declared_type(cx.class), at);
+        }
         diagnostics.extend(generic_throwable(&cx, &class_node));
         diagnostics.extend(cx.check_implementations());
     }
@@ -4154,43 +4157,6 @@ fn generic_throwable(cx: &ClassCx<'_>, class_node: &SyntaxNode) -> Option<Diagno
         );
     }
     Some(Diagnostic::error(messages::GENERIC_THROWABLE).at(node_span(cx.file, pos, class_node)))
-}
-
-fn class_bound_conflicts(
-    cx: &ClassCx<'_>,
-    class_node: &SyntaxNode,
-    decl_pos: TextSize,
-) -> Vec<Diagnostic> {
-    let Some(mt) = cx.types.mt else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    let mut report = |ty: &Type, pos: TextSize| {
-        for (class, old, new) in mt.class_bound_conflicts(ty) {
-            out.push(
-                Diagnostic::error(messages::CANT_INHERIT_DIFF_ARG)
-                    .arg(cx.types.class_display(class))
-                    .arg(cx.types.display_list(&old))
-                    .arg(cx.types.display_list(&new))
-                    .at(node_span(cx.file, pos, class_node)),
-            );
-        }
-    };
-    let params: Vec<SyntaxNode> = class_node
-        .children()
-        .filter(|n| n.kind() == TYPE_PARAMETERS)
-        .flat_map(|n| n.children().filter(|c| c.kind() == TYPE_PARAMETER))
-        .collect();
-    for (param, &var) in params.iter().zip(cx.info.type_params.iter()) {
-        let pos = param
-            .children_with_tokens()
-            .filter_map(|e| e.into_token())
-            .find(|t| t.kind() == IDENT)
-            .map_or(param.text_range().start(), |t| t.text_range().start());
-        report(&Type::TypeVar(var), pos);
-    }
-    report(&mt.declared_type(cx.class), decl_pos);
-    out
 }
 
 fn receiver_checks(cx: &ClassCx<'_>) -> Vec<Diagnostic> {

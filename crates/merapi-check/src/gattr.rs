@@ -1438,22 +1438,6 @@ impl Attr<'_, '_> {
                 }
                 self.validate_node(&b, true);
             }
-            let bounds = p.bounds();
-            if bounds.len() > 1 {
-                let mut ignored = Vec::new();
-                let tys: Vec<Type> = bounds
-                    .iter()
-                    .map(|b| self.scope.resolve_type(b, &mut ignored))
-                    .collect();
-                if tys.iter().all(|t| matches!(t, Type::Class(_))) {
-                    let name = p.name().map_or_else(
-                        || merapi_span::TextRange::empty(start(p.syntax())),
-                        |t| t.text_range(),
-                    );
-                    let found = self.cx.intersection_conflicts(&tys, name);
-                    self.diags.extend(found);
-                }
-            }
         }
     }
 

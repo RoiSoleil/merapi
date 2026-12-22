@@ -131,7 +131,7 @@ impl BridgeCache {
     }
 }
 
-fn derived_raw(model: &Model, types: &merapi_types::Types<'_>, origin: ClassId) -> bool {
+pub(crate) fn derived_raw(model: &Model, types: &merapi_types::Types<'_>, origin: ClassId) -> bool {
     let mut seen = FxHashSet::default();
     let mut pending = vec![origin];
     while let Some(c) = pending.pop() {
