@@ -374,3 +374,122 @@ fn javac_fallback_is_reported() {
     );
     assert_eq!(stdout.matches(reason).count(), 2, "{stdout}");
 }
+
+const LOADER_PROBE: &str = r#"package q;
+
+import java.io.InputStream;
+import java.util.Set;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.atomic.AtomicInteger;
+import javax.annotation.processing.AbstractProcessor;
+import javax.annotation.processing.RoundEnvironment;
+import javax.annotation.processing.SupportedAnnotationTypes;
+import javax.annotation.processing.SupportedOptions;
+import javax.lang.model.SourceVersion;
+import javax.lang.model.element.TypeElement;
+import javax.tools.Diagnostic;
+
+@SupportedAnnotationTypes("*")
+@SupportedOptions({"late", "wait", "hold", "after"})
+public final class Probe extends AbstractProcessor {
+    private static final AtomicInteger COUNT = new AtomicInteger();
+
+    @Override
+    public SourceVersion getSupportedSourceVersion() {
+        return SourceVersion.latestSupported();
+    }
+
+    @Override
+    public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment round) {
+        if (round.processingOver()) {
+            return false;
+        }
+        try (InputStream in = Probe.class.getResourceAsStream("version.txt")) {
+            String version = new String(in.readAllBytes());
+            Probe.class.getResource("version.txt").openStream().close();
+            if (processingEnv.getOptions().containsKey("wait")) {
+                ((CyclicBarrier) System.getProperties().get("probe.barrier")).await();
+            }
+            if (processingEnv.getOptions().containsKey("hold")) {
+                CyclicBarrier barrier = (CyclicBarrier) System.getProperties().get("probe.barrier");
+                try (InputStream held = Probe.class.getResource("version.txt").openStream()) {
+                    barrier.await();
+                    barrier.await();
+                    version = new String(held.readAllBytes());
+                }
+            }
+            if (processingEnv.getOptions().containsKey("after")) {
+                System.getProperties().put("probe.after", (Runnable) () -> Late.check(null));
+            }
+            if (processingEnv.getOptions().containsKey("late")) {
+                Late.check(Probe.class.getResource("/q/version.txt").toString());
+            }
+            processingEnv.getMessager().printMessage(Diagnostic.Kind.NOTE, "probe " + version + " "
+                    + COUNT.incrementAndGet() + " " + Probe.class.getPackage().getImplementationVersion());
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+        return false;
+    }
+}
+
+final class Late {
+    static void check(String url) {
+        String source = Late.class.getProtectionDomain().getCodeSource().getLocation().toString();
+        if (!url.equals("jar:" + source + "!/q/version.txt")) {
+            throw new IllegalStateException(url + " " + source);
+        }
+    }
+}
+"#;
+
+#[test]
+fn processor_jars_can_be_replaced_between_compilations() {
+    let Some(jdk) = merapi_testkit::jdk::latest().filter(|j| j.feature >= 21) else {
+        return;
+    };
+    let library = library().unwrap_or_else(build_library);
+    let dir = tempfile::tempdir().unwrap();
+    let probe = dir.path().join("Probe.java");
+    std::fs::write(&probe, LOADER_PROBE).unwrap();
+    let processors = dir.path().join("processors");
+    let classes = dir.path().join("check");
+    let check = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/LoaderFilesCheck.java");
+    for (to, source) in [(&processors, &probe), (&classes, &check)] {
+        let status = Command::new(jdk.javac())
+            .args(["-proc:none", "-d"])
+            .arg(to)
+            .arg(source)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    let separator = if cfg!(windows) { ";" } else { ":" };
+    for (mode, reused) in [("all", "true"), ("off", "false")] {
+        let work = dir.path().join(mode);
+        std::fs::create_dir_all(&work).unwrap();
+        let output = Command::new(jdk.java())
+            .arg("-cp")
+            .arg(format!(
+                "{}{separator}{}",
+                merapi_jni::API_JAR,
+                classes.display()
+            ))
+            .arg(format!("-Dmerapi.library={}", library.display()))
+            .arg(format!("-Dmerapi.processor-loaders={mode}"))
+            .env("MERAPI_CACHE_DIR", dir.path().join("cache"))
+            .arg("LoaderFilesCheck")
+            .arg(&work)
+            .arg(&processors)
+            .arg(reused)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
+        assert!(
+            output.status.success() && stdout.ends_with("done\n"),
+            "{mode}\n{stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    dir.close().unwrap();
+}

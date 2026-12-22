@@ -399,19 +399,34 @@ JVM (Maven, a Gradle daemon, an IDE).
     `-processorpath` is a version audited for static state, recognized by a digest of its
     entries: some versions of Lombok, `lombok-mapstruct-binding`, MapStruct and
     `spring-boot-configuration-processor`. One other processor, or a jar with a manifest
-    `Class-Path`, gives a new loader to that compilation. So do directories, processors found on
-    the class path or the processor module path, `-processor`, `-XDprocloader` and
-    `-XDaccessInternalAPI`. A loader serves one compilation at a time. It is dropped after an
-    error, and never reused with other jars, a changed jar, other `lombok.*` or `shadow.*`
-    system properties, or another default locale or time zone.
+    `Class-Path` or sealed packages, gives a new loader to that compilation. So do directories,
+    processors found on the class path or the processor module path, `-processor`,
+    `-XDprocloader` and `-XDaccessInternalAPI`. A loader serves one compilation at a time. It
+    is dropped after an error, and never reused with other jars, a changed jar, other
+    `lombok.*` or `shadow.*` system properties, or another default locale or time zone.
+
+    An idle loader keeps its classes but no open jar: `ProcessorLoaders.Shared` opens the jars
+    when a compilation takes it and closes them when the compilation ends, when javac would
+    close its own loader (resources read through `jar:` URLs are closed once no compilation
+    of the JVM uses a processor loader, reused or not, so that a parallel compilation does not
+    lose the `JarFile` that `JarFileFactory` shares). A loader whose jars changed before they
+    were opened again, or that was asked for a class while idle, is dropped.
+    This matters on Windows, where `ZipFile.Source` opens a jar through `RandomAccessFile`,
+    whose `winFileHandleOpen` does not pass `FILE_SHARE_DELETE`: a jar kept open can be neither
+    deleted, renamed nor replaced, for as long as an IDE or `mvnd` runs. Lombok's own jar stays
+    open after its first use, as with javac: its `ShadowClassLoader` reads it through `jar:`
+    URLs, which `JarFileFactory` caches for the life of the JVM. A changed jar is recognized on
+    Windows by its file identifier and change time (`Host.stamp`), since
+    `BasicFileAttributes.fileKey` is null there; on a file system without them, loaders are not
+    reused.
 
     `-Dmerapi.processor-loaders=` selects the mode, read for each compilation: `verified` is the
-    above and the default on Unix when attached to the caller's JVM; `off`, the default elsewhere
-    (Windows, the command line, the daemon), gives a new loader to each compilation, as javac
-    does; `all` skips the audit and accepts `-processor`, for experiments only, since static
-    state can leak between modules. `mapstruct-plus-processor`, for example, was
-    audited and refused: it keeps `-A` options in static fields, and numbers its adapter classes
-    in a static initializer, so a reused loader gives several modules the same class names.
+    above and the default when attached to the caller's JVM; `off`, the default elsewhere (the
+    command line, the daemon), gives a new loader to each compilation, as javac does; `all`
+    skips the audit and accepts `-processor`, for experiments only, since static state can leak
+    between modules. `mapstruct-plus-processor`, for example, was audited and refused: it keeps
+    `-A` options in static fields, and numbers its adapter classes in a static initializer, so
+    a reused loader gives several modules the same class names.
 
   `-Dmerapi.attach=false` restores the previous behaviour: compilations with processors or
   plug-ins are then handed to `JavacTool`, as they also are when the host cannot be set up in

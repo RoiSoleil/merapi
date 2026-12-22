@@ -2922,11 +2922,14 @@ fn host_file_manager_matches_javac_objects_order_and_changes() {
 }
 
 const LOADER_CHECK: &str = r#"
+import java.io.IOException;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -2997,13 +3000,16 @@ public final class LoaderCheck {
         Method stamp = Class.forName("org.merapi.bridge.CachingJavacFileManager$SharedFSInfo")
                 .getDeclaredMethod("stamp", Path.class);
         stamp.setAccessible(true);
-        Constructor<?> constructor = archive.getDeclaredConstructor(Object.class, boolean.class);
+        Field level = Class.forName("org.merapi.bridge.ProcessorLoaders$Mode").getDeclaredField("VERIFIED");
+        level.setAccessible(true);
+        Object audited = level.get(null);
+        Constructor<?> constructor = archive.getDeclaredConstructor(Object.class, audited.getClass());
         constructor.setAccessible(true);
         Field archives = loaders.getDeclaredField("ARCHIVES");
         archives.setAccessible(true);
         @SuppressWarnings("unchecked")
         Map<Path, Object> known = (Map<Path, Object>) archives.get(null);
-        known.put(jar, constructor.newInstance(stamp.invoke(null, jar), true));
+        known.put(jar, constructor.newInstance(stamp.invoke(null, jar), audited));
     }
 
     static void audited() throws Exception {
@@ -3022,6 +3028,25 @@ public final class LoaderCheck {
             if (!entry.getValue().matches("[0-9a-f]{32}") || entry.getKey().startsWith("mapstruct-plus")
                     || entry.getKey().startsWith("therapi")) {
                 throw new AssertionError("audited: " + entry);
+            }
+        }
+    }
+
+    static void closed(String label) throws Exception {
+        Path self = Path.of("/proc/self/fd");
+        if (Files.isDirectory(self)) {
+            try (DirectoryStream<Path> descriptors = Files.newDirectoryStream(self)) {
+                for (Path descriptor : descriptors) {
+                    String target;
+                    try {
+                        target = Files.readSymbolicLink(descriptor).toString();
+                    } catch (IOException e) {
+                        continue;
+                    }
+                    if (target.contains(root.getFileName().toString()) && target.contains(".jar")) {
+                        throw new AssertionError(label + ": " + target + " is open");
+                    }
+                }
             }
         }
     }
@@ -3045,7 +3070,6 @@ public final class LoaderCheck {
                 String[].class, boolean.class, boolean.class);
         String first = "count=1 lombok=false active=1";
         String second = "count=2 lombok=false active=1";
-        boolean unix = java.io.File.separatorChar == '/';
 
         audited();
         Path verified = root.resolve("verified.jar");
@@ -3055,7 +3079,7 @@ public final class LoaderCheck {
         expect("manifest only again", first, run(verified.toString()));
         verify(verified);
         expect("default", first, run(verified.toString()));
-        expect("default again", unix ? second : first, run(verified.toString()));
+        expect("default again", second, run(verified.toString()));
         mode("off");
         expect("off", first, run(verified.toString()));
         mode("verified");
@@ -3109,6 +3133,24 @@ public final class LoaderCheck {
         Files.setLastModifiedTime(plain, (java.nio.file.attribute.FileTime) time);
         expect("replaced", first, run(plain.toString()));
         expect("replaced again", second, run(plain.toString()));
+        closed("idle");
+        Path next = root.resolve("next.jar");
+        jar(next, classes, null, null, null, "another");
+        Files.setLastModifiedTime(next, (java.nio.file.attribute.FileTime) time);
+        Files.move(next, plain, StandardCopyOption.REPLACE_EXISTING);
+        expect("moved over", first, run(plain.toString()));
+        expect("moved over again", second, run(plain.toString()));
+        Files.delete(plain);
+        jar(plain, classes, null, null, null, "created");
+        Files.setLastModifiedTime(plain, (java.nio.file.attribute.FileTime) time);
+        expect("created again", first, run(plain.toString()));
+        expect("created again and reused", second, run(plain.toString()));
+        for (String attribute : new String[] {"Class-Path", "Sealed"}) {
+            Path refused = root.resolve(attribute + ".jar");
+            jar(refused, classes, attribute, attribute.equals("Sealed") ? "true" : "plain.jar", null, null);
+            expect(attribute, first, run(refused.toString()));
+            expect(attribute + " again", first, run(refused.toString()));
+        }
         String failed = run(plain.toString(), "-Afail=true");
         if (!failed.startsWith("count=3")) {
             throw new AssertionError("failed: " + failed);
@@ -3136,6 +3178,12 @@ public final class LoaderCheck {
             }
         } finally {
             executor.shutdown();
+        }
+        closed("end");
+        try (DirectoryStream<Path> jars = Files.newDirectoryStream(root, "*.jar")) {
+            for (Path jar : jars) {
+                Files.delete(jar);
+            }
         }
         System.out.println("done");
     }
@@ -3198,7 +3246,6 @@ public final class Counting extends AbstractProcessor {
 const NOTIFIER_DATA: &str = "package lombok.launch;\npublic class AnnotationProcessorHider {\n    public static class AstModificationNotifierData {\n        public static volatile boolean lombokInvoked;\n    }\n}\n";
 
 #[test]
-#[cfg_attr(windows, ignore = "processor loaders are not reused on Windows")]
 fn processor_loaders_are_reused_only_when_verified_and_reset() {
     let Some(jdk) = merapi_testkit::jdk::latest().filter(|j| j.feature >= 21) else {
         return;
@@ -3256,6 +3303,15 @@ fn processor_loaders_are_reused_only_when_verified_and_reset() {
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .collect();
+    if cfg!(windows) {
+        let native = "static native String stamp(String path);";
+        let content = "static String stamp(String path) {\n        try {\n            return java.util.Arrays.toString(java.security.MessageDigest.getInstance(\"SHA-256\").digest(java.nio.file.Files.readAllBytes(Path.of(path))));\n        } catch (java.io.IOException | java.security.GeneralSecurityException e) {\n            return null;\n        }\n    }";
+        let host = std::fs::read_to_string(bridge.join("Host.java")).unwrap();
+        assert!(host.contains(native));
+        std::fs::write(sources.join("Host.java"), host.replace(native, content)).unwrap();
+        files.retain(|file| !file.ends_with("Host.java"));
+        files.push(sources.join("Host.java"));
+    }
     files.push(sources.join("LoaderCheck.java"));
     compile(&classes, files);
     let mut command = Command::new(jdk.java());
@@ -3278,4 +3334,5 @@ fn processor_loaders_are_reused_only_when_verified_and_reset() {
         text(&output.stdout),
         text(&output.stderr)
     );
+    dir.close().unwrap();
 }

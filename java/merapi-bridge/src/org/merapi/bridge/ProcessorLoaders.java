@@ -1,6 +1,7 @@
 package org.merapi.bridge;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.ref.SoftReference;
 import java.lang.reflect.Field;
 import java.net.URI;
@@ -8,10 +9,12 @@ import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.security.CodeSource;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Enumeration;
 import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -26,24 +29,115 @@ import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.Manifest;
+import java.util.zip.ZipFile;
 
 final class ProcessorLoaders {
     enum Mode { OFF, VERIFIED, ALL }
 
+    private record Archives(URL[] urls, List<JarFile> jars, URLClassLoader resources) {
+        void close() {
+            for (JarFile jar : jars) {
+                try {
+                    jar.close();
+                } catch (IOException e) {
+                }
+            }
+        }
+    }
+
     static final class Shared extends URLClassLoader {
+        private volatile Archives archives;
+        private volatile boolean incomplete;
+
         Shared(URL[] urls, ClassLoader parent) {
             super(urls, parent);
+        }
+
+        boolean open(List<Path> paths) {
+            URL[] urls = getURLs();
+            Archives opened = new Archives(urls, new ArrayList<>(), new URLClassLoader(urls, null));
+            try {
+                for (Path path : paths) {
+                    opened.jars().add(new JarFile(path.toFile(), true, ZipFile.OPEN_READ,
+                            JarFile.runtimeVersion()));
+                }
+            } catch (IOException | RuntimeException e) {
+                opened.close();
+                return false;
+            }
+            archives = opened;
+            return true;
+        }
+
+        void suspend() {
+            Archives opened = archives;
+            archives = null;
+            opened.close();
+            synchronized (CLOSING) {
+                CLOSING.add(opened.resources());
+            }
         }
 
         @Override
         public void close() {
         }
 
-        void dispose() {
-            try {
-                super.close();
-            } catch (IOException e) {
+        @Override
+        protected Class<?> findClass(String name) throws ClassNotFoundException {
+            Archives opened = archives;
+            if (opened == null) {
+                incomplete = true;
             }
+            String path = name.replace('.', '/').concat(".class");
+            for (int i = 0; opened != null && i < opened.jars().size(); i++) {
+                JarFile jar = opened.jars().get(i);
+                JarEntry entry;
+                byte[] bytes;
+                Manifest manifest;
+                try {
+                    entry = jar.getJarEntry(path);
+                    if (entry == null) {
+                        continue;
+                    }
+                    try (InputStream in = jar.getInputStream(entry)) {
+                        bytes = in.readAllBytes();
+                    }
+                    manifest = jar.getManifest();
+                } catch (IOException | IllegalStateException e) {
+                    incomplete = true;
+                    throw new ClassNotFoundException(name, e);
+                }
+                URL url = opened.urls()[i];
+                define(name, manifest, url);
+                return defineClass(name, bytes, 0, bytes.length, new CodeSource(url, entry.getCodeSigners()));
+            }
+            throw new ClassNotFoundException(name);
+        }
+
+        private void define(String name, Manifest manifest, URL url) {
+            int dot = name.lastIndexOf('.');
+            if (dot >= 0 && getDefinedPackage(name.substring(0, dot)) == null) {
+                definePackage(name.substring(0, dot), manifest == null ? new Manifest() : manifest, url);
+            }
+        }
+
+        @Override
+        public URL findResource(String name) {
+            Archives opened = archives;
+            return opened == null ? null : opened.resources().findResource(name);
+        }
+
+        @Override
+        public Enumeration<URL> findResources(String name) throws IOException {
+            Archives opened = archives;
+            return opened == null ? Collections.emptyEnumeration() : opened.resources().findResources(name);
+        }
+
+        @Override
+        public InputStream getResourceAsStream(String name) {
+            InputStream inherited = getParent().getResourceAsStream(name);
+            Archives opened = archives;
+            return inherited != null || opened == null ? inherited : opened.resources().getResourceAsStream(name);
         }
 
         Class<?> loaded(String name) {
@@ -58,13 +152,14 @@ final class ProcessorLoaders {
 
     private record Idle(Key key, SoftReference<Shared> loader) {}
 
-    private record Archive(Object stamp, boolean verified) {}
+    private record Archive(Object stamp, Mode mode) {}
 
     private static final String PROPERTY = "merapi.processor-loaders";
     private static final String SERVICES = "META-INF/services/";
     private static final int MAX_IDLE = 8;
     private static final int MAX_ARCHIVES = 1024;
     private static final LinkedList<Idle> IDLE = new LinkedList<>();
+    private static final List<URLClassLoader> CLOSING = new ArrayList<>();
     private static final LinkedHashMap<Path, Archive> ARCHIVES = new LinkedHashMap<>(16, 0.75f, true);
 
     private static final Map<String, String> VERIFIED = Map.ofEntries(
@@ -105,13 +200,15 @@ final class ProcessorLoaders {
             Map.entry("spring-boot-configuration-processor 4.1.2",
                     "e28e3446c6a62ed1e337431616eb5f33"));
 
+    private static int running;
+
     private ProcessorLoaders() {
     }
 
     static Mode mode(boolean attached) {
         String value = System.getProperty(PROPERTY);
         if (value == null) {
-            return attached && java.io.File.separatorChar == '/' ? Mode.VERIFIED : Mode.OFF;
+            return attached ? Mode.VERIFIED : Mode.OFF;
         }
         return switch (value) {
             case "verified" -> Mode.VERIFIED;
@@ -120,15 +217,34 @@ final class ProcessorLoaders {
         };
     }
 
+    static void enter() {
+        synchronized (CLOSING) {
+            running++;
+        }
+    }
+
+    static void leave() {
+        synchronized (CLOSING) {
+            if (--running == 0) {
+                for (URLClassLoader resources : CLOSING) {
+                    try {
+                        resources.close();
+                    } catch (IOException e) {
+                    }
+                }
+                CLOSING.clear();
+            }
+        }
+    }
+
     static Lease acquire(URL[] urls, ClassLoader parent, Mode mode) {
         if (mode == Mode.OFF || urls.length == 0) {
             return null;
         }
         Key key = key(urls);
-        if (key == null || mode == Mode.VERIFIED && !verified(key)) {
+        if (key == null || !accepted(key, mode)) {
             return null;
         }
-        List<Shared> stale = new ArrayList<>();
         Shared found = null;
         synchronized (IDLE) {
             for (Iterator<Idle> iterator = IDLE.iterator(); found == null && iterator.hasNext();) {
@@ -140,32 +256,36 @@ final class ProcessorLoaders {
                     iterator.remove();
                     if (idle.key().equals(key)) {
                         found = loader;
-                    } else {
-                        stale.add(loader);
                     }
                 }
             }
         }
-        stale.forEach(Shared::dispose);
-        return new Lease(key, found != null ? found : new Shared(urls, parent));
+        if (found != null && found.open(key.paths())) {
+            if (!found.incomplete && key.equals(refreshed(key))) {
+                return new Lease(key, found);
+            }
+            found.suspend();
+        }
+        Shared loader = new Shared(urls, parent);
+        return loader.open(key.paths()) ? new Lease(key, loader) : null;
     }
 
     static void release(Lease lease, boolean reusable) {
         Shared loader = lease.loader();
-        if (!reusable || !lease.key().equals(refreshed(lease.key())) || !reset(loader)) {
-            loader.dispose();
+        boolean kept;
+        try {
+            kept = reusable && !loader.incomplete && lease.key().equals(refreshed(lease.key())) && reset(loader);
+        } finally {
+            loader.suspend();
+        }
+        if (!kept) {
             return;
         }
-        Idle evicted = null;
         synchronized (IDLE) {
             IDLE.addFirst(new Idle(lease.key(), new SoftReference<>(loader)));
             if (IDLE.size() > MAX_IDLE) {
-                evicted = IDLE.removeLast();
+                IDLE.removeLast();
             }
-        }
-        Shared old = evicted == null ? null : evicted.loader().get();
-        if (old != null) {
-            old.dispose();
         }
     }
 
@@ -206,7 +326,7 @@ final class ProcessorLoaders {
                 TimeZone.getDefault()));
     }
 
-    private static boolean verified(Key key) {
+    private static boolean accepted(Key key, Mode mode) {
         for (int i = 0; i < key.paths().size(); i++) {
             Path path = key.paths().get(i);
             Object stamp = key.stamps().get(i);
@@ -215,7 +335,7 @@ final class ProcessorLoaders {
                 known = ARCHIVES.get(path);
             }
             if (known == null || !known.stamp().equals(stamp)) {
-                known = new Archive(stamp, verified(path));
+                known = new Archive(stamp, inspect(path));
                 synchronized (ARCHIVES) {
                     ARCHIVES.put(path, known);
                     if (ARCHIVES.size() > MAX_ARCHIVES) {
@@ -223,18 +343,21 @@ final class ProcessorLoaders {
                     }
                 }
             }
-            if (!known.verified()) {
+            if (known.mode() == Mode.OFF || mode == Mode.VERIFIED && known.mode() != Mode.VERIFIED) {
                 return false;
             }
         }
         return true;
     }
 
-    private static boolean verified(Path path) {
+    private static Mode inspect(Path path) {
         try (JarFile jar = new JarFile(path.toFile(), false)) {
             Manifest manifest = jar.getManifest();
-            if (manifest != null && manifest.getMainAttributes().containsKey(Attributes.Name.CLASS_PATH)) {
-                return false;
+            if (manifest != null && (manifest.getMainAttributes().containsKey(Attributes.Name.CLASS_PATH)
+                    || manifest.getMainAttributes().containsKey(Attributes.Name.SEALED)
+                    || manifest.getEntries().values().stream()
+                            .anyMatch(entry -> entry.containsKey(Attributes.Name.SEALED)))) {
+                return Mode.OFF;
             }
             boolean services = false;
             StringBuilder content = new StringBuilder();
@@ -246,9 +369,10 @@ final class ProcessorLoaders {
                 }
             }
             return !services || VERIFIED.containsValue(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                    .digest(content.toString().getBytes(StandardCharsets.UTF_8)), 0, 16));
+                    .digest(content.toString().getBytes(StandardCharsets.UTF_8)), 0, 16))
+                            ? Mode.VERIFIED : Mode.ALL;
         } catch (IOException | GeneralSecurityException | RuntimeException e) {
-            return false;
+            return Mode.OFF;
         }
     }
 

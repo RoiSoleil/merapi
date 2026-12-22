@@ -71,6 +71,7 @@ final class CachingJavacFileManager extends JavacFileManager {
     private ProcessorLoaders.Mode loaderMode = ProcessorLoaders.Mode.OFF;
     private ProcessorLoaders.Lease lease;
     private boolean reusable;
+    private boolean entered;
     private final Map<Path, Path> canonicalRoots = new HashMap<>();
 
     private CachingJavacFileManager(Context context, boolean register, Charset charset) {
@@ -273,6 +274,10 @@ final class CachingJavacFileManager extends JavacFileManager {
                 throw new AssertionError(e);
             }
         }
+        if (!entered) {
+            ProcessorLoaders.enter();
+            entered = true;
+        }
         java.net.URL[] array = urls.toArray(new java.net.URL[0]);
         ClassLoader parent = JavacFileManager.class.getClassLoader();
         String classLoaderClass = taskOptions == null ? null : taskOptions.get("procloader");
@@ -330,9 +335,16 @@ final class CachingJavacFileManager extends JavacFileManager {
                 }
                 ownedLoaders.clear();
                 probeLoaders.clear();
-                if (lease != null) {
-                    ProcessorLoaders.release(lease, reusable);
-                    lease = null;
+                try {
+                    if (lease != null) {
+                        ProcessorLoaders.release(lease, reusable);
+                        lease = null;
+                    }
+                } finally {
+                    if (entered) {
+                        entered = false;
+                        ProcessorLoaders.leave();
+                    }
                 }
             }
         }
