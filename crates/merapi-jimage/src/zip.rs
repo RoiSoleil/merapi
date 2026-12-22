@@ -22,7 +22,7 @@ const LOCAL_HEADER_SIZE: usize = 30;
 const MAX_ENTRY_SIZE: u64 = i32::MAX as u64;
 const PROBE_TAIL: usize = 4096;
 const ZIP_CACHE_BYTES: usize = 16 * 1024 * 1024;
-const ZIP_CACHE_PATHS: usize = 256;
+const ZIP_CACHE_PATHS: usize = 2048;
 
 enum Storage {
     Mapped(Mmap),

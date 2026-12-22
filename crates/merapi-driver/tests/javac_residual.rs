@@ -237,3 +237,53 @@ fn sealed_parameterized_instanceof_requires_reifiable_type_like_javac() {
         "{text}"
     );
 }
+
+#[test]
+fn deferred_lint_warnings_follow_declaration_attribution_like_javac() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let files = ["A", "B"].map(|name| {
+        let mut source = String::new();
+        for i in 0..30 {
+            if i % 4 == 0 {
+                source += "@SuppressWarnings(\"dangling-doc-comments\")\n";
+            }
+            let members = if i % 3 == 1 {
+                "strictfp void s() {}\n  strictfp void t() {}"
+            } else {
+                "/** a */ /** b */ int f;\n  /** c */ /** d */ void m() {}"
+            };
+            source += &format!(
+                "class {name}{i} {{\n  Object o = new java.util.ArrayList();\n  {members}\n}}\n"
+            );
+        }
+        let file = format!("{name}.java");
+        std::fs::write(work.path().join(&file), source).unwrap();
+        file
+    });
+    for limit in ["7", "50", "1000"] {
+        let [expected, actual] = [
+            (jdk.javac(), None),
+            (env!("CARGO_BIN_EXE_merapi").into(), Some("--mode=javac")),
+        ]
+        .map(|(tool, mode)| {
+            let output = Command::new(tool)
+                .args(mode)
+                .current_dir(work.path())
+                .env("JAVA_HOME", &jdk.home)
+                .args(["-XDrawDiagnostics", "-Xlint:all", "-Xmaxwarns", limit])
+                .args(["-d", "out"])
+                .args(&files)
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            String::from_utf8_lossy(&output.stderr).replace("\r\n", "\n")
+        });
+        assert!(expected.contains("compiler.warn.dangling.doc.comment"));
+        assert!(expected.contains("compiler.warn.strictfp"));
+        assert_eq!(expected, actual, "-Xmaxwarns {limit}");
+    }
+}

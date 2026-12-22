@@ -292,6 +292,16 @@ fn is_listed_class(base: &str) -> bool {
     base != "module-info" && base != "package-info" && !base.is_empty()
 }
 
+const ALLOCATION_BYTES: usize = 24;
+
+fn table_bytes<K, V>(map: &FxHashMap<K, V>) -> usize {
+    map.capacity()
+        .saturating_mul(8)
+        .div_ceil(7)
+        .next_power_of_two()
+        .saturating_mul(std::mem::size_of::<(K, V)>() + 1)
+}
+
 impl JarIndex {
     fn build(zip: &Zip, release: Option<u32>) -> Result<JarIndex> {
         let mut offsets: FxHashMap<Arc<str>, u32> =
@@ -399,38 +409,26 @@ impl JarIndex {
             classes.sort_unstable();
             classes.dedup();
         }
-        let (package_classes, package_slots) =
-            packages.values().fold((0usize, 0usize), |state, classes| {
-                (
-                    state.0.saturating_add(classes.len()),
-                    state.1.saturating_add(classes.capacity()),
-                )
-            });
-        let string_objects = offsets
+        let strings = offsets
             .len()
             .saturating_add(packages.len())
-            .saturating_add(package_classes)
-            .saturating_add(versioned.len().saturating_mul(2));
-        let string_bytes = name_bytes.saturating_mul(6);
-        let per_string = std::mem::size_of::<Box<str>>().saturating_add(8);
-        let structures = offsets
-            .capacity()
-            .saturating_mul(std::mem::size_of::<(Box<str>, u32)>().saturating_add(16))
-            .saturating_add(packages.capacity().saturating_mul(
-                std::mem::size_of::<(Box<str>, Vec<Box<str>>)>().saturating_add(16),
-            ))
-            .saturating_add(
-                versioned
+            .saturating_add(versioned.len().saturating_mul(3))
+            .saturating_mul(ALLOCATION_BYTES);
+        let listed = packages.iter().fold(0usize, |bytes, (package, classes)| {
+            bytes.saturating_add(package.len()).saturating_add(
+                classes
                     .capacity()
-                    .saturating_mul(std::mem::size_of::<(Box<str>, Box<str>)>().saturating_add(16)),
+                    .saturating_mul(std::mem::size_of::<Arc<str>>()),
             )
-            .saturating_add(package_slots.saturating_mul(std::mem::size_of::<Box<str>>()))
-            .saturating_add(packages.len().saturating_mul(16));
-        let bytes = string_bytes
-            .saturating_add(string_objects.saturating_mul(per_string))
-            .saturating_add(structures)
-            .saturating_add(std::mem::size_of::<JarIndex>())
-            .saturating_add(std::mem::size_of::<usize>().saturating_mul(2));
+        });
+        let bytes = name_bytes
+            .saturating_add(versioned.keys().map(|name| name.len()).sum::<usize>())
+            .saturating_add(strings)
+            .saturating_add(listed)
+            .saturating_add(table_bytes(&offsets))
+            .saturating_add(table_bytes(&packages))
+            .saturating_add(table_bytes(&versioned))
+            .saturating_add(std::mem::size_of::<JarIndex>());
         Ok(JarIndex {
             offsets,
             packages,
@@ -652,7 +650,7 @@ struct JarCache {
 }
 
 const JAR_CACHE_BYTES: usize = 64 * 1024 * 1024;
-const JAR_CACHE_PATHS: usize = 256;
+const JAR_CACHE_PATHS: usize = 2048;
 
 static JAR_CACHE: OnceLock<Mutex<JarCache>> = OnceLock::new();
 
@@ -1122,7 +1120,18 @@ mod tests {
         let old_len = std::fs::metadata(&path).unwrap().len();
         let new_len = std::fs::metadata(&replacement).unwrap().len();
         assert_eq!(old_len, new_len);
+        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&replacement)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
         std::fs::rename(&replacement, &path).unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            modified
+        );
         let third = Entry::open(&path, Some(21)).unwrap().unwrap();
         assert_eq!(third.classes("p"), vec!["p/B".to_string()]);
         assert_eq!(third.read("p/A").unwrap(), None);
@@ -1132,6 +1141,29 @@ mod tests {
         );
         let (third_index, _) = jar_index(third);
         assert!(!std::sync::Arc::ptr_eq(&first_index, &third_index));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn large_class_paths_reuse_their_jar_indexes() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths: Vec<_> = (0..400)
+            .map(|i| stored_jar(dir.path(), &format!("{i}.jar"), &[("p/A.class", b"x")]))
+            .collect();
+        let open = || {
+            paths
+                .iter()
+                .map(|path| jar_index(Entry::open(path, Some(21)).unwrap().unwrap()).0)
+                .collect::<Vec<_>>()
+        };
+        let first = open();
+        let second = open();
+        assert!(
+            first
+                .iter()
+                .zip(&second)
+                .all(|(first, second)| std::sync::Arc::ptr_eq(first, second))
+        );
     }
 
     #[test]
@@ -1247,13 +1279,22 @@ mod tests {
         let Entry::Jar(long_jar) = Entry::open(&long, Some(21)).unwrap().unwrap() else {
             panic!("expected jar");
         };
-        assert!(
-            long_jar.index.bytes
-                >= short_jar
-                    .index
-                    .bytes
-                    .saturating_add(4096usize.saturating_mul(4))
-        );
+        let longer = long_name.len() - "p/A.class".len();
+        assert_eq!(long_jar.index.bytes, short_jar.index.bytes + longer);
+        let versioned = |name: &str, class: &str| {
+            let entry = format!("META-INF/versions/9/p/{class}.class");
+            let manifest = b"Manifest-Version: 1.0\r\nMulti-Release: true\r\n\r\n";
+            let path = stored_jar(
+                dir.path(),
+                name,
+                &[("META-INF/MANIFEST.MF", manifest), (&entry, b"x")],
+            );
+            jar_index(Entry::open(&path, Some(21)).unwrap().unwrap()).0
+        };
+        let short_index = versioned("short-versioned.jar", "A");
+        let long_index = versioned("long-versioned.jar", &"a".repeat(4096));
+        assert_eq!(short_index.versioned.len(), 1);
+        assert_eq!(long_index.bytes, short_index.bytes + 3 * 4095);
     }
 
     #[test]

@@ -196,6 +196,88 @@ fn lint_position(d: &Diagnostic, label: &merapi_diag::Label) -> TextSize {
     }
 }
 
+struct Declaration {
+    range: TextRange,
+    reach: TextSize,
+    attributed: bool,
+    waiting: Vec<(usize, Diagnostic)>,
+}
+
+#[derive(Default)]
+struct Declarations {
+    files: FxHashMap<FileId, Vec<Declaration>>,
+    ready: Vec<(usize, Diagnostic)>,
+    held: usize,
+}
+
+impl Declarations {
+    fn set(&mut self, decls: Vec<(FileId, TextRange)>) {
+        self.attribute_all();
+        self.files.clear();
+        for (file, range) in decls {
+            self.files.entry(file).or_default().push(Declaration {
+                range,
+                reach: range.end(),
+                attributed: false,
+                waiting: Vec::new(),
+            });
+        }
+        for decls in self.files.values_mut() {
+            decls.sort_unstable_by_key(|decl| (decl.range.start(), decl.range.end()));
+            decls.dedup_by_key(|decl| decl.range);
+            let mut reach = TextSize::default();
+            for decl in decls {
+                reach = reach.max(decl.range.end());
+                decl.reach = reach;
+            }
+        }
+    }
+
+    fn attribute(&mut self, file: FileId, range: TextRange) {
+        if let Some(decls) = self.files.get_mut(&file)
+            && let Ok(i) = decls.binary_search_by_key(&(range.start(), range.end()), |decl| {
+                (decl.range.start(), decl.range.end())
+            })
+        {
+            decls[i].attributed = true;
+            self.ready.append(&mut decls[i].waiting);
+        }
+    }
+
+    fn attribute_all(&mut self) {
+        for decl in self.files.values_mut().flatten() {
+            decl.attributed = true;
+            self.ready.append(&mut decl.waiting);
+        }
+    }
+
+    fn unattributed_at(&self, file: FileId, at: TextSize) -> Option<usize> {
+        let decls = self.files.get(&file)?;
+        let end = decls.partition_point(|decl| decl.range.start() <= at);
+        decls[..end]
+            .iter()
+            .enumerate()
+            .rev()
+            .take_while(|(_, decl)| decl.range.start() == at || decl.reach > at)
+            .find(|(_, decl)| {
+                !decl.attributed && (at == decl.range.start() || decl.range.contains(at))
+            })
+            .map(|(i, _)| i)
+    }
+
+    fn hold(&mut self, (file, i): (FileId, usize), order: usize, d: Diagnostic) {
+        if let Some(decls) = self.files.get_mut(&file) {
+            decls[i].waiting.push((order, d));
+        }
+    }
+
+    fn take_ready(&mut self) -> Vec<(usize, Diagnostic)> {
+        let mut ready = std::mem::take(&mut self.ready);
+        ready.sort_unstable_by_key(|(order, _)| *order);
+        ready
+    }
+}
+
 pub struct Late {
     pub stdout: String,
     pub output: String,
@@ -228,10 +310,9 @@ pub struct Reporter<'e, 'o, 'w> {
     removal: Aggregator,
     unchecked: Aggregator,
     compressed: bool,
-    decls: Vec<(FileId, TextRange, bool)>,
+    decls: Declarations,
     trees: FxHashMap<FileId, merapi_check::Green>,
     suppressed: FxHashMap<FileId, Vec<(TextRange, LintSet)>>,
-    pending: Vec<Diagnostic>,
     preview: Aggregator,
     preview_version: u32,
     pub preview_files: Vec<FileId>,
@@ -278,10 +359,9 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             removal: Aggregator::default(),
             unchecked: Aggregator::default(),
             compressed: false,
-            decls: Vec::new(),
+            decls: Declarations::default(),
             trees: FxHashMap::default(),
             suppressed: FxHashMap::default(),
-            pending: Vec::new(),
             preview: Aggregator::default(),
             preview_version: 0,
             preview_files: Vec::new(),
@@ -303,7 +383,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
     }
 
     pub fn set_decls(&mut self, decls: Vec<(FileId, TextRange)>) {
-        self.decls = decls.into_iter().map(|(f, r)| (f, r, false)).collect();
+        self.decls.set(decls);
     }
 
     pub fn add_tree(&mut self, file: FileId, green: &merapi_check::Green) {
@@ -334,30 +414,28 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
 
     pub fn attributed(&mut self, file: FileId, range: TextRange) {
         self.flush();
-        for decl in &mut self.decls {
-            if decl.0 == file && decl.1 == range {
-                decl.2 = true;
-            }
-        }
+        self.decls.attribute(file, range);
     }
 
-    fn awaits_lint(&self, d: &Diagnostic) -> bool {
+    fn awaited_lint(&self, d: &Diagnostic) -> Option<(FileId, usize)> {
         let (Some(category), Some(label)) = (d.lint, &d.primary) else {
-            return false;
+            return None;
         };
         if !lint::suppressible(category) || lint::flags(d).root || self.preview_version <= 25 {
-            return false;
+            return None;
         }
-        let at = lint_position(d, label);
-        self.decls.iter().any(|(file, range, done)| {
-            !done && *file == label.span.file && (at == range.start() || range.contains(at))
-        })
+        let file = label.span.file;
+        self.decls
+            .unattributed_at(file, lint_position(d, label))
+            .map(|i| (file, i))
     }
 
     fn flush_pending(&mut self) {
-        let pending = std::mem::take(&mut self.pending);
-        for d in pending {
-            self.warning(&d);
+        for (order, d) in self.decls.take_ready() {
+            match self.awaited_lint(&d) {
+                Some(decl) => self.decls.hold(decl, order, d),
+                None => self.mapped_warning(&d),
+            }
         }
     }
 
@@ -633,10 +711,16 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         {
             return;
         }
-        if self.awaits_lint(d) {
-            self.pending.push(d.clone());
+        if let Some(decl) = self.awaited_lint(d) {
+            let order = self.decls.held;
+            self.decls.held += 1;
+            self.decls.hold(decl, order, d.clone());
             return;
         }
+        self.mapped_warning(d);
+    }
+
+    fn mapped_warning(&mut self, d: &Diagnostic) {
         if self.suppressed_at(d) || !self.passes_lint(d) {
             return;
         }
@@ -736,7 +820,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             let bit = d.lint.map_or(0, lint::category_bit);
             let flags = lint::flags(d);
             if (bit != 0 && !self.lint.is_enabled(bit) && !flags.default_enabled)
-                || self.awaits_lint(d)
+                || self.awaited_lint(d).is_some()
                 || self.suppressed_at(d)
                 || !self.passes_lint(d)
             {
@@ -846,9 +930,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         if self.ecj.is_some() {
             return self.finish_ecj();
         }
-        for decl in &mut self.decls {
-            decl.2 = true;
-        }
+        self.decls.attribute_all();
         self.error_count();
         self.notes();
         self.preview_notes();
@@ -952,6 +1034,8 @@ impl Reporter<'_, '_, '_> {
 
 #[cfg(test)]
 mod tests {
+    use merapi_span::Span;
+
     use super::*;
 
     #[test]
@@ -974,5 +1058,99 @@ mod tests {
             ),
             100
         );
+    }
+
+    fn declaration_scenario(seed: u64) -> (Vec<String>, Vec<String>) {
+        let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let mut next = |bound: u32| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 33) as u32 % bound
+        };
+        let sources = SourceMap::new();
+        let files: Vec<FileId> = (0..3)
+            .map(|i| sources.add(format!("F{i}.java"), String::new()))
+            .collect();
+        let mut ranges = Vec::new();
+        for _ in 0..12 {
+            let file = files[next(3) as usize];
+            let start = next(40);
+            let end = start + next(16);
+            let decl = (file, TextRange::new(start.into(), end.into()));
+            ranges.push(decl);
+            if next(4) == 0 {
+                ranges.push(decl);
+            }
+        }
+        let mut decls = Declarations::default();
+        decls.set(ranges.clone());
+        let mut model: Vec<(FileId, TextRange, bool)> =
+            ranges.iter().map(|&(f, r)| (f, r, false)).collect();
+        let mut pending: Vec<(FileId, TextSize, String)> = Vec::new();
+        let (mut expected, mut actual) = (Vec::new(), Vec::new());
+        for step in 0..200 {
+            if step == 199 {
+                model.iter_mut().for_each(|decl| decl.2 = true);
+                decls.attribute_all();
+            }
+            let waits = |model: &[(FileId, TextRange, bool)], file: FileId, at: TextSize| {
+                model.iter().any(|(f, range, done)| {
+                    !done && *f == file && (at == range.start() || range.contains(at))
+                })
+            };
+            if step < 199 && next(10) == 0 {
+                let (file, range) = ranges[next(ranges.len() as u32) as usize];
+                for decl in &mut model {
+                    if decl.0 == file && decl.1 == range {
+                        decl.2 = true;
+                    }
+                }
+                decls.attribute(file, range);
+            } else if step < 199 && next(4) != 0 {
+                let (file, at) = (files[next(3) as usize], TextSize::from(next(60)));
+                let id = step.to_string();
+                if waits(&model, file, at) {
+                    pending.push((file, at, id.clone()));
+                } else {
+                    expected.push(id.clone());
+                }
+                match decls.unattributed_at(file, at) {
+                    Some(i) => {
+                        let order = decls.held;
+                        decls.held += 1;
+                        let d = Diagnostic::new(Severity::Warning, cm::DEPRECATED_RECOMPILE)
+                            .arg(id)
+                            .at(Span::new(file, TextRange::empty(at)));
+                        decls.hold((file, i), order, d);
+                    }
+                    None => actual.push(id),
+                }
+            } else {
+                for (file, at, id) in std::mem::take(&mut pending) {
+                    if waits(&model, file, at) {
+                        pending.push((file, at, id));
+                    } else {
+                        expected.push(id);
+                    }
+                }
+                for (order, d) in decls.take_ready() {
+                    let span = d.primary.as_ref().unwrap().span;
+                    match decls.unattributed_at(span.file, span.range.start()) {
+                        Some(i) => decls.hold((span.file, i), order, d),
+                        None => actual.push(d.args[0].clone()),
+                    }
+                }
+            }
+        }
+        (expected, actual)
+    }
+
+    #[test]
+    fn declarations_release_warnings_like_a_full_replay() {
+        for seed in 1..=500 {
+            let (expected, actual) = declaration_scenario(seed);
+            assert_eq!(expected, actual, "seed {seed}");
+        }
     }
 }
