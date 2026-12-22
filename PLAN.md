@@ -175,6 +175,13 @@ A triage of 10 real projects (Apache Commons, Gson, Jsoup) found 3 silent miscom
 
 Preview features follow the selected JDK: [string templates](tests/fixtures/basic/preview21-string-templates) on 21–22, [primitive patterns](tests/fixtures/basic/preview27-primitive-patterns) on 23–27 (removed in 28, JDK-8397218). See `Feature::preview_in` in [features.rs](crates/merapi-check/src/features.rs).
 
+Inference results of javac that depend on declaration or argument order are not emulated (user decision of 2026-12-14 on javac bugs):
+
+- `Infer.replaceTypeVarsInBounds` replaces the bounds of the fresh type variables one by one, in the order of the strongly connected component. When a variable comes before the one it is bounded by, `Types.glb` still sees the unreplaced bound of the latter, an intersection such as `Object & String & A`, in which `Types.asSuper` does not look for classes after the first component; the glb then fails and javac rejects the call. [uninferred-bound-order](tests/fixtures/errors/uninferred-bound-order) declares the same method twice with its type parameters in another order: javac 21 and 27 reject one call and accept the other. Merapi bounds the variables in dependency order and accepts both.
+- `Infer.instantiateMethod` stores the inference context of a nested call that `InferenceContext.min` reduced in the `parentIC` of the enclosing context, a single field that the next nested call overwrites (javac 25 and later; earlier versions keep no parent at all). `InferenceContext.asInstType` then leaves the variables dropped from the other nested calls uninstantiated, their formals erase to the bound of the type variable and `TransTypes` emits no `checkcast` for the arguments. In [nested-call-parent-context](tests/fixtures/basic/nested-call-parent-context), `two(second(cast(1), 1), second(id("r"), 1))` throws no `ClassCastException` with javac 27, while the same calls in the other order do. Merapi instantiates every variable. A javac 27 patched to keep all parent contexts gives the same class files as Merapi.
+
+Neither fixture is in `expected-pass.txt`; the second one compiles without diagnostics and is only in the raw lists.
+
 Compatibility checks to retain from earlier triage: type annotations in method bodies (method-reference lowering, intersection casts, nested array dimensions), pre-10 uses of `var`, `LocalVariableTable` and `LineNumberTable` ranges, boxed postfix operations on qualified `super` fields and the order of `sun.proprietary` warnings. Track ECJ diagnostics separately from [bytecode comparisons](docs/ecj-mode.md).
 
 Milestones overlap: once M1 lands, front-end, type system, codegen and test corpora progress in parallel worktrees.

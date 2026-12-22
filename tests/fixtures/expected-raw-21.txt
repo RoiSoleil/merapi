@@ -236,6 +236,7 @@ basic/nested-access-boxed
 basic/nested-access-release8
 basic/nested-call-eager-capture-once
 basic/nested-call-lambda-bound
+basic/nested-call-parent-context
 basic/nested-generic
 basic/nested-lambdas
 basic/nested-local-anon
