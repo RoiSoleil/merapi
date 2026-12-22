@@ -24365,3 +24365,125 @@ The type T is ambiguous
 "#
     );
 }
+
+#[test]
+fn nested_class_on_demand_imports_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[
+            (
+                "p/A.java",
+                "package p;\npublic class A extends S {\n\tstatic class H { public static class D { } }\n\tpublic static class O { public static class D { } }\n}\n",
+            ),
+            (
+                "p/S.java",
+                "package p;\npublic class S { public static class V { public static class D { } } }\n",
+            ),
+            (
+                "p/N.java",
+                "package p;\nclass N { public static class G { public static class D { } } }\n",
+            ),
+            (
+                "q/U0.java",
+                "package q;\nimport p.A.O.*;\nclass U0 { D field; }\n",
+            ),
+            (
+                "q/U1.java",
+                "package q;\nimport p.A.H.*;\nclass U1 { D field; }\n",
+            ),
+            (
+                "q/U2.java",
+                "package q;\nimport p.A.H.D;\nclass U2 { D field; }\n",
+            ),
+            (
+                "q/U3.java",
+                "package q;\nimport p.A.V.*;\nclass U3 { D field; }\n",
+            ),
+            (
+                "q/U4.java",
+                "package q;\nimport p.A$O.*;\nclass U4 { D field; }\n",
+            ),
+            (
+                "q/U5.java",
+                "package q;\nimport p.N.G.*;\nclass U5 { D field; }\n",
+            ),
+            (
+                "q/U6.java",
+                "package q;\nimport static p.A.V.*;\nclass U6 { D field; }\n",
+            ),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. ERROR in q/U1.java (at line 2)
+	import p.A.H.*;
+	       ^^^^^
+The type p.A.H is not visible
+----------
+2. ERROR in q/U1.java (at line 3)
+	class U1 { D field; }
+	           ^
+D cannot be resolved to a type
+----------
+----------
+3. ERROR in q/U2.java (at line 2)
+	import p.A.H.D;
+	       ^^^^^
+The type p.A.H is not visible
+----------
+4. ERROR in q/U2.java (at line 3)
+	class U2 { D field; }
+	           ^
+D cannot be resolved to a type
+----------
+----------
+5. ERROR in q/U3.java (at line 2)
+	import p.A.V.*;
+	       ^^^^^
+The import p.A.V cannot be resolved
+----------
+6. ERROR in q/U3.java (at line 3)
+	class U3 { D field; }
+	           ^
+D cannot be resolved to a type
+----------
+----------
+7. ERROR in q/U4.java (at line 2)
+	import p.A$O.*;
+	       ^^^^^
+The import p.A$O cannot be resolved
+----------
+8. ERROR in q/U4.java (at line 3)
+	class U4 { D field; }
+	           ^
+D cannot be resolved to a type
+----------
+----------
+9. ERROR in q/U5.java (at line 2)
+	import p.N.G.*;
+	       ^^^
+The type p.N is not visible
+----------
+10. ERROR in q/U5.java (at line 3)
+	class U5 { D field; }
+	           ^
+D cannot be resolved to a type
+----------
+----------
+11. ERROR in q/U6.java (at line 2)
+	import static p.A.V.*;
+	              ^^^^^
+The import p.A.V cannot be resolved
+----------
+12. ERROR in q/U6.java (at line 3)
+	class U6 { D field; }
+	           ^
+D cannot be resolved to a type
+----------
+12 problems (12 errors)
+"#
+    );
+}

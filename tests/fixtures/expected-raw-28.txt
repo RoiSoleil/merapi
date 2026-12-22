@@ -826,10 +826,15 @@ errors/implicit-class-errors
 errors/implicit-super
 errors/import-checks-after-first-class-members
 errors/import-clashes
+errors/import-cycle-inherited-member-type
 errors/import-inherited-member-other-file
 errors/import-inherited-member-same-file
 errors/import-nested-class-access
 errors/import-nested-class-access-binary
+errors/import-nested-class-reused-name
+errors/import-on-demand-from-nested-class
+errors/import-on-demand-from-nested-class-binary
+errors/import-on-demand-from-nested-class-release8
 errors/import-unnamed-package-class
 errors/import-unqualified-name
 errors/improperly-formed-deep-param-missing

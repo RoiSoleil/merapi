@@ -426,6 +426,10 @@ impl Attr<'_, '_> {
         }
         if segments.len() == 1 {
             let at = node_span(file, first, name.syntax());
+            if let Some(d) = self.scope.rejected_import(&segments[0], at) {
+                self.diags.push(d);
+                return None;
+            }
             let (key, args) = self.cant_resolve_annotation(a, &segments[0]);
             self.error(key, at, &args);
         } else if self.cx.sources.options.ecj.active {

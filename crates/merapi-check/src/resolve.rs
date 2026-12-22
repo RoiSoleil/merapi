@@ -1565,7 +1565,12 @@ impl Attr<'_, '_> {
                     return Resolved::Error;
                 }
                 Lookup::TypeVar(v, false) => return Resolved::TypeVar(v),
-                Lookup::Erroneous => return Resolved::Error,
+                Lookup::Erroneous => {
+                    if !self.constant_only {
+                        self.diags.extend(self.cx.scope.rejected_import(&name, at));
+                    }
+                    return Resolved::Error;
+                }
                 _ => {}
             }
         }

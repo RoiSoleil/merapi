@@ -1305,7 +1305,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                         Some(Resolved::Error)
                     }
                     crate::enter::Lookup::TypeVar(v, _) => Some(Resolved::TypeVar(v)),
-                    crate::enter::Lookup::Erroneous => Some(Resolved::Error),
+                    crate::enter::Lookup::Erroneous => {
+                        let at = self.span_at(tok.text_range().start(), node);
+                        self.diags.extend(self.scope.rejected_import(&name, at));
+                        Some(Resolved::Error)
+                    }
                     _ => None,
                 }
             }

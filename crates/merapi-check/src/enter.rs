@@ -316,6 +316,7 @@ pub struct FileData {
 pub struct FileScope {
     pub single: FxHashMap<Symbol, ClassId>,
     pub erroneous: Vec<Symbol>,
+    pub rejected: Vec<(Symbol, Option<Diagnostic>)>,
     pub on_demand: Vec<Symbol>,
     pub static_single: Vec<(ClassId, Symbol)>,
     pub static_by_name: FxHashMap<Symbol, Vec<ClassId>>,
@@ -2903,24 +2904,111 @@ impl Sources {
                 span(fid, start, import_end)
             };
             let first_type_segment = 1;
-            let dotted = |n: usize| -> std::result::Result<ClassId, Option<(ClassId, usize)>> {
-                for i in first_type_segment..n {
+            let first_class = |n: usize| {
+                (first_type_segment..n).find_map(|i| {
                     let internal = texts[..=i].join("/");
-                    if let Some(c) = self
-                        .find(model, file_index, &internal)
+                    self.find(model, file_index, &internal)
                         .or_else(|| self.class_named(file.module, &internal))
-                    {
-                        let mut cur = c;
-                        for (j, t) in texts.iter().enumerate().take(n).skip(i + 1) {
-                            match self.find_member_type(model, cur, t) {
-                                Some(m) => cur = m,
-                                None => return Err(Some((cur, j))),
-                            }
+                        .map(|c| (i, c))
+                })
+            };
+            let javac = !self.options.ecj.active;
+            let cyclic = |site: ClassId, c: ClassId| {
+                javac
+                    && self.outer_class(model, c) != Some(site)
+                    && self.class_index(c).is_some_and(|i| {
+                        let key = self.supers_key(self.classes()[i].file);
+                        IMPORTS.with(|s| s.borrow().contains(&key))
+                    })
+            };
+            let dotted_from =
+                |n: usize,
+                 first: Option<(usize, ClassId)>|
+                 -> std::result::Result<ClassId, Option<(ClassId, usize)>> {
+                    let (i, mut cur) = first.ok_or(None)?;
+                    for (j, t) in texts.iter().enumerate().take(n).skip(i + 1) {
+                        match self.find_member_type(model, cur, t) {
+                            Some(m) if !cyclic(cur, m) => cur = m,
+                            _ => return Err(Some((cur, j))),
                         }
-                        return Ok(cur);
+                    }
+                    Ok(cur)
+                };
+            let dotted = |n: usize| dotted_from(n, first_class(n));
+            let ecj_missing = |j: usize| {
+                let end = green_name_range(name.syntax(), j).map_or(import_end, |r| r.end());
+                Diagnostic::error(messages::IMPORT_CANT_RESOLVE)
+                    .arg(texts[j].clone())
+                    .arg(String::new())
+                    .arg(texts[..=j].join("."))
+                    .at(span(fid, name.syntax().text_range().start(), end))
+            };
+            let importable = |c: ClassId| {
+                self.import_accessible(model, c, file.package, file.module)
+                    || is_bad_class_file(model, c)
+            };
+            let hidden = |i: usize, c: ClassId| {
+                !self.class_visible(model, c, file.module, file.package)
+                    || self.flat_import_name(model, c, &texts[i])
+            };
+            let import_problem = |n: usize, first: Option<(usize, ClassId)>| -> ImportProblem {
+                let Some((i, mut cur)) = first else {
+                    return ImportProblem::None;
+                };
+                if !javac {
+                    let package = model.package_name(model.class_package(cur));
+                    if clash_packages.contains(&package) {
+                        return ImportProblem::None;
+                    }
+                    let invisible = |j: usize| {
+                        let end =
+                            green_name_range(name.syntax(), j).map_or(import_end, |r| r.end());
+                        let d = Diagnostic::error(messages::CLASS_NOT_PUBLIC)
+                            .arg(texts[..=j].join("."))
+                            .arg(texts[..j].join("."))
+                            .at(span(fid, name.syntax().text_range().start(), end));
+                        ImportProblem::Error(j, Box::new(d))
+                    };
+                    if self.flat_import_name(model, cur, &texts[i]) {
+                        return ImportProblem::Error(i, Box::new(ecj_missing(i)));
+                    }
+                    if !self.class_visible(model, cur, file.module, file.package) {
+                        return invisible(i);
+                    }
+                    for (j, t) in texts.iter().enumerate().take(n).skip(i + 1) {
+                        match self.direct_member_type(model, cur, Symbol::intern(t)) {
+                            None => return ImportProblem::Error(j, Box::new(ecj_missing(j))),
+                            Some(c) if !importable(c) => return invisible(j),
+                            Some(c) => cur = c,
+                        }
+                    }
+                    return ImportProblem::None;
+                }
+                if hidden(i, cur) {
+                    return ImportProblem::Hidden(i);
+                }
+                for (j, t) in texts.iter().enumerate().take(n).skip(i + 1) {
+                    let at = span(fid, dot_pos(j - 1), import_end);
+                    let name = Symbol::intern(t);
+                    match self.checked_member_type(model, cur, name, true, &importable) {
+                        MemberType::NotFound => return ImportProblem::None,
+                        MemberType::Ambiguous(a, b) => {
+                            return ImportProblem::Error(
+                                j,
+                                Box::new(self.type_ambiguity_error(model, t, a, b, at)),
+                            );
+                        }
+                        MemberType::Found(c) if cyclic(cur, c) => return ImportProblem::None,
+                        MemberType::Found(c) if !importable(c) => {
+                            return match self.nested_import_access(model, c, at) {
+                                Some(d) => ImportProblem::Error(j, Box::new(d)),
+                                None => ImportProblem::None,
+                            };
+                        }
+                        MemberType::Found(c) => cur = c,
                     }
                 }
-                Err(None)
+                ImportProblem::None
             };
             let ecj_not_found = |n: usize| -> Diagnostic {
                 let mut known = 0;
@@ -2953,7 +3041,39 @@ impl Sources {
             };
             if import.is_on_demand() && !import.is_static() {
                 let package = texts.join("/");
-                if let Ok(c) = dotted(texts.len()) {
+                let first = first_class(texts.len());
+                let mut class = dotted_from(texts.len(), first);
+                match import_problem(texts.len(), first) {
+                    ImportProblem::Error(_, d) => {
+                        scope.diagnostics.push(*d);
+                        continue;
+                    }
+                    ImportProblem::Hidden(_) => class = Err(None),
+                    ImportProblem::None => {}
+                }
+                if javac && let Err(Some((owner, j))) = class {
+                    scope.diagnostics.push(
+                        Diagnostic::error(messages::IMPORT_CANT_RESOLVE)
+                            .arg(texts[j].clone())
+                            .arg(self.location(model, owner))
+                            .arg(texts.join("."))
+                            .at(span(fid, dot_pos(j - 1), import_end)),
+                    );
+                    continue;
+                }
+                if let Ok(c) = class {
+                    let canonical = self.canonical_name(model, c);
+                    if javac && !is_bad_class_file(model, c) && canonical != texts.join(".") {
+                        scope.diagnostics.push(
+                            Diagnostic::error(messages::IMPORT_REQUIRES_CANONICAL)
+                                .arg(if self.syms.names {
+                                    types.class_display(c)
+                                } else {
+                                    canonical
+                                })
+                                .at(package_at(texts.len())),
+                        );
+                    }
                     if clash_packages.contains(&model.package_name(model.class_package(c))) {
                         continue;
                     }
@@ -3071,7 +3191,71 @@ impl Sources {
             if class_segments == 0 {
                 continue;
             }
-            let found = match dotted(class_segments) {
+            let first = first_class(class_segments);
+            let resolved = dotted_from(class_segments, first);
+            let last_at = || span(fid, dot_pos(class_segments - 2), import_end);
+            let nested = first.filter(|&(i, _)| i + 1 < class_segments || texts[i].contains('$'));
+            let problem = match import_problem(class_segments, nested) {
+                ImportProblem::Hidden(i) if i + 1 < class_segments && self.options.source <= 8 => {
+                    Some((
+                        0,
+                        Diagnostic::error(messages::PACKAGE_DOES_NOT_EXIST)
+                            .arg(texts[..class_segments - 1].join("."))
+                            .at(last_at()),
+                    ))
+                }
+                ImportProblem::Hidden(i) if i + 1 < class_segments => resolved
+                    .ok()
+                    .and_then(|c| self.nested_import_access(model, c, last_at()))
+                    .map(|d| (class_segments - 1, d)),
+                ImportProblem::Hidden(i) => resolved
+                    .ok()
+                    .filter(|&c| self.flat_import_name(model, c, &texts[i]))
+                    .map(|c| {
+                        let hidden = (!importable(c))
+                            .then(|| self.nested_import_access(model, c, last_at()))
+                            .flatten();
+                        let missing = || {
+                            Diagnostic::error(messages::IMPORT_CANT_RESOLVE)
+                                .arg(texts[i].clone())
+                                .arg(format!("package {}", texts[..i].join(".")))
+                                .arg(texts.join("."))
+                                .at(last_at())
+                        };
+                        match hidden {
+                            Some(d) => (i, d),
+                            None => (0, missing()),
+                        }
+                    }),
+                ImportProblem::Error(j, d) => Some((j, *d)),
+                ImportProblem::None => None,
+            };
+            if let Some((segment, d)) = problem {
+                scope.diagnostics.push(d.clone());
+                if !javac {
+                    continue;
+                }
+                if !import.is_static() {
+                    let name = Symbol::intern(&texts[class_segments - 1]);
+                    if segment + 1 == class_segments {
+                        let repeats = d.key != messages::REF_AMBIGUOUS
+                            && d.key != messages::NOT_DEF_ACCESS_CLASS_INTF;
+                        scope.rejected.push((name, repeats.then_some(d)));
+                    } else {
+                        scope.erroneous.push(name);
+                    }
+                } else if !import.is_on_demand() {
+                    scope.diagnostics.push(
+                        Diagnostic::error(messages::STATIC_IMPORT_ONLY_CLASSES).at(span(
+                            fid,
+                            import.syntax().text_range().start(),
+                            import_end,
+                        )),
+                    );
+                }
+                continue;
+            }
+            let found = match resolved {
                 Ok(c) => Some(c),
                 Err(Some((owner, j))) => {
                     let (shown, at) = if self.options.ecj.active {
@@ -3358,7 +3542,11 @@ impl Sources {
                 if canonical != texts[..class_segments].join(".") {
                     scope.diagnostics.push(
                         Diagnostic::error(messages::IMPORT_REQUIRES_CANONICAL)
-                            .arg(canonical)
+                            .arg(if self.syms.names {
+                                types.class_display(class)
+                            } else {
+                                canonical
+                            })
                             .at(span(fid, dot_pos(class_segments - 2), import_end)),
                     );
                 }
@@ -3589,7 +3777,7 @@ impl Sources {
                     self.name_passes_through(model, file.module, &package, segments)
                 });
             if !observable {
-                scope.diagnostics.push(
+                scope.unobservable_packages.push(
                     Diagnostic::error(messages::PACKAGE_DOES_NOT_EXIST)
                         .arg(package.replace('/', "."))
                         .at(at),
@@ -3853,6 +4041,15 @@ impl Sources {
         }
     }
 
+    fn flat_import_name(&self, model: &Model, class: ClassId, name: &str) -> bool {
+        name.contains('$') && match self.class_index(class) {
+            Some(i) => self.classes()[i].kind != NestKind::Top,
+            None => model.complete(class).is_ok_and(
+                |i| matches!(i.nesting, Nesting::Member { outer } if model.complete(outer).is_ok()),
+            ),
+        }
+    }
+
     fn nested_import_access(&self, model: &Model, class: ClassId, at: Span) -> Option<Diagnostic> {
         let declaring = self.outer_class(model, class)?;
         let flags = self.type_access_flags(model, class)?;
@@ -3864,7 +4061,9 @@ impl Sources {
                 types.class_display(c)
             }
         };
-        let key = if flags.contains(Flags::PRIVATE) {
+        let key = if flags.contains(Flags::PUBLIC) {
+            messages::NOT_DEF_ACCESS_CLASS_INTF
+        } else if flags.contains(Flags::PRIVATE) {
             messages::PRIVATE_ACCESS
         } else if flags.contains(Flags::PROTECTED) {
             messages::PROTECTED_ACCESS
@@ -8411,6 +8610,12 @@ fn type_param_named(node: &SyntaxNode, name: &str) -> bool {
     false
 }
 
+enum ImportProblem {
+    None,
+    Hidden(usize),
+    Error(usize, Box<Diagnostic>),
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum MemberType {
     NotFound,
@@ -9214,7 +9419,9 @@ impl TypeScope<'_> {
             }
             return Lookup::Found(c);
         }
-        if self.sources.options.javac >= 27 && scope.erroneous.contains(&sym) {
+        if self.sources.options.javac >= 27 && scope.erroneous.contains(&sym)
+            || scope.rejected.iter().any(|(n, _)| *n == sym)
+        {
             return Lookup::Erroneous;
         }
         for &owner in scope
@@ -9351,6 +9558,13 @@ impl TypeScope<'_> {
             .checked_member_type(self.model, owner, Symbol::intern(name), true, &|c| {
                 self.member_class_accessible(c)
             })
+    }
+
+    pub(crate) fn rejected_import(&self, name: &str, at: Span) -> Option<Diagnostic> {
+        let scope = self.sources.scope(self.model, self.file_index);
+        let name = Symbol::intern(name);
+        let (_, d) = scope.rejected.iter().find(|(n, _)| *n == name)?;
+        d.clone().map(|d| d.at(at))
     }
 
     fn static_imported_type(&self, owner: ClassId, name: Symbol) -> MemberType {
@@ -9858,7 +10072,13 @@ impl TypeScope<'_> {
             );
         }
         let types = crate::types::Types::new(self.model, &self.sources.syms);
-        let shown = |x: ClassId| types.class_display(x);
+        let shown = |x: ClassId| {
+            if self.sources.syms.raw {
+                self.sources.canonical_name(self.model, x)
+            } else {
+                types.class_display(x)
+            }
+        };
         Some(
             Diagnostic::error(messages::PRIVATE_ACCESS)
                 .arg(shown(c))
@@ -12304,6 +12524,8 @@ impl TypeScope<'_> {
                     }
                     Lookup::Found(c) if STATIC_TYPE_ERROR.with(|e| e.get()) != Some(c) => c,
                     Lookup::Erroneous => {
+                        let at = Span::new(self.file_id(), tok.range);
+                        diagnostics.extend(self.rejected_import(name, at));
                         self.resolve_javac_error_args(ct, diagnostics, strip_args);
                         return (Type::Error, false);
                     }
@@ -13091,7 +13313,15 @@ impl TypeScope<'_> {
                     TypeOrPackage::Missing
                 }
                 Lookup::Found(c) => TypeOrPackage::Type(c),
-                Lookup::Erroneous => TypeOrPackage::Missing,
+                Lookup::Erroneous
+                    if allow_package && self.rejected_import(name, name_span).is_some() =>
+                {
+                    TypeOrPackage::Package(name.to_string())
+                }
+                Lookup::Erroneous => {
+                    diagnostics.extend(self.rejected_import(name, name_span));
+                    TypeOrPackage::Missing
+                }
                 Lookup::NotFound if allow_package => TypeOrPackage::Package(name.to_string()),
                 Lookup::Ambiguous(a, b) => {
                     diagnostics.push(
