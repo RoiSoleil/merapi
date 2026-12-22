@@ -1484,12 +1484,17 @@ impl<'a> ClassCx<'a> {
         check_result: bool,
     ) -> Option<Meth<'m>> {
         let query = self.override_query(abs);
+        let ecj = self.sources.options.ecj.active;
+        let not_concrete = Flags(Flags::ABSTRACT.0 | if ecj { 0 } else { Flags::DEFAULT.0 });
         let mut found = Vec::new();
         let mut current = Some(origin);
         while let Some(c) = current {
             let info = self.model.complete(c).ok()?;
             let mut best = None;
             self.sources.bridges.candidates(c, info, &query, &mut found);
+            if !ecj && found.len() > 1 {
+                found.reverse();
+            }
             for index in found.iter().map(|&i| i as usize) {
                 let m = &info.methods[index];
                 if m.flags
@@ -1503,7 +1508,7 @@ impl<'a> ClassCx<'a> {
                     info: m,
                 };
                 if self.overrides_checked(&cand, abs, origin, check_result) {
-                    let concrete = !m.flags.contains(Flags::ABSTRACT);
+                    let concrete = !m.flags.intersects(not_concrete);
                     best = Some(cand);
                     if concrete {
                         break;

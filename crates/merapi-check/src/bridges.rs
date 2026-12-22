@@ -818,10 +818,15 @@ impl Bridges<'_> {
             &meth.gparams,
             self.types.mt.is_some(),
         );
+        let ecj = self.sources.options.ecj.active;
+        let not_concrete = Flags(Flags::ABSTRACT.0 | if ecj { 0 } else { Flags::DEFAULT.0 });
         for level in levels {
             self.level_members(level);
             let declared = self.level_declared(level);
             declared.candidates(&query, found);
+            if !ecj && found.len() > 1 {
+                found.reverse();
+            }
             let mut best = None;
             for &i in found.iter() {
                 let cand = &declared.list[i as usize];
@@ -829,7 +834,7 @@ impl Bridges<'_> {
                     && self.overrides_checked(cand, meth, origin)
                 {
                     best = Some(cand);
-                    if !cand.flags.contains(Flags::ABSTRACT) {
+                    if !cand.flags.intersects(not_concrete) {
                         break;
                     }
                 }

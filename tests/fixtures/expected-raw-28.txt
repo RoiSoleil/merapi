@@ -28,6 +28,7 @@ basic/boxing
 basic/break-out-of-scope-frame
 basic/break-out-of-switch-expression
 basic/bridge-inherited-annotations
+basic/bridge-to-newest-same-class-member
 basic/bridges
 basic/bridges-anonymous-super-in-later-file
 basic/bridges-anonymous-superclass-nested-later
@@ -798,6 +799,7 @@ errors/guard-effectively-final
 errors/header-cant-resolve
 errors/header-errors
 errors/illegal-forward-and-enum-static-ref
+errors/implementation-prefers-newest-member
 errors/implicit-class-errors
 errors/implicit-super
 errors/import-checks-after-first-class-members
