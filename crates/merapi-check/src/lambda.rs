@@ -1636,6 +1636,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             | ast::Expr::ConditionalExpr(_)
             | ast::Expr::SwitchExpr(_)
             | ast::Expr::NewExpr(_) => self.boolean_or_numeric(e),
+            ast::Expr::MethodCall(c)
+                if c.type_arguments().is_some() && !self.cx.sources.options.ecj.active =>
+            {
+                self.boolean_or_numeric(e)
+            }
             other => {
                 let key = (other.syntax().text_range(), other.syntax().kind());
                 if let Some(&known) = self.boolean_or_numeric_cache.get(&key) {
@@ -1678,18 +1683,23 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let nested_mark = self.cx.nested.borrow().len();
                 let saved = self.take_bindings();
                 let saved_poly_args = self.poly_args.clone();
+                let mut variable = false;
                 let a = if matches!(other, ast::Expr::SwitchExpr(_)) {
                     let v = self.value(other);
                     ArgType::Standalone(v.ty)
                 } else {
-                    self.arg_of(other).1
+                    let (v, a, _) = self.arg_of(other);
+                    variable = !self.cx.sources.options.ecj.active
+                        && matches!(other, ast::Expr::MethodCall(c) if c.type_arguments().is_some())
+                        && self.returns_method_variable(&v);
+                    a
                 };
                 self.poly_args = saved_poly_args;
                 self.bindings = saved;
                 self.diags.truncate(mark);
                 crate::find::truncate(found);
                 self.cx.nested.borrow_mut().truncate(nested_mark);
-                self.boolean_or_numeric_arg(&a)
+                !variable && self.boolean_or_numeric_arg(&a)
             }
         };
         self.boolean_or_numeric_cache.insert(key, known);
@@ -1698,6 +1708,27 @@ impl<'a, 'c> Attr<'a, 'c> {
 }
 
 impl Attr<'_, '_> {
+    fn returns_method_variable(&self, call: &Expr) -> bool {
+        let ExprKind::Invoke { method, .. } = &call.kind else {
+            return false;
+        };
+        let model = self.types().model;
+        model
+            .self_and_supertypes(method.owner)
+            .unwrap_or_default()
+            .into_iter()
+            .flat_map(|c| {
+                model
+                    .methods_named(c, method.name.as_str())
+                    .unwrap_or_default()
+            })
+            .filter_map(|id| model.method(id))
+            .find(|info| info.descriptor == method.descriptor)
+            .is_some_and(
+                |info| matches!(&info.ret, Type::TypeVar(v) if info.type_params.contains(v)),
+            )
+    }
+
     fn boolean_or_numeric_arg(&self, a: &ArgType<'_>) -> bool {
         let ty = match a {
             ArgType::Standalone(Type::Null) => return true,

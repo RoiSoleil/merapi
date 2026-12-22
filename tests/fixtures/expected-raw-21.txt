@@ -46,6 +46,7 @@ basic/compound-type-variable-access
 basic/concat-split
 basic/conditional-arg-captured-branch
 basic/conditional-arg-pattern-binding
+basic/conditional-explicit-type-argument
 basic/conditional-poly-classification
 basic/constant-field-receiver
 basic/constant-true-assert-dropped
