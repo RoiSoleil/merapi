@@ -857,6 +857,7 @@ errors/inherit-final-keeps-supertype
 errors/inherited-default-implementations
 errors/inherited-inner-class-in-own-header
 errors/inherited-method-clashes
+errors/inherited-return-conflicts-newest-first
 errors/initializer-complete
 errors/inner-constructor-reference-without-this
 errors/inner-static-declarations-below-16

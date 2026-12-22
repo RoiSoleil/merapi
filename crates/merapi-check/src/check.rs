@@ -2569,11 +2569,18 @@ impl<'a> ClassCx<'a> {
         let mut types2: Option<Vec<Option<std::sync::Arc<MethodType>>>> = None;
         let index2 = self.sources.bridges.index(c2, info2);
         let mut name_indices = Vec::new();
-        for (i1, s1) in info1.methods.iter().enumerate() {
+        let newest_first = !self.sources.options.ecj.active;
+        let count1 = info1.methods.len();
+        for k in 0..count1 {
+            let i1 = if newest_first { count1 - 1 - k } else { k };
+            let s1 = &info1.methods[i1];
             let query = Query::new(self.model, s1.name, &s1.params, true);
             candidates_in(info2, index2.as_deref(), &query, &mut name_indices);
             if name_indices.is_empty() {
                 continue;
+            }
+            if newest_first {
+                name_indices.reverse();
             }
             let id1 = MethodId {
                 class: c1,
