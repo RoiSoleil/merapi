@@ -3038,7 +3038,7 @@ impl<'a> ClassCx<'a> {
                 let Ok(info) = model.complete(site) else {
                     continue;
                 };
-                for (oindex, other) in info.methods.iter().enumerate() {
+                for (oindex, other) in info.methods.iter().enumerate().rev() {
                     index.entry(other.name).or_default().push((
                         MethodId {
                             class: site,

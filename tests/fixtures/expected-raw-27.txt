@@ -907,6 +907,7 @@ errors/observable-qualified-shadow-release8
 errors/ondemand-ambiguous-annotation
 errors/ondemand-ambiguous-expression
 errors/ondemand-import-ambiguous
+errors/overridden-method-newest-first
 errors/override-annotation
 errors/override-generic-methods
 errors/override-inner-class-owner
