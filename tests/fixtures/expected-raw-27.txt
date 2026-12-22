@@ -389,6 +389,7 @@ basic/switch-expression-poly-arg
 basic/switch-expression-poly-args
 basic/switch-int
 basic/switch-map-name
+basic/switch-result-constant-type
 basic/switch-string
 basic/switch-type-variable-unboxing
 basic/switch-yield-cast

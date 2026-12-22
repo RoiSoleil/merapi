@@ -270,7 +270,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if !matches!(p, Byte | Short | Char) {
                     continue;
                 }
-                let ok = prims.iter().enumerate().filter(|(j, _)| *j != i).all(|(j, q)| {
+                let same = |j: usize| {
+                    j == i || prims[j] == *p && found[i].2.is_none() && found[j].2.is_none()
+                };
+                let ok = prims.iter().enumerate().filter(|(j, _)| !same(*j)).all(|(j, q)| {
                     *q == Int
                         && matches!(&found[j].2, Some(Const::Int(v)) if crate::types::fits(*p, *v))
                 });
