@@ -346,6 +346,9 @@ impl Scan<'_> {
                 field, receiver, ..
             } => self.needs(field, false, Some(receiver), false),
             ExprKind::StaticField { field, .. } => self.needs(field, false, None, false),
+            ExprKind::Seq { then, .. } if matches!(then.kind, ExprKind::StaticField { .. }) => {
+                self.target_key(then)
+            }
             _ => None,
         }
     }
@@ -607,7 +610,11 @@ impl Scan<'_> {
     }
 
     fn receiver_of(&mut self, t: &Expr) {
-        if let ExprKind::Field { receiver, .. } = &t.kind {
+        if let ExprKind::Field { receiver, .. }
+        | ExprKind::Seq {
+            first: receiver, ..
+        } = &t.kind
+        {
             self.expr(receiver);
         }
     }
@@ -892,7 +899,40 @@ impl Rewrite<'_> {
         *e = self.rewrite(taken, ty, pos);
     }
 
-    fn rewrite(&self, e: Expr, ty: Type, pos: TextSize) -> Expr {
+    fn static_target_qualifier(&self, e: &mut Expr) -> Option<Expr> {
+        let (ExprKind::Assign { target, .. }
+        | ExprKind::CompoundAssign { target, .. }
+        | ExprKind::IncDec { target, .. }) = &mut e.kind
+        else {
+            return None;
+        };
+        let ExprKind::Seq { first, then } = &mut target.kind else {
+            return None;
+        };
+        let ExprKind::StaticField { field, .. } = &then.kind else {
+            return None;
+        };
+        self.key(field, false, None, false)?;
+        let pos = target.pos;
+        let first = std::mem::replace(&mut **first, Expr::error(pos));
+        let then = std::mem::replace(&mut **then, Expr::error(pos));
+        **target = then;
+        Some(first)
+    }
+
+    fn rewrite(&self, mut e: Expr, ty: Type, pos: TextSize) -> Expr {
+        if let Some(mut first) = self.static_target_qualifier(&mut e) {
+            self.expr(&mut first);
+            let then = self.rewrite(e, ty.clone(), pos);
+            return Expr::new(
+                ExprKind::Seq {
+                    first: Box::new(first),
+                    then: Box::new(then),
+                },
+                ty,
+                pos,
+            );
+        }
         let annos = e.annos;
         match e.kind {
             ExprKind::Field {
