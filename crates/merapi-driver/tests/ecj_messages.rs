@@ -24198,3 +24198,21 @@ fn sealed_wildcard_argument_containment_matches_ecj() {
         ["Cannot cast from Outer<Box<?>,?>.Maybe<capture#1-of ?> to R"]
     );
 }
+
+#[test]
+fn type_variable_bounds_are_verified_like_ecj() {
+    let source = "interface A { int f(); int g(); int h(String s); default int d() { return 0; } }\ninterface B { long f(); long h(String s); long g(); int d(); }\nclass K { int f() { return 0; } }\ninterface M extends A, N { }\ninterface N { int f(); }\nclass X<T extends A & B> {}\nclass Y<T extends K & N, U extends A & M> {}\nclass Z { <T extends A & B> void m() {} <T extends A & B> Z() {} }\ninterface P<T> { T w(); }\ninterface Q<T> { T w(); }\nclass V<T extends P<?> & Q<Object>, U extends P<? extends Number> & Q<Number>, W extends P<?> & Q<String>> {}\n";
+    let Some(lines) = ecj_problems(&[("X.java", source)], &["--release", "21", "-warn:none"])
+    else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "The return types are incompatible for the inherited methods A.h(String), B.h(String)",
+            "The return types are incompatible for the inherited methods A.g(), B.g()",
+            "The return types are incompatible for the inherited methods A.f(), B.f()",
+            "The inherited method K.f() cannot reduce the visibility of the public abstract method in N",
+        ]
+    );
+}

@@ -1,5 +1,5 @@
 use merapi_diag::Diagnostic;
-use merapi_model::{ClassId, Flags, MethodId, Type};
+use merapi_model::{ClassId, Flags, MethodId, Type, Wildcard};
 use merapi_span::{Span, Symbol, TextRange};
 use merapi_syntax::ast::{self, AstNode};
 use merapi_types::{MethodType, Warner};
@@ -108,6 +108,7 @@ impl<'a> ClassCx<'a> {
         };
         v.is_abstract = v.class_is_abstract(self.class);
         v.verify();
+        v.verify_type_variables();
         v.out
     }
 
@@ -692,9 +693,43 @@ impl Verifier<'_, '_> {
             return false;
         }
         if one.id.class == self.cx.syms.object {
-            return self.compatible(&two.sig.ret, &one.sig.ret);
+            return self.return_compatible(two, &one.sig.ret);
         }
-        self.compatible(&one.sig.ret, &two.sig.ret)
+        self.return_compatible(one, &two.sig.ret)
+    }
+
+    fn return_compatible(&self, method: &Mb, target: &Type) -> bool {
+        let ret = &method.sig.ret;
+        if ret.is_primitive() || matches!(ret, Type::Void) {
+            return self.compatible(ret, target);
+        }
+        let sources: Vec<Type> = match ret {
+            Type::Wildcard(wildcard) => {
+                let formal = match &self.original(method).sig.ret {
+                    Type::TypeVar(var) => self.mt.type_var_bounds(*var),
+                    _ => Vec::new(),
+                };
+                let bound = match &**wildcard {
+                    Wildcard::Extends(bound) => Some(bound.clone()),
+                    _ => None,
+                };
+                bound
+                    .into_iter()
+                    .chain(formal)
+                    .chain([self.mt.object_type()])
+                    .collect()
+            }
+            _ => vec![ret.clone()],
+        };
+        match target {
+            Type::Wildcard(wildcard) => match &**wildcard {
+                Wildcard::Unbounded => true,
+                Wildcard::Extends(bound) | Wildcard::Super(bound) => {
+                    sources.iter().any(|source| self.compatible(source, bound))
+                }
+            },
+            _ => sources.iter().any(|source| self.compatible(source, target)),
+        }
     }
 
     fn acceptable_return_type_override(&self, current: &Mb, inherited: &Mb) -> bool {
@@ -859,7 +894,7 @@ impl Verifier<'_, '_> {
 
     fn current_plans(&mut self) -> CurrentPlans {
         let mut plans = CurrentPlans::default();
-        let table = self.compute_inherited();
+        let table = self.compute_inherited(false);
         self.out.clear();
         for (name, inherited) in table {
             let current = self.current_methods(name);
@@ -1672,7 +1707,7 @@ impl Verifier<'_, '_> {
         list
     }
 
-    fn compute_inherited(&mut self) -> Vec<(Symbol, Vec<Mb>)> {
+    fn compute_inherited(&mut self, type_variable: bool) -> Vec<(Symbol, Vec<Mb>)> {
         let mut table: Vec<(Symbol, Vec<Mb>)> = Vec::new();
         let mut non_visible: Vec<(Symbol, Vec<Mb>)> = Vec::new();
         let this_pkg = self.package_of(self.cx.class);
@@ -1719,7 +1754,10 @@ impl Verifier<'_, '_> {
                         }
                     }
                 }
-                if !Self::package_private(&m) || self.package_of(m.id.class) == this_pkg {
+                if !Self::package_private(&m)
+                    || self.package_of(m.id.class) == this_pkg
+                    || type_variable
+                {
                     match slot {
                         Some(s) => table[s].1.push(m),
                         None => table.push((m.name, vec![m])),
@@ -1786,6 +1824,109 @@ impl Verifier<'_, '_> {
             }
         }
         table
+    }
+
+    fn verify_type_variables(&mut self) {
+        let cx = self.cx;
+        let Some(node) = cx.sources.class_node(cx.index) else {
+            return;
+        };
+        let params: Vec<ast::TypeParameter> = node
+            .children()
+            .filter(|n| n.kind() == merapi_syntax::SyntaxKind::TYPE_PARAMETERS)
+            .flat_map(|n| n.children().filter_map(ast::TypeParameter::cast))
+            .collect();
+        for (param, &var) in params.iter().zip(cx.info.type_params.iter()).rev() {
+            let (Some(info), Some(name)) = (cx.model.type_var_info(var), param.name()) else {
+                continue;
+            };
+            let superclass = match &info.class_bound {
+                Some(t @ Type::Class(_)) => t.clone(),
+                Some(t) => self.mt.erasure(t),
+                None => self.mt.object_type(),
+            };
+            let object = superclass.class_id() == Some(cx.syms.object);
+            if info.interface_bounds.len() < 1 + usize::from(object) {
+                continue;
+            }
+            self.superclass = Some(superclass);
+            self.interfaces = info.interface_bounds.to_vec();
+            self.rep.at = Span::new(cx.file, name.text_range());
+            self.check_type_variable_methods();
+        }
+    }
+
+    fn check_type_variable_methods(&mut self) {
+        let table = self.compute_inherited(true);
+        let names: Vec<Symbol> = table.iter().map(|(n, _)| *n).collect();
+        for s in selector_order(&names) {
+            let mut inherited: Vec<Option<Mb>> = table[s].1.iter().cloned().map(Some).collect();
+            for i in 0..inherited.len() {
+                let Some(first) = inherited[i].clone() else {
+                    continue;
+                };
+                let mut matching = vec![first];
+                for slot in &mut inherited[i + 1..] {
+                    let Some(other) = slot.as_ref() else {
+                        continue;
+                    };
+                    if self.can_skip_pair(&matching[0], other) {
+                        continue;
+                    }
+                    if let Some(sub) = self.compute_substitute(other, &matching[0])
+                        && self.is_subst_param_subsig(&matching[0], &sub)
+                    {
+                        matching.push(sub);
+                        *slot = None;
+                    }
+                }
+                if !self.type_variable_returns_agree(&matching) {
+                    self.incompatible_return_types(&matching, &vec![false; matching.len()]);
+                    break;
+                }
+            }
+        }
+    }
+
+    fn type_variable_returns_agree(&mut self, matching: &[Mb]) -> bool {
+        let first = &matching[0];
+        let first_interface = self.is_iface(first.id.class);
+        for other in matching[1..].iter().rev() {
+            let other_interface = self.is_iface(other.id.class);
+            let pair = match (first_interface, other_interface) {
+                (true, false) => Some((other, first)),
+                (false, true) => Some((first, other)),
+                _ => None,
+            };
+            if let Some((implementation, method)) = pair
+                && !Self::abstract_(implementation)
+                && !Self::as_visible(implementation, method)
+            {
+                let d = Diagnostic::error(em::INHERITED_METHOD_REDUCES_VISIBILITY)
+                    .arg(self.qualified(implementation))
+                    .arg(self.type_str(&method.decl))
+                    .at(self.rep.at);
+                self.out.push(d);
+            }
+            if !self.return_types_compatible(first, other)
+                && !(first_interface
+                    && other_interface
+                    && self.return_types_compatible(other, first))
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn as_visible(m: &Mb, inherited: &Mb) -> bool {
+        if m.flags.contains(Flags::PUBLIC) {
+            return true;
+        }
+        if inherited.flags.contains(Flags::PUBLIC) {
+            return false;
+        }
+        m.flags.contains(Flags::PROTECTED) || !inherited.flags.contains(Flags::PROTECTED)
     }
 
     fn check_package_private_abstract_method(&mut self, m: &Mb) {
@@ -1961,8 +2102,11 @@ impl Verifier<'_, '_> {
     fn verify(&mut self) {
         let must_implement = self.must_implement_abstract_methods();
         let skip_inherited = must_implement && self.can_skip_inherited();
-        let mut table: Vec<Option<(Symbol, Vec<Mb>)>> =
-            self.compute_inherited().into_iter().map(Some).collect();
+        let mut table: Vec<Option<(Symbol, Vec<Mb>)>> = self
+            .compute_inherited(false)
+            .into_iter()
+            .map(Some)
+            .collect();
         let names: Vec<Symbol> = table.iter().flatten().map(|(n, _)| *n).collect();
         for i in selector_order(&names) {
             let Some((name, inherited)) = table[i].take() else {

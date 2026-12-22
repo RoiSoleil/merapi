@@ -2466,7 +2466,7 @@ impl<'a> ClassCx<'a> {
         let Some(mt) = self.types.mt else {
             return out;
         };
-        if bounds.len() < 2 {
+        if bounds.len() < 2 || self.sources.options.ecj.active {
             return out;
         }
         let site = Type::Error;
