@@ -137,7 +137,7 @@ enum AccessKind {
     Method,
     Read,
     Assign,
-    Compound(BinaryOp, Operand),
+    Compound(BinaryOp, Operand, bool),
     IncDec(bool, bool, PrimitiveType),
 }
 
@@ -769,8 +769,12 @@ impl Rewriter<'_> {
         if let Some(mut v) = value {
             self.expr(ctx, &mut v);
             let ty = match kind {
-                AccessKind::Compound(op, operand) => {
-                    let long = crate::access::long_count(op, &v);
+                AccessKind::Compound(op, operand, long) => {
+                    if long
+                        && let ExprKind::Convert { expr, .. } = v.kind
+                    {
+                        v = *expr;
+                    }
                     match crate::access::compound_param(op, operand, long) {
                         Type::Error => Type::class(self.model.object_class()),
                         t => t,
@@ -778,7 +782,7 @@ impl Rewriter<'_> {
                 }
                 _ => e.ty.clone(),
             };
-            if matches!(kind, AccessKind::Compound(_, Operand::String)) {
+            if matches!(kind, AccessKind::Compound(_, Operand::String, _)) {
                 v = string_value_of(self.model, v);
             } else if let (Type::Class(_), Type::Primitive(prim)) = (&ty, &v.ty) {
                 let prim = *prim;
@@ -1293,7 +1297,7 @@ impl Rewriter<'_> {
             } => self.qualified_super_target(target).map(|t| {
                 let long = crate::access::long_count(*op, value);
                 let code = crate::access::compound_code(*op, *operand, long) + 1;
-                (t, AccessKind::Compound(*op, *operand), code)
+                (t, AccessKind::Compound(*op, *operand, long), code)
             }),
             ExprKind::IncDec {
                 target,
@@ -2444,6 +2448,17 @@ pub fn lower_nest(
                 pos,
             ))
         };
+        let count = |long: bool| {
+            if long {
+                Box::new(crate::attr::convert_prim(
+                    *local1(),
+                    PrimitiveType::Long,
+                    PrimitiveType::Int,
+                ))
+            } else {
+                local1()
+            }
+        };
         let call = if static_field {
             match a.kind {
                 AccessKind::Read => static_target(a.ret.clone()),
@@ -2455,12 +2470,12 @@ pub fn lower_nest(
                     a.ret.clone(),
                     pos,
                 ),
-                AccessKind::Compound(op, operand) => Expr::new(
+                AccessKind::Compound(op, operand, long) => Expr::new(
                     ExprKind::CompoundAssign {
                         op,
                         operand,
                         target: static_stored(),
-                        value: local1(),
+                        value: count(long),
                     },
                     a.ret.clone(),
                     pos,
@@ -2499,12 +2514,12 @@ pub fn lower_nest(
                     a.ret.clone(),
                     pos,
                 ),
-                AccessKind::Compound(op, operand) => Expr::new(
+                AccessKind::Compound(op, operand, long) => Expr::new(
                     ExprKind::CompoundAssign {
                         op,
                         operand,
                         target: stored(receiver),
-                        value: local1(),
+                        value: count(long),
                     },
                     a.ret.clone(),
                     pos,
