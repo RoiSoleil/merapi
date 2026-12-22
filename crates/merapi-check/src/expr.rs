@@ -3497,6 +3497,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         }
         let (kind, mut member) = self.invoke_kind(&cand, site_class, super_call);
+        if outer_level.is_some()
+            && cand.is_static()
+            && !self.cx.sources.options.ecj.active
+            && self.class_accessible_at_run_time(cand.owner)
+        {
+            member.owner = cand.owner;
+            member.owner_is_interface = self.types().is_interface(cand.owner);
+        }
         if polymorphic {
             member.descriptor = merapi_span::Symbol::intern(
                 &merapi_model::types::method_descriptor(&param_types, &cand.ret, self.model()),

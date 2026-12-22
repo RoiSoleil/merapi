@@ -1206,3 +1206,58 @@ fn bad_source_file_is_scoped_to_its_module() {
     };
     compare_all(&jdk, root, &[(case, None), (required, None)]);
 }
+
+#[test]
+fn inherited_static_members_of_inaccessible_classes_link() {
+    let Some(jdk) = jdk::latest() else {
+        eprintln!("no JDK found: inherited static member test skipped");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let src = work.path().join("src");
+    let sources = [
+        ("ma/module-info.java", "module ma { exports x; }\n"),
+        (
+            "ma/internal/Hidden.java",
+            "package internal;\npublic class Hidden {\n    public static String field = \"field\";\n    public static String method() { return \"method\"; }\n}\n",
+        ),
+        (
+            "ma/x/Unexported.java",
+            "package x;\npublic class Unexported extends internal.Hidden { }\n",
+        ),
+        (
+            "ma/x/PackagePrivate.java",
+            "package x;\npublic class PackagePrivate extends Base { }\nclass Base {\n    public static String field = \"field\";\n    public static String method() { return \"method\"; }\n}\n",
+        ),
+        ("mb/module-info.java", "module mb { requires ma; }\n"),
+        (
+            "mb/y/First.java",
+            "package y;\npublic class First extends x.Unexported {\n    static class Nested { String read() { return field + method(); } }\n    public static void main(String[] args) {\n        System.out.println(new Nested().read() + new Second.Nested().read());\n    }\n}\n",
+        ),
+        (
+            "mb/y/Second.java",
+            "package y;\nclass Second extends x.PackagePrivate {\n    static class Nested { String read() { return field + method(); } }\n}\n",
+        ),
+    ]
+    .map(|(path, text)| write(&src, path, text));
+    let out = work.path().join("out");
+    run(Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .env("JAVA_HOME", &jdk.home)
+        .arg("--module-source-path")
+        .arg(&src)
+        .arg("-d")
+        .arg(&out)
+        .args(&sources));
+    let output = Command::new(jdk.java())
+        .arg("--module-path")
+        .arg(&out)
+        .args(["-m", "mb/y.First"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "fieldmethodfieldmethod",
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

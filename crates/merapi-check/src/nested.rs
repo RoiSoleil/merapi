@@ -1112,6 +1112,13 @@ impl<'a> Attr<'a, '_> {
                     let mut e =
                         self.field_expr(level.class, f, None, pos, at, at, kind, at, true, None);
                     crate::resolve::mark_simple(&mut e);
+                    if !self.cx.sources.options.ecj.active
+                        && let ExprKind::StaticField { field, .. } = &mut e.kind
+                        && self.class_accessible_at_run_time(f.class)
+                    {
+                        field.owner = f.class;
+                        field.owner_is_interface = self.types().is_interface(f.class);
+                    }
                     return Some(Resolved::Value(e));
                 }
                 let problem_field = model.field(f).is_some_and(|i| i.missing_type_problem);

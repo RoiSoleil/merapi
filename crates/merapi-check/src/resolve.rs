@@ -856,6 +856,19 @@ impl Attr<'_, '_> {
             .class_visible(self.model(), class, file.module, file.package)
     }
 
+    pub(crate) fn class_accessible_at_run_time(&self, class: ClassId) -> bool {
+        let model = self.model();
+        let file = &self.cx.sources.files[self.cx.scope.file_index];
+        let package = model.class_package(class);
+        if package == model.lookup_package(file.module, file.package.as_str()) {
+            return true;
+        }
+        model.complete(class).is_ok_and(|info| {
+            info.flags
+                .intersects(Flags(Flags::PUBLIC.0 | Flags::PROTECTED.0))
+        }) && package == model.lookup_package(file.module, model.package_name(package).as_str())
+    }
+
     pub fn field_constant(&self, field: FieldId, ty: &Type) -> Option<Const> {
         let model = self.model();
         let info = model.field(field)?;

@@ -152,6 +152,7 @@ basic/inherited-member-shadows-enclosing
 basic/inherited-member-type-access
 basic/inherited-member-type-outer
 basic/inherited-member-type-owner
+basic/inherited-static-member-of-outer-class
 basic/inner-class-outer-while-entering
 basic/inner-outer-ctor-only
 basic/interfaces
