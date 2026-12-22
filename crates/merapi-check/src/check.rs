@@ -3280,7 +3280,7 @@ impl<'a> ClassCx<'a> {
                             if self.sources.classes()[self.index].anon_info().is_some() {
                                 String::new()
                             } else {
-                                self.types.class_symbol(self.class)
+                                self.types.simple_name(self.class)
                             },
                         )
                 };

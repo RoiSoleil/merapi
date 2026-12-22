@@ -879,6 +879,8 @@ errors/multi-class-order
 errors/multiple-case-patterns-source-21
 errors/name-clash-anonymous-class
 errors/name-clash-generic-superclass-levels
+errors/name-clash-inner-class-parameter
+errors/name-clash-names-class-simply
 errors/name-clash-two-inherited-methods
 errors/name-clash-varargs
 errors/name-clash-via-interface
@@ -1075,6 +1077,7 @@ errors/var-decl-not-allowed
 errors/var-top-level-pattern
 errors/var-upward-recursive-capture
 errors/void-value
+errors/where-clause-record-type-variable
 errors/where-clauses
 errors/wildcard-implicit-bound
 errors/xdiags-compact

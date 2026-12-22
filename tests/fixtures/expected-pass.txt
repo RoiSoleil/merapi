@@ -935,6 +935,7 @@ errors/multiple-case-patterns-source-21
 errors/name-clash-anonymous-class
 errors/name-clash-generic-superclass-levels
 errors/name-clash-inner-class-parameter
+errors/name-clash-names-class-simply
 errors/name-clash-two-inherited-methods
 errors/name-clash-varargs
 errors/name-clash-via-interface
