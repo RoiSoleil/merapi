@@ -3003,7 +3003,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
                 Selection::Ambiguous(a, b) => {
                     let (a, b) = (cands[a].clone(), cands[b].clone());
-                    self.report_ambiguous(&a, &b, &name, at);
+                    self.report_ambiguous_call(
+                        &site_ty,
+                        site_class,
+                        [&a, &b],
+                        &cargs.types,
+                        targs.as_deref(),
+                        &name,
+                        at,
+                    );
                     return Expr::error(pos);
                 }
                 Selection::None => {

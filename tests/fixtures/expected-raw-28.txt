@@ -416,6 +416,7 @@ errors/already-defined
 errors/ambiguous
 errors/ambiguous-arity-scope-order
 errors/ambiguous-functional-args
+errors/ambiguous-methods-in-lookup-order
 errors/ambiguous-static-import-field
 errors/annotated-type-qualifier
 errors/annotation-decl-modifier-position

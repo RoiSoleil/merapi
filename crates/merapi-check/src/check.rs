@@ -1477,6 +1477,16 @@ impl<'a> ClassCx<'a> {
         }
     }
 
+    pub(crate) fn implementation_in_site(&self, m: MethodId, site: ClassId) -> Option<MethodId> {
+        let method = Meth {
+            owner: m.class,
+            index: m.index as usize,
+            info: self.model.method(m)?,
+        };
+        self.implementation_checked(&method, site, true)
+            .map(|found| found.id())
+    }
+
     fn implementation_in<'m>(
         &'m self,
         abs: &Meth<'_>,

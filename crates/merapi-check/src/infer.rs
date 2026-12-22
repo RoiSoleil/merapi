@@ -1519,7 +1519,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                     });
                 }
                 if let (Some(a), Some(b)) = (list.first(), list.get(1)) {
-                    self.report_ambiguous(a, b, name, at);
+                    self.report_ambiguous_call(
+                        site,
+                        site_class,
+                        [a, b],
+                        &cargs.types,
+                        targs,
+                        name,
+                        at,
+                    );
                 }
                 self.finish_failed_call(None, false, cargs);
                 Outcome::Failed

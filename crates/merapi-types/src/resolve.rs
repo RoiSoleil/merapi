@@ -6,6 +6,7 @@ use merapi_model::{
     ClassId, ClassSource, Flags, InferVar, MethodId, PrimitiveType, Type, TypeVarId, TypeVarOwner,
     Wildcard,
 };
+use merapi_span::Symbol;
 
 use crate::infer::{BoundKind, InferenceContext, InferenceError, VarKind};
 use crate::methods::{MemberSubst, MethodType};
@@ -3346,6 +3347,182 @@ impl Types<'_> {
             return Best::Found(m2);
         }
         ambiguity()
+    }
+
+    pub fn ambiguous_methods(
+        &self,
+        site: &Type,
+        name: Symbol,
+        args: &[ArgType],
+        type_args: Option<&[Type]>,
+        usable: &dyn Fn(MethodId) -> bool,
+    ) -> Option<(MethodId, MethodId)> {
+        let site = self.skip_type_vars(site);
+        let (scopes, classes) = self.lookup_scopes(&site);
+        for phase in Phase::ALL {
+            let mut ids = Vec::new();
+            let mut sigs = Vec::new();
+            let mut best = Best::Absent;
+            let mut concrete = None;
+            for (depth, &scope) in scopes.iter().enumerate() {
+                if depth == classes
+                    && let Best::Found(m) = best
+                    && !self.abstract_or_default(m)
+                {
+                    concrete = Some(m);
+                }
+                let info = self.model.complete(scope).ok()?;
+                for (index, method) in info.methods.iter().enumerate().rev() {
+                    let m = MethodId {
+                        class: scope,
+                        index: index as u32,
+                    };
+                    if method.name != name
+                        || method.flags.contains(Flags::SYNTHETIC)
+                        || phase.varargs() && !method.is_varargs()
+                        || ids.contains(&m)
+                        || !usable(m)
+                    {
+                        continue;
+                    }
+                    let Some(sig) = self.call_sig(&site, m) else {
+                        continue;
+                    };
+                    let mut warn = Warner::new();
+                    if self
+                        .raw_instantiate(
+                            &sig,
+                            Args::Actual(args),
+                            type_args,
+                            phase,
+                            Ri::ApplicabilityCheck,
+                            &mut warn,
+                        )
+                        .is_err()
+                    {
+                        continue;
+                    }
+                    ids.push(m);
+                    sigs.push(Some(sig));
+                    let pair = |s| self.cited_pair(args, m, s, &site, &sigs, &ids, phase);
+                    best = match best {
+                        Best::Found(s) => pair(s),
+                        Best::Ambiguous(mut list) => {
+                            let picks: Vec<Best> = list.iter().map(|&s| pair(s)).collect();
+                            if picks.iter().all(|r| *r == Best::Found(m)) {
+                                Best::Found(m)
+                            } else {
+                                if !picks.iter().zip(&list).all(|(r, &s)| *r == Best::Found(s)) {
+                                    list.insert(0, m);
+                                }
+                                Best::Ambiguous(list)
+                            }
+                        }
+                        _ => Best::Found(m),
+                    };
+                }
+                if let (Some(c), Best::Found(m)) = (concrete, &best)
+                    && c != *m
+                    && let (Some(ct), Some(mt)) =
+                        (self.declared_method_type(c), self.declared_method_type(*m))
+                    && self.is_sub_signature(&ct, &mt)
+                {
+                    best = Best::Found(c);
+                }
+            }
+            match best {
+                Best::Ambiguous(list) => {
+                    let mut cited = list.iter().rev();
+                    return Some((*cited.next()?, *cited.next()?));
+                }
+                Best::Found(_) => return None,
+                _ => {}
+            }
+        }
+        None
+    }
+
+    fn lookup_scopes(&self, site: &Type) -> (Vec<ClassId>, usize) {
+        let interface = |t: &Type| t.class_id().is_some_and(|c| self.is_interface(c));
+        let interface_site = match site {
+            Type::Intersection(i) => i.components.iter().all(interface),
+            _ => interface(site),
+        };
+        let mut scopes = Vec::new();
+        let mut inherited: [Vec<Type>; 2] = Default::default();
+        let mut concrete = false;
+        let mut current = Some(site.clone());
+        while let Some(t) = current {
+            if let Some(c) = t.class_id() {
+                if scopes.contains(&c) {
+                    break;
+                }
+                scopes.push(c);
+                concrete |= self.model.complete(c).is_ok_and(|info| {
+                    !info.flags.intersects(Flags(
+                        Flags::ABSTRACT.0 | Flags::INTERFACE.0 | Flags::ENUM.0,
+                    ))
+                });
+            }
+            let found = &mut inherited[usize::from(concrete)];
+            for i in self.interfaces(&t) {
+                for s in self.closure(&i).iter().filter(|s| interface(s)) {
+                    if !found.iter().any(|f| f.class_id() == s.class_id()) {
+                        found.push(s.clone());
+                    }
+                }
+            }
+            current = self
+                .supertype(&t)
+                .filter(|_| !interface_site)
+                .map(|s| self.skip_type_vars(&s));
+        }
+        let classes = scopes.len();
+        for (concrete, mut found) in [false, true].into_iter().zip(inherited) {
+            found.sort_by(|a, b| self.precedes(b, a).cmp(&self.precedes(a, b)));
+            scopes.extend(found.iter().filter_map(Type::class_id).filter(|&c| {
+                !concrete
+                    || self
+                        .model
+                        .complete(c)
+                        .is_ok_and(|i| i.methods.iter().any(|m| m.flags.contains(Flags::DEFAULT)))
+            }));
+        }
+        if interface_site {
+            scopes.push(self.syms.object);
+        }
+        (scopes, classes)
+    }
+
+    fn abstract_or_default(&self, m: MethodId) -> bool {
+        self.method_flags(m)
+            .intersects(Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn cited_pair(
+        &self,
+        args: &[ArgType],
+        m1: MethodId,
+        m2: MethodId,
+        site: &Type,
+        sigs: &[Option<CallSig<'_>>],
+        candidates: &[MethodId],
+        phase: Phase,
+    ) -> Best {
+        let best = self.most_specific_pair(args, m1, m2, site, sigs, candidates, phase);
+        let merged = best == Best::Found(m2)
+            && m1 != m2
+            && self.abstract_or_default(m1)
+            && self.abstract_or_default(m2)
+            && self.same_erased_params(m1, m2)
+            && self.override_equivalent(&self.method_type(site, m1), &self.method_type(site, m2))
+            && !(self.is_subclass(m2.class, m1.class) && self.overrides(m2, m1, m2.class, false));
+        if merged {
+            Best::Ambiguous(vec![m2, m1])
+        } else {
+            best
+        }
     }
 
     fn same_erased_params(&self, m1: MethodId, m2: MethodId) -> bool {

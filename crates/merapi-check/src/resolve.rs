@@ -4393,6 +4393,76 @@ impl Attr<'_, '_> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn report_ambiguous_call(
+        &mut self,
+        site_ty: &Type,
+        site: ClassId,
+        cands: [&Cand; 2],
+        args: &[merapi_types::ArgType<'_>],
+        targs: Option<&[Type]>,
+        name: &str,
+        at: Span,
+    ) {
+        let cited = self
+            .types()
+            .mt
+            .filter(|_| !self.cx.sources.options.ecj.active && name != "<init>")
+            .and_then(|mt| {
+                mt.ambiguous_methods(site_ty, Symbol::intern(name), args, targs, &|m| {
+                    self.usable_member(mt, site_ty, site, m)
+                })
+            })
+            .and_then(|(a, b)| {
+                let cand = |id: MethodId| {
+                    let info = self.model().method(id)?;
+                    let mut cand = self.member_cand(site_ty, id.class, info, targs);
+                    cand.method = Some(id);
+                    Some(cand)
+                };
+                Some((cand(a)?, cand(b)?))
+            });
+        match cited {
+            Some((a, b)) => self.report_ambiguous(&a, &b, name, at),
+            None => self.report_ambiguous(cands[0], cands[1], name, at),
+        }
+    }
+
+    fn usable_member(
+        &self,
+        mt: &merapi_types::Types<'_>,
+        site_ty: &Type,
+        site: ClassId,
+        m: MethodId,
+    ) -> bool {
+        let Some(info) = self.model().method(m) else {
+            return false;
+        };
+        if m.class != site && !mt.is_inherited_in(m, site)
+            || !self.accessible(m.class, info.flags, site)
+        {
+            return false;
+        }
+        if info.flags.contains(Flags::STATIC) {
+            return true;
+        }
+        let origin = match mt.skip_type_vars(site_ty) {
+            Type::Intersection(i) => i
+                .components
+                .first()
+                .and_then(Type::class_id)
+                .filter(|&c| !self.types().is_interface(c))
+                .unwrap_or(self.syms().object),
+            _ => site,
+        };
+        self.cx.implementation_in_site(m, origin).is_none_or(|s| {
+            s == m
+                || s.class == m.class
+                || s.class == self.syms().object && self.types().is_interface(m.class)
+                || !mt.is_sub_signature(&mt.method_type(site_ty, s), &mt.method_type(site_ty, m))
+        })
+    }
+
     pub fn report_ambiguous(&mut self, a: &Cand, b: &Cand, name: &str, at: Span) {
         let types = self.types();
         let model = self.model();
