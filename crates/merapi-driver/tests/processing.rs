@@ -3198,6 +3198,7 @@ public final class Counting extends AbstractProcessor {
 const NOTIFIER_DATA: &str = "package lombok.launch;\npublic class AnnotationProcessorHider {\n    public static class AstModificationNotifierData {\n        public static volatile boolean lombokInvoked;\n    }\n}\n";
 
 #[test]
+#[cfg_attr(windows, ignore = "processor loaders are not reused on Windows")]
 fn processor_loaders_are_reused_only_when_verified_and_reset() {
     let Some(jdk) = merapi_testkit::jdk::latest().filter(|j| j.feature >= 21) else {
         return;
