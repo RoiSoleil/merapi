@@ -839,27 +839,6 @@ impl<'a> ClassCx<'a> {
             );
             return;
         }
-        let othrown = self.erased(&other.info.throws);
-        let unhandled: Vec<Type> = self
-            .erased(&m.info.throws)
-            .into_iter()
-            .filter(|t| {
-                !matches!(t, Type::TypeVar(_))
-                    && !self.is_unchecked(t)
-                    && !othrown.iter().any(|o| self.types.is_subtype(t, o))
-            })
-            .collect();
-        if let Some(t) = unhandled.last() {
-            let frag = self.cannot_override(m, other, false);
-            self.override_error(
-                out,
-                pos,
-                messages::OVERRIDE_METH_DOESNT_THROW,
-                frag,
-                vec![self.types.display(t)],
-            );
-            return;
-        }
         if let Some(mt) = self.types.mt {
             let origin = site
                 .cloned()
@@ -890,11 +869,29 @@ impl<'a> ClassCx<'a> {
                     }
                 })
                 .collect();
-            let unhandled =
-                mtype.throws.iter().rev().find(|t| {
-                    !self.is_unchecked(t) && !othrown.iter().any(|o| mt.is_subtype(t, o))
-                });
-            if let Some(t) = unhandled.filter(|_| !self.sources.options.ecj.active) {
+            let unhandled = |handled: &[Type]| {
+                mtype
+                    .throws
+                    .iter()
+                    .rev()
+                    .find(|t| !self.is_unchecked(t) && !handled.iter().any(|h| mt.is_subtype(t, h)))
+                    .cloned()
+            };
+            let unerased = unhandled(&othrown);
+            if unhandled(&mt.erasure_all(&othrown)).is_some()
+                && let Some(t) = &unerased
+            {
+                let frag = self.cannot_override(m, other, false);
+                self.override_error(
+                    out,
+                    pos,
+                    messages::OVERRIDE_METH_DOESNT_THROW,
+                    frag,
+                    vec![self.types.display(t)],
+                );
+                return;
+            }
+            if let Some(t) = &unerased {
                 let frag = self.cannot_override(m, other, false);
                 out.push(
                     Diagnostic::warning(crate::lint_messages::OVERRIDE_UNCHECKED_THROWN)
@@ -903,6 +900,7 @@ impl<'a> ClassCx<'a> {
                         .lint("unchecked")
                         .at(Span::new(self.file, TextRange::empty(pos))),
                 );
+                return;
             }
         }
         self.override_lints(out, pos, m, other);
