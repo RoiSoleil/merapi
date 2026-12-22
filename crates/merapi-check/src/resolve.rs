@@ -2900,6 +2900,12 @@ impl Attr<'_, '_> {
                 }
                 continue;
             }
+            if hidden_flags.is_some()
+                && let Some(mt) = self.types().mt
+                && !self.not_overridden_in(mt, site_ty, site, id)
+            {
+                continue;
+            }
             let private_via_site =
                 info.flags.contains(Flags::PRIVATE) && private_hidden_by_site(site_ty);
             let ecj = self.cx.sources.options.ecj.active;
@@ -4443,7 +4449,17 @@ impl Attr<'_, '_> {
         {
             return false;
         }
-        if info.flags.contains(Flags::STATIC) {
+        self.not_overridden_in(mt, site_ty, site, m)
+    }
+
+    fn not_overridden_in(
+        &self,
+        mt: &merapi_types::Types<'_>,
+        site_ty: &Type,
+        site: ClassId,
+        m: MethodId,
+    ) -> bool {
+        if mt.method_flags(m).contains(Flags::STATIC) {
             return true;
         }
         let origin = match mt.skip_type_vars(site_ty) {
@@ -4459,6 +4475,9 @@ impl Attr<'_, '_> {
             s == m
                 || s.class == m.class
                 || s.class == self.syms().object && self.types().is_interface(m.class)
+                || self.cx.sources.options.ecj.active
+                    && s.class != site
+                    && mt.method_flags(s).contains(Flags::PRIVATE)
                 || !mt.is_sub_signature(&mt.method_type(site_ty, s), &mt.method_type(site_ty, m))
         })
     }

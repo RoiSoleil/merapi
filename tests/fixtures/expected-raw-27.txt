@@ -958,6 +958,7 @@ errors/private-site-access
 errors/prologue-implicit-this
 errors/protected-member-type
 errors/protected-member-type-via-type-variable
+errors/protected-override-in-other-package
 errors/public-class-name
 errors/qualified-name-inaccessible-field-and-member-type
 errors/qualified-name-inaccessible-member-type

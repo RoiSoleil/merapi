@@ -2798,8 +2798,21 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             if let Some(hidden) = hidden {
                 let flags = hidden.flags;
-                let owner = self.types().class_symbol(site_class);
-                let desc = format!("{name}({})", self.arg_list(&cargs.exprs));
+                let mut owner = self.types().class_symbol(site_class);
+                let mut desc = format!("{name}({})", self.arg_list(&cargs.exprs));
+                if !self.cx.sources.options.ecj.active
+                    && let [cand] = hidden.cands.as_slice()
+                    && let Some(info) = cand.method.and_then(|m| self.model().method(m))
+                {
+                    owner = self.types().class_symbol(cand.owner);
+                    let mut params = self.types().display_list(&info.params);
+                    if info.is_varargs() && params.ends_with("[]") {
+                        params.truncate(params.len() - 2);
+                        params.push_str("...");
+                    }
+                    let tvars = crate::check::type_params_prefix(self.types(), &info.type_params);
+                    desc = format!("{tvars}{name}({params})");
+                }
                 let key = match &site {
                     Site::Value(v)
                         if !(if self.cx.sources.options.ecj.active {

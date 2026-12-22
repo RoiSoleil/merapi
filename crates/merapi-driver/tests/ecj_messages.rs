@@ -24230,3 +24230,56 @@ fn method_type_variable_bounds_collide_like_ecj() {
             2]
     );
 }
+
+#[test]
+fn private_methods_of_superclasses_do_not_hide_interface_methods_like_ecj() {
+    let sources = [
+        (
+            "a/C2.java",
+            "package a;\npublic class C2 extends b.C1 implements b.J {\n    String u() { return m(); }\n    String v() { return this.m(); }\n}\n",
+        ),
+        (
+            "b/C0.java",
+            "package b;\npublic class C0 implements J {\n    private String m(int a) { return \"\"; }\n    Object m(Object a) { return \"\"; }\n    private String m(String a) { return \"\"; }\n}\n",
+        ),
+        (
+            "b/C1.java",
+            "package b;\npublic class C1 extends C0 {\n    private String m() { return \"\"; }\n}\n",
+        ),
+        (
+            "b/J.java",
+            "package b;\npublic interface J { default String m() { return \"\"; } }\n",
+        ),
+    ];
+    let Some(lines) = ecj_problems(&sources, &["--release", "21", "-warn:none"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        ["Cannot reduce the visibility of the inherited method from J"]
+    );
+    let receiver = [
+        (
+            "p/C.java",
+            "package p;\npublic class C implements J {\n    private String m(String a) { return \"\"; }\n}\n",
+        ),
+        (
+            "p/J.java",
+            "package p;\npublic interface J { default String m(String a) { return \"\"; } }\n",
+        ),
+        (
+            "p/U.java",
+            "package p;\nclass U { String u(C c) { return c.m(\"\"); } }\n",
+        ),
+    ];
+    let Some(lines) = ecj_problems(&receiver, &["--release", "21", "-warn:none"]) else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "Cannot reduce the visibility of the inherited method from J",
+            "The method m(String) from the type C is not visible",
+        ]
+    );
+}
