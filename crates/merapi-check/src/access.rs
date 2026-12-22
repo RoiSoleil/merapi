@@ -221,12 +221,17 @@ fn lambda_impls(e: &Expr, out: &mut Vec<LambdaKey>) {
     });
 }
 
-fn declared(model: &Model, m: &MemberRef, method: bool) -> Option<(ClassId, Flags)> {
+pub(crate) fn declared(model: &Model, m: &MemberRef, method: bool) -> Option<(ClassId, Flags)> {
     if method {
         let ids = model.methods_named(m.owner, m.name.as_str()).ok()?;
         ids.into_iter().find_map(|id| {
             let info = model.method(id)?;
-            (info.descriptor == m.descriptor).then_some((id.class, info.flags))
+            let inherited = id.class == m.owner
+                || !info.flags.contains(Flags::STATIC)
+                || !model
+                    .complete(id.class)
+                    .is_ok_and(|c| c.flags.contains(Flags::INTERFACE));
+            (info.descriptor == m.descriptor && inherited).then_some((id.class, info.flags))
         })
     } else {
         match model.find_field(m.owner, m.name.as_str()).ok()? {

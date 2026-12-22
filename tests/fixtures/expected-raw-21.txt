@@ -300,6 +300,7 @@ basic/protected-access-invoke
 basic/protected-constants-super
 basic/protected-constants-super-release8
 basic/protected-static-field-through-expression
+basic/protected-static-method-named-like-interface-static
 basic/pruned-constant-refs
 basic/pruned-constant-refs-release8
 basic/qualified-diamond-poly-argument

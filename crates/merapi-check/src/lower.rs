@@ -466,22 +466,7 @@ impl Rewriter<'_> {
     }
 
     fn declaring_owner(&self, target: &MemberRef, method: bool) -> ClassId {
-        if method {
-            if let Ok(ids) = self.model.methods_named(target.owner, target.name.as_str())
-                && let Some(id) = ids.into_iter().find(|id| {
-                    self.model
-                        .method(*id)
-                        .is_some_and(|m| m.descriptor == target.descriptor)
-                })
-            {
-                return id.class;
-            }
-        } else if let Ok(merapi_model::FieldLookup::Found(id)) =
-            self.model.find_field(target.owner, target.name.as_str())
-        {
-            return id.class;
-        }
-        target.owner
+        crate::access::declared(self.model, target, method).map_or(target.owner, |(c, _)| c)
     }
 
     #[inline(never)]
