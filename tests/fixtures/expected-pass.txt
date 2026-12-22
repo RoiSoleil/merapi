@@ -248,6 +248,7 @@ basic/nested-access-boxed
 basic/nested-access-boxed-release8
 basic/nested-access-release8
 basic/nested-call-eager-capture-once
+basic/nested-call-lambda-bound
 basic/nested-field-lambdas
 basic/nested-field-lambdas-release8
 basic/nested-generic
@@ -952,6 +953,7 @@ errors/names-and-throws
 errors/nested-attr
 errors/nested-call-captured-arg-bounds
 errors/nested-call-eager-capture-once
+errors/nested-call-stuck-lambda
 errors/nested-capture-in-arg
 errors/nested-capture-lambda
 errors/nested-class-location

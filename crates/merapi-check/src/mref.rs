@@ -6,8 +6,8 @@ use merapi_span::{Symbol, TextSize};
 use merapi_syntax::ast::{self, AstNode};
 use merapi_types::{
     ArgCheck, ArgType, CandidateOutcome, DeferredArg, DeferredMode, Instantiation,
-    MethodCheckDetail, MethodCheckError, MethodType, Phase, Resolution, Selection, Stuck, Target,
-    Warner, WildCall, WildPrime,
+    MethodCheckDetail, MethodCheckError, MethodType, PendingNodes, Phase, Resolution, Selection,
+    Stuck, Target, Warner, WildCall, WildPrime,
 };
 
 use crate::generics::Conversion;
@@ -711,9 +711,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if d.stuck(&cx, formal).overload {
                     return true;
                 }
-                d.check(&mut cx, formal).is_ok()
+                d.check(&mut cx, formal, &mut PendingNodes::default())
+                    .is_ok()
             }
-            ArgType::Call(_) => cx.check_nested(arg, formal).is_ok(),
+            ArgType::Call(_) => cx
+                .check_nested(arg, formal, &mut PendingNodes::default())
+                .is_ok(),
             ArgType::Standalone(_) => false,
         }
     }
@@ -4209,7 +4212,7 @@ impl MethodRefArg<'_, '_> {
     }
 }
 
-impl DeferredArg for MethodRefArg<'_, '_> {
+impl<'d> DeferredArg<'d> for MethodRefArg<'_, '_> {
     fn first_branch_compatible(&self, _cx: &ArgCheck<'_, '_>, _formal: &Type) -> Option<bool> {
         Some(self.is_exact())
     }
@@ -4350,7 +4353,12 @@ impl DeferredArg for MethodRefArg<'_, '_> {
         }
     }
 
-    fn check(&self, cx: &mut ArgCheck<'_, '_>, formal: &Type) -> Result<(), MethodCheckDetail> {
+    fn check(
+        &self,
+        cx: &mut ArgCheck<'_, '_>,
+        formal: &Type,
+        _pending: &mut PendingNodes<'d>,
+    ) -> Result<(), MethodCheckDetail> {
         if cx.is_inference_var(formal) {
             return Ok(());
         }
@@ -4424,13 +4432,15 @@ impl DeferredArg for MethodRefArg<'_, '_> {
                     let ret = p.return_type(cx.types);
                     env.mref_result_type(&lookup, &MethodType::new(Vec::new(), ret, Vec::new()))
                 } else {
-                    let thrown = cx.check_nested_call_thrown(&p, &desc.ret).map_err(|d| {
-                        MethodCheckDetail::functional_with(
-                            self.pos(),
-                            "bad return type in method reference",
-                            d,
-                        )
-                    })?;
+                    let thrown = cx
+                        .check_nested_call_thrown(&p, &desc.ret, &mut PendingNodes::default())
+                        .map_err(|d| {
+                            MethodCheckDetail::functional_with(
+                                self.pos(),
+                                "bad return type in method reference",
+                                d,
+                            )
+                        })?;
                     self.ex_constraints(cx, &thrown, &desc);
                     return Ok(());
                 }

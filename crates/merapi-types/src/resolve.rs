@@ -96,7 +96,7 @@ pub struct WildPrime {
     pub call: WildCall,
 }
 
-pub trait DeferredArg {
+pub trait DeferredArg<'d> {
     fn stuck(&self, cx: &ArgCheck<'_, '_>, formal: &Type) -> Stuck;
 
     fn check_structural(
@@ -105,22 +105,29 @@ pub trait DeferredArg {
         formal: &Type,
     ) -> Result<(), MethodCheckDetail>;
 
-    fn check(&self, cx: &mut ArgCheck<'_, '_>, formal: &Type) -> Result<(), MethodCheckDetail>;
+    fn check(
+        &self,
+        cx: &mut ArgCheck<'_, '_>,
+        formal: &Type,
+        pending: &mut PendingNodes<'d>,
+    ) -> Result<(), MethodCheckDetail>;
 
     fn check_thrown(
         &self,
         cx: &mut ArgCheck<'_, '_>,
         formal: &Type,
+        pending: &mut PendingNodes<'d>,
     ) -> Result<Vec<Type>, MethodCheckDetail> {
-        self.check(cx, formal).map(|()| Vec::new())
+        self.check(cx, formal, pending).map(|()| Vec::new())
     }
 
     fn check_thrown_at(
         &self,
         cx: &mut ArgCheck<'_, '_>,
         formal: &Type,
+        pending: &mut PendingNodes<'d>,
     ) -> Result<Vec<(u32, Vec<Type>)>, MethodCheckDetail> {
-        self.check_thrown(cx, formal)
+        self.check_thrown(cx, formal, pending)
             .map(|thrown| vec![(u32::MAX, thrown)])
     }
 
@@ -277,13 +284,14 @@ pub struct PendingNodes<'d>(Vec<DeferredNode<'d>>);
 
 #[derive(Clone)]
 struct DeferredNode<'d> {
-    arg: Rc<dyn DeferredArg + 'd>,
+    arg: Rc<dyn DeferredArg<'d> + 'd>,
     formal: Type,
     varargs: bool,
     strict: bool,
     phase: Phase,
     stuck: Vec<InferVar>,
     deps: Vec<InferVar>,
+    call: Option<Rc<PartialCall<'d>>>,
 }
 
 pub struct ArgCheck<'a, 'm> {
@@ -323,7 +331,12 @@ impl ArgCheck<'_, '_> {
             .is_assignable_in(found, req, None, warn, self.ics)
     }
 
-    pub fn check_nested(&mut self, arg: &ArgType<'_>, req: &Type) -> Result<(), MethodCheckDetail> {
+    pub fn check_nested<'d>(
+        &mut self,
+        arg: &ArgType<'d>,
+        req: &Type,
+        pending: &mut PendingNodes<'d>,
+    ) -> Result<(), MethodCheckDetail> {
         match arg {
             ArgType::Standalone(found) => {
                 let ok = if self.strict {
@@ -341,16 +354,7 @@ impl ArgCheck<'_, '_> {
                 }
             }
             ArgType::Call(partial) => self
-                .types
-                .check_poly_call(
-                    partial,
-                    req,
-                    self.strict,
-                    self.ics,
-                    None,
-                    self.mode,
-                    self.warn,
-                )
+                .check_nested_call(partial, req, self.strict, pending)
                 .map(|_| ()),
             ArgType::Deferred(d) => {
                 let formal = self.as_inst_type(req);
@@ -365,20 +369,24 @@ impl ArgCheck<'_, '_> {
                 if self.mode == DeferredMode::Speculative && d.stuck(&cx, &formal).overload {
                     d.check_structural(&mut cx, &formal)
                 } else {
-                    d.check(&mut cx, &formal)
+                    d.check(&mut cx, &formal, pending)
                 }
             }
         }
     }
 
-    pub fn check_nested_thrown_at(
+    pub fn check_nested_thrown_at<'d>(
         &mut self,
-        arg: &ArgType<'_>,
+        arg: &ArgType<'d>,
         req: &Type,
         at: u32,
+        pending: &mut PendingNodes<'d>,
     ) -> Result<Vec<(u32, Vec<Type>)>, MethodCheckDetail> {
         match arg {
-            ArgType::Call(partial) => Ok(vec![(at, self.check_nested_call_thrown(partial, req)?)]),
+            ArgType::Call(partial) => Ok(vec![(
+                at,
+                self.check_nested_call_thrown(partial, req, pending)?,
+            )]),
             ArgType::Deferred(d) => {
                 let formal = self.as_inst_type(req);
                 let mut cx = ArgCheck {
@@ -392,20 +400,21 @@ impl ArgCheck<'_, '_> {
                 if self.mode == DeferredMode::Speculative && d.stuck(&cx, &formal).overload {
                     d.check_structural(&mut cx, &formal).map(|()| Vec::new())
                 } else {
-                    d.check_thrown_at(&mut cx, &formal)
+                    d.check_thrown_at(&mut cx, &formal, pending)
                 }
             }
-            ArgType::Standalone(_) => self.check_nested(arg, req).map(|()| Vec::new()),
+            ArgType::Standalone(_) => self.check_nested(arg, req, pending).map(|()| Vec::new()),
         }
     }
 
-    pub fn check_nested_thrown(
+    pub fn check_nested_thrown<'d>(
         &mut self,
-        arg: &ArgType<'_>,
+        arg: &ArgType<'d>,
         req: &Type,
+        pending: &mut PendingNodes<'d>,
     ) -> Result<Vec<Type>, MethodCheckDetail> {
         match arg {
-            ArgType::Call(partial) => self.check_nested_call_thrown(partial, req),
+            ArgType::Call(partial) => self.check_nested_call_thrown(partial, req, pending),
             ArgType::Deferred(d) => {
                 let formal = self.as_inst_type(req);
                 let mut cx = ArgCheck {
@@ -419,10 +428,10 @@ impl ArgCheck<'_, '_> {
                 if self.mode == DeferredMode::Speculative && d.stuck(&cx, &formal).overload {
                     d.check_structural(&mut cx, &formal).map(|()| Vec::new())
                 } else {
-                    d.check_thrown(&mut cx, &formal)
+                    d.check_thrown(&mut cx, &formal, pending)
                 }
             }
-            ArgType::Standalone(_) => self.check_nested(arg, req).map(|()| Vec::new()),
+            ArgType::Standalone(_) => self.check_nested(arg, req, pending).map(|()| Vec::new()),
         }
     }
 
@@ -434,7 +443,7 @@ impl ArgCheck<'_, '_> {
         pending: &mut PendingNodes<'d>,
     ) -> Result<Vec<(u32, Vec<Type>)>, MethodCheckDetail> {
         let ArgType::Call(partial) = arg else {
-            return self.check_nested_thrown_at(arg, req, at);
+            return self.check_nested_thrown_at(arg, req, at, pending);
         };
         let record = self.types.check_poly_call(
             partial,
@@ -458,15 +467,30 @@ impl ArgCheck<'_, '_> {
         }
     }
 
-    pub fn check_nested_call_thrown(
+    pub fn check_nested_call_thrown<'d>(
         &mut self,
-        partial: &Rc<PartialCall<'_>>,
+        partial: &Rc<PartialCall<'d>>,
         req: &Type,
+        pending: &mut PendingNodes<'d>,
     ) -> Result<Vec<Type>, MethodCheckDetail> {
-        let record = self
-            .types
-            .check_poly_call(partial, req, false, self.ics, None, self.mode, self.warn)?;
+        let record = self.check_nested_call(partial, req, false, pending)?;
         Ok(self.record_thrown(record))
+    }
+
+    fn check_nested_call<'d>(
+        &mut self,
+        partial: &Rc<PartialCall<'d>>,
+        req: &Type,
+        strict: bool,
+        pending: &mut PendingNodes<'d>,
+    ) -> Result<PolyRecord<'d>, MethodCheckDetail> {
+        let nodes = self.hands_over_stuck().then_some(&mut pending.0);
+        self.types
+            .check_poly_call(partial, req, strict, self.ics, nodes, self.mode, self.warn)
+    }
+
+    pub fn hands_over_stuck(&self) -> bool {
+        self.mode == DeferredMode::Check && !self.types.ecj
     }
 
     fn record_thrown(&self, record: PolyRecord<'_>) -> Vec<Type> {
@@ -637,7 +661,7 @@ impl ArgCheck<'_, '_> {
 pub enum ArgType<'d> {
     Standalone(Type),
     Call(Rc<PartialCall<'d>>),
-    Deferred(Rc<dyn DeferredArg + 'd>),
+    Deferred(Rc<dyn DeferredArg<'d> + 'd>),
 }
 
 impl<'d> ArgType<'d> {
@@ -1534,36 +1558,7 @@ impl Types<'_> {
             Ri::Applicability | Ri::ApplicabilityCheck => {}
             _ => {
                 if mode == DeferredMode::Check {
-                    let mut later = Vec::with_capacity(nodes.len());
-                    for node in std::mem::take(&mut nodes) {
-                        let ready = node
-                            .stuck
-                            .iter()
-                            .all(|v| !ic.owns(*v) || ic.instantiation(*v).is_some());
-                        if !ready {
-                            later.push(node);
-                            continue;
-                        }
-                        let before = POSTPONED_NESTED.with(|c| c.get());
-                        let saved = ic.save();
-                        let mut eager_warn = Warner::new();
-                        let checked = self.complete_deferred(
-                            &ic,
-                            vec![node.clone()],
-                            DeferredMode::CheckEager,
-                            &mut eager_warn,
-                        );
-                        let postponed = POSTPONED_NESTED.with(|c| c.replace(before)) != before;
-                        if postponed {
-                            ic.rollback(saved);
-                            later.push(node);
-                        } else {
-                            ic.commit(saved);
-                            checked?;
-                            warn.merge(&eager_warn);
-                        }
-                    }
-                    nodes = later;
+                    self.complete_before_return(&ic, &mut nodes, warn)?;
                 }
                 if let Err(e) = ic.do_incorporation(self, warn) {
                     let err = MethodCheckError::Inference(e);
@@ -2098,6 +2093,103 @@ impl Types<'_> {
         complete_nested(self, ic, ready, mode, warn)
     }
 
+    fn complete_unstuck<'d>(
+        &self,
+        ic: &InferenceContext,
+        nodes: &mut Vec<DeferredNode<'d>>,
+        mode: DeferredMode,
+        warn: &mut Warner,
+    ) -> Result<bool, MethodCheckError> {
+        let mut progress = false;
+        let mut i = 0;
+        while i < nodes.len() {
+            let ready = nodes[i]
+                .stuck
+                .iter()
+                .all(|v| !ic.owns(*v) || ic.instantiation(*v).is_some());
+            if !ready {
+                i += 1;
+                continue;
+            }
+            let node = nodes.remove(i);
+            let formal = ic.as_inst_type(self, &node.formal);
+            let mut cx = ArgCheck {
+                types: self,
+                ics: &[ic],
+                strict: node.strict,
+                phase: node.phase,
+                warn,
+                mode,
+            };
+            let mut pending = PendingNodes(std::mem::take(nodes));
+            let checked = node.arg.check(&mut cx, &formal, &mut pending);
+            *nodes = pending.0;
+            checked.map_err(|d| self.deferred_failure(ic, &node, d))?;
+            progress = true;
+        }
+        Ok(progress)
+    }
+
+    fn complete_before_return<'d>(
+        &self,
+        ic: &InferenceContext,
+        nodes: &mut Vec<DeferredNode<'d>>,
+        warn: &mut Warner,
+    ) -> Result<(), MethodCheckError> {
+        if !self.ecj {
+            self.complete_unstuck(ic, nodes, DeferredMode::Check, warn)?;
+            return Ok(());
+        }
+        if nodes.iter().any(|n| !n.stuck.is_empty()) {
+            return Ok(());
+        }
+        let mut later = Vec::with_capacity(nodes.len());
+        for node in std::mem::take(nodes) {
+            let ready = node
+                .stuck
+                .iter()
+                .all(|v| !ic.owns(*v) || ic.instantiation(*v).is_some());
+            if !ready {
+                later.push(node);
+                continue;
+            }
+            let before = POSTPONED_NESTED.with(|c| c.get());
+            let saved = ic.save();
+            let mut eager_warn = Warner::new();
+            let checked = self.complete_deferred(
+                ic,
+                vec![node.clone()],
+                DeferredMode::CheckEager,
+                &mut eager_warn,
+            );
+            let postponed = POSTPONED_NESTED.with(|c| c.replace(before)) != before;
+            if postponed {
+                ic.rollback(saved);
+                later.push(node);
+            } else {
+                ic.commit(saved);
+                checked?;
+                warn.merge(&eager_warn);
+            }
+        }
+        *nodes = later;
+        Ok(())
+    }
+
+    fn deferred_failure(
+        &self,
+        ic: &InferenceContext,
+        node: &DeferredNode<'_>,
+        detail: MethodCheckDetail,
+    ) -> MethodCheckError {
+        let infer_vars = self.infer_vars_for_diag(node.call.as_ref().map_or(ic, |call| &call.ic));
+        if node.varargs {
+            MethodCheckError::VarargsMismatch { infer_vars, detail }
+        } else {
+            MethodCheckError::ArgMismatch { infer_vars, detail }
+        }
+    }
+
     fn should_propagate(&self, ret: &Type, ri: &Ri, ic: &InferenceContext) -> bool {
         if !ri.outer_nonempty() || !ic.free(ret) {
             return false;
@@ -2541,9 +2633,13 @@ impl Types<'_> {
                         phase,
                         stuck: stuck.vars,
                         deps: stuck.deps,
+                        call: None,
                     });
                 } else {
-                    d.check(&mut cx, formal)?;
+                    let mut pending = PendingNodes(std::mem::take(nodes));
+                    let checked = d.check(&mut cx, formal, &mut pending);
+                    *nodes = pending.0;
+                    checked?;
                 }
                 Ok(None)
             }
@@ -2557,14 +2653,6 @@ impl Types<'_> {
         mode: DeferredMode,
         warn: &mut Warner,
     ) -> Result<(), MethodCheckError> {
-        let fail = |node: &DeferredNode<'_>, detail| {
-            let infer_vars = self.infer_vars_for_diag(ic);
-            if node.varargs {
-                MethodCheckError::VarargsMismatch { infer_vars, detail }
-            } else {
-                MethodCheckError::ArgMismatch { infer_vars, detail }
-            }
-        };
         let ics = [ic];
         if mode == DeferredMode::Speculative {
             for node in &nodes {
@@ -2585,39 +2673,15 @@ impl Types<'_> {
                 let checked = if stuck || foreign || node.arg.stuck(&cx, &node.formal).overload {
                     node.arg.check_structural(&mut cx, &node.formal)
                 } else {
-                    node.arg.check(&mut cx, &formal)
+                    node.arg
+                        .check(&mut cx, &formal, &mut PendingNodes::default())
                 };
-                checked.map_err(|d| fail(node, d))?;
+                checked.map_err(|d| self.deferred_failure(ic, node, d))?;
             }
             return Ok(());
         }
         while !nodes.is_empty() {
-            let mut progress = false;
-            let mut i = 0;
-            while i < nodes.len() {
-                let ready = nodes[i]
-                    .stuck
-                    .iter()
-                    .all(|v| !ic.owns(*v) || ic.instantiation(*v).is_some());
-                if !ready {
-                    i += 1;
-                    continue;
-                }
-                let node = nodes.remove(i);
-                let formal = ic.as_inst_type(self, &node.formal);
-                let mut cx = ArgCheck {
-                    types: self,
-                    ics: &ics,
-                    strict: node.strict,
-                    phase: node.phase,
-                    warn,
-                    mode,
-                };
-                node.arg
-                    .check(&mut cx, &formal)
-                    .map_err(|d| fail(&node, d))?;
-                progress = true;
-            }
+            let progress = self.complete_unstuck(ic, &mut nodes, mode, warn)?;
             if !progress {
                 let pick = if nodes.len() > 1 {
                     let stuck: Vec<(&[InferVar], &[InferVar])> = nodes
@@ -2707,6 +2771,23 @@ impl Types<'_> {
         if !partial.unchecked && self.primitive_return_target(&ri, &mt.ret, &nested) {
             self.complete_ready(&nested, &mut pending, mode, warn)
                 .map_err(|e| e.into_detail(self))?;
+        } else if !partial.unchecked
+            && !pending.is_empty()
+            && !(self.ecj && pending.iter().any(|n| !n.stuck.is_empty()))
+            && matches!(&mt.ret, Type::Infer(v) if nested.owns(*v))
+        {
+            match mode {
+                DeferredMode::Check | DeferredMode::CheckEager => {
+                    self.complete_before_return(&nested, &mut pending, warn)
+                }
+                DeferredMode::Speculative | DeferredMode::Recovery => {
+                    self.complete_ready(&nested, &mut pending, mode, warn)
+                }
+            }
+            .map_err(|e| e.into_detail(self))?;
+            nested
+                .do_incorporation(self, warn)
+                .map_err(MethodCheckDetail::Inference)?;
         }
         if !partial.unchecked {
             let should_propagate = self.should_propagate(&mt.ret, &ri, &nested);
@@ -2718,7 +2799,10 @@ impl Types<'_> {
                 if let Some(o) = outer.first() {
                     nested.dup_to(o, mode == DeferredMode::Speculative && !self.ecj);
                     match nodes {
-                        Some(n) => n.extend(pending.iter().cloned()),
+                        Some(n) => n.extend(pending.into_iter().map(|node| DeferredNode {
+                            call: node.call.or_else(|| (!self.ecj).then(|| partial.clone())),
+                            ..node
+                        })),
                         None => complete_nested(self, o, pending, mode, warn)
                             .map_err(|e| e.into_detail(self))?,
                     }

@@ -807,7 +807,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if let ArgType::Deferred(d) = arg {
                     let mut warn = merapi_types::Warner::new();
                     let mut cx = merapi_types::ArgCheck::recovery(mt, &mut warn);
-                    let _ = d.check(&mut cx, formal);
+                    let _ = d.check(&mut cx, formal, &mut merapi_types::PendingNodes::default());
                 }
             }
         }

@@ -234,6 +234,7 @@ basic/nested-access
 basic/nested-access-boxed
 basic/nested-access-release8
 basic/nested-call-eager-capture-once
+basic/nested-call-lambda-bound
 basic/nested-generic
 basic/nested-lambdas
 basic/nested-local-anon
@@ -837,6 +838,7 @@ errors/lambda-pending-infer-caught
 errors/lambda-pretty-nested-block
 errors/lambda-receiver-capture
 errors/lambda-replay-target-mismatch
+errors/lambda-return-nested-stuck-mismatch
 errors/lambda-review-flow
 errors/lambda-review-functional
 errors/lambda-switch-pending-thrown
@@ -879,6 +881,7 @@ errors/name-clash-via-interface
 errors/names-and-throws
 errors/nested-call-captured-arg-bounds
 errors/nested-call-eager-capture-once
+errors/nested-call-stuck-lambda
 errors/nested-capture-in-arg
 errors/nested-capture-lambda
 errors/nested-class-location

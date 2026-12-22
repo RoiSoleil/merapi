@@ -1811,7 +1811,7 @@ fn wild_walk_branch(
     })
 }
 
-impl DeferredArg for ConditionalArg<'_> {
+impl<'c> DeferredArg<'c> for ConditionalArg<'c> {
     fn ecj_argument_error(&self) -> bool {
         self.ecj_error
     }
@@ -1896,7 +1896,7 @@ impl DeferredArg for ConditionalArg<'_> {
                 if d.stuck(cx, formal).overload {
                     d.check_structural(cx, formal)
                 } else {
-                    d.check(cx, formal)
+                    d.check(cx, formal, &mut PendingNodes::default())
                 }
                 .map_err(|e| self.at_branch(i, e))?;
             }
@@ -1904,17 +1904,24 @@ impl DeferredArg for ConditionalArg<'_> {
         Ok(())
     }
 
-    fn check(&self, cx: &mut ArgCheck<'_, '_>, formal: &Type) -> Result<(), MethodCheckDetail> {
+    fn check(
+        &self,
+        cx: &mut ArgCheck<'_, '_>,
+        formal: &Type,
+        pending: &mut PendingNodes<'c>,
+    ) -> Result<(), MethodCheckDetail> {
         if cx.mode != DeferredMode::Recovery {
             for (i, b) in self.branches.iter().enumerate() {
-                cx.check_nested(b, formal)
+                cx.check_nested(b, formal, pending)
                     .map_err(|d| self.at_branch(i, d))?;
             }
             return Ok(());
         }
         let mut first = Ok(());
         for (i, b) in self.branches.iter().enumerate() {
-            let checked = cx.check_nested(b, formal).map_err(|d| self.at_branch(i, d));
+            let checked = cx
+                .check_nested(b, formal, pending)
+                .map_err(|d| self.at_branch(i, d));
             if first.is_ok() {
                 first = checked;
             }
@@ -1926,11 +1933,12 @@ impl DeferredArg for ConditionalArg<'_> {
         &self,
         cx: &mut ArgCheck<'_, '_>,
         formal: &Type,
+        pending: &mut PendingNodes<'c>,
     ) -> Result<Vec<Type>, MethodCheckDetail> {
         let mut thrown = Vec::new();
         for (i, b) in self.branches.iter().enumerate() {
             thrown.extend(
-                cx.check_nested_thrown(b, formal)
+                cx.check_nested_thrown(b, formal, pending)
                     .map_err(|e| self.at_branch(i, e))?,
             );
         }
@@ -1941,12 +1949,13 @@ impl DeferredArg for ConditionalArg<'_> {
         &self,
         cx: &mut ArgCheck<'_, '_>,
         formal: &Type,
+        pending: &mut PendingNodes<'c>,
     ) -> Result<Vec<(u32, Vec<Type>)>, MethodCheckDetail> {
         let mut thrown = Vec::new();
         for (i, b) in self.branches.iter().enumerate() {
             let at = self.keys.get(i).copied().unwrap_or(u32::MAX);
             let nested = cx
-                .check_nested_thrown_at(b, formal, at)
+                .check_nested_thrown_at(b, formal, at, pending)
                 .map_err(|e| self.at_branch(i, e))?;
             let merged: Vec<Type> = nested.iter().flat_map(|(_, ts)| ts.clone()).collect();
             thrown.extend(
@@ -2047,9 +2056,10 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
     fn check_returns(
         &self,
         cx: &mut ArgCheck<'_, '_>,
-        body: &LambdaBody<'_>,
+        body: &LambdaBody<'c>,
         ret: &Type,
         pos: u32,
+        pending: &mut PendingNodes<'c>,
     ) -> Result<Vec<(u32, Vec<Type>)>, MethodCheckDetail> {
         let mut call_thrown = Vec::new();
         let void = matches!(ret, Type::Void);
@@ -2075,13 +2085,18 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
                 && !constant_assignable(cx, r.constant, ret)
             {
                 let thrown = self
-                    .check_return_arg(cx, arg, ret, r.at)
+                    .check_return_arg(cx, arg, ret, r.at, pending)
                     .map_err(|d| self.wrap_return(r.pos, d))?;
                 call_thrown.extend(thrown);
             }
             return Ok(call_thrown);
         }
-        let mut pending = PendingNodes::default();
+        let mut own = PendingNodes::default();
+        let collected = if cx.hands_over_stuck() {
+            pending
+        } else {
+            &mut own
+        };
         for r in &body.returns {
             match (&r.arg, void) {
                 (Some(_), true) => {
@@ -2099,8 +2114,7 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
                 (Some(_), false) if constant_assignable(cx, r.constant, ret) => {}
                 (Some(arg), false) => {
                     let strict = std::mem::replace(&mut cx.strict, false);
-                    let checked =
-                        cx.check_return_thrown_at(arg, ret, u32::from(r.at), &mut pending);
+                    let checked = cx.check_return_thrown_at(arg, ret, u32::from(r.at), collected);
                     cx.strict = strict;
                     call_thrown.extend(checked.map_err(|d| self.wrap_return(r.pos, d))?);
                 }
@@ -2113,19 +2127,20 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
                 MethodCheckDetail::functional(pos, "missing return value"),
             ));
         }
-        cx.complete_pending(pending)?;
+        cx.complete_pending(own)?;
         Ok(call_thrown)
     }
 
     fn check_return_arg(
         &self,
         cx: &mut ArgCheck<'_, '_>,
-        arg: &ArgType<'_>,
+        arg: &ArgType<'c>,
         ret: &Type,
         at: TextSize,
+        pending: &mut PendingNodes<'c>,
     ) -> Result<Vec<(u32, Vec<Type>)>, MethodCheckDetail> {
         let strict = std::mem::replace(&mut cx.strict, false);
-        let checked = cx.check_nested_thrown_at(arg, ret, u32::from(at));
+        let checked = cx.check_nested_thrown_at(arg, ret, u32::from(at), pending);
         cx.strict = strict;
         checked
     }
@@ -2294,7 +2309,7 @@ pub(crate) fn is_implicit(l: &ast::LambdaExpr) -> bool {
             ))
 }
 
-impl<'a, 'c> DeferredArg for LambdaArg<'a, 'c> {
+impl<'a, 'c> DeferredArg<'c> for LambdaArg<'a, 'c> {
     fn stuck(&self, cx: &ArgCheck<'_, '_>, formal: &Type) -> Stuck {
         let mut vars = Vec::new();
         let mut deps = Vec::new();
@@ -2396,7 +2411,12 @@ impl<'a, 'c> DeferredArg for LambdaArg<'a, 'c> {
         Ok(())
     }
 
-    fn check(&self, cx: &mut ArgCheck<'_, '_>, formal: &Type) -> Result<(), MethodCheckDetail> {
+    fn check(
+        &self,
+        cx: &mut ArgCheck<'_, '_>,
+        formal: &Type,
+        pending: &mut PendingNodes<'c>,
+    ) -> Result<(), MethodCheckDetail> {
         let pos = self.pos();
         if cx.is_inference_var(formal) {
             return Ok(());
@@ -2474,17 +2494,21 @@ impl<'a, 'c> DeferredArg for LambdaArg<'a, 'c> {
         if cx.mode != DeferredMode::Speculative && !cx.is_free_any(&param_types) {
             cx.record_resolved(&body.resolved);
         }
-        let call_thrown = self.check_returns(cx, body, &ret, pos)?;
+        let call_thrown = self.check_returns(cx, body, &ret, pos, pending)?;
         if cx.mode != DeferredMode::Speculative && cx.is_free_any(&desc.throws) {
-            let mut pending: rustc_hash::FxHashMap<TextSize, Vec<Type>> = Default::default();
+            let mut thrown_at: rustc_hash::FxHashMap<TextSize, Vec<Type>> = Default::default();
             for (at, thrown) in call_thrown {
-                pending
+                thrown_at
                     .entry(TextSize::from(at))
                     .or_default()
                     .extend(thrown);
             }
-            let thrown =
-                crate::exc::lambda_thrown(self.env.cx.file, self.env.types(), &body.body, &pending);
+            let thrown = crate::exc::lambda_thrown(
+                self.env.cx.file,
+                self.env.types(),
+                &body.body,
+                &thrown_at,
+            );
             cx.check_ex_constraints(&thrown, &desc.throws);
         }
         Ok(())

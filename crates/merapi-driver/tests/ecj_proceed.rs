@@ -1177,3 +1177,36 @@ fn catch_parameterized_and_type_variable_errors_write_problem_methods() {
         )
     );
 }
+
+#[test]
+fn stuck_arguments_delay_ready_lambdas_like_ecj() {
+    let Some(run) = compile_case(
+        &[(
+            "Test.java",
+            r#"import java.util.List;
+import java.util.function.Function;
+import java.util.function.Supplier;
+
+class Test {
+    static native <A> A two(A a, A b);
+
+    static native <A> A get(Supplier<? extends A> a, A b);
+
+    static native <A> A same(Supplier<A> a, Supplier<A> b);
+
+    static native <A, B> B apply(A a, Function<A, B> f, Supplier<? extends B> d);
+
+    static void test(int n, Integer x, List<? extends Number> numbers, List<String> a, List<Integer> b) {
+        Object first = two(apply(2L, v -> numbers, () -> x), "s");
+        Object second = get(() -> { if (n > 1) return a; return same(() -> b, () -> b); }, two(apply(2L, v -> numbers, () -> x), new Object()));
+        Object third = two("s", get(() -> apply(1, v -> "s", () -> 2), null));
+    }
+}
+"#,
+        )],
+        false,
+    ) else {
+        return;
+    };
+    assert!(run.success, "{}", run.text);
+}
