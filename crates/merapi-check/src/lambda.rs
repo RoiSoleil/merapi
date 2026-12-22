@@ -1742,7 +1742,6 @@ impl Attr<'_, '_> {
 
     fn boolean_or_numeric_arg(&self, a: &ArgType<'_>) -> bool {
         let ty = match a {
-            ArgType::Standalone(Type::Null) => return true,
             ArgType::Standalone(t) => t.clone(),
             ArgType::Call(p) => match self.types().mt {
                 Some(mt) => p.return_type(mt),

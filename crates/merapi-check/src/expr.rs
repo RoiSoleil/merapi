@@ -7676,6 +7676,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 (*a == PrimitiveType::Boolean) == (*b == PrimitiveType::Boolean)
             }
             (Type::Primitive(a), t) => self.types().is_subtype(&syms.boxed(*a), t),
+            (Type::Null, Type::Primitive(_)) => false,
             (s, Type::Primitive(b)) => match self.unboxed(s) {
                 Some(a) => crate::types::prim_widens(a, *b),
                 None => self.types().is_castable(s, &syms.boxed(*b)),

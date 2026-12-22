@@ -817,12 +817,20 @@ impl<'a, 'c> Attr<'a, 'c> {
     pub fn boolean_expr(&mut self, e: &ast::Expr) -> Expr {
         let boolean = Type::Primitive(PrimitiveType::Boolean);
         let inner = crate::lambda::strip_parens(e);
+        let is_switch =
+            |e: &ast::Expr| matches!(crate::lambda::strip_parens(e), ast::Expr::SwitchExpr(_));
+        let ecj = self.cx.sources.options.ecj.active;
         if let ast::Expr::ConditionalExpr(c) = &inner
+            && !(ecj
+                && [c.then_expr(), c.else_expr()]
+                    .iter()
+                    .flatten()
+                    .any(is_switch))
             && let Some(v) = self.conditional_to(c, &boolean)
         {
             return v;
         }
-        let poly = crate::infer::is_poly_call(&inner) || matches!(inner, ast::Expr::SwitchExpr(_));
+        let poly = crate::infer::is_poly_call(&inner) || is_switch(&inner) && !ecj;
         if poly {
             self.expected = Some(boolean);
         }
