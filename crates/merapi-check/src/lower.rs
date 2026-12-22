@@ -895,7 +895,15 @@ impl Rewriter<'_> {
                         t => t,
                     }
                 }
-                _ => e.ty.clone(),
+                _ if e.ty.is_primitive() => e.ty.clone(),
+                _ => {
+                    descriptor_types(
+                        self.model,
+                        Some(target.owner),
+                        &format!("(){}", target.descriptor),
+                    )
+                    .1
+                }
             };
             if matches!(kind, AccessKind::Compound(_, Operand::String, _)) {
                 v = string_value_of(self.model, v);
