@@ -561,17 +561,40 @@ impl Bridges<'_> {
         }
     }
 
+    #[inline]
     fn inherited_in(&self, m: &M, c: ClassId) -> bool {
         let f = m.flags;
         if f.contains(Flags::PUBLIC) {
-            true
+            !f.contains(Flags::STATIC) || m.owner == c || !self.is_interface(m.owner)
         } else if f.contains(Flags::PRIVATE) {
             m.owner == c
         } else if f.contains(Flags::PROTECTED) {
             !self.is_interface(c)
         } else {
-            self.same_package(m.owner, c) && !self.is_interface(c)
+            !self.is_interface(c)
+                && if self.sources.options.ecj.active {
+                    self.same_package(m.owner, c)
+                } else {
+                    self.same_package_up_to(m.owner, c)
+                }
         }
+    }
+
+    fn same_package_up_to(&self, owner: ClassId, c: ClassId) -> bool {
+        let package = self.model.class_package(owner);
+        let mut seen = 0;
+        let mut sup = Some(c);
+        while let Some(s) = sup
+            && s != owner
+            && seen < 256
+        {
+            if self.model.class_package(s) != package {
+                return false;
+            }
+            sup = self.superclass(s);
+            seen += 1;
+        }
+        true
     }
 
     fn is_subclass(&self, c: ClassId, base: ClassId) -> bool {
@@ -587,7 +610,62 @@ impl Bridges<'_> {
     }
 
     fn is_member_of(&self, m: &M, c: ClassId) -> bool {
-        m.owner == c || (self.is_subclass(c, m.owner) && self.inherited_in(m, c))
+        m.owner == c
+            || (self.is_subclass(c, m.owner) && self.inherited_in(m, c) && !self.hidden_in(m, c))
+    }
+
+    fn hidden_in(&self, m: &M, c: ClassId) -> bool {
+        if self.sources.options.ecj.active {
+            return false;
+        }
+        let hides = |s: ClassId| {
+            self.declared(s).list.iter().any(|h| {
+                h.name == m.name && h.flags.contains(Flags::STATIC) && self.sub_signature(h, m)
+            })
+        };
+        if !self.is_interface(m.owner) {
+            let mut sup = Some(c);
+            while let Some(s) = sup
+                && !hides(s)
+            {
+                sup = self.superclass(s);
+                if sup == Some(m.owner) {
+                    return false;
+                }
+            }
+        }
+        let mut seen = FxHashSet::default();
+        let mut pending = vec![c];
+        let mut hidden = false;
+        while let Some(s) = pending.pop() {
+            if s == m.owner {
+                return false;
+            }
+            if !seen.insert(s) {
+                continue;
+            }
+            if hides(s) {
+                hidden = true;
+                continue;
+            }
+            let graph = self.graph(s);
+            pending.extend(graph.1.iter().rev());
+            pending.extend(graph.0);
+        }
+        hidden
+    }
+
+    fn sub_signature(&self, m: &M, other: &M) -> bool {
+        if m.params.len() != other.params.len() {
+            return false;
+        }
+        if let (Some(mt), Some(a), Some(b)) = (self.types.mt, m.id, other.id)
+            && let Some(a) = mt.declared_method_type(a)
+            && let Some(b) = mt.declared_method_type(b)
+        {
+            return mt.is_sub_signature(&a, &b);
+        }
+        m.params == other.params
     }
 
     fn overrides(&self, m: &M, other: &M, origin: ClassId) -> bool {
@@ -862,7 +940,7 @@ impl Bridges<'_> {
                     bridge != Some((imp.owner, imp.descriptor))
                         && self.bridge_needed(meth, imp, origin)
                 };
-                if needed {
+                if needed && !self.hidden_in(meth, origin) {
                     own.push((
                         self.make_bridge(meth, imp, origin_interface, origin),
                         imp.clone(),

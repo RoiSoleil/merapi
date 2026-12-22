@@ -32,6 +32,7 @@ basic/bridges-follow-translation-order
 basic/bridges-in-progress-superclass-anon
 basic/bridges-in-progress-superclass-local
 basic/bridges-of-nested-subclass-of-enclosing
+basic/bridges-package-private-across-packages
 basic/cast-array-creation
 basic/cast-lambda-wildcard-target
 basic/cast-primitive-to-reference
@@ -1236,6 +1237,7 @@ processing/probe-init-read
 processing/probe-init-reopen
 processing/probe-init-tee
 processing/probe-init-write
+processing/probe-lookup-reread-bad-source
 processing/probe-no-annotations
 processing/probe-package-info
 processing/probe-star
@@ -1249,5 +1251,4 @@ processing/round-warnings-only
 processing/rounds
 processing/unclaimed-mixed
 processing/werror
-processing/probe-lookup-reread-bad-source
 processing/werror-should-stop-flow

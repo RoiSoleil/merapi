@@ -96,3 +96,105 @@ fn synthetic_abstract_class_file_methods_are_not_members() {
         String::from_utf8_lossy(&actual.stderr)
     );
 }
+
+#[test]
+fn statically_hidden_class_file_methods_get_no_bridge() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let write = |file: &str, text: &str| {
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "old/p/Base.java",
+        "package p;\nclass Base {\n    public Object v(int a) {\n        return null;\n    }\n}\n",
+    );
+    write("new/p/Base.java", "package p;\nclass Base {\n}\n");
+    write(
+        "new/p/Middle.java",
+        "package p;\npublic class Middle extends Base {\n    public static String v(int a) {\n        return null;\n    }\n}\n",
+    );
+    write(
+        "Derived.java",
+        "public class Derived extends p.Middle {\n}\n",
+    );
+    let run = |command: &mut Command, args: &[&str]| {
+        let output = command.current_dir(root).args(args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    run(
+        &mut Command::new(jdk.javac()),
+        &["-d", "lib", "new/p/Base.java", "new/p/Middle.java"],
+    );
+    run(
+        &mut Command::new(jdk.javac()),
+        &["-d", "lib", "old/p/Base.java"],
+    );
+    let compile = ["-cp", "lib", "-d", "javac-out", "Derived.java"];
+    run(&mut Command::new(jdk.javac()), &compile);
+    let compile = ["-cp", "lib", "-d", "merapi-out", "Derived.java"];
+    run(
+        Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .arg("--mode=javac")
+            .env("JAVA_HOME", &jdk.home),
+        &compile,
+    );
+    let class = |out: &str| std::fs::read(root.join(out).join("Derived.class")).unwrap();
+    assert!(class("javac-out") == class("merapi-out"));
+}
+
+#[test]
+fn package_private_bridges_across_packages_follow_each_compiler() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let sources = [
+        (
+            "p/A.java",
+            "package p;\npublic class A {\n    Object v() {\n        return \"A\";\n    }\n    public static void main(String[] args) {\n        A a = new C();\n        System.out.print(a.v());\n    }\n}\n",
+        ),
+        ("q/B.java", "package q;\npublic class B extends p.A {\n}\n"),
+        (
+            "p/C.java",
+            "package p;\npublic class C extends q.B {\n    public String v() {\n        return \"C\";\n    }\n}\n",
+        ),
+    ];
+    for (file, text) in sources {
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    for (mode, called) in [("javac", "A"), ("ecj", "C")] {
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(root)
+            .env("JAVA_HOME", &jdk.home)
+            .arg(format!("--mode={mode}"))
+            .args(["--release", "21", "-d", mode])
+            .args(sources.map(|(file, _)| file))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let run = Command::new(jdk.java())
+            .current_dir(root)
+            .args(["-cp", mode, "p.A"])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&run.stdout), called, "{mode}");
+    }
+}
