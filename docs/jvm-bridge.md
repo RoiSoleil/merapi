@@ -391,6 +391,28 @@ JVM (Maven, a Gradle daemon, an IDE).
   - `-J` options and the CDS archive do not apply: the JVM is the caller's. Plug-ins that need
     `--add-opens` (Error Prone) need them on that JVM, as with `JavacTool`
     (`.mvn/jvm.config`).
+  - divergence: javac creates the class loader of the processor path for each compilation and
+    closes it (`BaseFileManager.getClassLoader`,
+    `JavacProcessingEnvironment.initProcessorLoader`, `JavaCompiler.close`). Merapi keeps up to
+    eight idle ones, so a multi-module build loads and compiles its processors once
+    (`ProcessorLoaders`). This only happens when every jar with `META-INF/services/` on
+    `-processorpath` is a version audited for static state, recognized by a digest of its
+    entries: some versions of Lombok, `lombok-mapstruct-binding`, MapStruct and
+    `spring-boot-configuration-processor`. One other processor, or a jar with a manifest
+    `Class-Path`, gives a new loader to that compilation. So do directories, processors found on
+    the class path or the processor module path, `-processor`, `-XDprocloader` and
+    `-XDaccessInternalAPI`. A loader serves one compilation at a time. It is dropped after an
+    error, and never reused with other jars, a changed jar, other `lombok.*` or `shadow.*`
+    system properties, or another default locale or time zone.
+
+    `-Dmerapi.processor-loaders=` selects the mode, read for each compilation: `verified` is the
+    above and the default on Unix when attached to the caller's JVM; `off`, the default elsewhere
+    (Windows, the command line, the daemon), gives a new loader to each compilation, as javac
+    does; `all` skips the audit and accepts `-processor`, for experiments only, since static
+    state can leak between modules. `mapstruct-plus-processor`, for example, was
+    audited and refused: it keeps `-A` options in static fields, and numbers its adapter classes
+    in a static initializer, so a reused loader gives several modules the same class names.
+
   `-Dmerapi.attach=false` restores the previous behaviour: compilations with processors or
   plug-ins are then handed to `JavacTool`, as they also are when the host cannot be set up in
   the JVM (no `jdk.compiler`, no bridge, `implAddOpens` missing in a future JDK).
