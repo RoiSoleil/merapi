@@ -423,6 +423,7 @@ basic/type-annotations-mref-intersection
 basic/type-annotations-patterns
 basic/type-annotations-references
 basic/type-annotations-resource-foreach
+basic/type-import-on-demand-skips-inherited-types
 basic/unchecked-call-poly-arg
 basic/uninferred-var-argument
 basic/unnamed-vars
@@ -1174,6 +1175,7 @@ errors/top-level-enum-record-modifiers
 errors/try-attr
 errors/twr-effectively-final
 errors/type-annotations-in-expressions
+errors/type-import-on-demand-skips-inherited-types
 errors/type-var-member-locations
 errors/type-var-self-bound-deref
 errors/type-variable-deref

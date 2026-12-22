@@ -9073,7 +9073,17 @@ impl TypeScope<'_> {
             } else {
                 let p = &scope.on_demand[i];
                 match find(p.as_str()) {
-                    Some(owner) => self.sources.find_member_type(self.model, owner, name),
+                    Some(owner) => self
+                        .sources
+                        .find_member_type(self.model, owner, name)
+                        .filter(|&c| {
+                            self.model
+                                .class_name(c)
+                                .as_str()
+                                .strip_prefix(self.model.class_name(owner).as_str())
+                                .and_then(|rest| rest.strip_prefix('$'))
+                                == Some(name)
+                        }),
                     None => find_in_package(p.as_str()),
                 }
             };
