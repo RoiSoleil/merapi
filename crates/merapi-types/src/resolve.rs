@@ -274,20 +274,6 @@ impl SpecificCx<'_, '_> {
 #[derive(Default)]
 pub struct PendingNodes<'d>(Vec<DeferredNode<'d>>);
 
-fn inst_map(ic: &InferenceContext) -> (Vec<Type>, Vec<Type>) {
-    let mut from = Vec::new();
-    let mut to = Vec::new();
-    for t in ic.inference_vars() {
-        if let Type::Infer(v) = &t
-            && let Some(inst) = ic.instantiation(*v)
-        {
-            from.push(t);
-            to.push(inst);
-        }
-    }
-    (from, to)
-}
-
 #[derive(Clone)]
 struct DeferredNode<'d> {
     arg: Rc<dyn DeferredArg + 'd>,
@@ -1613,12 +1599,13 @@ impl Types<'_> {
                 Ok(()) => return Err(err),
             }
         }
-        let (inst_from, inst_to) = inst_map(&ic);
+        let insts = ic.instantiations();
+        let (inst_from, inst_to) = &insts;
         let apply = |t: &Type| {
             if inst_from.is_empty() {
                 t.clone()
             } else {
-                self.subst(t, &inst_from, &inst_to)
+                self.subst(t, inst_from, inst_to)
             }
         };
         let mt = if inst_from.is_empty() {
@@ -1715,7 +1702,7 @@ impl Types<'_> {
             .collect();
         let poly = poly
             .into_iter()
-            .map(|r| r.map(|r| PolyRecord::Solved(self.finish_poly(&r, &ic))))
+            .map(|r| r.map(|r| PolyRecord::Solved(self.finish_poly(&r, &ic, &insts))))
             .collect();
         Ok(Raw::Done {
             mt,
@@ -1726,8 +1713,13 @@ impl Types<'_> {
         })
     }
 
-    fn finish_poly(&self, rec: &PolyRecord, ic: &InferenceContext) -> Instantiated {
-        self.finish_nested(&rec.detach(), ic)
+    fn finish_poly(
+        &self,
+        rec: &PolyRecord,
+        ic: &InferenceContext,
+        insts: &(Vec<Type>, Vec<Type>),
+    ) -> Instantiated {
+        self.finish_nested(&rec.detach(), ic, insts)
     }
 
     fn poly_formal_at(&self, params: &[Type], use_varargs: bool, i: usize) -> Option<(Type, bool)> {
@@ -1902,7 +1894,9 @@ impl Types<'_> {
     ) -> Result<(), MethodCheckError> {
         let finished = match rec {
             PolyRecord::Solved(inst) => self.apply_ic_to_instantiated(inst, finish_ic),
-            PolyRecord::Propagated { .. } => self.finish_poly(rec, finish_ic),
+            PolyRecord::Propagated { .. } => {
+                self.finish_poly(rec, finish_ic, &finish_ic.instantiations())
+            }
         };
         let (phase, child_diag) = match rec {
             PolyRecord::Propagated { partial, vars, .. } => (partial.phase, vars.clone()),
@@ -2017,15 +2011,21 @@ impl Types<'_> {
         if records.is_empty() {
             return None;
         }
+        let insts = ic.instantiations();
         Some(
             records
                 .iter()
-                .map(|(key, n)| (*key, self.finish_nested(n, ic)))
+                .map(|(key, n)| (*key, self.finish_nested(n, ic, &insts)))
                 .collect(),
         )
     }
 
-    fn finish_nested(&self, rec: &NestedPoly, ic: &InferenceContext) -> Instantiated {
+    fn finish_nested(
+        &self,
+        rec: &NestedPoly,
+        ic: &InferenceContext,
+        insts: &(Vec<Type>, Vec<Type>),
+    ) -> Instantiated {
         match rec {
             NestedPoly::Solved(i) => i.clone(),
             NestedPoly::Propagated {
@@ -2037,14 +2037,8 @@ impl Types<'_> {
                 poly,
                 captured_ret,
             } => {
-                let (inst_from, inst_to) = inst_map(ic);
-                let apply = |t: &Type| {
-                    if inst_from.is_empty() {
-                        t.clone()
-                    } else {
-                        self.subst(t, &inst_from, &inst_to)
-                    }
-                };
+                let (inst_from, inst_to) = insts;
+                let apply = |t: &Type| self.subst(t, inst_from, inst_to);
                 let inst = MethodType {
                     tvars: Box::new([]),
                     bounds: None,
@@ -2066,7 +2060,7 @@ impl Types<'_> {
                         .iter()
                         .map(|r| {
                             r.as_ref().map(|r| PolyInstantiation {
-                                instantiated: Box::new(self.finish_nested(r, ic)),
+                                instantiated: Box::new(self.finish_nested(r, ic, insts)),
                             })
                         })
                         .collect(),
@@ -2747,12 +2741,13 @@ impl Types<'_> {
         nested
             .solve(self, &mut nw)
             .map_err(MethodCheckDetail::Inference)?;
-        let (inst_from, inst_to) = inst_map(&nested);
+        let insts = nested.instantiations();
+        let (inst_from, inst_to) = &insts;
         let apply = |t: &Type| {
             if inst_from.is_empty() {
                 t.clone()
             } else {
-                self.subst(t, &inst_from, &inst_to)
+                self.subst(t, inst_from, inst_to)
             }
         };
         let inferred_ret = apply(&mt.ret);
@@ -2791,7 +2786,7 @@ impl Types<'_> {
                 .iter()
                 .map(|r| {
                     r.as_ref().map(|r| PolyInstantiation {
-                        instantiated: Box::new(self.finish_poly(r, &nested)),
+                        instantiated: Box::new(self.finish_poly(r, &nested, &insts)),
                     })
                 })
                 .collect(),
@@ -2872,7 +2867,11 @@ impl Types<'_> {
                         .iter()
                         .map(|r| {
                             r.as_ref().map(|r| PolyInstantiation {
-                                instantiated: Box::new(self.finish_poly(r, &empty)),
+                                instantiated: Box::new(self.finish_poly(
+                                    r,
+                                    &empty,
+                                    &empty.instantiations(),
+                                )),
                             })
                         })
                         .collect(),

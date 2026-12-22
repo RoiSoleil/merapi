@@ -37,23 +37,26 @@ impl Graph {
                 deps: Vec::new(),
             })
             .collect();
-        for i in 0..rest.len() {
-            let Some(data) = ic.var_data(rest[i]) else {
-                continue;
-            };
-            for (j, &vj) in rest.iter().enumerate() {
-                if i == j {
-                    continue;
+        if rest.len() > 1 {
+            let mut index: Vec<(InferVar, usize)> =
+                rest.iter().enumerate().map(|(i, &v)| (v, i)).collect();
+            index.sort_unstable();
+            let vars = ic.vars.borrow();
+            let data = vars.iter().filter(|d| d.inst.is_none());
+            for (i, (node, data)) in nodes.iter_mut().zip(data).enumerate() {
+                for bound in ALL_BOUNDS.iter().flat_map(|&k| data.bounds(k)) {
+                    mentions(bound, &mut |x| {
+                        if let Type::Infer(v) = x
+                            && let Ok(at) = index.binary_search_by_key(v, |&(v, _)| v)
+                            && index[at].1 != i
+                        {
+                            node.deps.push(index[at].1);
+                        }
+                        false
+                    });
                 }
-                let target = Type::Infer(vj);
-                let depends = ALL_BOUNDS.iter().any(|&k| {
-                    data.bounds(k)
-                        .iter()
-                        .any(|b| mentions(b, &mut |x| x == &target))
-                });
-                if depends && !nodes[i].deps.contains(&j) {
-                    nodes[i].deps.push(j);
-                }
+                node.deps.sort_unstable();
+                node.deps.dedup();
             }
         }
         let sccs = tarjan(&nodes);
@@ -148,30 +151,28 @@ impl Graph {
     fn tree_to_leafs(
         &self,
         n: usize,
-        cache: &mut FxHashMap<usize, (Vec<usize>, usize)>,
+        cache: &mut FxHashMap<usize, (usize, usize)>,
         visiting: &mut Vec<usize>,
-    ) -> (Vec<usize>, usize) {
-        if let Some(c) = cache.get(&n) {
-            return c.clone();
+    ) -> (usize, usize) {
+        if let Some(&path) = cache.get(&n) {
+            return path;
         }
         let path = if self.is_leaf(n) || visiting.contains(&n) {
-            (vec![n], self.nodes[n].data.len())
+            (n, self.nodes[n].data.len())
         } else {
             visiting.push(n);
-            let mut path = (vec![n], self.nodes[n].data.len());
+            let mut path = (n, self.nodes[n].data.len());
             for &n2 in &self.nodes[n].deps {
                 if n2 == n {
                     continue;
                 }
-                let sub = self.tree_to_leafs(n2, cache, visiting);
-                let mut list = sub.0;
-                list.extend(path.0);
-                path = (list, path.1.saturating_add(sub.1));
+                let (leaf, cost) = self.tree_to_leafs(n2, cache, visiting);
+                path = (leaf, path.1.saturating_add(cost));
             }
             visiting.pop();
             path
         };
-        cache.insert(n, path.clone());
+        cache.insert(n, path);
         path
     }
 
@@ -180,16 +181,16 @@ impl Graph {
             None => self.order.first().copied(),
             Some(vars) => {
                 let mut cache = FxHashMap::default();
-                let mut best: Option<(Vec<usize>, usize)> = None;
+                let mut best: Option<(usize, usize)> = None;
                 for &n in &self.order {
                     if self.nodes[n].data.iter().any(|v| vars.contains(v)) {
                         let path = self.tree_to_leafs(n, &mut cache, &mut Vec::new());
-                        if best.as_ref().is_none_or(|b| path.1 < b.1) {
+                        if best.is_none_or(|b| path.1 < b.1) {
                             best = Some(path);
                         }
                     }
                 }
-                best.and_then(|b| b.0.first().copied())
+                best.map(|b| b.0)
             }
         }
     }
@@ -288,14 +289,8 @@ pub(super) fn solve(
     let mut graph = Graph::new(ic);
     loop {
         let done = match targets {
-            None => ic.restvars().is_empty(),
-            Some(vars) => {
-                let insts: Vec<Type> = vars
-                    .iter()
-                    .map(|v| ic.as_inst_type(types, &Type::Infer(*v)))
-                    .collect();
-                !ic.free_any(&insts)
-            }
+            None => !ic.vars.borrow().iter().any(|d| d.inst.is_none()),
+            Some(vars) => !vars.iter().any(|&v| ic.is_unresolved(v)),
         };
         if done {
             return Ok(());
@@ -303,12 +298,11 @@ pub(super) fn solve(
         let Some(node) = graph.pick(targets) else {
             return Err(InferenceError::NoProgress);
         };
-        let vars_to_solve = graph.nodes[node].data.clone();
+        let vars_to_solve = std::mem::take(&mut graph.nodes[node].data);
         let saved = ic.save();
         let attempt = (|| -> Result<(), InferenceError> {
             'outer: loop {
-                let rest = ic.restvars();
-                if !vars_to_solve.iter().any(|v| rest.contains(v)) {
+                if !vars_to_solve.iter().any(|&v| ic.is_rest(v)) {
                     return Ok(());
                 }
                 for steps in STEP_SETS {
