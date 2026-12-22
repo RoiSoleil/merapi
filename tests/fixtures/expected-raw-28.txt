@@ -202,6 +202,7 @@ basic/logic
 basic/lvti-nested-super-wildcard
 basic/lvti-nested-super-wildcard-object
 basic/m2-regressions
+basic/many-overloads-bridges
 basic/max-locals-parity
 basic/member-type-package-chain
 basic/member-type-via-type-variable
@@ -857,6 +858,7 @@ errors/lossy
 errors/lower-error-after-flow
 errors/lower-error-before-flow
 errors/lower-error-call-args-flow
+errors/many-overloads-overrides
 errors/member-class-modifiers
 errors/merged-abstract-thrown
 errors/method-reference-clash-search

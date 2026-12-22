@@ -1,9 +1,10 @@
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use merapi_model::{ClassId, Flags, MethodId, Model, Type};
+use merapi_model::{ClassId, ClassInfo, Flags, MethodId, MethodInfo, Model, Type};
 use merapi_span::{Symbol, TextSize};
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
 use crate::generics::TypeOps;
 use crate::ir::*;
@@ -32,18 +33,23 @@ type ComputedMap = FxHashMap<ClassId, Computed>;
 
 type Graph = (Option<ClassId>, Vec<ClassId>);
 
-type VerdictKey = (MethodId, MethodId, ClassId, bool);
+type VerdictKey = (MethodId, MethodId, bool);
 type VerdictMap = FxHashMap<VerdictKey, (u64, bool)>;
+
+const VERDICT_SHARDS: usize = 16;
+const VERDICTS_PER_SHARD: usize = 1 << 14;
+const SCANNED_METHODS: usize = 16;
 
 #[derive(Default)]
 pub(crate) struct BridgeCache {
-    declared: Shared<Vec<M>>,
-    members: Shared<Vec<M>>,
+    declared: Shared<Members>,
+    members: Shared<Members>,
     computed: Shared<Vec<(M, M)>>,
     graph: Shared<Graph>,
     saw_cycle: std::sync::atomic::AtomicBool,
     order: std::sync::OnceLock<FxHashMap<ClassId, u32>>,
-    verdicts: parking_lot::RwLock<VerdictMap>,
+    verdicts: [parking_lot::RwLock<VerdictMap>; VERDICT_SHARDS],
+    indexes: Shared<MethodIndex>,
     symbols: std::sync::OnceLock<(Symbol, Symbol)>,
 }
 
@@ -61,20 +67,259 @@ impl BridgeCache {
             return types.overrides(a, b, origin, check_result);
         }
         let failures = merapi_model::transient_failures();
-        let key = (a, b, origin, check_result);
-        if let Some(&(epoch, value)) = self.verdicts.read().get(&key)
+        let key = (a, b, check_result);
+        let shard = &self.verdicts[(a.index ^ b.index) as usize % VERDICT_SHARDS];
+        if let Some(&(epoch, value)) = shard.read().get(&key)
             && epoch == failures
         {
             return value;
         }
-        let value = types.overrides(a, b, origin, check_result);
+        let Some(value) = types.overrides_in_any_origin(a, b, check_result) else {
+            return types.overrides(a, b, origin, check_result);
+        };
         if !model.completion_reads_tracked() && merapi_model::transient_failures() == failures {
-            let mut verdicts = self.verdicts.write();
-            if verdicts.len() < (1 << 16) || verdicts.contains_key(&key) {
+            let mut verdicts = shard.write();
+            if verdicts.len() < VERDICTS_PER_SHARD || verdicts.contains_key(&key) {
                 verdicts.insert(key, (failures, value));
             }
         }
         value
+    }
+
+    pub(crate) fn index(&self, class: ClassId, info: &ClassInfo) -> Option<Arc<MethodIndex>> {
+        if info.methods.len() <= SCANNED_METHODS {
+            return None;
+        }
+        Some(shared_get(&self.indexes, class).unwrap_or_else(|| {
+            let index = Arc::new(MethodIndex::new(info.methods.iter().map(signature)));
+            shared_put(&self.indexes, class, &index);
+            index
+        }))
+    }
+
+    pub(crate) fn candidates(
+        &self,
+        class: ClassId,
+        info: &ClassInfo,
+        query: &Query<'_>,
+        out: &mut Vec<u32>,
+    ) {
+        candidates_in(info, self.index(class, info).as_deref(), query, out);
+    }
+}
+
+pub(crate) fn candidates_in(
+    info: &ClassInfo,
+    index: Option<&MethodIndex>,
+    query: &Query<'_>,
+    out: &mut Vec<u32>,
+) {
+    if let Some(index) = index {
+        index.candidates(query, |i| signature(&info.methods[i]), out);
+        return;
+    }
+    out.clear();
+    out.extend(
+        info.methods
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| query.admits(m.name, &m.params))
+            .map(|(i, _)| i as u32),
+    );
+}
+
+fn rigid_param(t: &Type) -> Option<u64> {
+    let mut hasher = FxHasher::default();
+    let mut t = t;
+    let mut dims = 0u32;
+    while let Type::Array(e) = t {
+        dims += 1;
+        t = e;
+    }
+    match t {
+        Type::Primitive(p) => p.hash(&mut hasher),
+        Type::Class(c) => c.class.hash(&mut hasher),
+        _ => return None,
+    }
+    dims.hash(&mut hasher);
+    Some(hasher.finish())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Shape {
+    arity: u32,
+    rigid: u64,
+    hash: u64,
+}
+
+impl Shape {
+    fn new(params: &[Type]) -> Shape {
+        let mut rigid = 0;
+        let mut hasher = FxHasher::default();
+        for (i, p) in params.iter().take(64).enumerate() {
+            if let Some(hash) = rigid_param(p) {
+                rigid |= 1 << i;
+                hash.hash(&mut hasher);
+            }
+        }
+        Shape {
+            arity: params.len() as u32,
+            rigid,
+            hash: hasher.finish(),
+        }
+    }
+}
+
+pub(crate) struct Query<'m> {
+    name: Symbol,
+    params: &'m [Type],
+    by_shape: bool,
+}
+
+impl<'m> Query<'m> {
+    pub(crate) fn new(model: &Model, name: Symbol, params: &'m [Type], typed: bool) -> Query<'m> {
+        Query {
+            name,
+            params,
+            by_shape: typed && !model.completion_reads_tracked(),
+        }
+    }
+
+    pub(crate) fn arity(&self) -> usize {
+        self.params.len()
+    }
+
+    pub(crate) fn may_match(&self, params: &[Type]) -> bool {
+        !self.by_shape
+            || (params.len() == self.params.len()
+                && params.iter().zip(self.params).all(|(a, b)| {
+                    rigid_param(a)
+                        .zip(rigid_param(b))
+                        .is_none_or(|(a, b)| a == b)
+                }))
+    }
+
+    fn admits(&self, name: Symbol, params: &[Type]) -> bool {
+        name == self.name && self.may_match(params)
+    }
+}
+
+pub(crate) fn signature(m: &MethodInfo) -> (Symbol, &[Type]) {
+    (m.name, &m.params)
+}
+
+pub(crate) struct MethodIndex {
+    entries: Vec<(Symbol, Shape, u32)>,
+}
+
+impl MethodIndex {
+    pub(crate) fn new<'m>(methods: impl Iterator<Item = (Symbol, &'m [Type])>) -> MethodIndex {
+        let mut entries: Vec<_> = methods
+            .enumerate()
+            .map(|(i, (name, params))| (name, Shape::new(params), i as u32))
+            .collect();
+        entries.sort_unstable();
+        MethodIndex { entries }
+    }
+
+    pub(crate) fn candidates<'m>(
+        &self,
+        query: &Query<'_>,
+        signature: impl Fn(usize) -> (Symbol, &'m [Type]),
+        out: &mut Vec<u32>,
+    ) {
+        out.clear();
+        let admits = |i: &u32| {
+            let (name, params) = signature(*i as usize);
+            query.admits(name, params)
+        };
+        let start = self.entries.partition_point(|e| e.0 < query.name);
+        let named = &self.entries[start..];
+        let named = &named[..named.partition_point(|e| e.0 == query.name)];
+        if named.len() <= SCANNED_METHODS || !query.by_shape {
+            out.extend(named.iter().map(|e| e.2).filter(admits));
+        } else {
+            let shape = Shape::new(query.params);
+            let mut rest = named;
+            while let Some(&(_, first, _)) = rest.first() {
+                let group = (first.arity, first.rigid);
+                let len = rest.partition_point(|e| (e.1.arity, e.1.rigid) <= group);
+                let (members, next) = rest.split_at(len);
+                rest = next;
+                if first.arity != shape.arity {
+                    continue;
+                }
+                let members = if first.rigid == shape.rigid {
+                    let from = members.partition_point(|e| e.1.hash < shape.hash);
+                    let to = members.partition_point(|e| e.1.hash <= shape.hash);
+                    &members[from..to]
+                } else {
+                    members
+                };
+                out.extend(members.iter().map(|e| e.2).filter(admits));
+            }
+        }
+        out.sort_unstable();
+    }
+}
+
+struct Members {
+    list: Vec<M>,
+    by_descriptor: FxHashMap<(Symbol, Symbol), u32>,
+    index: std::sync::OnceLock<MethodIndex>,
+}
+
+impl Members {
+    fn new(list: Vec<M>) -> Members {
+        let mut by_descriptor = FxHashMap::default();
+        if list.len() > SCANNED_METHODS {
+            by_descriptor.reserve(list.len());
+            for (i, m) in list.iter().enumerate() {
+                by_descriptor
+                    .entry((m.name, m.descriptor))
+                    .or_insert(i as u32);
+            }
+        }
+        Members {
+            list,
+            by_descriptor,
+            index: std::sync::OnceLock::new(),
+        }
+    }
+
+    fn candidates(&self, query: &Query<'_>, out: &mut Vec<u32>) {
+        out.clear();
+        if self.list.len() <= SCANNED_METHODS {
+            out.extend(
+                self.list
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| query.admits(m.name, &m.gparams))
+                    .map(|(i, _)| i as u32),
+            );
+            return;
+        }
+        let signature = |m| -> (Symbol, &[Type]) {
+            let m: &M = m;
+            (m.name, &m.gparams)
+        };
+        self.index
+            .get_or_init(|| MethodIndex::new(self.list.iter().map(signature)))
+            .candidates(query, |i| signature(&self.list[i]), out);
+    }
+
+    fn matching(&self, meth: &M) -> impl Iterator<Item = &M> {
+        let first = if self.list.len() > SCANNED_METHODS {
+            self.by_descriptor
+                .get(&(meth.name, meth.descriptor))
+                .map_or(self.list.len(), |&i| i as usize)
+        } else {
+            0
+        };
+        let (name, descriptor) = (meth.name, meth.descriptor);
+        self.list[first..]
+            .iter()
+            .filter(move |m| m.name == name && m.descriptor == descriptor)
     }
 }
 
@@ -86,15 +331,12 @@ fn shared_put<V>(map: &Shared<V>, c: ClassId, v: &Arc<V>) {
     map.write().entry(c).or_insert_with(|| Arc::clone(v));
 }
 
-struct MembersWithOwn<'o> {
-    base: Arc<Vec<M>>,
-    own: &'o [(M, M)],
-}
-
-impl MembersWithOwn<'_> {
-    fn iter(&self) -> impl Iterator<Item = &M> {
-        self.base.iter().chain(self.own.iter().map(|(b, _)| b))
-    }
+struct Level {
+    class: ClassId,
+    source: bool,
+    declared_only: bool,
+    declared: OnceCell<Arc<Members>>,
+    members: OnceCell<Arc<Members>>,
 }
 
 struct Bridges<'a> {
@@ -103,12 +345,11 @@ struct Bridges<'a> {
     sources: &'a crate::enter::Sources,
     init: Symbol,
     clinit: Symbol,
-    declared: RefCell<FxHashMap<ClassId, Arc<Vec<M>>>>,
-    members: RefCell<FxHashMap<ClassId, Arc<Vec<M>>>>,
+    declared: RefCell<FxHashMap<ClassId, Arc<Members>>>,
+    members: RefCell<FxHashMap<ClassId, Arc<Members>>>,
     graph: RefCell<FxHashMap<ClassId, Arc<Graph>>>,
     computed_tainted: RefCell<FxHashMap<ClassId, bool>>,
     computed_local: RefCell<ComputedMap>,
-    verdicts: RefCell<FxHashMap<(MethodId, MethodId, ClassId, bool), bool>>,
     tainted: Cell<u64>,
     active: RefCell<FxHashSet<ClassId>>,
     subclass: RefCell<FxHashMap<(ClassId, ClassId), bool>>,
@@ -119,57 +360,12 @@ const ACCESS: u32 = Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0;
 
 struct Sites<'a> {
     bridges: &'a Bridges<'a>,
-    origin: ClassId,
     chain: FxHashSet<ClassId>,
     cur: Option<ClassId>,
-    cur_node: ClassId,
-    cur_started: bool,
     in_chain: bool,
-    origin_ifaces: Option<Vec<ClassId>>,
-    origin_idx: usize,
-    dfs_path: Vec<ClassId>,
-    dfs_set: FxHashSet<ClassId>,
-    dfs_frames: Vec<(Vec<ClassId>, usize)>,
-    dfs_pending: Option<ClassId>,
-    dfs_active: bool,
-}
-
-impl Sites<'_> {
-    fn start_dfs(&mut self, top: ClassId) {
-        self.dfs_path.clear();
-        self.dfs_path.push(self.origin);
-        self.dfs_set.clear();
-        self.dfs_set.insert(self.origin);
-        self.dfs_frames.clear();
-        self.dfs_pending = Some(top);
-        self.dfs_active = true;
-    }
-
-    fn next_dfs(&mut self) -> Option<ClassId> {
-        loop {
-            if let Some(c) = self.dfs_pending.take() {
-                if self.dfs_set.contains(&c) {
-                    continue;
-                }
-                self.dfs_path.push(c);
-                self.dfs_set.insert(c);
-                let ifaces = self.bridges.interfaces(c);
-                self.dfs_frames.push((ifaces, 0));
-                return Some(c);
-            }
-            let (ifaces, idx) = self.dfs_frames.last_mut()?;
-            if *idx < ifaces.len() {
-                let c = ifaces[*idx];
-                *idx += 1;
-                self.dfs_pending = Some(c);
-            } else {
-                self.dfs_frames.pop();
-                if let Some(popped) = self.dfs_path.pop() {
-                    self.dfs_set.remove(&popped);
-                }
-            }
-        }
-    }
+    origin_ifaces: Vec<ClassId>,
+    seen: FxHashSet<ClassId>,
+    pending: Vec<ClassId>,
 }
 
 impl Iterator for Sites<'_> {
@@ -177,41 +373,27 @@ impl Iterator for Sites<'_> {
 
     fn next(&mut self) -> Option<ClassId> {
         loop {
-            if self.dfs_active {
-                if let Some(c) = self.next_dfs() {
-                    return Some(c);
-                }
-                self.dfs_active = false;
-                if self.cur_started {
-                    self.cur_started = false;
-                    self.cur = self.bridges.superclass(self.cur_node);
-                }
-                continue;
-            }
-            if self.in_chain {
-                let Some(s) = self.cur else {
-                    self.in_chain = false;
-                    continue;
-                };
-                if self.chain.contains(&s) {
-                    self.in_chain = false;
+            if let Some(c) = self.pending.pop() {
+                if !self.seen.insert(c) {
                     continue;
                 }
-                self.chain.insert(s);
-                self.cur_node = s;
-                self.cur_started = true;
-                self.start_dfs(s);
-                continue;
+                let graph = self.bridges.graph(c);
+                self.pending.extend(graph.1.iter().rev());
+                return Some(c);
             }
-            let ifaces = self
-                .origin_ifaces
-                .get_or_insert_with(|| self.bridges.interfaces(self.origin));
-            if self.origin_idx >= ifaces.len() {
+            if !self.in_chain {
                 return None;
             }
-            let i = ifaces[self.origin_idx];
-            self.origin_idx += 1;
-            self.start_dfs(i);
+            match self.cur {
+                Some(s) if self.chain.insert(s) => {
+                    self.cur = self.bridges.superclass(s);
+                    self.pending.push(s);
+                }
+                _ => {
+                    self.in_chain = false;
+                    self.pending.extend(self.origin_ifaces.iter().rev());
+                }
+            }
         }
     }
 }
@@ -221,7 +403,7 @@ impl Bridges<'_> {
         self.types.mt.is_some().then_some(&self.sources.bridges)
     }
 
-    fn declared(&self, c: ClassId) -> Arc<Vec<M>> {
+    fn declared(&self, c: ClassId) -> Arc<Members> {
         if let Some(v) = self.declared.borrow().get(&c) {
             return Arc::clone(v);
         }
@@ -229,7 +411,7 @@ impl Bridges<'_> {
             Some(v) => v,
             None => {
                 let (completed, members) = self.declared_uncached(c);
-                let v = Arc::new(members);
+                let v = Arc::new(Members::new(members));
                 if completed && let Some(s) = self.shared() {
                     shared_put(&s.declared, c, &v);
                 }
@@ -295,7 +477,7 @@ impl Bridges<'_> {
         (true, members)
     }
 
-    fn members(&self, c: ClassId) -> Arc<Vec<M>> {
+    fn members(&self, c: ClassId) -> Arc<Members> {
         if let Some(v) = self.members.borrow().get(&c) {
             return Arc::clone(v);
         }
@@ -313,9 +495,15 @@ impl Bridges<'_> {
             Some(v) => v,
             None => {
                 let before = self.tainted.get();
-                let mut out = (*self.declared(c)).clone();
-                out.extend(self.computed(c).iter().map(|(b, _)| b.clone()));
-                let v = Arc::new(out);
+                let declared = self.declared(c);
+                let computed = self.computed(c);
+                let v = if computed.is_empty() {
+                    declared
+                } else {
+                    let mut out = declared.list.clone();
+                    out.extend(computed.iter().map(|(b, _)| b.clone()));
+                    Arc::new(Members::new(out))
+                };
                 if self.tainted.get() == before
                     && let Some(s) = self.shared()
                 {
@@ -350,10 +538,6 @@ impl Bridges<'_> {
 
     fn superclass(&self, c: ClassId) -> Option<ClassId> {
         self.graph(c).0
-    }
-
-    fn interfaces(&self, c: ClassId) -> Vec<ClassId> {
-        self.graph(c).1.clone()
     }
 
     fn is_interface(&self, c: ClassId) -> bool {
@@ -406,32 +590,6 @@ impl Bridges<'_> {
         m.owner == c || (self.is_subclass(c, m.owner) && self.inherited_in(m, c))
     }
 
-    fn overrides_at(
-        &self,
-        mt: &merapi_types::Types<'_>,
-        a: MethodId,
-        b: MethodId,
-        origin: ClassId,
-        check_result: bool,
-    ) -> bool {
-        if self.model.completion_reads_tracked() {
-            return mt.overrides(a, b, origin, check_result);
-        }
-        let key = (a, b, origin, check_result);
-        if let Some(&found) = self.verdicts.borrow().get(&key) {
-            return found;
-        }
-        let failures = merapi_model::transient_failures();
-        let v = self
-            .sources
-            .bridges
-            .overrides(self.model, mt, a, b, origin, check_result);
-        if merapi_model::transient_failures() == failures {
-            self.verdicts.borrow_mut().insert(key, v);
-        }
-        v
-    }
-
     fn overrides(&self, m: &M, other: &M, origin: ClassId) -> bool {
         if m.name != other.name || m.name == self.init {
             return false;
@@ -441,9 +599,6 @@ impl Bridges<'_> {
         }
         if m.params.len() != other.params.len() {
             return false;
-        }
-        if let (Some(mt), Some(a), Some(b)) = (self.types.mt, m.id, other.id) {
-            return self.overrides_at(mt, a, b, origin, false);
         }
         if self.overridable_in(other, m.owner)
             && self.is_subclass(m.owner, other.owner)
@@ -503,7 +658,11 @@ impl Bridges<'_> {
             return false;
         }
         if let (Some(mt), Some(a), Some(b)) = (self.types.mt, m.id, other.id) {
-            return a == b || self.overrides_at(mt, a, b, origin, true);
+            return a == b
+                || self
+                    .sources
+                    .bridges
+                    .overrides(self.model, mt, a, b, origin, true);
         }
         self.overrides(m, other, origin) && self.return_ok(m, other, origin)
     }
@@ -514,22 +673,41 @@ impl Bridges<'_> {
         a == b || (a.is_reference() && b.is_reference() && self.types.is_subtype(&a, &b))
     }
 
-    fn implementation(&self, meth: &M, origin: ClassId) -> Option<M> {
-        let mut c = Some(origin);
-        while let Some(id) = c {
-            let members = if id == origin || self.translated_later(id, origin) {
-                self.declared(id)
-            } else {
-                self.members(id)
-            };
+    fn level_declared<'l>(&self, level: &'l Level) -> &'l Members {
+        level.declared.get_or_init(|| self.declared(level.class))
+    }
+
+    fn level_members<'l>(&self, level: &'l Level) -> &'l Members {
+        if level.declared_only {
+            return self.level_declared(level);
+        }
+        level.members.get_or_init(|| self.members(level.class))
+    }
+
+    fn implementation<'l>(
+        &self,
+        meth: &M,
+        origin: ClassId,
+        levels: &'l [Level],
+        found: &mut Vec<u32>,
+    ) -> Option<&'l M> {
+        let query = Query::new(
+            self.model,
+            meth.name,
+            &meth.gparams,
+            self.types.mt.is_some(),
+        );
+        for level in levels {
+            self.level_members(level);
+            let declared = self.level_declared(level);
+            declared.candidates(&query, found);
             let mut best = None;
-            for cand in members.iter().filter(|m| {
-                m.name == meth.name
-                    && m.params.len() == meth.params.len()
-                    && !m.flags.intersects(Flags(Flags::SYNTHETIC.0))
-            }) {
-                if self.overrides_checked(cand, meth, origin) {
-                    best = Some(cand.clone());
+            for &i in found.iter() {
+                let cand = &declared.list[i as usize];
+                if !cand.flags.contains(Flags::SYNTHETIC)
+                    && self.overrides_checked(cand, meth, origin)
+                {
+                    best = Some(cand);
                     if !cand.flags.contains(Flags::ABSTRACT) {
                         break;
                     }
@@ -538,9 +716,27 @@ impl Bridges<'_> {
             if best.is_some() {
                 return best;
             }
-            c = self.superclass(id);
         }
         None
+    }
+
+    fn levels(&self, origin: ClassId) -> Vec<Level> {
+        let mut levels: Vec<Level> = Vec::new();
+        let mut c = Some(origin);
+        while let Some(id) = c {
+            if levels.iter().any(|level| level.class == id) {
+                break;
+            }
+            levels.push(Level {
+                class: id,
+                source: self.sources.class_index(id).is_some(),
+                declared_only: id == origin || self.translated_later(id, origin),
+                declared: OnceCell::new(),
+                members: OnceCell::new(),
+            });
+            c = self.superclass(id);
+        }
+        levels
     }
 
     fn translated_later(&self, class: ClassId, origin: ClassId) -> bool {
@@ -550,79 +746,73 @@ impl Bridges<'_> {
         }
     }
 
-    fn binary_implementation(&self, meth: &M, origin: ClassId, own: &[(M, M)]) -> Option<M> {
-        let mut c = Some(origin);
-        while let Some(id) = c {
-            let members = if id == origin {
-                MembersWithOwn {
-                    base: self.declared(id),
-                    own,
-                }
-            } else if self.translated_later(id, origin) {
-                MembersWithOwn {
-                    base: self.declared(id),
-                    own: &[],
-                }
-            } else {
-                if self.sources.class_index(id).is_some()
-                    && (self.active.borrow().contains(&id)
-                        || self
-                            .computed_tainted
-                            .borrow()
-                            .get(&id)
-                            .copied()
-                            .unwrap_or(false)
-                        || (self
-                            .sources
-                            .bridges
-                            .saw_cycle
-                            .load(std::sync::atomic::Ordering::Relaxed)
-                            && self.is_subclass(id, origin)))
-                {
-                    self.tainted.set(self.tainted.get() + 1);
-                }
-                MembersWithOwn {
-                    base: self.members(id),
-                    own: &[],
-                }
-            };
-            for cand in members
-                .iter()
-                .filter(|m| m.name == meth.name && m.descriptor == meth.descriptor)
-            {
-                if cand.owner == meth.owner {
-                    return Some(cand.clone());
-                }
-                let direct = self.overridable_in(meth, cand.owner)
-                    && self.is_subclass(cand.owner, meth.owner);
-                let inherited = !cand.flags.contains(Flags::ABSTRACT)
+    fn note_taint(&self, level: &Level, origin: ClassId) {
+        if level.declared_only || !level.source {
+            return;
+        }
+        let id = level.class;
+        if self.active.borrow().contains(&id)
+            || self
+                .computed_tainted
+                .borrow()
+                .get(&id)
+                .copied()
+                .unwrap_or(false)
+            || (self
+                .sources
+                .bridges
+                .saw_cycle
+                .load(std::sync::atomic::Ordering::Relaxed)
+                && self.is_subclass(id, origin))
+        {
+            self.tainted.set(self.tainted.get() + 1);
+        }
+    }
+
+    fn binary_implementation(
+        &self,
+        meth: &M,
+        origin: ClassId,
+        levels: &[Level],
+        own: &[(M, M)],
+    ) -> Option<(ClassId, Symbol)> {
+        let accepted = |cand: &M| {
+            cand.owner == meth.owner
+                || (self.overridable_in(meth, cand.owner)
+                    && self.is_subclass(cand.owner, meth.owner))
+                || (!cand.flags.contains(Flags::ABSTRACT)
                     && self.overridable_in(meth, origin)
-                    && self.is_member_of(cand, origin);
-                if direct || inherited {
-                    return Some(cand.clone());
-                }
+                    && self.is_member_of(cand, origin))
+        };
+        for (depth, level) in levels.iter().enumerate() {
+            self.note_taint(level, origin);
+            let own = if depth == 0 { own } else { &[] };
+            let found = self
+                .level_members(level)
+                .matching(meth)
+                .chain(
+                    own.iter()
+                        .map(|(b, _)| b)
+                        .filter(|m| m.name == meth.name && m.descriptor == meth.descriptor),
+                )
+                .find(|cand| accepted(cand));
+            if let Some(cand) = found {
+                return Some((cand.owner, cand.descriptor));
             }
-            c = self.superclass(id);
         }
         None
     }
 
     fn sites(&self, origin: ClassId) -> Sites<'_> {
+        let graph = self.graph(origin);
         Sites {
             bridges: self,
-            origin,
             chain: FxHashSet::from_iter([origin]),
-            cur: self.superclass(origin),
-            cur_node: origin,
-            cur_started: false,
+            cur: graph.0,
             in_chain: true,
-            origin_ifaces: None,
-            origin_idx: 0,
-            dfs_path: Vec::new(),
-            dfs_set: FxHashSet::default(),
-            dfs_frames: Vec::new(),
-            dfs_pending: None,
-            dfs_active: false,
+            origin_ifaces: graph.1.clone(),
+            seen: FxHashSet::from_iter([origin]),
+            pending: Vec::new(),
         }
     }
 
@@ -633,63 +823,50 @@ impl Bridges<'_> {
             .complete(origin)
             .is_ok_and(|i| i.flags.contains(Flags::PUBLIC));
         let origin_interface = self.is_interface(origin);
+        let levels = self.levels(origin);
+        let mut found = Vec::new();
         for site in self.sites(origin) {
             let members = self.members(site);
-            for meth in members.iter().rev() {
+            let inherits = self.is_subclass(origin, site);
+            for meth in members.list.iter().rev() {
                 if meth.flags.intersects(Flags(
                     Flags::PRIVATE.0 | Flags::STATIC.0 | Flags::SYNTHETIC.0,
                 )) || meth.name == self.init
                     || meth.name == self.clinit
-                    || !self.is_member_of(meth, origin)
+                    || !(inherits && self.inherited_in(meth, origin))
                 {
                     continue;
                 }
-                let imp = self.implementation(meth, origin);
-                if imp.is_none() {
+                let Some(imp) = self.implementation(meth, origin, &levels, &mut found) else {
                     continue;
-                }
-                let bridge = self.binary_implementation(meth, origin, &own);
-                let fresh = match (&bridge, &imp) {
-                    (None, _) => true,
-                    (Some(b), _) if b.owner == meth.owner && b.descriptor == meth.descriptor => {
-                        true
-                    }
-                    (Some(b), Some(i)) => !self.is_subclass(b.owner, i.owner),
-                    _ => false,
                 };
+                let bridge = self.binary_implementation(meth, origin, &levels, &own);
+                let fresh = bridge.is_none_or(|(owner, descriptor)| {
+                    (owner == meth.owner && descriptor == meth.descriptor)
+                        || !self.is_subclass(owner, imp.owner)
+                });
                 if !fresh {
                     continue;
                 }
-                let same = |a: &M, b: &M| a.owner == b.owner && a.descriptor == b.descriptor;
-                match &imp {
-                    Some(i)
-                        if !bridge.as_ref().is_some_and(|b| same(b, i))
-                            && !same(i, meth)
-                            && self.bridge_needed(meth, i, origin) =>
-                    {
-                        own.push((
-                            self.make_bridge(meth, i, origin_interface, origin),
-                            i.clone(),
-                        ));
-                    }
-                    Some(i)
-                        if same(i, meth)
-                            && i.owner != origin
-                            && !i.flags.contains(Flags::FINAL)
-                            && meth.flags.contains(Flags::PUBLIC)
-                            && !meth.flags.contains(Flags::ABSTRACT)
-                            && origin_public
-                            && !self
-                                .model
-                                .complete(i.owner)
-                                .is_ok_and(|x| x.flags.contains(Flags::PUBLIC)) =>
-                    {
-                        own.push((
-                            self.make_bridge(meth, i, origin_interface, origin),
-                            i.clone(),
-                        ));
-                    }
-                    _ => {}
+                let needed = if imp.owner == meth.owner && imp.descriptor == meth.descriptor {
+                    imp.owner != origin
+                        && !imp.flags.contains(Flags::FINAL)
+                        && meth.flags.contains(Flags::PUBLIC)
+                        && !meth.flags.contains(Flags::ABSTRACT)
+                        && origin_public
+                        && !self
+                            .model
+                            .complete(imp.owner)
+                            .is_ok_and(|x| x.flags.contains(Flags::PUBLIC))
+                } else {
+                    bridge != Some((imp.owner, imp.descriptor))
+                        && self.bridge_needed(meth, imp, origin)
+                };
+                if needed {
+                    own.push((
+                        self.make_bridge(meth, imp, origin_interface, origin),
+                        imp.clone(),
+                    ));
                 }
             }
         }
@@ -740,7 +917,6 @@ pub fn bridges(
         graph: RefCell::new(FxHashMap::default()),
         computed_tainted: RefCell::new(FxHashMap::default()),
         computed_local: RefCell::new(FxHashMap::default()),
-        verdicts: RefCell::new(FxHashMap::default()),
         tainted: Cell::new(0),
         active: RefCell::new(FxHashSet::default()),
         subclass: RefCell::new(FxHashMap::default()),

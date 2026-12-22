@@ -9,6 +9,7 @@ use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
 
 use crate::attr::ClassCx;
+use crate::bridges::{MethodIndex, Query, candidates_in, signature};
 use crate::enter::{MethodSource, node_span};
 use crate::generics::TypeOps;
 use crate::ir::*;
@@ -53,22 +54,22 @@ struct SubSig<'t> {
     mt: &'t merapi_types::Types<'t>,
     sym: MethodId,
     sym_plain: bool,
-    sym_arity: usize,
+    sym_query: Query<'t>,
     sym_key: &'static str,
     sym_ty: Option<(Type, std::sync::Arc<MethodType>)>,
-    done: Vec<(MethodId, bool)>,
+    done: rustc_hash::FxHashMap<MethodId, bool>,
 }
 
 impl<'t> SubSig<'t> {
-    fn new(mt: &'t merapi_types::Types<'t>, m: &Meth<'_>) -> Self {
+    fn new(mt: &'t merapi_types::Types<'t>, m: &Meth<'t>) -> Self {
         SubSig {
             mt,
             sym: m.id(),
             sym_plain: plain_method(m.info),
-            sym_arity: m.info.params.len(),
+            sym_query: Query::new(mt.model(), m.info.name, &m.info.params, true),
             sym_key: erased_params(m.info),
             sym_ty: None,
-            done: Vec::new(),
+            done: rustc_hash::FxHashMap::default(),
         }
     }
 
@@ -76,13 +77,16 @@ impl<'t> SubSig<'t> {
         if c == self.sym {
             return true;
         }
-        if cinfo.params.len() != self.sym_arity {
+        if cinfo.params.len() != self.sym_query.arity() {
             return false;
         }
         if self.sym_plain && plain_method(cinfo) {
             return erased_params(cinfo) == self.sym_key;
         }
-        if let Some(&(_, r)) = self.done.iter().find(|(id, _)| *id == c) {
+        if !self.sym_query.may_match(&cinfo.params) {
+            return false;
+        }
+        if let Some(&r) = self.done.get(&c) {
             return r;
         }
         let (mt, sym) = (self.mt, self.sym);
@@ -92,7 +96,7 @@ impl<'t> SubSig<'t> {
             (site, ty)
         });
         let r = mt.is_sub_signature(sym_ty, &mt.method_type(site, c));
-        self.done.push((c, r));
+        self.done.insert(c, r);
         r
     }
 }
@@ -132,8 +136,12 @@ fn plain_method(m: &MethodInfo) -> bool {
     m.type_params.is_empty() && m.params.iter().all(plain)
 }
 
+struct CandidateIndex<'m> {
+    entries: Vec<IndexedCandidate<'m>>,
+    methods: MethodIndex,
+}
+
 struct IndexedCandidate<'m> {
-    name: Symbol,
     erased: &'static str,
     cand: Meth<'m>,
     inherited: std::cell::RefCell<Option<(u64, bool)>>,
@@ -1395,6 +1403,15 @@ impl<'a> ClassCx<'a> {
         }
     }
 
+    fn override_query<'m>(&self, m: &Meth<'m>) -> Query<'m> {
+        Query::new(
+            self.model,
+            m.info.name,
+            &m.info.params,
+            self.types.mt.is_some(),
+        )
+    }
+
     fn superclass_chain(&self, from: ClassId) -> Vec<ClassId> {
         let mut out = Vec::new();
         let mut c = Some(from);
@@ -1447,14 +1464,17 @@ impl<'a> ClassCx<'a> {
         origin: ClassId,
         check_result: bool,
     ) -> Option<Meth<'m>> {
+        let query = self.override_query(abs);
+        let mut found = Vec::new();
         let mut current = Some(origin);
         while let Some(c) = current {
             let info = self.model.complete(c).ok()?;
             let mut best = None;
-            for (index, m) in info.methods.iter().enumerate() {
-                if m.name != abs.info.name
-                    || m.flags
-                        .intersects(Flags(Flags::SYNTHETIC.0 | Flags::BRIDGE.0))
+            self.sources.bridges.candidates(c, info, &query, &mut found);
+            for index in found.iter().map(|&i| i as usize) {
+                let m = &info.methods[index];
+                if m.flags
+                    .intersects(Flags(Flags::SYNTHETIC.0 | Flags::BRIDGE.0))
                 {
                     continue;
                 }
@@ -1607,13 +1627,16 @@ impl<'a> ClassCx<'a> {
         let abs_type = mt.method_type(&site, abs.id());
         let site_interface = self.is_interface_class(self.class);
         let mut discovered: Vec<Meth<'_>> = Vec::new();
+        let query = self.override_query(abs);
+        let mut found = Vec::new();
         for c in self.members_closure_order(self.class) {
             let Ok(info) = self.model.complete(c) else {
                 continue;
             };
-            for (index, m) in info.methods.iter().enumerate().rev() {
-                if m.name != abs.info.name
-                    || m.is_constructor()
+            self.sources.bridges.candidates(c, info, &query, &mut found);
+            for index in found.iter().rev().map(|&i| i as usize) {
+                let m = &info.methods[index];
+                if m.is_constructor()
                     || m.flags
                         .intersects(Flags(Flags::SYNTHETIC.0 | Flags::BRIDGE.0))
                 {
@@ -1642,7 +1665,7 @@ impl<'a> ClassCx<'a> {
         &self,
         names: &FxHashSet<Symbol>,
         closure: &[ClassId],
-    ) -> Option<Vec<IndexedCandidate<'a>>> {
+    ) -> Option<CandidateIndex<'a>> {
         let failures = merapi_model::transient_failures();
         let model: &'a merapi_model::Model = self.model;
         let mut index: Vec<IndexedCandidate<'a>> = Vec::new();
@@ -1659,7 +1682,6 @@ impl<'a> ClassCx<'a> {
                     continue;
                 }
                 index.push(IndexedCandidate {
-                    name: m.name,
                     erased: erased_params(m),
                     cand: Meth {
                         owner: c,
@@ -1675,22 +1697,29 @@ impl<'a> ClassCx<'a> {
         if merapi_model::transient_failures() != failures {
             return None;
         }
-        index.sort_by_key(|entry| entry.name);
-        Some(index)
+        let methods = MethodIndex::new(index.iter().map(|entry| signature(entry.cand.info)));
+        Some(CandidateIndex {
+            entries: index,
+            methods,
+        })
     }
 
     fn interface_candidates_indexed<'m>(
         &self,
         mt: &merapi_types::Types<'_>,
         abs: &Meth<'_>,
-        index: &[IndexedCandidate<'m>],
+        index: &CandidateIndex<'m>,
         types_at: Option<&SiteMethodTypes<'_>>,
     ) -> Vec<Meth<'m>> {
         let site = types_at.is_none().then(|| mt.declared_type(self.class));
         let site_interface = self.is_interface_class(self.class);
         let mut discovered: Vec<Meth<'m>> = Vec::new();
-        let start = index.partition_point(|entry| entry.name < abs.info.name);
-        let end = start + index[start..].partition_point(|entry| entry.name == abs.info.name);
+        let mut found = Vec::new();
+        index.methods.candidates(
+            &self.override_query(abs),
+            |i| signature(index.entries[i].cand.info),
+            &mut found,
+        );
         let tracked = mt.model().completion_reads_tracked();
         let abs_no_formals = !tracked && !mt.is_generic(abs.owner);
         let abs_erased = if abs_no_formals {
@@ -1699,7 +1728,7 @@ impl<'a> ClassCx<'a> {
             ""
         };
         let mut abs_type: Option<std::sync::Arc<MethodType>> = None;
-        for entry in &index[start..end] {
+        for entry in found.iter().map(|&i| &index.entries[i as usize]) {
             if abs_no_formals {
                 let cand_no_formals = match entry.no_formals.get() {
                     Some(value) => value,
@@ -2177,7 +2206,6 @@ impl<'a> ClassCx<'a> {
         }
         let mut inherited = rustc_hash::FxHashMap::default();
         let mut incompat_cache = rustc_hash::FxHashMap::default();
-        let mut method_names = rustc_hash::FxHashMap::default();
         for l in 0..supertypes.len() {
             let parameterized = matches!(&supertypes[l], Type::Class(c) if !c.args.is_empty());
             if parameterized
@@ -2191,7 +2219,6 @@ impl<'a> ClassCx<'a> {
                     &supertypes,
                     &mut inherited,
                     &mut incompat_cache,
-                    &mut method_names,
                 )
             {
                 return out;
@@ -2207,7 +2234,6 @@ impl<'a> ClassCx<'a> {
                     &supertypes,
                     &mut inherited,
                     &mut incompat_cache,
-                    &mut method_names,
                 ) {
                     return out;
                 }
@@ -2276,28 +2302,26 @@ impl<'a> ClassCx<'a> {
             cache.borrow_mut().insert(id, known);
             known
         };
-        let mut by_name: rustc_hash::FxHashMap<(Symbol, usize), Vec<usize>> = Default::default();
-        for (i, (_, _, m)) in members.iter().enumerate() {
-            by_name.entry((m.name, m.params.len())).or_default().push(i);
-        }
+        let index = MethodIndex::new(members.iter().map(|&(_, _, m)| signature(m)));
+        let mut same = Vec::new();
         let mut member_types: Vec<Option<std::sync::Arc<MethodType>>> = vec![None; members.len()];
         let mut conflicts: Vec<(usize, usize)> = Vec::new();
         for (i, &(k1, id1, s1)) in members.iter().enumerate() {
             if k1 >= generic {
                 break;
             }
-            let Some(same) = by_name
-                .get(&(s1.name, s1.params.len()))
-                .filter(|v| v.len() > 1)
-            else {
+            let query = Query::new(self.model, s1.name, &s1.params, true);
+            index.candidates(&query, |j| signature(members[j].2), &mut same);
+            same.retain(|&j| members[j as usize].2.params.len() == s1.params.len());
+            if same.len() <= 1 {
                 continue;
-            };
+            }
             let st1 = member_types[i].get_or_insert_with(|| mt.method_type(&chain[k1], id1));
             if mt.declared_method_type(id1).is_some_and(|d| d == **st1) || !inherited_impl(id1, s1)
             {
                 continue;
             }
-            for &j in same {
+            for j in same.iter().map(|&j| j as usize) {
                 if j == i {
                     continue;
                 }
@@ -2402,7 +2426,6 @@ impl<'a> ClassCx<'a> {
         let ecj = self.sources.options.ecj.active;
         let mut inherited = rustc_hash::FxHashMap::default();
         let mut incompat_cache = rustc_hash::FxHashMap::default();
-        let mut method_names = rustc_hash::FxHashMap::default();
         let bound = |t: &Type| if ecj { t.clone() } else { mt.capture(t) };
         for l in 0..bounds.len() {
             for m in 0..l {
@@ -2416,7 +2439,6 @@ impl<'a> ClassCx<'a> {
                     bounds,
                     &mut inherited,
                     &mut incompat_cache,
-                    &mut method_names,
                 ) {
                     return out;
                 }
@@ -2437,7 +2459,6 @@ impl<'a> ClassCx<'a> {
         roots: &[Type],
         inherited: &mut rustc_hash::FxHashMap<MethodId, (u64, bool)>,
         incompat_cache: &mut rustc_hash::FxHashMap<(Type, Type), (u64, bool)>,
-        method_names: &mut rustc_hash::FxHashMap<ClassId, rustc_hash::FxHashMap<Symbol, Vec<u32>>>,
     ) -> bool {
         let mut closure1 = Vec::new();
         self.type_closure(mt, t1, &[], &mut closure1);
@@ -2458,17 +2479,7 @@ impl<'a> ClassCx<'a> {
                 {
                     continue;
                 }
-                if self.direct_incompatibility(
-                    mt,
-                    out,
-                    t3,
-                    t4,
-                    site,
-                    compound,
-                    roots,
-                    inherited,
-                    method_names,
-                ) {
+                if self.direct_incompatibility(mt, out, t3, t4, site, compound, roots, inherited) {
                     return false;
                 }
                 if cacheable
@@ -2512,7 +2523,6 @@ impl<'a> ClassCx<'a> {
         compound: Option<TextRange>,
         roots: &[Type],
         inherited: &mut rustc_hash::FxHashMap<MethodId, (u64, bool)>,
-        method_names: &mut rustc_hash::FxHashMap<ClassId, rustc_hash::FxHashMap<Symbol, Vec<u32>>>,
     ) -> bool {
         let pos = compound.map_or_else(|| self.class_pos(), |r| r.start());
         let common = |id1, id2, st1: &MethodType, st2: &MethodType| {
@@ -2555,19 +2565,16 @@ impl<'a> ClassCx<'a> {
         let Ok(info2) = self.model.complete(c2) else {
             return false;
         };
-        let names2 = method_names.entry(c2).or_insert_with(|| {
-            let mut map: rustc_hash::FxHashMap<Symbol, Vec<u32>> = rustc_hash::FxHashMap::default();
-            for (index, method) in info2.methods.iter().enumerate() {
-                map.entry(method.name).or_default().push(index as u32);
-            }
-            map
-        });
         let mut usable2: Option<Vec<u8>> = None;
         let mut types2: Option<Vec<Option<std::sync::Arc<MethodType>>>> = None;
+        let index2 = self.sources.bridges.index(c2, info2);
+        let mut name_indices = Vec::new();
         for (i1, s1) in info1.methods.iter().enumerate() {
-            let Some(name_indices) = names2.get(&s1.name) else {
+            let query = Query::new(self.model, s1.name, &s1.params, true);
+            candidates_in(info2, index2.as_deref(), &query, &mut name_indices);
+            if name_indices.is_empty() {
                 continue;
-            };
+            }
             let id1 = MethodId {
                 class: c1,
                 index: i1 as u32,
@@ -2583,12 +2590,9 @@ impl<'a> ClassCx<'a> {
             let mut implemented = false;
             let mut implement_checked = false;
             let mut st1 = None;
-            for &i2 in name_indices {
+            for &i2 in &name_indices {
                 let i2 = i2 as usize;
                 let s2 = &info2.methods[i2];
-                if s2.name != s1.name {
-                    continue;
-                }
                 let id2 = MethodId {
                     class: c2,
                     index: i2 as u32,
@@ -3144,9 +3148,12 @@ impl<'a> ClassCx<'a> {
                 .map(|a| keys[a] == key && !self.is_interface_class(cands[a].0.class))
                 .collect()
         } else {
-            let paired: Vec<bool> = (0..n)
-                .map(|a| (0..n).any(|b| b != a && keys[b] == keys[a]))
-                .collect();
+            let mut groups: rustc_hash::FxHashMap<&str, (u32, bool)> =
+                rustc_hash::FxHashMap::default();
+            for &key in &keys {
+                groups.entry(key).or_default().0 += 1;
+            }
+            let paired: Vec<bool> = keys.iter().map(|key| groups[key].0 > 1).collect();
             if !paired.contains(&true) {
                 return;
             }
@@ -3156,22 +3163,20 @@ impl<'a> ClassCx<'a> {
                 .iter()
                 .map(|p| p.erasure(self.model))
                 .collect();
-            let eligible: Vec<bool> = (0..n)
-                .map(|a| {
-                    let (c, cinfo) = cands[a];
-                    c == sym
-                        || (paired[a]
-                            && cinfo.params.len() == erased.len()
-                            && cinfo
-                                .params
-                                .iter()
-                                .zip(&erased)
-                                .all(|(p, e)| !plain(p) || p.erasure(self.model) == *e))
-                })
-                .collect();
-            (0..n)
-                .map(|a| paired[a] && (0..n).any(|b| eligible[b] && keys[b] == keys[a]))
-                .collect()
+            for (a, &(c, cinfo)) in cands.iter().enumerate() {
+                if c == sym
+                    || (paired[a]
+                        && cinfo.params.len() == erased.len()
+                        && cinfo
+                            .params
+                            .iter()
+                            .zip(&erased)
+                            .all(|(p, e)| !plain(p) || p.erasure(self.model) == *e))
+                {
+                    groups.entry(keys[a]).or_default().1 = true;
+                }
+            }
+            (0..n).map(|a| paired[a] && groups[keys[a]].1).collect()
         };
         if !needed.contains(&true) {
             return;
@@ -3557,12 +3562,16 @@ impl<'a> ClassCx<'a> {
         if self.info.is_interface() && !closure.contains(&self.syms.object) {
             closure.push(self.syms.object);
         }
+        let query = self.override_query(m);
+        let mut found = Vec::new();
         for c in closure.into_iter().skip(1) {
             let Ok(info) = self.model.complete(c) else {
                 continue;
             };
-            for (index, o) in info.methods.iter().enumerate() {
-                if o.name != m.info.name || o.flags.contains(Flags::STATIC) {
+            self.sources.bridges.candidates(c, info, &query, &mut found);
+            for index in found.iter().map(|&i| i as usize) {
+                let o = &info.methods[index];
+                if o.flags.contains(Flags::STATIC) {
                     continue;
                 }
                 let other = Meth {

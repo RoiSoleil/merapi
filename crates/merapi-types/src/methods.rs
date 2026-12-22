@@ -909,6 +909,49 @@ impl Types<'_> {
             && (!check_result || self.result_subtype(&mt, &ot, &mut Warner::new()))
     }
 
+    pub fn overrides_in_any_origin(
+        &self,
+        m: MethodId,
+        other: MethodId,
+        check_result: bool,
+    ) -> Option<bool> {
+        if m == other {
+            return Some(true);
+        }
+        let Some(info) = self.model.method(m) else {
+            return Some(false);
+        };
+        if info.is_constructor() {
+            return Some(false);
+        }
+        let other_info = self.model.method(other)?;
+        if other_info.params.len() != info.params.len() {
+            return Some(false);
+        }
+        let flags = info.flags;
+        let other_flags = other_info.flags;
+        if self.overridable_in_flags(other_flags, other.class, m.class)
+            && self.is_subclass(m.class, other.class)
+        {
+            let mt = self.method_type_at_declared(m.class, m, flags.contains(Flags::STATIC));
+            let ot =
+                self.method_type_at_declared(m.class, other, other_flags.contains(Flags::STATIC));
+            let sub = self.is_sub_signature(&mt, &ot);
+            if sub && (!check_result || self.return_type_substitutable(&mt, &ot)) {
+                return Some(true);
+            }
+            if !sub && !self.is_generic(m.class) && !self.is_generic(other.class) {
+                return Some(false);
+            }
+        }
+        if flags.contains(Flags::ABSTRACT)
+            || !other_flags.intersects(Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0))
+        {
+            return Some(false);
+        }
+        None
+    }
+
     pub fn is_member_of(&self, m: MethodId, class: ClassId) -> bool {
         m.class == class || (self.is_subclass(class, m.class) && self.is_inherited_in(m, class))
     }
