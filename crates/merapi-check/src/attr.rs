@@ -3454,6 +3454,10 @@ pub fn attribute_with<'a>(
                         &cx.info.methods[mi].type_params,
                         member.syntax(),
                     ));
+                    diagnostics.extend(cx.ecj_method_bound_collisions(
+                        member.syntax(),
+                        &cx.info.methods[mi].type_params,
+                    ));
                     diagnostics.extend(crate::records::check_member(&cx, mi, member));
                     diagnostics.extend(cx.check_method_override(mi, member));
                     let (unit, d) = crate::body::method(&cx, mi, member);

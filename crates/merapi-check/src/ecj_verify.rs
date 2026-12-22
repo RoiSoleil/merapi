@@ -187,13 +187,32 @@ impl ClassCx<'_> {
         &self,
         class_node: &merapi_syntax::SyntaxNode,
     ) -> Vec<Diagnostic> {
+        self.ecj_collisions(class_node, None)
+    }
+
+    pub fn ecj_method_bound_collisions(
+        &self,
+        node: &merapi_syntax::SyntaxNode,
+        vars: &[merapi_model::TypeVarId],
+    ) -> Vec<Diagnostic> {
+        if vars.is_empty() || !self.sources.options.ecj.active {
+            return Vec::new();
+        }
+        self.ecj_collisions(node, Some(vars))
+    }
+
+    fn ecj_collisions(
+        &self,
+        node: &merapi_syntax::SyntaxNode,
+        method_vars: Option<&[merapi_model::TypeVarId]>,
+    ) -> Vec<Diagnostic> {
         let Some(mt) = self.types.mt else {
             return Vec::new();
         };
-        let Some(range) = crate::check::ecj_type_name_range(class_node) else {
-            return Vec::new();
-        };
-        let at = Span::new(self.file, range);
+        let at = Span::new(
+            self.file,
+            crate::check::ecj_type_name_range(node).unwrap_or_else(|| node.text_range()),
+        );
         let v = Verifier {
             cx: self,
             mt,
@@ -223,14 +242,17 @@ impl ClassCx<'_> {
                     .at(at),
             );
         };
-        for c in v.class_collisions(self.class) {
-            report(&mut out, c, at);
+        if method_vars.is_none() {
+            for c in v.class_collisions(self.class) {
+                report(&mut out, c, at);
+            }
         }
-        let params = class_node
+        let vars = method_vars.unwrap_or(&self.info.type_params);
+        let params = node
             .children()
             .filter(|n| n.kind() == merapi_syntax::SyntaxKind::TYPE_PARAMETERS)
             .flat_map(|n| n.children().filter_map(ast::TypeParameter::cast));
-        for (param, &var) in params.zip(self.info.type_params.iter()) {
+        for (param, &var) in params.zip(vars) {
             let Some(info) = self.model.type_var_info(var) else {
                 continue;
             };

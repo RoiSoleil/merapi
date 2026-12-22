@@ -24216,3 +24216,17 @@ fn type_variable_bounds_are_verified_like_ecj() {
         ]
     );
 }
+
+#[test]
+fn method_type_variable_bounds_collide_like_ecj() {
+    let source = "interface I<T> {}\ninterface A extends I<String> {}\ninterface B extends I<Integer> {}\nclass X { <T extends A & B> void m() {} <T extends A & B> X() {} <T extends A & I<String>> void ok() {} }\n";
+    let Some(lines) = ecj_problems(&[("X.java", source)], &["--release", "21", "-warn:none"])
+    else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        ["The interface I cannot be implemented more than once with different arguments: I<Integer> and I<String>";
+            2]
+    );
+}
