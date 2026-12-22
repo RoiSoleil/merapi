@@ -1617,6 +1617,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let marked = name_tok
             .as_ref()
             .is_some_and(|t| self.find_local_marked(t.range.start()));
+        let type_mark = self.diags.len();
         let declared = match decl.as_ref().and_then(|d| d.ty()) {
             Some(_) if marked => {
                 let ty = component.as_ref().map_or(Type::Error, |t| self.upward(t));
@@ -1643,6 +1644,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             None => Type::Error,
         };
+        self.settle_lints(type_mark, declarator.as_ref().map(|d| d.syntax()));
         if let Some(d) = &decl
             && let Some(t) = d.ty()
             && self.identity_on()
@@ -1931,6 +1933,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let ty_node = decl.ty();
         let is_var_decl = matches!(&ty_node, Some(ast::Type::ClassType(c)) if self.is_var_type(c));
         let mut decl_annos = Vec::new();
+        let type_mark = self.diags.len();
         if !self.speculative {
             let name_tok = decl
                 .declarators()
@@ -1954,13 +1957,27 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             (None, _) => Some(Type::Error),
         };
+        let (validated, queue, mut annotated) = if self.defers_lints() {
+            let javac = self.cx.sources.options.javac;
+            let queue = crate::deferred::split_deferred(&mut self.diags, diag_mark, javac);
+            let annotated = crate::deferred::split_deferred(&mut self.diags, type_mark, javac);
+            let warnings: Vec<Diagnostic> = self.diags[type_mark..]
+                .iter()
+                .filter(|d| d.severity == merapi_diag::Severity::Warning)
+                .cloned()
+                .collect();
+            (warnings, queue, annotated)
+        } else {
+            Default::default()
+        };
         if self.cx.sources.options.ecj.active && decl.declarators().all(|d| d.name().is_none()) {
             self.diags.truncate(diag_mark);
         }
         let shared_dims = (decl.declarators().count() > 1)
             .then(|| decl.declarators().last().map_or(0, |d| d.dims()));
         let mut merge_group = 0;
-        for d in decl.declarators() {
+        let mods = decl.modifiers();
+        for (nth, d) in decl.declarators().enumerate() {
             let Some(name_tok) = crate::enter::green_name_tok(d.syntax()) else {
                 continue;
             };
@@ -1968,7 +1985,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             let name_pos = name_tok.range.start();
             let at = node_span(self.cx.file, name_pos, d.syntax());
             let init_node = d.initializer();
-            self.deprecated_no_effect(decl.modifiers().as_ref(), at);
+            let defers = self.defers_lints();
+            if !defers {
+                self.deprecated_no_effect(mods.as_ref(), at);
+            } else if nth > 0 {
+                self.diags.extend(validated.iter().cloned());
+            }
             let marked = self.find_local_marked(name_pos);
             if let Some(base) = base.as_ref().filter(|_| !marked) {
                 let mut ty = base.clone();
@@ -2012,7 +2034,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
                 self.locals[local.index()].annos = annos;
                 self.locals[local.index()].decl_annos = decl_annos.clone();
+                let lints =
+                    self.local_lints(&d, &queue, &mut annotated, is_final, mods.as_ref(), at);
                 let init = init_node.as_ref().map(|e| self.initializer(e, &ty));
+                self.finish_local_lints(lints, mods.as_ref(), at);
                 if is_final && (ty.is_primitive() || self.syms().is_string(&ty)) {
                     self.info[local.index()].constant =
                         init.as_ref().and_then(|e| e.constant.clone());
@@ -2034,6 +2059,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 });
                 continue;
             }
+            let lints = self.local_lints(&d, &queue, &mut annotated, is_final, mods.as_ref(), at);
             let (ty, init) = match &base {
                 Some(_) if !marked => (Type::Error, None),
                 _ => match &init_node {
@@ -2058,6 +2084,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                 },
             };
+            self.finish_local_lints(lints, mods.as_ref(), at);
             if marked {
                 self.find_probe = Some(ty.clone());
             }
@@ -2955,7 +2982,9 @@ pub fn attribute_with<'a>(
     let decl = sources.decl(index);
     let decl_mods = decl.as_ref().and_then(crate::enter::decl_modifiers);
     let mut diagnostics = Vec::new();
+    let defers = sources.options.defers_lints();
     if sources.classes()[index].kind == crate::enter::NestKind::Local
+        && !defers
         && let Some(d) = &decl
         && (matches!(
             d,
@@ -2982,6 +3011,10 @@ pub fn attribute_with<'a>(
         diagnostics.extend(sources.header_diagnostics(model, header));
     }
     let receiver_at = diagnostics.len();
+    if defers {
+        diagnostics.extend(crate::sealed::check(&cx));
+    }
+    let class_at = diagnostics.len();
     let is_enum = sources.is_enum(index);
     let decl_pos = sources.class_pos(index);
     let class_node = sources.class_node(index)?;
@@ -3097,7 +3130,9 @@ pub fn attribute_with<'a>(
     let mut validate_diagnostics = anno_diags.validate;
     diagnostics.extend(anno_diags.attr);
     diagnostics.extend(cx.check_type_param_bounds(&info.type_params, &class_node));
-    diagnostics.extend(crate::sealed::check(&cx));
+    if !defers {
+        diagnostics.extend(crate::sealed::check(&cx));
+    }
     diagnostics.extend(cx.check_value_supertype());
     if ecj {
         let (at, constant, shown) = report.expect("report for ecj verification");
@@ -3154,6 +3189,7 @@ pub fn attribute_with<'a>(
             diagnostics.push(d);
         }
     }
+    let mut header_lints = Vec::new();
     if let Some(decl) = &decl {
         let mut attr = Attr::new(&cx, false);
         let target_void = !info.flags.contains(Flags::RECORD)
@@ -3171,6 +3207,11 @@ pub fn attribute_with<'a>(
         let type_params = sources.decl_type_params(index);
         attr.validate_type_params(type_params.clone());
         attr.note_fused_bound_annotation_errors(type_params, target_void);
+        let bounds = if defers {
+            crate::deferred::split_deferred(&mut attr.diags, 0, sources.options.javac)
+        } else {
+            Vec::new()
+        };
         let (extends, implements) = match decl {
             ast::TypeDecl::ClassDecl(d) => (d.extends_clause(), d.implements_clause()),
             ast::TypeDecl::InterfaceDecl(d) => (d.extends_clause(), None),
@@ -3182,6 +3223,11 @@ pub fn attribute_with<'a>(
         for t in implements.iter().flat_map(|e| e.types()) {
             attr.validate_node(&t, true);
         }
+        if defers {
+            header_lints =
+                crate::deferred::split_deferred(&mut attr.diags, 0, sources.options.javac);
+            header_lints.extend(bounds);
+        }
         diagnostics.extend(attr.diags);
         diagnostics.extend(crate::identity::class_decl(&cx, decl));
     } else if sources.classes()[index].kind == crate::enter::NestKind::Anonymous {
@@ -3192,8 +3238,65 @@ pub fn attribute_with<'a>(
         attr.lint_overloads(&cx, cx.members());
         diagnostics.extend(attr.diags);
     }
-    let (mut signature, mut member_signatures) =
+    let (mut signature, mut component_lints, mut member_signatures) =
         crate::lints::signature_deprecations(&cx, cx.members());
+    let mut constant_lints: Vec<Vec<Diagnostic>> = Vec::new();
+    if defers {
+        let node = sources.class_node(index)?;
+        let mut queue = match &decl {
+            Some(d) => crate::deferred::parse_lints(&cx, &node, decl_mods.as_ref(), {
+                crate::enter::decl_keyword_pos(d)
+            }),
+            None => Vec::new(),
+        };
+        queue.append(&mut header_lints);
+        queue.append(&mut signature);
+        signature = queue;
+        let constants: Vec<SyntaxNode> = if is_enum {
+            sources
+                .enum_constants(index)
+                .iter()
+                .map(|c| c.syntax().clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        constant_lints = constants
+            .iter()
+            .map(|c| sources.dangling_at(cx.file, start(c)))
+            .collect();
+        let mut annotated =
+            crate::deferred::split_deferred(&mut annotate_diagnostics, 0, sources.options.javac);
+        if class_node.kind() == merapi_syntax::SyntaxKind::PACKAGE_DECL {
+            annotated.extend(annotate_diagnostics.extract_if(.., |d| {
+                d.key == crate::lint_messages::DEPRECATED_ANNOTATION_HAS_NO_EFFECT
+            }));
+        }
+        for d in annotated {
+            let at = d
+                .primary
+                .as_ref()
+                .map(|l| l.span.range.start())
+                .unwrap_or_default();
+            let i = members.partition_point(|m| m.syntax().text_range().end() <= at);
+            if let Some(i) = constants.iter().position(|c| c.text_range().contains(at)) {
+                constant_lints[i].push(d);
+            } else if let Some(lints) = member_signatures.get_mut(i)
+                && members[i].syntax().text_range().contains(at)
+            {
+                lints.add(&members[i], at, d);
+            } else if let Some((_, queue)) = component_lints
+                .components
+                .rest
+                .iter_mut()
+                .find(|(range, _)| range.contains(at))
+            {
+                queue.push(d);
+            } else {
+                signature.push(d);
+            }
+        }
+    }
     let mut receivers = receiver_checks(&cx);
     let signature_at = diagnostics.len();
     diagnostics.extend(crate::lints::autocloseable_class(
@@ -3202,6 +3305,7 @@ pub fn attribute_with<'a>(
         sources.class_pos(index),
         &sources.class_node(index)?,
     ));
+    diagnostics.extend(component_lints.drain());
     let mut member_units = Vec::new();
     let mut fields = Vec::new();
     let mut initializers = Vec::new();
@@ -3242,6 +3346,9 @@ pub fn attribute_with<'a>(
                 continue;
             };
             let pos = start(constant.syntax());
+            if let Some(queue) = constant_lints.get_mut(ordinal) {
+                diagnostics.append(queue);
+            }
             {
                 let mut attr = Attr::new(&cx, true);
                 attr.suppress |= crate::lint::suppressions(constant.modifiers().as_ref());
@@ -3307,18 +3414,24 @@ pub fn attribute_with<'a>(
         methods.push(unit);
     }
     for (member_index, member) in members.iter().enumerate() {
-        if let Some(own) = member_signatures.get_mut(member_index) {
-            diagnostics.append(own);
-        }
+        let mut lints = member_signatures
+            .get_mut(member_index)
+            .map(std::mem::take)
+            .unwrap_or_default();
+        diagnostics.append(&mut lints.own);
         match member {
             ast::Member::FieldDecl(f) => {
+                let mut validated = Vec::new();
                 if let Some(t) = f.ty() {
                     let mut attr = Attr::new(&cx, false);
                     attr.signature_types = true;
                     attr.suppress |=
                         crate::lint::decl_suppressions(f.syntax(), f.modifiers().as_ref());
                     attr.validate_node(&t, true);
-                    diagnostics.extend(attr.diags);
+                    validated = attr.diags;
+                }
+                if !defers {
+                    diagnostics.append(&mut validated);
                 }
                 while field_cursor < header.fields.len()
                     && (header.fields[field_cursor].member >= usize::MAX - 1
@@ -3331,6 +3444,10 @@ pub fn attribute_with<'a>(
                     && header.fields[field_cursor].member == member_index
                 {
                     field_cursor += 1;
+                }
+                if defers && field_start == field_cursor {
+                    diagnostics.append(&mut validated);
+                    diagnostics.extend(lints.drain());
                 }
                 for fi in field_start..field_cursor {
                     let FieldSource { declarator, .. } = header.fields[fi];
@@ -3347,6 +3464,17 @@ pub fn attribute_with<'a>(
                         .map(|t| t.range.start())
                         .unwrap_or_else(|| start(f.syntax()));
                     let has_init = init.is_some();
+                    let mut variable = None;
+                    if defers && let Some(d) = &d {
+                        diagnostics.extend(validated.iter().cloned());
+                        variable = Some(crate::deferred::VariableLints::new(
+                            &mut diagnostics,
+                            lints.take(d.syntax()),
+                            finfo.flags.contains(Flags::FINAL),
+                            init.as_ref(),
+                        ));
+                    }
+                    let own_at = diagnostics.len();
                     {
                         let mut attr = Attr::new(&cx, is_static);
                         attr.suppress |= crate::lint::suppressions(f.modifiers().as_ref());
@@ -3367,6 +3495,11 @@ pub fn attribute_with<'a>(
                         );
                         diagnostics.extend(attr.diags);
                     }
+                    let own_lints = if variable.as_ref().is_some_and(|v| v.lazy()) {
+                        diagnostics.split_off(own_at)
+                    } else {
+                        Vec::new()
+                    };
                     init_order.push(InitEntry {
                         is_static,
                         pos: field_pos,
@@ -3418,6 +3551,10 @@ pub fn attribute_with<'a>(
                             locals: attr.locals,
                         });
                     }
+                    if let Some(variable) = variable {
+                        variable.finish(&mut diagnostics, sources.options.javac);
+                    }
+                    diagnostics.extend(own_lints);
                     if let Some(t) = f.ty()
                         && crate::identity::enabled(&cx)
                         && crate::identity::requires_identity(model, &finfo.ty)
@@ -3463,7 +3600,7 @@ pub fn attribute_with<'a>(
                     ));
                     diagnostics.extend(crate::records::check_member(&cx, mi, member));
                     diagnostics.extend(cx.check_method_override(mi, member));
-                    let (unit, d) = crate::body::method(&cx, mi, member);
+                    let (unit, d) = crate::body::method(&cx, mi, member, lints);
                     diagnostics.extend(d);
                     methods.push(unit);
                 } else if let Some((_, minfo)) = cx
@@ -3479,7 +3616,7 @@ pub fn attribute_with<'a>(
                         header,
                         Some(member.syntax().text_range()),
                     ));
-                    let (_, d) = crate::body::method_with(&cx, None, minfo, member);
+                    let (_, d) = crate::body::method_with(&cx, None, minfo, member, lints);
                     diagnostics.extend(d);
                 } else {
                     diagnostics.extend(sources.throws_diagnostics_in(
@@ -3720,7 +3857,7 @@ pub fn attribute_with<'a>(
     crate::annotate::restore_deferred(outer_deferred);
     let member = sources.classes()[index].kind == crate::enter::NestKind::Member;
     if sources.options.javac <= 25 || !member {
-        let tail = diagnostics.split_off(signature_at);
+        let tail = diagnostics.split_off(if defers { class_at } else { signature_at });
         diagnostics.append(&mut signature);
         diagnostics.extend(tail);
     }

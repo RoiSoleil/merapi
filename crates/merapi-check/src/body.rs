@@ -7,6 +7,7 @@ use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
 
 use crate::attr::{Attr, ClassCx, LocalInfo, start};
+use crate::deferred::MemberLints;
 use crate::enter::{Sources, node_span};
 use crate::ir::*;
 
@@ -176,8 +177,9 @@ pub fn method(
     cx: &ClassCx<'_>,
     index: usize,
     member: &ast::Member,
+    lints: MemberLints,
 ) -> (MethodUnit, Vec<Diagnostic>) {
-    method_with(cx, Some(index), &cx.info.methods[index], member)
+    method_with(cx, Some(index), &cx.info.methods[index], member, lints)
 }
 
 pub fn method_with<'a>(
@@ -185,6 +187,7 @@ pub fn method_with<'a>(
     index: Option<usize>,
     minfo: &'a MethodInfo,
     member: &ast::Member,
+    mut lints: MemberLints,
 ) -> (MethodUnit, Vec<Diagnostic>) {
     let is_static = minfo.flags.contains(Flags::STATIC);
     let is_ctor = minfo.is_constructor();
@@ -262,6 +265,25 @@ pub fn method_with<'a>(
         attr.receiver_annotations(&r);
     }
     attr.signature_types = true;
+    let defers = attr.defers_lints();
+    if defers {
+        attr.diags.append(&mut lints.take(member.syntax()));
+        for p in &ast_params {
+            if let Some(t) = p.ty() {
+                attr.validate_node(&t, true);
+            }
+            attr.diags.append(&mut lints.take(p.syntax()));
+            if let Some(mods) = p.modifiers()
+                && let Some(tok) = crate::enter::green_name_tok(p.syntax())
+            {
+                let at = node_span(cx.file, tok.range.start(), p.syntax());
+                attr.deprecated_no_effect(Some(&mods), at);
+            }
+        }
+    }
+    if defers && let ast::Member::MethodDecl(_) | ast::Member::ConstructorDecl(_) = member {
+        attr.check_varargs_decl(minfo, params_node.clone(), mods.clone());
+    }
     match member {
         ast::Member::MethodDecl(_) => {
             let target_void = ret_type
@@ -272,7 +294,7 @@ pub fn method_with<'a>(
             if let Some(t) = ret_type.as_ref() {
                 attr.validate_node(t, true);
             }
-            for p in &ast_params {
+            for p in ast_params.iter().filter(|_| !defers) {
                 if let Some(t) = p.ty() {
                     attr.validate_node(&t, true);
                 }
@@ -284,11 +306,13 @@ pub fn method_with<'a>(
                     attr.validate_ecj_clause_node(&t);
                 }
             }
-            attr.check_varargs_decl(minfo, params_node.clone(), mods.clone());
+            if !defers {
+                attr.check_varargs_decl(minfo, params_node.clone(), mods.clone());
+            }
         }
         ast::Member::ConstructorDecl(_) => {
             attr.validate_type_params(type_params.clone());
-            for p in &ast_params {
+            for p in ast_params.iter().filter(|_| !defers) {
                 if let Some(t) = p.ty() {
                     attr.validate_node(&t, true);
                 }
@@ -300,7 +324,9 @@ pub fn method_with<'a>(
                     attr.validate_ecj_clause_node(&t);
                 }
             }
-            attr.check_varargs_decl(minfo, params_node.clone(), mods.clone());
+            if !defers {
+                attr.check_varargs_decl(minfo, params_node.clone(), mods.clone());
+            }
         }
         ast::Member::CompactConstructorDecl(c) => {
             if let Some(header) = c
@@ -391,7 +417,9 @@ pub fn method_with<'a>(
             let name = Symbol::intern(tok.as_str());
             let at = node_span(cx.file, tok.range.start(), p.syntax());
             let pmods = p.modifiers();
-            attr.deprecated_no_effect(pmods.as_ref(), at);
+            if !defers {
+                attr.deprecated_no_effect(pmods.as_ref(), at);
+            }
             let is_final = pmods.is_some_and(|m| m.has(merapi_syntax::SyntaxKind::FINAL_KW));
             params.push(attr.declare_local(
                 name,

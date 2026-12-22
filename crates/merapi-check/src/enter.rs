@@ -510,6 +510,7 @@ pub struct Sources {
     by_name: OnceLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
     cycles: OnceLock<crate::cycles::Cycles>,
     read_units: OnceLock<Vec<u32>>,
+    dangling: OnceLock<crate::deferred::DanglingLints>,
     pub(crate) local_children: OnceLock<Vec<Vec<usize>>>,
     pub switch_maps: parking_lot::Mutex<FxHashMap<usize, crate::switchmap::SwitchMaps>>,
     pub uses: parking_lot::Mutex<FxHashSet<crate::unused::Use>>,
@@ -1183,6 +1184,7 @@ struct Discover<'a> {
     source: u32,
     args_first: bool,
     ecj: bool,
+    defers_lints: bool,
 }
 
 pub(crate) fn type_kind_name(kind: merapi_syntax::SyntaxKind) -> &'static str {
@@ -1318,7 +1320,9 @@ impl Discover<'_> {
                 record: node.kind() == RECORD_DECL,
                 static_ok: !in_inner,
             };
-            if matches!(node.kind(), CLASS_DECL | INTERFACE_DECL) || self.ecj {
+            if self.ecj
+                || (!self.defers_lints && matches!(node.kind(), CLASS_DECL | INTERFACE_DECL))
+            {
                 self.diagnostics.extend(strictfp_warnings(
                     self.ecj,
                     self.source,
@@ -1772,6 +1776,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             source: options.source,
             args_first: !options.ecj.active,
             ecj: options.ecj.active,
+            defers_lints: options.defers_lints(),
         };
         let is_package_info = unit
             .path
@@ -1894,13 +1899,15 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                 ast::TypeDecl::ClassDecl(_) | ast::TypeDecl::InterfaceDecl(_)
             ) || options.ecj.active
             {
-                discover.diagnostics.extend(strictfp_warnings(
-                    options.ecj.active,
-                    options.source,
-                    decl_modifiers(&decl).as_ref(),
-                    flags,
-                    decl_span,
-                ));
+                if !options.defers_lints() {
+                    discover.diagnostics.extend(strictfp_warnings(
+                        options.ecj.active,
+                        options.source,
+                        decl_modifiers(&decl).as_ref(),
+                        flags,
+                        decl_span,
+                    ));
+                }
                 discover.diagnostics.extend(value_sealed_error(
                     decl_modifiers(&decl).as_ref(),
                     decl_span,
@@ -2083,6 +2090,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         by_name: OnceLock::new(),
         cycles: OnceLock::new(),
         read_units: OnceLock::new(),
+        dangling: OnceLock::new(),
         local_children: OnceLock::new(),
         switch_maps: parking_lot::Mutex::new(FxHashMap::default()),
         uses: parking_lot::Mutex::new(FxHashSet::default()),
@@ -2367,6 +2375,22 @@ impl Sources {
 
     pub fn set_read_units(&self, units: Vec<u32>) {
         let _ = self.read_units.set(units);
+    }
+
+    pub fn set_dangling(&self, lints: crate::deferred::DanglingLints) {
+        let _ = self.dangling.set(lints);
+    }
+
+    pub(crate) fn has_dangling(&self) -> bool {
+        self.dangling.get().is_some_and(|lints| !lints.is_empty())
+    }
+
+    pub(crate) fn dangling_at(&self, file: FileId, at: TextSize) -> Vec<Diagnostic> {
+        self.dangling
+            .get()
+            .and_then(|lints| lints.get(&(file, at)))
+            .cloned()
+            .unwrap_or_default()
     }
 
     pub fn read_unit(&self, index: usize) -> usize {
@@ -5294,13 +5318,15 @@ impl Sources {
                             None => Vec::new(),
                         };
                         let scope = &mscope;
-                        diagnostics.extend(strictfp_warnings(
-                            self.options.ecj.active,
-                            self.options.source,
-                            m.modifiers().as_ref(),
-                            raw_mflags,
-                            token_span(file.file, &name_tok),
-                        ));
+                        if !self.options.defers_lints() {
+                            diagnostics.extend(strictfp_warnings(
+                                self.options.ecj.active,
+                                self.options.source,
+                                m.modifiers().as_ref(),
+                                raw_mflags,
+                                token_span(file.file, &name_tok),
+                            ));
+                        }
                         let element = class.node.kind == ANNOTATION_TYPE_DECL;
                         if !(self.options.ecj.active
                             && ecj_method_replacement(class.is_interface, element, raw_mflags))

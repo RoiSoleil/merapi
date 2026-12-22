@@ -5,6 +5,7 @@ use merapi_syntax::ast::{self, AstNode};
 use merapi_syntax::{SyntaxKind, SyntaxNode};
 
 use crate::attr::{Attr, start};
+use crate::deferred::{MemberLints, RecordLints};
 use crate::generics::TypeOps;
 use crate::ir::{BinaryOp, Const};
 use crate::lint_messages as lm;
@@ -29,13 +30,10 @@ fn integral_value(c: &Const) -> Option<i64> {
 pub(crate) fn signature_deprecations(
     cx: &crate::attr::ClassCx<'_>,
     members: &[ast::Member],
-) -> (
-    Vec<merapi_diag::Diagnostic>,
-    Vec<Vec<merapi_diag::Diagnostic>>,
-) {
+) -> (Vec<merapi_diag::Diagnostic>, RecordLints, Vec<MemberLints>) {
     let mut out = Vec::new();
     let interleaved = cx.sources.options.javac <= 25;
-    let mut per_member: Vec<Vec<merapi_diag::Diagnostic>> = Vec::new();
+    let mut per_member: Vec<MemberLints> = Vec::new();
     let mut method_of: Vec<Option<usize>> = vec![None; members.len()];
     for (mi, m) in cx.header.methods.iter().enumerate() {
         if let crate::enter::MethodSource::Declared { member } = *m
@@ -58,18 +56,12 @@ pub(crate) fn signature_deprecations(
     let Some(header) = header else {
         for (index, member) in members.iter().enumerate() {
             if interleaved {
-                let mut own = Vec::new();
-                member_signature_deprecations(cx, method_of[index], member, &mut own);
-                let (now, deferred) = own
-                    .into_iter()
-                    .partition(|d| d.key.code == lm::AUXILIARY_CLASS_ACCESSED.code);
-                out.extend::<Vec<_>>(now);
-                per_member.push(deferred);
+                per_member.push(member_lints(cx, method_of[index], member, &mut out));
             } else {
-                member_signature_deprecations(cx, method_of[index], member, &mut out);
+                member_signature_deprecations(cx, method_of[index], member, [0, 2, 1, 3], &mut out);
             }
         }
-        return (out, per_member);
+        return (out, RecordLints::default(), per_member);
     };
     let components: Vec<ast::RecordComponent> = header.components().collect();
     let component_types = |out: &mut Vec<merapi_diag::Diagnostic>, only: Option<&str>| {
@@ -113,26 +105,53 @@ pub(crate) fn signature_deprecations(
             }),
         _ => false,
     });
-    component_types(&mut out, None);
-    if interleaved {
+    if interleaved && !cx.sources.options.defers_lints() {
+        component_types(&mut out, None);
         if canonical.is_none() {
             component_types(&mut out, None);
         }
         for (index, member) in members.iter().enumerate() {
-            let mut own = Vec::new();
+            let mut lints = member_lints(cx, method_of[index], member, &mut out);
             if matches!(member, ast::Member::CompactConstructorDecl(_)) {
-                component_types(&mut own, None);
-            } else {
-                member_signature_deprecations(cx, method_of[index], member, &mut own);
+                component_types(&mut lints.own, None);
+                keep_deferred(cx, &mut lints.own, &mut out);
             }
-            let (now, deferred) = own
-                .into_iter()
-                .partition(|d| d.key.code == lm::AUXILIARY_CLASS_ACCESSED.code);
-            out.extend::<Vec<_>>(now);
-            per_member.push(deferred);
+            per_member.push(lints);
         }
-        return (out, per_member);
+        return (out, RecordLints::default(), per_member);
     }
+    if interleaved {
+        let queues = |now: &mut Vec<merapi_diag::Diagnostic>| {
+            let mut attr = Attr::new(cx, false);
+            let mut lints = MemberLints::default();
+            for c in &components {
+                if let Some(t) = c.ty() {
+                    attr.deprecated_in_type(&t);
+                }
+                let mut queue = std::mem::take(&mut attr.diags);
+                keep_deferred(cx, &mut queue, now);
+                lints.push(c.syntax().text_range(), queue);
+            }
+            lints
+        };
+        let fields = RecordLints {
+            components: queues(&mut out),
+            implicit_constructor: canonical.is_none(),
+        };
+        if fields.implicit_constructor {
+            queues(&mut out);
+        }
+        for (index, member) in members.iter().enumerate() {
+            let mut lints = member_lints(cx, method_of[index], member, &mut out);
+            if matches!(member, ast::Member::CompactConstructorDecl(_)) {
+                let parameters = queues(&mut out).drain();
+                lints.push(member.syntax().text_range(), parameters);
+            }
+            per_member.push(lints);
+        }
+        return (out, fields, per_member);
+    }
+    component_types(&mut out, None);
     let has_ctor = members.iter().any(|m| {
         matches!(
             m,
@@ -151,11 +170,13 @@ pub(crate) fn signature_deprecations(
     for (index, member) in members.iter().enumerate().filter(|(_, m)| is_ctor(m)) {
         match member {
             ast::Member::CompactConstructorDecl(_) => component_types(&mut out, None),
-            _ => member_signature_deprecations(cx, method_of[index], member, &mut out),
+            _ => {
+                member_signature_deprecations(cx, method_of[index], member, [0, 2, 1, 3], &mut out)
+            }
         }
     }
     for (index, member) in members.iter().enumerate().filter(|(_, m)| !is_ctor(m)) {
-        member_signature_deprecations(cx, method_of[index], member, &mut out);
+        member_signature_deprecations(cx, method_of[index], member, [0, 2, 1, 3], &mut out);
     }
     if canonical.is_none() && has_ctor {
         component_types(&mut out, None);
@@ -175,15 +196,139 @@ pub(crate) fn signature_deprecations(
             component_types(&mut out, Some(name.text()));
         }
     }
-    (out, per_member)
+    (out, RecordLints::default(), per_member)
 }
 
 fn member_signature_deprecations(
     cx: &crate::attr::ClassCx<'_>,
     method: Option<usize>,
     member: &ast::Member,
+    warnings: [usize; 4],
     out: &mut Vec<merapi_diag::Diagnostic>,
 ) {
+    let (found, _) = signature_lints(cx, method, member);
+    if found.is_empty() {
+        return;
+    }
+    for (errors, order) in [(true, [0, 2, 1, 3]), (false, warnings)] {
+        for group in order {
+            out.extend(
+                found
+                    .iter()
+                    .filter(|(g, _, d)| *g == group && is_error(d) == errors)
+                    .map(|(_, _, d)| d.clone()),
+            );
+        }
+    }
+}
+
+fn is_error(d: &merapi_diag::Diagnostic) -> bool {
+    d.severity == merapi_diag::Severity::Error
+}
+
+fn keep_deferred(
+    cx: &crate::attr::ClassCx<'_>,
+    lints: &mut Vec<merapi_diag::Diagnostic>,
+    now: &mut Vec<merapi_diag::Diagnostic>,
+) {
+    let options = &cx.sources.options;
+    let later = |d: &merapi_diag::Diagnostic| {
+        if options.defers_lints() {
+            is_error(d) || crate::deferred::is_deferred(d, options.javac)
+        } else {
+            d.key.code != lm::AUXILIARY_CLASS_ACCESSED.code
+        }
+    };
+    if !lints.iter().all(later) {
+        let (keep, immediate) = lints.drain(..).partition(later);
+        *lints = keep;
+        now.extend::<Vec<_>>(immediate);
+    }
+}
+
+fn member_lints(
+    cx: &crate::attr::ClassCx<'_>,
+    method: Option<usize>,
+    member: &ast::Member,
+    now: &mut Vec<merapi_diag::Diagnostic>,
+) -> MemberLints {
+    let node = member.syntax();
+    let mut lints = MemberLints::default();
+    if !cx.sources.options.defers_lints() {
+        member_signature_deprecations(cx, method, member, [0, 1, 2, 3], &mut lints.own);
+        keep_deferred(cx, &mut lints.own, now);
+        return lints;
+    }
+    let (mut found, strict) = signature_lints(cx, method, member);
+    match member {
+        ast::Member::FieldDecl(f) => {
+            if found.is_empty() && !cx.sources.has_dangling() {
+                return lints;
+            }
+            for d in f.declarators() {
+                let range = d.syntax().text_range();
+                let mut queue = cx.sources.dangling_at(cx.file, range.start());
+                queue.extend(found.iter().map(|(_, _, d)| d.clone()));
+                keep_deferred(cx, &mut queue, now);
+                lints.push(range, queue);
+            }
+        }
+        ast::Member::MethodDecl(_)
+        | ast::Member::ConstructorDecl(_)
+        | ast::Member::CompactConstructorDecl(_) => {
+            if cx.sources.has_dangling() {
+                lints.own = cx.sources.dangling_at(cx.file, start(node));
+            }
+            if strict {
+                let at = crate::enter::node_span(cx.file, name_pos(node), node);
+                lints.own.extend(crate::enter::strictfp_warning(
+                    merapi_model::Flags::STRICT,
+                    at,
+                ));
+            }
+            if found.is_empty() {
+                return lints;
+            }
+            let javac = cx.sources.options.javac;
+            for group in [0, 2, 1, 3] {
+                now.extend(
+                    found
+                        .extract_if(.., |(g, _, d)| {
+                            *g == group && !is_error(d) && !crate::deferred::is_deferred(d, javac)
+                        })
+                        .map(|(_, _, d)| d),
+                );
+            }
+            let of = |group: usize, error: bool| {
+                found
+                    .iter()
+                    .filter(move |(g, _, d)| *g == group && is_error(d) == error)
+                    .map(|(_, _, d)| d.clone())
+            };
+            let errors: Vec<_> = [0, 2, 1, 3].into_iter().flat_map(|g| of(g, true)).collect();
+            lints.own.splice(0..0, errors);
+            lints
+                .own
+                .extend([0, 1, 3].into_iter().flat_map(|g| of(g, false)));
+            for (group, range, d) in found {
+                if group == 2 && !is_error(&d) {
+                    lints.push(range, vec![d]);
+                }
+            }
+        }
+        _ => {}
+    }
+    lints
+}
+
+type SignatureLint = (usize, merapi_span::TextRange, merapi_diag::Diagnostic);
+
+fn signature_lints(
+    cx: &crate::attr::ClassCx<'_>,
+    method: Option<usize>,
+    member: &ast::Member,
+) -> (Vec<SignatureLint>, bool) {
+    let mut found = Vec::new();
     let mut attr = Attr::new(cx, false);
     if let Some(mi) = method {
         for v in cx.info.methods[mi].type_params.iter() {
@@ -192,14 +337,14 @@ fn member_signature_deprecations(
             }
         }
     }
-    let mut types: Vec<ast::Type> = Vec::new();
+    let mut ty = None;
     let (mods, tps, params, throws) = match member {
         ast::Member::FieldDecl(f) => {
-            types.extend(f.ty());
+            ty = f.ty();
             (f.modifiers(), None, None, None)
         }
         ast::Member::MethodDecl(m) => {
-            types.extend(m.return_type());
+            ty = m.return_type();
             (
                 m.modifiers(),
                 m.type_parameters(),
@@ -213,39 +358,33 @@ fn member_signature_deprecations(
             c.parameters(),
             c.throws_clause(),
         ),
-        _ => return,
+        ast::Member::CompactConstructorDecl(c) => (c.modifiers(), None, None, None),
+        _ => return (found, false),
     };
     attr.suppress |= crate::lint::decl_suppressions(member.syntax(), mods.as_ref());
-    let bounds: Vec<ast::Type> = tps
-        .iter()
-        .flat_map(|t| t.params())
-        .flat_map(|p| p.bounds())
-        .collect();
-    let params: Vec<ast::Type> = params
-        .iter()
-        .flat_map(|l| l.params())
-        .filter_map(|p| p.ty())
-        .collect();
-    let throws: Vec<ast::Type> = throws.iter().flat_map(|t| t.types()).collect();
-    let mut groups: Vec<Vec<merapi_diag::Diagnostic>> = Vec::new();
-    for group in [&bounds, &types, &params, &throws] {
-        for t in group {
-            attr.deprecated_in_type(t);
+    let mut visit = |group: usize, owner: Option<&SyntaxNode>, t: ast::Type| {
+        attr.deprecated_in_type(&t);
+        if !attr.diags.is_empty() {
+            let range = owner.unwrap_or_else(|| t.syntax()).text_range();
+            found.extend(attr.diags.drain(..).map(|d| (group, range, d)));
         }
-        groups.push(std::mem::take(&mut attr.diags));
-    }
-    let is_error = |d: &merapi_diag::Diagnostic| d.severity == merapi_diag::Severity::Error;
-    for i in [0, 2, 1, 3] {
-        out.extend(groups[i].iter().filter(|d| is_error(d)).cloned());
-    }
-    let warnings = if cx.sources.options.javac <= 25 {
-        [0, 1, 2, 3]
-    } else {
-        [0, 2, 1, 3]
     };
-    for i in warnings {
-        out.extend(groups[i].iter().filter(|d| !is_error(d)).cloned());
+    for b in tps.iter().flat_map(|t| t.params()).flat_map(|p| p.bounds()) {
+        visit(0, None, b);
     }
+    if let Some(t) = ty {
+        visit(1, None, t);
+    }
+    for p in params.iter().flat_map(|l| l.params()) {
+        if let Some(t) = p.ty() {
+            visit(2, Some(p.syntax()), t);
+        }
+    }
+    for t in throws.iter().flat_map(|t| t.types()) {
+        visit(3, None, t);
+    }
+    let strict = mods.is_some_and(|m| m.has(SyntaxKind::STRICTFP_KW));
+    (found, strict)
 }
 
 fn field_positions(members: &[ast::Member]) -> Vec<(String, merapi_span::TextSize)> {

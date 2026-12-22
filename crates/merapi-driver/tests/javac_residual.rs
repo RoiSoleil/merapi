@@ -1,3 +1,4 @@
+use std::ops::RangeBounds;
 use std::process::Command;
 
 use merapi_testkit::jdk;
@@ -240,10 +241,10 @@ fn sealed_parameterized_instanceof_requires_reifiable_type_like_javac() {
 
 #[test]
 fn deferred_lint_warnings_follow_declaration_attribution_like_javac() {
-    let Some(jdk) = jdk::latest() else {
-        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
-        return;
-    };
+    assert!(
+        jdk::latest().is_some() || std::env::var_os("CI").is_none(),
+        "no JDK found on CI"
+    );
     let work = tempfile::tempdir().unwrap();
     let files = ["A", "B"].map(|name| {
         let mut source = String::new();
@@ -265,37 +266,102 @@ fn deferred_lint_warnings_follow_declaration_attribution_like_javac() {
         file
     });
     for limit in ["7", "50", "1000"] {
-        let [expected, actual] = [
-            (jdk.javac(), None),
-            (env!("CARGO_BIN_EXE_merapi").into(), Some("--mode=javac")),
-        ]
-        .map(|(tool, mode)| {
+        same_lint_warnings(
+            work.path(),
+            &files,
+            &["-Xmaxwarns", limit],
+            21..,
+            |jdk, expected| {
+                assert_eq!(
+                    expected.contains("compiler.warn.dangling.doc.comment"),
+                    jdk.feature >= 23
+                );
+                assert!(expected.contains("compiler.warn.strictfp"));
+            },
+        );
+    }
+}
+
+fn same_lint_warnings(
+    work: &std::path::Path,
+    files: &[impl AsRef<std::ffi::OsStr>],
+    args: &[&str],
+    features: impl RangeBounds<u32>,
+    check: impl Fn(&jdk::Jdk, &str),
+) {
+    let jdks: Vec<jdk::Jdk> = jdk::discover()
+        .into_iter()
+        .filter(|jdk| features.contains(&jdk.feature))
+        .collect();
+    for jdk in jdks {
+        let run = |tool: std::path::PathBuf, own: &[&str]| {
             let output = Command::new(tool)
-                .args(mode)
-                .current_dir(work.path())
+                .args(own)
+                .current_dir(work)
                 .env("JAVA_HOME", &jdk.home)
-                .args(["-XDrawDiagnostics", "-Xlint:all", "-Xmaxwarns", limit])
-                .args(["-d", "out"])
-                .args(&files)
+                .args(["-XDrawDiagnostics", "-Xlint:all", "-d", "out"])
+                .args(args)
+                .args(files)
                 .output()
                 .unwrap();
             assert!(output.status.success());
             String::from_utf8_lossy(&output.stderr).replace("\r\n", "\n")
-        });
-        assert_eq!(
-            expected.contains("compiler.warn.dangling.doc.comment"),
-            jdk.feature >= 23
-        );
-        assert!(expected.contains("compiler.warn.strictfp"));
-        if jdk.feature >= 26 {
-            assert_eq!(expected, actual, "-Xmaxwarns {limit}");
-        } else if limit == "1000" {
-            let [expected, actual] = [&expected, &actual].map(|text| {
-                let mut lines: Vec<&str> = text.lines().collect();
-                lines.sort_unstable();
-                lines
-            });
-            assert_eq!(expected, actual);
+        };
+        let expected = run(jdk.javac(), &[]);
+        check(&jdk, &expected);
+        for jobs in ["--jobs=1", "--jobs=4"] {
+            let actual = run(env!("CARGO_BIN_EXE_merapi").into(), &["--mode=javac", jobs]);
+            assert_eq!(expected, actual, "JDK {} {args:?} {jobs}", jdk.feature);
         }
+    }
+}
+
+#[test]
+fn deferred_lint_warnings_wait_for_their_own_declaration_like_javac_25() {
+    let work = tempfile::tempdir().unwrap();
+    let old = "@Deprecated public class Old<T> { public static final int C = 1; }\n";
+    std::fs::write(work.path().join("Old.java"), old).unwrap();
+    std::fs::write(
+        work.path().join("Use.java"),
+        "@interface V { int value(); }\n\
+         @V((int) 1) strictfp class Use<T extends Old> extends Old {\n\
+         \x20 @V((int) 2) /** a */ /** b */ Old f = null, /** c */ /** d */ g;\n\
+         \x20 final int k = (int) 3L + Old.C, l = 1 / 0;\n\
+         \x20 @V((int) 4) strictfp Old m(@V((int) 5) Old p, Old q) {\n\
+         \x20   @V((int) 6) Old /** e */ x = null, y;\n\
+         \x20   final Old /** f */ z = null;\n\
+         \x20   final int /** g */ i = (int) 7L + Old.C;\n\
+         \x20   for (final Old e : new Old[0]) {}\n\
+         \x20   java.util.function.Function<Object, Object> h = (Object o) -> { Old w; return o; };\n\
+         \x20   strictfp class L extends Old { Old r; strictfp void n() {} }\n\
+         \x20   new Old() { Old s; };\n\
+         \x20   return null;\n\
+         \x20 }\n\
+         \x20 strictfp enum E { @V((int) 8) P(1 / 0), /** h */ /** i */ Q(2) { Old t; }; E(int i) {} }\n\
+         \x20 /** j */ /** k */ strictfp interface I { Old u(); }\n\
+         \x20 class J { strictfp void v() {} Object o = new java.util.ArrayList(); }\n\
+         \x20 record /** l */ R(@V((int) 9) Old<String> a, Old<String> b) {}\n\
+         \x20 record S(@V((int) 9) Old<String> a, Old<String> b) { /** m */ /** n */ @V((int) 10) S { Old c; } }\n\
+         \x20 sealed /** o */ interface M permits N {}\n\
+         \x20 static non-sealed /** p */ class N implements M {}\n\
+         \x20 enum F { X /** q */, Y /** r */ ( /** s */ ); String /** t */ u; }\n\
+         \x20 Object c = ( /** u */ int /** v */ ) 1L, d = (Object /** w */ ) null;\n\
+         \x20 Object e = (java.util.List< /** x */ ? extends Old>) null, /** y */ j;\n\
+         }\n",
+    )
+    .unwrap();
+    for args in [
+        &[][..],
+        &["-Xmaxwarns", "2"],
+        &["-Xmaxwarns", "20"],
+        &["-Xlint:-deprecation"],
+    ] {
+        same_lint_warnings(
+            work.path(),
+            &["Old.java", "Use.java"],
+            args,
+            21..=25,
+            |_, _| {},
+        );
     }
 }

@@ -12,6 +12,7 @@ mod check;
 mod constfold;
 mod cycles;
 mod dangling;
+mod deferred;
 mod enter;
 mod enums;
 mod exc;
@@ -66,6 +67,7 @@ pub mod walk;
 pub use access::private_access;
 pub use attr::{Attributed, attribute};
 pub use dangling::dangling_doc_comments;
+pub use deferred::{DanglingLints, is_deferred};
 pub use enter::class_decl_kind as is_type_decl;
 pub use enter::{
     CheckOptions, EcjChecks, Entered, NestKind, ParsedFile, SourceClass, Sources,

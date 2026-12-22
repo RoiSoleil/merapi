@@ -1131,8 +1131,9 @@ pub fn compile(
         && reporter
             .lint
             .is_enabled(merapi_check::lint::category_bit("dangling-doc-comments"));
-    let mut lint_cache: FxHashMap<FileId, (Vec<Diagnostic>, Vec<Diagnostic>)> =
-        FxHashMap::default();
+    let defers_lints = options.ecj.is_none() && jdk < 26;
+    type ParsedLints = (Vec<Diagnostic>, Vec<(merapi_span::TextSize, Diagnostic)>);
+    let mut lint_cache: FxHashMap<FileId, ParsedLints> = FxHashMap::default();
     macro_rules! restart_with_host {
         () => {{
             reporter.times.mark("probe");
@@ -1292,7 +1293,7 @@ pub fn compile(
                 if text_blocks {
                     let warnings = merapi_check::lint::text_block_warnings(file, &root, jdk >= 26);
                     if jdk >= 26 {
-                        deferred.extend(warnings);
+                        deferred.extend(warnings.into_iter().map(|d| (0.into(), d)));
                     } else {
                         all = merge_by_position(all, warnings);
                     }
@@ -1327,6 +1328,7 @@ pub fn compile(
                 .collect()
         };
         let mut deferred_lints: Vec<Diagnostic> = Vec::new();
+        let mut dangling_lints = merapi_check::DanglingLints::default();
         let mut units = Vec::with_capacity(files.len());
         for file in &files {
             let (unit, diagnostics) = &parsed_cache[file];
@@ -1347,7 +1349,16 @@ pub fn compile(
             match lint_cache.get(file) {
                 Some((all, deferred)) => {
                     reporter.emit(&kept(all));
-                    deferred_lints.extend(deferred.iter().cloned());
+                    for (at, d) in deferred {
+                        if defers_lints {
+                            dangling_lints
+                                .entry((*file, *at))
+                                .or_default()
+                                .push(d.clone());
+                        } else {
+                            deferred_lints.push(d.clone());
+                        }
+                    }
                 }
                 None => reporter.emit(&kept(diagnostics)),
             }
@@ -1654,7 +1665,16 @@ pub fn compile(
             }
         }
         structure.retain(|d| !crate::processing::reported_by_host(d, &mut host_warnings));
-        reporter.emit(&structure);
+        if defers_lints {
+            let (held, now): (Vec<Diagnostic>, Vec<Diagnostic>) = structure
+                .iter()
+                .cloned()
+                .partition(|d| merapi_check::is_deferred(d, jdk));
+            deferred_lints.extend(held);
+            reporter.emit(&now);
+        } else {
+            reporter.emit(&structure);
+        }
         if system_option == Some("none") && source_level >= 9 && model.module("java.base").is_none()
         {
             reporter.emit(&[Diagnostic::error(messages::NO_JAVA_LANG)]);
@@ -1805,6 +1825,7 @@ pub fn compile(
             },
         );
         let sources_db = entered.sources.clone();
+        sources_db.set_dangling(std::mem::take(&mut dangling_lints));
         if sources_db.syms.names {
             reporter.emitter.resolve_names(Some(std::sync::Arc::new(
                 merapi_check::types::NameTable::new(model.clone(), sources_db.syms.clone()),
@@ -2082,7 +2103,11 @@ pub fn compile(
                         .chain(&a.signature_diagnostics)
                         .chain(&a.receiver_diagnostics)
                         .chain(&a.find)
-                        .all(crate::processing::after_processing)
+                        .all(|d| {
+                            crate::processing::after_processing(d)
+                                || (defers_lints
+                                    && matches!(d.lint, Some("strictfp" | "dangling-doc-comments")))
+                        })
                 });
             if quiet && classfile_notes {
                 let lint_options = merapi_model::ClassfileLintOptions {
@@ -3298,6 +3323,7 @@ fn javac_schedule(
     sources: &merapi_check::Sources,
     classes: &[usize],
 ) -> Vec<(usize, bool)> {
+    let defers_lints = sources.options.javac <= 25;
     let pos: FxHashMap<usize, usize> = classes.iter().enumerate().map(|(k, &i)| (i, k)).collect();
     let rank: FxHashMap<usize, usize> = merapi_check::javac_todo_order(model, sources)
         .into_iter()
@@ -3307,10 +3333,19 @@ fn javac_schedule(
     let mut envs: Vec<usize> = (0..classes.len()).collect();
     envs.sort_by_key(|&k| {
         let i = classes[k];
-        let package_info = sources
-            .classes()
-            .get(i)
-            .is_some_and(|c| c.node.kind == merapi_syntax::SyntaxKind::PACKAGE_DECL);
+        let kind = sources.classes().get(i).map(|c| c.node.kind);
+        if defers_lints
+            && matches!(
+                kind,
+                Some(
+                    merapi_syntax::SyntaxKind::PACKAGE_DECL
+                        | merapi_syntax::SyntaxKind::MODULE_DECL
+                )
+            )
+        {
+            return (false, i);
+        }
+        let package_info = kind == Some(merapi_syntax::SyntaxKind::PACKAGE_DECL);
         (!package_info, rank.get(&i).copied().unwrap_or(usize::MAX))
     });
     let mut schedule = Vec::with_capacity(classes.len() * 2);

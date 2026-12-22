@@ -111,6 +111,15 @@ impl Attr<'_, '_> {
                         let name_pos = name_tok.text_range().start();
                         let at = node_span(self.cx.file, name_pos, &rnode);
                         let init_node = d.initializer();
+                        let type_mark = self.diags.len();
+                        if self.defers_lints() {
+                            if let Some(t) = r.ty()
+                                && !matches!(&t, ast::Type::ClassType(c) if self.is_var_type(c))
+                            {
+                                self.validate_node(&t, true);
+                            }
+                            self.settle_lints(type_mark, Some(d.syntax()));
+                        }
                         self.deprecated_no_effect(r.modifiers().as_ref(), at);
                         let is_var_decl =
                             matches!(r.ty(), Some(ast::Type::ClassType(c)) if self.is_var_type(&c));
@@ -126,7 +135,9 @@ impl Attr<'_, '_> {
                             let mut ty = match r.ty() {
                                 Some(t) => {
                                     let ty = self.resolve_type_node(&t);
-                                    self.validate_type(&t, &ty, true);
+                                    if !self.defers_lints() {
+                                        self.validate_type(&t, &ty, true);
+                                    }
                                     ty
                                 }
                                 None => Type::Error,

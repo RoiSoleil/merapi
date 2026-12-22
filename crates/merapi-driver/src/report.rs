@@ -65,10 +65,12 @@ struct Aggregator {
     source: Option<FileId>,
     single: bool,
     any_emitted: bool,
+    verbose: bool,
 }
 
 impl Aggregator {
     fn aggregate(&mut self, file: Option<FileId>, verbose: bool, room: bool) -> bool {
+        self.verbose = verbose;
         if verbose {
             if room {
                 self.reported.insert(file);
@@ -108,7 +110,7 @@ impl Aggregator {
         false
     }
 
-    fn notes(&self, keys: &NoteKeys, sources: &SourceMap) -> Vec<Diagnostic> {
+    fn notes(&self, keys: &NoteKeys, sources: &SourceMap, javac: u32) -> Vec<Diagnostic> {
         let Some(kind) = self.kind else {
             return Vec::new();
         };
@@ -134,7 +136,12 @@ impl Aggregator {
             recompile = recompile.in_file(file);
         }
         let mut out = vec![note];
-        if !self.any_emitted {
+        let complete = if javac <= 25 {
+            self.verbose
+        } else {
+            self.any_emitted
+        };
+        if !complete {
             out.push(recompile);
         }
         out
@@ -864,9 +871,12 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
     }
 
     fn notes(&mut self) {
-        let mut notes = self.deprecation.notes(&DEPRECATION_NOTES, self.sources);
-        notes.extend(self.removal.notes(&REMOVAL_NOTES, self.sources));
-        notes.extend(self.unchecked.notes(&UNCHECKED_NOTES, self.sources));
+        let javac = self.preview_version;
+        let mut notes = self
+            .deprecation
+            .notes(&DEPRECATION_NOTES, self.sources, javac);
+        notes.extend(self.removal.notes(&REMOVAL_NOTES, self.sources, javac));
+        notes.extend(self.unchecked.notes(&UNCHECKED_NOTES, self.sources, javac));
         for d in &notes {
             self.write(d);
         }
@@ -880,7 +890,10 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
 
     fn preview_notes(&mut self) {
         let version = self.preview_version.to_string();
-        for mut note in self.preview.notes(&PREVIEW_NOTES, self.sources) {
+        for mut note in self
+            .preview
+            .notes(&PREVIEW_NOTES, self.sources, self.preview_version)
+        {
             if note.key == cm::PREVIEW_FILENAME || note.key == cm::PREVIEW_FILENAME_ADDITIONAL {
                 note = note.arg(version.clone());
             } else if note.key != cm::PREVIEW_RECOMPILE {

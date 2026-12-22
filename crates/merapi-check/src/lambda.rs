@@ -832,7 +832,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             let name = Symbol::intern(&ast::token_name(&tok));
             let pos = tok.text_range().start();
             let at = crate::enter::node_span(self.cx.file, pos, p.syntax());
-            self.deprecated_no_effect(p.modifiers().as_ref(), at);
+            if !(self.defers_lints() && l.has_explicit_types()) {
+                self.deprecated_no_effect(p.modifiers().as_ref(), at);
+            }
             let is_final = p.modifiers().is_some_and(|m| m.has(FINAL_KW));
             let ty = param_types.get(i).cloned().unwrap_or(Type::Error);
             let mut param_annos = Vec::new();
@@ -1294,7 +1296,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                         base = e;
                     }
                 }
+                let mark = self.diags.len();
                 self.validate_type(&node, base, true);
+                self.settle_lints(mark, None);
+                if self.defers_lints()
+                    && let Some(tok) = p.name()
+                {
+                    let at =
+                        crate::enter::node_span(self.cx.file, tok.text_range().start(), p.syntax());
+                    self.deprecated_no_effect(p.modifiers().as_ref(), at);
+                }
             }
         }
         let info = match self.target_info(&pt, explicit.as_deref(), true) {
