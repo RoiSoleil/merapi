@@ -7516,7 +7516,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let mut comps = Vec::new();
                 for t in it.types() {
                     let c = self.resolve_type_node(&t);
-                    self.validate_type(&t, &c, false);
+                    if self.syms().ecj {
+                        self.validate_type(&t, &c, false);
+                    } else {
+                        self.deprecated_in(&t, &c);
+                    }
                     let _ = self.collect_type_annos(node, &t, &c);
                     comps.push(c);
                 }

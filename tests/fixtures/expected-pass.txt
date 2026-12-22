@@ -160,6 +160,7 @@ basic/intersection-bound-static-interface-member
 basic/intersection-bound-static-interface-methods
 basic/intersection-bound-thrown
 basic/intersection-bounds-accepted
+basic/intersection-cast-component-bounds
 basic/intersection-thrown-substituted
 basic/intersection-typevar-covariant-bound
 basic/javac-abstract-overload-specificity
