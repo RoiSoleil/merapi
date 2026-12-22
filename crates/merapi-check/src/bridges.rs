@@ -50,6 +50,7 @@ pub(crate) struct BridgeCache {
     order: std::sync::OnceLock<FxHashMap<ClassId, u32>>,
     verdicts: [parking_lot::RwLock<VerdictMap>; VERDICT_SHARDS],
     indexes: Shared<MethodIndex>,
+    raw_superclasses: parking_lot::RwLock<FxHashMap<ClassId, Option<ClassId>>>,
     symbols: std::sync::OnceLock<(Symbol, Symbol)>,
 }
 
@@ -86,6 +87,28 @@ impl BridgeCache {
         value
     }
 
+    pub(crate) fn raw_superclass(
+        &self,
+        model: &Model,
+        types: &merapi_types::Types<'_>,
+        origin: ClassId,
+    ) -> Option<ClassId> {
+        let tracked = model.completion_reads_tracked();
+        if !tracked && let Some(&known) = self.raw_superclasses.read().get(&origin) {
+            return known;
+        }
+        let failures = merapi_model::transient_failures();
+        let superclass = model
+            .complete(origin)
+            .ok()
+            .filter(|info| !info.is_interface() && derived_raw(model, types, origin))
+            .and_then(ClassInfo::superclass_id);
+        if !tracked && merapi_model::transient_failures() == failures {
+            self.raw_superclasses.write().insert(origin, superclass);
+        }
+        superclass
+    }
+
     pub(crate) fn index(&self, class: ClassId, info: &ClassInfo) -> Option<Arc<MethodIndex>> {
         if info.methods.len() <= SCANNED_METHODS {
             return None;
@@ -106,6 +129,26 @@ impl BridgeCache {
     ) {
         candidates_in(info, self.index(class, info).as_deref(), query, out);
     }
+}
+
+fn derived_raw(model: &Model, types: &merapi_types::Types<'_>, origin: ClassId) -> bool {
+    let mut seen = FxHashSet::default();
+    let mut pending = vec![origin];
+    while let Some(c) = pending.pop() {
+        if !seen.insert(c) {
+            continue;
+        }
+        let Ok(info) = model.complete(c) else {
+            continue;
+        };
+        for t in info.superclass.iter().chain(info.interfaces.iter()) {
+            if types.is_raw(t) {
+                return true;
+            }
+            pending.extend(t.class_id());
+        }
+    }
+    false
 }
 
 pub(crate) fn candidates_in(
@@ -798,6 +841,13 @@ impl Bridges<'_> {
         None
     }
 
+    fn raw_superclass(&self, origin: ClassId) -> Option<ClassId> {
+        self.types
+            .mt
+            .filter(|_| !self.sources.options.ecj.active)
+            .and_then(|mt| self.sources.bridges.raw_superclass(self.model, mt, origin))
+    }
+
     fn levels(&self, origin: ClassId) -> Vec<Level> {
         let mut levels: Vec<Level> = Vec::new();
         let mut c = Some(origin);
@@ -915,7 +965,19 @@ impl Bridges<'_> {
                 {
                     continue;
                 }
-                let Some(imp) = self.implementation(meth, origin, &levels, &mut found) else {
+                let mut from = 0;
+                let imp = loop {
+                    let class = levels[from].class;
+                    let imp = self.implementation(meth, class, &levels[from..], &mut found);
+                    if imp.is_some()
+                        || self.raw_superclass(class).is_none()
+                        || from + 1 == levels.len()
+                    {
+                        break imp;
+                    }
+                    from += 1;
+                };
+                let Some(imp) = imp else {
                     continue;
                 };
                 let bridge = self.binary_implementation(meth, origin, &levels, &own);

@@ -1464,6 +1464,25 @@ impl<'a> ClassCx<'a> {
         origin: ClassId,
         check_result: bool,
     ) -> Option<Meth<'m>> {
+        let mut origin = origin;
+        loop {
+            let found = self.implementation_in(abs, origin, check_result);
+            if found.is_some() || self.sources.options.ecj.active {
+                return found;
+            }
+            origin = self
+                .sources
+                .bridges
+                .raw_superclass(self.model, self.types.mt?, origin)?;
+        }
+    }
+
+    fn implementation_in<'m>(
+        &'m self,
+        abs: &Meth<'_>,
+        origin: ClassId,
+        check_result: bool,
+    ) -> Option<Meth<'m>> {
         let query = self.override_query(abs);
         let mut found = Vec::new();
         let mut current = Some(origin);
