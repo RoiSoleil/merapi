@@ -749,6 +749,7 @@ errors/enum-static-ref-in-lambda
 errors/enum-static-ref-qualified
 errors/equivalent-duplicate-methods
 errors/erased-cast-to-inaccessible-class
+errors/erroneous-bound-is-same-bound
 errors/erroneous-call-arguments
 errors/erroneous-superclass
 errors/erroneous-superclass-ctor

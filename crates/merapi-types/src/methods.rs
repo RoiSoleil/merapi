@@ -553,15 +553,23 @@ impl Types<'_> {
             return false;
         }
         (0..t.tvars.len()).all(|i| {
-            self.with_tvar_upper_in(t, i, |t_bound| {
+            let same = self.with_tvar_upper_in(t, i, |t_bound| {
                 self.with_tvar_upper_in(s, i, |s_bound| {
                     match self.subst_tvar_opt(s_bound, &s.tvars, &t.tvars) {
                         Some(substituted) => self.is_same_type(t_bound, &substituted),
                         None => self.is_same_type(t_bound, s_bound),
                     }
                 })
-            })
+            });
+            same || (!self.ecj
+                && (self.erroneous_bound(t.tvars[i]) || self.erroneous_bound(s.tvars[i])))
         })
+    }
+
+    fn erroneous_bound(&self, var: TypeVarId) -> bool {
+        self.model
+            .type_var_info(var)
+            .is_some_and(|info| info.bound_diagnosed)
     }
 
     pub fn has_same_args(&self, t: &MethodType, s: &MethodType, strict: bool) -> bool {
