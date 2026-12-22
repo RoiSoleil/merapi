@@ -105,6 +105,7 @@ pub fn binary(op: BinaryOp, operand: PrimitiveType, a: &Const, b: &Const) -> Opt
 
 pub fn unary(op: UnaryOp, value: &Const) -> Option<Const> {
     Some(match (op, value) {
+        (UnaryOp::Plus, c) => c.clone(),
         (UnaryOp::Neg, Const::Int(v)) => Const::Int(v.wrapping_neg()),
         (UnaryOp::Neg, Const::Long(v)) => Const::Long(v.wrapping_neg()),
         (UnaryOp::Neg, Const::Float(v)) => Const::Float(-v),

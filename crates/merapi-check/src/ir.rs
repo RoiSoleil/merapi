@@ -82,6 +82,7 @@ pub enum InvokeKind {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum UnaryOp {
+    Plus,
     Neg,
     BitNot,
 }
@@ -268,6 +269,7 @@ pub enum ExprKind {
         operand: Operand,
         target: Box<Expr>,
         value: Box<Expr>,
+        dependent: bool,
     },
     IncDec {
         target: Box<Expr>,
@@ -435,6 +437,20 @@ impl Expr {
 
     pub fn is_noop_cast(&self) -> bool {
         matches!(self.kind, ExprKind::CheckCast(_)) && self.literal
+    }
+
+    pub fn symbol_operand(&self) -> Option<&Expr> {
+        let (ExprKind::Unary { operand, .. } | ExprKind::Not(operand)) = &self.kind else {
+            return None;
+        };
+        let mut e = self.literal.then_some(&**operand)?;
+        while let ExprKind::Convert { expr, .. }
+        | ExprKind::Unbox { expr, .. }
+        | ExprKind::CheckCast(expr) = &e.kind
+        {
+            e = expr;
+        }
+        Some(e)
     }
 }
 

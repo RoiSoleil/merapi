@@ -3278,6 +3278,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 let p = prim(&e.ty).unwrap_or(PrimitiveType::Int);
                 let vt = self.vt(&e.ty);
                 match op {
+                    UnaryOp::Plus => {}
                     UnaryOp::Neg => {
                         let o = match p {
                             PrimitiveType::Long => Opcode::Lneg,
@@ -3752,6 +3753,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 operand,
                 target,
                 value,
+                ..
             } => {
                 if *operand == Operand::String
                     && (self.opts.major_version < 53 || self.opts.string_concat_inline)

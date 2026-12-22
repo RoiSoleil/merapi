@@ -103,6 +103,39 @@ fn boxed_prim(descriptor: Symbol) -> Option<PrimitiveType> {
     })
 }
 
+pub(crate) fn combined(
+    op: BinaryOp,
+    operand: Operand,
+    read: Expr,
+    value: Expr,
+    ty: Type,
+    pos: TextSize,
+) -> Expr {
+    let Operand::Prim(p) = operand else {
+        let mut parts = vec![read];
+        match value.kind {
+            ExprKind::StringConcat(inner) if value.constant.is_none() => parts.extend(inner),
+            kind => parts.push(Expr { kind, ..value }),
+        }
+        return Expr::new(ExprKind::StringConcat(parts), ty, pos);
+    };
+    let field = match ty {
+        Type::Primitive(field) => field,
+        _ => p,
+    };
+    let binary = Expr::new(
+        ExprKind::Binary {
+            op,
+            operand: p,
+            lhs: Box::new(crate::attr::convert_prim(read, field, p)),
+            rhs: Box::new(value),
+        },
+        Type::Primitive(p),
+        pos,
+    );
+    crate::attr::convert_prim(binary, p, field)
+}
+
 pub(crate) fn compound_param(op: BinaryOp, operand: Operand, long_count: bool) -> Type {
     match (op, operand) {
         (_, Operand::String) => Type::Error,
@@ -490,12 +523,15 @@ impl Scan<'_> {
                 value,
                 op,
                 operand,
+                dependent,
             } => {
                 if let Some(k) = self.target_key(target) {
                     let view = view_of(self.env.model, &e.ty, k.member.descriptor);
                     let split = match view {
-                        View::Same | View::Erased(None) => false,
-                        View::Boxed(_) | View::Erased(Some(_)) => *operand != Operand::String,
+                        View::Same | View::Erased(None) => *dependent,
+                        View::Boxed(_) | View::Erased(Some(_)) => {
+                            *dependent || *operand != Operand::String
+                        }
                     };
                     if split {
                         self.found
@@ -1100,12 +1136,26 @@ impl Rewrite<'_> {
                 operand,
                 target,
                 value,
+                dependent,
             } => {
                 let (k, recv, fty, target) = self.split(*target);
                 let view = k.map_or(View::Same, |k| {
                     view_of(self.model, &ty, k.member.descriptor)
                 });
                 match k {
+                    Some(k) if dependent && matches!(view, View::Same | View::Erased(None)) => {
+                        let erased = view != View::Same;
+                        let as_view = |e: Expr| if erased { cast(e, ty.clone()) } else { e };
+                        let (store, recv) = self.once(recv);
+                        let mut v = *value;
+                        self.expr(&mut v);
+                        let read = self.invoke(k.at(pos, 1), DEREF, recv.clone(), fty.clone(), pos);
+                        let sum = combined(op, operand, as_view(read), v, ty.clone(), pos);
+                        let mut args = recv;
+                        args.push(sum);
+                        let update = self.invoke(k.at(pos, 0), ASSIGN, args, fty, pos);
+                        keep_annos(seq(store, as_view(update)), annos)
+                    }
                     Some(k)
                         if matches!(view, View::Boxed(_) | View::Erased(Some(_)))
                             && operand != Operand::String =>
@@ -1160,6 +1210,7 @@ impl Rewrite<'_> {
                                 ExprKind::CompoundAssign {
                                     op,
                                     operand,
+                                    dependent,
                                     target: Box::new(t),
                                     value: Box::new(v),
                                 },
@@ -1422,6 +1473,7 @@ fn accessor_body(model: &Model, a: &Accessor, pos: TextSize) -> MethodUnit {
                 ExprKind::CompoundAssign {
                     op,
                     operand,
+                    dependent: false,
                     target: Box::new(target),
                     value: Box::new(count),
                 },

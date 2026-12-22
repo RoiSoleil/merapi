@@ -8116,6 +8116,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Some(operand) = operand else {
             return Expr::error(pos);
         };
+        let symbol_operand = matches!(
+            crate::lambda::strip_parens(&operand),
+            ast::Expr::NameExpr(_) | ast::Expr::FieldAccess(_)
+        );
         let v = self.value(&operand);
         if op == Some(BANG) {
             self.bindings = self.take_bindings().negate();
@@ -8151,6 +8155,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .map(|b| Const::Int(b ^ 1));
             let mut e = Expr::new(ExprKind::Not(Box::new(v)), bool_ty(), pos);
             e.constant = constant;
+            e.literal = symbol_operand;
             return e;
         }
         let Some(prim) = self.numeric_of(&v.ty) else {
@@ -8161,16 +8166,17 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let promoted = unary_promote(prim);
         let ty = Type::Primitive(promoted);
+        let symbol_operand = symbol_operand && v.constant.is_none();
         let v = self.coerce(v, &ty);
-        if op == Some(PLUS) {
+        if op == Some(PLUS) && !symbol_operand {
             let mut v = v;
             v.pos = pos;
             return v;
         }
-        let uop = if op == Some(MINUS) {
-            UnaryOp::Neg
-        } else {
-            UnaryOp::BitNot
+        let uop = match op {
+            Some(PLUS) => UnaryOp::Plus,
+            Some(MINUS) => UnaryOp::Neg,
+            _ => UnaryOp::BitNot,
         };
         let constant = v.constant.as_ref().and_then(|c| constfold::unary(uop, c));
         let mut e = Expr::new(
@@ -8182,6 +8188,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             pos,
         );
         e.constant = constant;
+        e.literal = symbol_operand;
         e
     }
 
@@ -9260,6 +9267,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 operand,
                 target: Box::new(target),
                 value: Box::new(value),
+                dependent: false,
             },
             ty,
             pos,

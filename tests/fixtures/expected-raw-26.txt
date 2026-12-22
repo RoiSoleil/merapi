@@ -43,6 +43,9 @@ basic/cast-primitive-to-reference
 basic/chars
 basic/class-annotation-scope
 basic/class-rules
+basic/compound-assignment-operand-writes-target
+basic/compound-assignment-operand-writes-target-release8
+basic/compound-assignment-unary-operand-names-target
 basic/compound-concat-reference
 basic/compound-type-variable
 basic/compound-type-variable-access

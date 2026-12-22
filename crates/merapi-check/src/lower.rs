@@ -117,6 +117,7 @@ struct Ctx<'c> {
     frame: u32,
     outer_param: Option<LocalId>,
     captured_params: &'c [(u32, LocalId, LocalId)],
+    units: &'c [ClassUnit],
 }
 
 struct Access {
@@ -483,6 +484,122 @@ impl Rewriter<'_> {
         target.owner
     }
 
+    #[inline(never)]
+    fn mark_dependent(&self, ctx: &Ctx<'_>, e: &mut Expr) {
+        if let ExprKind::CompoundAssign {
+            target,
+            value,
+            dependent,
+            ..
+        } = &mut e.kind
+            && value.constant.is_none()
+            && !matches!(value.kind, ExprKind::Local(_) | ExprKind::Field { .. })
+            && let Some(field) = self.written_field(target)
+        {
+            *dependent = self.writes(ctx, value, field);
+        }
+        if let ExprKind::CompoundAssign {
+            op,
+            operand,
+            target,
+            value,
+            dependent: true,
+        } = &mut e.kind
+            && (target.ty.is_primitive() || *operand == Operand::String)
+            && self.qualified_super_target(target).is_some()
+        {
+            let nothing = || Expr::new(ExprKind::Null, Type::Null, e.pos);
+            let target = std::mem::replace(&mut **target, nothing());
+            let value = std::mem::replace(&mut **value, nothing());
+            let sum =
+                crate::access::combined(*op, *operand, target.clone(), value, e.ty.clone(), e.pos);
+            e.kind = ExprKind::Assign {
+                target: Box::new(target),
+                value: Box::new(sum),
+            };
+        }
+    }
+
+    fn written_field(&self, target: &Expr) -> Option<(ClassId, Symbol)> {
+        match &target.kind {
+            ExprKind::Field { field, .. } | ExprKind::StaticField { field, .. } => {
+                Some((self.declaring_owner(field, false), field.name))
+            }
+            ExprKind::Seq { then, .. } => self.written_field(then),
+            _ => None,
+        }
+    }
+
+    fn writes(&self, ctx: &Ctx<'_>, e: &Expr, field: (ClassId, Symbol)) -> bool {
+        let stmts = |list: &[Stmt]| list.iter().any(|s| self.stmt_writes(ctx, s, field));
+        if e.symbol_operand().and_then(|x| self.written_field(x)) == Some(field) {
+            return true;
+        }
+        match &e.kind {
+            ExprKind::CompoundAssign { target, .. } | ExprKind::IncDec { target, .. }
+                if self.written_field(target) == Some(field) =>
+            {
+                true
+            }
+            ExprKind::New { class, args, .. } => {
+                args.iter().any(|a| self.writes(ctx, a, field))
+                    || self
+                        .model
+                        .complete(*class)
+                        .is_ok_and(|i| matches!(i.nesting, merapi_model::Nesting::Anonymous { .. }))
+                        && self.class_writes(ctx, *class, field)
+            }
+            ExprKind::Lambda(l) => !self.lambdas_before_lower && stmts(&l.body.stmts),
+            ExprKind::Let { stmts: list, expr } => stmts(list) || self.writes(ctx, expr, field),
+            ExprKind::Switch(sw) => {
+                self.writes(ctx, &sw.selector, field)
+                    || sw.cases.iter().any(|c| {
+                        c.guard.as_ref().is_some_and(|g| self.writes(ctx, g, field))
+                            || stmts(&c.stmts)
+                    })
+            }
+            _ => {
+                let mut found = false;
+                e.for_each_child(&mut |c| found = found || self.writes(ctx, c, field));
+                found
+            }
+        }
+    }
+
+    fn stmt_writes(&self, ctx: &Ctx<'_>, s: &Stmt, field: (ClassId, Symbol)) -> bool {
+        if let StmtKind::LocalClass { class, .. } = s.kind {
+            return self.class_writes(ctx, class, field);
+        }
+        s.parts().into_iter().any(|part| match part {
+            crate::walk::Part::Expr(e) => self.writes(ctx, e, field),
+            crate::walk::Part::Stmt(s) => self.stmt_writes(ctx, s, field),
+        })
+    }
+
+    fn class_writes(&self, ctx: &Ctx<'_>, class: ClassId, field: (ClassId, Symbol)) -> bool {
+        let Some(&unit) = self.index.get(&class) else {
+            return false;
+        };
+        let stmts = |list: &[Stmt]| list.iter().any(|s| self.stmt_writes(ctx, s, field));
+        let unit = &ctx.units[unit];
+        unit.initializers.iter().any(|init| match init {
+            Initializer::Field { value, .. } => self.writes(ctx, value, field),
+            Initializer::Block { body, .. } => stmts(&body.stmts),
+        }) || unit
+            .methods
+            .iter()
+            .filter_map(|m| m.body.as_ref())
+            .any(|b| stmts(&b.stmts))
+            || ctx.units.iter().any(|u| {
+                u.nest.outer == Some(class)
+                    && self
+                        .model
+                        .complete(u.class)
+                        .is_ok_and(|i| matches!(i.nesting, merapi_model::Nesting::Member { .. }))
+                    && self.class_writes(ctx, u.class, field)
+            })
+    }
+
     fn qualified_super_field(&self, e: &Expr) -> Option<(ClassId, usize, MemberRef)> {
         let ExprKind::Field {
             receiver,
@@ -770,9 +887,7 @@ impl Rewriter<'_> {
             self.expr(ctx, &mut v);
             let ty = match kind {
                 AccessKind::Compound(op, operand, long) => {
-                    if long
-                        && let ExprKind::Convert { expr, .. } = v.kind
-                    {
+                    if long && let ExprKind::Convert { expr, .. } = v.kind {
                         v = *expr;
                     }
                     match crate::access::compound_param(op, operand, long) {
@@ -1114,12 +1229,16 @@ impl Rewriter<'_> {
             e.ty = ty;
             return;
         }
+        if matches!(e.kind, ExprKind::CompoundAssign { .. }) {
+            self.mark_dependent(ctx, e);
+        }
         let boxed_write = match &e.kind {
             ExprKind::CompoundAssign {
                 op,
                 operand: Operand::Prim(p),
                 target,
                 value,
+                ..
             } if !target.ty.is_primitive() && self.qualified_super_target(target).is_some() => {
                 unboxed_prim(self.model, &target.ty).map(|field_prim| {
                     self.boxed_qualified_assign(
@@ -1294,6 +1413,7 @@ impl Rewriter<'_> {
                 operand,
                 target,
                 value,
+                ..
             } => self.qualified_super_target(target).map(|t| {
                 let long = crate::access::long_count(*op, value);
                 let code = crate::access::compound_code(*op, *operand, long) + 1;
@@ -2082,7 +2202,7 @@ pub fn lower_nest(
         rw.ctor_extra[c] = caps.iter().map(|v| v.ty.clone()).collect();
     }
     for c in 0..units.len() {
-        let unit = &mut units[c];
+        let unit = &units[c];
         if !rw.pruned.is_empty() {
             if unit.nest.outer.is_some_and(|o| rw.pruned.contains(&o)) {
                 rw.pruned.insert(unit.class);
@@ -2091,7 +2211,11 @@ pub fn lower_nest(
                 continue;
             }
         }
-        for (ii, init) in unit.initializers.iter_mut().enumerate() {
+        let decl_pos = unit.decl_pos;
+        let mut initializers = std::mem::take(&mut units[c].initializers);
+        let mut methods = std::mem::take(&mut units[c].methods);
+        let mut proxies = Vec::new();
+        for (ii, init) in initializers.iter_mut().enumerate() {
             let (frame, locals) = match init {
                 Initializer::Field { frame, locals, .. }
                 | Initializer::Block { frame, locals, .. } => (*frame, locals),
@@ -2101,6 +2225,7 @@ pub fn lower_nest(
                 frame,
                 outer_param: None,
                 captured_params: &[],
+                units,
             };
             rw.alias_base = locals.len() as u32;
             rw.aliases.clear();
@@ -2116,19 +2241,17 @@ pub fn lower_nest(
                 locals.push(LocalVar {
                     name: a.name,
                     ty: a.ty,
-                    pos: unit.decl_pos,
+                    pos: decl_pos,
                     synthetic: true,
                     is_final: true,
                     kind: VarKind::Local,
                     annos: Vec::new(),
                     decl_annos: Vec::new(),
                 });
-                unit.nest
-                    .lambda_proxies
-                    .push((usize::MAX - ii, id, a.proxy));
+                proxies.push((usize::MAX - ii, id, a.proxy));
             }
         }
-        for (mi, m) in unit.methods.iter_mut().enumerate() {
+        for (mi, m) in methods.iter_mut().enumerate() {
             let found = ctor_params[c].iter().find(|(i, _, _)| *i == mi);
             let (outer_param, cps): (Option<LocalId>, &[(u32, LocalId, LocalId)]) = match found {
                 Some((_, o, cps)) => (*o, cps.as_slice()),
@@ -2139,6 +2262,7 @@ pub fn lower_nest(
                 frame: m.frame,
                 outer_param,
                 captured_params: cps,
+                units,
             };
             rw.alias_base = m.locals.len() as u32;
             rw.aliases.clear();
@@ -2157,9 +2281,13 @@ pub fn lower_nest(
                     annos: Vec::new(),
                     decl_annos: Vec::new(),
                 });
-                unit.nest.lambda_proxies.push((mi, id, a.proxy));
+                proxies.push((mi, id, a.proxy));
             }
         }
+        let unit = &mut units[c];
+        unit.initializers = initializers;
+        unit.methods = methods;
+        unit.nest.lambda_proxies.extend(proxies);
     }
     let optimize = major_version >= 62;
     let null_check = major_version >= 69;
@@ -2474,6 +2602,7 @@ pub fn lower_nest(
                     ExprKind::CompoundAssign {
                         op,
                         operand,
+                        dependent: false,
                         target: static_stored(),
                         value: count(long),
                     },
@@ -2518,6 +2647,7 @@ pub fn lower_nest(
                     ExprKind::CompoundAssign {
                         op,
                         operand,
+                        dependent: false,
                         target: stored(receiver),
                         value: count(long),
                     },
