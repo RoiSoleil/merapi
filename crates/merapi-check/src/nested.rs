@@ -2139,7 +2139,21 @@ impl<'a> Attr<'a, '_> {
             return (Type::Error, false);
         };
         let name = ast::token_name(&tok).to_string();
-        let Some(class) = self.scope.member_type(owner, &name) else {
+        let found = self.unambiguous_member_type(owner, &name, |cx| {
+            if cx.syms().ecj {
+                let site = cx.types().display(&q.ty);
+                (
+                    format!("{site}.{name}"),
+                    Span::new(cx.cx.file, tok.text_range()),
+                )
+            } else {
+                (name.clone(), cx.span_of(ct.syntax()))
+            }
+        });
+        let Ok(found) = found else {
+            return (Type::Error, false);
+        };
+        let Some(class) = found else {
             let location = self.types().location(owner);
             self.error(
                 messages::CANT_RESOLVE_TYPE,

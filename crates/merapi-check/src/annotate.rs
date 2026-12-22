@@ -417,11 +417,11 @@ impl Attr<'_, '_> {
             self.scope.lookup_type(&segments[0], a.syntax())
         {
             let at = node_span(file, first, name.syntax());
-            let args = self
+            let (key, args) = self
                 .cx
                 .sources
-                .ambiguity_args(self.model(), &segments[0], c1, c2);
-            self.error(messages::REF_AMBIGUOUS, at, &args);
+                .type_ambiguity(self.model(), &segments[0], c1, c2);
+            self.error(key, at, &args);
             return None;
         }
         if segments.len() == 1 {

@@ -4297,6 +4297,9 @@ impl Sources {
                         .package_name(model.class_package(outer))
                         .as_str()
                         .replace('/', ".");
+                    if self.syms.raw {
+                        return (format!("{kind} {qualified}"), outer_name);
+                    }
                     outer_name
                         .strip_prefix(&format!("{package}."))
                         .unwrap_or(&outer_name)
@@ -8408,6 +8411,13 @@ fn type_param_named(node: &SyntaxNode, name: &str) -> bool {
     false
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum MemberType {
+    NotFound,
+    Found(ClassId),
+    Ambiguous(ClassId, ClassId),
+}
+
 struct MemberVisit {
     items: [std::mem::MaybeUninit<ClassId>; 65],
     len: usize,
@@ -8493,6 +8503,172 @@ impl Sources {
             depth += 1;
         }
         true
+    }
+
+    fn supertypes_of(&self, model: &Model, c: ClassId, f: &mut dyn FnMut(ClassId)) {
+        let Some(i) = self.class_index(c) else {
+            if let Ok(info) = model.complete(c) {
+                info.supertype_ids().for_each(f);
+            }
+            return;
+        };
+        if self.entering(i) {
+            return;
+        }
+        let class = &self.classes()[i];
+        if class.supers.get().is_none() {
+            if class.kind == NestKind::Anonymous && class.anon_info().is_none() {
+                if let Some(sup) = self.anon_type_super(i).and_then(|sup| sup.class_id()) {
+                    f(sup);
+                }
+                return;
+            }
+            if IMPORTS.with(|s| s.borrow().contains(&self.supers_key(class.file))) {
+                return;
+            }
+        }
+        let s = self.supers(model, i);
+        s.superclass
+            .iter()
+            .chain(s.interfaces.iter())
+            .filter_map(Type::class_id)
+            .for_each(f);
+    }
+
+    fn direct_member_type(&self, model: &Model, owner: ClassId, name: Symbol) -> Option<ClassId> {
+        match self.class_index(owner) {
+            Some(i) => self.member_classes_named(i, name),
+            None => {
+                let info = model.complete(owner).ok()?;
+                info.member_classes
+                    .iter()
+                    .zip(info.member_names.iter())
+                    .find(|(_, n)| **n == Some(name))
+                    .map(|(c, _)| *c)
+            }
+        }
+    }
+
+    fn inherited_member_type(
+        &self,
+        model: &Model,
+        site: ClassId,
+        owner: ClassId,
+        name: Symbol,
+        accessible: &dyn Fn(ClassId) -> bool,
+        visited: &mut Vec<(ClassId, MemberType)>,
+    ) -> MemberType {
+        let mut best = MemberType::NotFound;
+        self.supertypes_of(model, owner, &mut |sup| {
+            if matches!(best, MemberType::Ambiguous(..)) || visited.len() > 512 {
+                return;
+            }
+            let known = visited.iter().find(|(c, _)| *c == sup).map(|(_, m)| *m);
+            let found = known.unwrap_or_else(|| {
+                let slot = visited.len();
+                visited.push((sup, MemberType::NotFound));
+                let found = match self.direct_member_type(model, sup, name) {
+                    Some(c) => {
+                        let inherited = self.type_access_flags(model, c).is_some_and(|f| {
+                            f.intersects(Flags(Flags::PUBLIC.0 | Flags::PROTECTED.0))
+                                || !f.contains(Flags::PRIVATE)
+                                    && self.package_member_inherited(model, site, sup)
+                        });
+                        if inherited && accessible(c) {
+                            MemberType::Found(c)
+                        } else {
+                            MemberType::NotFound
+                        }
+                    }
+                    None => self.inherited_member_type(model, site, sup, name, accessible, visited),
+                };
+                visited[slot].1 = found;
+                found
+            });
+            best = match (best, found) {
+                (MemberType::Found(a), MemberType::Found(b)) if a != b => {
+                    MemberType::Ambiguous(a, b)
+                }
+                (MemberType::Found(a), MemberType::Ambiguous(b, _)) if self.options.ecj.active => {
+                    MemberType::Ambiguous(a, b)
+                }
+                (MemberType::NotFound, other) => other,
+                (current, _) => current,
+            };
+        });
+        best
+    }
+
+    #[inline]
+    pub(crate) fn checked_member_type(
+        &self,
+        model: &Model,
+        owner: ClassId,
+        name: Symbol,
+        immediate: bool,
+        accessible: &dyn Fn(ClassId) -> bool,
+    ) -> MemberType {
+        let mut visit = MemberVisit::new();
+        let Some(c) = self.member_type_in(model, owner, name, &mut visit, immediate) else {
+            return MemberType::NotFound;
+        };
+        if visit.len() == 1 {
+            return MemberType::Found(c);
+        }
+        self.unique_member_type(model, owner, name, c, accessible)
+    }
+
+    #[inline(never)]
+    fn unique_member_type(
+        &self,
+        model: &Model,
+        owner: ClassId,
+        name: Symbol,
+        first: ClassId,
+        accessible: &dyn Fn(ClassId) -> bool,
+    ) -> MemberType {
+        let search = |accessible: &dyn Fn(ClassId) -> bool| {
+            let mut visited = vec![(owner, MemberType::NotFound)];
+            self.inherited_member_type(model, owner, owner, name, accessible, &mut visited)
+        };
+        match search(&|_| true) {
+            MemberType::Ambiguous(..) => match search(accessible) {
+                MemberType::NotFound => MemberType::Found(first),
+                found => found,
+            },
+            _ => MemberType::Found(first),
+        }
+    }
+
+    pub(crate) fn type_ambiguity(
+        &self,
+        model: &Model,
+        shown: &str,
+        a: ClassId,
+        b: ClassId,
+    ) -> (merapi_diag::MessageKey, Vec<String>) {
+        if self.options.ecj.active {
+            return (messages::AMBIGUOUS_TYPE, vec![shown.to_string()]);
+        }
+        let name = shown.rsplit('.').next().unwrap_or(shown);
+        (
+            messages::REF_AMBIGUOUS,
+            self.ambiguity_args(model, name, a, b),
+        )
+    }
+
+    fn type_ambiguity_error(
+        &self,
+        model: &Model,
+        shown: &str,
+        a: ClassId,
+        b: ClassId,
+        at: Span,
+    ) -> Diagnostic {
+        let (key, args) = self.type_ambiguity(model, shown, a, b);
+        args.into_iter()
+            .fold(Diagnostic::error(key), Diagnostic::arg)
+            .at(at)
     }
 
     fn member_type_in(
@@ -8973,19 +9149,21 @@ impl TypeScope<'_> {
                     {
                         return Lookup::TypeVar(v, static_only);
                     }
-                    let found = member.or_else(|| {
-                        if in_base {
-                            None
-                        } else {
-                            sources.member_type_in(
-                                self.model,
-                                class.id,
-                                sym,
-                                &mut MemberVisit::new(),
-                                false,
-                            )
-                        }
-                    });
+                    let found = match member {
+                        Some(c) => Some(c),
+                        None if in_base => None,
+                        None => match sources.checked_member_type(
+                            self.model,
+                            class.id,
+                            sym,
+                            false,
+                            &|c| self.member_class_accessible(c),
+                        ) {
+                            MemberType::Ambiguous(a, b) => return Lookup::Ambiguous(a, b),
+                            MemberType::Found(c) => Some(c),
+                            MemberType::NotFound => None,
+                        },
+                    };
                     if let Some(c) = found {
                         if static_only
                             && !annotation_static
@@ -9008,14 +9186,14 @@ impl TypeScope<'_> {
             }
             prev = anc;
         }
-        self.global_type_sym(name, sym)
+        self.global_type_sym(name, sym, Some(node))
     }
 
     fn global_type(&self, name: &str) -> Lookup {
-        self.global_type_sym(name, Symbol::intern(name))
+        self.global_type_sym(name, Symbol::intern(name), None)
     }
 
-    fn global_type_sym(&self, name: &str, sym: Symbol) -> Lookup {
+    fn global_type_sym(&self, name: &str, sym: Symbol, node: Option<&SyntaxNode>) -> Lookup {
         let scope = self.sources.scope(self.model, self.file_index);
         let used = |key: crate::unused::ImportUse| {
             let file = self.file_id();
@@ -9045,17 +9223,21 @@ impl TypeScope<'_> {
             .map(Vec::as_slice)
             .unwrap_or(&[])
         {
-            if let Some(c) = self.sources.find_member_type(self.model, owner, name)
-                && self.sources.static_member_type(self.model, c)
-                && self.sources.import_accessible(
-                    self.model,
-                    c,
-                    self.sources.files[self.file_index].package,
-                    self.sources.files[self.file_index].module,
-                )
-            {
-                used(crate::unused::ImportUse::Static(owner, Some(sym)));
-                return Lookup::Found(c);
+            match self.static_imported_type(owner, sym) {
+                MemberType::Found(c)
+                    if self.sources.static_member_type(self.model, c)
+                        && self.sources.import_accessible(
+                            self.model,
+                            c,
+                            self.sources.files[self.file_index].package,
+                            self.sources.files[self.file_index].module,
+                        ) =>
+                {
+                    used(crate::unused::ImportUse::Static(owner, Some(sym)));
+                    return Lookup::Found(c);
+                }
+                MemberType::Ambiguous(a, b) => return Self::ambiguous_import(a, b, node),
+                _ => {}
             }
         }
         let package = self.sources.files[self.file_index].package;
@@ -9093,9 +9275,13 @@ impl TypeScope<'_> {
         let mut found: Option<ClassId> = None;
         for &(is_static, i) in &scope.star_order {
             let candidate = if is_static {
-                self.sources
-                    .find_member_type(self.model, scope.static_on_demand[i], name)
-                    .filter(|c| self.sources.static_member_type(self.model, *c))
+                match self.static_imported_type(scope.static_on_demand[i], sym) {
+                    MemberType::Ambiguous(a, b) => return Self::ambiguous_import(a, b, node),
+                    MemberType::Found(c) if self.sources.static_member_type(self.model, c) => {
+                        Some(c)
+                    }
+                    _ => None,
+                }
             } else {
                 let p = &scope.on_demand[i];
                 match find(p.as_str()) {
@@ -9158,6 +9344,50 @@ impl TypeScope<'_> {
 
     pub fn member_type(&self, owner: ClassId, name: &str) -> Option<ClassId> {
         self.sources.find_member_type(self.model, owner, name)
+    }
+
+    pub(crate) fn checked_member_type(&self, owner: ClassId, name: &str) -> MemberType {
+        self.sources
+            .checked_member_type(self.model, owner, Symbol::intern(name), true, &|c| {
+                self.member_class_accessible(c)
+            })
+    }
+
+    fn static_imported_type(&self, owner: ClassId, name: Symbol) -> MemberType {
+        let file = &self.sources.files[self.file_index];
+        self.sources
+            .checked_member_type(self.model, owner, name, true, &|c| {
+                self.sources.static_member_type(self.model, c)
+                    && self
+                        .sources
+                        .import_accessible(self.model, c, file.package, file.module)
+            })
+    }
+
+    fn ambiguous_import(a: ClassId, b: ClassId, node: Option<&SyntaxNode>) -> Lookup {
+        let entered = node.is_some_and(|n| {
+            n.ancestors()
+                .any(|n| matches!(n.kind(), BLOCK | VARIABLE_DECLARATOR))
+        });
+        if entered {
+            Lookup::Ambiguous(a, b)
+        } else {
+            Lookup::Ambiguous(b, a)
+        }
+    }
+
+    fn member_class_accessible(&self, c: ClassId) -> bool {
+        let Some(flags) = self.sources.type_access_flags(self.model, c) else {
+            return true;
+        };
+        if flags.contains(Flags::PUBLIC) || self.same_package_class(c) {
+            return true;
+        }
+        flags.contains(Flags::PROTECTED)
+            && self
+                .sources
+                .outer_class(self.model, c)
+                .is_some_and(|o| self.protected_type_accessible(o))
     }
 
     fn record_member_type_use(&self, found: ClassId, node: &SyntaxNode) {
@@ -9501,6 +9731,26 @@ impl TypeScope<'_> {
             messages::CLASS_NOT_PUBLIC
         };
         Some(Diagnostic::error(key).arg(symbol).arg(location).at(at))
+    }
+
+    fn ambiguous_member_type(
+        &self,
+        ct: &ast::ClassType,
+        a: ClassId,
+        b: ClassId,
+        at: Span,
+    ) -> Diagnostic {
+        let at = if self.sources.options.ecj.active {
+            span(
+                self.file_id(),
+                Self::class_type_span_start(ct),
+                Self::class_type_name_end(ct),
+            )
+        } else {
+            at
+        };
+        self.sources
+            .type_ambiguity_error(self.model, &Self::qualified_type_name(ct), a, b, at)
     }
 
     fn member_type_access_error(
@@ -9856,10 +10106,15 @@ impl TypeScope<'_> {
             let Some(owner) = outer.class_id() else {
                 continue;
             };
-            if let Some(next) = self.member_type(owner, name)
-                && !out.iter().any(|(class, _)| *class == next)
-            {
-                out.push((next, outer.clone()));
+            let found = match self.checked_member_type(owner, name) {
+                MemberType::NotFound => [None, None],
+                MemberType::Found(c) => [Some(c), None],
+                MemberType::Ambiguous(a, b) => [Some(a), Some(b)],
+            };
+            for next in found.into_iter().flatten() {
+                if !out.iter().any(|(class, _)| *class == next) {
+                    out.push((next, outer.clone()));
+                }
             }
         }
         out
@@ -12174,7 +12429,19 @@ impl TypeScope<'_> {
                         None => (Type::Error, false),
                     };
                 };
-                match self.member_type(owner, name) {
+                let member = match self.checked_member_type(owner, name) {
+                    MemberType::NotFound => None,
+                    MemberType::Found(c) => Some(c),
+                    MemberType::Ambiguous(a, b) => {
+                        let start = first_token(ct.syntax(), DOT)
+                            .map_or_else(|| tok.range.start(), |d| d.text_range().start());
+                        let at = span(self.file_id(), start, ct.syntax().text_range().end());
+                        diagnostics.push(self.ambiguous_member_type(ct, a, b, at));
+                        self.resolve_javac_error_args(ct, diagnostics, strip_args);
+                        return (Type::Error, false);
+                    }
+                };
+                match member {
                     Some(c) if is_bad_class_file(self.model, c) => {
                         self.record_member_type_use(c, ct.syntax());
                         c
@@ -12825,16 +13092,12 @@ impl TypeScope<'_> {
                 }
                 Lookup::Found(c) => TypeOrPackage::Type(c),
                 Lookup::Erroneous => TypeOrPackage::Missing,
-                Lookup::Ambiguous(..) | Lookup::NotFound if allow_package => {
-                    TypeOrPackage::Package(name.to_string())
-                }
+                Lookup::NotFound if allow_package => TypeOrPackage::Package(name.to_string()),
                 Lookup::Ambiguous(a, b) => {
-                    let d = self
-                        .sources
-                        .ambiguity_args(self.model, name, a, b)
-                        .into_iter()
-                        .fold(Diagnostic::error(messages::REF_AMBIGUOUS), Diagnostic::arg);
-                    diagnostics.push(d.at(name_span));
+                    diagnostics.push(
+                        self.sources
+                            .type_ambiguity_error(self.model, name, a, b, name_span),
+                    );
                     TypeOrPackage::Missing
                 }
                 _ => {
@@ -12860,7 +13123,14 @@ impl TypeScope<'_> {
                         TypeOrPackage::Missing
                     }
                     TypeOrPackage::Type(owner) => {
-                        let found = self.member_type(owner, name);
+                        let found = match self.checked_member_type(owner, name) {
+                            MemberType::NotFound => None,
+                            MemberType::Found(c) => Some(c),
+                            MemberType::Ambiguous(a, b) => {
+                                diagnostics.push(self.ambiguous_member_type(ct, a, b, at));
+                                return TypeOrPackage::Missing;
+                            }
+                        };
                         if let Some(c) = found
                             && self.erroneous_applies(c)
                         {

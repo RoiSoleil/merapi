@@ -16,7 +16,7 @@ use merapi_syntax::ast;
 use merapi_syntax::ast::AstNode;
 
 use crate::attr::{Attr, ClassCx};
-use crate::enter::Lookup;
+use crate::enter::{Lookup, MemberType};
 use crate::ir::*;
 use crate::messages;
 use crate::types::prim_widens;
@@ -572,6 +572,50 @@ impl Attr<'_, '_> {
                     && !interface(c)
                     && (flags.contains(Flags::STATIC) || self.types().is_subclass(site, c))
             })
+    }
+
+    pub(crate) fn unambiguous_member_type(
+        &mut self,
+        owner: ClassId,
+        name: &str,
+        at: impl FnOnce(&Self) -> (String, Span),
+    ) -> Result<Option<ClassId>, ()> {
+        match self.cx.scope.checked_member_type(owner, name) {
+            MemberType::NotFound => Ok(None),
+            MemberType::Found(c) => Ok(Some(c)),
+            MemberType::Ambiguous(a, b) => {
+                if !self.constant_only {
+                    let (shown, at) = at(self);
+                    let (key, args) = self.cx.sources.type_ambiguity(self.model(), &shown, a, b);
+                    self.error(key, at, &args);
+                }
+                Err(())
+            }
+        }
+    }
+
+    pub(crate) fn selected_member_type(
+        &mut self,
+        owner: ClassId,
+        site: &SyntaxNode,
+        tok: &SyntaxToken,
+        at: Span,
+    ) -> Result<Option<ClassId>, ()> {
+        let name = ast::token_name(tok);
+        self.unambiguous_member_type(owner, &name, |cx| {
+            if !cx.cx.sources.options.ecj.active {
+                return (name.to_string(), at);
+            }
+            let start = crate::unused::trimmed_range(site).start();
+            let range = merapi_span::TextRange::new(start, tok.text_range().end());
+            let site: String = site
+                .text()
+                .to_string()
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            (format!("{site}.{name}"), Span::new(cx.cx.file, range))
+        })
     }
 
     fn member_type_access_error(&mut self, m: ClassId, owner: ClassId, flags: Flags, at: Span) {
@@ -1512,8 +1556,8 @@ impl Attr<'_, '_> {
                 }
                 Lookup::Found(c) => return Resolved::Type(c),
                 Lookup::Ambiguous(a, b) => {
-                    let args = self.cx.sources.ambiguity_args(model, &name, a, b);
-                    self.error(messages::REF_AMBIGUOUS, at, &args);
+                    let (key, args) = self.cx.sources.type_ambiguity(model, &name, a, b);
+                    self.error(key, at, &args);
                     return Resolved::Error;
                 }
                 Lookup::TypeVar(_, true) => {
@@ -1743,10 +1787,15 @@ impl Attr<'_, '_> {
                     let accessible = model
                         .field(f)
                         .is_some_and(|i| self.accessible(f.class, i.flags, c));
-                    if !accessible
-                        && allow_type
-                        && let Some(m) = self.cx.scope.member_type(c, &name)
-                    {
+                    let member = if !accessible && allow_type {
+                        let Ok(m) = self.selected_member_type(c, site_node, tok, at) else {
+                            return Resolved::Error;
+                        };
+                        m
+                    } else {
+                        None
+                    };
+                    if let Some(m) = member {
                         match self.inaccessible_member_type(m, c) {
                             None => return Resolved::Type(m),
                             Some((owner, flags)) if !self.cx.sources.options.ecj.active => {
@@ -1790,7 +1839,15 @@ impl Attr<'_, '_> {
                     }
                     return Resolved::Value(e);
                 }
-                if allow_type && let Some(m) = self.cx.scope.member_type(c, &name) {
+                let member = if allow_type {
+                    let Ok(m) = self.selected_member_type(c, site_node, tok, at) else {
+                        return Resolved::Error;
+                    };
+                    m
+                } else {
+                    None
+                };
+                if let Some(m) = member {
                     if !self.cx.sources.options.ecj.active
                         && !self.constant_only
                         && crate::enter::is_bad_class_file(model, m)
@@ -1908,12 +1965,14 @@ impl Attr<'_, '_> {
                         ));
                     }
                 }
-                if allow_type
-                    && let Some(m) = bounds
-                        .iter()
-                        .find_map(|&c| self.cx.scope.member_type(c, &name))
-                {
-                    return Resolved::Type(m);
+                if allow_type {
+                    for &c in &bounds {
+                        match self.selected_member_type(c, site_node, tok, at) {
+                            Ok(Some(m)) => return Resolved::Type(m),
+                            Ok(None) => {}
+                            Err(()) => return Resolved::Error,
+                        }
+                    }
                 }
                 if self.cx.sources.options.ecj.active {
                     let name_at = Span::new(self.cx.file, tok.text_range());

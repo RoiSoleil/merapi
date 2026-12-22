@@ -24283,3 +24283,85 @@ fn private_methods_of_superclasses_do_not_hide_interface_methods_like_ecj() {
         ]
     );
 }
+
+#[test]
+fn ambiguous_inherited_member_types_read_like_ecj() {
+    let Some(text) = ecj_files_text(
+        &[
+            (
+                "p/Base.java",
+                "package p;\npublic class Base { public static class T { public static int K; } }\n",
+            ),
+            (
+                "p/Named.java",
+                "package p;\npublic interface Named { class T { public static int K; } }\n",
+            ),
+            (
+                "p/Both.java",
+                "package p;\npublic class Both extends Base implements Named { }\n",
+            ),
+            (
+                "q/Simple.java",
+                "package q;\nclass Simple extends p.Both {\n\tT field;\n\tint k = T.K;\n\tObject o = new T();\n\t@T int annotated;\n}\n",
+            ),
+            (
+                "q/Qualified.java",
+                "package q;\nimport static p.Both.*;\nclass Qualified<X extends p.Both> {\n\tp.Both.T field;\n\tint k = p.Both.T.K;\n\tX.T variable;\n\tT imported;\n}\n",
+            ),
+            (
+                "q/Hides.java",
+                "package q;\nclass Hides extends p.Both {\n\tstatic class T { }\n\tT field;\n}\n",
+            ),
+        ],
+        &["--release", "21"],
+    ) else {
+        return;
+    };
+    assert_eq!(
+        text,
+        r#"----------
+1. ERROR in q/Simple.java (at line 3)
+	T field;
+	^
+The type T is ambiguous
+----------
+2. ERROR in q/Simple.java (at line 4)
+	int k = T.K;
+	        ^
+The type T is ambiguous
+----------
+3. ERROR in q/Simple.java (at line 5)
+	Object o = new T();
+	               ^
+The type T is ambiguous
+----------
+4. ERROR in q/Simple.java (at line 6)
+	@T int annotated;
+	 ^
+The type T is ambiguous
+----------
+----------
+5. ERROR in q/Qualified.java (at line 4)
+	p.Both.T field;
+	^^^^^^^^
+The type p.Both.T is ambiguous
+----------
+6. ERROR in q/Qualified.java (at line 5)
+	int k = p.Both.T.K;
+	        ^^^^^^^^
+The type p.Both.T is ambiguous
+----------
+7. ERROR in q/Qualified.java (at line 6)
+	X.T variable;
+	^^^
+The type X.T is ambiguous
+----------
+8. ERROR in q/Qualified.java (at line 7)
+	T imported;
+	^
+The type T is ambiguous
+----------
+8 problems (8 errors)
+"#
+    );
+}

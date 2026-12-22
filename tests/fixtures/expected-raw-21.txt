@@ -143,6 +143,7 @@ basic/inherited-inner-class-qualified-by-subclass
 basic/inherited-inner-member-type
 basic/inherited-member-shadows-enclosing
 basic/inherited-member-type-access
+basic/inherited-member-type-diamond
 basic/inherited-member-type-outer
 basic/inherited-member-type-owner
 basic/inherited-static-member-of-outer-class
@@ -422,6 +423,7 @@ errors/already-defined
 errors/ambiguous
 errors/ambiguous-arity-scope-order
 errors/ambiguous-functional-args
+errors/ambiguous-inherited-member-type
 errors/ambiguous-methods-in-lookup-order
 errors/ambiguous-static-import-field
 errors/annotated-type-qualifier

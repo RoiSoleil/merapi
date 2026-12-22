@@ -1123,11 +1123,11 @@ impl Attr<'_, '_> {
             crate::enter::Lookup::Found(c) => Qualifier::Class(c),
             crate::enter::Lookup::Ambiguous(a, b) => {
                 let at = self.span_at(first.text_range().start(), node);
-                let args = self
+                let (key, args) = self
                     .cx
                     .sources
-                    .ambiguity_args(self.model(), first.text(), a, b);
-                self.error(messages::REF_AMBIGUOUS, at, &args);
+                    .type_ambiguity(self.model(), first.text(), a, b);
+                self.error(key, at, &args);
                 return None;
             }
             _ if segments.len() > 1 => Qualifier::Package(first.text().to_string()),
@@ -1147,9 +1147,21 @@ impl Attr<'_, '_> {
             let text = segment.text().to_string();
             current = match current {
                 Qualifier::Class(c) => {
-                    match self.cx.sources.find_member_type(self.model(), c, &text) {
-                        Some(m) => Qualifier::Class(m),
-                        None => {
+                    let shown = || {
+                        let names: Vec<&str> = segments[..=i].iter().map(|s| s.text()).collect();
+                        names.join(".")
+                    };
+                    match self.unambiguous_member_type(c, &text, |cx| {
+                        if cx.syms().ecj {
+                            let range = first.text_range().cover(segment.text_range());
+                            (shown(), Span::new(cx.cx.file, range))
+                        } else {
+                            (text.clone(), at)
+                        }
+                    }) {
+                        Err(()) => return None,
+                        Ok(Some(m)) => Qualifier::Class(m),
+                        Ok(None) => {
                             let location = self.cx.sources.location(self.model(), c);
                             self.error(messages::CANT_RESOLVE_TYPE, at, &[text, location]);
                             return None;

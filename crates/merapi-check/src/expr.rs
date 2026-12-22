@@ -1299,9 +1299,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                         Some(Resolved::Type(c))
                     }
                     crate::enter::Lookup::Ambiguous(a, b) => {
-                        let args = self.cx.sources.ambiguity_args(self.model(), &name, a, b);
+                        let (key, args) = self.cx.sources.type_ambiguity(self.model(), &name, a, b);
                         let at = self.span_at(tok.text_range().start(), node);
-                        self.error(messages::REF_AMBIGUOUS, at, &args);
+                        self.error(key, at, &args);
                         Some(Resolved::Error)
                     }
                     crate::enter::Lookup::TypeVar(v, _) => Some(Resolved::TypeVar(v)),
@@ -1312,12 +1312,17 @@ impl<'a, 'c> Attr<'a, 'c> {
             ast::Expr::FieldAccess(f) => {
                 let recv = f.receiver()?;
                 let fname = f.name()?;
-                let name = ast::token_name(&fname);
                 match self.type_named(&recv) {
                     Some(Resolved::Type(c)) => {
-                        let m = self.cx.scope.member_type(c, &name)?;
-                        self.check_class_ref(m, pref(node), node);
-                        Some(Resolved::Type(m))
+                        let at = self.span_at(pref(node), node);
+                        match self.selected_member_type(c, recv.syntax(), &fname, at) {
+                            Ok(None) => None,
+                            Ok(Some(m)) => {
+                                self.check_class_ref(m, pref(node), node);
+                                Some(Resolved::Type(m))
+                            }
+                            Err(()) => Some(Resolved::Error),
+                        }
                     }
                     Some(Resolved::Error) => Some(Resolved::Error),
                     Some(_) => None,
