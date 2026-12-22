@@ -1,4 +1,4 @@
-use merapi_model::{ClassId, PrimitiveType, Type};
+use merapi_model::{ClassId, MethodId, PrimitiveType, Type};
 use merapi_span::{Span, Symbol};
 
 use merapi_syntax::ast::{self, AstNode};
@@ -270,15 +270,11 @@ pub(crate) fn autocloseable_class(
 ) -> Vec<merapi_diag::Diagnostic> {
     let mut attr = Attr::new(cx, false);
     let this = cx.this_type.clone();
-    let Some((owner, thrown)) = attr.close_of(&this, decl_pos) else {
+    let Some(close) = attr.interrupted_close(&this, false) else {
         return Vec::new();
     };
-    let auto = attr.syms().auto_closeable;
-    if owner == auto || !attr.throws_interrupted(&thrown) {
-        return Vec::new();
-    }
     let shown = attr.display(&this);
-    if owner == cx.class {
+    if close.class == cx.class && cx.sources.options.javac >= 26 {
         let pos = members
             .iter()
             .find_map(|m| match m {
@@ -387,23 +383,103 @@ impl Attr<'_, '_> {
         }
     }
 
-    fn close_of(&mut self, ty: &Type, pos: merapi_span::TextSize) -> Option<(ClassId, Vec<Type>)> {
-        let auto = Type::class(self.syms().auto_closeable);
-        if matches!(ty, Type::Error)
-            || !self.types().is_subtype(ty, &auto)
-            || self.types().is_same_type(ty, &auto)
+    fn close_methods(&self, mt: &merapi_types::Types<'_>, site: &Type) -> Vec<MethodId> {
+        use merapi_model::Flags;
+        let mut classes: Vec<ClassId> = Vec::new();
+        let mut current = mt.supertype(site).and_then(|t| t.class_id());
+        if let Some(class) = site.class_id() {
+            current = Some(class);
+        }
+        while let Some(class) = current {
+            classes.push(class);
+            current = self
+                .model()
+                .complete(class)
+                .ok()
+                .and_then(|info| info.superclass_id());
+        }
+        for class in mt.closure(site).iter().filter_map(Type::class_id) {
+            if !classes.contains(&class) {
+                classes.push(class);
+            }
+        }
+        classes
+            .into_iter()
+            .flat_map(|c| {
+                let mut found = self.model().methods_named(c, "close").unwrap_or_default();
+                found.retain(|m| m.class == c);
+                found
+            })
+            .filter(|&m| {
+                self.model().method(m).is_some_and(|info| {
+                    info.params.is_empty()
+                        && !info
+                            .flags
+                            .intersects(Flags(Flags::PRIVATE.0 | Flags::SYNTHETIC.0))
+                })
+            })
+            .collect()
+    }
+
+    fn resolved_close(&self, site: &Type) -> Option<(MethodId, Vec<Type>)> {
+        use merapi_model::Flags;
+        let mt = self.types().mt?;
+        let is_abstract = |m: MethodId| {
+            mt.method_flags(m)
+                .intersects(Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0))
+        };
+        let better = |a: MethodId, b: MethodId| {
+            self.types().is_subclass(a.class, b.class)
+                || !self.types().is_subclass(b.class, a.class) && !is_abstract(a) && is_abstract(b)
+        };
+        let mut best: Vec<MethodId> = Vec::new();
+        for m in self.close_methods(mt, site) {
+            if best.iter().all(|&b| better(m, b)) {
+                best = vec![m];
+            } else if !best.iter().all(|&b| better(b, m)) {
+                best.insert(0, m);
+            }
+        }
+        if best.len() > 1 {
+            best.reverse();
+            best.swap(0, 1);
+            if !best.iter().all(|&m| is_abstract(m)) {
+                return None;
+            }
+        }
+        let mut thrown = best
+            .iter()
+            .map(|&m| mt.method_type(site, m).throws.to_vec());
+        let first = thrown.next()?;
+        Some((
+            best[0],
+            thrown.fold(first, |a, b| mt.intersect_thrown(&a, &b)),
+        ))
+    }
+
+    fn interrupted_close(&self, ty: &Type, use_site: bool) -> Option<MethodId> {
+        use merapi_model::Flags;
+        let mut site = ty.clone();
+        while let (Type::TypeVar(_), Some(mt)) = (&site, self.types().mt) {
+            site = mt.supertype(&site)?;
+        }
+        let auto = self.syms().auto_closeable;
+        if matches!(site, Type::Error)
+            || !self.types().is_subtype(ty, &Type::class(auto))
+            || self.types().is_same_type(ty, &Type::class(auto))
         {
             return None;
         }
-        let class = self.types().erasure(ty).class_id()?;
-        let (cands, _, _) =
-            self.method_candidates_at(pos, crate::resolve::CAPTURE_CLOSE, ty, class, "close", None);
-        match self.select(&cands, &[]) {
-            crate::resolve::Selection::Found(i, _) => {
-                Some((cands[i].owner, cands[i].thrown.to_vec()))
-            }
-            _ => None,
-        }
+        let (close, thrown) = self.resolved_close(&site)?;
+        let overrides = self.types().is_subclass(close.class, auto)
+            || self.cx.sources.options.javac >= 26
+                && self.model().method(close).is_some_and(|info| {
+                    !info
+                        .flags
+                        .intersects(Flags(Flags::ABSTRACT.0 | Flags::DEFAULT.0))
+                });
+        let declared = use_site || close.class != auto || self.cx.sources.options.javac <= 25;
+        (overrides && declared && self.throws_interrupted(&thrown)).then_some(close)
     }
 
     fn throws_interrupted(&self, thrown: &[Type]) -> bool {
@@ -415,9 +491,7 @@ impl Attr<'_, '_> {
     }
 
     pub(crate) fn lint_resource_close(&mut self, ty: &Type, at: Span) {
-        if let Some((_, thrown)) = self.close_of(ty, at.range.start())
-            && self.throws_interrupted(&thrown)
-        {
+        if self.interrupted_close(ty, true).is_some() {
             let shown = self.display(ty);
             self.warn("try", lm::TRY_RESOURCE_THROWS_INTERRUPTED_EXC, at, &[shown]);
         }
