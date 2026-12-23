@@ -30,7 +30,7 @@ enum Storage {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Fingerprint {
+pub struct Fingerprint {
     len: u64,
     modified: Option<SystemTime>,
     created: Option<SystemTime>,
@@ -157,7 +157,12 @@ impl Fingerprint {
         }
     }
 
-    pub(crate) fn of_path(path: &Path) -> Option<Fingerprint> {
+    fn current(file: &File) -> Option<Fingerprint> {
+        let metadata = file.metadata().ok()?;
+        Fingerprint::of_file(file, &metadata)
+    }
+
+    pub fn of_path(path: &Path) -> Option<Fingerprint> {
         #[cfg(unix)]
         {
             std::fs::metadata(path)
@@ -461,10 +466,22 @@ impl Zip {
     }
 
     pub fn open_file(path: &Path) -> Result<Zip> {
+        Zip::open_with_fingerprint(path).map(|(zip, _)| zip)
+    }
+
+    pub fn open_with_fingerprint(path: &Path) -> Result<(Zip, Option<Fingerprint>)> {
         let file = File::open(path).map_err(|e| Error::io(path, e))?;
         let metadata = file.metadata().map_err(|e| Error::io(path, e))?;
+        Zip::from_file(path, file, &metadata)
+    }
+
+    pub fn from_file(
+        path: &Path,
+        file: File,
+        metadata: &std::fs::Metadata,
+    ) -> Result<(Zip, Option<Fingerprint>)> {
         let len = metadata.len();
-        let fingerprint = Fingerprint::of_file(&file, &metadata);
+        let fingerprint = Fingerprint::of_file(&file, metadata);
         let cached = fingerprint.and_then(|fingerprint| {
             zip_cache()
                 .lock()
@@ -473,7 +490,7 @@ impl Zip {
         });
         if let Some(cached) = cached {
             let central_end = cached.central.len();
-            return Ok(Zip {
+            let zip = Zip {
                 path: cached.path,
                 storage: Storage::File {
                     file,
@@ -483,7 +500,8 @@ impl Zip {
                 central_end,
                 base: cached.base,
                 entries_hint: cached.entries,
-            });
+            };
+            return Ok((zip, fingerprint));
         }
         let read = |at: u64, n: usize| {
             let mut buf = vec![0; n];
@@ -495,12 +513,8 @@ impl Zip {
                 .map_err(|e| Error::io(path, e))?,
         );
         let path: Arc<Path> = Arc::from(path);
+        let fingerprint = fingerprint.filter(|&before| Fingerprint::current(&file) == Some(before));
         if let Some(fingerprint) = fingerprint
-            && file
-                .metadata()
-                .ok()
-                .and_then(|metadata| Fingerprint::of_file(&file, &metadata))
-                == Some(fingerprint)
             && let Ok(mut cache) = zip_cache().lock()
         {
             cache.insert(
@@ -512,14 +526,22 @@ impl Zip {
             );
         }
         let central_end = central.len();
-        Ok(Zip {
+        let zip = Zip {
             path,
             storage: Storage::File { file, central },
             central_start: 0,
             central_end,
             base: layout.base,
             entries_hint: layout.entries,
-        })
+        };
+        Ok((zip, fingerprint))
+    }
+
+    pub fn fingerprint(&self) -> Option<Fingerprint> {
+        match &self.storage {
+            Storage::Mapped(_) => None,
+            Storage::File { file, .. } => Fingerprint::current(file),
+        }
     }
 
     pub fn path(&self) -> &Path {

@@ -1,10 +1,11 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::fs::{File, Metadata};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use merapi_jimage::Zip;
+use merapi_jimage::{Fingerprint, Zip};
 use parking_lot::{Mutex, RwLock};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -478,79 +479,6 @@ pub(crate) fn main_attribute(manifest: &[u8], name: &str) -> Option<String> {
     found
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Fingerprint {
-    len: u64,
-    modified: Option<std::time::SystemTime>,
-    created: Option<std::time::SystemTime>,
-    #[cfg(unix)]
-    dev: u64,
-    #[cfg(unix)]
-    ino: u64,
-    #[cfg(unix)]
-    ctime: i64,
-    #[cfg(unix)]
-    ctime_nsec: i64,
-    #[cfg(windows)]
-    identity: merapi_jimage::FileIdentity,
-}
-
-impl Fingerprint {
-    fn of(path: &Path, metadata: &std::fs::Metadata) -> Option<Fingerprint> {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            let _ = path;
-            let dev = metadata.dev();
-            let ino = metadata.ino();
-            let ctime = metadata.ctime();
-            if ino == 0 || ctime == 0 {
-                return None;
-            }
-            Some(Fingerprint {
-                len: metadata.len(),
-                modified: metadata.modified().ok(),
-                created: metadata.created().ok(),
-                dev,
-                ino,
-                ctime,
-                ctime_nsec: metadata.ctime_nsec(),
-            })
-        }
-        #[cfg(windows)]
-        {
-            let _ = metadata;
-            Fingerprint::of_path(path)
-        }
-        #[cfg(not(any(unix, windows)))]
-        {
-            let _ = (path, metadata);
-            None
-        }
-    }
-
-    fn of_path(path: &Path) -> Option<Fingerprint> {
-        #[cfg(windows)]
-        {
-            let file = std::fs::File::open(path).ok()?;
-            let metadata = file.metadata().ok()?;
-            let identity = merapi_jimage::FileIdentity::of(&file)?;
-            Some(Fingerprint {
-                len: metadata.len(),
-                modified: metadata.modified().ok(),
-                created: metadata.created().ok(),
-                identity,
-            })
-        }
-        #[cfg(not(windows))]
-        {
-            std::fs::metadata(path)
-                .ok()
-                .and_then(|metadata| Fingerprint::of(path, &metadata))
-        }
-    }
-}
-
 struct CachedView {
     release: Option<u32>,
     index: Arc<JarIndex>,
@@ -663,12 +591,12 @@ impl JarCache {
         &mut self,
         path: &Path,
         release: Option<u32>,
-        fingerprint: &Fingerprint,
+        fingerprint: Fingerprint,
     ) -> Option<(Arc<JarIndex>, u64)> {
         self.tick = self.tick.wrapping_add(1);
         let tick = self.tick;
         let entry = self.paths.get_mut(path)?;
-        if entry.fingerprint != *fingerprint {
+        if entry.fingerprint != fingerprint {
             if let Some(removed) = self.paths.remove(path) {
                 self.bytes -= removed.bytes;
             }
@@ -781,36 +709,55 @@ fn invalidate_cached(path: &Path) {
     }
 }
 
+#[cfg(windows)]
+fn open_handle(path: &Path) -> Option<(File, Metadata)> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let file = File::options()
+        .read(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+        .ok()?;
+    let metadata = file.metadata().ok()?;
+    Some((file, metadata))
+}
+
+#[cfg(not(windows))]
+fn open_handle(_path: &Path) -> Option<(File, Metadata)> {
+    None
+}
+
 impl Entry {
     pub(crate) fn open(path: &Path, release: Option<u32>) -> Result<Option<Entry>> {
-        let Some(metadata) = std::fs::metadata(path).ok() else {
+        let handle = open_handle(path);
+        let kind = match &handle {
+            Some((_, metadata)) => Some(metadata.file_type()),
+            None => std::fs::metadata(path).ok().map(|m| m.file_type()),
+        };
+        let Some(kind) = kind else {
             invalidate_cached(path);
             return Ok(None);
         };
-        if metadata.file_type().is_dir() {
+        if kind.is_dir() {
             return Ok(Some(Entry::Directory(Directory::new(path.to_path_buf()))));
         }
-        if !metadata.file_type().is_file() {
+        if !kind.is_file() {
             return Ok(None);
         }
-        let fingerprint = Fingerprint::of(path, &metadata);
-        let cached = fingerprint
-            .as_ref()
-            .and_then(|fingerprint| jar_cache().lock().lookup(path, release, fingerprint));
-        let zip = match Zip::open_file(path) {
-            Ok(zip) => zip,
+        let opened = match handle {
+            Some((file, metadata)) => Zip::from_file(path, file, &metadata),
+            None => Zip::open_with_fingerprint(path),
+        };
+        let (zip, fingerprint) = match opened {
+            Ok(opened) => opened,
             Err(e) => {
                 invalidate_cached(path);
                 return Err(Error::io(e.to_string()));
             }
         };
-        let after = fingerprint
-            .as_ref()
-            .and_then(|_| Fingerprint::of_path(path));
-        let stable = fingerprint.is_some() && after == fingerprint;
-        if let Some((index, cache_id)) = cached
-            && stable
-        {
+        let cached = fingerprint
+            .and_then(|fingerprint| jar_cache().lock().lookup(path, release, fingerprint));
+        if let Some((index, cache_id)) = cached {
             return Ok(Some(Entry::Jar(Box::new(Jar {
                 zip,
                 index,
@@ -824,16 +771,12 @@ impl Entry {
                 return Err(error);
             }
         };
-        if stable {
-            let final_fingerprint = Fingerprint::of_path(path);
-            if final_fingerprint == after
-                && let Some(fingerprint) = final_fingerprint
-            {
-                let _ =
-                    jar_cache()
-                        .lock()
-                        .insert_with_id(path, fingerprint, release, index.clone());
-            }
+        if let Some(fingerprint) = fingerprint
+            && zip.fingerprint() == Some(fingerprint)
+        {
+            let _ = jar_cache()
+                .lock()
+                .insert_with_id(path, fingerprint, release, index.clone());
         }
         Ok(Some(Entry::Jar(Box::new(Jar {
             zip,
@@ -1143,6 +1086,75 @@ mod tests {
         assert!(!std::sync::Arc::ptr_eq(&first_index, &third_index));
     }
 
+    #[test]
+    fn jar_index_is_invalidated_when_rewritten_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = stored_jar(dir.path(), "same.jar", &[("p/A.class", b"first")]);
+        for _ in 0..2 {
+            let entry = Entry::open(&path, Some(21)).unwrap().unwrap();
+            assert_eq!(entry.classes("p"), vec!["p/A".to_string()]);
+            assert_eq!(
+                entry.read("p/A").unwrap().as_deref(),
+                Some(b"first".as_slice())
+            );
+        }
+        let before = std::fs::metadata(&path).unwrap();
+        let replacement = stored_jar(dir.path(), "other.jar", &[("p/B.class", b"other")]);
+        let bytes = std::fs::read(&replacement).unwrap();
+        assert_eq!(bytes.len() as u64, before.len());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let mut file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.write_all(&bytes).unwrap();
+        file.set_modified(before.modified().unwrap()).unwrap();
+        drop(file);
+        let after = std::fs::metadata(&path).unwrap();
+        assert_eq!(after.len(), before.len());
+        assert_eq!(after.modified().unwrap(), before.modified().unwrap());
+        let entry = Entry::open(&path, Some(21)).unwrap().unwrap();
+        assert_eq!(entry.classes("p"), vec!["p/B".to_string()]);
+        assert_eq!(entry.read("p/A").unwrap(), None);
+        assert_eq!(
+            entry.read("p/B").unwrap().as_deref(),
+            Some(b"other".as_slice())
+        );
+    }
+
+    #[test]
+    fn open_entry_keeps_reading_the_file_it_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = stored_jar(dir.path(), "moved.jar", &[("p/A.class", b"first")]);
+        let entry = Entry::open(&path, Some(21)).unwrap().unwrap();
+        let replacement = stored_jar(dir.path(), "next.jar", &[("p/B.class", b"other")]);
+        std::fs::rename(&path, dir.path().join("old.jar")).unwrap();
+        std::fs::rename(&replacement, &path).unwrap();
+        assert_eq!(
+            entry.read("p/A").unwrap().as_deref(),
+            Some(b"first".as_slice())
+        );
+        let next = Entry::open(&path, Some(21)).unwrap().unwrap();
+        assert_eq!(next.classes("p"), vec!["p/B".to_string()]);
+    }
+
+    #[test]
+    fn class_path_elements_are_classified() {
+        let dir = tempfile::tempdir().unwrap();
+        let classes = dir.path().join("classes");
+        std::fs::create_dir_all(classes.join("p")).unwrap();
+        std::fs::write(classes.join("p/A.class"), b"a").unwrap();
+        let entry = Entry::open(&classes, Some(21)).unwrap().unwrap();
+        assert!(matches!(entry, Entry::Directory(_)));
+        assert_eq!(entry.classes("p"), vec!["p/A".to_string()]);
+        let jar = stored_jar(dir.path(), "a.jar", &[("p/A.class", b"x")]);
+        assert!(matches!(
+            Entry::open(&jar, Some(21)),
+            Ok(Some(Entry::Jar(_)))
+        ));
+        assert!(matches!(
+            Entry::open(&dir.path().join("missing.jar"), Some(21)),
+            Ok(None)
+        ));
+    }
+
     #[cfg(unix)]
     #[test]
     fn large_class_paths_reuse_their_jar_indexes() {
@@ -1207,15 +1219,16 @@ mod tests {
 
         use super::{Fingerprint, JAR_CACHE_BYTES, JarCache, JarIndex};
 
-        let fingerprint = |ino| Fingerprint {
-            len: 1,
-            modified: None,
-            created: None,
-            dev: 1,
-            ino,
-            ctime: 1,
-            ctime_nsec: 0,
+        let dir = tempfile::tempdir().unwrap();
+        let fingerprint = |file: u32| {
+            let path = dir.path().join(file.to_string());
+            if !path.exists() {
+                std::fs::write(&path, b"x").unwrap();
+            }
+            Fingerprint::of_path(&path).unwrap()
         };
+        assert_eq!(fingerprint(1), fingerprint(1));
+        assert_ne!(fingerprint(1), fingerprint(2));
         let index = |bytes| {
             Arc::new(JarIndex {
                 offsets: Default::default(),
