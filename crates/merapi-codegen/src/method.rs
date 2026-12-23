@@ -1947,8 +1947,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             StmtKind::Expr(e) => self.gen_discard(e),
             StmtKind::Local { local, init } => {
                 if !self.opts.vars
-                    && init.as_ref().is_some_and(|i| i.constant.is_some())
+                    && let Some(init) = init
+                    && init.constant.is_some()
                     && self.constant_variable(*local)
+                    && !folded_by_lower(init)
                 {
                     return;
                 }
@@ -4194,6 +4196,17 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 const MAX_INDY_CONCAT_ARG_SLOTS: usize = 200;
 const TAG_ARG: u16 = 1;
 const TAG_CONST: u16 = 2;
+
+fn folded_by_lower(e: &Expr) -> bool {
+    let mut folded = match &e.kind {
+        ExprKind::CondAnd(lhs, rhs)
+        | ExprKind::CondOr(lhs, rhs)
+        | ExprKind::RefCompare { lhs, rhs, .. } => lhs.constant.is_none() || rhs.constant.is_none(),
+        _ => false,
+    };
+    e.for_each_child(&mut |child| folded = folded || folded_by_lower(child));
+    folded
+}
 
 enum ConcatArg<'p> {
     Stack(Type),
