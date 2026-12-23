@@ -215,7 +215,7 @@ pub struct Attr<'a, 'c> {
     pub(crate) ecj_super_invocation: bool,
     pub(crate) speculative: bool,
     pub(crate) no_static_fallback: bool,
-    labeled_loop: bool,
+    labeled_loop: Option<TargetId>,
     pub suppress: crate::lint::LintSet,
     pub(crate) ecj_casts: rustc_hash::FxHashMap<TextSize, crate::ecjcast::EcjCast>,
     pub(crate) ecj_expected: rustc_hash::FxHashMap<TextSize, Type>,
@@ -448,7 +448,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             ecj_super_invocation: false,
             speculative: false,
             no_static_fallback: false,
-            labeled_loop: false,
+            labeled_loop: None,
             suppress: cx.class_suppress,
             ecj_casts: Default::default(),
             ecj_expected: Default::default(),
@@ -720,7 +720,6 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     pub(crate) fn switch_target(&mut self, expression: bool) -> TargetId {
         let id = TargetId(self.cx.next_id());
-        self.labeled_loop = false;
         self.targets.push(Target {
             id,
             label: None,
@@ -1329,11 +1328,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                     );
                 }
                 let target = self.new_target(label, false);
-                self.labeled_loop = labels_loop(l);
+                let outer =
+                    std::mem::replace(&mut self.labeled_loop, labels_loop(l).then_some(target));
                 let mark = self.preserved.len();
                 let depth = self.scopes.len() + 1;
                 let body = Box::new(self.sub_stmt(l.body(), node));
-                self.labeled_loop = false;
+                self.labeled_loop = outer;
                 self.targets.pop();
                 let escaped: Vec<LocalId> = self.preserved[mark..]
                     .iter()
@@ -1403,11 +1403,11 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     fn loop_target(&mut self) -> TargetId {
         let id = TargetId(self.cx.next_id());
-        if std::mem::take(&mut self.labeled_loop)
-            && let Some(t) = self.targets.last_mut()
-            && !t.is_loop
+        if let Some(t) = self.targets.last_mut()
+            && self.labeled_loop == Some(t.id)
         {
             t.loop_target = Some(id);
+            self.labeled_loop = None;
         }
         self.targets.push(Target {
             id,
