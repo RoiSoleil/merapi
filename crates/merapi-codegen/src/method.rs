@@ -216,6 +216,7 @@ pub struct MethodGen<'a, 'u> {
     lvt: Vec<(u32, PendingLvt)>,
     lvtt: Vec<(u32, PendingLvt)>,
     lvt_strings: Vec<String>,
+    lvt_present: bool,
     pub bsms: Bsms,
     close_seq: u32,
     local_annos: Vec<crate::annotations::LocalAnno>,
@@ -283,6 +284,7 @@ pub struct PendingCode {
     lvt: Vec<(u32, PendingLvt)>,
     lvtt: Vec<(u32, PendingLvt)>,
     lvt_strings: Vec<String>,
+    lvt_present: bool,
     vars: bool,
     local_annos: Vec<crate::annotations::LocalAnno>,
     code_annos: Vec<crate::annotations::CodeAnno>,
@@ -428,7 +430,7 @@ impl PendingCode {
                 })
                 .collect()
         };
-        if self.vars && !self.lvt.is_empty() {
+        if self.vars && self.lvt_present {
             let lvt = table(std::mem::take(&mut self.lvt));
             self.code
                 .attributes
@@ -912,6 +914,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             lvt: Vec::new(),
             lvtt: Vec::new(),
             lvt_strings: Vec::new(),
+            lvt_present: false,
             bsms,
             close_seq: 0,
             local_annos: Vec::new(),
@@ -1337,6 +1340,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     fn close_var(&mut self, v: OpenVar, end: Label) {
         let tracked =
             matches!(v.kind, VarKind::Binding | VarKind::PreservedBinding) || !v.ranges.is_empty();
+        self.lvt_present |= v.open_range.is_some() || !v.ranges.is_empty();
         let mut segments = v.ranges;
         self.close_seq += 1;
         let seq = self.close_seq;
@@ -1496,6 +1500,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 lvt: self.lvt,
                 lvtt: self.lvtt,
                 lvt_strings: self.lvt_strings,
+                lvt_present: self.lvt_present,
                 vars: self.opts.vars,
                 local_annos: self.local_annos,
                 code_annos: self.code_annos,

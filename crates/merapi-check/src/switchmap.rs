@@ -273,7 +273,7 @@ impl Sources {
                     name: Symbol::intern("e"),
                     ty: Type::class(nsfe),
                     pos,
-                    synthetic: true,
+                    synthetic: false,
                     is_final: false,
                     kind: VarKind::CatchParam,
                     annos: Vec::new(),
