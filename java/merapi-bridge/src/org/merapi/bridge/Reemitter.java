@@ -30,6 +30,7 @@ final class Reemitter implements TaskListener {
     private static final long GENERATEDCONSTR = 1L << 36;
     private static final long GENERATED_MEMBER = 1L << 24;
     private static final long ENUM = 1L << 14;
+    private static final long RECORD = 1L << 61;
 
     private record Entry(long shape, long start, long end) {
     }
@@ -333,6 +334,10 @@ final class Reemitter implements TaskListener {
         return ((JCTree.JCModifiers) mods).flags;
     }
 
+    private static boolean component(Tree member) {
+        return member instanceof VariableTree && (flags(member) & RECORD) != 0;
+    }
+
     private static String withoutComments(String s) {
         StringBuilder out = new StringBuilder(s.length());
         int i = 0;
@@ -451,15 +456,20 @@ final class Reemitter implements TaskListener {
         for (Tree member : c.getMembers()) {
             present.add(member);
             Entry before = unit.entries.get(member);
-            if (before == null && !unit.members.containsKey(member)) {
+            boolean implicit = member instanceof MethodTree && before != null && before.end() <= before.start()
+                    && (flags(member) & (GENERATEDCONSTR | GENERATED_MEMBER)) == 0
+                    && shape(unit, member) != before.shape();
+            if (implicit || (before == null && !unit.members.containsKey(member))) {
                 if ((flags(member) & (GENERATEDCONSTR | GENERATED_MEMBER)) != 0) {
                     continue;
                 }
-                added.append(' ').append(flat(printer.print(member, c)));
+                added.append(' ')
+                        .append(flat(implicit ? printer.printExplicit(member, c) : printer.print(member, c)));
                 continue;
             }
             long at = member instanceof ClassTree ? unit.classStarts.get(member) : before.start();
-            if (added.length() > 0 && at >= 0 && (flags(member) & ENUM) == 0) {
+            if (added.length() > 0 && at >= 0 && (flags(member) & ENUM) == 0
+                    && !component(member)) {
                 unit.load();
                 int before0 = leadingStart(unit.text, (int) at);
                 edits.add(new Edit(before0, before0, added.toString().strip() + " "));
@@ -586,6 +596,14 @@ final class Reemitter implements TaskListener {
             } else {
                 pretty.printExpr((JCTree) tree);
             }
+            return source(out.toString());
+        }
+
+        String printExplicit(Tree tree, ClassTree owner) throws IOException {
+            StringWriter out = new StringWriter();
+            LinePretty pretty = new LinePretty(out, (JCTree.JCClassDecl) owner, null, 0, 0);
+            pretty.explicit = true;
+            pretty.printStat((JCTree) tree);
             return source(out.toString());
         }
 

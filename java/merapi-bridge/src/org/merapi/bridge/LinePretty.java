@@ -10,15 +10,21 @@ import java.io.Writer;
 import java.lang.reflect.Field;
 
 final class LinePretty extends Pretty {
+    private static final long GENERATEDCONSTR = 1L << 36;
+    private static final long VARARGS = 1L << 34;
+    private static final long COMPACT_RECORD = 1L << 51;
+    private static final long RECORD = 1L << 61;
     private static final Field ENCL_CLASS_NAME = field("enclClassName");
     private static final Field PREC = field("prec");
 
     private final Writer out;
+    private JCTree.JCClassDecl owner;
     private final int[] lineStarts;
     private int line;
     private final int lastLine;
     private List<? extends JCTree> blockStats;
     private long blockEnd = -1;
+    boolean explicit;
 
     LinePretty(Writer out, JCTree.JCClassDecl owner, int[] lineStarts, int firstLine, int lastLine) {
         super(out, true);
@@ -26,12 +32,15 @@ final class LinePretty extends Pretty {
         this.lineStarts = lineStarts;
         this.line = firstLine;
         this.lastLine = lastLine;
-        if (owner != null && ENCL_CLASS_NAME != null) {
-            try {
-                ENCL_CLASS_NAME.set(this, owner.name);
-            } catch (IllegalAccessException e) {
-                throw new IllegalStateException(e);
-            }
+        enter(owner);
+    }
+
+    private void enter(JCTree.JCClassDecl owner) {
+        this.owner = owner;
+        try {
+            ENCL_CLASS_NAME.set(this, owner == null ? null : owner.name);
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException(e);
         }
     }
 
@@ -123,6 +132,109 @@ final class LinePretty extends Pretty {
     }
 
     @Override
+    public void visitMethodDef(JCTree.JCMethodDecl tree) {
+        if ((tree.mods.flags & COMPACT_RECORD) == 0) {
+            super.visitMethodDef(tree);
+            return;
+        }
+        try {
+            printExpr(tree.mods);
+            print(owner.name);
+            if (explicit) {
+                explicit = false;
+                print("(");
+                printExprs(tree.params);
+                print(") {");
+                printStats(tree.body.stats);
+                for (JCTree.JCVariableDecl parameter : tree.params) {
+                    print(" this." + parameter.name + " = " + parameter.name + ";");
+                }
+                print(" }");
+                return;
+            }
+            print(" ");
+            printStat(tree.body);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    @Override
+    public void visitClassDef(JCTree.JCClassDecl tree) {
+        JCTree.JCClassDecl outer = owner;
+        try {
+            if ((tree.mods.flags & RECORD) == 0) {
+                owner = tree;
+                super.visitClassDef(tree);
+            } else {
+                enter(tree);
+                printRecord(tree);
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } finally {
+            enter(outer);
+        }
+    }
+
+    private void printRecord(JCTree.JCClassDecl tree) throws IOException {
+        List<JCTree.JCVariableDecl> components = List.nil();
+        List<JCTree> members = List.nil();
+        for (JCTree member : tree.defs) {
+            if (member instanceof JCTree.JCVariableDecl field && (field.mods.flags & RECORD) != 0) {
+                components = components.append(field);
+            } else if (!(member instanceof JCTree.JCMethodDecl method) || (method.mods.flags & GENERATEDCONSTR) == 0) {
+                members = members.append(member);
+            }
+        }
+        printExpr(tree.mods);
+        print("record ");
+        print(tree.name);
+        printTypeParameters(tree.typarams);
+        print("(");
+        printExprs(components);
+        print(")");
+        if (tree.implementing.nonEmpty()) {
+            print(" implements ");
+            printExprs(tree.implementing);
+        }
+        print(" {");
+        for (JCTree member : members) {
+            print(" ");
+            printStat(member);
+        }
+        print(" }");
+    }
+
+    @Override
+    public void visitVarDef(JCTree.JCVariableDecl tree) {
+        if ((tree.mods.flags & RECORD) == 0) {
+            super.visitVarDef(tree);
+            return;
+        }
+        try {
+            printAnnotations(tree.mods.annotations);
+            if ((tree.mods.flags & VARARGS) == 0) {
+                printExpr(tree.vartype);
+                print(" ");
+            } else {
+                JCTree type = tree.vartype;
+                if (type instanceof JCTree.JCAnnotatedType annotated) {
+                    printExpr(((JCTree.JCArrayTypeTree) annotated.underlyingType).elemtype);
+                    print(" ");
+                    printTypeAnnotations(annotated.annotations);
+                } else {
+                    printExpr(((JCTree.JCArrayTypeTree) type).elemtype);
+                }
+                print("... ");
+            }
+            print(tree.name);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    @Override
     public void visitBlock(JCTree.JCBlock tree) {
         List<? extends JCTree> saved = blockStats;
         long savedEnd = blockEnd;
@@ -141,6 +253,33 @@ final class LinePretty extends Pretty {
         super.printStats(trees);
         if (trees == blockStats && blockEnd > 0) {
             reach(blockEnd);
+        }
+    }
+
+    @Override
+    public void visitCase(JCTree.JCCase tree) {
+        if (!(tree.body instanceof JCTree.JCExpression)) {
+            super.visitCase(tree);
+            return;
+        }
+        try {
+            if (tree.labels.size() == 1 && tree.labels.head instanceof JCTree.JCDefaultCaseLabel) {
+                print("default");
+            } else {
+                print("case ");
+                printExprs(tree.labels);
+            }
+            if (tree.guard != null) {
+                print(" when ");
+                printExpr(tree.guard);
+            }
+            print(" -> ");
+            JCTree.JCStatement first = tree.stats.head;
+            printExpr(first instanceof JCTree.JCYield yield ? yield.value
+                    : ((JCTree.JCExpressionStatement) first).expr);
+            print(";");
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
         }
     }
 
