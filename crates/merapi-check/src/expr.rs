@@ -1202,6 +1202,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                 Some(inner) => {
                     let mut v = self.expr(&inner);
                     v.literal = false;
+                    if let ExprKind::StringConcat(parts) = &mut v.kind {
+                        if let Some(first) = parts.first_mut() {
+                            first.literal = false;
+                        }
+                        if let Some(last) = parts.last_mut() {
+                            last.literal = false;
+                        }
+                    }
                     v
                 }
                 None => Expr::error(pos),
@@ -8741,7 +8749,17 @@ impl<'a, 'c> Attr<'a, 'c> {
         for side in [lhs, rhs] {
             match side.kind {
                 ExprKind::StringConcat(inner) if side.constant.is_none() => parts.extend(inner),
-                _ => parts.push(side),
+                _ => {
+                    if let Some(literal) = side.string_literal()
+                        && let Some(last) = parts.last_mut()
+                        && let Some(before) = last.string_literal()
+                    {
+                        let units = [&before[..], &literal[..]].concat();
+                        last.constant = Some(Const::String(Arc::from(units)));
+                    } else {
+                        parts.push(side);
+                    }
+                }
             }
         }
         Expr::new(ExprKind::StringConcat(parts), string, pos)

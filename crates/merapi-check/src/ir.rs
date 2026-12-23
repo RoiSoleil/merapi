@@ -466,6 +466,13 @@ impl Expr {
         matches!(self.kind, ExprKind::CheckCast(_)) && self.literal
     }
 
+    pub fn string_literal(&self) -> Option<&Arc<[u16]>> {
+        match (&self.kind, &self.constant) {
+            (ExprKind::Const, Some(Const::String(s))) if self.literal => Some(s),
+            _ => None,
+        }
+    }
+
     pub fn symbol_operand(&self) -> Option<&Expr> {
         let (ExprKind::Unary { operand, .. } | ExprKind::Not(operand)) = &self.kind else {
             return None;

@@ -4076,11 +4076,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn append_all(&mut self, parts: &'u [Expr]) {
-        let mut i = 0;
-        while let Some(p) = parts.get(i) {
+        for p in parts {
             self.gen_expr(p);
             self.append(&p.ty);
-            i += 1;
         }
     }
 
