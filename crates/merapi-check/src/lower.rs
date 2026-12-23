@@ -2316,7 +2316,17 @@ pub fn lower_nest(
             rw.alias_base = m.locals.len() as u32;
             rw.aliases.clear();
             if let Some(body) = &mut m.body {
-                rw.stmts(&ctx, &mut body.stmts);
+                if legacy && !cps.is_empty() && !body.stmts.is_empty() {
+                    let (call, rest) = body.stmts.split_at_mut(1);
+                    rw.stmts(&ctx, call);
+                    let ctx = Ctx {
+                        captured_params: &[],
+                        ..ctx
+                    };
+                    rw.stmts(&ctx, rest);
+                } else {
+                    rw.stmts(&ctx, &mut body.stmts);
+                }
             }
             for a in std::mem::take(&mut rw.aliases) {
                 let id = LocalId(m.locals.len() as u32);
