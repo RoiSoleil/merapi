@@ -310,7 +310,10 @@ impl<'a, 'b> TransTypes<'a, 'b> {
         if !same_class {
             self.check_cast_access(&target, pos);
         }
-        Expr::new(ExprKind::CheckCast(Box::new(e)), target, pos)
+        let start = e.start();
+        let mut cast = Expr::new(ExprKind::CheckCast(Box::new(e)), target, pos);
+        cast.set_start(start);
+        cast
     }
 
     fn sub(&mut self, e: &mut Box<Expr>, pt: Option<&Type>) {

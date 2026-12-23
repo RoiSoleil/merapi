@@ -157,6 +157,7 @@ pub struct Expr {
     pub pos: TextSize,
     pub annos: Vec<crate::annotate::TypeAnno>,
     pub literal: bool,
+    pub before: [u8; 3],
 }
 
 #[derive(Clone, Debug)]
@@ -413,6 +414,7 @@ impl Expr {
             pos,
             annos: Vec::new(),
             literal: false,
+            before: [0; 3],
         }
     }
 
@@ -424,6 +426,7 @@ impl Expr {
             pos,
             annos: Vec::new(),
             literal: false,
+            before: [0; 3],
         }
     }
 
@@ -433,6 +436,30 @@ impl Expr {
 
     pub fn is_error(&self) -> bool {
         matches!(self.ty, Type::Error)
+    }
+
+    #[inline]
+    pub fn start(&self) -> TextSize {
+        let [a, b, c] = self.before;
+        let before = i32::from_le_bytes([0, a, b, c]) >> 8;
+        TextSize::from(u32::from(self.pos).wrapping_sub(before as u32))
+    }
+
+    #[inline]
+    pub fn set_start(&mut self, start: TextSize) {
+        let before = u32::from(self.pos).wrapping_sub(start.into()) as i32;
+        let [a, b, c, _] = before.to_le_bytes();
+        self.before = if before == before << 8 >> 8 {
+            [a, b, c]
+        } else {
+            [0; 3]
+        };
+    }
+
+    pub fn move_to(&mut self, pos: TextSize) {
+        let start = self.start();
+        self.pos = pos;
+        self.set_start(start);
     }
 
     pub fn is_noop_cast(&self) -> bool {

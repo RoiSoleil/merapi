@@ -508,10 +508,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         expression: bool,
     ) -> SwitchStmt {
         let selector_node = selector.clone();
-        let selector = match &selector {
+        let mut selector = match &selector {
             Some(e) => self.value(e),
             None => Expr::error(start(node)),
         };
+        if let Some(paren) = selector_node.as_ref().and_then(|e| e.syntax().parent()) {
+            selector.set_start(paren.text_range().start());
+        }
         let cases_ast: Vec<ast::SwitchCase> = block.iter().flat_map(|b| b.cases()).collect();
         let has_pattern_labels = cases_ast.iter().any(|c| {
             case_label_of(c).is_some_and(|l| {

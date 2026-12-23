@@ -1546,6 +1546,7 @@ impl Rewriter<'_> {
                 let class = *class;
                 let mut r = self.outer_this(ctx, class, e.pos);
                 r.ty = e.ty.clone();
+                r.set_start(e.start());
                 *e = r;
                 return;
             }
@@ -1586,6 +1587,7 @@ impl Rewriter<'_> {
                 let constant = e.constant.take();
                 let mut r = self.captured(ctx, frame, local, &e.ty, e.pos);
                 r.constant = constant;
+                r.set_start(e.start());
                 *e = r;
                 return;
             }

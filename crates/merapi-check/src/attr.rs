@@ -814,6 +814,15 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.boolean_expr(&e)
     }
 
+    fn paren_condition(&mut self, e: Option<ast::Expr>, node: &SyntaxNode) -> Expr {
+        let paren = e.as_ref().and_then(|e| e.syntax().parent());
+        let mut cond = self.condition(e, node);
+        if let Some(paren) = paren {
+            cond.set_start(paren.text_range().start());
+        }
+        cond
+    }
+
     pub fn boolean_expr(&mut self, e: &ast::Expr) -> Expr {
         let boolean = Type::Primitive(PrimitiveType::Boolean);
         let inner = crate::lambda::strip_parens(e);
@@ -1197,7 +1206,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 None => StmtKind::Empty,
             },
             ast::Stmt::IfStmt(i) => {
-                let cond = self.condition(i.condition(), node);
+                let cond = self.paren_condition(i.condition(), node);
                 let cb = self.take_bindings();
                 let then = Box::new(
                     self.in_bindings(&cb.when_true, |a| a.sub_stmt(i.then_branch(), node)),
@@ -1231,7 +1240,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             ast::Stmt::WhileStmt(w) => {
                 let target = self.loop_target();
-                let cond = self.condition(w.condition(), node);
+                let cond = self.paren_condition(w.condition(), node);
                 let cb = self.take_bindings();
                 let body =
                     Box::new(self.in_bindings(&cb.when_true, |a| a.sub_stmt(w.body(), node)));
@@ -1246,7 +1255,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let target = self.loop_target();
                 let body = Box::new(self.sub_stmt(d.body(), node));
                 self.targets.pop();
-                let cond = self.condition(d.condition(), node);
+                let cond = self.paren_condition(d.condition(), node);
                 let cb = self.take_bindings();
                 if !cb.when_false.is_empty() && !crate::flow::breaks_to(self.cx.file, &body, target)
                 {
@@ -2633,6 +2642,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return e;
         }
         let pos = e.pos;
+        let start = e.start();
         let source = e.ty.clone();
         match (&source, target) {
             (Type::Primitive(a), Type::Primitive(b)) => convert_prim(e, *a, *b),
@@ -2643,14 +2653,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                 } else {
                     e
                 };
-                Expr::new(
+                let mut boxed = Expr::new(
                     ExprKind::Box {
                         expr: Box::new(e),
                         prim,
                     },
                     syms.boxed(prim),
                     pos,
-                )
+                );
+                boxed.set_start(start);
+                boxed
             }
             (s, Type::Primitive(b)) => {
                 let (e, from) = match self.unboxed(s) {
@@ -2660,7 +2672,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         (Expr::new(ExprKind::CheckCast(Box::new(e)), boxed, pos), *b)
                     }
                 };
-                let unboxed = Expr::new(
+                let mut unboxed = Expr::new(
                     ExprKind::Unbox {
                         expr: Box::new(e),
                         prim: from,
@@ -2668,6 +2680,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     Type::Primitive(from),
                     pos,
                 );
+                unboxed.set_start(start);
                 convert_prim(unboxed, from, *b)
             }
             (Type::Null, _) => e,
@@ -2714,6 +2727,7 @@ pub fn convert_prim(e: Expr, from: PrimitiveType, to: PrimitiveType) -> Expr {
         pos,
         annos: Vec::new(),
         literal: false,
+        before: [0; 3],
     }
 }
 

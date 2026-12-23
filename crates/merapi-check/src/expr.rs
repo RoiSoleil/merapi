@@ -393,8 +393,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             ast::Expr::BinaryExpr(b) => matches!(b.op(), Some(AMP2 | PIPE2)),
             _ => false,
         };
-        merapi_model::set_read_pos(self.cx.file, u32::from(e.syntax().text_range().start()));
-        let v = self.expr_inner(e);
+        let start = e.syntax().text_range().start();
+        merapi_model::set_read_pos(self.cx.file, u32::from(start));
+        let mut v = self.expr_inner(e);
+        if !matches!(v.kind, ExprKind::Box { .. } | ExprKind::Unbox { .. }) {
+            v.set_start(start);
+        }
         if !keeps {
             self.bindings = Default::default();
         }
@@ -7795,7 +7799,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             _ => {
                 let mut out = self.coerce(v, &target);
-                out.pos = pos;
+                out.move_to(pos);
                 if target.is_reference() {
                     out.ty = target;
                 } else {
@@ -8188,7 +8192,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let v = self.coerce(v, &ty);
         if op == Some(PLUS) && !symbol_operand {
             let mut v = v;
-            v.pos = pos;
+            v.move_to(pos);
             return v;
         }
         let uop = match op {

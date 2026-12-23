@@ -898,6 +898,7 @@ impl Rewrite<'_> {
                         pos: target.pos,
                         annos,
                         literal: target.literal,
+                        before: target.before,
                     },
                 ),
             },
@@ -922,6 +923,7 @@ impl Rewrite<'_> {
                         pos: target.pos,
                         annos,
                         literal: target.literal,
+                        before: target.before,
                     },
                 ),
             },
@@ -936,6 +938,7 @@ impl Rewrite<'_> {
                     pos: target.pos,
                     annos,
                     literal: target.literal,
+                    before: target.before,
                 },
             ),
         }
@@ -1014,6 +1017,7 @@ impl Rewrite<'_> {
                         pos,
                         annos,
                         literal: false,
+                        before: [0; 3],
                     }
                 } else if inline.is_none()
                     && let Some(k) = self.key(&field, false, Some(receiver.as_ref()), false)
@@ -1032,6 +1036,7 @@ impl Rewrite<'_> {
                         pos,
                         annos,
                         literal: false,
+                        before: [0; 3],
                     };
                     if let ExprKind::Field { receiver, .. } = &mut out.kind {
                         self.expr(receiver);
@@ -1078,6 +1083,7 @@ impl Rewrite<'_> {
                     pos,
                     annos,
                     literal: false,
+                    before: [0; 3],
                 },
             },
             ExprKind::Invoke {
@@ -1328,6 +1334,7 @@ impl Rewrite<'_> {
                     pos,
                     annos,
                     literal: e.literal,
+                    before: e.before,
                 };
                 let appended = out.literal
                     && matches!(&out.kind, ExprKind::CheckCast(v)

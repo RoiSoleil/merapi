@@ -636,6 +636,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
                 Some((_, e)) => {
                     let mut e = e.clone();
                     e.pos = pos;
+                    e.before = [0; 3];
                     args.push(e);
                 }
                 None => args.push(Expr::new(

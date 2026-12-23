@@ -2005,10 +2005,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 }
             }
             StmtKind::While { target, cond, body } => {
-                self.gen_loop(*target, body, Some(cond), &[], true);
+                self.gen_loop(*target, body, Some((cond, cond.pos)), &[], true);
             }
             StmtKind::DoWhile { target, body, cond } => {
-                self.gen_loop(*target, body, Some(cond), &[], false);
+                self.gen_loop(*target, body, Some((cond, cond.pos)), &[], false);
             }
             StmtKind::For {
                 target,
@@ -2021,7 +2021,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 for s in init {
                     self.gen_stmt(s);
                 }
-                self.gen_loop(*target, body, cond.as_ref(), update, true);
+                let cond = cond.as_ref().map(|c| (c, c.pos));
+                self.gen_loop(*target, body, cond, update, true);
                 self.close_scope(saved);
             }
             StmtKind::ForEachArray {
@@ -2139,7 +2140,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         &mut self,
         target: TargetId,
         body: &'u Stmt,
-        cond: Option<&'u Expr>,
+        cond: Option<(&'u Expr, TextSize)>,
         step: &'u [Stmt],
         test_first: bool,
     ) {
@@ -2148,8 +2149,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         let start = self.entry_point();
         if test_first {
             let c = match cond {
-                Some(cond) => {
-                    self.stat_begin(cond.pos);
+                Some((cond, pos)) => {
+                    self.stat_begin(pos);
                     self.gen_cond(cond)
                 }
                 None => Cond::new(CondOp::Always),
@@ -2178,8 +2179,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             self.gen_scoped(body);
             let conts = std::mem::take(&mut self.targets.entry(target).or_default().conts);
             self.resolve(conts);
-            if let Some(cond) = cond {
-                self.stat_begin(cond.pos);
+            if let Some((cond, pos)) = cond {
+                self.stat_begin(pos);
                 let c = self.gen_cond(cond);
                 match c.op {
                     CondOp::Op(op) if c.true_jumps.is_empty() => {
@@ -2214,6 +2215,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     ) {
         let saved = self.open_scope();
         let int = Type::Primitive(PrimitiveType::Int);
+        self.stat_begin(array.start());
         self.gen_expr(array);
         let arr = self.declare(temps[0], false);
         let arr_ty = array.ty.clone();
@@ -2256,7 +2258,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         let conts = std::mem::take(&mut self.targets.entry(target).or_default().conts);
         self.resolve(conts);
         if self.alive {
-            self.stat_begin(array.pos);
+            self.stat_begin(array.start());
             self.emit(
                 Insn::Iinc {
                     index: idx,
@@ -3425,10 +3427,12 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             }
             ExprKind::Box { expr, prim } => {
                 self.gen_expr(expr);
+                self.stat_begin(converted_start(e, expr));
                 self.box_value(*prim);
             }
             ExprKind::Unbox { expr, prim } => {
                 self.gen_expr(expr);
+                self.stat_begin(converted_start(e, expr));
                 self.unbox_value(*prim);
             }
             ExprKind::StringConcat(parts) => self.concat(parts, None),
@@ -4213,6 +4217,30 @@ fn folded_by_lower(e: &Expr) -> bool {
     };
     e.for_each_child(&mut |child| folded = folded || folded_by_lower(child));
     folded
+}
+
+fn kept_branch(e: &Expr) -> Option<&Expr> {
+    let ExprKind::Conditional {
+        cond,
+        then,
+        otherwise,
+    } = &e.kind
+    else {
+        return None;
+    };
+    if e.pos < cond.start() {
+        return None;
+    }
+    let kept = if cond.constant.as_ref()?.as_bool()? {
+        then
+    } else {
+        otherwise
+    };
+    Some(kept_branch(kept).unwrap_or(kept))
+}
+
+fn converted_start(e: &Expr, operand: &Expr) -> TextSize {
+    kept_branch(operand).unwrap_or(e).start()
 }
 
 enum ConcatArg<'p> {
