@@ -3652,7 +3652,17 @@ impl Sources {
                     scope.static_by_name.entry(member).or_default().push(class);
                     let start = import.syntax().text_range().start();
                     scope.static_single_at.push(span(fid, start, import_end));
-                    if let Some(t) = self.find_member_type(model, class, member.as_str()) {
+                    let static_type = |c: ClassId| {
+                        self.static_member_type(model, c)
+                            && self.import_accessible(model, c, file.package, file.module)
+                    };
+                    let types =
+                        match self.checked_member_type(model, class, member, true, &static_type) {
+                            MemberType::NotFound => [None, None],
+                            MemberType::Found(t) => [Some(t).filter(|&t| static_type(t)), None],
+                            MemberType::Ambiguous(a, b) => [Some(a), Some(b)],
+                        };
+                    for t in types.into_iter().flatten() {
                         imported.push((true, t, member, span(fid, start, import_end)));
                     }
                 }
@@ -3672,8 +3682,8 @@ impl Sources {
                     .map(|(_, c)| *c)
             };
             let shown = |c: ClassId| match self.class_index(c) {
-                Some(i) => self.source_class_name(i),
-                None => types.class_display(c),
+                Some(i) if self.syms.raw || self.options.ecj.active => self.source_class_name(i),
+                _ => types.class_display(c),
             };
             if let Some(c) = clash(&ordinary) {
                 scope.diagnostics.push(

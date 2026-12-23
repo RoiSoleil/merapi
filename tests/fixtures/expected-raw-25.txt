@@ -359,6 +359,7 @@ basic/sourcepath-from-classpath
 basic/sourcepath-implicit
 basic/sourcepath-implicit-none
 basic/stack-trace
+basic/static-import-of-inaccessible-type-does-not-clash
 basic/static-import-over-private-field
 basic/static-import-overloads
 basic/static-init
@@ -1053,12 +1054,14 @@ errors/static-context-ctor
 errors/static-context-javac
 errors/static-import-ambiguous
 errors/static-import-member-of
+errors/static-import-of-type-clash
 errors/static-import-single-checks
 errors/static-import-unresolved-qualifier
 errors/static-member-of-inner-param-qualifier
 errors/static-member-of-param-qualifier
 errors/static-member-parameterized-supertype
 errors/static-ondemand-field-ambiguous
+errors/static-ondemand-filters
 errors/static-ondemand-private-only
 errors/static-via-type-variable
 errors/string-templates-removed
