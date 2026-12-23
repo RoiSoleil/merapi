@@ -908,7 +908,8 @@ pub fn lambda_to_method(
         unit.methods
             .iter()
             .position(|m| {
-                m.name.as_str().starts_with("access$") && m.flags.contains(Flags::SYNTHETIC)
+                m.flags.contains(Flags::SYNTHETIC)
+                    && (m.name.as_str().starts_with("access$") || m.name.as_str() == "$values")
             })
             .unwrap_or(unit.methods.len())
     } else {

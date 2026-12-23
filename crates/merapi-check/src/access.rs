@@ -1985,7 +1985,8 @@ pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: 
                 .position(|m| {
                     m.flags.contains(Flags::SYNTHETIC)
                         && ((javac >= crate::lambda_to_method::LOWER_BEFORE_LAMBDAS_SINCE
-                            && m.name.as_str().starts_with("lambda$"))
+                            && (m.name.as_str().starts_with("lambda$")
+                                || m.name.as_str().starts_with("$deserializeLambda$")))
                             || m.name.as_str().starts_with("access$"))
                 })
                 .unwrap_or(u.methods.len())
