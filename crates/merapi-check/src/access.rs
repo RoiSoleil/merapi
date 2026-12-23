@@ -1412,6 +1412,21 @@ fn rename_access_stmt(s: &mut Stmt, rename: &FxHashMap<(ClassId, Symbol, Symbol)
     });
 }
 
+pub(crate) fn declared_throws(model: &Model, method: &MemberRef) -> Vec<Type> {
+    let mut class = Some(method.owner);
+    while let Some(info) = class.and_then(|c| model.complete(c).ok()) {
+        if let Some(m) = info
+            .methods
+            .iter()
+            .find(|m| m.name == method.name && m.descriptor == method.descriptor)
+        {
+            return m.throws.to_vec();
+        }
+        class = info.superclass_id();
+    }
+    Vec::new()
+}
+
 fn accessor_body(model: &Model, a: &Accessor, pos: TextSize) -> MethodUnit {
     let key = a.key;
     let (params, ret) = descriptor_types(model, Some(a.owner), a.descriptor.as_str());
@@ -1506,7 +1521,7 @@ fn accessor_body(model: &Model, a: &Accessor, pos: TextSize) -> MethodUnit {
                 fty.clone(),
                 pos,
             );
-            return finish(a, value, ret, ids, locals, pos);
+            return finish(a, value, ret, ids, locals, Vec::new(), pos);
         }
         match a.code {
             ASSIGN => Expr::new(
@@ -1530,7 +1545,12 @@ fn accessor_body(model: &Model, a: &Accessor, pos: TextSize) -> MethodUnit {
             _ => target,
         }
     };
-    finish(a, value, ret, ids, locals, pos)
+    let throws = if key.method {
+        declared_throws(model, &key.member)
+    } else {
+        Vec::new()
+    };
+    finish(a, value, ret, ids, locals, throws, pos)
 }
 
 fn finish(
@@ -1539,6 +1559,7 @@ fn finish(
     ret: Type,
     ids: Vec<LocalId>,
     locals: Vec<LocalVar>,
+    throws: Vec<Type>,
     pos: TextSize,
 ) -> MethodUnit {
     let stmts = if matches!(ret, Type::Void) {
@@ -1570,7 +1591,7 @@ fn finish(
         pos,
         header_end: pos,
         body_pos: pos,
-        throws: Vec::new(),
+        throws,
         signature: None,
         frame: 0,
         param_flags: Vec::new(),

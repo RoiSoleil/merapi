@@ -2473,6 +2473,10 @@ pub fn lower_nest(
         let pos = unit.decl_pos;
         let owner_ty = Type::class(unit.class);
         let static_field = a.static_field;
+        let throws = match a.kind {
+            AccessKind::Method => crate::access::declared_throws(model, &a.target),
+            _ => Vec::new(),
+        };
         let mut locals = Vec::new();
         if !static_field {
             locals.push(LocalVar {
@@ -2710,7 +2714,7 @@ pub fn lower_nest(
             pos,
             header_end: pos,
             body_pos: pos,
-            throws: Vec::new(),
+            throws,
             signature: None,
             frame: 0,
             param_flags: Vec::new(),
