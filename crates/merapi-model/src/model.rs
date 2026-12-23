@@ -240,6 +240,7 @@ pub struct Model {
     package_modules: RwLock<FxHashMap<Symbol, Arc<[ModuleId]>>>,
     output_owners: RwLock<FxHashMap<Symbol, Arc<[ModuleId]>>>,
     output_modules: OnceLock<Box<[ModuleId]>>,
+    abstract_enums: RwLock<FxHashSet<ClassId>>,
     pub(crate) methods_named_cache: RwLock<MethodsNamedCache>,
     pub(crate) supertype_closures: RwLock<FxHashMap<ClassId, Arc<[ClassId]>>>,
     pub(crate) superclass_chains: RwLock<FxHashMap<ClassId, Arc<[ClassId]>>>,
@@ -498,6 +499,7 @@ impl Model {
             package_modules: RwLock::new(FxHashMap::default()),
             output_owners: RwLock::new(FxHashMap::default()),
             output_modules: OnceLock::new(),
+            abstract_enums: RwLock::default(),
             methods_named_cache: RwLock::new(FxHashMap::default()),
             supertype_closures: RwLock::new(FxHashMap::default()),
             superclass_chains: RwLock::new(FxHashMap::default()),
@@ -3387,6 +3389,14 @@ impl Model {
         self.class_entry(class)
             .hierarchy_complete
             .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn mark_abstract_enum(&self, class: ClassId) {
+        self.abstract_enums.write().insert(class);
+    }
+
+    pub fn is_abstract_enum(&self, class: ClassId) -> bool {
+        self.abstract_enums.read().contains(&class)
     }
 
     pub fn class_name(&self, class: ClassId) -> Symbol {

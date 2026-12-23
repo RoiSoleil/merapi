@@ -3102,6 +3102,7 @@ pub fn attribute_with<'a>(
         && sources.specialized_enum(index)
     {
         unit_flags = Flags(unit_flags.0 | Flags::ABSTRACT.0);
+        model.mark_abstract_enum(cx.class);
     } else if let Some((method, owner)) = unimplemented
         && (!ecj || (own_unimplemented && !is_enum))
     {

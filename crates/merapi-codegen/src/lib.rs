@@ -1200,6 +1200,14 @@ fn inner_classes(
             pool.utf8(info.simple_name.as_str())
         };
         let mut flags = info.flags.0 & 0x761F;
+        if info.flags.contains(Flags::ENUM)
+            && !info
+                .flags
+                .intersects(Flags(Flags::FINAL.0 | Flags::ABSTRACT.0))
+            && model.is_abstract_enum(c)
+        {
+            flags |= Flags::ABSTRACT.0;
+        }
         if flags & Flags::INTERFACE.0 != 0 {
             flags |= Flags::ABSTRACT.0;
         } else if identity && !info.flags.contains(Flags::VALUE_CLASS) {
