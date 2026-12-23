@@ -661,7 +661,11 @@ impl ConstantPoolBuilder {
 
     #[inline]
     pub fn float(&mut self, v: f32) -> u16 {
-        self.add(PoolEntry::Float(v.to_bits()))
+        self.add(PoolEntry::Float(if v.is_nan() {
+            0x7fc0_0000
+        } else {
+            v.to_bits()
+        }))
     }
 
     #[inline]
@@ -671,7 +675,11 @@ impl ConstantPoolBuilder {
 
     #[inline]
     pub fn double(&mut self, v: f64) -> u16 {
-        self.add(PoolEntry::Double(v.to_bits()))
+        self.add(PoolEntry::Double(if v.is_nan() {
+            0x7ff8_0000_0000_0000
+        } else {
+            v.to_bits()
+        }))
     }
 
     #[inline]
