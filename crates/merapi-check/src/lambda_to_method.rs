@@ -606,6 +606,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
             body: Some(body),
             pos,
             header_end: pos,
+            body_pos: pos,
             throws: thrown,
             signature: None,
             frame: 0,

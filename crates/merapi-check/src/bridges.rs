@@ -1165,6 +1165,7 @@ pub fn bridges(
                 }),
                 pos,
                 header_end: pos,
+                body_pos: pos,
                 throws: m.throws.clone(),
                 signature: None,
                 frame: 0,

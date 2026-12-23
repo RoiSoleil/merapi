@@ -1562,6 +1562,7 @@ fn finish(
         body: Some(Block { stmts, end: pos }),
         pos,
         header_end: pos,
+        body_pos: pos,
         throws: Vec::new(),
         signature: None,
         frame: 0,

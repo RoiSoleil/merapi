@@ -267,6 +267,7 @@ fn access_body(
         }),
         pos,
         header_end: pos,
+        body_pos: pos,
         throws: Vec::new(),
         signature: None,
         frame: 0,

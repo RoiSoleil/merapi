@@ -2383,7 +2383,7 @@ pub fn lower_nest(
             if body.stmts.is_empty() {
                 continue;
             }
-            let pos = body.stmts[0].pos;
+            let pos = m.body_pos;
             let this = || Expr::new(ExprKind::This, this_ty.clone(), pos);
             let mut pre = Vec::new();
             for ((_, _, p), v) in cps.iter().zip(&caps) {
@@ -2711,6 +2711,7 @@ pub fn lower_nest(
             }),
             pos,
             header_end: pos,
+            body_pos: pos,
             throws: Vec::new(),
             signature: None,
             frame: 0,

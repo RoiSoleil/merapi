@@ -163,6 +163,7 @@ pub fn default_constructor(
         body: Some(Block { stmts, end: pos }),
         pos,
         header_end: pos,
+        body_pos: pos,
         throws: minfo.throws.to_vec(),
         signature,
         frame: attr.frame,
@@ -452,6 +453,7 @@ pub fn method_with<'a>(
         attr.unsafe_varargs = params.last().copied();
     }
     let mut kind = MethodKind::Method;
+    let body_pos = body_node.as_ref().map_or(pos, |b| start(b.syntax()));
     let body = body_node.map(|b| {
         if !is_ctor {
             return attr.block(&b);
@@ -646,6 +648,7 @@ pub fn method_with<'a>(
         body,
         pos,
         header_end,
+        body_pos,
         throws: minfo.throws.to_vec(),
         signature: if enum_ctor && !minfo.generic_signature {
             Some(crate::enums::declared_signature(minfo.descriptor))

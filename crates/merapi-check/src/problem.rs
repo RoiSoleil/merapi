@@ -2086,6 +2086,7 @@ pub fn stub_units(
                     )),
                     pos: unit.decl_pos,
                     header_end: unit.decl_pos,
+                    body_pos: unit.decl_pos,
                     throws: Vec::new(),
                     signature: None,
                     frame: 0,
