@@ -446,3 +446,48 @@ fn generic_conditions_are_typed_without_a_target_in_ecj_mode() {
         }
     }
 }
+
+#[test]
+fn members_of_null_are_reported_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let source = work.path().join("C.java");
+    for (expression, marked, message) in [
+        (
+            "(null).m(n, \"a\", null)",
+            "(null).m(n, \"a\", null)",
+            "Cannot invoke m(int, String, null) on the primitive type null",
+        ),
+        ("(null).f", "f", "f cannot be resolved or is not a field"),
+        ("((null)).x", "x", "x cannot be resolved or is not a field"),
+        (
+            "(null)[0]",
+            "(null)[0]",
+            "The type of the expression must be an array type but it resolved to null",
+        ),
+    ] {
+        let line = format!("return {expression};");
+        fs::write(
+            &source,
+            format!("class C {{ Object m(int n) {{\n{line}\n}} }}\n"),
+        )
+        .unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .args(["--mode=ecj", "-21", "-nowarn", "-d"])
+            .arg(work.path())
+            .arg(&source)
+            .env("JAVA_HOME", &jdk.home)
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stderr).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        let at = lines.iter().position(|l| l.trim_start() == line).unwrap();
+        let from = lines[at + 1].find('^').unwrap();
+        let to = lines[at + 1].rfind('^').unwrap();
+        assert_eq!((&lines[at][from..=to], lines[at + 2]), (marked, message));
+        assert!(text.contains("1 problem (1 error)"), "{text}");
+    }
+}

@@ -938,6 +938,7 @@ errors/non-static
 errors/not-applicable
 errors/not-loop-label
 errors/null-cast-to-primitive
+errors/null-dereference
 errors/observable-qualified-annotation-value-release8
 errors/observable-qualified-body-release8
 errors/observable-qualified-ctor-body-release8

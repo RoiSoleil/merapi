@@ -2152,6 +2152,11 @@ impl Attr<'_, '_> {
                         );
                         Resolved::Error
                     }
+                    Type::Null if !self.cx.sources.options.ecj.active => {
+                        let shown = self.display(&e.ty);
+                        self.error(messages::CANT_DEREF, at, &[shown, name.to_string()]);
+                        Resolved::Error
+                    }
                     _ if self.cx.sources.options.ecj.active => {
                         let name_at = Span::new(self.cx.file, tok.text_range());
                         self.error(
