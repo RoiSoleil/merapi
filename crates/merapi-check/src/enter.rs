@@ -7469,6 +7469,11 @@ impl Sources {
                 let mut diags = Vec::new();
                 let (created, diamond) = scope.resolve_generic_class(&ct, &mut diags);
                 let Some(sup) = created.class_id() else {
+                    if let Some(sup) = scope.resolve_class_without_args(&ct)
+                        && !self.source_flags(model, sup).0
+                    {
+                        self.anon_supers.lock().insert(index, sup);
+                    }
                     continue;
                 };
                 early_type = Some(created.clone());
@@ -12384,13 +12389,12 @@ impl TypeScope<'_> {
     ) -> (Type, bool) {
         let qualifier = ct.qualifier();
         let type_args = ct.type_arguments();
-        let strip_args = !self.sources.options.ecj.active
-            && SUPERTYPE_STRIP_ARGS.with(|s| {
-                s.get().is_some_and(|(start, end)| {
-                    let range = ct.syntax().text_range();
-                    start == u32::from(range.start()) && end == u32::from(range.end())
-                })
-            });
+        let strip_args = SUPERTYPE_STRIP_ARGS.with(|s| {
+            s.get().is_some_and(|(start, end)| {
+                let range = ct.syntax().text_range();
+                start == u32::from(range.start()) && end == u32::from(range.end())
+            })
+        });
         if self.sources.options.ecj.active
             && qualifier.clone().is_some()
             && !ct.syntax().ancestors().any(|a| a.kind() == PERMITS_CLAUSE)
@@ -13161,6 +13165,16 @@ impl TypeScope<'_> {
         }
         None
     }
+    fn resolve_class_without_args(&self, ct: &ast::ClassType) -> Option<ClassId> {
+        ct.type_arguments()?;
+        let range = ct.syntax().text_range();
+        let key = (u32::from(range.start()), u32::from(range.end()));
+        let prev = SUPERTYPE_STRIP_ARGS.with(|s| s.replace(Some(key)));
+        let class = self.resolve_class_type(ct, &mut Vec::new());
+        SUPERTYPE_STRIP_ARGS.with(|s| s.set(prev));
+        class
+    }
+
     pub fn resolve_class_type(
         &self,
         ct: &ast::ClassType,
