@@ -1514,6 +1514,7 @@ pub(crate) struct ConditionalArg<'c> {
     pub display: String,
     pub bad_branch: Option<BadBranch>,
     pub ecj_error: bool,
+    pub constants: Vec<Option<i32>>,
 }
 
 impl<'a, 'c> Attr<'a, 'c> {
@@ -1532,7 +1533,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mark = self.diags.len();
         let found_mark = crate::find::mark();
         let nested_mark = self.cx.nested.borrow().len();
-        let (a, b, ecj_error) = match c.condition() {
+        let (a, b, ecj_error, constants) = match c.condition() {
             Some(ce) if bound => {
                 let mut fork = self.fork();
                 let _ = fork.value(&ce);
@@ -1542,14 +1543,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let (ee, b, pb) = fork.in_bindings(&cb.when_false, |s| s.arg_of(&e));
                 let ecj_error = fork.ecj_arg_error(&t, &te, &a, pa.is_some())
                     || fork.ecj_arg_error(&e, &ee, &b, pb.is_some());
-                (a, b, ecj_error)
+                (a, b, ecj_error, [&te, &ee].map(int_constant))
             }
             _ => {
                 let (te, a, pa) = self.arg_of(&t);
                 let (ee, b, pb) = self.arg_of(&e);
                 let ecj_error = self.ecj_arg_error(&t, &te, &a, pa.is_some())
                     || self.ecj_arg_error(&e, &ee, &b, pb.is_some());
-                (a, b, ecj_error)
+                (a, b, ecj_error, [&te, &ee].map(int_constant))
             }
         };
         self.diags.truncate(mark);
@@ -1572,6 +1573,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             display: self.deferred_display(&ast::Expr::ConditionalExpr(c.clone())),
             bad_branch,
             ecj_error,
+            constants: constants.to_vec(),
         })))
     }
 
@@ -1676,6 +1678,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 ast::LiteralValue::String(_) | ast::LiteralValue::Invalid
             ),
             ast::Expr::LambdaExpr(_) | ast::Expr::MethodRef(_) => false,
+            ast::Expr::SwitchExpr(_) if self.cx.sources.options.ecj.active => false,
             ast::Expr::ConditionalExpr(c) => match (c.then_expr(), c.else_expr()) {
                 (Some(t), Some(f)) => self.boolean_or_numeric(&t) && self.boolean_or_numeric(&f),
                 _ => false,
@@ -1720,6 +1723,34 @@ impl<'a, 'c> Attr<'a, 'c> {
 
 impl Attr<'_, '_> {
     pub(crate) fn returns_method_variable(&self, call: &Expr) -> bool {
+        self.called_method_is(
+            call,
+            |info| matches!(&info.ret, Type::TypeVar(v) if info.type_params.contains(v)),
+        )
+    }
+
+    pub(crate) fn ecj_generic_call(&self, e: &ast::Expr, value: &Expr) -> bool {
+        if !self.cx.sources.options.ecj.active || !crate::infer::is_poly_call(e) {
+            return false;
+        }
+        let ast::Expr::MethodCall(c) = e else {
+            return true;
+        };
+        let call = match &value.kind {
+            ExprKind::CheckCast(call) => call,
+            _ => value,
+        };
+        c.type_arguments().is_none()
+            && self.called_method_is(call, |info| {
+                crate::generics::mentions(&info.ret, &info.type_params)
+            })
+    }
+
+    fn called_method_is(
+        &self,
+        call: &Expr,
+        test: impl Fn(&merapi_model::MethodInfo) -> bool,
+    ) -> bool {
         let ExprKind::Invoke { method, .. } = &call.kind else {
             return false;
         };
@@ -1735,9 +1766,7 @@ impl Attr<'_, '_> {
             })
             .filter_map(|id| model.method(id))
             .find(|info| info.descriptor == method.descriptor)
-            .is_some_and(
-                |info| matches!(&info.ret, Type::TypeVar(v) if info.type_params.contains(v)),
-            )
+            .is_some_and(test)
     }
 
     fn boolean_or_numeric_arg(&self, a: &ArgType<'_>) -> bool {
@@ -1755,6 +1784,13 @@ impl Attr<'_, '_> {
 }
 
 impl ConditionalArg<'_> {
+    fn ecj_narrowed(&self, cx: &ArgCheck<'_, '_>, i: usize, formal: &Type) -> bool {
+        cx.types.ecj
+            && !cx.strict
+            && matches!(formal, Type::Class(_))
+            && constant_assignable(cx, self.constants.get(i).copied().flatten(), formal)
+    }
+
     fn at_branch(&self, i: usize, d: MethodCheckDetail) -> MethodCheckDetail {
         let standalone = matches!(self.branches.get(i), Some(ArgType::Standalone(_)));
         match (d.position(), self.positions.get(i)) {
@@ -1853,6 +1889,10 @@ fn wild_walk_branch(
 }
 
 impl<'c> DeferredArg<'c> for ConditionalArg<'c> {
+    fn is_conditional(&self) -> bool {
+        true
+    }
+
     fn ecj_argument_error(&self) -> bool {
         self.ecj_error
     }
@@ -1953,6 +1993,9 @@ impl<'c> DeferredArg<'c> for ConditionalArg<'c> {
     ) -> Result<(), MethodCheckDetail> {
         if cx.mode != DeferredMode::Recovery {
             for (i, b) in self.branches.iter().enumerate() {
+                if self.ecj_narrowed(cx, i, formal) {
+                    continue;
+                }
                 cx.check_nested(b, formal, pending)
                     .map_err(|d| self.at_branch(i, d))?;
             }
@@ -2232,7 +2275,7 @@ fn expr_has_bare_return(e: &Expr, erroneous: bool) -> bool {
     }
 }
 
-fn int_constant(v: &Expr) -> Option<i32> {
+pub(crate) fn int_constant(v: &Expr) -> Option<i32> {
     match v.ty {
         Type::Primitive(
             merapi_model::PrimitiveType::Int

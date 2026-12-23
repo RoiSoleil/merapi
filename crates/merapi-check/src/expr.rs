@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -8833,13 +8834,19 @@ impl<'a, 'c> Attr<'a, 'c> {
             return None;
         };
         if self.boolean_or_numeric(&te) && self.boolean_or_numeric(&ee) {
+            self.ecj_poly_failed = false;
             return None;
         }
+        let from = self.diags.len();
         let cond = self.boolean_expr(&ce);
         let cb = self.take_bindings();
-        let then = self.in_bindings(&cb.when_true, |a| a.conditional_branch_to(&te, target));
+        let (then, then_mismatch) =
+            self.in_bindings(&cb.when_true, |a| a.conditional_branch_to(&te, target));
+        let then_poly = self.ecj_poly_failed;
         let tb = self.take_bindings();
-        let otherwise = self.in_bindings(&cb.when_false, |a| a.conditional_branch_to(&ee, target));
+        let (otherwise, else_mismatch) =
+            self.in_bindings(&cb.when_false, |a| a.conditional_branch_to(&ee, target));
+        let else_poly = self.ecj_poly_failed;
         let fb = self.take_bindings();
         self.bindings = if self.boolean_of(target) {
             let at = self.span_at(pos, node);
@@ -8848,6 +8855,17 @@ impl<'a, 'c> Attr<'a, 'c> {
             Default::default()
         };
         if cond.is_error() || then.is_error() || otherwise.is_error() {
+            if self.cx.sources.options.ecj.active {
+                let then_failed = then.is_error() && then_mismatch.is_none();
+                let else_failed = otherwise.is_error() && else_mismatch.is_none();
+                if cond.is_error() || then_failed || else_failed {
+                    let mismatches = then_mismatch.into_iter().chain(else_mismatch).collect();
+                    self.ecj_drop_mismatches(from, mismatches, false);
+                }
+                self.ecj_poly_failed = !then_failed && !else_failed
+                    || self.ecj_poly_branch(&te, then_failed, then_poly)
+                    || self.ecj_poly_branch(&ee, else_failed, else_poly);
+            }
             return Some(Expr::error(pos));
         }
         let constant = match (
@@ -8872,14 +8890,21 @@ impl<'a, 'c> Attr<'a, 'c> {
         Some(e)
     }
 
-    fn conditional_branch_to(&mut self, e: &ast::Expr, target: &Type) -> Expr {
+    fn conditional_branch_to(
+        &mut self,
+        e: &ast::Expr,
+        target: &Type,
+    ) -> (Expr, Option<Range<usize>>) {
         let inner = crate::lambda::strip_parens(e);
         if crate::lambda::is_functional_expr(&inner) || matches!(inner, ast::Expr::SwitchExpr(_)) {
-            return self.expr_to(e, target);
+            return (self.expr_to(e, target), None);
         }
         let v = self.expr_targeted(e, target);
+        let from = self.diags.len();
         if v.is_error() || matches!(v.ty, Type::Void) {
-            return self.assign_convert(v, target, e.syntax());
+            let void = !v.is_error();
+            let v = self.assign_convert(v, target, e.syntax());
+            return (v, void.then_some(from..self.diags.len()));
         }
         let v = self.with_cached_capture(v, target);
         if let Some(key) = self.conversion_error(&v, target) {
@@ -8893,9 +8918,44 @@ impl<'a, 'c> Attr<'a, 'c> {
             let at = self.span_of(e.syntax());
             let args = [self.display(&v.ty), self.display(target)];
             self.error(key, at, &args);
-            return Expr::new(v.kind, Type::Error, v.pos);
+            let mismatch = !self.ecj_generic_call(&inner, &v);
+            let v = Expr::new(v.kind, Type::Error, v.pos);
+            return (v, mismatch.then_some(from..self.diags.len()));
         }
-        self.assign_convert(v, target, e.syntax())
+        (self.assign_convert(v, target, e.syntax()), None)
+    }
+
+    fn ecj_poly_branch(&mut self, e: &ast::Expr, failed: bool, poly: bool) -> bool {
+        match crate::lambda::strip_parens(e) {
+            ast::Expr::SwitchExpr(_) => true,
+            ast::Expr::ConditionalExpr(_) if failed => poly,
+            ast::Expr::ConditionalExpr(_) => !self.boolean_or_numeric(e),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn ecj_drop_mismatches(
+        &mut self,
+        from: usize,
+        mut mismatches: Vec<Range<usize>>,
+        keep_first: bool,
+    ) {
+        let reported = keep_first
+            || self.diags.iter().enumerate().skip(from).any(|(i, d)| {
+                d.severity == merapi_diag::Severity::Error
+                    && !mismatches.iter().any(|r| r.contains(&i))
+            });
+        if !reported {
+            return;
+        }
+        if keep_first && !mismatches.is_empty() {
+            mismatches.remove(0);
+        }
+        for r in mismatches.into_iter().rev() {
+            if r.end <= self.diags.len() {
+                self.diags.drain(r);
+            }
+        }
     }
 
     fn with_cached_capture(&mut self, mut e: Expr, target: &Type) -> Expr {

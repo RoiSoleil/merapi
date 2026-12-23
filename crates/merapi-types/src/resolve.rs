@@ -131,6 +131,10 @@ pub trait DeferredArg<'d> {
             .map(|thrown| vec![(u32::MAX, thrown)])
     }
 
+    fn is_conditional(&self) -> bool {
+        false
+    }
+
     fn more_specific(&self, _cx: &SpecificCx<'_, '_>, _s: &Type, _t: &Type) -> Option<bool> {
         None
     }
@@ -2459,7 +2463,15 @@ impl Types<'_> {
                     };
                     let ok = match functional {
                         Some(b) => b,
-                        None => self.is_subtype_in(f1, f2, false, &ics),
+                        None => {
+                            self.ecj
+                                && k < actuals.len()
+                                && (self.ecj_primitive_lower_bound(ic, f1, f2, formals1, formals2)
+                                    || matches!(actuals[k], ArgType::Call(_))
+                                        && f1.is_reference()
+                                        && f2.is_primitive())
+                                || self.is_subtype_in(f1, f2, false, &ics)
+                        }
                     };
                     if !ok {
                         return Err(MethodCheckError::ArgMismatch {
@@ -2477,6 +2489,30 @@ impl Types<'_> {
                 Ok(Vec::new())
             }
         }
+    }
+
+    fn ecj_primitive_lower_bound(
+        &self,
+        ic: &InferenceContext,
+        f1: &Type,
+        f2: &Type,
+        formals1: &[Type],
+        formals2: &[Type],
+    ) -> bool {
+        let Type::Infer(v) = f2 else {
+            return false;
+        };
+        f1.is_primitive()
+            && ic.owns(*v)
+            && ic.inference_vars().len() == 1
+            && ic
+                .bounds_of(*v, BoundKind::Upper)
+                .iter()
+                .all(|b| self.is_object(b))
+            && formals1.iter().zip(formals2).all(|(a, b)| {
+                !crate::types::mentions(b, &mut |x| matches!(x, Type::Infer(w) if w == v))
+                    || b.exact_eq(f2) && a.exact_eq(f1)
+            })
     }
 
     fn infer_vars_for_diag(&self, ic: &InferenceContext) -> Option<Vec<Type>> {
@@ -2609,6 +2645,15 @@ impl Types<'_> {
                 .check_poly_call(partial, formal, strict, &ics, Some(nodes), mode, warn)
                 .map(Some),
             ArgType::Deferred(d) => {
+                let inferred =
+                    self.ecj && strict && d.is_conditional() && !ic.inference_vars().is_empty();
+                if inferred && formal.is_primitive() {
+                    return Err(MethodCheckDetail::InconvertibleTypes {
+                        found: formal.clone(),
+                        req: formal.clone(),
+                    });
+                }
+                let strict = strict && !inferred;
                 let mut cx = ArgCheck {
                     types: self,
                     ics: &ics,

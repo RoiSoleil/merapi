@@ -39,6 +39,8 @@ Deliberate divergences:
 - classpath access rules (`[+p/*;-q/*]`) are parsed but not enforced;
 - `-log`, `-repeat`, `-time` and `-progress` are accepted and ignored;
 - class files follow javac, except that a compound assignment through access methods reads the field before it evaluates the operand, as `FieldReference.generateCompoundAssignment` does; javac reads it afterwards;
+- a conditional or switch expression of the null type is evaluated in a string concatenation: ECJ drops it, with its side effects and exceptions, as in `"x" + switch (n) { default -> { k++; yield null; } }`;
+- `run(() -> switch (n) { default -> p ? 'a' : switch (n) { default -> aLong; }; })` with the overloads `run(Supplier<Integer>)` and `run(DoubleSupplier)` is accepted: ECJ selects the first one, since `SwitchExpression.Results.add` ignores a failed conditional result, and then rejects the call. It accepts the same lambda without the outer switch;
 - javac's `rawtypes` lint follows `rawTypeReference`: in ECJ mode raw array creations are not reported, casts and explicit method type arguments are, and the message uses ECJ's short names and spans (`ProblemReporter.rawTypeReference`, `unsafeRawInvocation`).
 
 ## 3. ECJ-only warnings (in progress)

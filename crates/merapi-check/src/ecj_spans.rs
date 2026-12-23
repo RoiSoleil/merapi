@@ -216,6 +216,8 @@ fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> O
         || key == messages::INCOMPARABLE_TYPES
         || key == messages::INCOMPATIBLE_IN_CONDITIONAL
         || key == messages::POSSIBLE_LOSS_IN_CONDITIONAL
+        || key == messages::INCOMPATIBLE_IN_SWITCH_EXPRESSION
+        || key == messages::POSSIBLE_LOSS_IN_SWITCH_EXPRESSION
     {
         if range.is_empty() {
             return None;

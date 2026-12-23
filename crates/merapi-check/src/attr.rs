@@ -206,6 +206,7 @@ pub struct Attr<'a, 'c> {
     pub poly_mode: bool,
     pub last_partial: Option<std::rc::Rc<merapi_types::PartialCall<'c>>>,
     pub(crate) poly_args: crate::infer::PolyArgCache<'c>,
+    pub(crate) ecj_poly_failed: bool,
     pub(crate) boolean_or_numeric_cache:
         rustc_hash::FxHashMap<(merapi_span::TextRange, merapi_syntax::SyntaxKind), bool>,
     pub forced: Option<Box<merapi_types::Instantiated>>,
@@ -440,6 +441,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             poly_mode: false,
             last_partial: None,
             poly_args: Default::default(),
+            ecj_poly_failed: false,
             boolean_or_numeric_cache: Default::default(),
             forced: None,
             nested_insts: Default::default(),
@@ -832,16 +834,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             |e: &ast::Expr| matches!(crate::lambda::strip_parens(e), ast::Expr::SwitchExpr(_));
         let ecj = self.cx.sources.options.ecj.active;
         if let ast::Expr::ConditionalExpr(c) = &inner
-            && !(ecj
-                && [c.then_expr(), c.else_expr()]
-                    .iter()
-                    .flatten()
-                    .any(is_switch))
+            && !ecj
             && let Some(v) = self.conditional_to(c, &boolean)
         {
             return v;
         }
-        let poly = crate::infer::is_poly_call(&inner) || is_switch(&inner) && !ecj;
+        let poly = !ecj && (crate::infer::is_poly_call(&inner) || is_switch(&inner));
         if poly {
             self.expected = Some(boolean);
         }

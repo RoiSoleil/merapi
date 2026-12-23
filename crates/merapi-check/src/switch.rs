@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::sync::Arc;
 
 use merapi_model::{ClassId, PrimitiveType, Type};
@@ -14,7 +15,7 @@ use crate::messages;
 use crate::patterns::Bindings;
 use crate::resolve::Resolved;
 
-pub(crate) type YieldArgs<'c> = Vec<(u32, u32, ArgType<'c>, bool)>;
+pub(crate) type YieldArgs<'c> = Vec<(u32, u32, ArgType<'c>, bool, Option<i32>)>;
 
 pub(crate) struct YieldCx<'c> {
     pub target: TargetId,
@@ -22,6 +23,8 @@ pub(crate) struct YieldCx<'c> {
     pub found: Vec<(TextSize, Type, Option<Const>)>,
     pub args: Option<YieldArgs<'c>>,
     pub reference_result: bool,
+    pub mismatches: Vec<Range<usize>>,
+    pub failed: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -99,6 +102,34 @@ pub(crate) fn pattern_has_bindings(p: &Pattern) -> bool {
     }
 }
 
+fn ecj_result_type(
+    prims: &[PrimitiveType],
+    found: &[(TextSize, Type, Option<Const>)],
+) -> Option<PrimitiveType> {
+    use PrimitiveType::*;
+    if prims.contains(&Boolean) {
+        return None;
+    }
+    let constant = |i: usize| match (prims[i], &found[i].2) {
+        (Int, Some(Const::Int(v))) => Some(*v),
+        _ => None,
+    };
+    let definite = |p: PrimitiveType| {
+        prims.iter().enumerate().any(|(i, q)| {
+            *q == p
+                && !constant(i)
+                    .is_some_and(|v| (i32::from(i16::MIN)..=i32::from(u16::MAX)).contains(&v))
+        })
+    };
+    let found = [Double, Float, Long, Int, Short, Byte, Char]
+        .into_iter()
+        .find(|p| definite(*p))?;
+    let narrow = matches!(found, Short | Byte | Char);
+    let widened = found != Char && definite(Char)
+        || (0..prims.len()).any(|i| constant(i).is_some_and(|v| !crate::types::fits(found, v)));
+    Some(if narrow && widened { Int } else { found })
+}
+
 fn switch_label_broken(block: &Option<ast::SwitchBlock>) -> bool {
     block.iter().flat_map(|b| b.cases()).any(|case| {
         let label = match case {
@@ -151,11 +182,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             let mut positions = Vec::with_capacity(args.len());
             let mut keys = Vec::with_capacity(args.len());
             let mut branches = Vec::with_capacity(args.len());
+            let mut constants = Vec::with_capacity(args.len());
             let mut ecj_error = false;
-            for (pos, key, arg, error) in args {
+            for (pos, key, arg, error, constant) in args {
                 positions.push(pos);
                 keys.push(key);
                 branches.push(arg);
+                constants.push(constant);
                 ecj_error |= error;
             }
             ArgType::Deferred(std::rc::Rc::new(crate::lambda::ConditionalArg {
@@ -166,6 +199,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 display: self.deferred_display(&ast::Expr::SwitchExpr(sw.clone())),
                 bad_branch: None,
                 ecj_error,
+                constants,
             }))
         });
         Some((v, arg))
@@ -185,12 +219,15 @@ impl<'a, 'c> Attr<'a, 'c> {
             return (Expr::error(pos), None);
         }
         let target = target.filter(|t| !matches!(t, Type::Error));
+        let from = self.diags.len();
         self.yields.push(YieldCx {
             target: TargetId(u32::MAX),
             expected: target.clone(),
             found: Vec::new(),
             args,
             reference_result: false,
+            mismatches: Vec::new(),
+            failed: false,
         });
         let mut s = self.switch_common(sw.selector(), sw.block(), node, true);
         let cx = self.yields.pop().unwrap_or(YieldCx {
@@ -199,8 +236,15 @@ impl<'a, 'c> Attr<'a, 'c> {
             found: Vec::new(),
             args: None,
             reference_result: false,
+            mismatches: Vec::new(),
+            failed: false,
         });
         s.info.reference_result = cx.reference_result;
+        let ecj_failed =
+            self.cx.sources.options.ecj.active && (cx.failed || !cx.mismatches.is_empty());
+        if ecj_failed {
+            self.ecj_drop_mismatches(from, cx.mismatches, !cx.failed);
+        }
         let at = self.span_at(pos, node);
         if s.cases.is_empty() {
             self.error(messages::SWITCH_EXPRESSION_EMPTY, at, &[]);
@@ -208,6 +252,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.error(messages::SWITCH_EXPRESSION_NO_RESULT_EXPRESSIONS, at, &[]);
         }
         let ty = match &target {
+            Some(_) if ecj_failed => Type::Error,
             Some(t) => t.clone(),
             None => {
                 let ty = self.cond_type(&cx.found);
@@ -266,6 +311,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         if unboxed.iter().all(Option::is_some) {
             use PrimitiveType::*;
             let prims: Vec<PrimitiveType> = unboxed.iter().map(|p| p.unwrap_or(Int)).collect();
+            if self.syms().ecj
+                && let Some(p) = ecj_result_type(&prims, found)
+            {
+                return Type::Primitive(p);
+            }
             for (i, p) in prims.iter().enumerate() {
                 if !matches!(p, Byte | Short | Char) {
                     continue;
@@ -330,6 +380,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     u32::from(pos),
                     ArgType::Standalone(Type::Error),
                     true,
+                    None,
                 ));
             }
             let target = cx.target;
@@ -369,13 +420,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                         crate::lambda::placeholder_key(e),
                         arg,
                         error,
+                        crate::lambda::int_constant(&v),
                     ));
                 }
                 v
             }
             None => self.value(e),
         };
-        let reference_result = expected.is_none() && self.reference_result(e, &value);
+        let reference_result = expected.is_none()
+            && !self.cx.sources.options.ecj.active
+            && self.reference_result(e, &value);
         if let Some(cx) = self.yields.last_mut() {
             cx.reference_result |= reference_result;
             cx.found
@@ -414,6 +468,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         let functional = crate::lambda::is_functional_expr(&inner);
         let v = self.expr_targeted(e, target);
         if functional || v.is_error() {
+            if let Some(cx) = self.yields.last_mut() {
+                let conditional = matches!(inner, ast::Expr::ConditionalExpr(_));
+                cx.failed |= v.is_error() && !(conditional && self.ecj_poly_failed);
+            }
             return v;
         }
         if matches!(v.ty, Type::Void) {
@@ -431,7 +489,16 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
             let at = self.span_of(e.syntax());
             let args = [self.display(&v.ty), self.display(target)];
+            let from = self.diags.len();
             self.error(key, at, &args);
+            let to = self.diags.len();
+            let generic = self.ecj_generic_call(&inner, &v);
+            if let Some(cx) = self.yields.last_mut() {
+                cx.failed |= generic;
+                if !generic {
+                    cx.mismatches.push(from..to);
+                }
+            }
             return Expr::new(v.kind, Type::Error, v.pos);
         }
         self.assign_convert(v, target, e.syntax())
