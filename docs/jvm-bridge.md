@@ -422,9 +422,10 @@ JVM (Maven, a Gradle daemon, an IDE).
     `-processorpath` is a version audited for static state, recognized by a digest of its
     entries: some versions of Lombok, `lombok-mapstruct-binding`, MapStruct and
     `spring-boot-configuration-processor`. One other processor, or a jar with a manifest
-    `Class-Path` or sealed packages, gives a new loader to that compilation. So do directories,
-    processors found on the class path or the processor module path, `-processor`,
-    `-XDprocloader` and `-XDaccessInternalAPI`. A loader serves one compilation at a time. It
+    `Class-Path` or sealed packages, gives a new loader to that compilation. So do directories
+    and processors found on the class path, except for Lombok's classes (below), and in all
+    cases the processor module path, `-processor`, `-XDprocloader` and
+    `-XDaccessInternalAPI`. A loader serves one compilation at a time. It
     is dropped after an error, and never reused with other jars, a changed jar, other
     `lombok.*` or `shadow.*` system properties, or another default locale or time zone.
 
@@ -442,6 +443,31 @@ JVM (Maven, a Gradle daemon, an IDE).
     Windows by its file identifier and change time (`Host.stamp`), since
     `BasicFileAttributes.fileKey` is null there; on a file system without them, loaders are not
     reused.
+
+    Lombok is reused on its own when the rest of the path cannot be: beside processors that are
+    not audited, beside directories, or on the class path. The compilation then gets a new
+    loader (`ProcessorLoaders.Compilation`) with javac's whole list of URLs, so `getResources`,
+    `ServiceLoader` and the order of the processors are javac's, but it asks a reused loader of
+    Lombok's jar alone for the `lombok.*` classes of that jar. That loader asks the loader of
+    the compilation for everything else, so Lombok sees the same classes and resources as with
+    javac. The path is examined when the first `lombok.*` class is requested, so compilations
+    without Lombok pay nothing. The contents of a jar are read once per JVM, and a jar of the
+    class path keeps the stamp taken when javac read its manifest in the same compilation. Lombok
+    is not shared when:
+    - another jar or a directory of the path has classes in the packages of Lombok's jar, a
+      `META-INF/ShadowClassLoader` file or a `SCL.lombok` directory, which Lombok's
+      `ShadowClassLoader` would read (`lombok-mapstruct-binding` only has `lombok.mapstruct`,
+      which Lombok's jar does not have); a directory is refused as soon as it has a `lombok`
+      entry;
+    - the manifest `Class-Path` of a jar names an existing jar that is not on the path itself;
+    - Lombok's jar is not an audited version.
+
+    The reused loader is dropped after the compilation if Lombok loaded a class of the rest of
+    the path (the JVM remembers it), or if a processor asked for an internal class of
+    `lombok.launch`. It is not used for a path that has a class Lombok looked for in vain
+    before. When a processor installs its own file manager, the loader of the compilation stays
+    open to write the classes, and its Lombok is not reused. The visible difference with javac
+    is that `getClassLoader()` differs between Lombok's classes and the other processors'.
 
     `-Dmerapi.processor-loaders=` selects the mode, read for each compilation: `verified` is the
     above and the default when attached to the caller's JVM; `off`, the default elsewhere (the

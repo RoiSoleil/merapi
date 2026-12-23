@@ -90,7 +90,7 @@ then select the `merapi` compiler of maven-compiler-plugin 3.13.0 or later, with
 - Maven must run on a JDK 21 or later: Merapi compiles against the JDK that runs Maven, as the in-process `javac` does.
 - Annotation processors and `-Xplugin` plug-ins run in the Maven JVM, as with `javac`. Plug-ins that need `--add-opens` (Error Prone) need them in `.mvn/jvm.config`, as with `javac`.
 - From JDK 24, add `--enable-native-access=ALL-UNNAMED` to `.mvn/jvm.config` (or `MAVEN_OPTS`) to silence the JVM's warning about loading Merapi's native library.
-- Unlike `javac`, Merapi reuses the class loader of the processor path between modules when it only holds audited versions of Lombok, MapStruct and Spring Boot's configuration processor. `-Dmerapi.processor-loaders=off` (in `MAVEN_OPTS`) gives each compilation a new one. See [the conditions](docs/jvm-bridge.md#7-javaxtools).
+- Unlike `javac`, Merapi reuses the class loader of the processor path between modules when it only holds audited versions of Lombok, MapStruct and Spring Boot's configuration processor. Beside other processors, or on the class path, only Lombok's classes are reused. `-Dmerapi.processor-loaders=off` (in `MAVEN_OPTS`) gives each compilation a new one. See [the conditions](docs/jvm-bridge.md#7-javaxtools).
 - `-Dmerapi.attach=false` (in `MAVEN_OPTS`) hands the compilations with annotation processors or plug-ins to the JDK's `javac` instead.
 - A JDK toolchain, or `<fork>true</fork>`, makes the plug-in start a compiler process: use the fork mode below then.
 - maven-compiler-plugin 4 (Maven 4) looks compilers up by `javax.tools` name: the same dependency with `<compilerId>merapi</compilerId>` selects Merapi there (not tested yet).
