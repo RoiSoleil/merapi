@@ -117,6 +117,112 @@ pub struct Rewritten {
     pub origins: Vec<[i32; 3]>,
 }
 
+#[derive(Clone)]
+pub struct Outputs {
+    outputs: GlobalRef,
+    filter: String,
+    attach: Option<Attach>,
+}
+
+impl std::fmt::Debug for Outputs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Outputs")
+            .field("filter", &self.filter)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Outputs {
+    pub fn intercepts(&self, bytes: &[u8]) -> bool {
+        let filter = self.filter.as_bytes();
+        filter.is_empty() || bytes.windows(filter.len()).any(|w| w == filter)
+    }
+
+    pub fn intercept(&self, classes: Vec<(String, Vec<u8>)>) -> Result<Vec<Intercepted>, JvmError> {
+        let (reply, receiver) = channel();
+        let outputs = self.outputs.clone();
+        let job: Job = Box::new(move |state| {
+            let result = state.and_then(|(env, loader)| {
+                env.with_local_frame(16, |env| {
+                    Ok::<_, jni::errors::Error>(
+                        intercept(env, loader, &outputs, classes).map_err(|e| java_error(env, e)),
+                    )
+                })
+                .map_err(|e| JvmError::Java(e.to_string()))
+                .flatten()
+            });
+            drop(outputs);
+            let _ = reply.send(result);
+        });
+        match (&self.attach, HOST.get()) {
+            (Some(attach), _) => spawn_attached(attach.clone(), job),
+            (None, Some(host)) => {
+                let _ = host.jobs.lock().unwrap().send(job);
+            }
+            (None, None) => return Err(stopped()),
+        }
+        receiver.recv().unwrap_or_else(|_| Err(stopped()))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Intercepted {
+    pub written: Result<Vec<u8>, String>,
+    pub diagnostics: Vec<HostDiagnostic>,
+}
+
+fn intercept(
+    env: &mut JNIEnv,
+    loader: &GlobalRef,
+    outputs: &GlobalRef,
+    classes: Vec<(String, Vec<u8>)>,
+) -> jni::errors::Result<Vec<Intercepted>> {
+    let host = load_class(env, loader, "org.merapi.bridge.Host")?;
+    let names: Vec<String> = classes.iter().map(|(n, _)| n.replace('/', ".")).collect();
+    let names = string_array(env, &names)?;
+    let array = env.new_object_array(classes.len() as i32, "[B", JObject::null())?;
+    for (i, (_, bytes)) in classes.into_iter().enumerate() {
+        let bytes = env.byte_array_from_slice(&bytes)?;
+        env.set_object_array_element(&array, i as i32, &bytes)?;
+        env.delete_local_ref(bytes)?;
+    }
+    let answers = env
+        .call_static_method(
+            host,
+            "intercept",
+            "([Ljava/lang/Object;[Ljava/lang/String;[[B)[Ljava/lang/Object;",
+            &[
+                JValue::Object(outputs.as_obj()),
+                JValue::Object(&names),
+                JValue::Object(&array),
+            ],
+        )?
+        .l()?;
+    let answers = JObjectArray::from(answers);
+    let mut out = Vec::new();
+    for i in 0..env.get_array_length(&answers)? {
+        let answer = JObjectArray::from(env.get_object_array_element(&answers, i)?);
+        let bytes = env.get_object_array_element(&answer, 0)?;
+        let written = if bytes.is_null() {
+            let error = env.get_object_array_element(&answer, 1)?;
+            Err(read_string(env, error)?)
+        } else {
+            let bytes = JByteArray::from(bytes);
+            let written = env.convert_byte_array(&bytes)?;
+            env.delete_local_ref(bytes)?;
+            Ok(written)
+        };
+        let fields = env.get_object_array_element(&answer, 2)?;
+        let diagnostics = diagnostics(read_strings(env, fields)?);
+        env.delete_local_ref(answer)?;
+        out.push(Intercepted {
+            written,
+            diagnostics,
+        });
+    }
+    Ok(out)
+}
+
 #[derive(Clone, Debug)]
 pub struct HostResult {
     pub status: HostStatus,
@@ -127,6 +233,7 @@ pub struct HostResult {
     pub output: String,
     pub stdout: String,
     pub rewritten: Vec<Rewritten>,
+    pub outputs: Option<Outputs>,
     pub failures: Vec<(PathBuf, String)>,
     pub phases: Vec<(String, u64)>,
     pub counts: Vec<(String, u64)>,
@@ -614,7 +721,7 @@ fn run_process(
 
 fn decode(env: &mut JNIEnv, result: JObjectArray) -> jni::errors::Result<HostResult> {
     let mut parts = Vec::new();
-    for i in 0..env.get_array_length(&result)?.clamp(9, 12) {
+    for i in 0..env.get_array_length(&result)?.clamp(9, 13) {
         parts.push(env.get_object_array_element(&result, i)?);
     }
     let mut parts = parts.into_iter();
@@ -646,6 +753,7 @@ fn decode(env: &mut JNIEnv, result: JObjectArray) -> jni::errors::Result<HostRes
     let phases = read_numbers(env, parts.next().unwrap_or_else(|| JObject::null()))?;
     let counts = read_numbers(env, parts.next().unwrap_or_else(|| JObject::null()))?;
     let origins = read_origins(env, parts.next().unwrap_or_else(|| JObject::null()))?;
+    let outputs = read_outputs(env, parts.next().unwrap_or_else(|| JObject::null()))?;
     let rewritten = rewritten
         .as_chunks::<2>()
         .0
@@ -666,10 +774,24 @@ fn decode(env: &mut JNIEnv, result: JObjectArray) -> jni::errors::Result<HostRes
         output,
         stdout,
         rewritten,
+        outputs,
         failures,
         phases,
         counts,
     })
+}
+
+fn read_outputs(env: &mut JNIEnv, object: JObject) -> jni::errors::Result<Option<Outputs>> {
+    if object.is_null() {
+        return Ok(None);
+    }
+    let array = JObjectArray::from(object);
+    let filter = env.get_object_array_element(&array, 1)?;
+    Ok(Some(Outputs {
+        outputs: env.new_global_ref(&array)?,
+        filter: read_string(env, filter)?,
+        attach: None,
+    }))
 }
 
 fn read_origins(env: &mut JNIEnv, object: JObject) -> jni::errors::Result<Vec<Vec<[i32; 3]>>> {
@@ -987,14 +1109,18 @@ fn stopped() -> JvmError {
 
 impl Pending {
     pub fn wait_front(&mut self) -> Result<HostResult, JvmError> {
-        match self.receiver.recv() {
+        let mut result = match self.receiver.recv() {
             Ok(Message::Early(result)) => {
                 self.early = true;
-                Ok(result)
+                result
             }
-            Ok(Message::Done(result)) => result,
-            Err(_) => Err(stopped()),
+            Ok(Message::Done(result)) => result?,
+            Err(_) => return Err(stopped()),
+        };
+        if let Some(outputs) = &mut result.outputs {
+            outputs.attach = ATTACH.with(|slot| slot.borrow().clone());
         }
+        Ok(result)
     }
 
     pub fn has_rest(&self) -> bool {

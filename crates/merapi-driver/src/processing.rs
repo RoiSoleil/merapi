@@ -23,6 +23,7 @@ pub(crate) enum Outcome {
         sources: Vec<PathBuf>,
         classes: bool,
         rewritten: Vec<merapi_jvm::Rewritten>,
+        outputs: Option<Box<merapi_jvm::Outputs>>,
         report: Report,
         late: Option<merapi_jvm::Pending>,
         warnings: Vec<(String, String)>,
@@ -1007,10 +1008,22 @@ pub(crate) fn finish(
         sources: result.sources,
         classes: !result.classes.is_empty(),
         rewritten: result.rewritten,
+        outputs: result.outputs.map(Box::new),
         report,
         late: pending.has_rest().then_some(pending),
         warnings,
     }
+}
+
+pub(crate) fn intercepted(
+    diagnostics: &[HostDiagnostic],
+    files: &mut Files<'_>,
+) -> Vec<Diagnostic> {
+    diagnostics
+        .iter()
+        .filter(|d| kept(d, false, true))
+        .map(|d| convert(d, files))
+        .collect()
 }
 
 pub(crate) fn late(pending: merapi_jvm::Pending, mut files: Files<'_>) -> crate::report::Late {

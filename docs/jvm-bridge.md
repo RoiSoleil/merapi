@@ -296,6 +296,13 @@ place of the original file (a delombok inside the host, `org.merapi.bridge.Reemi
 - Diagnostics in a rewritten unit are mapped back to the original file with the same table, else to
   the same line and the column of the same token on the original line, so javac-format output
   (source line and caret) is the one javac prints.
+- A processor can replace the file manager javac writes class files through: Lombok's
+  `InterceptingJavaFileManager` removes the calls to `Lombok.sneakyThrow` from the bytecode. When
+  the `JavaFileManager` of the host's `Context` changed, the class files Merapi generates go through
+  the new one, in memory, before they are written: those that mention `lombok/Lombok` for Lombok's
+  (its transformations ignore the others), all of them otherwise. They go through it in one thread
+  and in javac's order, and the messages it prints (Lombok warns about a `sneakyThrow` call that is
+  not thrown) are reported with the class, so `-Werror` counts them.
 - Line ends are `\r\n`, `\r` or `\n`, as for javac's `Log` line map.
 - Fallback: if a unit cannot be re-emitted (an exception while printing) or Merapi cannot parse
   the re-emitted text, javac compiles the whole program in the host with the user's command line

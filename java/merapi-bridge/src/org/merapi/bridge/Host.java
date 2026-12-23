@@ -24,12 +24,14 @@ import com.sun.tools.javac.code.Symbol;
 import com.sun.tools.javac.jvm.Target;
 import com.sun.tools.javac.main.Main;
 import com.sun.tools.javac.model.JavacElements;
+import com.sun.tools.javac.util.Context;
 import java.util.Set;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.NestingKind;
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticListener;
 import javax.tools.JavaCompiler;
+import javax.tools.JavaFileManager;
 import javax.tools.JavaFileObject;
 import javax.tools.StandardJavaFileManager;
 import javax.tools.StandardLocation;
@@ -228,6 +230,34 @@ public final class Host {
         return false;
     }
 
+    private static Object[] outputs(JavaFileManager initial, Context context, Collector collector) {
+        JavaFileManager current = context == null ? null : context.get(JavaFileManager.class);
+        if (current == null || initial == null || current == initial) {
+            return null;
+        }
+        boolean lombok = current.getClass().getName().equals("lombok.javac.apt.InterceptingJavaFileManager");
+        return new Object[] {current, lombok ? "lombok/Lombok" : "", collector};
+    }
+
+    static Object[] intercept(Object[] outputs, String[] names, byte[][] classes) {
+        List<String> fields = ((Collector) outputs[2]).fields;
+        Object[] out = new Object[names.length];
+        for (int i = 0; i < names.length; i++) {
+            int before = fields.size();
+            byte[] written = null;
+            String error = "";
+            try {
+                written = CachingJavacFileManager.intercept((JavaFileManager) outputs[0], names[i], classes[i]);
+            } catch (java.io.IOException | RuntimeException e) {
+                error = e.toString();
+            }
+            classes[i] = null;
+            out[i] = new Object[] {written, error,
+                fields.subList(before, fields.size()).toArray(new String[0])};
+        }
+        return out;
+    }
+
     private static void pairs(Map<String, String> map, List<String> out) {
         for (Map.Entry<String, String> e : map.entrySet()) {
             out.add(e.getKey());
@@ -236,8 +266,8 @@ public final class Host {
     }
 
     private static Object[] result(String status, List<String> fields, RecordingFileManager fileManager,
-            List<String> rewritten, List<int[]> origins, List<String> failures, String out, String stdout,
-            Trace trace) {
+            List<String> rewritten, List<int[]> origins, Object[] outputs, List<String> failures, String out,
+            String stdout, Trace trace) {
         List<String> sources = fileManager == null ? List.of() : fileManager.sources;
         List<String> classes = fileManager == null ? List.of() : fileManager.classes;
         List<String> resources = fileManager == null ? List.of() : fileManager.resources;
@@ -253,7 +283,8 @@ public final class Host {
             failures.toArray(new String[0]),
             trace == null ? new String[0] : trace.phases(),
             trace == null ? new String[0] : trace.counts(),
-            origins.toArray(new int[0][])
+            origins.toArray(new int[0][]),
+            outputs
         };
     }
 
@@ -1442,7 +1473,7 @@ public final class Host {
         StringWriter out = new StringWriter();
         if (compiler == null) {
             return new Object[] {"unavailable", new String[0], new String[0], new String[0], new String[0], "", "",
-                new String[0], new String[0], new String[0], new String[0], new int[0][]};
+                new String[0], new String[0], new String[0], new String[0], new int[0][], null};
         }
         String status = "abnormal";
         boolean skipping = false;
@@ -1451,6 +1482,7 @@ public final class Host {
         int[] marks = new int[3];
         List<String> rewritten = new ArrayList<>();
         List<int[]> origins = new ArrayList<>();
+        Object[] outputs = null;
         List<String> failures = new ArrayList<>();
         RecordingFileManager fileManager = new RecordingFileManager();
         StandardJavaFileManager standard = null;
@@ -1518,6 +1550,9 @@ public final class Host {
                     }
                 }
                 Reemitter edits = reemitter;
+                Context context = collector.context;
+                JavaFileManager initial = context == null || !(standard instanceof CachingJavacFileManager) ? null
+                        : context.get(JavaFileManager.class);
                 RecordingFileManager recorded = fileManager;
                 Trace reported = trace;
                 collector.onAnalysis = () -> {
@@ -1532,13 +1567,19 @@ public final class Host {
                     }
                     System.out.flush();
                     early(result("ok", new ArrayList<>(collector.fields), recorded, done,
-                            edits == null ? List.of() : edits.origins, failed,
+                            edits == null ? List.of() : edits.origins, outputs(initial, context, collector), failed,
                             out.toString(), stdout.toString(), reported));
                     sent[0] = true;
                     marks[0] = collector.fields.size();
                     marks[1] = out.getBuffer().length();
                     marks[2] = stdout.size();
                 };
+                if (standard instanceof CachingJavacFileManager cached) {
+                    cached.intercepted = () -> {
+                        Object[] replaced = outputs(initial, context, collector);
+                        return replaced != null && replaced[1].equals("");
+                    };
+                }
                 if (probe) {
                     verdict(true);
                 }
@@ -1564,6 +1605,7 @@ public final class Host {
                     pairs(reemitter.results(), rewritten);
                     origins.addAll(reemitter.origins);
                     pairs(reemitter.failures, failures);
+                    outputs = outputs(initial, context, collector);
                 }
             }
         } catch (IllegalArgumentException e) {
@@ -1635,16 +1677,16 @@ public final class Host {
             return process(options, files, classNames, capture, forwardErr, false, trace);
         }
         if (status.equals("skip") || status.equals("dropped")) {
-            return result(status, collector.fields, null, List.of(), List.of(), List.of(), "",
+            return result(status, collector.fields, null, List.of(), List.of(), null, List.of(), "",
                     stdout.toString(), trace);
         }
         if (sent[0]) {
             byte[] bytes = stdout.toByteArray();
             return result(status, collector.fields.subList(marks[0], collector.fields.size()), null, List.of(),
-                    List.of(), List.of(), out.getBuffer().substring(marks[1]),
+                    List.of(), null, List.of(), out.getBuffer().substring(marks[1]),
                     new String(bytes, marks[2], bytes.length - marks[2]), null);
         }
-        return result(status, collector.fields, fileManager, rewritten, origins, failures, out.toString(),
+        return result(status, collector.fields, fileManager, rewritten, origins, outputs, failures, out.toString(),
                 stdout.toString(), trace);
     }
 }

@@ -233,6 +233,120 @@ fn plugins_reach_javac_internals() {
     assert!(dir.path().join("out/p/B.class").is_file());
 }
 
+const PLACED: [(&str, &str); 4] = [
+    (
+        "Fields.java",
+        "package q;\r\n@org.merapi.testproc.Place public class Fields {\r\n\tstatic Object first = new Object();\r\n\tint a =\r\n\t\tInteger.parseInt(\"1\");\r\n\tString été = \"\u{1F600}\"; long after;\r\n}\r\n",
+    ),
+    (
+        "Plain.java",
+        "package q;\n\n@org.merapi.testproc.Place class Plain {\n    int a, b; String c;\n\n}\n",
+    ),
+    (
+        "Shape.java",
+        "package q;\n@org.merapi.testproc.Place public record Shape(int a,\n    String... rest) {\n    @org.merapi.testproc.Place record Empty() {\n    }\n}\n",
+    ),
+    (
+        "Body.java",
+        "package q;\nclass Body {\n    @org.merapi.testproc.Place\n    int run(int n) {\n        record Pair(int x, String y) {\n            Pair { if (x < 0) throw new IllegalArgumentException(); }\n        }\n        int r = switch (n) {\n            case 0 -> 1;\n            case 1 -> {\n                yield new Pair(n, \"\").x();\n            }\n            default ->\n                n +\n                    2;\n        };\n        switch (r) {\n            case 1 -> System.out.println(\"one\");\n            default -> r++;\n        }\n        return r;\n    }\n}\n",
+    ),
+];
+
+fn placed(
+    dir: &Path,
+    jdk: &merapi_testkit::Jdk,
+    processors: &Path,
+    javac: bool,
+    args: &[&str],
+) -> Output {
+    let mut command = if javac {
+        let mut command = Command::new(jdk.javac());
+        command.current_dir(dir).env_remove("CLASSPATH");
+        command
+    } else {
+        merapi(dir, jdk, &["--mode=javac"])
+    };
+    for package in ["code", "jvm", "processing", "tree", "util"] {
+        command.arg(format!(
+            "-J--add-opens=jdk.compiler/com.sun.tools.javac.{package}=ALL-UNNAMED"
+        ));
+    }
+    command
+        .args(["-encoding", "UTF-8", "-cp"])
+        .arg(processors)
+        .arg("-processorpath")
+        .arg(processors)
+        .args(["-processor", "org.merapi.testproc.PlaceProcessor"])
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn without_jvm_warnings(bytes: &[u8]) -> String {
+    text(bytes)
+        .lines()
+        .filter(|line| !line.starts_with("WARNING: "))
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+#[test]
+fn placed_members_keep_javacs_positions_and_outputs() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    let src = dir.path().join("src/q");
+    std::fs::create_dir_all(&src).unwrap();
+    let mut files = Vec::new();
+    for (name, text) in PLACED {
+        std::fs::write(src.join(name), text).unwrap();
+        files.push(format!("src/q/{name}"));
+    }
+    let mut args = vec!["--mode=merapi", "-d", "out-native"];
+    args.extend(files.iter().map(String::as_str));
+    let output = placed(dir.path(), &jdk, &processors, false, &args);
+    check(&output);
+    let stderr = text(&output.stderr);
+    assert!(!stderr.contains("javac compiles"), "{stderr}");
+    for options in [&[][..], &["-g"], &["-g:none"], &["-parameters"]] {
+        let mut outputs = Vec::new();
+        for (javac, out) in [(true, "out-javac"), (false, "out-merapi")] {
+            let _ = std::fs::remove_dir_all(dir.path().join(out));
+            let mut args = vec!["-d", out];
+            args.extend(options);
+            args.extend(files.iter().map(String::as_str));
+            let output = placed(dir.path(), &jdk, &processors, javac, &args);
+            check(&output);
+            let base = dir.path().join(out);
+            let mut classes = Vec::new();
+            class_bytes(&base, &base, &mut classes);
+            classes.sort();
+            outputs.push((without_jvm_warnings(&output.stderr), classes));
+        }
+        let (expected, actual) = (&outputs[0], &outputs[1]);
+        assert_eq!(expected.0, actual.0, "{options:?}");
+        assert_eq!(
+            expected.1.iter().map(|c| &c.0).collect::<Vec<_>>(),
+            actual.1.iter().map(|c| &c.0).collect::<Vec<_>>(),
+        );
+        for (expected, actual) in expected.1.iter().zip(&actual.1) {
+            assert!(expected.1 == actual.1, "{options:?} {}", expected.0);
+        }
+        let plain = &actual.1.iter().find(|c| c.0.ends_with("Plain.class"));
+        let bytes = &plain.unwrap().1;
+        assert!(bytes.windows(12).any(|w| w == b"INTERCEPTED!"));
+        assert!(actual.0.contains("warning: intercepted q.Plain\n"));
+    }
+    let run = |javac| {
+        let args = ["-Werror", "-d", "out-werror", "src/q/Plain.java"];
+        let output = placed(dir.path(), &jdk, &processors, javac, &args);
+        (output.status.code(), without_jvm_warnings(&output.stderr))
+    };
+    let expected = run(true);
+    assert_eq!(expected.0, Some(1), "{}", expected.1);
+    assert_eq!(expected, run(false));
+}
+
 #[test]
 fn edited_units_replace_relative_sources_while_the_host_starts() {
     edited_relative_sources(60, 3);

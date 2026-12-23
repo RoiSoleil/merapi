@@ -1062,6 +1062,7 @@ pub fn compile(
     reporter.times.mark("setup");
     let mut files: Vec<FileId> = files.to_vec();
     let mut generated_classes = false;
+    let mut intercepted = None;
     let mut host_warnings: Vec<(String, String)> = Vec::new();
     let mut implicit_rewritten: FxHashMap<PathBuf, FileId> = FxHashMap::default();
     let source_level = levels.source;
@@ -1197,11 +1198,13 @@ pub fn compile(
                     sources: generated,
                     classes,
                     rewritten,
+                    outputs,
                     report,
                     late,
                     warnings,
                 } => {
                     generated_classes = classes;
+                    intercepted = outputs;
                     host_warnings = warnings;
                     for path in generated {
                         if let Some(id) = known.load(&path)
@@ -3022,7 +3025,21 @@ pub fn compile(
         });
         let created_dirs: std::sync::Mutex<FxHashSet<PathBuf>> =
             std::sync::Mutex::new(FxHashSet::default());
-        let results: Vec<_> = todo
+        let write = |path: &Path, bytes: Vec<u8>| {
+            if let Some(parent) = path.parent() {
+                let known = created_dirs.lock().is_ok_and(|dirs| dirs.contains(parent));
+                if !known
+                    && std::fs::create_dir_all(parent).is_ok()
+                    && let Ok(mut dirs) = created_dirs.lock()
+                {
+                    dirs.insert(parent.to_path_buf());
+                }
+            }
+            let written = std::fs::write(path, bytes);
+            model.note_written(path);
+            written
+        };
+        let mut results: Vec<_> = todo
             .par_iter()
             .map(|unit| {
                 let source = sources.get(unit.file);
@@ -3043,31 +3060,61 @@ pub fn compile(
                 };
                 let written = bytes.map(|bytes| {
                     if no_output {
-                        return Ok(());
+                        return Ok(None);
                     }
-                    if let Some(parent) = path.parent() {
-                        let known = created_dirs.lock().is_ok_and(|dirs| dirs.contains(parent));
-                        if !known
-                            && std::fs::create_dir_all(parent).is_ok()
-                            && let Ok(mut dirs) = created_dirs.lock()
-                        {
-                            dirs.insert(parent.to_path_buf());
-                        }
+                    if intercepted.as_ref().is_some_and(|o| o.intercepts(&bytes)) {
+                        return Ok(Some(bytes));
                     }
-                    let written = std::fs::write(&path, bytes);
-                    model.note_written(&path);
-                    written
+                    write(&path, bytes).map(|()| None)
                 });
                 (unit.name, path, written)
             })
             .collect();
+        let mut reported: FxHashMap<usize, Vec<Diagnostic>> = FxHashMap::default();
+        if let Some(outputs) = &intercepted {
+            let (held, classes): (Vec<usize>, Vec<_>) = results
+                .iter_mut()
+                .enumerate()
+                .filter_map(|(i, (name, _, result))| {
+                    let bytes = result.as_mut().ok()?.as_mut().ok()?.take()?;
+                    Some((i, (name.as_str().to_string(), bytes)))
+                })
+                .unzip();
+            if !held.is_empty() {
+                let mut known = crate::processing::Files::new(sources, &files, charset);
+                match outputs.intercept(classes) {
+                    Ok(answers) => {
+                        for (i, answer) in held.into_iter().zip(answers) {
+                            let (_, path, result) = &mut results[i];
+                            *result = Ok(answer
+                                .written
+                                .map_err(std::io::Error::other)
+                                .and_then(|bytes| write(path, bytes))
+                                .map(|()| None));
+                            reported.insert(
+                                i,
+                                crate::processing::intercepted(&answer.diagnostics, &mut known),
+                            );
+                        }
+                    }
+                    Err(error) => {
+                        for i in held {
+                            results[i].2 = Ok(Err(std::io::Error::other(error.to_string())));
+                        }
+                    }
+                }
+            }
+        }
         let clash = reporter
             .lint
             .is_enabled(merapi_check::lint::category_bit("output-file-clash"));
         let mut written_paths = FxHashSet::default();
-        for (name, path, result) in results {
+        for (i, (name, path, result)) in results.into_iter().enumerate() {
+            if let Some(diagnostics) = reported.remove(&i) {
+                reporter.emit(&diagnostics);
+            }
             match result {
-                Ok(Ok(())) => {
+                Ok(Ok(_)) => {
                     if clash
                         && let Ok(real) = std::fs::canonicalize(&path)
                         && !written_paths.insert(real)

@@ -10,6 +10,7 @@ import com.sun.tools.javac.main.Option;
 import com.sun.tools.javac.util.Context;
 import com.sun.tools.javac.util.Log;
 import com.sun.tools.javac.util.Options;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -39,12 +40,14 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.NestingKind;
 import javax.tools.DiagnosticListener;
 import javax.tools.FileObject;
 import javax.tools.JavaFileManager;
 import javax.tools.JavaFileObject;
+import javax.tools.SimpleJavaFileObject;
 import javax.tools.StandardJavaFileManager;
 import javax.tools.StandardLocation;
 
@@ -77,6 +80,50 @@ final class CachingJavacFileManager extends JavacFileManager {
     private CachingJavacFileManager(Context context, boolean register, Charset charset) {
         super(context, register, charset);
         this.ownContext = context;
+    }
+
+    private static final ThreadLocal<ByteArrayOutputStream> INTERCEPTED = new ThreadLocal<>();
+
+    BooleanSupplier intercepted = () -> false;
+
+    private final class ProcessorLoader extends URLClassLoader {
+        ProcessorLoader(java.net.URL[] urls, ClassLoader parent) {
+            super(urls, parent);
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (!intercepted.getAsBoolean()) {
+                super.close();
+            }
+        }
+    }
+
+    static byte[] intercept(JavaFileManager outputs, String name, byte[] bytes) throws IOException {
+        ByteArrayOutputStream written = new ByteArrayOutputStream(bytes.length);
+        INTERCEPTED.set(written);
+        try (OutputStream out = outputs.getJavaFileForOutput(StandardLocation.CLASS_OUTPUT, name,
+                JavaFileObject.Kind.CLASS, null).openOutputStream()) {
+            out.write(bytes);
+        } finally {
+            INTERCEPTED.remove();
+        }
+        return written.toByteArray();
+    }
+
+    @Override
+    public JavaFileObject getJavaFileForOutput(JavaFileManager.Location location, String className,
+            JavaFileObject.Kind kind, FileObject sibling) throws IOException {
+        ByteArrayOutputStream written = INTERCEPTED.get();
+        if (written == null) {
+            return super.getJavaFileForOutput(location, className, kind, sibling);
+        }
+        return new SimpleJavaFileObject(URI.create("mem:///" + className.replace('.', '/') + kind.extension), kind) {
+            @Override
+            public OutputStream openOutputStream() {
+                return written;
+            }
+        };
     }
 
     private static final Option[] DISABLED_OPTIONS = {
@@ -300,7 +347,7 @@ final class CachingJavacFileManager extends JavacFileManager {
                 return lease.loader();
             }
         }
-        return new URLClassLoader(array, parent);
+        return new ProcessorLoader(array, parent);
     }
 
     void reusable() {
