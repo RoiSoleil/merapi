@@ -7,6 +7,7 @@ mod state;
 use merapi_check::ir::{
     ClassUnit, Const, Initializer, MemberRef, MethodKind, MethodUnit, ModuleDirectives, StmtKind,
 };
+use merapi_check::types::Types;
 use merapi_classfile::write::{
     Attr, ClassBuilder, ClassReference, ConstantPoolBuilder, ModuleAttr, ModuleExport, WriteError,
 };
@@ -234,13 +235,14 @@ pub struct Probe {
 }
 
 pub fn missing_enclosing_class(
-    model: &Model,
+    types: &Types<'_>,
     unit: &ClassUnit,
     source: &SourceFile,
     opts: &CodegenOptions,
     failed: &std::collections::HashSet<String>,
     code_only: bool,
 ) -> Option<(MissingEnclosing, Option<merapi_span::TextSize>)> {
+    let model = types.model;
     if unit.module.is_some() {
         return None;
     }
@@ -250,7 +252,7 @@ pub fn missing_enclosing_class(
         code_only,
         found: None,
     });
-    let _ = generate_class(model, unit, source, opts, &mut probe);
+    let _ = generate_class(types, unit, source, opts, &mut probe);
     probe.and_then(|p| p.found)
 }
 
@@ -318,21 +320,22 @@ pub(crate) fn missing_enclosing_in(
 }
 
 pub fn generate(
-    model: &Model,
+    types: &Types<'_>,
     unit: &ClassUnit,
     source: &SourceFile,
     opts: &CodegenOptions,
 ) -> Result<Vec<u8>, WriteError> {
-    generate_class(model, unit, source, opts, &mut None)
+    generate_class(types, unit, source, opts, &mut None)
 }
 
 fn generate_class(
-    model: &Model,
+    types: &Types<'_>,
     unit: &ClassUnit,
     source: &SourceFile,
     opts: &CodegenOptions,
     enclosing: &mut Option<Probe>,
 ) -> Result<Vec<u8>, WriteError> {
+    let model = types.model;
     if let Some(module) = &unit.module {
         return generate_module(model, unit, module, opts);
     }
@@ -395,7 +398,7 @@ fn generate_class(
             Some(body) => {
                 let ctor = matches!(m.kind, MethodKind::Constructor { .. });
                 let mut g = MethodGen::new(
-                    model,
+                    types,
                     unit,
                     source,
                     opts,
@@ -488,7 +491,7 @@ fn generate_class(
     let mut clinit_code: Option<PendingCode> = None;
     if unit.uses_assert || probe || unit.initializers.iter().any(Initializer::is_static) {
         let mut g = MethodGen::new(
-            model,
+            types,
             unit,
             source,
             opts,

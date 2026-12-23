@@ -1,5 +1,5 @@
 use merapi_check::ir::*;
-use merapi_check::types::box_name;
+use merapi_check::types::{Types, box_name};
 use merapi_classfile::Opcode;
 use merapi_classfile::array_type;
 use merapi_classfile::method_handle_kind;
@@ -171,6 +171,7 @@ pub struct SynthRefs {
 }
 
 pub struct MethodGen<'a, 'u> {
+    types: &'a Types<'a>,
     pub model: &'a Model,
     pub source: &'a SourceFile,
     pub opts: &'a CodegenOptions,
@@ -206,6 +207,7 @@ pub struct MethodGen<'a, 'u> {
     invoke_annos_seen: Vec<TextSize>,
     ret: Type,
     class_name: Symbol,
+    class: merapi_model::ClassId,
     assertions_owner: Symbol,
     bound: Vec<bool>,
     envs: Vec<Env>,
@@ -850,7 +852,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        model: &'a Model,
+        types: &'a Types<'a>,
         unit: &'u ClassUnit,
         source: &'a SourceFile,
         opts: &'a CodegenOptions,
@@ -865,7 +867,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         bsms: Bsms,
         synth: &'a mut SynthRefs,
     ) -> MethodGen<'a, 'u> {
+        let model = types.model;
         let mut g = MethodGen {
+            types,
             model,
             source,
             opts,
@@ -904,6 +908,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             invoke_annos_seen: Vec::new(),
             ret,
             class_name: unit.name,
+            class: unit.class,
             assertions_owner: unit
                 .assertions
                 .as_ref()
@@ -1817,7 +1822,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             self.fresh.push(label);
         }
         if self.alive {
-            self.state.join(&st);
+            self.join_state(&st);
         } else {
             self.state = st;
             self.alive = true;
@@ -1827,6 +1832,51 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         if count > 0 || self.frames.last().is_some_and(|f| f.1 == self.insns) {
             self.frame_here(label);
         }
+    }
+
+    pub(super) fn joins_branch_types(&self) -> bool {
+        !self.opts.ecj && self.opts.javac >= JOINED_BRANCH_TYPES_SINCE
+    }
+
+    fn force_stack_top(&mut self, vt: &VT) {
+        if !self.joins_branch_types()
+            && let Some(top) = self.state.stack.last_mut()
+        {
+            top.clone_from(vt);
+        }
+    }
+
+    fn join_state(&mut self, other: &State) {
+        let joined = self.joins_branch_types();
+        self.state.join(other);
+        if !joined || self.state.stack == other.stack {
+            return;
+        }
+        for (i, theirs) in other.stack.iter().enumerate() {
+            if let Some(VT::Ref(a)) = self.state.stack.get(i)
+                && let VT::Ref(b) = theirs
+                && a != b
+            {
+                let common = self.common_super_class(*a, *b);
+                self.state.stack[i] = common;
+            }
+        }
+    }
+
+    fn common_super_class(&self, a: Symbol, b: Symbol) -> VT {
+        let object = "java/lang/Object";
+        if a.as_str() == object || b.as_str() == object {
+            return VT::Ref(Symbol::intern(object));
+        }
+        let ty = |name: Symbol| {
+            if name.as_str().starts_with('[') {
+                let descriptor = format!("(){name}");
+                merapi_check::lower::descriptor_types(self.model, Some(self.class), &descriptor).1
+            } else {
+                Type::class(self.model.enter_class_in(Some(self.class), name.as_str()))
+            }
+        };
+        VT::of(&self.types.common_super_class(&ty(a), &ty(b)), self.model)
     }
 
     fn exclude_exit(&mut self, target: TargetId, label: Label) {
@@ -3512,18 +3562,14 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             self.resolve(c.true_jumps);
             self.stat_begin(then.pos);
             self.gen_result(then, converted);
-            if let Some(top) = self.state.stack.last_mut() {
-                *top = vt.clone();
-            }
+            self.force_stack_top(&vt);
             then_exit.extend(self.branch(Opcode::Goto));
         }
         if !else_chain.is_empty() {
             self.resolve(else_chain);
             self.stat_begin(otherwise.pos);
             self.gen_result(otherwise, converted);
-            if let Some(top) = self.state.stack.last_mut() {
-                *top = vt.clone();
-            }
+            self.force_stack_top(&vt);
         }
         self.resolve(then_exit);
     }
@@ -4207,6 +4253,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 }
 
+const JOINED_BRANCH_TYPES_SINCE: u32 = 25;
 const MAX_INDY_CONCAT_ARG_SLOTS: usize = 200;
 const TAG_ARG: u16 = 1;
 const TAG_CONST: u16 = 2;

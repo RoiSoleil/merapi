@@ -351,6 +351,13 @@ pub struct Types<'a> {
 }
 
 impl<'a> Types<'a> {
+    pub fn common_super_class(&self, a: &Type, b: &Type) -> Type {
+        match self.mt {
+            Some(mt) => mt.common_super_class(a, b),
+            None => self.syms.object_type(),
+        }
+    }
+
     pub fn new(model: &'a Model, syms: &'a Symtab) -> Types<'a> {
         Types {
             model,

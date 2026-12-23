@@ -2700,7 +2700,7 @@ pub fn compile(
                         let failed = reporter.missing_outers().clone();
                         if let Some(((owners, completed), at)) =
                             merapi_codegen::missing_enclosing_class(
-                                &model,
+                                &types,
                                 unit,
                                 &sources.get(unit.file),
                                 &opts,
@@ -3043,7 +3043,7 @@ pub fn compile(
             .par_iter()
             .map(|unit| {
                 let source = sources.get(unit.file);
-                let bytes = merapi_codegen::generate(&model, unit, &source, &opts);
+                let bytes = merapi_codegen::generate(&types, unit, &source, &opts);
                 let path = match &output_dir {
                     Some(dir) => match output_modules.get(&unit.file) {
                         Some(module) => dir.join(module).join(format!("{}.class", unit.name)),

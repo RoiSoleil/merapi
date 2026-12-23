@@ -152,6 +152,42 @@ impl Types<'_> {
             .collect()
     }
 
+    pub fn common_super_class(&self, a: &Type, b: &Type) -> Type {
+        if self.is_subtype(a, b) {
+            b.clone()
+        } else if self.is_subtype(b, a) {
+            a.clone()
+        } else {
+            self.erased_super(a, b)
+        }
+    }
+
+    fn erased_super(&self, a: &Type, b: &Type) -> Type {
+        if let (Type::Array(x), Type::Array(y)) = (a, b) {
+            return if !x.is_primitive() && !y.is_primitive() {
+                Type::array(self.erased_super(x, y))
+            } else if x == y {
+                a.clone()
+            } else {
+                Type::class(self.syms.serializable)
+            };
+        }
+        let supertypes = |t: &Type| match t {
+            Type::Array(_) => vec![
+                Type::class(self.syms.serializable),
+                Type::class(self.syms.cloneable),
+                self.object_type(),
+            ],
+            _ => self.erased_supertypes(t),
+        };
+        let common =
+            self.intersect_closures(&supertypes(a), &supertypes(b), &mut MergeCache::default());
+        self.closure_min(&common)
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| self.object_type())
+    }
+
     fn compound_min(&self, cl: &[Type]) -> Option<Type> {
         if cl.is_empty() {
             return Some(self.object_type());

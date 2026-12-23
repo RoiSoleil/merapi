@@ -59,6 +59,7 @@ fn compile(source: &str, major_version: u16) -> Option<Vec<Vec<u8>>> {
         javac: 27,
     };
     let source_file = sources.get(file);
+    let types = merapi_check::types::Types::new(&model, &db.syms);
     let mut out = Vec::new();
     for i in 0..db.classes().len() {
         let Some(a) = merapi_check::attribute(&model, None, &db, i) else {
@@ -66,7 +67,7 @@ fn compile(source: &str, major_version: u16) -> Option<Vec<Vec<u8>>> {
         };
         assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
         for unit in &a.units {
-            out.push(merapi_codegen::generate(&model, unit, &source_file, &opts).unwrap());
+            out.push(merapi_codegen::generate(&types, unit, &source_file, &opts).unwrap());
         }
     }
     Some(out)
