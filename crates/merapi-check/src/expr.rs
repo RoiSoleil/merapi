@@ -1547,7 +1547,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let owner = self
             .model()
             .enter_class(merapi_model::ModuleId::UNNAMED, &desc);
-        let call = Expr::new(
+        Expr::new(
             ExprKind::Invoke {
                 kind: InvokeKind::Virtual,
                 receiver: Some(Box::new(array)),
@@ -1561,10 +1561,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 thrown: Box::new([]),
                 param_types: Box::new([]),
             },
-            self.syms().object_type(),
+            ty,
             pos,
-        );
-        Expr::new(ExprKind::CheckCast(Box::new(call)), ty, pos)
+        )
     }
 
     pub(crate) fn qualified_super(
@@ -2478,11 +2477,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                                     && args_node.as_ref().is_none_or(|a| a.args().next().is_none())
                                 {
                                     let array = crate::resolve::array_bounded_site(v);
-                                    let clone = self.array_clone(array, pos);
-                                    return match clone.kind {
-                                        ExprKind::CheckCast(call) => *call,
-                                        _ => clone,
-                                    };
+                                    let mut clone = self.array_clone(array, pos);
+                                    clone.ty = self.syms().object_type();
+                                    return clone;
                                 }
                                 (self.syms().object, v.ty.clone(), Site::Value(v))
                             }
