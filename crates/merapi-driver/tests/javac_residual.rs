@@ -466,3 +466,109 @@ fn string_appends_to_generic_fields_through_access_methods_link() {
         }
     }
 }
+
+#[test]
+fn compound_assignment_through_access_methods_reads_the_field_like_each_compiler() {
+    let work = tempfile::tempdir().unwrap();
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let files = [
+        (
+            "p/B.java",
+            "package p;\n\
+             public class B<T> {\n\
+             \x20 protected int f = 1;\n\
+             \x20 protected static long s = 1;\n\
+             \x20 protected String t = \"a\";\n\
+             \x20 protected boolean z = true;\n\
+             \x20 protected Integer i = 1;\n\
+             \x20 protected T g;\n\
+             }\n",
+        ),
+        (
+            "q/M.java",
+            "package q;\n\
+             public class M extends p.B<String> {\n\
+             \x20 static class I extends p.B<Integer> {\n\
+             \x20   { g = 1; }\n\
+             \x20   int w() { g = 100; return 1; }\n\
+             \x20   class N { int g() { return I.super.g += w(); } }\n\
+             \x20 }\n\
+             \x20 static class R { int v = 1; }\n\
+             \x20 private int h = 1;\n\
+             \x20 int w() { f = 100; s = 100; t = \"b\"; z = false; i = 100; g = \"b\"; h = 100; return 1; }\n\
+             \x20 R r() { w(); return new R(); }\n\
+             \x20 class N {\n\
+             \x20   int a() { f += w(); return f; }\n\
+             \x20   long b() { return s <<= w(); }\n\
+             \x20   String c() { return t += w(); }\n\
+             \x20   boolean d() { return z &= w() > 0; }\n\
+             \x20   int e() { return i += w(); }\n\
+             \x20   String f() { g += w(); return g; }\n\
+             \x20   int g() { return M.super.f -= w(); }\n\
+             \x20   String h() { return M.super.t += w(); }\n\
+             \x20   int i() { return f += r().v; }\n\
+             \x20   int j() { return h += w(); }\n\
+             \x20 }\n\
+             \x20 static N n() { s = 1; M m = new M(); m.g = \"a\"; return m.new N(); }\n\
+             \x20 public static void main(String[] a) {\n\
+             \x20   System.out.print(n().a() + \" \" + n().b() + \" \" + n().c() + \" \" + n().d() + \" \" + n().e());\n\
+             \x20   System.out.print(\" \" + n().f() + \" \" + n().g() + \" \" + n().h() + \" \" + n().i() + \" \" + n().j());\n\
+             \x20   if (a.length > 0) System.out.print(\" \" + new I().new N().g());\n\
+             \x20 }\n\
+             }\n",
+        ),
+    ];
+    for (name, text) in files {
+        let path = work.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    for (mode, release, args, expected) in [
+        (
+            "--mode=javac",
+            "8",
+            &[][..],
+            "101 200 b1 false 2 b1 99 b1 101 101",
+        ),
+        (
+            "--mode=javac",
+            "17",
+            &[],
+            "101 200 b1 false 2 b1 99 b1 101 2",
+        ),
+        ("--mode=ecj", "8", &["super"], "2 2 a1 true 2 a1 0 a1 2 2 2"),
+        (
+            "--mode=ecj",
+            "17",
+            &["super"],
+            "2 2 a1 true 2 a1 0 a1 2 2 2",
+        ),
+    ] {
+        let out = work.path().join(format!("{mode}{release}"));
+        std::fs::create_dir(&out).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .args([mode, "-nowarn", "--release", release, "-d"])
+            .arg(&out)
+            .args(files.map(|(name, _)| name))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let run = Command::new(jdk.home.join("bin/java"))
+            .args(["-Xverify:all", "-cp"])
+            .arg(&out)
+            .arg("q.M")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout),
+            expected,
+            "{mode} {release} {run:?}"
+        );
+    }
+}

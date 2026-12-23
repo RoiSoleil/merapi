@@ -274,6 +274,7 @@ struct Rewriter<'a> {
     ctor_extra: Vec<Vec<Type>>,
     pruned: FxHashSet<ClassId>,
     prune_dead: bool,
+    reads_target_first: bool,
     guard_dead_classes: bool,
     lambdas_before_lower: bool,
 }
@@ -515,6 +516,12 @@ impl Rewriter<'_> {
     #[inline(never)]
     fn mark_dependent(&self, ctx: &Ctx<'_>, e: &mut Expr) {
         if let ExprKind::CompoundAssign {
+            value, dependent, ..
+        } = &mut e.kind
+            && self.reads_target_first
+        {
+            *dependent = value.constant.is_none() && !matches!(value.kind, ExprKind::Local(_));
+        } else if let ExprKind::CompoundAssign {
             target,
             value,
             dependent,
@@ -525,6 +532,18 @@ impl Rewriter<'_> {
             && let Some(field) = self.written_field(target)
         {
             *dependent = self.writes(ctx, value, field);
+        }
+        if self.reads_target_first
+            && let ExprKind::CompoundAssign {
+                operand: Operand::Prim(_),
+                target,
+                dependent: true,
+                ..
+            } = &mut e.kind
+            && !target.ty.is_primitive()
+            && self.qualified_super_target(target).is_some()
+        {
+            target.ty = e.ty.clone();
         }
         if let ExprKind::CompoundAssign {
             op,
@@ -2195,6 +2214,7 @@ pub fn lower_nest(
         ctor_extra: vec![Vec::new(); units.len()],
         pruned: FxHashSet::default(),
         prune_dead: !ecj,
+        reads_target_first: ecj,
         guard_dead_classes: javac >= 22,
         lambdas_before_lower: !ecj && javac < crate::lambda_to_method::LOWER_BEFORE_LAMBDAS_SINCE,
     };

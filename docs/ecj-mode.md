@@ -38,6 +38,7 @@ Deliberate divergences:
 - the placeholder `compiler.version` of an unbuilt bundle is replaced by Merapi's version;
 - classpath access rules (`[+p/*;-q/*]`) are parsed but not enforced;
 - `-log`, `-repeat`, `-time` and `-progress` are accepted and ignored;
+- class files follow javac, except that a compound assignment through access methods reads the field before it evaluates the operand, as `FieldReference.generateCompoundAssignment` does; javac reads it afterwards;
 - javac's `rawtypes` lint follows `rawTypeReference`: in ECJ mode raw array creations are not reported, casts and explicit method type arguments are, and the message uses ECJ's short names and spans (`ProblemReporter.rawTypeReference`, `unsafeRawInvocation`).
 
 ## 3. ECJ-only warnings (in progress)
