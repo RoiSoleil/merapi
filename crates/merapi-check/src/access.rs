@@ -141,7 +141,15 @@ pub(crate) fn compound_param(op: BinaryOp, operand: Operand, long_count: bool) -
         (_, Operand::String) => Type::Error,
         _ if long_count => Type::Primitive(PrimitiveType::Long),
         (BinaryOp::Shl | BinaryOp::Shr | BinaryOp::Ushr, _) => Type::Primitive(PrimitiveType::Int),
+        (_, Operand::Prim(PrimitiveType::Boolean)) => Type::Primitive(PrimitiveType::Int),
         (_, Operand::Prim(p)) => Type::Primitive(p),
+    }
+}
+
+pub(crate) fn access_operand(operand: Operand) -> Operand {
+    match operand {
+        Operand::Prim(PrimitiveType::Boolean) => Operand::Prim(PrimitiveType::Int),
+        other => other,
     }
 }
 
@@ -1483,7 +1491,7 @@ fn accessor_body(model: &Model, a: &Accessor, pos: TextSize) -> MethodUnit {
             let value = Expr::new(
                 ExprKind::CompoundAssign {
                     op,
-                    operand,
+                    operand: access_operand(operand),
                     dependent: false,
                     target: Box::new(target),
                     value: Box::new(count),

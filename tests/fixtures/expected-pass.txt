@@ -1,6 +1,7 @@
 basic/abstract-overrider-thrown-intersection
 basic/access-constructor-release8
 basic/access-ctor-args-release8
+basic/access-method-boolean-compound-assignment
 basic/access-numbering-release8
 basic/accessible-receiver-sites
 basic/annotated-static-member-of-parameterized
@@ -335,6 +336,7 @@ basic/pruned-constant-refs
 basic/pruned-constant-refs-release8
 basic/qualified-diamond-poly-argument
 basic/qualified-member-type-access
+basic/qualified-super-assignment-of-conditional
 basic/qualified-super-boxed-incdec
 basic/qualified-super-field
 basic/qualified-super-field-compound

@@ -867,6 +867,9 @@ impl Rewriter<'_> {
         let class_ty = Type::class(class);
         let mut params = Vec::new();
         let mut value_args = Vec::new();
+        if !static_field {
+            receiver.ty = class_ty.clone();
+        }
         self.expr(ctx, &mut receiver);
         if let Some(mut v) = value {
             self.expr(ctx, &mut v);
@@ -2594,7 +2597,7 @@ pub fn lower_nest(
                 AccessKind::Compound(op, operand, long) => Expr::new(
                     ExprKind::CompoundAssign {
                         op,
-                        operand,
+                        operand: crate::access::access_operand(operand),
                         dependent: false,
                         target: static_stored(),
                         value: count(long),
@@ -2639,7 +2642,7 @@ pub fn lower_nest(
                 AccessKind::Compound(op, operand, long) => Expr::new(
                     ExprKind::CompoundAssign {
                         op,
-                        operand,
+                        operand: crate::access::access_operand(operand),
                         dependent: false,
                         target: stored(receiver),
                         value: count(long),

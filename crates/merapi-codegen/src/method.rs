@@ -2811,6 +2811,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             Byte if from != Byte => Some(Opcode::I2b),
             Short if !matches!(from, Short | Byte) => Some(Opcode::I2s),
             Char if from != Char => Some(Opcode::I2c),
+            Boolean if from == Int => Some(Opcode::I2b),
             _ => None,
         };
         if let Some(op) = narrow {
