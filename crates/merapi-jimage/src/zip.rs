@@ -89,6 +89,44 @@ impl FileIdentity {
     }
 }
 
+pub fn exact_path(path: &str) -> Option<String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, GetFinalPathNameByHandleW,
+        };
+        let file = std::fs::OpenOptions::new()
+            .access_mode(0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+            .ok()?;
+        let mut buffer = [0u16; 1024];
+        let len = unsafe {
+            GetFinalPathNameByHandleW(
+                file.as_raw_handle(),
+                buffer.as_mut_ptr(),
+                buffer.len() as u32,
+                0,
+            )
+        } as usize;
+        let name = String::from_utf16(buffer.get(..len)?).ok()?;
+        same_file_name(path, name.strip_prefix(r"\\?\")?)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+#[cfg(any(windows, test))]
+fn same_file_name(path: &str, name: &str) -> Option<String> {
+    let drive = matches!(name.as_bytes(), [b'A'..=b'Z', b':', b'\\', ..]);
+    (drive && name.eq_ignore_ascii_case(path)).then(|| name.to_string())
+}
+
 pub fn file_stamp(path: &Path) -> Option<String> {
     #[cfg(unix)]
     {
@@ -730,6 +768,46 @@ impl Zip {
 #[cfg(test)]
 mod tests {
     use super::Zip;
+
+    #[test]
+    fn only_the_same_drive_path_is_exact() {
+        let same = super::same_file_name;
+        assert_eq!(
+            same(r"c:\a\b.JAR", r"C:\A\b.jar").as_deref(),
+            Some(r"C:\A\b.jar")
+        );
+        assert_eq!(same(r"C:\link\b.jar", r"C:\real\b.jar"), None);
+        assert_eq!(same(r"C:\PROGRA~1\b.jar", r"C:\Program Files\b.jar"), None);
+        assert_eq!(same(r"C:\a\.\b.jar", r"C:\a\b.jar"), None);
+        assert_eq!(same(r"\\host\share\b.jar", r"UNC\host\share\b.jar"), None);
+        assert_eq!(same("C:\\\u{e9}.jar", "C:\\\u{c9}.jar"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn exact_path_restores_the_case_of_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let root = root
+            .to_str()
+            .unwrap()
+            .strip_prefix(r"\\?\")
+            .unwrap()
+            .to_string();
+        std::fs::create_dir(format!(r"{root}\Sub")).unwrap();
+        std::fs::write(format!(r"{root}\Sub\File.Jar"), b"x").unwrap();
+        let expected = format!(r"{root}\Sub\File.Jar");
+        assert_eq!(super::exact_path(&expected), Some(expected.clone()));
+        assert_eq!(
+            super::exact_path(&format!(r"{root}\sub\file.jar")),
+            Some(expected)
+        );
+        assert_eq!(
+            super::exact_path(&format!(r"{root}\Sub")),
+            Some(format!(r"{root}\Sub"))
+        );
+        assert_eq!(super::exact_path(&format!(r"{root}\missing")), None);
+    }
 
     fn archive(method: u16, data: &[u8], uncompressed: u32, local: u32) -> Vec<u8> {
         let name = b"A/x.sig";

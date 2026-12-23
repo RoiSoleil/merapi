@@ -350,6 +350,24 @@ public final class Host {
         }
     }
 
+    static native String exactPath(String path);
+
+    private static volatile boolean exactPaths = java.io.File.separatorChar == '\\';
+
+    static Path realPath(Path path, java.nio.file.LinkOption... options) throws java.io.IOException {
+        if (exactPaths && path.getFileSystem() == java.nio.file.FileSystems.getDefault()) {
+            try {
+                String exact = exactPath(path.toAbsolutePath().toString());
+                if (exact != null) {
+                    return Path.of(exact);
+                }
+            } catch (UnsatisfiedLinkError e) {
+                exactPaths = false;
+            }
+        }
+        return path.toRealPath(options);
+    }
+
     private static final String[] DROPPED = new String[0];
 
     private static boolean modules(com.sun.tools.javac.util.Options options) {

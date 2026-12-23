@@ -962,6 +962,11 @@ fn register_callbacks(env: &mut JNIEnv, loader: &GlobalRef) -> jni::errors::Resu
                 sig: "(Ljava/lang/String;)Ljava/lang/String;".into(),
                 fn_ptr: stamp_callback as *mut c_void,
             },
+            jni::NativeMethod {
+                name: "exactPath".into(),
+                sig: "(Ljava/lang/String;)Ljava/lang/String;".into(),
+                fn_ptr: exact_path_callback as *mut c_void,
+            },
         ],
     )?;
     native_debug_log("register_callbacks done");
@@ -994,6 +999,20 @@ extern "system" fn stamp_callback<'l>(
     };
     match merapi_jimage::file_stamp(Path::new(&path)).map(|stamp| env.new_string(stamp)) {
         Some(Ok(stamp)) => stamp.into_raw(),
+        _ => std::ptr::null_mut(),
+    }
+}
+
+extern "system" fn exact_path_callback<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    path: JString<'l>,
+) -> sys::jstring {
+    let Ok(path) = env.get_string(&path).map(String::from) else {
+        return std::ptr::null_mut();
+    };
+    match merapi_jimage::exact_path(&path).map(|exact| env.new_string(exact)) {
+        Some(Ok(exact)) => exact.into_raw(),
         _ => std::ptr::null_mut(),
     }
 }

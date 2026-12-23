@@ -735,7 +735,7 @@ final class ClasspathIndex {
             if (!java.util.Objects.equals(changeKey(session, path, archive.real(), attrs), key.changeKey())) {
                 return false;
             }
-            if (archive.checkReal() && !path.toRealPath().equals(archive.real())) {
+            if (archive.checkReal() && !Host.realPath(path).equals(archive.real())) {
                 return false;
             }
             return true;
@@ -787,7 +787,7 @@ final class ClasspathIndex {
             if (!archiveName(file)) {
                 return Resolution.FALLBACK;
             }
-            Path real = path.toRealPath();
+            Path real = Host.realPath(path);
             Object changeKey = changeKey(session, real, real, attrs);
             JarKey key = new JarKey(real, attrs.size(), attrs.modified(),
                     attrs.fileKey(), changeKey, file.endsWith(".jar") ? version : 0);
@@ -1369,7 +1369,7 @@ final class ClasspathIndex {
             if (!attrs.regular()) {
                 return null;
             }
-            Path real = ctSym.toRealPath();
+            Path real = Host.realPath(ctSym);
             Object changeKey = changeKey(session, real, real, attrs);
             CtSymKey key = new CtSymKey(real, attrs.size(), attrs.modified().toInstant(),
                     attrs.fileKey(), changeKey);

@@ -177,6 +177,20 @@ final class CachingJavacFileManager extends JavacFileManager {
         }
 
         @Override
+        public Path getCanonicalFile(Path file) {
+            Path known = canonicalPathCache.get(file);
+            if (known == null) {
+                try {
+                    known = Host.realPath(file);
+                } catch (IOException e) {
+                    known = file.toAbsolutePath().normalize();
+                }
+                canonicalPathCache.put(file, known);
+            }
+            return known;
+        }
+
+        @Override
         public List<Path> getJarClassPath(Path file) throws IOException {
             synchronized (jarClassPaths) {
                 List<Path> known = jarClassPaths.get(file);
@@ -503,7 +517,7 @@ final class CachingJavacFileManager extends JavacFileManager {
         }
         Path resolved;
         try {
-            resolved = path.toRealPath();
+            resolved = Host.realPath(path);
         } catch (IOException e) {
             resolved = path.toAbsolutePath().normalize();
         }
@@ -518,7 +532,7 @@ final class CachingJavacFileManager extends JavacFileManager {
         String real;
         char separator;
         try {
-            real = path.toRealPath(LinkOption.NOFOLLOW_LINKS).toString();
+            real = Host.realPath(path, LinkOption.NOFOLLOW_LINKS).toString();
             separator = path.getFileSystem().getSeparator().charAt(0);
         } catch (IOException e) {
             return false;
@@ -577,7 +591,7 @@ final class CachingJavacFileManager extends JavacFileManager {
             if (name.endsWith("/")) {
                 name = name.substring(0, name.length() - 1);
             }
-            if (Files.isDirectory(file) || !kinds.contains(kindOf(name))) {
+            if (!kinds.contains(kindOf(name)) || Files.isDirectory(file)) {
                 continue;
             }
             String relativeFile = relative.isEmpty() ? name : relative + "/" + name;
@@ -888,7 +902,7 @@ final class CachingJavacFileManager extends JavacFileManager {
                 }
                 if (name.equalsIgnoreCase(expected)) {
                     try {
-                        return path.toRealPath(LinkOption.NOFOLLOW_LINKS).getFileName()
+                        return Host.realPath(path, LinkOption.NOFOLLOW_LINKS).getFileName()
                                 .toString().equals(expected);
                     } catch (IOException e) {
                     }
