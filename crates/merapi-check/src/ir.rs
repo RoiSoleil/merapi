@@ -515,6 +515,7 @@ pub enum StmtKind {
         var: LocalId,
         array: Expr,
         temps: [LocalId; 3],
+        cast: bool,
         body: Box<Stmt>,
     },
     Labeled {

@@ -6,6 +6,8 @@ use rustc_hash::FxHashMap;
 use crate::ir::*;
 use crate::types::Types;
 
+const ARRAY_FOREACH_CAST_SINCE: u32 = 27;
+
 pub struct TransTypes<'a, 'b> {
     types: &'a Types<'a>,
     locals: &'b [LocalVar],
@@ -14,6 +16,7 @@ pub struct TransTypes<'a, 'b> {
     methods: FxHashMap<(Option<ClassId>, Symbol), (Vec<Type>, Type)>,
     yields: Vec<(TargetId, Type)>,
     erased_yields: bool,
+    array_foreach_cast: bool,
     class: Option<(ClassId, FileId)>,
     diags: Vec<Diagnostic>,
 }
@@ -36,6 +39,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             methods: FxHashMap::default(),
             yields: Vec::new(),
             erased_yields: true,
+            array_foreach_cast: true,
             class: None,
             diags: Vec::new(),
         }
@@ -693,8 +697,21 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 }
                 self.stmt(body);
             }
-            StmtKind::ForEachArray { array, body, .. } => {
+            StmtKind::ForEachArray {
+                var,
+                array,
+                cast,
+                body,
+                ..
+            } => {
                 self.at_erased(array);
+                if self.array_foreach_cast
+                    && let Type::Array(component) = &array.ty
+                    && component.is_reference()
+                {
+                    let ty = self.erase(&self.locals[var.index()].ty);
+                    *cast = ty.is_reference() && !self.assignable(component, &ty);
+                }
                 self.stmt(body);
             }
             StmtKind::Labeled { body, .. } => self.stmt(body),
@@ -848,6 +865,7 @@ pub fn translate_class(types: &Types<'_>, unit: &mut ClassUnit, javac: u32) -> V
     crate::types::clear_captures();
     let class = Some((unit.class, unit.file));
     let erased_yields = types.syms.ecj || javac >= 25;
+    let array_foreach_cast = javac >= ARRAY_FOREACH_CAST_SINCE;
     let mut diags = Vec::new();
     for m in unit.methods.iter_mut() {
         let Some(body) = &mut m.body else {
@@ -856,6 +874,7 @@ pub fn translate_class(types: &Types<'_>, unit: &mut ClassUnit, javac: u32) -> V
         let mut tt = TransTypes::new(types, &m.locals, &m.ret);
         tt.class = class;
         tt.erased_yields = erased_yields;
+        tt.array_foreach_cast = array_foreach_cast;
         tt.block(body);
         diags.append(&mut tt.diags);
     }
@@ -870,6 +889,7 @@ pub fn translate_class(types: &Types<'_>, unit: &mut ClassUnit, javac: u32) -> V
                 let mut tt = TransTypes::new(types, locals, &Type::Void);
                 tt.class = class;
                 tt.erased_yields = erased_yields;
+                tt.array_foreach_cast = array_foreach_cast;
                 let pt = tt.field_type(field.owner, field.descriptor);
                 let v = take(value);
                 *value = tt.expr(v, Some(&pt));
@@ -879,6 +899,7 @@ pub fn translate_class(types: &Types<'_>, unit: &mut ClassUnit, javac: u32) -> V
                 let mut tt = TransTypes::new(types, locals, &Type::Void);
                 tt.class = class;
                 tt.erased_yields = erased_yields;
+                tt.array_foreach_cast = array_foreach_cast;
                 tt.block(body);
                 diags.append(&mut tt.diags);
             }

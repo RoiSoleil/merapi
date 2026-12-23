@@ -1819,6 +1819,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             var,
             array: iterable,
             temps,
+            cast: false,
             body,
         }
     }

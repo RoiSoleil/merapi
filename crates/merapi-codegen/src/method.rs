@@ -2029,8 +2029,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 var,
                 array,
                 temps,
+                cast,
                 body,
-            } => self.gen_foreach(*target, *var, array, temps, body),
+            } => self.gen_foreach(*target, *var, array, temps, *cast, body),
             StmtKind::Labeled { target, body } => {
                 self.targets.insert(*target, JumpEnv::at(self.next_reg));
                 self.envs.push(Env::Target(*target));
@@ -2208,6 +2209,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         var: LocalId,
         array: &'u Expr,
         temps: &[LocalId; 3],
+        cast: bool,
         body: &'u Stmt,
     ) {
         let saved = self.open_scope();
@@ -2243,6 +2245,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.load_local(idx, &int);
         self.array_load(&component);
         self.coerce_value(&component, &var_ty);
+        if cast {
+            let c = self.class_ref(&var_ty);
+            let vt = self.vt(&var_ty);
+            self.op_const(Opcode::Checkcast, c, 1, Some(vt));
+        }
         self.store_local(slot, &var_ty);
         self.gen_stmt(body);
         self.close_scope(inner);
