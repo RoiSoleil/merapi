@@ -378,6 +378,7 @@ pub(crate) fn deserialize_methods(
                 guard: None,
                 completes: false,
                 label_uses: Vec::new(),
+                label_refs: Vec::new(),
             });
             continue;
         }
@@ -420,6 +421,7 @@ pub(crate) fn deserialize_methods(
             guard: None,
             completes: false,
             label_uses: Vec::new(),
+            label_refs: Vec::new(),
         });
     }
     let string = builder.string();

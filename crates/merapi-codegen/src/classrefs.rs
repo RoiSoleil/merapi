@@ -316,10 +316,29 @@ impl<'u, 'a> Pruned<'u, 'a> {
                 return;
             }
         }
+        if let StmtKind::Switch(sw) = &s.kind {
+            self.switch(sw);
+            return;
+        }
         for part in s.parts() {
             match part {
                 WalkPart::Expr(e) => self.expr(e),
                 WalkPart::Stmt(st) => self.stmt(st),
+            }
+        }
+    }
+
+    fn switch(&mut self, sw: &'u SwitchStmt) {
+        self.expr(&sw.selector);
+        for c in &sw.cases {
+            for label in &c.label_refs {
+                self.expr(label);
+            }
+            if let Some(g) = &c.guard {
+                self.expr(g);
+            }
+            for st in &c.stmts {
+                self.stmt(st);
             }
         }
     }
@@ -382,17 +401,7 @@ impl<'u, 'a> Pruned<'u, 'a> {
                     self.block(body);
                 }
             }
-            ExprKind::Switch(sw) => {
-                self.expr(&sw.selector);
-                for c in &sw.cases {
-                    if let Some(g) = &c.guard {
-                        self.expr(g);
-                    }
-                    for st in &c.stmts {
-                        self.stmt(st);
-                    }
-                }
-            }
+            ExprKind::Switch(sw) => self.switch(sw),
             ExprKind::Let { stmts, expr } => {
                 for st in stmts {
                     self.stmt(st);

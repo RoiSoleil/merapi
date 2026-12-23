@@ -593,6 +593,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
             let cpos = start(&cnode);
             let label_uses_start = self.case_label_uses.len();
+            let label_refs_start = self.case_label_refs.len();
             match case_kind {
                 None => case_kind = Some(rule),
                 Some(k) if k != rule && !mixing_error => {
@@ -822,6 +823,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 current = self.and_bindings(at, &current, &gb);
             }
             let label_uses = self.case_label_uses.split_off(label_uses_start);
+            let label_refs = self.case_label_refs.split_off(label_refs_start);
             let mut stmts = Vec::new();
             let mut end = cnode.text_range().end();
             let scope = current.when_true.clone();
@@ -882,6 +884,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 guard: guard_expr,
                 completes,
                 label_uses,
+                label_refs,
             });
         }
         self.scopes.pop();
@@ -1485,6 +1488,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         let v = self.value(e);
         if let crate::ir::ExprKind::Local(id) = v.kind {
             self.case_label_uses.push((id, v.pos));
+        } else if !matches!(v.kind, crate::ir::ExprKind::Const) {
+            self.case_label_refs.push(v.clone());
         }
         if v.is_error() || matches!(label_ty, Type::Error) {
             return None;
