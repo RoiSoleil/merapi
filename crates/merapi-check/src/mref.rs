@@ -3334,6 +3334,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         false
     }
 
+    fn never_null(&self, e: &Expr) -> bool {
+        match e.kind {
+            ExprKind::This | ExprKind::New { .. } => true,
+            ExprKind::OuterThis { .. } => self.cx.sources.options.javac < LEGACY_MREF_LAMBDA_BEFORE,
+            _ => false,
+        }
+    }
+
     fn build_mref(
         &mut self,
         q: Qual,
@@ -3378,7 +3386,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let receiver = match (&lookup.kind, q) {
             (Kind::Bound, Qual::Expr(e)) => {
-                let skip = matches!(e.kind, ExprKind::This | ExprKind::New { .. });
+                let skip = self.never_null(&e);
                 let ty = e.ty.clone();
                 let p = e.pos;
                 Some(Box::new(if skip {
@@ -3518,7 +3526,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 e.ty.clone()
             };
             let rec = self.synthetic_local("rec$", ty.clone(), pos);
-            let mut checked = if matches!(e.kind, ExprKind::This | ExprKind::New { .. }) {
+            let mut checked = if self.never_null(e) {
                 e.clone()
             } else {
                 Expr::new(ExprKind::NullCheck(Box::new(e.clone())), e.ty.clone(), pos)
