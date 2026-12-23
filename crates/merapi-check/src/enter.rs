@@ -5130,6 +5130,7 @@ impl Sources {
             flags = Flags(class_flags);
             let mut components = Vec::new();
             let mut component_missing = Vec::new();
+            let mut component_deprecation = Vec::new();
             if let Some(ast::TypeDecl::RecordDecl(d)) = &decl
                 && let Some(h) = d.header()
             {
@@ -5153,6 +5154,11 @@ impl Sources {
                         ty,
                         tok.text_range().start(),
                     ));
+                    component_deprecation.push(if self.options.ecj.active {
+                        0
+                    } else {
+                        deprecation_flags(c.modifiers().as_ref())
+                    });
                 }
             }
             let lcx = LocalCx {
@@ -5168,7 +5174,12 @@ impl Sources {
                 fields.push(FieldInfo {
                     name: *name,
                     descriptor: Symbol::intern(&ty.erasure(&lcx).descriptor(&lcx)),
-                    flags: Flags(Flags::PRIVATE.0 | Flags::FINAL.0 | strict_fields),
+                    flags: Flags(
+                        Flags::PRIVATE.0
+                            | Flags::FINAL.0
+                            | strict_fields
+                            | component_deprecation.get(i).copied().unwrap_or(0),
+                    ),
                     generic_signature: needs_signature(ty),
                     ty: ty.clone(),
                     constant: None,
@@ -6175,7 +6186,12 @@ impl Sources {
                 methods.push(MethodInfo {
                     name: *name,
                     descriptor: Symbol::intern(&format!("(){}", ty.erasure(&lcx).descriptor(&lcx))),
-                    flags: Flags::PUBLIC,
+                    flags: Flags(
+                        Flags::PUBLIC.0
+                            | fields.get(i).map_or(0, |f| {
+                                f.flags.0 & (Flags::DEPRECATED.0 | Flags::DEPRECATED_REMOVAL.0)
+                            }),
+                    ),
                     type_params: Box::new([]),
                     params: Box::new([]),
                     ret: ty.clone(),
