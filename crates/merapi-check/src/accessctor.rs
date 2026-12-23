@@ -181,6 +181,7 @@ fn tag_class(model: &Model, units: &mut Vec<ClassUnit>, top: usize, major_versio
             assertions: None,
             preview: false,
             decl_pos: pos,
+            start_pos: pos,
             file: units[top].file,
             source_file: units[top].source_file,
             signature: None,

@@ -3035,6 +3035,7 @@ pub fn attribute_with<'a>(
     let class_at = diagnostics.len();
     let is_enum = sources.is_enum(index);
     let decl_pos = sources.class_pos(index);
+    let start_pos = sources.class_start(index);
     let class_node = sources.class_node(index)?;
     let members = cx.members();
     crate::hiding::check_type_parameter_hiding(&cx, &class_node, members);
@@ -3357,8 +3358,8 @@ pub fn attribute_with<'a>(
         Vec::new()
     };
     if is_enum {
-        methods.push(crate::enums::values_method(&cx, decl_pos));
-        methods.push(crate::enums::value_of_method(&cx, decl_pos));
+        methods.push(crate::enums::values_method(&cx, start_pos));
+        methods.push(crate::enums::value_of_method(&cx, start_pos));
         for (ordinal, constant) in sources.enum_constants(index).iter().enumerate() {
             let Some(finfo) = info.fields.get(ordinal) else {
                 continue;
@@ -3415,7 +3416,7 @@ pub fn attribute_with<'a>(
                 signature: None,
             });
         }
-        let (init, _) = crate::enums::values_init(&cx, decl_pos);
+        let (init, _) = crate::enums::values_init(&cx, start_pos);
         initializers.push(init);
     }
     if let Some(i) = header
@@ -3742,14 +3743,14 @@ pub fn attribute_with<'a>(
     }
     for (i, source) in header.methods.iter().enumerate() {
         if crate::records::is_generated(*source)
-            && let Some(m) = crate::records::generated_method(&cx, i, decl_pos)
+            && let Some(m) = crate::records::generated_method(&cx, i, start_pos)
         {
             methods.push(m);
         }
     }
     let mut annotations = annotations;
     let mut owners: Vec<(ClassId, Option<crate::annotate::ClassAnnotations>)> = Vec::new();
-    for (unit, target) in crate::bridges::bridges(model, &cx.types, sources, cx.class, decl_pos) {
+    for (unit, target) in crate::bridges::bridges(model, &cx.types, sources, cx.class, start_pos) {
         if target.owner != cx.class {
             let at = match owners.iter().position(|(c, _)| *c == target.owner) {
                 Some(i) => i,
@@ -3780,9 +3781,9 @@ pub fn attribute_with<'a>(
         methods.push(crate::enums::private_values_method(
             &cx,
             &enum_constants,
-            decl_pos,
+            start_pos,
         ));
-        let (_, field) = crate::enums::values_init(&cx, decl_pos);
+        let (_, field) = crate::enums::values_init(&cx, start_pos);
         fields.push(field);
     }
     if class_node.kind() == merapi_syntax::SyntaxKind::COMPILATION_UNIT
@@ -3841,6 +3842,7 @@ pub fn attribute_with<'a>(
             || cx.sources.scope(model, cx.scope.file_index).uses_preview
             || strict_fields,
         decl_pos,
+        start_pos,
         file: cx.file,
         source_file: info
             .source_file

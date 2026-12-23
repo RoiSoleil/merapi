@@ -768,6 +768,7 @@ pub struct ClassUnit {
     pub assertions: Option<InterfaceAssertions>,
     pub preview: bool,
     pub decl_pos: TextSize,
+    pub start_pos: TextSize,
     pub file: FileId,
     pub source_file: Symbol,
     pub signature: Option<Symbol>,

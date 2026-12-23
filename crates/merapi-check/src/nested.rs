@@ -81,6 +81,13 @@ impl Sources {
         }
     }
 
+    pub(crate) fn class_start(&self, index: usize) -> TextSize {
+        match self.decl(index) {
+            Some(decl) => start(decl.syntax()),
+            None => self.class_pos(index),
+        }
+    }
+
     pub fn nest_info(&self, model: &merapi_model::Model, index: usize) -> Nest {
         let class = &self.classes()[index];
         let outer = class.outer.map(|o| self.classes()[o].id);

@@ -347,7 +347,7 @@ pub(crate) fn deserialize_methods(
     let helpers = javac >= NAME_HELPERS_SINCE;
     let builder = Builder {
         types,
-        pos: unit.decl_pos,
+        pos: unit.start_pos,
         lambda_class: types
             .model
             .enter_class(ModuleId::UNNAMED, "java/lang/invoke/SerializedLambda"),
@@ -356,7 +356,7 @@ pub(crate) fn deserialize_methods(
     let order = hash_map_order(&calls, helpers);
     let mut out = Vec::new();
     let mut switch_cases = Vec::new();
-    let pos = unit.decl_pos;
+    let pos = unit.start_pos;
     let target = TargetId(u32::MAX);
     for key in order {
         let group: Vec<&Case> = cases.iter().filter(|c| c.impl_name == key).collect();

@@ -341,6 +341,7 @@ impl Sources {
             assertions: None,
             preview: false,
             decl_pos: TextSize::from(0),
+            start_pos: TextSize::from(0),
             file: self.files[top_class.file].file,
             source_file: self.files[top_class.file]
                 .path

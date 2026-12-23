@@ -505,7 +505,7 @@ fn generate_class(
         );
         if unit.uses_assert {
             let top = merapi_check::outermost_class(model, unit.class);
-            g.gen_assertions_init(unit.decl_pos, model.class_name(top));
+            g.gen_assertions_init(unit.start_pos, model.class_name(top));
         }
         if probe {
             g.gen_assertions_probe(unit.decl_pos);
@@ -520,7 +520,7 @@ fn generate_class(
                 Initializer::Field { pos, .. } => *pos,
                 Initializer::Block { body, .. } => body.end,
             })
-            .unwrap_or(unit.decl_pos);
+            .unwrap_or(unit.start_pos);
         g.gen_return_if_alive(end);
         if let Some(what) = g.internal_error {
             return Err(WriteError::Internal(what));

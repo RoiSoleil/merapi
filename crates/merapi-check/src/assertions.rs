@@ -61,6 +61,7 @@ impl Sources {
             assertions: None,
             preview: false,
             decl_pos: holder.probe.0,
+            start_pos: holder.probe.0,
             file: file.file,
             source_file: file
                 .path
