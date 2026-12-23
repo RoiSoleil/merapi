@@ -2005,10 +2005,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 }
             }
             StmtKind::While { target, cond, body } => {
-                self.gen_loop(*target, body, Some((cond, cond.pos)), &[], true);
+                self.gen_loop(*target, body, Some((cond, loop_cond_pos(cond))), &[], true);
             }
             StmtKind::DoWhile { target, body, cond } => {
-                self.gen_loop(*target, body, Some((cond, cond.pos)), &[], false);
+                self.gen_loop(*target, body, Some((cond, loop_cond_pos(cond))), &[], false);
             }
             StmtKind::For {
                 target,
@@ -4241,6 +4241,26 @@ fn kept_branch(e: &Expr) -> Option<&Expr> {
 
 fn converted_start(e: &Expr, operand: &Expr) -> TextSize {
     kept_branch(operand).unwrap_or(e).start()
+}
+
+fn loop_cond_pos(cond: &Expr) -> TextSize {
+    if let Some(kept) = kept_branch(cond) {
+        return kept.pos;
+    }
+    let replaced = match &cond.kind {
+        ExprKind::Field {
+            receiver,
+            field,
+            named,
+            ..
+        } => {
+            !named && !matches!(receiver.kind, ExprKind::This)
+                || field.name.as_str().starts_with("val$")
+        }
+        ExprKind::Invoke { method, .. } => method.name.as_str().starts_with("access$"),
+        _ => false,
+    };
+    if replaced { cond.pos } else { cond.start() }
 }
 
 enum ConcatArg<'p> {
