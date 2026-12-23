@@ -55,20 +55,52 @@ fn has_dollar_or_dot(bytes: &[u8]) -> bool {
     found
 }
 
-fn flat_init_end(unit: &ClassUnit, m: &MethodUnit, opts: &CodegenOptions) -> Option<TextSize> {
-    if opts.javac >= NESTED_INIT_CODE_SINCE
-        || !matches!(
-            m.kind,
-            MethodKind::Constructor {
-                generated: true,
-                calls_this: false,
-                ..
-            }
-        )
-    {
+fn generated_end(
+    unit: &ClassUnit,
+    m: &MethodUnit,
+    body: &merapi_check::ir::Block,
+    opts: &CodegenOptions,
+) -> Option<TextSize> {
+    if !matches!(
+        m.kind,
+        MethodKind::Constructor {
+            generated: true,
+            calls_this: false,
+            ..
+        }
+    ) {
         return None;
     }
-    last_init_end(unit)
+    let end = init_code_end(unit, opts)?;
+    let wrapped = opts.javac >= NESTED_INIT_CODE_SINCE
+        && matches!(
+            body.stmts.last(),
+            Some(merapi_check::ir::Stmt {
+                kind: StmtKind::Block(_),
+                ..
+            })
+        );
+    Some(if wrapped { body.end } else { end })
+}
+
+fn init_code_end(unit: &ClassUnit, opts: &CodegenOptions) -> Option<TextSize> {
+    let end = last_init_end(unit)?;
+    if opts.javac < NESTED_INIT_CODE_SINCE {
+        return Some(end);
+    }
+    unit.initializers
+        .iter()
+        .rev()
+        .find_map(|i| match i {
+            Initializer::Field {
+                is_static,
+                pos,
+                start,
+                ..
+            } => Some(if *is_static { *pos } else { *start }),
+            Initializer::Block { .. } => None,
+        })
+        .or(unit.uses_assert.then_some(unit.start_pos))
 }
 
 fn last_init_end(unit: &ClassUnit) -> Option<TextSize> {
@@ -105,19 +137,7 @@ fn unplaced_end(
     {
         return None;
     }
-    let end = last_init_end(unit)?;
-    if opts.javac < NESTED_INIT_CODE_SINCE {
-        return Some(end);
-    }
-    unit.initializers.iter().rev().find_map(|i| match i {
-        Initializer::Field {
-            is_static,
-            pos,
-            start,
-            ..
-        } => Some(if *is_static { *pos } else { *start }),
-        Initializer::Block { .. } => None,
-    })
+    init_code_end(unit, opts)
 }
 
 fn generate_module(
@@ -466,7 +486,7 @@ fn generate_class(
                 for s in stmts {
                     g.gen_stmt(s);
                 }
-                if let Some(end) = flat_init_end(unit, m, opts) {
+                if let Some(end) = generated_end(unit, m, body, opts) {
                     g.gen_return_if_alive(end);
                 } else if let Some(end) = unplaced_end(unit, m, body, source, opts) {
                     g.gen_return_if_alive(end);
