@@ -73,6 +73,7 @@ final class CachingJavacFileManager extends JavacFileManager {
     private final List<ClassLoader> ownedLoaders = new ArrayList<>();
     private ProcessorLoaders.Mode loaderMode = ProcessorLoaders.Mode.OFF;
     private ProcessorLoaders.Lease lease;
+    private final List<ProcessorLoader> compilationLoaders = new ArrayList<>();
     private boolean reusable;
     private boolean entered;
     private final Map<Path, Path> canonicalRoots = new HashMap<>();
@@ -86,9 +87,13 @@ final class CachingJavacFileManager extends JavacFileManager {
 
     BooleanSupplier intercepted = () -> false;
 
-    private final class ProcessorLoader extends URLClassLoader {
-        ProcessorLoader(java.net.URL[] urls, ClassLoader parent) {
-            super(urls, parent);
+    private final class ProcessorLoader extends ProcessorLoaders.Compilation {
+        static {
+            registerAsParallelCapable();
+        }
+
+        ProcessorLoader(java.net.URL[] urls, ClassLoader parent, ProcessorLoaders.Mode mode) {
+            super(urls, parent, mode);
         }
 
         @Override
@@ -96,6 +101,19 @@ final class CachingJavacFileManager extends JavacFileManager {
             if (!intercepted.getAsBoolean()) {
                 super.close();
             }
+        }
+
+        @Override
+        void release(boolean reusable) {
+            if (!intercepted.getAsBoolean()) {
+                super.release(reusable);
+            }
+        }
+
+        @Override
+        Object stamp(Path path) {
+            Object known = ownContext.get(FSInfo.class) instanceof SharedFSInfo files ? files.known(path) : null;
+            return known == null ? super.stamp(path) : known;
         }
     }
 
@@ -169,6 +187,7 @@ final class CachingJavacFileManager extends JavacFileManager {
         private static final java.util.LinkedHashMap<Path, Shared> SHARED =
                 new java.util.LinkedHashMap<>(64, 0.75f, true);
         private final Map<Path, List<Path>> jarClassPaths = new HashMap<>();
+        private final Map<Path, Object> stamps = new HashMap<>();
 
         private record Shared(Object stamp, List<Path> paths) {}
 
@@ -202,12 +221,19 @@ final class CachingJavacFileManager extends JavacFileManager {
             }
         }
 
+        Object known(Path file) {
+            synchronized (jarClassPaths) {
+                return stamps.get(file);
+            }
+        }
+
         private List<Path> shared(Path file) throws IOException {
             Object stamp = stamp(file);
             if (stamp != null) {
                 synchronized (SHARED) {
                     Shared cached = SHARED.get(file);
                     if (cached != null && cached.stamp().equals(stamp)) {
+                        stamps.put(file, stamp);
                         return cached.paths();
                     }
                 }
@@ -216,6 +242,7 @@ final class CachingJavacFileManager extends JavacFileManager {
             if (stamp == null || !stamp.equals(stamp(file))) {
                 return read;
             }
+            stamps.put(file, stamp);
             List<Path> paths = List.copyOf(read);
             synchronized (SHARED) {
                 SHARED.put(file, new Shared(stamp, paths));
@@ -353,15 +380,20 @@ final class CachingJavacFileManager extends JavacFileManager {
                         .newInstance(array, parent);
             } catch (ReflectiveOperationException e) {
             }
-        } else if (location == StandardLocation.ANNOTATION_PROCESSOR_PATH && lease == null
-                && taskOptions != null && !taskOptions.isSet("accessInternalAPI")
-                && (loaderMode == ProcessorLoaders.Mode.ALL || !taskOptions.isSet(Option.PROCESSOR))) {
+        }
+        boolean shareable = classLoaderClass == null && taskOptions != null && !taskOptions.isSet("accessInternalAPI")
+                && (loaderMode == ProcessorLoaders.Mode.ALL || !taskOptions.isSet(Option.PROCESSOR));
+        if (shareable && location == StandardLocation.ANNOTATION_PROCESSOR_PATH && lease == null) {
             lease = ProcessorLoaders.acquire(array, parent, loaderMode);
             if (lease != null) {
                 return lease.loader();
             }
         }
-        return new ProcessorLoader(array, parent);
+        shareable &= location == StandardLocation.ANNOTATION_PROCESSOR_PATH || location == StandardLocation.CLASS_PATH;
+        ProcessorLoader loader = new ProcessorLoader(array, parent,
+                shareable ? loaderMode : ProcessorLoaders.Mode.OFF);
+        compilationLoaders.add(loader);
+        return loader;
     }
 
     void reusable() {
@@ -397,6 +429,10 @@ final class CachingJavacFileManager extends JavacFileManager {
                 ownedLoaders.clear();
                 probeLoaders.clear();
                 try {
+                    for (ProcessorLoader loader : compilationLoaders) {
+                        loader.release(reusable);
+                    }
+                    compilationLoaders.clear();
                     if (lease != null) {
                         ProcessorLoaders.release(lease, reusable);
                         lease = null;

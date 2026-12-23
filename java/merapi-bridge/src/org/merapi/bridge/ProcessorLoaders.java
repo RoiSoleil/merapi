@@ -8,6 +8,7 @@ import java.net.URI;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.CodeSource;
 import java.security.GeneralSecurityException;
@@ -15,6 +16,7 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -23,12 +25,15 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.TimeZone;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.Manifest;
+import java.util.zip.ZipException;
 import java.util.zip.ZipFile;
 
 final class ProcessorLoaders {
@@ -45,8 +50,90 @@ final class ProcessorLoaders {
         }
     }
 
+    static class Compilation extends URLClassLoader {
+        static {
+            registerAsParallelCapable();
+        }
+
+        private final Mode mode;
+        private final Object decision = new Object();
+        private boolean decided;
+        private boolean released;
+        private Lease lease;
+
+        Compilation(URL[] urls, ClassLoader parent, Mode mode) {
+            super(urls, parent);
+            this.mode = mode;
+        }
+
+        @Override
+        protected Class<?> findClass(String name) throws ClassNotFoundException {
+            if (mode == Mode.OFF || !name.startsWith(LOMBOK)) {
+                return super.findClass(name);
+            }
+            Shared lombok;
+            synchronized (decision) {
+                if (!decided) {
+                    decided = true;
+                    lease = lombok(this);
+                }
+                lombok = lease == null ? null : lease.loader();
+                if (lombok != null && released) {
+                    Class<?> known = lombok.loaded(name);
+                    if (known == null) {
+                        throw new ClassNotFoundException(name);
+                    }
+                    return known;
+                }
+            }
+            if (lombok == null || !lombok.provides(name)) {
+                return super.findClass(name);
+            }
+            if (name.startsWith(LAUNCH) && !name.startsWith(PROCESSORS)) {
+                lombok.incomplete = true;
+            }
+            return lombok.loadClass(name);
+        }
+
+        @Override
+        public InputStream getResourceAsStream(String name) {
+            Lease held;
+            synchronized (decision) {
+                held = released ? null : lease;
+            }
+            Archives opened = held == null ? null : held.loader().archives;
+            URL url = opened == null ? null : getResource(name);
+            if (url == null || !url.toString().startsWith("jar:" + opened.urls()[0] + "!/")) {
+                return super.getResourceAsStream(name);
+            }
+            return opened.resources().getResourceAsStream(name);
+        }
+
+        Object stamp(Path path) {
+            return CachingJavacFileManager.SharedFSInfo.stamp(path);
+        }
+
+        void release(boolean reusable) {
+            Lease held;
+            synchronized (decision) {
+                decided = true;
+                held = released ? null : lease;
+                released = true;
+            }
+            if (held != null) {
+                ProcessorLoaders.release(held, reusable);
+            }
+        }
+    }
+
     static final class Shared extends URLClassLoader {
+        static {
+            registerAsParallelCapable();
+        }
+
+        private final Set<String> missed = ConcurrentHashMap.newKeySet();
         private volatile Archives archives;
+        private volatile Compilation compilation;
         private volatile boolean incomplete;
 
         Shared(URL[] urls, ClassLoader parent) {
@@ -69,9 +156,32 @@ final class ProcessorLoaders {
             return true;
         }
 
+        boolean join(Compilation user) {
+            for (String name : missed) {
+                if (user.findResource(file(name)) != null) {
+                    return false;
+                }
+            }
+            compilation = user;
+            return true;
+        }
+
+        boolean provides(String name) {
+            Archives opened = archives;
+            if (opened == null) {
+                return loaded(name) != null;
+            }
+            try {
+                return opened.jars().stream().anyMatch(jar -> jar.getJarEntry(file(name)) != null);
+            } catch (IllegalStateException e) {
+                return loaded(name) != null;
+            }
+        }
+
         void suspend() {
             Archives opened = archives;
             archives = null;
+            compilation = null;
             opened.close();
             synchronized (CLOSING) {
                 CLOSING.add(opened.resources());
@@ -88,7 +198,7 @@ final class ProcessorLoaders {
             if (opened == null) {
                 incomplete = true;
             }
-            String path = name.replace('.', '/').concat(".class");
+            String path = file(name);
             for (int i = 0; opened != null && i < opened.jars().size(); i++) {
                 JarFile jar = opened.jars().get(i);
                 JarEntry entry;
@@ -111,30 +221,60 @@ final class ProcessorLoaders {
                 define(name, manifest, url);
                 return defineClass(name, bytes, 0, bytes.length, new CodeSource(url, entry.getCodeSigners()));
             }
-            throw new ClassNotFoundException(name);
+            Compilation user = compilation;
+            if (user == null) {
+                throw new ClassNotFoundException(name);
+            }
+            Class<?> found;
+            try {
+                found = user.loadClass(name);
+            } catch (ClassNotFoundException e) {
+                missed.add(name);
+                throw e;
+            }
+            incomplete = true;
+            return found;
         }
 
         private void define(String name, Manifest manifest, URL url) {
             int dot = name.lastIndexOf('.');
             if (dot >= 0 && getDefinedPackage(name.substring(0, dot)) == null) {
-                definePackage(name.substring(0, dot), manifest == null ? new Manifest() : manifest, url);
+                try {
+                    definePackage(name.substring(0, dot), manifest == null ? new Manifest() : manifest, url);
+                } catch (IllegalArgumentException e) {
+                    if (getDefinedPackage(name.substring(0, dot)) == null) {
+                        throw e;
+                    }
+                }
             }
         }
 
         @Override
         public URL findResource(String name) {
+            Compilation user = compilation;
+            if (user != null) {
+                return user.findResource(name);
+            }
             Archives opened = archives;
             return opened == null ? null : opened.resources().findResource(name);
         }
 
         @Override
         public Enumeration<URL> findResources(String name) throws IOException {
+            Compilation user = compilation;
+            if (user != null) {
+                return user.findResources(name);
+            }
             Archives opened = archives;
             return opened == null ? Collections.emptyEnumeration() : opened.resources().findResources(name);
         }
 
         @Override
         public InputStream getResourceAsStream(String name) {
+            Compilation user = compilation;
+            if (user != null) {
+                return user.getResourceAsStream(name);
+            }
             InputStream inherited = getParent().getResourceAsStream(name);
             Archives opened = archives;
             return inherited != null || opened == null ? inherited : opened.resources().getResourceAsStream(name);
@@ -148,19 +288,28 @@ final class ProcessorLoaders {
     record Lease(Key key, Shared loader) {}
 
     private record Key(List<Path> paths, List<Object> stamps, Map<String, String> properties,
-            List<Object> defaults) {}
+            List<Object> defaults, boolean lombok) {}
 
     private record Idle(Key key, SoftReference<Shared> loader) {}
 
     private record Archive(Object stamp, Mode mode) {}
 
+    private record Contents(Object stamp, Set<String> packages, boolean shadow, boolean processors,
+            List<String> classPath) {}
+
     private static final String PROPERTY = "merapi.processor-loaders";
     private static final String SERVICES = "META-INF/services/";
+    private static final String VERSIONS = "META-INF/versions/";
+    private static final String LOMBOK = "lombok.";
+    private static final String LAUNCH = "lombok.launch.";
+    private static final String PROCESSORS = "lombok.launch.AnnotationProcessorHider";
     private static final int MAX_IDLE = 8;
+    private static final int MAX_CONTENTS = 4096;
     private static final int MAX_ARCHIVES = 1024;
     private static final LinkedList<Idle> IDLE = new LinkedList<>();
     private static final List<URLClassLoader> CLOSING = new ArrayList<>();
     private static final LinkedHashMap<Path, Archive> ARCHIVES = new LinkedHashMap<>(16, 0.75f, true);
+    private static final LinkedHashMap<Path, Contents> CONTENTS = new LinkedHashMap<>(64, 0.75f, true);
 
     private static final Map<String, String> VERIFIED = Map.ofEntries(
             Map.entry("lombok 1.18.30", "c06d1f7f519c7ba0131d0a9aa7de9b70"),
@@ -241,10 +390,26 @@ final class ProcessorLoaders {
         if (mode == Mode.OFF || urls.length == 0) {
             return null;
         }
-        Key key = key(urls);
+        List<Path> paths = paths(urls);
+        Key key = paths == null ? null : key(paths, false);
         if (key == null || !accepted(key, mode)) {
             return null;
         }
+        return lend(key, urls, parent, null);
+    }
+
+    private static Lease lombok(Compilation user) {
+        URL[] urls = user.getURLs();
+        List<Path> paths = paths(urls);
+        int index = paths == null ? -1 : lombok(user, paths);
+        Key key = index < 0 ? null : key(List.of(paths.get(index)), true);
+        if (key == null || !accepted(key, user.mode)) {
+            return null;
+        }
+        return lend(key, new URL[] {urls[index]}, user.getParent(), user);
+    }
+
+    private static Lease lend(Key key, URL[] urls, ClassLoader parent, Compilation user) {
         Shared found = null;
         synchronized (IDLE) {
             for (Iterator<Idle> iterator = IDLE.iterator(); found == null && iterator.hasNext();) {
@@ -252,7 +417,7 @@ final class ProcessorLoaders {
                 Shared loader = idle.loader().get();
                 if (loader == null) {
                     iterator.remove();
-                } else if (idle.key().paths().equals(key.paths())) {
+                } else if (idle.key().lombok() == key.lombok() && idle.key().paths().equals(key.paths())) {
                     iterator.remove();
                     if (idle.key().equals(key)) {
                         found = loader;
@@ -261,13 +426,17 @@ final class ProcessorLoaders {
             }
         }
         if (found != null && found.open(key.paths())) {
-            if (!found.incomplete && key.equals(refreshed(key))) {
+            if (!found.incomplete && key.equals(refreshed(key)) && (user == null || found.join(user))) {
                 return new Lease(key, found);
             }
             found.suspend();
         }
         Shared loader = new Shared(urls, parent);
-        return loader.open(key.paths()) ? new Lease(key, loader) : null;
+        if (!loader.open(key.paths())) {
+            return null;
+        }
+        loader.compilation = user;
+        return new Lease(key, loader);
     }
 
     static void release(Lease lease, boolean reusable) {
@@ -289,7 +458,7 @@ final class ProcessorLoaders {
         }
     }
 
-    private static Key key(URL[] urls) {
+    private static List<Path> paths(URL[] urls) {
         List<Path> paths = new ArrayList<>(urls.length);
         for (URL url : urls) {
             try {
@@ -298,14 +467,18 @@ final class ProcessorLoaders {
                 return null;
             }
         }
-        return key(paths);
+        return paths;
+    }
+
+    private static String file(String name) {
+        return name.replace('.', '/').concat(".class");
     }
 
     private static Key refreshed(Key key) {
-        return key(key.paths());
+        return key(key.paths(), key.lombok());
     }
 
-    private static Key key(List<Path> paths) {
+    private static Key key(List<Path> paths, boolean lombok) {
         List<Object> stamps = new ArrayList<>(paths.size());
         for (Path path : paths) {
             Object stamp = CachingJavacFileManager.SharedFSInfo.stamp(path);
@@ -323,7 +496,119 @@ final class ProcessorLoaders {
         }
         return new Key(paths, stamps, properties, List.of(Locale.getDefault(),
                 Locale.getDefault(Locale.Category.DISPLAY), Locale.getDefault(Locale.Category.FORMAT),
-                TimeZone.getDefault()));
+                TimeZone.getDefault()), lombok);
+    }
+
+    private static int lombok(Compilation user, List<Path> paths) {
+        Set<Path> listed = new HashSet<>(paths);
+        List<Contents> others = new ArrayList<>();
+        Contents lombok = null;
+        int index = -1;
+        for (int i = 0; i < paths.size(); i++) {
+            Path path = paths.get(i);
+            Object stamp = user.stamp(path);
+            if (stamp == null) {
+                if (!Files.notExists(path) && (!Files.isDirectory(path) || occupied(path))) {
+                    return -1;
+                }
+                continue;
+            }
+            Contents contents = contents(path, stamp);
+            if (contents == null || !contained(path, contents.classPath(), listed)) {
+                return -1;
+            }
+            if (contents.packages().contains("lombok/launch")) {
+                if (lombok != null || !contents.processors()) {
+                    return -1;
+                }
+                lombok = contents;
+                index = i;
+            } else if (contents.shadow()) {
+                return -1;
+            } else if (!contents.packages().isEmpty()) {
+                others.add(contents);
+            }
+        }
+        for (Contents other : others) {
+            if (lombok == null || !Collections.disjoint(lombok.packages(), other.packages())) {
+                return -1;
+            }
+        }
+        return index;
+    }
+
+    private static boolean occupied(Path directory) {
+        return !Files.notExists(directory.resolve("lombok"))
+                || !Files.notExists(directory.resolve("SCL.lombok"))
+                || !Files.notExists(directory.resolve("META-INF/ShadowClassLoader"));
+    }
+
+    private static boolean contained(Path jar, List<String> classPath, Set<Path> listed) {
+        for (String element : classPath) {
+            try {
+                if (element.indexOf(':') >= 0 || element.indexOf('%') >= 0) {
+                    return false;
+                }
+                Path path = jar.resolveSibling(element).normalize();
+                if (!listed.contains(path) && !Files.notExists(path)
+                        && (!Files.isDirectory(path) || occupied(path))) {
+                    return false;
+                }
+            } catch (RuntimeException e) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static Contents contents(Path path, Object stamp) {
+        synchronized (CONTENTS) {
+            Contents known = CONTENTS.get(path);
+            if (known != null && known.stamp().equals(stamp)) {
+                return known;
+            }
+        }
+        Contents read = read(path, stamp);
+        if (read == null || !stamp.equals(CachingJavacFileManager.SharedFSInfo.stamp(path))) {
+            return null;
+        }
+        synchronized (CONTENTS) {
+            CONTENTS.put(path, read);
+            if (CONTENTS.size() > MAX_CONTENTS) {
+                CONTENTS.remove(CONTENTS.keySet().iterator().next());
+            }
+        }
+        return read;
+    }
+
+    private static Contents read(Path path, Object stamp) {
+        Set<String> packages = new HashSet<>();
+        boolean shadow = false;
+        boolean processors = false;
+        List<String> classPath = new ArrayList<>();
+        try (JarFile jar = new JarFile(path.toFile(), false)) {
+            for (Enumeration<JarEntry> entries = jar.entries(); entries.hasMoreElements();) {
+                String name = entries.nextElement().getName();
+                if (name.startsWith(VERSIONS)) {
+                    name = name.substring(name.indexOf('/', VERSIONS.length()) + 1);
+                }
+                if (name.startsWith("lombok/") && name.endsWith(".class")) {
+                    packages.add(name.substring(0, name.lastIndexOf('/')));
+                }
+                shadow |= name.startsWith("SCL.lombok/") || name.equals("META-INF/ShadowClassLoader");
+                processors |= name.equals(SERVICES + "javax.annotation.processing.Processor");
+            }
+            Manifest manifest = jar.getManifest();
+            String value = manifest == null ? null : manifest.getMainAttributes().getValue(Attributes.Name.CLASS_PATH);
+            if (value != null) {
+                Collections.addAll(classPath, value.trim().split("\\s+"));
+            }
+        } catch (ZipException e) {
+            return new Contents(stamp, Set.of(), false, false, List.of());
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+        return new Contents(stamp, Set.copyOf(packages), shadow, processors, List.copyOf(classPath));
     }
 
     private static boolean accepted(Key key, Mode mode) {

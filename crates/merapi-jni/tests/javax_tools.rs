@@ -493,3 +493,137 @@ fn processor_jars_can_be_replaced_between_compilations() {
     }
     dir.close().unwrap();
 }
+
+const LOMBOK_PROCESSOR: &str = r#"package lombok.launch;
+
+import java.util.Set;
+import javax.annotation.processing.AbstractProcessor;
+import javax.annotation.processing.RoundEnvironment;
+import javax.annotation.processing.SupportedAnnotationTypes;
+import javax.lang.model.SourceVersion;
+import javax.lang.model.element.TypeElement;
+import javax.tools.Diagnostic;
+
+class AnnotationProcessorHider {
+    @SupportedAnnotationTypes("*")
+    public static class AnnotationProcessor extends AbstractProcessor {
+        private static int count;
+
+        @Override
+        public SourceVersion getSupportedSourceVersion() {
+            return SourceVersion.latestSupported();
+        }
+
+        @Override
+        public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment round) {
+            if (round.processingOver()) {
+                processingEnv.getMessager().printMessage(Diagnostic.Kind.NOTE, "lombok " + ++count);
+            }
+            return false;
+        }
+    }
+}
+"#;
+
+const SPY_PROCESSOR: &str = r#"package spy;
+
+import java.io.Writer;
+import java.util.Collections;
+import java.util.ServiceLoader;
+import java.util.Set;
+import javax.annotation.processing.AbstractProcessor;
+import javax.annotation.processing.Processor;
+import javax.annotation.processing.RoundEnvironment;
+import javax.annotation.processing.SupportedAnnotationTypes;
+import javax.lang.model.SourceVersion;
+import javax.lang.model.element.TypeElement;
+import javax.tools.Diagnostic;
+
+@SupportedAnnotationTypes("*")
+public class Spy extends AbstractProcessor {
+    @Override
+    public SourceVersion getSupportedSourceVersion() {
+        return SourceVersion.latestSupported();
+    }
+
+    @Override
+    public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment round) {
+        if (round.processingOver() || round.getRootElements().stream().anyMatch(e -> e.toString().equals("g.Generated"))) {
+            return false;
+        }
+        String service = "META-INF/services/javax.annotation.processing.Processor";
+        String hider = "lombok.launch.AnnotationProcessorHider";
+        ClassLoader loader = Spy.class.getClassLoader();
+        StringBuilder text = new StringBuilder("spy");
+        try (Writer out = processingEnv.getFiler().createSourceFile("g.Generated").openWriter()) {
+            for (Processor processor : ServiceLoader.load(Processor.class, loader)) {
+                text.append(' ').append(processor.getClass().getName());
+            }
+            Class<?> type = Class.forName(hider + "$AnnotationProcessor", true, loader);
+            text.append(' ').append(Collections.list(loader.getResources(service)));
+            text.append(' ').append(Collections.list(type.getClassLoader().getResources(service)));
+            text.append(' ').append(type.getResource("AnnotationProcessorHider.class"));
+            text.append(' ').append(type.getProtectionDomain().getCodeSource().getLocation());
+            text.append(' ').append(type.getNestHost() == Class.forName(hider, false, loader));
+            text.append(' ').append(type.getPackage().equals(Class.forName(hider, false, loader).getPackage()));
+            try {
+                Class.forName("lombok.launch.Absent", false, loader);
+            } catch (ClassNotFoundException e) {
+                text.append(' ').append(e.getMessage());
+            }
+            out.write("package g; class Generated {}");
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+        processingEnv.getMessager().printMessage(Diagnostic.Kind.NOTE, text);
+        return false;
+    }
+}
+"#;
+
+#[test]
+fn lombok_is_reused_beside_other_processors() {
+    let Some(jdk) = merapi_testkit::jdk::latest().filter(|j| j.feature >= 21) else {
+        return;
+    };
+    let library = library().unwrap_or_else(build_library);
+    let dir = tempfile::tempdir().unwrap();
+    let hider = dir.path().join("AnnotationProcessorHider.java");
+    std::fs::write(&hider, LOMBOK_PROCESSOR).unwrap();
+    let spy = dir.path().join("Spy.java");
+    std::fs::write(&spy, SPY_PROCESSOR).unwrap();
+    let processors = dir.path().join("processors");
+    let classes = dir.path().join("check");
+    let check = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/LombokLoaderCheck.java");
+    for (to, sources) in [(&processors, vec![&hider, &spy]), (&classes, vec![&check])] {
+        let status = Command::new(jdk.javac())
+            .args(["-proc:none", "-d"])
+            .arg(to)
+            .args(sources)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    let separator = if cfg!(windows) { ";" } else { ":" };
+    let output = Command::new(jdk.java())
+        .arg("-cp")
+        .arg(format!(
+            "{}{separator}{}",
+            merapi_jni::API_JAR,
+            classes.display()
+        ))
+        .arg(format!("-Dmerapi.library={}", library.display()))
+        .env("MERAPI_CACHE_DIR", dir.path().join("cache"))
+        .arg("LombokLoaderCheck")
+        .arg(dir.path())
+        .arg(&processors)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.trim_end() == "done",
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    dir.close().unwrap();
+}

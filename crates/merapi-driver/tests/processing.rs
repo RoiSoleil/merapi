@@ -3117,6 +3117,197 @@ public final class LoaderCheck {
         }
     }
 
+    static void archive(Path jar, Path classes, String classPath, String service, String... names) throws Exception {
+        Manifest manifest = new Manifest();
+        manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        if (classPath != null) {
+            manifest.getMainAttributes().put(Attributes.Name.CLASS_PATH, classPath);
+        }
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar), manifest)) {
+            for (String name : names) {
+                out.putNextEntry(new JarEntry(name));
+                Path file = classes.resolve(name);
+                out.write(Files.exists(file) ? Files.readAllBytes(file) : "lombok".getBytes());
+            }
+            if (service != null) {
+                out.putNextEntry(new JarEntry("META-INF/services/javax.annotation.processing.Processor"));
+                out.write(service.getBytes());
+            }
+        }
+    }
+
+    static String notes(boolean discovered, List<Path> elements, String... extra) throws Exception {
+        Path out = Files.createTempDirectory(root, "out");
+        String path = String.join(java.io.File.pathSeparator, elements.stream().map(Path::toString).toList());
+        List<String> options = new ArrayList<>(List.of("-d", out.toString(), "-proc:only", "-implicit:none", "-cp",
+                discovered ? path : out.toString()));
+        if (!discovered) {
+            options.addAll(List.of("-processorpath", path));
+        }
+        options.addAll(List.of(extra));
+        Object[] result = (Object[]) process.invoke(null, options.toArray(new String[0]),
+                new String[] {source.toString()}, new String[0], false, false);
+        StringBuilder notes = new StringBuilder();
+        for (String field : (String[]) result[1]) {
+            if (field != null && (field.startsWith("count=") || field.startsWith("shared="))) {
+                notes.append(field);
+            }
+        }
+        return notes.isEmpty() ? result[0] + " " + String.join(" ", (String[]) result[1]) + result[5]
+                : notes.toString();
+    }
+
+    static void turn(String name) throws Exception {
+        Method method = Class.forName("org.merapi.bridge.ProcessorLoaders").getDeclaredMethod(name);
+        method.setAccessible(true);
+        method.invoke(null);
+    }
+
+    static void dispose(ClassLoader loader) throws Exception {
+        Field owner = loader.getClass().getDeclaredField("this$0");
+        owner.setAccessible(true);
+        Object manager = owner.get(loader);
+        Field intercepted = manager.getClass().getDeclaredField("intercepted");
+        intercepted.setAccessible(true);
+        intercepted.set(manager, (java.util.function.BooleanSupplier) () -> false);
+        ((java.io.Closeable) loader).close();
+        Method release = loader.getClass().getDeclaredMethod("release", boolean.class);
+        release.setAccessible(true);
+        release.invoke(loader, false);
+    }
+
+    static void lombok(Path classes) throws Exception {
+        String hider = "lombok/launch/AnnotationProcessorHider";
+        String[] content = {hider + ".class", hider + "$AstModificationNotifierData.class",
+                hider + "$AnnotationProcessor.class", "lombok/launch/Internal.class"};
+        String service = "lombok.launch.AnnotationProcessorHider$AnnotationProcessor";
+        Path directory = Files.createDirectories(root.resolve("lombok"));
+        Path lombok = directory.resolve("lombok.jar");
+        archive(lombok, classes, null, service, content);
+        verify(lombok);
+        Path other = directory.resolve("other.jar");
+        archive(other, classes, null, "Counting", "Counting.class");
+        String counted = "count=1 %s active=1;";
+        String beside = String.format(counted, "lombok=true");
+        String before = String.format(counted, "lombok=false");
+        List<Path> path = List.of(lombok, other);
+        for (boolean discovered : new boolean[] {false, true}) {
+            String label = discovered ? "class path: " : "processor path: ";
+            mode("off");
+            expect(label + "off", "shared=1 false;" + beside, notes(discovered, path));
+            expect(label + "off again", "shared=1 false;" + beside, notes(discovered, path));
+            mode("verified");
+            int count = discovered ? 3 : 1;
+            expect(label + "first", "shared=" + count + " false;" + beside, notes(discovered, path));
+            expect(label + "last", before + "shared=" + ++count + " true;",
+                    notes(discovered, List.of(other, lombok)));
+        }
+        expect("alone", "shared=5 false;", notes(true, List.of(lombok)));
+        for (String option : new String[] {"-processor", "-XDprocloader=java.net.URLClassLoader",
+                "-XDaccessInternalAPI=true"}) {
+            String[] extra = option.equals("-processor") ? new String[] {option, service} : new String[] {option};
+            String actual = notes(true, path, extra);
+            if (!actual.startsWith("shared=1 false;")) {
+                throw new AssertionError(option + ": " + actual);
+            }
+        }
+        expect("still idle", "shared=6 false;" + beside, notes(true, path));
+
+        expect("missing class", "shared=7 false missing;" + beside, notes(true, path, "-Afind=Late"));
+        Path late = directory.resolve("late.jar");
+        Files.createDirectories(classes.resolve("late"));
+        archive(late, classes, null, null, "AnnotationProcessorHider.class");
+        List<Path> longer = List.of(lombok, other, late);
+        expect("still missing", "shared=8 false;" + beside, notes(true, longer));
+        archive(late, classes, null, null, "Late.class");
+        Files.delete(late);
+        archive(late, classes, null, null, "Late.class");
+        expect("no longer missing", "shared=1 false;" + beside, notes(true, longer));
+        expect("reused with it", "shared=2 false;" + beside, notes(true, longer));
+        expect("class of the class path", "shared=3 false Counting;" + beside,
+                notes(true, path, "-Afind=Counting"));
+        expect("after a class of the class path", "shared=1 false;" + beside, notes(true, path));
+        expect("internal class", "shared=2 false;" + beside,
+                notes(true, path, "-Aload=lombok.launch.Internal"));
+        expect("after an internal class", "shared=1 false;" + beside, notes(true, path));
+        expect("before a refusal", "shared=2 false;" + beside, notes(true, path));
+
+        String[][] refused = {
+            {"same package", null, "lombok/Extra.class"},
+            {"launcher", null, "lombok/launch/Extra.class"},
+            {"versioned", null, "META-INF/versions/9/lombok/launch/Extra.class"},
+            {"shadowed", null, "META-INF/ShadowClassLoader"},
+            {"shadow classes", null, "SCL.lombok/lombok/Extra.SCL.lombok"},
+            {"chained", "hidden.jar", "Extra.txt"},
+            {"address", "file:hidden.jar", "Extra.txt"},
+        };
+        archive(directory.resolve("hidden.jar"), classes, null, null, "lombok/launch/Extra.class");
+        for (int i = 0; i < refused.length; i++) {
+            Path jar = directory.resolve("refused" + i + ".jar");
+            archive(jar, classes, refused[i][1], null, refused[i][2]);
+            boolean own = refused[i][0].equals("same package");
+            for (List<Path> elements : List.of(List.of(jar, lombok, other), List.of(lombok, other, jar))) {
+                String actual = notes(true, elements);
+                if (own != actual.startsWith("shared=3 ") && own != actual.startsWith("shared=4 ")
+                        || !own && !actual.startsWith("shared=1 false;")) {
+                    throw new AssertionError(refused[i][0] + ": " + actual);
+                }
+            }
+        }
+        for (String name : new String[] {"lombok/Extra.class", "SCL.lombok/Extra", "META-INF/ShadowClassLoader"}) {
+            Path output = directory.resolve(name.replace('/', '-'));
+            Files.createDirectories(output.resolve(name).getParent());
+            Files.writeString(output.resolve(name), "lombok");
+            expect("directory with " + name, "shared=1 false;" + beside, notes(true, List.of(output, lombok, other)));
+        }
+        Path harmless = directory.resolve("harmless.jar");
+        archive(harmless, classes, "absent.jar lombok.jar other.jar", null, "lombok/mapstruct/Extra.class");
+        Path empty = Files.createDirectories(directory.resolve("classes"));
+        expect("harmless neighbours", "shared=5 false;" + beside,
+                notes(true, List.of(directory.resolve("absent"), empty, harmless, lombok, other)));
+
+        turn("enter");
+        java.util.jar.JarFile cached = ((java.net.JarURLConnection) new java.net.URI(
+                "jar:" + lombok.toUri() + "!/lombok/launch/Internal.class").toURL().openConnection()).getJarFile();
+        expect("stream", "shared=6 false;" + beside,
+                notes(true, path, "-Astream=lombok/launch/Internal.class"));
+        cached.getEntry("lombok/launch/Internal.class");
+        turn("leave");
+        closed("lombok");
+        expect("installed file manager", "shared=7 false;" + beside, notes(true, path, "-Ainstall=true"));
+        ClassLoader installed = (ClassLoader) System.getProperties().remove("installed");
+        Class.forName("lombok.launch.Internal", false, installed);
+        dispose(installed);
+        expect("after an installed file manager", "shared=1 false;" + beside, notes(true, path));
+
+        ExecutorService executor = Executors.newFixedThreadPool(4);
+        try {
+            List<Callable<String>> tasks = new ArrayList<>();
+            for (int i = 0; i < 24; i++) {
+                List<Path> elements = i % 2 == 0 ? path : List.of(other, lombok);
+                tasks.add(() -> notes(true, elements, "-Asleep=20"));
+            }
+            int index = 0;
+            for (Future<String> result : executor.invokeAll(tasks)) {
+                if (!result.get().matches(index++ % 2 == 0 ? "shared=\\d+ false;count=1 lombok=true active=1;"
+                        : "count=1 lombok=false active=1;shared=\\d+ true;")) {
+                    throw new AssertionError("concurrent: " + result.get());
+                }
+            }
+        } finally {
+            executor.shutdown();
+        }
+        Object time = Files.getLastModifiedTime(lombok);
+        archive(lombok, classes, null, service, content);
+        Files.setLastModifiedTime(lombok, (java.nio.file.attribute.FileTime) time);
+        expect("not audited", "shared=1 false;" + beside, notes(true, path));
+        expect("not audited again", "shared=1 false;" + beside, notes(true, path));
+        verify(lombok);
+        expect("audited", "shared=1 false;" + beside, notes(true, path));
+        expect("audited again", "shared=2 false;" + beside, notes(true, path));
+        closed("replaced");
+    }
+
     static String run(String path, String... extra) throws Exception {
         Path out = Files.createTempDirectory(root, "out");
         List<String> options = new ArrayList<>(List.of("-d", out.toString(), "-proc:only", "-implicit:none",
@@ -3321,6 +3512,7 @@ public final class LoaderCheck {
             executor.shutdown();
         }
         closed("end");
+        lombok(classes);
         try (DirectoryStream<Path> jars = Files.newDirectoryStream(root, "*.jar")) {
             for (Path jar : jars) {
                 Files.delete(jar);
@@ -3342,10 +3534,11 @@ import javax.annotation.processing.SupportedOptions;
 import javax.lang.model.SourceVersion;
 import javax.lang.model.element.TypeElement;
 import javax.tools.Diagnostic;
+import javax.tools.JavaFileManager;
 import lombok.launch.AnnotationProcessorHider.AstModificationNotifierData;
 
 @SupportedAnnotationTypes("*")
-@SupportedOptions({"fail", "sleep"})
+@SupportedOptions({"fail", "sleep", "load", "stream", "install"})
 public final class Counting extends AbstractProcessor {
     private static final AtomicInteger COUNT = new AtomicInteger();
     private static final AtomicInteger ACTIVE = new AtomicInteger();
@@ -3357,6 +3550,29 @@ public final class Counting extends AbstractProcessor {
         env.getMessager().printMessage(Diagnostic.Kind.NOTE, "count=" + COUNT.incrementAndGet() + " lombok="
                 + AstModificationNotifierData.lombokInvoked + " active=" + active + ";");
         AstModificationNotifierData.lombokInvoked = true;
+        try {
+            if (env.getOptions().containsKey("load")) {
+                Class.forName(env.getOptions().get("load"), false, Counting.class.getClassLoader());
+            }
+            if (env.getOptions().containsKey("install")) {
+                com.sun.tools.javac.util.Context context =
+                        ((com.sun.tools.javac.processing.JavacProcessingEnvironment) env).getContext();
+                JavaFileManager files = context.get(JavaFileManager.class);
+                Object outputs = java.lang.reflect.Proxy.newProxyInstance(Counting.class.getClassLoader(),
+                        new Class<?>[] {JavaFileManager.class}, (proxy, method, args) -> method.invoke(files, args));
+                java.lang.reflect.Field table = context.getClass().getDeclaredField("ht");
+                table.setAccessible(true);
+                @SuppressWarnings("unchecked")
+                java.util.Map<Object, Object> values = (java.util.Map<Object, Object>) table.get(context);
+                values.replaceAll((key, value) -> value == files ? outputs : value);
+                System.getProperties().put("installed", Counting.class.getClassLoader());
+            }
+            if (env.getOptions().containsKey("stream")) {
+                Counting.class.getClassLoader().getResourceAsStream(env.getOptions().get("stream")).read();
+            }
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
         if (env.getOptions().containsKey("sleep")) {
             try {
                 Thread.sleep(Long.parseLong(env.getOptions().get("sleep")));
@@ -3384,7 +3600,60 @@ public final class Counting extends AbstractProcessor {
 }
 "#;
 
-const NOTIFIER_DATA: &str = "package lombok.launch;\npublic class AnnotationProcessorHider {\n    public static class AstModificationNotifierData {\n        public static volatile boolean lombokInvoked;\n    }\n}\n";
+const NOTIFIER_DATA: &str = r#"package lombok.launch;
+
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+import javax.annotation.processing.AbstractProcessor;
+import javax.annotation.processing.ProcessingEnvironment;
+import javax.annotation.processing.RoundEnvironment;
+import javax.annotation.processing.SupportedAnnotationTypes;
+import javax.annotation.processing.SupportedOptions;
+import javax.lang.model.SourceVersion;
+import javax.lang.model.element.TypeElement;
+import javax.tools.Diagnostic;
+
+public class AnnotationProcessorHider {
+    public static class AstModificationNotifierData {
+        public static volatile boolean lombokInvoked;
+    }
+
+    @SupportedAnnotationTypes("*")
+    @SupportedOptions("find")
+    public static class AnnotationProcessor extends AbstractProcessor {
+        private static final AtomicInteger COUNT = new AtomicInteger();
+
+        @Override
+        public synchronized void init(ProcessingEnvironment env) {
+            super.init(env);
+            String found = "";
+            if (env.getOptions().containsKey("find")) {
+                try {
+                    found = " " + Class.forName(env.getOptions().get("find")).getName();
+                } catch (ClassNotFoundException e) {
+                    found = " missing";
+                }
+            }
+            env.getMessager().printMessage(Diagnostic.Kind.NOTE,
+                    "shared=" + COUNT.incrementAndGet() + " " + AstModificationNotifierData.lombokInvoked + found + ";");
+            AstModificationNotifierData.lombokInvoked = true;
+        }
+
+        @Override
+        public SourceVersion getSupportedSourceVersion() {
+            return SourceVersion.latestSupported();
+        }
+
+        @Override
+        public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment round) {
+            return false;
+        }
+    }
+}
+
+class Internal {
+}
+"#;
 
 #[test]
 fn processor_loaders_are_reused_only_when_verified_and_reset() {
