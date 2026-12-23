@@ -2450,11 +2450,7 @@ pub fn lower_nest(
             if pre.is_empty() {
                 continue;
             }
-            let at = if value_class {
-                body.stmts.iter().position(is_super_call).unwrap_or(0)
-            } else {
-                0
-            };
+            let at = body.stmts.iter().position(is_super_call).unwrap_or(0);
             let first = body.stmts.remove(at);
             pre.push(first);
             body.stmts.insert(
