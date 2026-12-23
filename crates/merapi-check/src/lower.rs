@@ -2149,6 +2149,7 @@ pub fn lower_nest(
         lambdas_before_lower: !ecj && javac < crate::lambda_to_method::LOWER_BEFORE_LAMBDAS_SINCE,
     };
     let mut ctor_params: Vec<CtorParams> = vec![Vec::new(); units.len()];
+    let mut extended = Vec::new();
     for c in 0..units.len() {
         let has_outer = rw.outer_this[c].is_some();
         let caps = rw.captured[c].clone();
@@ -2339,6 +2340,9 @@ pub fn lower_nest(
             let declared = m.descriptor;
             let extra: Vec<Type> = caps.iter().map(|v| v.ty.clone()).collect();
             m.descriptor = patch_descriptor(m.descriptor, &extra, model);
+            if m.descriptor != declared {
+                extended.push(((unit.class, m.name, declared), m.descriptor));
+            }
             if !extra.is_empty() && m.signature.is_none() && !unit.nest.anon_ctor {
                 let d = declared.as_str();
                 let sig = match (outer_param, d.find(';')) {
@@ -2465,6 +2469,15 @@ pub fn lower_nest(
                     pos,
                 },
             );
+        }
+    }
+    for unit in units.iter_mut() {
+        if let Some((class, Some((name, descriptor)))) = &mut unit.nest.enclosing_method
+            && let Some((_, patched)) = extended
+                .iter()
+                .find(|(ctor, _)| *ctor == (*class, *name, *descriptor))
+        {
+            *descriptor = *patched;
         }
     }
     let _ = rw.ctor_extra;

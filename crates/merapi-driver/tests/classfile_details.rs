@@ -272,6 +272,26 @@ fn class_file_details_match_javac() {
         .unwrap();
     assert!(run.status.success());
     assert_eq!(stdout_text(&run.stdout), "4 3 5 9 7 8 x\nS3x4");
+    let run = Command::new(jdk.java())
+        .arg("-cp")
+        .arg(work.path().join("merapi-out"))
+        .arg("enclosingctor.Enclosing")
+        .output()
+        .unwrap();
+    assert!(run.status.success());
+    assert_eq!(
+        stdout_text(&run.stdout),
+        "enclosingctor.Enclosing$1D(java.lang.String)"
+    );
+}
+
+#[test]
+fn javac21_details_match_javac() {
+    let Some(jdk) = jdk::discover().into_iter().find(|jdk| jdk.feature == 21) else {
+        return;
+    };
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/javac21_details");
+    let _work = compare_details(&jdk, &fixture, &[]);
 }
 
 #[test]
