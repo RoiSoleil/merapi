@@ -5,6 +5,7 @@ import com.sun.tools.javac.tree.Pretty;
 import com.sun.tools.javac.tree.TreeInfo;
 import com.sun.tools.javac.util.List;
 import java.io.IOException;
+import java.io.StringWriter;
 import java.io.UncheckedIOException;
 import java.io.Writer;
 import java.lang.reflect.Field;
@@ -25,9 +26,12 @@ final class LinePretty extends Pretty {
     private List<? extends JCTree> blockStats;
     private long blockEnd = -1;
     boolean explicit;
+    List<JCTree> members;
+    int[] spans;
 
     LinePretty(Writer out, JCTree.JCClassDecl owner, int[] lineStarts, int firstLine, int lastLine) {
         super(out, true);
+        width = 0;
         this.out = out;
         this.lineStarts = lineStarts;
         this.line = firstLine;
@@ -250,6 +254,19 @@ final class LinePretty extends Pretty {
 
     @Override
     public void printStats(List<? extends JCTree> trees) throws IOException {
+        if (trees == members && spans == null) {
+            StringBuffer text = ((StringWriter) out).getBuffer();
+            int[] found = new int[2 * trees.size()];
+            spans = found;
+            int i = 0;
+            for (JCTree member : trees) {
+                found[i++] = text.length();
+                printStat(member);
+                found[i++] = text.length();
+                println();
+            }
+            return;
+        }
         super.printStats(trees);
         if (trees == blockStats && blockEnd > 0) {
             reach(blockEnd);

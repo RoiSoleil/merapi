@@ -4,7 +4,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use merapi_diag::{Diagnostic, Severity, messages};
 use merapi_jvm::{DiagnosticKind, HostDiagnostic, HostRequest, HostStatus, VmConfig};
-use merapi_span::{FileId, SourceMap, Span, TextRange, TextSize};
+use merapi_span::{FileId, Origin, SourceMap, Span, TextRange, TextSize};
 
 use crate::ExitCode;
 use crate::options::Options;
@@ -22,7 +22,7 @@ pub(crate) enum Outcome {
     Continue {
         sources: Vec<PathBuf>,
         classes: bool,
-        rewritten: Vec<(PathBuf, String)>,
+        rewritten: Vec<merapi_jvm::Rewritten>,
         report: Report,
         late: Option<merapi_jvm::Pending>,
         warnings: Vec<(String, String)>,
@@ -179,6 +179,74 @@ fn utf16_to_byte(text: &str, position: u64) -> TextSize {
         units += c.len_utf16() as u64;
     }
     TextSize::of(text)
+}
+
+fn byte_offsets(text: &str, positions: impl Iterator<Item = i32>) -> FxHashMap<i32, TextSize> {
+    let mut sorted: Vec<i32> = positions.filter(|&p| p >= 0).collect();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut out = FxHashMap::default();
+    let mut chars = text.char_indices();
+    let mut units = 0;
+    let mut at = 0;
+    for position in sorted {
+        while units < position {
+            let Some((index, c)) = chars.next() else {
+                break;
+            };
+            units += c.len_utf16() as i32;
+            at = index + c.len_utf8();
+        }
+        out.insert(position, TextSize::new(at as u32));
+    }
+    out
+}
+
+const FIXED: i32 = -2;
+
+fn origins(new: &str, old: &str, entries: &[[i32; 3]]) -> Vec<Origin> {
+    let place = |from: i32| if from <= FIXED { FIXED - from } else { from };
+    if new.is_ascii() && old.is_ascii() {
+        let size = |value: i32| TextSize::new(value as u32);
+        return entries
+            .iter()
+            .map(|&[start, from, len]| Origin {
+                start: size(start),
+                from: usize::try_from(place(from))
+                    .is_ok_and(|from| from <= old.len())
+                    .then(|| size(place(from))),
+                len: size(len.max(0)),
+                fixed: from <= FIXED,
+                unplaced: len < 0,
+            })
+            .collect();
+    }
+    let starts = byte_offsets(
+        new,
+        entries
+            .iter()
+            .flat_map(|&[start, _, len]| [start, start + len.max(0)]),
+    );
+    let froms = byte_offsets(old, entries.iter().map(|&[_, from, _]| place(from)));
+    entries
+        .iter()
+        .map(|&[start, from, len]| Origin {
+            start: starts[&start],
+            from: froms.get(&place(from)).copied(),
+            len: starts[&(start + len.max(0))] - starts[&start],
+            fixed: from <= FIXED,
+            unplaced: len < 0,
+        })
+        .collect()
+}
+
+pub(crate) fn add_rewritten(
+    sources: &SourceMap,
+    original: FileId,
+    unit: merapi_jvm::Rewritten,
+) -> FileId {
+    let entries = origins(&unit.text, sources.get(original).text(), &unit.origins);
+    sources.add_rewritten(original, unit.text, entries)
 }
 
 #[derive(Clone)]
@@ -350,7 +418,12 @@ pub(crate) fn to_original(
         let new_text = sources.get(label.span.file);
         let old_text = sources.get(original);
         let start = u32::from(label.span.range.start()) as usize;
-        let Some(at) = map_offset(new_text.text(), old_text.text(), start) else {
+        let origin = new_text
+            .origin(label.span.range.start())
+            .and_then(|origin| origin.from)
+            .map(|from| u32::from(from) as usize);
+        let Some(at) = origin.or_else(|| map_offset(new_text.text(), old_text.text(), start))
+        else {
             continue;
         };
         let len = u32::from(label.span.range.len()) as usize;

@@ -67,6 +67,10 @@ fn flat_init_end(unit: &ClassUnit, m: &MethodUnit, opts: &CodegenOptions) -> Opt
     {
         return None;
     }
+    last_init_end(unit)
+}
+
+fn last_init_end(unit: &ClassUnit) -> Option<TextSize> {
     unit.initializers
         .iter()
         .rev()
@@ -75,6 +79,44 @@ fn flat_init_end(unit: &ClassUnit, m: &MethodUnit, opts: &CodegenOptions) -> Opt
             Initializer::Field { start, .. } => *start,
             Initializer::Block { body, .. } => body.end,
         })
+}
+
+fn unplaced_end(
+    unit: &ClassUnit,
+    m: &MethodUnit,
+    body: &merapi_check::ir::Block,
+    source: &SourceFile,
+    opts: &CodegenOptions,
+) -> Option<TextSize> {
+    if !source.is_rewritten()
+        || !matches!(
+            m.kind,
+            MethodKind::Constructor {
+                calls_this: false,
+                ..
+            }
+        )
+        || !body
+            .stmts
+            .last()
+            .is_none_or(merapi_check::lower::is_super_call)
+        || !source.origin(body.end).is_some_and(|o| o.unplaced)
+    {
+        return None;
+    }
+    let end = last_init_end(unit)?;
+    if opts.javac < NESTED_INIT_CODE_SINCE {
+        return Some(end);
+    }
+    unit.initializers.iter().rev().find_map(|i| match i {
+        Initializer::Field {
+            is_static,
+            pos,
+            start,
+            ..
+        } => Some(if *is_static { *pos } else { *start }),
+        Initializer::Block { .. } => None,
+    })
 }
 
 fn generate_module(
@@ -421,6 +463,8 @@ fn generate_class(
                     g.gen_stmt(s);
                 }
                 if let Some(end) = flat_init_end(unit, m, opts) {
+                    g.gen_return_if_alive(end);
+                } else if let Some(end) = unplaced_end(unit, m, body, source, opts) {
                     g.gen_return_if_alive(end);
                 } else if matches!(m.kind, MethodKind::Constructor { implicit: true, .. }) {
                     g.gen_return_plain();

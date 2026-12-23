@@ -1211,12 +1211,12 @@ pub fn compile(
                             generated_files.push(canonical(&path));
                         }
                     }
-                    for (path, text) in rewritten {
-                        let Some(original) = known.load(&path) else {
+                    for unit in rewritten {
+                        let Some(original) = known.load(&unit.path) else {
                             continue;
                         };
                         let path = sources.get(original).path().to_path_buf();
-                        let id = sources.add(path.clone(), text);
+                        let id = crate::processing::add_rewritten(sources, original, unit);
                         reporter.rewritten.insert(id, original);
                         let (_, unit, diagnostics) = parse_file(sources, id, lang);
                         if diagnostics

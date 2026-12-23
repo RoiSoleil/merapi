@@ -37,6 +37,22 @@ pub struct SourceFile {
     path: PathBuf,
     text: Arc<str>,
     line_starts: OnceLock<Vec<TextSize>>,
+    origins: Option<Origins>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Origin {
+    pub start: TextSize,
+    pub from: Option<TextSize>,
+    pub len: TextSize,
+    pub fixed: bool,
+    pub unplaced: bool,
+}
+
+#[derive(Debug)]
+struct Origins {
+    file: Arc<SourceFile>,
+    entries: Vec<Origin>,
 }
 
 impl SourceFile {
@@ -46,6 +62,38 @@ impl SourceFile {
             path,
             text,
             line_starts: OnceLock::new(),
+            origins: None,
+        }
+    }
+
+    #[inline]
+    pub fn is_rewritten(&self) -> bool {
+        self.origins.is_some()
+    }
+
+    pub fn origin(&self, offset: TextSize) -> Option<Origin> {
+        let entries = &self.origins.as_ref()?.entries;
+        let index = entries.partition_point(|e| e.start <= offset);
+        let entry = *entries.get(index.checked_sub(1)?)?;
+        let past = offset - entry.start;
+        (past == TextSize::from(0) || past < entry.len).then(|| Origin {
+            start: offset,
+            from: entry
+                .from
+                .map(|from| if entry.fixed { from } else { from + past }),
+            len: entry.len.checked_sub(past).unwrap_or_default(),
+            fixed: entry.fixed,
+            unplaced: entry.unplaced,
+        })
+    }
+
+    pub fn original_line_index(&self, offset: TextSize) -> Option<usize> {
+        let Some(origins) = &self.origins else {
+            return Some(self.line_index(offset));
+        };
+        match self.origin(offset) {
+            Some(origin) => origin.from.map(|from| origins.file.line_index(from)),
+            None => Some(self.line_index(offset)),
         }
     }
 
@@ -172,6 +220,24 @@ impl SourceMap {
         let mut files = self.files.write();
         let id = FileId(files.len() as u32);
         files.push(Arc::new(SourceFile::new(id, path.into(), text.into())));
+        id
+    }
+
+    pub fn add_rewritten(
+        &self,
+        original: FileId,
+        text: impl Into<Arc<str>>,
+        entries: Vec<Origin>,
+    ) -> FileId {
+        let mut files = self.files.write();
+        let id = FileId(files.len() as u32);
+        let original = files[original.index()].clone();
+        let mut file = SourceFile::new(id, original.path.clone(), text.into());
+        file.origins = Some(Origins {
+            file: original,
+            entries,
+        });
+        files.push(Arc::new(file));
         id
     }
 

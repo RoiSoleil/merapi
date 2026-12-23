@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, OnceLock};
 
-use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JObjectArray, JString, JValue};
+use jni::objects::{
+    GlobalRef, JByteArray, JClass, JIntArray, JObject, JObjectArray, JString, JValue,
+};
 use jni::{JNIEnv, JavaVM, sys};
 
 mod bridge {
@@ -108,6 +110,13 @@ pub struct HostDiagnostic {
     pub javac_key: bool,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct Rewritten {
+    pub path: PathBuf,
+    pub text: String,
+    pub origins: Vec<[i32; 3]>,
+}
+
 #[derive(Clone, Debug)]
 pub struct HostResult {
     pub status: HostStatus,
@@ -117,7 +126,7 @@ pub struct HostResult {
     pub resources: Vec<PathBuf>,
     pub output: String,
     pub stdout: String,
-    pub rewritten: Vec<(PathBuf, String)>,
+    pub rewritten: Vec<Rewritten>,
     pub failures: Vec<(PathBuf, String)>,
     pub phases: Vec<(String, u64)>,
     pub counts: Vec<(String, u64)>,
@@ -605,7 +614,7 @@ fn run_process(
 
 fn decode(env: &mut JNIEnv, result: JObjectArray) -> jni::errors::Result<HostResult> {
     let mut parts = Vec::new();
-    for i in 0..env.get_array_length(&result)?.clamp(9, 11) {
+    for i in 0..env.get_array_length(&result)?.clamp(9, 12) {
         parts.push(env.get_object_array_element(&result, i)?);
     }
     let mut parts = parts.into_iter();
@@ -627,12 +636,7 @@ fn decode(env: &mut JNIEnv, result: JObjectArray) -> jni::errors::Result<HostRes
     let resources = paths(read_strings(env, next())?);
     let output = read_string(env, next())?;
     let stdout = read_string(env, next())?;
-    let rewritten = read_strings(env, next())?
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| (PathBuf::from(&pair[0]), pair[1].clone()))
-        .collect();
+    let rewritten = read_strings(env, next())?;
     let failures = read_strings(env, next())?
         .as_chunks::<2>()
         .0
@@ -641,6 +645,18 @@ fn decode(env: &mut JNIEnv, result: JObjectArray) -> jni::errors::Result<HostRes
         .collect();
     let phases = read_numbers(env, parts.next().unwrap_or_else(|| JObject::null()))?;
     let counts = read_numbers(env, parts.next().unwrap_or_else(|| JObject::null()))?;
+    let origins = read_origins(env, parts.next().unwrap_or_else(|| JObject::null()))?;
+    let rewritten = rewritten
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .zip(origins.into_iter().chain(std::iter::repeat(Vec::new())))
+        .map(|(pair, origins)| Rewritten {
+            path: PathBuf::from(&pair[0]),
+            text: pair[1].clone(),
+            origins,
+        })
+        .collect();
     Ok(HostResult {
         status,
         diagnostics: diagnostics(fields),
@@ -654,6 +670,22 @@ fn decode(env: &mut JNIEnv, result: JObjectArray) -> jni::errors::Result<HostRes
         phases,
         counts,
     })
+}
+
+fn read_origins(env: &mut JNIEnv, object: JObject) -> jni::errors::Result<Vec<Vec<[i32; 3]>>> {
+    if object.is_null() {
+        return Ok(Vec::new());
+    }
+    let array = JObjectArray::from(object);
+    let mut out = Vec::new();
+    for i in 0..env.get_array_length(&array)? {
+        let numbers = JIntArray::from(env.get_object_array_element(&array, i)?);
+        let mut values = vec![0; env.get_array_length(&numbers)? as usize];
+        env.get_int_array_region(&numbers, 0, &mut values)?;
+        env.delete_local_ref(numbers)?;
+        out.push(values.as_chunks::<3>().0.to_vec());
+    }
+    Ok(out)
 }
 
 fn read_numbers(env: &mut JNIEnv, object: JObject) -> jni::errors::Result<Vec<(String, u64)>> {

@@ -236,7 +236,8 @@ public final class Host {
     }
 
     private static Object[] result(String status, List<String> fields, RecordingFileManager fileManager,
-            List<String> rewritten, List<String> failures, String out, String stdout, Trace trace) {
+            List<String> rewritten, List<int[]> origins, List<String> failures, String out, String stdout,
+            Trace trace) {
         List<String> sources = fileManager == null ? List.of() : fileManager.sources;
         List<String> classes = fileManager == null ? List.of() : fileManager.classes;
         List<String> resources = fileManager == null ? List.of() : fileManager.resources;
@@ -251,7 +252,8 @@ public final class Host {
             rewritten.toArray(new String[0]),
             failures.toArray(new String[0]),
             trace == null ? new String[0] : trace.phases(),
-            trace == null ? new String[0] : trace.counts()
+            trace == null ? new String[0] : trace.counts(),
+            origins.toArray(new int[0][])
         };
     }
 
@@ -1440,7 +1442,7 @@ public final class Host {
         StringWriter out = new StringWriter();
         if (compiler == null) {
             return new Object[] {"unavailable", new String[0], new String[0], new String[0], new String[0], "", "",
-                new String[0], new String[0], new String[0], new String[0]};
+                new String[0], new String[0], new String[0], new String[0], new int[0][]};
         }
         String status = "abnormal";
         boolean skipping = false;
@@ -1448,6 +1450,7 @@ public final class Host {
         boolean[] sent = {false};
         int[] marks = new int[3];
         List<String> rewritten = new ArrayList<>();
+        List<int[]> origins = new ArrayList<>();
         List<String> failures = new ArrayList<>();
         RecordingFileManager fileManager = new RecordingFileManager();
         StandardJavaFileManager standard = null;
@@ -1528,8 +1531,9 @@ public final class Host {
                         pairs(edits.failures, failed);
                     }
                     System.out.flush();
-                    early(result("ok", new ArrayList<>(collector.fields), recorded, done, failed, out.toString(),
-                            stdout.toString(), reported));
+                    early(result("ok", new ArrayList<>(collector.fields), recorded, done,
+                            edits == null ? List.of() : edits.origins, failed,
+                            out.toString(), stdout.toString(), reported));
                     sent[0] = true;
                     marks[0] = collector.fields.size();
                     marks[1] = out.getBuffer().length();
@@ -1558,6 +1562,7 @@ public final class Host {
                 }
                 if (reemitter != null && status.equals("ok") && !sent[0]) {
                     pairs(reemitter.results(), rewritten);
+                    origins.addAll(reemitter.origins);
                     pairs(reemitter.failures, failures);
                 }
             }
@@ -1630,15 +1635,16 @@ public final class Host {
             return process(options, files, classNames, capture, forwardErr, false, trace);
         }
         if (status.equals("skip") || status.equals("dropped")) {
-            return result(status, collector.fields, null, List.of(), List.of(), "", stdout.toString(), trace);
+            return result(status, collector.fields, null, List.of(), List.of(), List.of(), "",
+                    stdout.toString(), trace);
         }
         if (sent[0]) {
             byte[] bytes = stdout.toByteArray();
             return result(status, collector.fields.subList(marks[0], collector.fields.size()), null, List.of(),
-                    List.of(), out.getBuffer().substring(marks[1]),
+                    List.of(), List.of(), out.getBuffer().substring(marks[1]),
                     new String(bytes, marks[2], bytes.length - marks[2]), null);
         }
-        return result(status, collector.fields, fileManager, rewritten, failures, out.toString(), stdout.toString(),
-                trace);
+        return result(status, collector.fields, fileManager, rewritten, origins, failures, out.toString(),
+                stdout.toString(), trace);
     }
 }

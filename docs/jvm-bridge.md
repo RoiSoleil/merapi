@@ -275,15 +275,27 @@ place of the original file (a delombok inside the host, `org.merapi.bridge.Reemi
   stack traces, are the original ones.
 - New members are printed on one line just before the next original member and its doc
   comment (javac's member order,
-  so the class file's field and method order is javac's), or before the closing brace. They have
-  the line of that insertion point, while javac gives Lombok's members the line of their
-  annotation or field: the only line-number divergence, unavoidable without reordering members.
+  so the class file's field and method order is javac's), or before the closing brace. An implicit
+  record constructor that a processor rewrote (`@NonNull` components) is printed as an explicit
+  canonical one, with the field assignments `Lower.visitMethodDef` adds.
+- The host sends with each text a table from its offsets to the original ones
+  (`org.merapi.bridge.Origins`): copied ranges, and for the printed members the position of each
+  tree (`JCTree.pos`, `TreeInfo.getStartPos` of declarations, `TreeInfo.endPos` of blocks), found by
+  parsing the printed text with javac's parser and walking both trees together. A printed member
+  whose trees all have one position, as most of Lombok's, is a single range and is not parsed. The
+  code generator
+  takes line numbers from this table (`Code.statBegin`; a tree at `NOPOS` starts no line), so
+  Lombok's members have the line of their annotation or field, as with javac. The body of a
+  generated constructor has no closing brace position: its `return` is where `Gen.normalizeMethod`
+  puts it, after the initializers. When these are only initializer blocks, javac 22 and later use
+  the last position of a shared `TreeMaker`, which depends on the classes compiled before and is not
+  reproduced.
 - Changed class modifiers are re-emitted from the current annotations, the original keywords and
   the flags the processor added. javac-generated members (`GENERATEDCONSTR`, `GENERATED_MEMBER`)
   and enum constants are never printed.
-- Diagnostics in a rewritten unit are mapped back to the original file: same line, and the column
-  of the same token on the original line, so javac-format output (source line and caret) is the
-  one javac prints.
+- Diagnostics in a rewritten unit are mapped back to the original file with the same table, else to
+  the same line and the column of the same token on the original line, so javac-format output
+  (source line and caret) is the one javac prints.
 - Line ends are `\r\n`, `\r` or `\n`, as for javac's `Log` line map.
 - Fallback: if a unit cannot be re-emitted (an exception while printing) or Merapi cannot parse
   the re-emitted text, javac compiles the whole program in the host with the user's command line

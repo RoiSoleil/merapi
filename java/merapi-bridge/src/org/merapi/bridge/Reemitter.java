@@ -193,15 +193,33 @@ final class Reemitter implements TaskListener {
         return false;
     }
 
-    private record Edit(int start, int end, String text) {
+    private record Piece(JCTree tree, ClassTree owner, int offset, String text, int[] members) {
+    }
+
+    private record Edit(int start, int end, String text, List<Piece> pieces) {
+        Edit(int start, int end, String text) {
+            this(start, end, text, List.of());
+        }
+    }
+
+    private static final class Members {
+        final StringBuilder text = new StringBuilder();
+        final List<Piece> pieces = new ArrayList<>();
+
+        void add(Tree tree, ClassTree owner, String printed, int[] members) {
+            pieces.add(new Piece((JCTree) tree, owner, text.length(), printed, members));
+            text.append(printed).append(' ');
+        }
     }
 
     private final SourcePositions positions;
     private final Map<CompilationUnitTree, Unit> units = new LinkedHashMap<>();
     private final Printer printer;
     private final Shape scanner = new Shape();
+    private final JavacTask task;
 
     Reemitter(JavacTask task) {
+        this.task = task;
         this.positions = Trees.instance(task).getSourcePositions();
         this.printer = Printer.create();
     }
@@ -412,9 +430,11 @@ final class Reemitter implements TaskListener {
     }
 
     final Map<String, String> failures = new LinkedHashMap<>();
+    final List<int[]> origins = new ArrayList<>();
 
     Map<String, String> reemit() {
         Map<String, String> out = new LinkedHashMap<>();
+        List<Origins> pending = new ArrayList<>();
         for (Map.Entry<CompilationUnitTree, Unit> e : units.entrySet()) {
             try {
                 List<Edit> edits = new ArrayList<>();
@@ -424,10 +444,22 @@ final class Reemitter implements TaskListener {
                     }
                 }
                 if (!edits.isEmpty()) {
-                    out.put(e.getValue().path, apply(e.getValue().text, edits));
+                    Origins positions = new Origins(e.getValue().file);
+                    out.put(e.getValue().path, apply(e.getValue().text, edits, positions));
+                    pending.add(positions);
                 }
             } catch (IOException | RuntimeException ex) {
                 failures.put(e.getValue().path, ex.toString());
+            }
+        }
+        if (!pending.isEmpty()) {
+            try {
+                Origins.resolve(task, pending);
+                for (Origins positions : pending) {
+                    origins.add(positions.encode());
+                }
+            } catch (RuntimeException ex) {
+                failures.put(out.keySet().iterator().next(), ex.toString());
             }
         }
         return out;
@@ -451,7 +483,7 @@ final class Reemitter implements TaskListener {
             }
         }
         Set<Tree> present = Collections.newSetFromMap(new IdentityHashMap<>());
-        StringBuilder added = new StringBuilder();
+        Members added = new Members();
         List<Tree> changed = new ArrayList<>();
         for (Tree member : c.getMembers()) {
             present.add(member);
@@ -463,17 +495,17 @@ final class Reemitter implements TaskListener {
                 if ((flags(member) & (GENERATEDCONSTR | GENERATED_MEMBER)) != 0) {
                     continue;
                 }
-                added.append(' ')
-                        .append(flat(implicit ? printer.printExplicit(member, c) : printer.print(member, c)));
+                String text = flat(implicit ? printer.printExplicit(member, c) : printer.print(member, c));
+                added.add(member, c, text, implicit ? null : printer.members);
                 continue;
             }
             long at = member instanceof ClassTree ? unit.classStarts.get(member) : before.start();
-            if (added.length() > 0 && at >= 0 && (flags(member) & ENUM) == 0
+            if (!added.pieces.isEmpty() && at >= 0 && (flags(member) & ENUM) == 0
                     && !component(member)) {
                 unit.load();
                 int before0 = leadingStart(unit.text, (int) at);
-                edits.add(new Edit(before0, before0, added.toString().strip() + " "));
-                added.setLength(0);
+                edits.add(new Edit(before0, before0, added.text.toString(), added.pieces));
+                added = new Members();
             }
             if (member instanceof ClassTree nested) {
                 visit(cu, unit, nested, edits);
@@ -527,12 +559,12 @@ final class Reemitter implements TaskListener {
             unit.load();
             List<Tree> group = byStart.get(start);
             long end = start;
-            StringBuilder text = new StringBuilder();
+            Members kept = new Members();
             for (Tree member : group) {
                 Entry before = unit.entries.get(member);
                 end = Math.max(end, before.end());
                 if (present.contains(member)) {
-                    text.append(flat(printer.print(member, c))).append(' ');
+                    kept.add(member, c, flat(printer.print(member, c)), printer.members);
                 }
             }
             if (start < covered) {
@@ -542,18 +574,22 @@ final class Reemitter implements TaskListener {
             if (group.size() == 1 && present.contains(group.get(0))) {
                 int first = LinePretty.lineOf(unit.lineStarts, start);
                 int last = LinePretty.lineOf(unit.lineStarts, end);
-                edits.add(new Edit(start.intValue(), (int) end,
-                        printer.printLines(group.get(0), c, unit.lineStarts, first, last)));
+                String text = printer.printLines(group.get(0), c, unit.lineStarts, first, last);
+                edits.add(new Edit(start.intValue(), (int) end, text,
+                        List.of(new Piece((JCTree) group.get(0), c, 0, text, null))));
                 continue;
             }
             edits.add(new Edit(start.intValue(), (int) end,
-                    text.toString().strip() + newlines(unit.text, start, end)));
+                    kept.text.toString().strip() + newlines(unit.text, start, end), kept.pieces));
         }
-        if (added.length() > 0) {
+        if (!added.pieces.isEmpty()) {
             unit.load();
             long close = positions.getEndPosition(cu, c) - 1;
             if (close >= 0) {
-                edits.add(new Edit((int) close, (int) close, added.append(' ').toString()));
+                edits.add(new Edit((int) close, (int) close, added.text.insert(0, ' ').toString(),
+                        added.pieces.stream()
+                                .map(p -> new Piece(p.tree(), p.owner(), p.offset() + 1, p.text(), p.members()))
+                                .toList()));
             }
         }
     }
@@ -562,7 +598,7 @@ final class Reemitter implements TaskListener {
         return a instanceof VariableTree va && b instanceof VariableTree vb && va.getModifiers() == vb.getModifiers();
     }
 
-    private static String apply(String text, List<Edit> edits) {
+    private static String apply(String text, List<Edit> edits, Origins positions) {
         edits.sort((a, b) -> a.start() != b.start() ? Integer.compare(a.start(), b.start())
                 : Integer.compare(a.end(), b.end()));
         StringBuilder out = new StringBuilder(text.length() + 1024);
@@ -571,10 +607,16 @@ final class Reemitter implements TaskListener {
             if (edit.start() < at) {
                 continue;
             }
+            positions.copied(out.length(), at, edit.start() - at);
             out.append(text, at, edit.start());
+            for (Piece piece : edit.pieces()) {
+                positions.printed(piece.tree(), (JCTree.JCClassDecl) piece.owner(), out.length() + piece.offset(),
+                        piece.text(), piece.members());
+            }
             out.append(edit.text());
             at = edit.end();
         }
+        positions.copied(out.length(), at, text.length() - at);
         out.append(text, at, text.length());
         return out.toString();
     }
@@ -588,15 +630,30 @@ final class Reemitter implements TaskListener {
             return text.replace("/*missing*/ ", "var ");
         }
 
+        int[] members;
+
         String print(Tree tree, ClassTree owner) throws IOException {
             StringWriter out = new StringWriter();
             LinePretty pretty = new LinePretty(out, (JCTree.JCClassDecl) owner, null, 0, 0);
+            pretty.members = tree instanceof JCTree.JCClassDecl c ? c.defs : null;
             if (owner != null) {
                 pretty.printStat((JCTree) tree);
             } else {
                 pretty.printExpr((JCTree) tree);
             }
-            return source(out.toString());
+            String printed = out.toString();
+            String text = source(printed);
+            members = text == printed ? pretty.spans : null;
+            if (members != null) {
+                int blank = 0;
+                while (Character.isWhitespace(text.charAt(blank))) {
+                    blank++;
+                }
+                for (int i = 0; i < members.length; i++) {
+                    members[i] -= blank;
+                }
+            }
+            return text;
         }
 
         String printExplicit(Tree tree, ClassTree owner) throws IOException {

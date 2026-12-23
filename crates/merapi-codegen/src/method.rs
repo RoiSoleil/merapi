@@ -1528,11 +1528,15 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn line_of(&self, pos: TextSize) -> u16 {
-        (self.source.line_index(pos) + 1).min(u16::MAX as usize) as u16
+        let line = self.source.original_line_index(pos).unwrap_or_default();
+        (line + 1).min(u16::MAX as usize) as u16
     }
 
     #[inline]
     pub fn stat_begin(&mut self, pos: TextSize) {
+        if self.source.is_rewritten() && self.source.original_line_index(pos).is_none() {
+            return;
+        }
         self.pending_line = Some(pos);
     }
 
