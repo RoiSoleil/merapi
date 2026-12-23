@@ -365,3 +365,40 @@ fn deferred_lint_warnings_wait_for_their_own_declaration_like_javac_25() {
         );
     }
 }
+
+#[test]
+fn protected_members_stay_inaccessible_to_method_references_in_anonymous_classes() {
+    let work = tempfile::tempdir().unwrap();
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let files = [
+        (
+            "p/A.java",
+            "package p;\npublic class A {\n    protected A() { }\n    protected Object m() { return null; }\n}\n",
+        ),
+        (
+            "q/C.java",
+            "package q;\nimport java.util.function.*;\nclass C {\n    Object o = new Object() {\n        Supplier<Object> a = p.A::new;\n        Function<p.A, Object> b = p.A::m;\n    };\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        let path = work.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .current_dir(work.path())
+        .env("JAVA_HOME", &jdk.home)
+        .env("CLASSPATH", ".")
+        .args(["--mode=javac", "-XDrawDiagnostics", "-d", "none"])
+        .args(files.map(|(name, _)| name))
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{text}");
+    for at in ["C.java:5:30: ", "C.java:6:35: "] {
+        assert!(text.contains(at), "{text}");
+    }
+}
