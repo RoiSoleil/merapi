@@ -130,6 +130,8 @@ jobs:
           server-password: CENTRAL_TOKEN_PASSWORD
           gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
           gpg-passphrase: MAVEN_GPG_PASSPHRASE
+          cache: maven
+          cache-dependency-path: java/merapi-maven/pom.xml
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -155,7 +157,11 @@ jobs:
             mvn -B -f java/merapi-maven/pom.xml org.codehaus.mojo:versions-maven-plugin:2.18.0:set \
               -DnewVersion="${GITHUB_REF_NAME#v}" -DgenerateBackupPoms=false
           fi
-          mvn -B -f java/merapi-maven/pom.xml package -Dmerapi.natives="$PWD/natives"
+          for delay in 60 180 300 0; do
+            if mvn -B -f java/merapi-maven/pom.xml package -Dmerapi.natives="$PWD/natives"; then break; fi
+            [ "$delay" = 0 ] && exit 1
+            sleep "$delay"
+          done
           jar=$(ls java/merapi-maven/target/merapi-maven-*.jar | grep -v -e sources -e javadoc)
           mkdir -p repack
           for archive in dist/*.tar.gz; do
