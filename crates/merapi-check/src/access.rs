@@ -697,6 +697,19 @@ struct Rewrite<'a> {
     names: &'a FxHashMap<(Key, u32), (Symbol, Symbol)>,
 }
 
+pub(crate) fn updates_in_place(e: &Expr) -> bool {
+    matches!(
+        e.kind,
+        ExprKind::CompoundAssign { .. } | ExprKind::IncDec { prefix: true, .. }
+    )
+}
+
+pub(crate) fn widens(model: &Model, from: &Type, to: &Type) -> bool {
+    from == to
+        || matches!((from.class_id(), to.class_id()), (Some(from), Some(to))
+            if model.is_subclass(from, to).unwrap_or(false))
+}
+
 fn cast(e: Expr, ty: Type) -> Expr {
     let pos = e.pos;
     Expr::new(ExprKind::CheckCast(Box::new(e)), ty, pos)
@@ -1196,10 +1209,7 @@ impl Rewrite<'_> {
                         let mut args = recv;
                         args.push(combined);
                         let update = self.invoke(k.at(pos, 0), ASSIGN, args, fty, pos);
-                        keep_annos(
-                            seq(store, if erased { cast(update, ty) } else { update }),
-                            annos,
-                        )
+                        keep_annos(seq(store, update), annos)
                     }
                     Some(k) => {
                         let mut args = recv;
@@ -1280,13 +1290,8 @@ impl Rewrite<'_> {
                         let combined = self.boxed_op(field_prim, read, op, p, one, pos);
                         let mut args = recv.clone();
                         args.push(combined);
-                        let update = as_view(self.invoke(
-                            k.at(pos, update_at),
-                            ASSIGN,
-                            args,
-                            fty.clone(),
-                            pos,
-                        ));
+                        let update =
+                            self.invoke(k.at(pos, update_at), ASSIGN, args, fty.clone(), pos);
                         if prefix {
                             keep_annos(seq(store, update), annos)
                         } else {
@@ -1337,11 +1342,10 @@ impl Rewrite<'_> {
                     before: e.before,
                 };
                 let appended = out.literal
-                    && matches!(&out.kind, ExprKind::CheckCast(v)
-                        if matches!(v.kind, ExprKind::CompoundAssign { .. }));
+                    && matches!(&out.kind, ExprKind::CheckCast(v) if updates_in_place(v));
                 self.inner(&mut out);
                 if appended && let ExprKind::CheckCast(v) = &out.kind {
-                    out.literal = v.ty == out.ty;
+                    out.literal = widens(self.model, &v.ty, &out.ty);
                 }
                 out
             }

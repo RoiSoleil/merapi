@@ -516,7 +516,7 @@ fn compound_assignment_through_access_methods_reads_the_field_like_each_compiler
              \x20 public static void main(String[] a) {\n\
              \x20   System.out.print(n().a() + \" \" + n().b() + \" \" + n().c() + \" \" + n().d() + \" \" + n().e());\n\
              \x20   System.out.print(\" \" + n().f() + \" \" + n().g() + \" \" + n().h() + \" \" + n().i() + \" \" + n().j());\n\
-             \x20   if (a.length > 0) System.out.print(\" \" + new I().new N().g());\n\
+             \x20   System.out.print(\" \" + new I().new N().g());\n\
              \x20 }\n\
              }\n",
         ),
@@ -526,26 +526,11 @@ fn compound_assignment_through_access_methods_reads_the_field_like_each_compiler
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
-    for (mode, release, args, expected) in [
-        (
-            "--mode=javac",
-            "8",
-            &[][..],
-            "101 200 b1 false 2 b1 99 b1 101 101",
-        ),
-        (
-            "--mode=javac",
-            "17",
-            &[],
-            "101 200 b1 false 2 b1 99 b1 101 2",
-        ),
-        ("--mode=ecj", "8", &["super"], "2 2 a1 true 2 a1 0 a1 2 2 2"),
-        (
-            "--mode=ecj",
-            "17",
-            &["super"],
-            "2 2 a1 true 2 a1 0 a1 2 2 2",
-        ),
+    for (mode, release, expected) in [
+        ("--mode=javac", "8", "101 200 b1 false 2 b1 99 b1 101 101 2"),
+        ("--mode=javac", "17", "101 200 b1 false 2 b1 99 b1 101 2 2"),
+        ("--mode=ecj", "8", "2 2 a1 true 2 a1 0 a1 2 2 2"),
+        ("--mode=ecj", "17", "2 2 a1 true 2 a1 0 a1 2 2 2"),
     ] {
         let out = work.path().join(format!("{mode}{release}"));
         std::fs::create_dir(&out).unwrap();
@@ -562,7 +547,6 @@ fn compound_assignment_through_access_methods_reads_the_field_like_each_compiler
             .args(["-Xverify:all", "-cp"])
             .arg(&out)
             .arg("q.M")
-            .args(args)
             .output()
             .unwrap();
         assert_eq!(
@@ -570,5 +554,97 @@ fn compound_assignment_through_access_methods_reads_the_field_like_each_compiler
             expected,
             "{mode} {release} {run:?}"
         );
+    }
+}
+
+#[test]
+fn updates_of_boxed_generic_super_fields_read_the_field_first() {
+    let work = tempfile::tempdir().unwrap();
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let files = [
+        (
+            "p/B.java",
+            "package p;\n\
+             public class B<T> { protected T t; protected Object o = \"o\"; protected B(T t) { this.t = t; } }\n",
+        ),
+        (
+            "q/M.java",
+            "package q;\n\
+             public class M {\n\
+             \x20 static class I extends p.B<Integer> {\n\
+             \x20   I() { super(3); }\n\
+             \x20   int w() { t = 900; return 2; }\n\
+             \x20   int a() { return I.super.t += w(); }\n\
+             \x20   class N {\n\
+             \x20     int a() { return I.super.t -= w(); }\n\
+             \x20     String b() { I.super.t <<= w(); return \"\" + (I.super.t *= w()); }\n\
+             \x20     int c() { Number n = I.super.t += w(); return n.intValue(); }\n\
+             \x20     int d() { return (I.super.t += w()).hashCode() + ++I.super.t + I.super.t--; }\n\
+             \x20   }\n\
+             \x20 }\n\
+             \x20 static class L extends p.B<Long> {\n\
+             \x20   L() { super(5L); }\n\
+             \x20   int w() { t = 900L; return 2; }\n\
+             \x20   class N { long a() { Long x = L.super.t %= w(); return x + 1; } }\n\
+             \x20 }\n\
+             \x20 static class Z extends p.B<Boolean> {\n\
+             \x20   Z() { super(true); }\n\
+             \x20   boolean w() { t = false; return true; }\n\
+             \x20   class N { boolean a() { return Z.super.t &= w(); } }\n\
+             \x20 }\n\
+             \x20 static class Y extends p.B<Byte> {\n\
+             \x20   Y() { super((byte) 127); }\n\
+             \x20   class N { String a() { return \"\" + ++Y.super.t + Y.super.t++; } }\n\
+             \x20 }\n\
+             \x20 static class S extends p.B<String> {\n\
+             \x20   S() { super(\"a\"); }\n\
+             \x20   class N { String a() { S.super.o += \"p\"; S.super.t += \"b\"; S.super.t += (S.super.t += \"c\"); return t + S.super.o; } }\n\
+             \x20 }\n\
+             \x20 public static void main(String[] a) {\n\
+             \x20   System.out.print(new I().a() + \" \" + new I().new N().a() + \" \" + new I().new N().b() + \" \" + new I().new N().c());\n\
+             \x20   System.out.print(\" \" + new I().new N().d() + \" \" + new L().new N().a() + \" \" + new Z().new N().a());\n\
+             \x20   System.out.print(\" \" + new Y().new N().a() + \" \" + new S().new N().a());\n\
+             \x20 }\n\
+             }\n",
+        ),
+    ];
+    for (name, text) in files {
+        let path = work.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    for mode in ["--mode=javac", "--mode=ecj"] {
+        for release in ["8", "17"] {
+            let out = work.path().join(format!("{mode}{release}"));
+            std::fs::create_dir(&out).unwrap();
+            let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+                .current_dir(work.path())
+                .env("JAVA_HOME", &jdk.home)
+                .args([mode, "-nowarn", "--release", release, "-d"])
+                .arg(&out)
+                .args(files.map(|(name, _)| name))
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            if mode == "--mode=javac" && release == "17" {
+                let class = std::fs::read(out.join("q/M$S.class")).unwrap();
+                let object = b"(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;";
+                assert!(class.windows(object.len()).any(|w| w == object));
+            }
+            let run = Command::new(jdk.home.join("bin/java"))
+                .args(["-Xverify:all", "-cp"])
+                .arg(&out)
+                .arg("q.M")
+                .output()
+                .unwrap();
+            assert_eq!(
+                String::from_utf8_lossy(&run.stdout),
+                "5 1 24 5 17 2 true -128-128 ababcop",
+                "{mode} {release} {run:?}"
+            );
+        }
     }
 }

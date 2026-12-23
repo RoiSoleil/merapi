@@ -533,18 +533,6 @@ impl Rewriter<'_> {
         {
             *dependent = self.writes(ctx, value, field);
         }
-        if self.reads_target_first
-            && let ExprKind::CompoundAssign {
-                operand: Operand::Prim(_),
-                target,
-                dependent: true,
-                ..
-            } = &mut e.kind
-            && !target.ty.is_primitive()
-            && self.qualified_super_target(target).is_some()
-        {
-            target.ty = e.ty.clone();
-        }
         if let ExprKind::CompoundAssign {
             op,
             operand,
@@ -558,8 +546,11 @@ impl Rewriter<'_> {
             let nothing = || Expr::new(ExprKind::Null, Type::Null, e.pos);
             let target = std::mem::replace(&mut **target, nothing());
             let value = std::mem::replace(&mut **value, nothing());
-            let sum =
-                crate::access::combined(*op, *operand, target.clone(), value, e.ty.clone(), e.pos);
+            let read = Expr {
+                ty: e.ty.clone(),
+                ..target.clone()
+            };
+            let sum = crate::access::combined(*op, *operand, read, value, e.ty.clone(), e.pos);
             e.kind = ExprKind::Assign {
                 target: Box::new(target),
                 value: Box::new(sum),
@@ -926,6 +917,14 @@ impl Rewriter<'_> {
             kind,
             static_field,
         });
+        let stored = |model: &Model| {
+            descriptor_types(
+                model,
+                Some(target.owner),
+                &format!("(){}", target.descriptor),
+            )
+            .1
+        };
         let class_ty = Type::class(class);
         let mut params = Vec::new();
         let mut value_args = Vec::new();
@@ -946,14 +945,7 @@ impl Rewriter<'_> {
                     }
                 }
                 _ if e.ty.is_primitive() => e.ty.clone(),
-                _ => {
-                    descriptor_types(
-                        self.model,
-                        Some(target.owner),
-                        &format!("(){}", target.descriptor),
-                    )
-                    .1
-                }
+                _ => stored(self.model),
             };
             if matches!(kind, AccessKind::Compound(_, Operand::String, _)) {
                 v = string_value_of(self.model, v);
@@ -986,6 +978,10 @@ impl Rewriter<'_> {
         descriptor.push(')');
         descriptor.push_str(target.descriptor.as_str());
         let descriptor = Symbol::intern(&descriptor);
+        let ret = match kind {
+            AccessKind::Compound(..) if !e.ty.is_primitive() => stored(self.model),
+            _ => e.ty.clone(),
+        };
         self.accesses[slot] = Access {
             owner,
             name,
@@ -994,7 +990,7 @@ impl Rewriter<'_> {
             descriptor,
             target,
             params: params.clone(),
-            ret: e.ty.clone(),
+            ret,
             kind,
             static_field,
         };
@@ -1036,17 +1032,14 @@ impl Rewriter<'_> {
             e.kind = call.kind;
         }
         if !matches!(kind, AccessKind::Method) && !e.ty.is_primitive() {
-            let stored = descriptor_types(
-                self.model,
-                Some(target.owner),
-                &format!("(){}", target.descriptor),
-            )
-            .1;
+            let stored = stored(self.model);
             if stored != e.ty.erasure(self.model) {
                 let view = std::mem::replace(&mut e.ty, stored);
-                let pos = e.pos;
-                let call = std::mem::replace(e, Expr::new(ExprKind::Null, Type::Null, pos));
-                *e = Expr::new(ExprKind::CheckCast(Box::new(call)), view, pos);
+                if matches!(kind, AccessKind::Read | AccessKind::IncDec(..)) {
+                    let pos = e.pos;
+                    let call = std::mem::replace(e, Expr::new(ExprKind::Null, Type::Null, pos));
+                    *e = Expr::new(ExprKind::CheckCast(Box::new(call)), view, pos);
+                }
             }
         }
     }
@@ -1289,6 +1282,21 @@ impl Rewriter<'_> {
         }
         if matches!(e.kind, ExprKind::CompoundAssign { .. }) {
             self.mark_dependent(ctx, e);
+        }
+        if let ExprKind::CompoundAssign {
+            operand: Operand::Prim(_),
+            target,
+            ..
+        }
+        | ExprKind::IncDec {
+            target,
+            prefix: true,
+            ..
+        } = &mut e.kind
+            && !target.ty.is_primitive()
+            && self.qualified_super_target(target).is_some()
+        {
+            target.ty = e.ty.clone();
         }
         let boxed_write = match &e.kind {
             ExprKind::CompoundAssign {
@@ -1660,12 +1668,18 @@ impl Rewriter<'_> {
             | ExprKind::ArrayLength(a)
             | ExprKind::Unary { operand: a, .. }
             | ExprKind::Not(a)
-            | ExprKind::CheckCast(a)
             | ExprKind::Convert { expr: a, .. }
             | ExprKind::Box { expr: a, .. }
             | ExprKind::Unbox { expr: a, .. }
             | ExprKind::InstanceOf { expr: a, .. }
             | ExprKind::NullCheck(a) => self.expr(ctx, a),
+            ExprKind::CheckCast(a) => {
+                let update = e.literal && crate::access::updates_in_place(a);
+                self.expr(ctx, a);
+                if update {
+                    e.literal = crate::access::widens(self.model, &a.ty, &e.ty);
+                }
+            }
             ExprKind::CondAnd(a, b) => {
                 if let Some(result) = self.logical(ctx, a, b, false, &mut e.constant) {
                     *e = result;

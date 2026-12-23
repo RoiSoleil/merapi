@@ -4062,6 +4062,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             self.model
                 .enter_class(merapi_model::ModuleId::UNNAMED, "java/lang/String"),
         );
+        let result = first_on_stack.clone().unwrap_or_else(|| string.clone());
         let mut current: Vec<ConcatArg<'u>> = Vec::new();
         let mut slots = 0;
         let mut count = 0;
@@ -4072,7 +4073,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         {
             let need = if is_wide(arg.ty()) { 2 } else { 1 };
             if slots + need >= MAX_INDY_CONCAT_ARG_SLOTS {
-                self.emit_concat_chunk(&mut current, &string);
+                self.emit_concat_chunk(&mut current, &string, &string);
                 count += 1;
                 slots = 0;
             }
@@ -4080,17 +4081,18 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             slots += need;
         }
         if !current.is_empty() {
-            self.emit_concat_chunk(&mut current, &string);
+            let ty = if count == 0 { &result } else { &string };
+            self.emit_concat_chunk(&mut current, &string, ty);
             count += 1;
         }
         if count > 1 {
             let recipe = vec![TAG_ARG; count];
             let dynamic = vec![string; count];
-            self.indy_concat(&recipe, &[], &dynamic);
+            self.indy_concat(&recipe, &[], &dynamic, &result);
         }
     }
 
-    fn emit_concat_chunk(&mut self, chunk: &mut Vec<ConcatArg<'u>>, string: &Type) {
+    fn emit_concat_chunk(&mut self, chunk: &mut Vec<ConcatArg<'u>>, string: &Type, result: &Type) {
         let mut recipe: Vec<u16> = Vec::new();
         let mut dynamic: Vec<Type> = Vec::new();
         let mut statics: Vec<Loadable> = Vec::new();
@@ -4129,7 +4131,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 dynamic.push(ty);
             }
         }
-        self.indy_concat(&recipe, &statics, &dynamic);
+        self.indy_concat(&recipe, &statics, &dynamic, result);
     }
 
     fn convert_eagerly(&self, ty: &Type) -> bool {
@@ -4143,13 +4145,20 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
-    fn indy_concat(&mut self, recipe: &[u16], statics: &[Loadable], dynamic: &[Type]) {
+    fn indy_concat(
+        &mut self,
+        recipe: &[u16],
+        statics: &[Loadable],
+        dynamic: &[Type],
+        result: &Type,
+    ) {
         let model = self.model;
         let mut desc = String::from("(");
         for t in dynamic {
             desc.push_str(&t.descriptor(model));
         }
-        desc.push_str(")Ljava/lang/String;");
+        desc.push(')');
+        desc.push_str(&result.descriptor(model));
         let mut args = vec![Loadable::String(recipe.into())];
         args.extend_from_slice(statics);
         let bsm = self.bsms.index(crate::bsm::Bsm {
@@ -4165,7 +4174,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             .pool
             .invoke_dynamic(bsm, "makeConcatWithConstants", &desc);
         self.uses_indy = true;
-        let vt = VT::Ref(self.string_symbol());
+        let vt = self.vt(result);
         self.emit(Insn::InvokeDynamic(indy), dynamic.len(), Some(vt));
     }
 }

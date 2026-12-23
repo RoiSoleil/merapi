@@ -277,7 +277,12 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             Some(p) => p.clone(),
             None => return e,
         };
-        if let ExprKind::CompoundAssign { target: field, .. } = &e.kind
+        if let ExprKind::CompoundAssign { target: field, .. }
+        | ExprKind::IncDec {
+            target: field,
+            prefix: true,
+            ..
+        } = &e.kind
             && self.needs_checkcast(&field.ty, &target)
             && !target
                 .class_id()
