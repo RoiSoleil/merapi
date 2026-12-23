@@ -3921,8 +3921,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     }
                     self.lv_load_as(&lv, &ty);
                     self.append(&ty);
-                    self.gen_expr(value);
-                    self.append(&value.ty);
+                    self.append_all(concat_parts(value));
                     self.string_builder_end();
                     if need {
                         self.dup_under(lv.receiver_entries());
@@ -3967,7 +3966,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 match operand {
                     Operand::String => {
                         self.lv_load_as(&lv, &ty);
-                        self.concat(std::slice::from_ref(value), Some(ty.clone()));
+                        self.concat(concat_parts(value), Some(ty.clone()));
                     }
                     Operand::Prim(p) => {
                         self.lv_load_as(&lv, &ty);
@@ -4076,6 +4075,15 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.op_const(Opcode::Invokevirtual, i, 2, Some(VT::Ref(sb)));
     }
 
+    fn append_all(&mut self, parts: &'u [Expr]) {
+        let mut i = 0;
+        while let Some(p) = parts.get(i) {
+            self.gen_expr(p);
+            self.append(&p.ty);
+            i += 1;
+        }
+    }
+
     fn string_builder_end(&mut self) {
         let i = self.sb_to_string_ref();
         let string = self.string_symbol();
@@ -4085,10 +4093,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     fn concat(&mut self, parts: &'u [Expr], first_on_stack: Option<Type>) {
         if self.opts.major_version < 53 || self.opts.string_concat_inline {
             self.string_builder_start();
-            for p in parts {
-                self.gen_expr(p);
-                self.append(&p.ty);
-            }
+            self.append_all(parts);
             self.string_builder_end();
             return;
         }
@@ -4261,6 +4266,13 @@ fn loop_cond_pos(cond: &Expr) -> TextSize {
         _ => false,
     };
     if replaced { cond.pos } else { cond.start() }
+}
+
+fn concat_parts(value: &Expr) -> &[Expr] {
+    match &value.kind {
+        ExprKind::StringConcat(parts) if value.constant.is_none() => parts,
+        _ => std::slice::from_ref(value),
+    }
 }
 
 enum ConcatArg<'p> {
