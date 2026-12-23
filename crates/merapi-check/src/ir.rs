@@ -842,6 +842,7 @@ pub struct AnonThrow {
 pub struct Nest {
     pub outer: Option<ClassId>,
     pub instance_outer: Option<ClassId>,
+    pub generic_outer: bool,
     pub has_outer_this: bool,
     pub outer_this: Option<MemberRef>,
     pub outer_this_used: bool,

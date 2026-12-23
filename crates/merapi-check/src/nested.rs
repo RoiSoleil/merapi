@@ -88,6 +88,18 @@ impl Sources {
         }
     }
 
+    fn has_generic_outer(&self, model: &merapi_model::Model, index: usize) -> bool {
+        let outer = |i: usize| {
+            self.instance_outer(i)
+                .filter(|_| self.classes()[i].has_outer_this)
+        };
+        std::iter::successors(outer(index), |&o| outer(o)).any(|o| {
+            model
+                .complete(self.classes()[o].id)
+                .is_ok_and(|info| !info.type_params.is_empty())
+        })
+    }
+
     pub fn nest_info(&self, model: &merapi_model::Model, index: usize) -> Nest {
         let class = &self.classes()[index];
         let outer = class.outer.map(|o| self.classes()[o].id);
@@ -106,6 +118,7 @@ impl Sources {
         Nest {
             outer,
             instance_outer: self.instance_outer(index).map(|o| self.classes()[o].id),
+            generic_outer: self.has_generic_outer(model, index),
             has_outer_this: class.has_outer_this,
             outer_this: None,
             outer_this_used: false,

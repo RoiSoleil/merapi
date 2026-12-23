@@ -1,3 +1,4 @@
+use merapi_check::generics::TypeOps;
 use merapi_check::ir::*;
 use merapi_check::types::{Types, box_name};
 use merapi_classfile::Opcode;
@@ -971,6 +972,15 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             g.next_reg = 1;
             g.max_reg = 1;
             if g.opts.vars {
+                let this_type = types.this_type(unit.class);
+                let signature =
+                    if merapi_check::needs_signature(&this_type) && !unit.nest.generic_outer {
+                        Some(this_type.signature(model))
+                    } else {
+                        unit.nest
+                            .generic_outer
+                            .then(|| inner_signature(types, &this_type))
+                    };
                 let start = g.code.here();
                 g.mark_bound(start);
                 g.scopes[0].push(OpenVar {
@@ -984,18 +994,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     open_range: Some((start, 0)),
                     name: Symbol::intern("this"),
                     descriptor: format!("L{};", unit.name),
-                    signature: model
-                        .complete(unit.class)
-                        .ok()
-                        .filter(|i| !i.type_params.is_empty())
-                        .map(|i| {
-                            Type::parameterized(
-                                unit.class,
-                                i.type_params.iter().map(|v| Type::TypeVar(*v)).collect(),
-                                None,
-                            )
-                            .signature(model)
-                        }),
+                    signature,
                 });
             }
         }
@@ -4155,6 +4154,26 @@ const JOINED_BRANCH_TYPES_SINCE: u32 = 25;
 const MAX_INDY_CONCAT_ARG_SLOTS: usize = 200;
 const TAG_ARG: u16 = 1;
 const TAG_CONST: u16 = 2;
+
+fn inner_signature(types: &Types<'_>, ty: &Type) -> String {
+    let model = types.model;
+    let mut out = ty.signature(model);
+    let Type::Class(c) = ty else {
+        return out;
+    };
+    let Ok(info) = model.complete(c.class) else {
+        return out;
+    };
+    if c.outer.is_none()
+        && let merapi_model::Nesting::Member { outer } = info.nesting
+    {
+        let mut prefix = inner_signature(types, &types.this_type(outer));
+        prefix.pop();
+        let rest = out.split_off(1 + model.class_name(c.class).as_str().len());
+        out = format!("{prefix}.{}{rest}", info.simple_name);
+    }
+    out
+}
 
 fn folded_by_lower(e: &Expr) -> bool {
     let mut folded = match &e.kind {
