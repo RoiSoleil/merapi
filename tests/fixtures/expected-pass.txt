@@ -159,6 +159,7 @@ basic/inherited-member-type-owner
 basic/inherited-static-member-of-outer-class
 basic/inner-class-outer-while-entering
 basic/inner-outer-ctor-only
+basic/interface-constant-named-like-private-superclass-field
 basic/interfaces
 basic/intersection-bound-member-return
 basic/intersection-bound-override-return
@@ -896,6 +897,7 @@ errors/instanceof-reifiable-capture
 errors/instanceof-reifiable-capture-16
 errors/instanceof-reifiable-source-15
 errors/instanceof-unconditional-pattern-source-20
+errors/interface-field-named-like-private-superclass-field
 errors/interface-field-type-variable
 errors/interface-rules
 errors/interface-super-field-access

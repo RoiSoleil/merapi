@@ -41,10 +41,16 @@ impl Model {
     }
 
     pub fn find_field(&self, class: ClassId, name: &str) -> Result<FieldLookup> {
-        self.find_field_in(class, Symbol::intern(name), 0)
+        self.find_field_in(class, class, Symbol::intern(name), 0)
     }
 
-    fn find_field_in(&self, class: ClassId, name: Symbol, depth: u32) -> Result<FieldLookup> {
+    fn find_field_in(
+        &self,
+        site: ClassId,
+        class: ClassId,
+        name: Symbol,
+        depth: u32,
+    ) -> Result<FieldLookup> {
         if depth > 256 {
             return Ok(FieldLookup::NotFound);
         }
@@ -54,6 +60,14 @@ impl Model {
             .iter()
             .position(|f| f.name == name && !f.flags.contains(Flags::SYNTHETIC))
         {
+            let flags = info.fields[index].flags;
+            let inherited = class == site
+                || flags.intersects(Flags(Flags::PUBLIC.0 | Flags::PROTECTED.0))
+                || !flags.contains(Flags::PRIVATE)
+                    && self.class_package(class) == self.class_package(site);
+            if !inherited {
+                return Ok(FieldLookup::NotFound);
+            }
             return Ok(FieldLookup::Found(FieldId {
                 class,
                 index: index as u32,
@@ -61,13 +75,13 @@ impl Model {
         }
         let mut best = FieldLookup::NotFound;
         if let Some(sup) = info.superclass_id() {
-            best = self.find_field_in(sup, name, depth + 1)?;
+            best = self.find_field_in(site, sup, name, depth + 1)?;
         }
         for iface in info.interfaces.iter().filter_map(|t| t.class_id()) {
             if matches!(best, FieldLookup::Ambiguous(..)) {
                 break;
             }
-            let found = self.find_field_in(iface, name, depth + 1)?;
+            let found = self.find_field_in(site, iface, name, depth + 1)?;
             best = match (best, found) {
                 (FieldLookup::Found(a), FieldLookup::Found(b)) if a.class != b.class => {
                     FieldLookup::Ambiguous(a, b)

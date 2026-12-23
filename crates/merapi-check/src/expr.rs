@@ -8344,6 +8344,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         let model = self.model();
         match model.find_field(field.owner, field.name.as_str()) {
             Ok(FieldLookup::Found(f)) => model.field(f).map(|i| (f, i.flags)),
+            Ok(FieldLookup::Ambiguous(a, b)) => [a, b]
+                .into_iter()
+                .filter_map(|f| model.field(f).map(|i| (f, i.flags)))
+                .find(|(f, flags)| self.accessible(f.class, *flags, field.owner)),
             _ => None,
         }
     }
