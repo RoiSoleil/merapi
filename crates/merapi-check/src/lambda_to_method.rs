@@ -589,6 +589,9 @@ impl<'t, 'a> Lowering<'t, 'a> {
                 pos: body.end,
             });
         }
+        for v in table.iter_mut().filter(|v| v.kind == VarKind::Local) {
+            v.is_final = false;
+        }
         let ret = self.types.erasure(&l.func.desc_ret);
         let thrown = l.func.desc_thrown.clone();
         let mut param_annos: Vec<(u8, crate::annotate::PathAnno)> = Vec::new();
