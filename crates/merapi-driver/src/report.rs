@@ -414,9 +414,26 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             .suppressed
             .entry(file)
             .or_insert_with(|| lint::suppression_ranges(tree));
+        let covered = ranges
+            .iter()
+            .any(|(range, set)| set & bit != 0 && (range.start() == at || range.contains(at)));
+        if covered || self.preview_version <= 25 || !self.rewritten.contains_key(&file) {
+            return covered;
+        }
+        let source = self.sources.get(file);
+        let original = |offset| source.origin(offset).and_then(|origin| origin.from);
+        let Some(at) = original(at) else {
+            return false;
+        };
         ranges
             .iter()
-            .any(|(range, set)| set & bit != 0 && (range.start() == at || range.contains(at)))
+            .filter(|(_, set)| set & bit != 0)
+            .any(|(range, _)| {
+                let last = range.end() - merapi_span::TextSize::from(1);
+                original(range.start()).is_some_and(|start| {
+                    start == at || start < at && original(last).is_some_and(|end| at <= end)
+                })
+            })
     }
 
     pub fn attributed(&mut self, file: FileId, range: TextRange) {
@@ -763,13 +780,23 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         }
     }
 
+    fn original_position(&self, span: merapi_span::Span) -> (FileId, u32) {
+        let start = span.range.start();
+        self.rewritten
+            .get(&span.file)
+            .and_then(|&original| {
+                let from = self.sources.get(span.file).origin(start)?.from?;
+                Some((original, from.into()))
+            })
+            .unwrap_or((span.file, start.into()))
+    }
+
     fn error(&mut self, d: &Diagnostic) {
-        if let Some(label) = &d.primary
-            && !self
-                .reported
-                .insert((label.span.file, u32::from(label.span.range.start())))
-        {
-            return;
+        if let Some(label) = &d.primary {
+            let position = self.original_position(label.span);
+            if !self.reported.insert(position) {
+                return;
+            }
         }
         if d.primary.is_none()
             && let Some(file) = d.nopos_file

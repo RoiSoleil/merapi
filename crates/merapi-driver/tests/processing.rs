@@ -308,7 +308,12 @@ fn placed_members_keep_javacs_positions_and_outputs() {
     check(&output);
     let stderr = text(&output.stderr);
     assert!(!stderr.contains("javac compiles"), "{stderr}");
-    for options in [&[][..], &["-g"], &["-g:none"], &["-parameters"]] {
+    for options in [
+        &[][..],
+        &["-g"],
+        &["-g:none"],
+        &["-parameters", "-Xlint:deprecation"],
+    ] {
         let mut outputs = Vec::new();
         for (javac, out) in [(true, "out-javac"), (false, "out-merapi")] {
             let _ = std::fs::remove_dir_all(dir.path().join(out));
@@ -339,6 +344,28 @@ fn placed_members_keep_javacs_positions_and_outputs() {
     }
     let run = |javac| {
         let args = ["-Werror", "-d", "out-werror", "src/q/Plain.java"];
+        let output = placed(dir.path(), &jdk, &processors, javac, &args);
+        (output.status.code(), without_jvm_warnings(&output.stderr))
+    };
+    let expected = run(true);
+    assert_eq!(expected.0, Some(1), "{}", expected.1);
+    assert_eq!(expected, run(false));
+}
+
+#[test]
+fn placed_members_report_the_diagnostics_of_javac() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    std::fs::write(
+        dir.path().join("src/p/Bad.java"),
+        "package p;\n@org.merapi.testproc.Place class Bad {\n    int ok;\n\n}\n\
+         @org.merapi.testproc.Place record Old(@Deprecated int a) {}\n\
+         @Deprecated class Gone {}\n",
+    )
+    .unwrap();
+    let run = |javac| {
+        let args = ["-Xlint:deprecation", "-d", "out-bad", "src/p/Bad.java"];
         let output = placed(dir.path(), &jdk, &processors, javac, &args);
         (output.status.code(), without_jvm_warnings(&output.stderr))
     };

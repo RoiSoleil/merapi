@@ -147,6 +147,13 @@ public final class PlaceProcessor extends AbstractProcessor {
                 method.mods = make.Modifiers(Flags.PUBLIC | COMPACT_RECORD);
                 method.body = make.Block(0, List.of(print(position, "record")));
                 method.pos = position;
+                for (JCTree.JCVariableDecl parameter : method.params) {
+                    for (JCTree field : type.defs) {
+                        if (field instanceof JCTree.JCVariableDecl component && component.name == parameter.name) {
+                            parameter.pos = component.pos;
+                        }
+                    }
+                }
             }
         }
     }
@@ -167,6 +174,13 @@ public final class PlaceProcessor extends AbstractProcessor {
             added = added.append(make.MethodDef(make.Modifiers(0), name("bad"), make.TypeIdent(TypeTag.INT), List.nil(),
                     List.nil(), List.nil(), make.Block(0, List.of(make.Return(make.Binary(JCTree.Tag.PLUS,
                             make.Ident(name("missing")), make.Ident(name("absent")))))), null));
+            for (String gone : new String[] {"gone", "other"}) {
+                JCTree.JCModifiers modifiers = gone.equals("other") ? make.Modifiers(0) : make.Modifiers(0,
+                        List.of(make.Annotation(make.Ident(name("Deprecated")), List.nil())));
+                added = added.append(make.MethodDef(modifiers, name(gone), make.Ident(name("Object")), List.nil(),
+                        List.nil(), List.nil(), make.Block(0, List.of(make.Return(make.TypeCast(
+                                make.Ident(name("Gone")), make.Literal(TypeTag.BOT, null))))), null));
+            }
         }
         type.defs = type.defs.appendList(added);
         make.at(position);

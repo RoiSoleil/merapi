@@ -295,7 +295,11 @@ place of the original file (a delombok inside the host, `org.merapi.bridge.Reemi
   and enum constants are never printed.
 - Diagnostics in a rewritten unit are mapped back to the original file with the same table, else to
   the same line and the column of the same token on the original line, so javac-format output
-  (source line and caret) is the one javac prints.
+  (source line and caret) is the one javac prints. Only one error is reported per original
+  position, as `Log.shouldReport` does.
+  From JDK 26 a lint suppressed by the declaration around the original position is dropped, as
+  `LintMapper` finds it by position: a generated `@Deprecated` member hides the `deprecation`
+  warnings of all the code at the position of its annotation.
 - A processor can replace the file manager javac writes class files through: Lombok's
   `InterceptingJavaFileManager` removes the calls to `Lombok.sneakyThrow` from the bytecode. When
   the `JavaFileManager` of the host's `Context` changed, the class files Merapi generates go through
