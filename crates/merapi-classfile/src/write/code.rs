@@ -78,6 +78,12 @@ pub enum VType {
     Uninitialized(Label),
 }
 
+impl VType {
+    fn slots(&self) -> u32 {
+        1 + u32::from(matches!(self, VType::Long | VType::Double))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FrameSpec {
     Auto {
@@ -97,6 +103,18 @@ pub enum FrameSpec {
     },
     Chop(u8),
     Append(Vec<VType>),
+}
+
+impl FrameSpec {
+    fn stack_slots(&self) -> u32 {
+        match self {
+            FrameSpec::Auto { stack, .. } | FrameSpec::Full { stack, .. } => {
+                stack.iter().map(VType::slots).sum()
+            }
+            FrameSpec::SameLocals1 { stack, .. } => stack.slots(),
+            _ => 0,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -893,8 +911,21 @@ impl CodeBuilder {
         for h in &self.handlers {
             work.push((target(&h.handler)?, 1));
         }
+        let mut frames = self.attributes.iter().flat_map(|a| match a {
+            CodeAttr::StackMapTable(frames) => &frames[..],
+            _ => &[],
+        });
         let mut max = 0u32;
-        while let Some((mut k, mut d)) = work.pop() {
+        loop {
+            let Some((mut k, mut d)) = work.pop() else {
+                if seen.contains(&0)
+                    && let Some(frame) = frames.next()
+                {
+                    work.push((target(&frame.label)?, frame.spec.stack_slots()));
+                    continue;
+                }
+                break;
+            };
             max = max.max(d);
             while k < n && seen[k] == 0 {
                 seen[k] = 1;
@@ -993,10 +1024,7 @@ impl CodeBuilder {
                         if let FrameSpec::Auto { locals, .. } | FrameSpec::Full { locals, .. } =
                             &f.spec
                         {
-                            let slots: u32 = locals
-                                .iter()
-                                .map(|t| 1 + u32::from(matches!(t, VType::Long | VType::Double)))
-                                .sum();
+                            let slots: u32 = locals.iter().map(VType::slots).sum();
                             max = max.max(slots);
                         }
                     }
