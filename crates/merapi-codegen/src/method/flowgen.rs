@@ -786,6 +786,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         ty: &Type,
         converted: Option<Conversion>,
     ) {
+        if !self.is_alive() {
+            return;
+        }
         let limit = self.open_scope();
         self.begin_switch_expr(sw, ty, false, converted);
         self.gen_switch(sw);
