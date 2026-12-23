@@ -3844,7 +3844,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             receiver.map(Box::new)
         };
         let ret = self.types().upper_bound(&cand.ret);
-        Expr::new(
+        let call = Expr::new(
             ExprKind::Invoke {
                 kind,
                 receiver,
@@ -3855,7 +3855,17 @@ impl<'a, 'c> Attr<'a, 'c> {
             },
             ret,
             pos,
-        )
+        );
+        if self.cx.sources.options.javac >= LEGACY_MREF_LAMBDA_BEFORE || !call.ty.is_reference() {
+            return call;
+        }
+        let returned = self.types().erasure(&minfo.ret);
+        let ty = self.types().erasure(&call.ty);
+        if self.types().is_subtype(&returned, &ty) {
+            call
+        } else {
+            Expr::new(ExprKind::CheckCast(Box::new(call)), ty, pos)
+        }
     }
 
     pub(crate) fn method_ref_arg(
