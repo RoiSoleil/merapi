@@ -90,6 +90,12 @@ impl State {
         self.defined.get(slot).copied().unwrap_or(false)
     }
 
+    pub fn undefine_from(&mut self, slot: usize) {
+        for defined in self.defined.iter_mut().skip(slot) {
+            *defined = false;
+        }
+    }
+
     pub fn join(&mut self, other: &State) {
         let n = self.defined.len().max(other.defined.len());
         for i in 0..n {

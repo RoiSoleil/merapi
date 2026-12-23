@@ -152,8 +152,6 @@ pub enum LocalKind {
 #[derive(Clone, Debug, Default)]
 pub struct CodeBuilder {
     items: Vec<Item>,
-    branch_heads: std::collections::HashMap<u32, u32, FxBuild>,
-    branch_sites: Vec<(u32, u32)>,
     next_label: u32,
     pub max_stack: Option<u16>,
     pub max_locals: Option<u16>,
@@ -351,11 +349,6 @@ impl CodeBuilder {
 
     #[inline]
     pub fn emit(&mut self, insn: Insn) {
-        if let Insn::Branch { target, .. } = &insn {
-            let site = self.branch_sites.len() as u32;
-            let head = self.branch_heads.insert(target.0, site).unwrap_or(u32::MAX);
-            self.branch_sites.push((head, self.items.len() as u32));
-        }
         self.items.push(Item::Insn(insn));
     }
 
@@ -369,33 +362,36 @@ impl CodeBuilder {
         self.emit(Insn::Branch { opcode, target });
     }
 
-    pub fn tail_labels(&self) -> impl Iterator<Item = Label> + '_ {
-        self.items.iter().rev().map_while(|i| match i {
-            Item::Label(l) => Some(*l),
-            Item::Insn(_) => None,
-        })
+    pub fn position(&self) -> usize {
+        self.items.len()
     }
 
-    pub fn retarget(&mut self, from: Label, to: Label) {
-        if from == to {
-            return;
+    pub fn goto_target(&self, position: usize) -> Option<Label> {
+        let insn = self
+            .items
+            .get(position..)?
+            .iter()
+            .find_map(|item| match item {
+                Item::Insn(insn) => Some(insn),
+                Item::Label(_) => None,
+            });
+        match insn {
+            Some(Insn::Branch {
+                opcode: Opcode::Goto,
+                target,
+            }) => Some(*target),
+            _ => None,
         }
-        let Some(head) = self.branch_heads.remove(&from.0) else {
-            return;
-        };
-        let mut new_head = self.branch_heads.insert(to.0, u32::MAX).unwrap_or(u32::MAX);
-        let mut site = head;
-        while site != u32::MAX {
-            let (next, item) = self.branch_sites[site as usize];
-            if let Some(Item::Insn(Insn::Branch { target, .. })) = self.items.get_mut(item as usize)
-            {
-                *target = to;
-            }
-            self.branch_sites[site as usize] = (new_head, item);
-            new_head = site;
-            site = next;
+    }
+
+    pub fn set_branch_target(&mut self, position: usize, to: Label) {
+        if let Some(Item::Insn(Insn::Branch { target, .. })) = self.items.get_mut(position) {
+            *target = to;
         }
-        self.branch_heads.insert(to.0, new_head);
+    }
+
+    pub fn remove_branch(&mut self, position: usize) {
+        self.items.remove(position);
     }
 
     #[inline]

@@ -5,7 +5,7 @@ use merapi_model::{ModuleId, PrimitiveType, Type};
 use merapi_span::{Symbol, TextSize};
 
 use super::{
-    Cond, CondOp, Conversion, Env, FinData, FinKind, HandlerEntry, JumpEnv, MethodGen,
+    Cond, CondOp, Conversion, EntryPoint, Env, FinData, FinKind, HandlerEntry, JumpEnv, MethodGen,
     SwitchExprCx, width,
 };
 use crate::state::{State, VT};
@@ -42,11 +42,11 @@ fn first_stat_pos(b: &Block) -> TextSize {
 impl<'a, 'u> MethodGen<'a, 'u> {
     fn pos_here(&mut self) -> Pos {
         let l = self.here();
-        self.mark_entry(l);
         (l, self.insns)
     }
 
     pub(super) fn alloc_temp(&mut self, ty: &Type) -> u16 {
+        self.resolve_pending();
         let slot = self.next_reg;
         let w = width(ty);
         self.next_reg += w;
@@ -118,7 +118,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn gen_finalizer(&mut self, id: usize) {
-        if !self.alive || !self.fins[id].active {
+        if !self.is_alive() || !self.fins[id].active {
             return;
         }
         match self.fins[id].kind {
@@ -158,17 +158,16 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn entry_with(&mut self, state: &State, pushed: VT) -> Pos {
-        self.fresh.clear();
-        self.flush_goto();
-        let label = self.code.here();
-        self.mark_bound(label);
-        self.mark_entry(label);
-        self.state = state.clone();
+        let label = self.entry_state(state);
         self.state.push(pushed);
-        self.alive = true;
-        self.sync_var_ranges(label);
-        self.frame_here(label);
         (label, self.insns)
+    }
+
+    fn entry_state(&mut self, state: &State) -> Label {
+        let label = self.here();
+        self.alive = true;
+        self.enter_state(state.clone());
+        label
     }
 
     fn throwable(&self) -> Type {
@@ -305,10 +304,13 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 k += 2;
             }
             self.stat_begin(pos.fin_first);
+            self.mark_line();
             let exc = self.alloc_temp(&throwable);
             self.store_local(exc, &throwable);
             self.gen_finalizer(id);
+            self.resolve_pending();
             self.stat_begin(pos.fin_end);
+            self.mark_line();
             self.load_local(exc, &throwable);
             if let Some(&gap) = self.fins[id].gaps.get(k) {
                 self.handlers.push(HandlerEntry {
@@ -408,7 +410,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
         let ty = self.local_ty(r.var);
         self.load_local(slot, &ty);
-        let skip: Vec<Label> = self.branch(Opcode::Ifnull).into_iter().collect();
+        let skip = self.branch(Opcode::Ifnull);
         self.gen_close(r, slot);
         self.resolve(skip);
     }
@@ -484,6 +486,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     pub(super) fn gen_synchronized(&mut self, lock: &'u Expr, temp: LocalId, body: &'u Block) {
         let limit = self.open_scope();
         self.gen_expr(lock);
+        self.resolve_pending();
         let top = self.state.top().cloned().unwrap_or(VT::Null);
         self.op(Opcode::Dup, 0, Some(top));
         let slot = self.declare(temp, false);
@@ -587,24 +590,13 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn bind_entry(&mut self, label: Label, state: &State) {
-        self.fresh.clear();
-        self.flush_goto();
-        self.mark_entry(label);
-        self.code.bind(label);
-        self.mark_bound(label);
-        self.state = state.clone();
-        self.alive = true;
-        self.sync_var_ranges(label);
-        self.frame_here(label);
+        self.entry_state(state);
+        self.bind(label);
     }
 
     fn emit_switch(&mut self, keys: &[(i32, usize)], ncases: usize) -> (Vec<Label>, Label, State) {
         let labels: Vec<Label> = (0..ncases).map(|_| self.code.new_label()).collect();
         let default = self.code.new_label();
-        for &label in &labels {
-            self.mark_entry(label);
-        }
-        self.mark_entry(default);
         let nlabels = keys.len() as i64;
         let (lo, hi) = keys.iter().fold((i32::MAX, i32::MIN), |(lo, hi), (k, _)| {
             (lo.min(*k), hi.max(*k))
@@ -635,27 +627,32 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         (labels, default, state)
     }
 
-    fn gen_cases(&mut self, target: TargetId, cases: &'u [Case], keys: &[(i32, usize)]) {
+    fn gen_cases(
+        &mut self,
+        target: TargetId,
+        cases: &'u [Case],
+        keys: &[(i32, usize)],
+        start: Option<EntryPoint>,
+    ) {
         let (labels, default, state_switch) = self.emit_switch(keys, cases.len());
         self.targets.insert(target, JumpEnv::at(self.next_reg));
         self.envs.push(Env::Target(target));
         let mut default_bound = false;
-        for (i, c) in cases.iter().enumerate() {
-            self.bind_entry(labels[i], &state_switch);
+        for (c, label) in cases.iter().zip(labels) {
+            self.bind_entry(label, &state_switch);
             if c.is_default {
-                self.code.bind(default);
-                self.mark_bound(default);
+                self.bind(default);
                 default_bound = true;
             }
             for s in &c.stmts {
                 match &s.kind {
-                    StmtKind::Local { local, .. } if !self.alive => {
+                    StmtKind::Local { local, .. } if !self.is_alive() => {
                         self.declare(*local, false);
                     }
                     _ => self.gen_stmt(s),
                 }
             }
-            if c.rule && self.alive {
+            if c.rule && self.is_alive() {
                 match c.stmts.last() {
                     Some(Stmt {
                         kind: StmtKind::Block(b),
@@ -665,63 +662,25 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     None => {}
                 }
             }
-            if c.rule
-                && self.alive
-                && let Some(l) = self.branch(Opcode::Goto)
-            {
-                self.add_exit(target, l, false);
-            }
-            {
-                let tail_exit = i + 1 == cases.len()
-                    && !self.restart_used.contains(&target)
-                    && self.pending_goto.is_some_and(|l| {
-                        self.targets
-                            .get(&target)
-                            .is_some_and(|env| env.breaks.contains(&l))
-                    });
-                if !tail_exit {
-                    self.flush_goto();
-                }
-                let end = self.code.here();
-                let bindings = match self.scopes.last_mut() {
-                    Some(scope) => {
-                        let taken = std::mem::take(scope);
-                        let mut kept = Vec::with_capacity(taken.len());
-                        let mut out = Vec::new();
-                        for v in taken {
-                            if v.kind == VarKind::Binding {
-                                out.push(v);
-                            } else {
-                                kept.push(v);
-                            }
-                        }
-                        *scope = kept;
-                        out
-                    }
-                    None => Vec::new(),
-                };
-                for v in bindings {
-                    self.close_var(v, end);
-                }
+            if c.rule && self.is_alive() {
+                let chain = self.branch(Opcode::Goto);
+                self.add_exit(target, chain, false);
             }
         }
         self.envs.pop();
         let env = self.targets.remove(&target).unwrap_or_default();
-        if default_bound {
-            self.deferred_breaks.extend(env.breaks);
-        } else {
-            self.resolve(env.breaks);
+        if let Some(start) = start {
+            self.resolve_back(env.conts, start);
+        }
+        self.resolve(env.breaks);
+        if !default_bound {
             self.bind_entry(default, &state_switch);
         }
     }
 
     pub(super) fn gen_switch(&mut self, sw: &'u SwitchStmt) {
-        let outer_deferred = std::mem::take(&mut self.deferred_breaks);
         let limit = self.open_scope();
-        if sw.info.restart {
-            let start = self.entry_point();
-            self.restarts.insert(sw.target, start);
-        }
+        let start = sw.info.restart.then(|| self.entry_point());
         match sw.kind {
             SwitchKind::Int => {
                 self.gen_expr(&sw.selector);
@@ -738,31 +697,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                                 .filter_map(move |(k, _)| k.as_int().map(|k| (k, i)))
                         })
                         .collect();
-                    self.gen_cases(sw.target, &sw.cases, &keys);
+                    self.gen_cases(sw.target, &sw.cases, &keys, start);
                 }
             }
             SwitchKind::String => self.gen_string_switch(sw),
         }
-        self.restarts.remove(&sw.target);
-        if self.restart_used.remove(&sw.target) {
-            self.fresh.clear();
-            self.flush_goto();
-        }
-        self.close_scope(limit);
-        let breaks = std::mem::replace(&mut self.deferred_breaks, outer_deferred);
-        let bound = self
-            .switch_exprs
-            .last()
-            .filter(|c| c.target == sw.target)
-            .map_or(limit.0, |c| c.base.min(limit.0)) as usize;
-        for l in &breaks {
-            if let Some((st, _)) = self.pending.get_mut(l) {
-                for slot in bound..st.defined.len() {
-                    st.defined[slot] = false;
-                }
-            }
-        }
-        self.resolve(breaks);
         if self.opts.javac >= SWITCH_EXPR_END_LINE_SINCE
             && self
                 .switch_exprs
@@ -771,6 +710,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         {
             self.stat_begin(if sw.info.endpos_lost { sw.pos } else { sw.end });
         }
+        self.close_scope(limit);
     }
 
     fn yield_vt(&self, sw: &SwitchStmt, ty: &Type) -> VT {
@@ -806,7 +746,6 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         converted: Option<Conversion>,
     ) {
         let mut stash = Vec::new();
-        let base = self.next_reg;
         let mut result = None;
         if cases_have_try(&sw.cases) {
             let stack = self.state.stack.clone();
@@ -834,7 +773,6 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.switch_exprs.push(SwitchExprCx {
             target: sw.target,
             stash,
-            base,
             result,
             exit_vt,
             converted,
@@ -890,7 +828,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             self.unwind(Some(target));
             self.pending_line = saved;
             self.reload_stash(index);
-            let true_jumps: Vec<Label> = self.branch(Opcode::Goto).into_iter().collect();
+            let true_jumps = self.branch(Opcode::Goto);
             for &l in &true_jumps {
                 self.exclude_exit(target, l);
             }
@@ -899,7 +837,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             self.unwind(Some(target));
             self.pending_line = saved;
             self.reload_stash(index);
-            let false_jumps: Vec<Label> = self.branch(Opcode::Goto).into_iter().collect();
+            let false_jumps = self.branch(Opcode::Goto);
             for &l in &false_jumps {
                 self.exclude_exit(target, l);
             }
@@ -920,14 +858,13 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         let saved = self.pending_line;
         self.unwind(Some(target));
         self.pending_line = saved;
-        if self.alive {
+        if self.is_alive() {
             self.reload_stash(index);
             if let Some((slot, t)) = &result {
                 self.load_local(*slot, t);
             }
-            if let Some(l) = self.branch(Opcode::Goto) {
-                self.add_exit(target, l, false);
-            }
+            let chain = self.branch(Opcode::Goto);
+            self.add_exit(target, chain, false);
         }
         self.end_gaps(Some(target));
     }
@@ -940,6 +877,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         let int = Type::Primitive(PrimitiveType::Int);
         self.gen_expr(&sw.selector);
         if sw.cases.is_empty() {
+            self.resolve_pending();
             let top = self.state.top().cloned().unwrap_or(VT::Null);
             self.op(Opcode::Dup, 0, Some(top));
             let i = self.require_non_null_ref();
@@ -1000,7 +938,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 position += 1;
             }
         }
-        self.gen_cases(sw.target, &sw.cases, &keys);
+        self.gen_cases(sw.target, &sw.cases, &keys, None);
     }
 
     fn gen_hash_switch(
@@ -1025,7 +963,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         for (ci, (_, group)) in hashes.iter().enumerate() {
             self.bind_entry(labels[ci], &state_switch);
             let mut done = Vec::new();
-            for (n, &idx) in group.iter().rev().enumerate() {
+            for &idx in group.iter().rev() {
                 let (units, pos) = positions[idx].clone();
                 self.load_local(s, &string);
                 let c = self.pool.string_utf16(&units);
@@ -1042,15 +980,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     self.pool
                         .method_ref("java/lang/String", "equals", "(Ljava/lang/Object;)Z");
                 self.op_const(Opcode::Invokevirtual, equals, 2, Some(VT::Int));
-                let else_chain: Vec<Label> = self.branch(Opcode::Ifeq).into_iter().collect();
+                let else_chain = self.branch(Opcode::Ifeq);
                 self.push_const(&Const::Int(pos), &int);
                 self.store_local(tmp, &int);
-                if n + 1 < group.len() {
-                    done.extend(self.branch(Opcode::Goto));
-                    self.resolve(else_chain);
-                } else {
-                    done.extend(else_chain);
-                }
+                done.extend(self.branch(Opcode::Goto));
+                self.resolve(else_chain);
             }
             self.resolve(done);
             exits.extend(self.branch(Opcode::Goto));
@@ -1172,7 +1106,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         if ranges.is_empty() {
             return;
         }
-        let skip: Vec<Label> = self.branch(Opcode::Goto).into_iter().collect();
+        let skip = self.branch(Opcode::Goto);
         let throwable = Symbol::intern("java/lang/Throwable");
         let handler = self.entry_with(state, VT::Ref(throwable));
         let catch_type = self.pool.class("java/lang/Throwable");

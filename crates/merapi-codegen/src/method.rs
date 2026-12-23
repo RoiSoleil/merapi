@@ -88,6 +88,19 @@ impl Lv {
     }
 }
 
+struct PendingJump {
+    state: State,
+    at: usize,
+    item: usize,
+    goto: bool,
+}
+
+#[derive(Clone, Copy)]
+struct EntryPoint {
+    label: Label,
+    item: usize,
+}
+
 #[derive(Default)]
 struct JumpEnv {
     breaks: Vec<Label>,
@@ -188,8 +201,10 @@ pub struct MethodGen<'a, 'u> {
     lvar: Vec<Option<VT>>,
     state: State,
     alive: bool,
-    pending: FxHashMap<Label, (State, usize)>,
-    pending_goto: Option<Label>,
+    pending: FxHashMap<Label, PendingJump>,
+    pending_jumps: Vec<Label>,
+    fixed_pc: bool,
+    pending_stack_map: bool,
     insns: usize,
     frames: Vec<FrameEntry>,
     strict_fields: Vec<MemberRef>,
@@ -209,7 +224,7 @@ pub struct MethodGen<'a, 'u> {
     class_name: Symbol,
     class: merapi_model::ClassId,
     assertions_owner: Symbol,
-    bound: Vec<bool>,
+    bound: Vec<u32>,
     envs: Vec<Env>,
     fins: Vec<FinData<'u>>,
     handlers: Vec<HandlerEntry>,
@@ -217,14 +232,7 @@ pub struct MethodGen<'a, 'u> {
     pub internal_error: Option<&'static str>,
     pub probe: Option<crate::Probe>,
     switch_exprs: Vec<SwitchExprCx>,
-    restarts: FxHashMap<TargetId, Label>,
     guarded: bool,
-    fresh: Vec<Label>,
-    fresh_dead: bool,
-    entry_labels: Vec<bool>,
-    fresh_at: usize,
-    restart_used: rustc_hash::FxHashSet<TargetId>,
-    deferred_breaks: Vec<Label>,
     pm_catches: Vec<(State, Vec<CatchRange>)>,
     proxies: Vec<(MemberRef, u16, Type)>,
     pub proxies_active: bool,
@@ -232,7 +240,6 @@ pub struct MethodGen<'a, 'u> {
     ctor_pos: TextSize,
     pub(crate) catch_annos: Vec<((u32, u32, u32, u32), crate::annotations::CodeAnno)>,
     stored: Vec<bool>,
-    suppress_seal: usize,
     unwind_twr_nullable: bool,
     pub synth: &'a mut SynthRefs,
 }
@@ -496,7 +503,6 @@ struct Conversion {
 struct SwitchExprCx {
     target: TargetId,
     stash: Vec<(u16, Type)>,
-    base: u16,
     result: Option<(u16, Type)>,
     exit_vt: VT,
     converted: Option<Conversion>,
@@ -545,8 +551,10 @@ fn width(ty: &Type) -> u16 {
 }
 
 #[inline]
-fn is_bound(bound: &[bool], label: Label) -> bool {
-    bound.get(label.id() as usize).copied().unwrap_or(false)
+fn is_bound(bound: &[u32], label: Label) -> bool {
+    bound
+        .get(label.id() as usize)
+        .is_some_and(|at| *at != u32::MAX)
 }
 
 #[inline]
@@ -891,7 +899,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             state: State::default(),
             alive: true,
             pending: FxHashMap::default(),
-            pending_goto: None,
+            pending_jumps: Vec::new(),
+            fixed_pc: true,
+            pending_stack_map: false,
             insns: 0,
             frames: Vec::new(),
             lines: Vec::new(),
@@ -921,14 +931,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             internal_error: None,
             probe,
             switch_exprs: Vec::new(),
-            restarts: FxHashMap::default(),
             guarded: false,
-            fresh: Vec::new(),
-            fresh_dead: false,
-            entry_labels: Vec::new(),
-            fresh_at: 0,
-            restart_used: rustc_hash::FxHashSet::default(),
-            deferred_breaks: Vec::new(),
             pm_catches: Vec::new(),
             proxies: Vec::new(),
             proxies_active: false,
@@ -936,7 +939,6 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             ctor_pos: TextSize::from(0),
             catch_annos: Vec::new(),
             stored: Vec::new(),
-            suppress_seal: 0,
             unwind_twr_nullable: false,
             strict_fields: Vec::new(),
             synth,
@@ -1053,6 +1055,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn alloc_slot(&mut self, ty: &Type) -> u16 {
+        self.resolve_pending();
         let slot = self.next_reg;
         let w = width(ty);
         self.next_reg += w;
@@ -1080,7 +1083,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.ctor_pos = pos;
         for (field, ty, zero) in fields {
             let slot = self.alloc_slot(&ty);
-            if zero && self.alive {
+            if zero && self.is_alive() {
                 self.stat_begin(pos);
                 match &ty {
                     Type::Primitive(p) => {
@@ -1143,7 +1146,6 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             self.load_local(*slot, ty);
         }
         let i = self.member_ref(method, false);
-        self.mark_line();
         let ctor_call = receiver_vt == Some(VT::UninitThis);
         if ctor_call {
             self.flush_pattern_catch(e.pos);
@@ -1161,6 +1163,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn declare(&mut self, id: LocalId, defined: bool) -> u16 {
+        self.resolve_pending();
         let model = self.model;
         let Some(table) = self.tables.last_mut() else {
             return 0;
@@ -1249,8 +1252,6 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     #[inline]
     fn record_annos_here(&mut self, e: &Expr) {
         if e.annos.is_empty() {
-            self.fresh.clear();
-            self.flush_goto();
             return;
         }
         let at = self.here();
@@ -1406,59 +1407,24 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn close_scope(&mut self, saved: (u16, usize)) {
-        let vars = self.scopes.pop().unwrap_or_default();
-        let stored = (saved.0 as usize..self.next_reg as usize)
-            .any(|slot| self.stored.get(slot).copied().unwrap_or(false));
-        let initialized = (saved.0 as usize..self.lvar.len())
-            .any(|slot| self.lvar[slot].is_some() && self.state.is_defined(slot));
-        if initialized {
-            let deferred = std::mem::take(&mut self.deferred_breaks);
-            for l in &deferred {
-                if let Some((st, _)) = self.pending.get_mut(l) {
-                    for slot in saved.0 as usize..st.defined.len() {
-                        st.defined[slot] = false;
-                    }
+        let mut vars = self.scopes.pop().unwrap_or_default();
+        vars.sort_by_key(|v| v.slot);
+        let mut vars = vars.into_iter().peekable();
+        let first = saved.0 as usize;
+        let end = std::mem::replace(&mut self.next_reg, saved.0) as usize;
+        for slot in first..end {
+            let stored = self.stored.get(slot).copied().unwrap_or(false);
+            let stop = stored.then(|| self.here());
+            while let Some(v) = vars.next_if(|v| v.slot as usize == slot) {
+                if let Some(stop) = stop.or_else(|| v.ranges.last().map(|r| r.1)) {
+                    self.close_var(v, stop);
                 }
             }
-            self.resolve(deferred);
-            self.fresh.clear();
-            self.flush_goto();
-            if self.alive {
-                self.mark_line();
-            }
-        }
-        if stored && !initialized && self.suppress_seal == 0 && !self.fresh.is_empty() {
-            if let Some(g) = self.pending_goto {
-                self.resolve_one(g);
-            }
-            self.fresh.clear();
-            if self.alive {
-                self.mark_line();
-            }
-        }
-        if !vars.is_empty() {
-            self.flush_goto();
-            let end = self.code.here();
-            let mut vars = vars;
-            vars.sort_by_key(|v| v.slot);
-            for v in vars {
-                self.close_var(v, end);
-            }
-        }
-        for slot in saved.0 as usize..self.lvar.len() {
-            self.lvar[slot] = None;
-            self.state.define(slot, false);
-            if slot < self.stored.len() {
+            if stored {
                 self.stored[slot] = false;
             }
-        }
-        self.next_reg = saved.0;
-        if let Some((label, at)) = self.frames.last().map(|f| (f.0, f.1))
-            && at == self.insns
-            && self.alive
-            && self.pending_goto.is_none()
-        {
-            self.frame_here(label);
+            self.lvar[slot] = None;
+            self.state.define(slot, false);
         }
     }
 
@@ -1466,26 +1432,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     fn mark_bound(&mut self, label: Label) {
         let i = label.id() as usize;
         if self.bound.len() <= i {
-            self.bound.resize(i + 1, false);
+            self.bound.resize(i + 1, u32::MAX);
         }
-        self.bound[i] = true;
-    }
-
-    #[inline]
-    fn mark_entry(&mut self, label: Label) {
-        let i = label.id() as usize;
-        if self.entry_labels.len() <= i {
-            self.entry_labels.resize(i + 1, false);
-        }
-        self.entry_labels[i] = true;
-    }
-
-    #[inline]
-    fn is_entry(&self, label: Label) -> bool {
-        self.entry_labels
-            .get(label.id() as usize)
-            .copied()
-            .unwrap_or(false)
+        self.bound[i] = self.code.position() as u32;
     }
 
     #[inline]
@@ -1581,7 +1530,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         let Some(pos) = self.pending_line.take() else {
             return;
         };
-        if !self.opts.lines {
+        if !self.alive || !self.opts.lines {
             return;
         }
         let line = self.line_of(pos);
@@ -1595,29 +1544,50 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             return;
         }
         if self.lines.last().is_none_or(|l| l.1 != line) {
-            let label = self.code.here();
-            self.mark_bound(label);
+            let label = self.raw_label();
             self.lines.push((label, line, self.insns));
         }
     }
 
     #[inline]
-    fn flush_goto(&mut self) {
-        if let Some(target) = self.pending_goto.take() {
-            self.code.branch(Opcode::Goto, target);
-            self.insns += 1;
+    fn is_alive(&self) -> bool {
+        self.alive || !self.pending_jumps.is_empty()
+    }
+
+    fn raw_label(&mut self) -> Label {
+        let label = self.code.new_label();
+        self.bind(label);
+        label
+    }
+
+    fn bind(&mut self, label: Label) {
+        self.mark_bound(label);
+        self.code.bind(label);
+    }
+
+    #[inline]
+    fn begin_op(&mut self) -> bool {
+        if !self.pending_jumps.is_empty() {
+            self.resolve_pending();
         }
+        if !self.alive {
+            return false;
+        }
+        self.mark_line();
+        if self.pending_stack_map {
+            self.pending_stack_map = false;
+            let label = self.raw_label();
+            self.frame_here(label);
+        }
+        true
     }
 
     #[inline]
     fn emit(&mut self, insn: Insn, pop: usize, push: Option<VT>) {
-        if !self.alive {
+        if !self.begin_op() {
             return;
         }
-        self.flush_goto();
-        self.mark_line();
         self.code.emit(insn);
-        self.fresh.clear();
         self.insns += 1;
         self.state.pop(pop);
         if let Some(vt) = push {
@@ -1627,13 +1597,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 
     #[inline]
     fn op(&mut self, op: Opcode, pop: usize, push: Option<VT>) {
-        if !self.alive {
+        if !self.begin_op() {
             return;
         }
-        self.flush_goto();
-        self.mark_line();
         self.code.op(op);
-        self.fresh.clear();
         self.insns += 1;
         self.state.pop(pop);
         if let Some(vt) = push {
@@ -1641,13 +1608,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
-    #[inline]
     fn here(&mut self) -> Label {
-        self.fresh.clear();
-        self.flush_goto();
-        let l = self.code.here();
-        self.mark_bound(l);
-        l
+        self.resolve_pending();
+        self.mark_line();
+        self.fixed_pc = true;
+        self.raw_label()
     }
 
     #[inline]
@@ -1702,135 +1667,118 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.frames.push((label, self.insns, locals, stack, unset));
     }
 
-    fn branch(&mut self, op: Opcode) -> Option<Label> {
-        if !self.alive {
-            return None;
-        }
-        let label = self.code.new_label();
-        self.flush_goto();
-        if self.fresh_at != self.insns {
-            self.fresh.clear();
-        }
-        let threaded_only = op == Opcode::Goto
-            && !self.fresh.is_empty()
-            && self.fresh_dead
-            && self.code.tail_labels().all(|l| !self.is_entry(l));
-        if !threaded_only {
-            self.mark_line();
-        }
-        self.state.pop(branch_pops(op));
-        let snapshot = self.state.clone();
-        self.pending.insert(label, (snapshot, 1));
+    fn branch(&mut self, op: Opcode) -> Vec<Label> {
+        let mut chain = Vec::new();
         if op == Opcode::Goto {
-            let fresh = std::mem::take(&mut self.fresh);
-            if !fresh.is_empty() && (threaded_only || !self.fresh_dead) {
-                for f in &fresh {
-                    self.code.retarget(*f, label);
-                }
-                if let Some((_, n)) = self.pending.get_mut(&label) {
-                    *n += fresh.len();
-                }
-                if self
-                    .frames
-                    .last()
-                    .is_some_and(|f| f.1 == self.insns && fresh.contains(&f.0))
-                {
-                    self.frames.pop();
-                }
-                if threaded_only {
-                    self.alive = false;
-                    return Some(label);
-                }
-            }
-            self.pending_goto = Some(label);
-            self.alive = false;
-        } else {
+            chain = std::mem::take(&mut self.pending_jumps);
+        }
+        if self.begin_op() {
+            let label = self.code.new_label();
+            let item = self.code.position();
+            let at = self.insns;
             self.code.branch(op, label);
-            self.fresh.clear();
             self.insns += 1;
-        }
-        Some(label)
-    }
-
-    fn branch_to(&mut self, op: Opcode, target: Label) {
-        if !self.alive {
-            return;
-        }
-        self.flush_goto();
-        if op == Opcode::Goto
-            && !self.fresh.is_empty()
-            && self.fresh_at == self.insns
-            && self.code.tail_labels().all(|l| !self.is_entry(l))
-        {
-            let fresh = std::mem::take(&mut self.fresh);
-            for f in &fresh {
-                self.code.retarget(*f, target);
-            }
-            if self
-                .frames
-                .last()
-                .is_some_and(|f| f.1 == self.insns && fresh.contains(&f.0))
-            {
-                self.frames.pop();
-            }
-            if self.fresh_dead {
+            self.state.pop(branch_pops(op));
+            let goto = op == Opcode::Goto;
+            self.pending.insert(
+                label,
+                PendingJump {
+                    state: self.state.clone(),
+                    at,
+                    item,
+                    goto,
+                },
+            );
+            chain.push(label);
+            self.fixed_pc = false;
+            if goto {
                 self.alive = false;
-                return;
             }
         }
-        self.mark_line();
-        self.state.pop(branch_pops(op));
-        self.code.branch(op, target);
-        self.insns += 1;
-        if op == Opcode::Goto {
-            self.alive = false;
-        }
+        chain
     }
 
-    fn resolve(&mut self, mut chain: Vec<Label>) {
-        if let Some(goto) = self.pending_goto
-            && let Some(i) = chain.iter().position(|l| *l == goto)
-        {
-            let l = chain.remove(i);
-            self.resolve_one(l);
+    fn resolve(&mut self, chain: Vec<Label>) {
+        if self.pending_jumps.is_empty() {
+            self.pending_jumps = chain;
+        } else {
+            self.pending_jumps.extend(chain);
         }
-        for label in chain {
-            self.resolve_one(label);
-        }
+        self.pending_jumps.sort_unstable_by_key(|l| l.id());
     }
 
-    fn resolve_one(&mut self, label: Label) {
-        let Some((st, count)) = self.pending.remove(&label) else {
+    fn resolve_pending(&mut self) {
+        if self.pending_jumps.is_empty() {
             return;
-        };
-        let mut count = count;
-        let elided = self.pending_goto == Some(label);
-        if elided {
-            self.pending_goto = None;
-            count -= 1;
-        } else {
-            self.flush_goto();
         }
-        self.code.bind(label);
-        self.mark_bound(label);
-        if count > 0 {
-            if self.fresh.is_empty() || self.fresh_at != self.insns {
-                self.fresh.clear();
-                self.fresh_dead = !self.alive && !elided;
-                self.fresh_at = self.insns;
+        let chain = std::mem::take(&mut self.pending_jumps);
+        let mut joined: Option<State> = None;
+        for (left, label) in chain.into_iter().enumerate().rev() {
+            let Some(jump) = self.pending.remove(&label) else {
+                continue;
+            };
+            if jump.goto && jump.at + 1 == self.insns && !self.fixed_pc {
+                self.code.remove_branch(jump.item);
+                self.insns -= 1;
+                if left == 0 {
+                    self.alive = true;
+                    break;
+                }
+            } else {
+                self.bind(label);
             }
-            self.fresh.push(label);
-        }
-        if self.alive {
-            self.join_state(&st);
-        } else {
-            self.state = st;
+            self.fixed_pc = true;
+            let mut state = jump.state;
+            if self.alive {
+                self.join_state(&mut state, joined.as_ref().unwrap_or(&self.state));
+            }
             self.alive = true;
+            joined = Some(state);
         }
-        self.sync_var_ranges(label);
-        let _ = count;
-        if count > 0 || self.frames.last().is_some_and(|f| f.1 == self.insns) {
-            self.frame_here(label);
+        if let Some(state) = joined {
+            self.enter_state(state);
+        }
+    }
+
+    fn resolve_back(&mut self, mut chain: Vec<Label>, entry: EntryPoint) {
+        chain.sort_unstable_by_key(|l| l.id());
+        let mut target = entry;
+        for label in chain.into_iter().rev() {
+            let Some(jump) = self.pending.remove(&label) else {
+                continue;
+            };
+            if let Some(next) = self.code.goto_target(target.item)
+                && self.code_bound(next)
+            {
+                target = EntryPoint {
+                    label: next,
+                    item: self.bound[next.id() as usize] as usize,
+                };
+            }
+            self.code.set_branch_target(jump.item, target.label);
+            self.fixed_pc = true;
+        }
+    }
+
+    fn enter_state(&mut self, state: State) {
+        for slot in 0..self.lvar.len() {
+            let defined = state.is_defined(slot);
+            if slot >= self.next_reg as usize || self.state.is_defined(slot) == defined {
+                continue;
+            }
+            if self.stored.len() <= slot {
+                self.stored.resize(slot + 1, false);
+            }
+            if !defined && self.stored[slot] {
+                self.mark_line();
+            }
+            self.stored[slot] = defined && self.lvar[slot].is_some();
+        }
+        self.state = state;
+        self.pending_stack_map = true;
+        if self.scopes.iter().any(|scope| !scope.is_empty()) {
+            let label = self.raw_label();
+            self.sync_var_ranges(label);
         }
     }
 
@@ -1846,19 +1794,18 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
-    fn join_state(&mut self, other: &State) {
-        let joined = self.joins_branch_types();
-        self.state.join(other);
-        if !joined || self.state.stack == other.stack {
+    fn join_state(&self, state: &mut State, other: &State) {
+        state.join(other);
+        if state.stack == other.stack {
             return;
         }
         for (i, theirs) in other.stack.iter().enumerate() {
-            if let Some(VT::Ref(a)) = self.state.stack.get(i)
+            if let Some(VT::Ref(a)) = state.stack.get(i)
                 && let VT::Ref(b) = theirs
                 && a != b
             {
                 let common = self.common_super_class(*a, *b);
-                self.state.stack[i] = common;
+                state.stack[i] = common;
             }
         }
     }
@@ -1880,33 +1827,35 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn exclude_exit(&mut self, target: TargetId, label: Label) {
-        let Some(env) = self.targets.get(&target) else {
-            return;
-        };
-        if let Some((st, _)) = self.pending.get_mut(&label) {
-            for slot in env.limit..st.defined.len() {
-                st.defined[slot] = false;
-            }
+        if let Some(env) = self.targets.get(&target)
+            && let Some(jump) = self.pending.get_mut(&label)
+        {
+            jump.state.undefine_from(env.limit);
         }
     }
 
-    fn add_exit(&mut self, target: TargetId, label: Label, cont: bool) {
-        self.exclude_exit(target, label);
+    fn add_exit(&mut self, target: TargetId, chain: Vec<Label>, cont: bool) {
+        if let Some(&label) = chain.last() {
+            self.exclude_exit(target, label);
+        }
         let Some(env) = self.targets.get_mut(&target) else {
             return;
         };
         if cont {
-            env.conts.push(label);
+            env.conts.extend(chain);
         } else {
-            env.breaks.push(label);
+            env.breaks.extend(chain);
         }
     }
 
-    fn entry_point(&mut self) -> Label {
+    fn entry_point(&mut self) -> EntryPoint {
         let label = self.here();
-        self.mark_entry(label);
-        self.frame_here(label);
-        label
+        self.alive = true;
+        self.pending_stack_map = true;
+        EntryPoint {
+            label,
+            item: self.bound[label.id() as usize] as usize,
+        }
     }
 
     pub fn gen_block(&mut self, block: &'u Block) {
@@ -1914,7 +1863,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         for s in &block.stmts {
             self.gen_stmt(s);
         }
+        self.stat_begin(block.end);
         self.close_scope(saved);
+        self.pending_line = None;
     }
 
     pub fn gen_field_init(
@@ -1939,7 +1890,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         is_static: bool,
         pos: TextSize,
     ) {
-        if !self.alive {
+        if !self.is_alive() {
             return;
         }
         self.stat_begin(pos);
@@ -1964,7 +1915,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     pub fn gen_return_plain(&mut self) {
-        if self.alive {
+        if self.is_alive() {
             self.pending_line = None;
             self.op(Opcode::Return, 0, None);
             self.alive = false;
@@ -1972,7 +1923,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     pub fn gen_return_if_alive(&mut self, end: TextSize) {
-        if self.alive {
+        if self.is_alive() {
             self.stat_begin(end);
             self.op(Opcode::Return, 0, None);
             self.alive = false;
@@ -1989,7 +1940,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn gen_stmt_inner(&mut self, s: &'u Stmt) {
-        if !self.alive {
+        if !self.is_alive() {
             return;
         }
         self.stat_begin(s.pos);
@@ -2010,15 +1961,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     self.store_local_id(slot, *local);
                 }
             }
-            StmtKind::Block(b) => {
-                let saved = self.open_scope();
-                for s in &b.stmts {
-                    self.gen_stmt(s);
-                }
-                self.stat_begin(b.end);
-                self.close_scope(saved);
-                self.pending_line = None;
-            }
+            StmtKind::Block(b) => self.gen_block(b),
             StmtKind::If {
                 cond,
                 then,
@@ -2092,35 +2035,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.resolve(env.breaks);
             }
             StmtKind::Break(t) => {
-                let saved = self.pending_line;
-                self.unwind(Some(*t));
-                self.pending_line = if self.unwind_twr_nullable {
-                    None
-                } else {
-                    saved
-                };
-                if let Some(l) = self.branch(Opcode::Goto) {
-                    self.add_exit(*t, l, false);
-                }
-                self.end_gaps(Some(*t));
+                self.gen_exit(*t, false);
             }
             StmtKind::Continue(t) => {
-                let saved = self.pending_line;
-                self.unwind(Some(*t));
-                self.pending_line = if self.unwind_twr_nullable {
-                    None
-                } else {
-                    saved
-                };
-                if let Some(start) = self.restarts.get(t).copied() {
-                    if self.alive {
-                        self.restart_used.insert(*t);
-                    }
-                    self.branch_to(Opcode::Goto, start);
-                } else if let Some(l) = self.branch(Opcode::Goto) {
-                    self.add_exit(*t, l, true);
-                }
-                self.end_gaps(Some(*t));
+                self.gen_exit(*t, true);
             }
             StmtKind::Yield { target, value } => self.gen_yield(*target, value),
             StmtKind::PatternCatch { body, scoped } => self.gen_pattern_catch(body, *scoped, s.pos),
@@ -2179,6 +2097,19 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
+    fn gen_exit(&mut self, target: TargetId, cont: bool) {
+        let saved = self.pending_line;
+        self.unwind(Some(target));
+        self.pending_line = if self.unwind_twr_nullable {
+            None
+        } else {
+            saved
+        };
+        let chain = self.branch(Opcode::Goto);
+        self.add_exit(target, chain, cont);
+        self.end_gaps(Some(target));
+    }
+
     #[inline]
     fn gen_scoped(&mut self, s: &'u Stmt) {
         let saved = self.open_scope();
@@ -2214,39 +2145,21 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             for s in step {
                 self.gen_stmt(s);
             }
-            self.branch_to(Opcode::Goto, start);
-            let breaks_first = self.pending_goto.is_some_and(|g| {
-                self.targets
-                    .get(&target)
-                    .is_some_and(|env| env.breaks.contains(&g))
-            });
-            if breaks_first {
-                let breaks = std::mem::take(&mut self.targets.entry(target).or_default().breaks);
-                self.resolve(breaks);
-            }
+            let back = self.branch(Opcode::Goto);
+            self.resolve_back(back, start);
             self.resolve(done);
         } else {
             self.gen_scoped(body);
             let conts = std::mem::take(&mut self.targets.entry(target).or_default().conts);
             self.resolve(conts);
-            if let Some((cond, pos)) = cond {
+            if let Some((cond, pos)) = cond
+                && self.is_alive()
+            {
                 self.stat_begin(pos);
                 let c = self.gen_cond(cond);
-                match c.op {
-                    CondOp::Op(op) if c.true_jumps.is_empty() => {
-                        self.branch_to(op, start);
-                        self.resolve(c.false_jumps);
-                    }
-                    CondOp::Always if c.true_jumps.is_empty() && c.false_jumps.is_empty() => {
-                        self.branch_to(Opcode::Goto, start);
-                    }
-                    _ => {
-                        let exit = self.jump_false(&c);
-                        self.resolve(c.true_jumps);
-                        self.branch_to(Opcode::Goto, start);
-                        self.resolve(exit);
-                    }
-                }
+                let back = self.jump_true(&c);
+                self.resolve_back(back, start);
+                self.resolve(c.false_jumps);
             }
         }
         self.envs.pop();
@@ -2282,10 +2195,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         let start = self.entry_point();
         self.load_local(idx, &int);
         self.load_local(len, &int);
-        let done = self
-            .branch(Opcode::IfIcmpge)
-            .into_iter()
-            .collect::<Vec<_>>();
+        let done = self.branch(Opcode::IfIcmpge);
         let inner = self.open_scope();
         let component = match &arr_ty {
             Type::Array(c) => (**c).clone(),
@@ -2307,7 +2217,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.close_scope(inner);
         let conts = std::mem::take(&mut self.targets.entry(target).or_default().conts);
         self.resolve(conts);
-        if self.alive {
+        if self.is_alive() {
             self.stat_begin(array.start());
             self.emit(
                 Insn::Iinc {
@@ -2319,7 +2229,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 None,
             );
         }
-        self.branch_to(Opcode::Goto, start);
+        let back = self.branch(Opcode::Goto);
+        self.resolve_back(back, start);
         self.resolve(done);
         self.envs.pop();
         let env = self.targets.remove(&target).unwrap_or_default();
@@ -2373,7 +2284,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 
     fn gen_cond(&mut self, e: &'u Expr) -> Cond {
         if let Some(c) = self.constant_of(e) {
-            if self.alive {
+            if self.is_alive() {
                 self.refs.visit(self.pool, e, &mut self.const_refs);
             }
             return Cond::new(if c.as_bool() == Some(true) {
@@ -2473,7 +2384,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 let first = self.gen_cond(then);
                 let mut false_jumps = self.jump_false(&first);
                 self.resolve(first.true_jumps);
-                let mut true_jumps: Vec<Label> = self.branch(Opcode::Goto).into_iter().collect();
+                let mut true_jumps = self.branch(Opcode::Goto);
                 self.resolve(second_jumps);
                 let mut second = self.gen_cond(otherwise);
                 true_jumps.append(&mut second.true_jumps);
@@ -2485,7 +2396,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 }
             }
             ExprKind::Switch(sw) => {
-                self.flush_goto();
+                self.resolve_pending();
                 self.gen_switch_cond(sw)
             }
             ExprKind::Let { stmts, expr } => {
@@ -2503,7 +2414,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     self.gen_expr(e);
                     return Cond::new(CondOp::Op(Opcode::Ifne));
                 }
-                self.flush_goto();
+                self.resolve_pending();
                 let limit = self.open_scope();
                 for st in stmts {
                     self.gen_stmt(st);
@@ -2511,15 +2422,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 let c = self.gen_cond(expr);
                 let bound = limit.0 as usize;
                 for l in c.true_jumps.iter().chain(c.false_jumps.iter()) {
-                    if let Some((st, _)) = self.pending.get_mut(l) {
-                        for slot in bound..st.defined.len() {
-                            st.defined[slot] = false;
-                        }
+                    if let Some(jump) = self.pending.get_mut(l) {
+                        jump.state.undefine_from(bound);
                     }
                 }
-                self.suppress_seal += 1;
                 self.close_scope(limit);
-                self.suppress_seal -= 1;
                 c
             }
             ExprKind::RefCompare { equal, lhs, rhs } => {
@@ -2590,9 +2497,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     fn push_const(&mut self, c: &Const, ty: &Type) {
         match c {
             Const::Int(v) => {
-                if self.alive {
-                    self.flush_goto();
-                    self.mark_line();
+                if self.begin_op() {
                     self.code.push_int(self.pool, *v);
                     self.insns += 1;
                     self.state.push(VT::Int);
@@ -2722,12 +2627,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     #[inline]
     fn store_local_kind(&mut self, slot: u16, kind: LocalKind, wide: bool) {
         let insn = local_insn(kind, true, slot);
-        let alive = self.alive;
         match insn {
             Insn::Op(op) => self.op(op, 1, None),
             insn => self.emit(insn, 1, None),
         }
-        if alive {
+        if self.alive {
             if self.stored.len() <= slot as usize {
                 self.stored.resize(slot as usize + 1, false);
             }
@@ -2742,7 +2646,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                         && (!is_bound(&self.bound, v.start) || !v.ranges.is_empty()))
             });
             if here_needed {
-                let label = self.here();
+                let label = self.raw_label();
                 let pending: Vec<Label> = self
                     .scopes
                     .iter()
@@ -2751,8 +2655,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     .map(|v| v.start)
                     .collect();
                 for l in pending {
-                    self.code.bind(l);
-                    self.mark_bound(l);
+                    self.bind(l);
                 }
                 for scope in self.scopes.iter_mut().flatten() {
                     if scope.slot == slot
@@ -2923,13 +2826,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 
     #[inline]
     fn op_const(&mut self, op: Opcode, index: u16, pop: usize, push: Option<VT>) {
-        if !self.alive {
+        if !self.begin_op() {
             return;
         }
-        self.flush_goto();
-        self.mark_line();
         self.code.constant(op, index);
-        self.fresh.clear();
         self.insns += 1;
         self.state.pop(pop);
         if let Some(vt) = push {
@@ -3084,7 +2984,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             return;
         }
         if let Some(c) = &e.constant {
-            if self.alive {
+            if self.is_alive() {
                 self.refs.visit(self.pool, e, &mut self.const_refs);
             }
             self.push_const(c, &e.ty);
@@ -3260,7 +3160,6 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 } else {
                     Some(self.vt(&e.ty))
                 };
-                self.mark_line();
                 let ctor_call =
                     method.name.as_str() == "<init>" && receiver_vt == Some(VT::UninitThis);
                 if ctor_call && !guarded {
@@ -3427,19 +3326,17 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 otherwise,
             } => self.gen_conditional(cond, then, otherwise, &e.ty, None),
             ExprKind::Switch(sw) => {
-                self.flush_goto();
+                self.resolve_pending();
                 self.gen_switch_expr(sw, &e.ty, None);
             }
             ExprKind::Let { stmts, expr } => {
-                self.flush_goto();
+                self.resolve_pending();
                 let limit = self.open_scope();
                 for st in stmts {
                     self.gen_stmt(st);
                 }
                 self.gen_expr(expr);
-                self.suppress_seal += 1;
                 self.close_scope(limit);
-                self.suppress_seal -= 1;
             }
             ExprKind::PatternTest { .. } => {}
             ExprKind::CheckCast(inner) => {
@@ -3449,8 +3346,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.gen_expr(inner);
                 let noop = e.is_noop_cast() || e.ty.is_primitive();
                 if !noop {
-                    self.fresh.clear();
-                    self.flush_goto();
+                    self.resolve_pending();
                 }
                 self.code.bind(at);
                 self.mark_bound(at);
@@ -3606,7 +3502,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 None => Some(c.clone()),
             };
             if let Some(c) = c.and_then(|c| merapi_check::constfold::convert(&c, to)) {
-                if self.alive {
+                if self.is_alive() {
                     self.refs.visit(self.pool, e, &mut self.const_refs);
                 }
                 return self.push_const(&c, &Type::Primitive(to));
@@ -3622,7 +3518,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     return self.gen_conditional(cond, then, otherwise, &e.ty, Some(conversion));
                 }
                 ExprKind::Switch(sw) if flowgen::converts_results(sw, from, to, exact) => {
-                    self.flush_goto();
+                    self.resolve_pending();
                     return self.gen_switch_expr(sw, &e.ty, Some(conversion));
                 }
                 _ => {}
@@ -3650,6 +3546,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn null_check(&mut self, pos: TextSize) {
+        self.resolve_pending();
         let top = self.state.top().cloned().unwrap_or(VT::Null);
         self.op(Opcode::Dup, 0, Some(top));
         self.stat_begin(pos);
@@ -3683,7 +3580,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 } else {
                     CondOp::Never
                 });
-                if self.alive {
+                if self.is_alive() {
                     self.gen_expr(receiver);
                     self.null_check_consuming(receiver.pos);
                 }
@@ -3699,7 +3596,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 } else {
                     CondOp::Never
                 });
-                if self.alive {
+                if self.is_alive() {
                     self.gen_expr(first);
                     self.pop_value(&first.ty);
                 }
@@ -3876,6 +3773,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn dup_under(&mut self, depth: usize) {
+        self.resolve_pending();
         let Some(top) = self.state.top().cloned() else {
             return;
         };
