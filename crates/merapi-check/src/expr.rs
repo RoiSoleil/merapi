@@ -7310,7 +7310,15 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn index_value(&mut self, e: &ast::Expr) -> Expr {
-        let v = self.value(e);
+        let v = if !self.cx.sources.options.ecj.active
+            && matches!(
+                crate::lambda::strip_parens(e),
+                ast::Expr::ConditionalExpr(_) | ast::Expr::SwitchExpr(_) | ast::Expr::MethodCall(_)
+            ) {
+            self.expr_to(e, &int_ty())
+        } else {
+            self.value(e)
+        };
         if v.is_error() {
             return v;
         }

@@ -20,6 +20,7 @@ basic/arith-wide
 basic/array-bounded-capture-select
 basic/array-clone
 basic/array-ctor-ref-exact
+basic/array-index-target-type
 basic/arrays
 basic/assert-classlit
 basic/assert-interface
@@ -451,6 +452,7 @@ errors/anonymous-reads-blank-final-before-init
 errors/array-and-varargs-methods
 errors/array-creation-with-type-arguments
 errors/array-dimension-limit
+errors/array-index-switch-null
 errors/assign-non-variable
 errors/attribution-todo-order
 errors/bad-class-file-annotation
