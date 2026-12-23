@@ -3102,6 +3102,10 @@ pub fn compile(
             std::mem::forget(parsed_cache);
         } else {
             drop(mtypes);
+            let mut model = model;
+            if let Some(model) = std::sync::Arc::get_mut(&mut model) {
+                model.close_class_path();
+            }
             let garbage = (todo, entered, sources_db, model, parsed_cache);
             let _ = std::thread::Builder::new()
                 .name("merapi-teardown".to_string())

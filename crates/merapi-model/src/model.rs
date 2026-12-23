@@ -392,6 +392,10 @@ fn split_package(internal: &str) -> &str {
 }
 
 impl Model {
+    pub fn close_class_path(&mut self) {
+        self.class_path = Vec::new();
+    }
+
     pub fn new(options: ModelOptions) -> Result<Model> {
         let mut class_path = Vec::new();
         let mut bad_class_path = Vec::new();
