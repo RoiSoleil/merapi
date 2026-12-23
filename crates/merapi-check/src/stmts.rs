@@ -251,7 +251,7 @@ impl Attr<'_, '_> {
                         Box::new([]) as Box<[Type]>,
                     ),
                 };
-                let primary = self.synthetic_local("t", throwable.clone(), pos);
+                let primary = self.synthetic_local("t$", throwable.clone(), pos);
                 let suppressed = self.synthetic_local("x2", throwable.clone(), pos);
                 resources.push(Resource {
                     var,

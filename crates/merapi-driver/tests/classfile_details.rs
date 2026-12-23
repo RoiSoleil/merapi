@@ -286,6 +286,14 @@ fn class_file_details_match_javac() {
 }
 
 #[test]
+fn lambda_locals_match_javac() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/lambda_locals");
+    for jdk in jdk::discover().into_iter().filter(|jdk| jdk.feature >= 21) {
+        let _work = compare_details(&jdk, &fixture, &[]);
+    }
+}
+
+#[test]
 fn javac21_details_match_javac() {
     let Some(jdk) = jdk::discover().into_iter().find(|jdk| jdk.feature == 21) else {
         return;

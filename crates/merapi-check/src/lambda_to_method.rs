@@ -25,6 +25,7 @@ struct Lowering<'t, 'a> {
     javac: u32,
     lambda_count: u32,
     prune_dead: bool,
+    ecj: bool,
 }
 
 struct Ctx<'v> {
@@ -494,11 +495,17 @@ impl<'t, 'a> Lowering<'t, 'a> {
             v.kind = VarKind::Param;
             table.push(v);
         }
+        let hides_locals = self.ecj || self.javac >= SYNTHETIC_LAMBDA_LOCALS_SINCE;
+        let hides_lowered = hides_locals || post_order;
         for i in first..last {
-            table.push(cx.table[i as usize].clone());
+            let mut v = cx.table[i as usize].clone();
+            v.synthetic &= hides_lowered || !LOWERED_LOCALS.contains(&v.name.as_str());
+            table.push(v);
         }
         for e in &l.extra {
-            table.push(cx.table[e.index()].clone());
+            let mut v = cx.table[e.index()].clone();
+            v.synthetic &= hides_locals || v.name.as_str().starts_with("tmp");
+            table.push(v);
         }
         let caps = captured.clone();
         let extra = l.extra.clone();
@@ -765,6 +772,8 @@ impl<'t, 'a> Lowering<'t, 'a> {
 }
 
 const POST_ORDER_NAMES_BEFORE: u32 = 24;
+const SYNTHETIC_LAMBDA_LOCALS_SINCE: u32 = 27;
+const LOWERED_LOCALS: [&str; 5] = ["arr$", "len$", "i$", "t$", "x2"];
 pub const LOWER_BEFORE_LAMBDAS_SINCE: u32 = 24;
 
 pub fn lambda_to_method(
@@ -790,6 +799,7 @@ pub fn lambda_to_method(
         javac,
         lambda_count: 0,
         prune_dead: !ecj && javac >= LOWER_BEFORE_LAMBDAS_SINCE,
+        ecj,
     };
     let class_strict = unit.flags.contains(Flags::STRICT);
     let mut order: Vec<(TextSize, bool, usize)> = Vec::new();
