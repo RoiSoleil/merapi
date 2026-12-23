@@ -176,6 +176,12 @@ fn nested_in_expr<'e>(e: &'e Expr, out: &mut Vec<Nested<'e>>) {
     }
 }
 
+fn yields_value(e: &Expr) -> bool {
+    let mut nested = Vec::new();
+    nested_in_expr(e, &mut nested);
+    nested.iter().any(|n| matches!(n, Nested::Switch(_)))
+}
+
 impl Alive {
     fn error(&mut self, key: merapi_diag::MessageKey, pos: TextSize) {
         self.diagnostics
@@ -404,6 +410,9 @@ impl Alive {
                 self.scan_stat(body);
                 let c = self.resolve_continues(*target);
                 self.alive = self.alive.or(c);
+                if !self.ecj && yields_value(cond) {
+                    self.alive = Liveness::Alive;
+                }
                 self.alive = self.alive.and(Liveness::from(!is_true(cond)));
                 let b = self.resolve(Jump::Break(*target), saved);
                 self.alive = self.alive.or(b);
