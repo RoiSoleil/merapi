@@ -211,6 +211,7 @@ pub struct MethodGen<'a, 'u> {
     strict_fields: Vec<MemberRef>,
     lines: Vec<(Label, u16, usize)>,
     pending_line: Option<TextSize>,
+    last_line: usize,
     targets: FxHashMap<TargetId, JumpEnv>,
     scopes: Vec<Vec<OpenVar>>,
     lvt: Vec<(u32, PendingLvt)>,
@@ -909,6 +910,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             frames: Vec::new(),
             lines: Vec::new(),
             pending_line: None,
+            last_line: 0,
             targets: FxHashMap::default(),
             scopes: vec![Vec::new()],
             lvt: Vec::new(),
@@ -1411,7 +1413,12 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 
     fn close_scope(&mut self, saved: (u16, usize)) {
         let mut vars = self.scopes.pop().unwrap_or_default();
-        vars.sort_by_key(|v| v.slot);
+        if self.next_reg == saved.0 {
+            return;
+        }
+        if vars.len() > 1 {
+            vars.sort_by_key(|v| v.slot);
+        }
         let mut vars = vars.into_iter().peekable();
         let first = saved.0 as usize;
         let end = std::mem::replace(&mut self.next_reg, saved.0) as usize;
@@ -1510,9 +1517,12 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         )
     }
 
-    fn line_of(&self, pos: TextSize) -> u16 {
-        let line = self.source.original_line_index(pos).unwrap_or_default();
-        (line + 1).min(u16::MAX as usize) as u16
+    fn line_of(&mut self, pos: TextSize) -> u16 {
+        self.last_line = self
+            .source
+            .original_line_index_near(pos, self.last_line)
+            .unwrap_or_default();
+        (self.last_line + 1).min(u16::MAX as usize) as u16
     }
 
     #[inline]
@@ -1703,12 +1713,17 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn resolve(&mut self, chain: Vec<Label>) {
+        if chain.is_empty() {
+            return;
+        }
         if self.pending_jumps.is_empty() {
             self.pending_jumps = chain;
         } else {
             self.pending_jumps.extend(chain);
         }
-        self.pending_jumps.sort_unstable_by_key(|l| l.id());
+        if self.pending_jumps.len() > 1 {
+            self.pending_jumps.sort_unstable_by_key(|l| l.id());
+        }
     }
 
     fn resolve_pending(&mut self) {

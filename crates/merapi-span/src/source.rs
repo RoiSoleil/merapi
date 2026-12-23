@@ -125,6 +125,27 @@ impl SourceFile {
         }
     }
 
+    pub fn original_line_index_near(&self, offset: TextSize, hint: usize) -> Option<usize> {
+        if self.origins.is_some() {
+            return self.original_line_index(offset);
+        }
+        Some(self.line_index_near(offset, hint))
+    }
+
+    pub fn line_index_near(&self, offset: TextSize, hint: usize) -> usize {
+        let starts = self.line_starts();
+        for index in hint..hint + 3 {
+            match starts.get(index) {
+                Some(start) if *start <= offset => {}
+                _ => break,
+            }
+            if starts.get(index + 1).is_none_or(|next| offset < *next) {
+                return index;
+            }
+        }
+        self.line_index(offset)
+    }
+
     pub fn line_range(&self, line_index: usize) -> TextRange {
         let line_starts = self.line_starts();
         let start = line_starts[line_index];
@@ -257,6 +278,17 @@ impl SourceMap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn line_index_near_matches_line_index() {
+        let file = SourceFile::new(FileId(0), "A.java".into(), "a\n\nbc\nd\ne\nf".into());
+        for hint in 0..8 {
+            for offset in 0..=file.text().len() as u32 {
+                let offset = TextSize::from(offset);
+                assert_eq!(file.line_index_near(offset, hint), file.line_index(offset));
+            }
+        }
+    }
 
     #[test]
     fn java_line_terminators() {

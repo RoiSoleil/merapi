@@ -1490,6 +1490,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.case_label_uses.push((id, v.pos));
         } else if !matches!(v.kind, crate::ir::ExprKind::Const) {
             self.case_label_refs.push(v.clone());
+            self.cx.label_refs.set(true);
         }
         if v.is_error() || matches!(label_ty, Type::Error) {
             return None;

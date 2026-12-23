@@ -374,6 +374,7 @@ fn generate_class(
         refs.visit(&mut cb.pool, value, &mut const_refs);
     }
     let prunes = unit.pruned_refs
+        || unit.label_refs
         || unit
             .constant_inits
             .iter()

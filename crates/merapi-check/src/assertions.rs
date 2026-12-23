@@ -55,6 +55,7 @@ impl Sources {
             initializers: Vec::new(),
             constant_inits: Vec::new(),
             pruned_refs: true,
+            label_refs: false,
             lower_accesses: Vec::new(),
             init_order: Vec::new(),
             uses_assert: true,

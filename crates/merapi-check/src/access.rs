@@ -404,9 +404,6 @@ impl Scan<'_> {
             self.prunes =
                 crate::lower::may_prune(e, self.current, Some(self.env.nest), !self.env.private);
         }
-        if let ExprKind::Switch(sw) = &e.kind {
-            self.labels(sw);
-        }
         if let ExprKind::Invoke { method, .. } = &e.kind
             && let Some(&(code, pos)) =
                 self.env
@@ -672,19 +669,12 @@ impl Scan<'_> {
     }
 
     fn stmt(&mut self, s: &Stmt) {
-        if let StmtKind::Switch(sw) = &s.kind {
-            self.labels(sw);
-        }
         for part in s.parts() {
             match part {
                 crate::walk::Part::Expr(e) => self.expr(e),
                 crate::walk::Part::Stmt(st) => self.stmt(st),
             }
         }
-    }
-
-    fn labels(&mut self, sw: &SwitchStmt) {
-        self.prunes |= sw.cases.iter().any(|c| !c.label_refs.is_empty());
     }
 }
 
