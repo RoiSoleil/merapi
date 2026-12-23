@@ -273,6 +273,18 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             Some(p) => p.clone(),
             None => return e,
         };
+        if let ExprKind::CompoundAssign { target: field, .. } = &e.kind
+            && self.needs_checkcast(&field.ty, &target)
+            && !target
+                .class_id()
+                .is_some_and(|c| self.types.is_interface(c))
+            && self.assignable(&e.ty, &target)
+        {
+            let pos = e.pos;
+            let mut out = Expr::new(ExprKind::CheckCast(Box::new(e)), target, pos);
+            out.literal = true;
+            return out;
+        }
         self.retype(e, target)
     }
 
@@ -521,7 +533,9 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 let string = types.syms.string_type();
                 for p in parts.iter_mut() {
                     let v = take(p);
-                    let pt = types.syms.is_string(&v.ty).then_some(&string);
+                    let pt = (types.syms.is_string(&v.ty)
+                        && !matches!(v.kind, ExprKind::CompoundAssign { .. }))
+                    .then_some(&string);
                     *p = self.expr(v, pt);
                 }
                 e.ty = string;
@@ -549,8 +563,10 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 let view = self.erase(&t.ty);
                 **target = self.lvalue(t);
                 let string = types.syms.string_type();
-                let pt = (*operand == Operand::String && types.syms.is_string(&value.ty))
-                    .then_some(&string);
+                let pt = (*operand == Operand::String
+                    && types.syms.is_string(&value.ty)
+                    && !matches!(value.kind, ExprKind::CompoundAssign { .. }))
+                .then_some(&string);
                 self.sub(value, pt);
                 e.ty = view;
             }

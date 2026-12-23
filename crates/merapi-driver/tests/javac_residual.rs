@@ -402,3 +402,67 @@ fn protected_members_stay_inaccessible_to_method_references_in_anonymous_classes
         assert!(text.contains(at), "{text}");
     }
 }
+
+#[test]
+fn string_appends_to_generic_fields_through_access_methods_link() {
+    let work = tempfile::tempdir().unwrap();
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let files = [
+        (
+            "p/B.java",
+            "package p;\npublic class B<T> { protected T t; }\n",
+        ),
+        (
+            "q/M.java",
+            "package q;\n\
+             public class M extends p.B<String> {\n\
+             \x20 static class P<T> { private T t; }\n\
+             \x20 class N {\n\
+             \x20   String f() { return t += \"b\"; }\n\
+             \x20   int g() { return (t += \"c\").length(); }\n\
+             \x20   String h() { String s = t += (t += \"a\"); return s; }\n\
+             \x20   String i() { return (String) (t += \"d\"); }\n\
+             \x20   String j(P<String> p) { p.t += \"e\"; return p.t += \"f\" + (p.t += \"g\"); }\n\
+             \x20 }\n\
+             \x20 public static void main(String[] a) {\n\
+             \x20   N n = new M().new N();\n\
+             \x20   System.out.print(n.f() + n.g() + n.h() + n.i() + n.j(new P<>()));\n\
+             \x20 }\n\
+             }\n",
+        ),
+    ];
+    for (name, text) in files {
+        let path = work.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    for mode in ["--mode=javac", "--mode=ecj"] {
+        for release in ["8", "17"] {
+            let out = work.path().join(format!("{mode}{release}"));
+            std::fs::create_dir(&out).unwrap();
+            let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+                .current_dir(work.path())
+                .env("JAVA_HOME", &jdk.home)
+                .args([mode, "-nowarn", "--release", release, "-d"])
+                .arg(&out)
+                .args(files.map(|(name, _)| name))
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let run = Command::new(jdk.home.join("bin/java"))
+                .args(["-Xverify:all", "-cp"])
+                .arg(&out)
+                .arg("q.M")
+                .output()
+                .unwrap();
+            assert_eq!(
+                String::from_utf8_lossy(&run.stdout),
+                "nullb6nullbcnullbcanullbcnullbcadnullefnulleg",
+                "{run:?}"
+            );
+        }
+    }
+}

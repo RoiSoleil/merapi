@@ -1159,7 +1159,7 @@ impl Rewrite<'_> {
                         let mut args = recv;
                         args.push(sum);
                         let update = self.invoke(k.at(pos, 0), ASSIGN, args, fty, pos);
-                        keep_annos(seq(store, as_view(update)), annos)
+                        keep_annos(seq(store, update), annos)
                     }
                     Some(k)
                         if matches!(view, View::Boxed(_) | View::Erased(Some(_)))
@@ -1321,7 +1321,13 @@ impl Rewrite<'_> {
                     annos,
                     literal: e.literal,
                 };
+                let appended = out.literal
+                    && matches!(&out.kind, ExprKind::CheckCast(v)
+                        if matches!(v.kind, ExprKind::CompoundAssign { .. }));
                 self.inner(&mut out);
+                if appended && let ExprKind::CheckCast(v) = &out.kind {
+                    out.literal = v.ty == out.ty;
+                }
                 out
             }
         }
