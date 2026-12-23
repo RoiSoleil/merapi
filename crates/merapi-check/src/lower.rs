@@ -22,6 +22,7 @@ struct Nest {
     free: Vec<Option<Vec<Free>>>,
     visiting: FxHashSet<usize>,
     legacy: Vec<Option<(TextSize, Free)>>,
+    through_outer: Option<Vec<Option<usize>>>,
 }
 
 impl Nest {
@@ -35,6 +36,16 @@ impl Nest {
                 None => return false,
             }
         }
+    }
+
+    fn held_by_outer(&self, c: usize, frame: u32) -> bool {
+        let Some(instance_outer) = &self.through_outer else {
+            return false;
+        };
+        let (Some(outer), Some(owner)) = (instance_outer[c], self.frame_owner.get(&frame)) else {
+            return false;
+        };
+        outer != *owner && self.within(outer, *owner)
     }
 
     fn free_vars(&mut self, units: &[ClassUnit], c: usize) -> Vec<Free> {
@@ -57,7 +68,7 @@ impl Nest {
                         .frame_owner
                         .get(frame)
                         .is_some_and(|&o| self.within(o, c));
-                    if !inside {
+                    if !inside && !self.held_by_outer(c, *frame) {
                         seq += 1;
                         found.push((
                             e.pos,
@@ -420,7 +431,7 @@ impl Rewriter<'_> {
     }
 
     fn captured(
-        &self,
+        &mut self,
         ctx: &Ctx<'_>,
         frame: u32,
         local: LocalId,
@@ -451,15 +462,47 @@ impl Rewriter<'_> {
                 ty.clone(),
                 pos,
             ),
-            None => Expr::new(ExprKind::Local(local), ty.clone(), pos),
+            None => self.captured_by_outer(ctx, frame, local, ty, pos),
         }
+    }
+
+    fn captured_by_outer(
+        &mut self,
+        ctx: &Ctx<'_>,
+        frame: u32,
+        local: LocalId,
+        ty: &Type,
+        pos: TextSize,
+    ) -> Expr {
+        let mut cur = self.outer[ctx.class];
+        while let Some(o) = cur {
+            if let Some(field) = self.captured[o]
+                .iter()
+                .find(|c| c.frame == frame && c.local == local)
+                .map(|c| c.field)
+            {
+                let receiver = self.outer_this(ctx, self.classes[o], pos);
+                return Expr::new(
+                    ExprKind::Field {
+                        receiver: Box::new(receiver),
+                        field,
+                        named: false,
+                        inline: None,
+                    },
+                    ty.clone(),
+                    pos,
+                );
+            }
+            cur = self.outer[o];
+        }
+        Expr::new(ExprKind::Local(local), ty.clone(), pos)
     }
 
     fn captured_args(&mut self, ctx: &Ctx<'_>, class: ClassId, pos: TextSize) -> Vec<Expr> {
         let Some(&d) = self.index.get(&class) else {
             return Vec::new();
         };
-        let vars = &self.captured[d];
+        let vars = self.captured[d].clone();
         vars.iter()
             .map(|v| self.captured(ctx, v.frame, v.local, &v.ty, pos))
             .collect()
@@ -2067,6 +2110,13 @@ pub fn lower_nest(
         free: vec![None; units.len()],
         visiting: FxHashSet::default(),
         legacy: legacy_capture,
+        through_outer: (javac < crate::lambda_to_method::LOWER_BEFORE_LAMBDAS_SINCE && !ecj).then(
+            || {
+                (0..units.len())
+                    .map(|c| instance_outer[c].filter(|_| units[c].nest.has_outer_this))
+                    .collect()
+            },
+        ),
     };
     let mut captured: Vec<Vec<CapturedVar>> = Vec::with_capacity(units.len());
     for c in 0..units.len() {
