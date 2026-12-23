@@ -134,7 +134,22 @@ impl Fingerprint {
         })
     }
 
-    pub(crate) fn of_file(file: &File, metadata: &std::fs::Metadata) -> Option<Fingerprint> {
+    pub fn file_id(&self) -> (u64, [u8; 16]) {
+        #[cfg(unix)]
+        {
+            (self.dev, u128::from(self.ino).to_ne_bytes())
+        }
+        #[cfg(windows)]
+        {
+            (self.identity.volume, self.identity.id)
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            (0, [0; 16])
+        }
+    }
+
+    pub fn of_file(file: &File, metadata: &std::fs::Metadata) -> Option<Fingerprint> {
         #[cfg(unix)]
         {
             let _ = file;

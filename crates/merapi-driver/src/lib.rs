@@ -624,6 +624,8 @@ fn compile(
         let _ = write!(out.stderr, "{}", emitter.emit(&diagnostic, sources));
         return ExitCode::CommandLine;
     }
+    let unique =
+        options.modules.module.is_none() && options.mode != Mode::Ecj && options.sources.len() > 1;
     let paths = if let Some(list) = &options.modules.module {
         match modules::module_sources(options, list) {
             Ok(found) => found,
@@ -632,12 +634,12 @@ fn compile(
                 return ExitCode::CommandLine;
             }
         }
-    } else if options.mode != Mode::Ecj && options.sources.len() > 1 {
-        let mut unique = std::collections::HashSet::new();
+    } else if unique {
+        let mut seen = std::collections::HashSet::new();
         options
             .sources
             .iter()
-            .filter(|path| unique.insert(crate::pipeline::canonical(path)))
+            .filter(|path| seen.insert(path.as_os_str()))
             .cloned()
             .collect()
     } else {
@@ -653,19 +655,42 @@ fn compile(
         return ExitCode::CommandLine;
     }
     pipeline::build_pool(options);
+    let decode = |read: std::io::Result<Vec<u8>>| {
+        read.map(|bytes| charset.decode_source(&bytes).map_err(|e| (bytes, e)))
+    };
     let loaded: Vec<_> = {
         use rayon::prelude::*;
-        paths
-            .par_iter()
+        let mut loaded: Vec<_> = paths
+            .into_par_iter()
             .map(|path| {
-                std::fs::read(path)
-                    .map(|bytes| charset.decode_source(&bytes).map_err(|e| (bytes, e)))
+                let (read, id) = if unique {
+                    read_identified(&path)
+                } else {
+                    (Some(std::fs::read(&path)), None)
+                };
+                (path, read.map(decode), id)
+            })
+            .collect();
+        let mut ids = std::collections::HashSet::new();
+        if unique
+            && !loaded
+                .iter()
+                .all(|(_, _, id)| id.is_some_and(|id| ids.insert(id)))
+        {
+            let mut canonical = std::collections::HashSet::new();
+            loaded.retain(|(path, _, _)| canonical.insert(crate::pipeline::canonical(path)));
+        }
+        loaded
+            .into_par_iter()
+            .map(|(path, read, _)| {
+                let read = read.unwrap_or_else(|| decode(std::fs::read(&path)));
+                (path, read)
             })
             .collect()
     };
     let mut status = ExitCode::Ok;
-    let mut files = Vec::with_capacity(paths.len());
-    for (path, read) in paths.into_iter().zip(loaded) {
+    let mut files = Vec::with_capacity(loaded.len());
+    for (path, read) in loaded {
         let diagnostic = match read {
             Ok(decoded) => match decoded {
                 Ok(text) => {
@@ -714,6 +739,27 @@ fn compile(
         return status;
     }
     pipeline::compile(options, &files, sources, emitter, out, charset)
+}
+
+type FileId = (u64, [u8; 16]);
+
+fn read_identified(path: &std::path::Path) -> (Option<std::io::Result<Vec<u8>>>, Option<FileId>) {
+    #[cfg(unix)]
+    if std::fs::metadata(path).is_ok_and(|metadata| !metadata.is_file()) {
+        return (None, None);
+    }
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) => return (Some(Err(error)), None),
+    };
+    let id = file
+        .metadata()
+        .ok()
+        .and_then(|metadata| merapi_jimage::Fingerprint::of_file(&file, &metadata))
+        .map(|fingerprint| fingerprint.file_id());
+    let mut bytes = Vec::new();
+    let read = std::io::Read::read_to_end(&mut file, &mut bytes).map(|_| bytes);
+    (Some(read), id)
 }
 
 pub fn main_with_std(program: &str, args: Vec<String>) -> i32 {
