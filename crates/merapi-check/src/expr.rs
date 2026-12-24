@@ -7640,8 +7640,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let elem = self.resolve_type_node(&elem_node);
         let check_raw = !self.cx.sources.options.ecj.active;
         self.validate_type(&elem_node, &elem, check_raw);
-        self.expr_type_annotations(elem_node.syntax());
-        let creation_annos = self.expr_type_annotations(node);
+        let creation_annos = self.array_creation_annotations(node, elem_node.syntax());
         let elem_annos: Vec<_> = self
             .collect_type_annos(node, &elem_node, &elem)
             .into_iter()

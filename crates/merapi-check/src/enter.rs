@@ -2736,6 +2736,7 @@ impl Sources {
                 .collect(),
             static_ctx: false,
             header: false,
+            hidden_body: None,
         }
     }
 
@@ -7997,6 +7998,7 @@ pub struct TypeScope<'a> {
     pub vars: Vec<(Symbol, TypeVarId, bool)>,
     pub static_ctx: bool,
     pub header: bool,
+    pub(crate) hidden_body: Option<TextRange>,
 }
 
 struct LocalCx<'a> {
@@ -9709,6 +9711,10 @@ impl TypeScope<'_> {
         let mut prev = node.clone();
         for anc in node.ancestors().skip(1) {
             match anc.kind() {
+                BLOCK | SWITCH_GROUP | SWITCH_RULE
+                    if self
+                        .hidden_body
+                        .is_some_and(|b| b.contains_range(anc.text_range())) => {}
                 BLOCK | SWITCH_GROUP | SWITCH_RULE => {
                     let before = prev.text_range();
                     let mut offset = anc.text_range().start();

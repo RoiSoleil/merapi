@@ -427,6 +427,7 @@ basic/try-catch
 basic/try-finally
 basic/try-with-resources
 basic/twr-captured-resource
+basic/type-annotation-values-see-fields
 basic/type-annotations
 basic/type-annotations-catch
 basic/type-annotations-complex-paths
@@ -1204,6 +1205,7 @@ errors/thrown-inference
 errors/throws-not-throwable
 errors/top-level-enum-record-modifiers
 errors/twr-effectively-final
+errors/type-annotation-values-hide-locals
 errors/type-annotations-in-expressions
 errors/type-import-on-demand-skips-inherited-types
 errors/type-qualified-this-of-variable

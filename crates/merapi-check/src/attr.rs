@@ -705,7 +705,13 @@ impl<'a, 'c> Attr<'a, 'c> {
     pub(crate) fn lookup_local(&self, name: Symbol) -> Option<LocalId> {
         for scope in self.scopes.iter().rev() {
             for &id in scope.iter().rev() {
-                if self.locals[id.index()].name == name {
+                let local = &self.locals[id.index()];
+                if local.name == name
+                    && !self
+                        .scope
+                        .hidden_body
+                        .is_some_and(|b| b.contains_inclusive(local.pos))
+                {
                     return Some(id);
                 }
             }

@@ -1494,6 +1494,13 @@ impl Attr<'_, '_> {
         let mark = self.diags.len();
         let queues = snapshot_queues();
         let mut out = Vec::new();
+        let saved = self.scope.hidden_body;
+        if !matches!(
+            parent.kind(),
+            LOCAL_VAR_DECL | RESOURCE | CATCH_PARAMETER | TYPE_PATTERN | PARAMETER
+        ) {
+            self.hide_body_names(ty.syntax());
+        }
         if !preceding.is_empty() {
             let mut path = base.clone();
             path.extend(std::iter::repeat_n((0u8, 0u8), type_dims));
@@ -1506,6 +1513,7 @@ impl Attr<'_, '_> {
         let preceding_len = out.len();
         let stripped = strip_arrays(resolved, base.len());
         self.inner_type_annotations(ty, &stripped, base, &mut out);
+        self.scope.hidden_body = saved;
         let mut kept: Vec<Diagnostic> = self
             .diags
             .drain(mark..)
@@ -2028,6 +2036,8 @@ impl Attr<'_, '_> {
         }
         let mark = self.diags.len();
         let mut out = Vec::new();
+        let saved = self.scope.hidden_body;
+        self.hide_body_names(node);
         match ast::Type::cast(node.clone()) {
             Some(t) => {
                 let saved = self.no_static_fallback;
@@ -2081,8 +2091,46 @@ impl Attr<'_, '_> {
                 }
             }
         }
+        self.scope.hidden_body = saved;
         self.defer_type_annotation_diags(mark);
         out
+    }
+
+    pub(crate) fn array_creation_annotations(
+        &mut self,
+        node: &SyntaxNode,
+        element: &SyntaxNode,
+    ) -> Vec<PathAnno> {
+        if !green_has_annotation(&node.green()) {
+            return Vec::new();
+        }
+        let start = LATE.with(|d| d.borrow().len());
+        let out = self.expr_type_annotations(node);
+        let middle = LATE.with(|d| d.borrow().len());
+        self.expr_type_annotations(element);
+        LATE.with(|d| d.borrow_mut()[start..].rotate_left(middle - start));
+        out
+    }
+
+    fn hide_body_names(&mut self, node: &SyntaxNode) {
+        if self.syms().ecj {
+            return;
+        }
+        let mut prev = node.clone();
+        for anc in node.ancestors().skip(1) {
+            match anc.kind() {
+                METHOD_DECL
+                | CONSTRUCTOR_DECL
+                | COMPACT_CONSTRUCTOR_DECL
+                | INITIALIZER
+                | FIELD_DECL => {
+                    self.scope.hidden_body = Some(prev.text_range());
+                    return;
+                }
+                CLASS_BODY | ENUM_BODY | COMPILATION_UNIT => return,
+                _ => prev = anc,
+            }
+        }
     }
 
     pub(crate) fn defer_type_annotation_diags(&mut self, mark: usize) {
@@ -2679,8 +2727,13 @@ fn collect_annotations(
             (Some(s), _) => (s.clone(), TypeTarget::Supertype(u16::MAX)),
             _ => (Type::Error, TypeTarget::Supertype(u16::MAX)),
         };
+        let saved = attr.scope.hidden_body;
+        if sources.options.javac >= 26 {
+            attr.hide_body_names(ct.syntax());
+        }
         let t = ast::Type::ClassType(ct);
         let found = cx.inner(attr, Some(&t), &st, 0, target);
+        attr.scope.hidden_body = saved;
         out.class_types.extend(found);
     }
     if is_annotation && let Some(ast::TypeDecl::AnnotationTypeDecl(d)) = &decl {

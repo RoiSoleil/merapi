@@ -2308,6 +2308,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             {
                 let code = if ctor { 0x45 } else { 0x46 };
                 let start = mref_annos.len();
+                if !self.syms().ecj {
+                    self.expr_type_annotations(qual_ty.syntax());
+                }
                 mref_annos.extend(
                     self.collect_type_annos(m.syntax(), &qual_ty, q.ty())
                         .into_iter()
