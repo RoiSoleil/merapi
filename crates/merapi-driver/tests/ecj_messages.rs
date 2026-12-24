@@ -9705,36 +9705,24 @@ fn ecj_lambda_parameter_type_mismatched_reports_like_ecj() {
 }
 
 #[test]
-fn ecj_mixed_var_and_void_lambda_parameters_keep_void_binding() {
+fn ecj_mixed_var_and_void_lambda_parameters_stop_the_lambda() {
     let cases: [(&str, &str, Vec<String>); 3] = [
         (
             "interface F { void m(String a, String b); }\nclass X { F v = (void a, var b) -> { a.toString(); }; }\n",
             "a",
-            vec![
-                "'var' cannot be mixed with non-var parameters".to_string(),
-                "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {a}".to_string(),
-                "This lambda expression refers to the missing type var".to_string(),
-                "var cannot be resolved to a type".to_string(),
-            ],
+            vec!["'var' cannot be mixed with non-var parameters".to_string()],
         ),
         (
             "interface F { void m(String a, String b); }\nclass X { F v = (var a, void b) -> { b.toString(); }; }\n",
             "b",
-            vec![
-                "'var' cannot be mixed with non-var parameters".to_string(),
-                "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {b}".to_string(),
-                "This lambda expression refers to the missing type var".to_string(),
-                "var cannot be resolved to a type".to_string(),
-            ],
+            vec!["'var' cannot be mixed with non-var parameters".to_string()],
         ),
         (
             "interface F { void m(String a, String b); }\nclass X { F v = (void[] a, var b) -> { Object o = a; }; }\n",
             "a",
             vec![
-                "'var' cannot be mixed with non-var parameters".to_string(),
-                "This lambda expression refers to the missing type var".to_string(),
                 "void[] is an invalid type".to_string(),
-                "var cannot be resolved to a type".to_string(),
+                "'var' cannot be mixed with non-var parameters".to_string(),
             ],
         ),
     ];

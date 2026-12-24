@@ -678,7 +678,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let inner = owned.as_ref().unwrap_or(a);
             let mut poly_call = false;
             match inner {
-                ast::Expr::LambdaExpr(l) => {
+                ast::Expr::LambdaExpr(l) if self.ecj_mixed_var_param(l).is_none() => {
                     let pos = crate::attr::start(a.syntax());
                     let placeholder = Expr::new(ExprKind::Error, Type::Error, pos);
                     return (placeholder, self.lambda_arg(l), Some(a.clone()));

@@ -3502,7 +3502,12 @@ pub(crate) fn formal_parameters(
                             lambda_failed = true;
                             let with_var =
                                 current == LambdaParamKind::Var || kind == LambdaParamKind::Var;
-                            if !with_var || p.source_level == 0 || p.source_level >= 11 {
+                            let typed = current != LambdaParamKind::Implicit
+                                && kind != LambdaParamKind::Implicit;
+                            if !with_var
+                                || (p.source_level == 0 || p.source_level >= 11)
+                                    && !(p.ecj && typed)
+                            {
                                 lambda_error = Some(lambda_mix_fragment(current, kind));
                             }
                         }

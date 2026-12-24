@@ -885,13 +885,6 @@ impl<'a, 'c> Attr<'a, 'c> {
         let node = l.syntax();
         let lambda_pos = start(node);
         self.scopes.push(Vec::new());
-        let mixed_var = self.syms().ecj
-            && l.parameters().iter().any(|p| {
-                matches!(p.ty(), Some(ast::Type::ClassType(c)) if crate::attr::is_var(&c))
-            })
-            && l.parameters().iter().any(|p| {
-                matches!(p.ty(), Some(t) if !matches!(&t, ast::Type::ClassType(c) if crate::attr::is_var(c)))
-            });
         let saved_lambda_start = self.lambda_start.replace(self.locals.len());
         self.lambda_params = true;
         let mut params = Vec::new();
@@ -997,7 +990,6 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
             }
             let ecj_void = self.syms().ecj
-                && !mixed_var
                 && matches!(p.ty(), Some(t) if !matches!(&t, ast::Type::ClassType(c) if crate::attr::is_var(c)))
                 && crate::enter::void_rooted(&ty);
             let id = self.declare_local(
@@ -1411,6 +1403,28 @@ impl<'a, 'c> Attr<'a, 'c> {
         let pos = start(node);
         let at = self.span_at(pos, node);
         let at_target = self.lambda_target_span(l, at);
+        if let Some((resolved, name)) = self.ecj_mixed_var_param(l) {
+            if !self.speculative {
+                for p in l.parameters().iter().take(resolved) {
+                    let Some(t) = p.ty() else { continue };
+                    if matches!(&t, ast::Type::ClassType(c) if crate::attr::is_var(c)) {
+                        continue;
+                    }
+                    let ty = self.resolve_type_node(&t);
+                    let array = matches!(ty, Type::Array(_)) || p.dims() > 0 || p.is_varargs();
+                    if array && crate::enter::void_rooted(&ty) {
+                        let at = self.ecj_param_type_span(p, &t);
+                        self.error(messages::VOID_ARRAY_TYPE, at, &[]);
+                    }
+                }
+                self.error(
+                    merapi_syntax::messages::INVALID_LAMBDA_PARAMETER_DECLARATION,
+                    name,
+                    &[],
+                );
+            }
+            return Expr::error(pos);
+        }
         let pt = match pt {
             Some(Type::Error) => return self.recover_lambda(l),
             Some(t) if self.speculative => return Expr::new(ExprKind::Error, t, pos),
@@ -1630,6 +1644,26 @@ impl<'a, 'c> Attr<'a, 'c> {
             info.target,
             pos,
         )
+    }
+
+    pub(crate) fn ecj_mixed_var_param(
+        &self,
+        l: &ast::LambdaExpr,
+    ) -> Option<(usize, merapi_span::Span)> {
+        if !self.syms().ecj || !l.has_explicit_types() {
+            return None;
+        }
+        let params = l.parameters();
+        let vars: Vec<bool> = params
+            .iter()
+            .map(|p| {
+                p.name()?;
+                Some(matches!(p.ty()?, ast::Type::ClassType(c) if crate::attr::is_var(&c)))
+            })
+            .collect::<Option<_>>()?;
+        let i = (1..vars.len()).find(|&i| vars[i] != vars[i - 1])?;
+        let name = params[if vars[i] { i } else { i - 1 }].name()?;
+        Some((i, merapi_span::Span::new(self.cx.file, name.text_range())))
     }
 
     fn recover_lambda(&mut self, l: &ast::LambdaExpr) -> Expr {
