@@ -1239,6 +1239,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             && self.syms().is_string(&cty)
             && !string_literals(e);
         if !string_switch && !int_switch && !(lfdb && same) && !ecj_string {
+            if self.syms().ecj {
+                self.ecj_incompatible_case(&cty, seltype, e.syntax());
+                return;
+            }
             let args = [self.display(&cty), self.display(seltype)];
             self.error(messages::CONSTANT_LABEL_NOT_COMPATIBLE, lat, &args);
             return;
@@ -1303,6 +1307,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.conversion_error(v, &captured).is_none() {
             return true;
         }
+        self.ecj_incompatible_case(&v.ty, &captured, node);
+        false
+    }
+
+    fn ecj_incompatible_case(&mut self, found: &Type, selector: &Type, node: &SyntaxNode) {
         let at = self.span_of(node);
         let anchor = node
             .ancestors()
@@ -1310,12 +1319,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             .and_then(|n| n.children().find(|c| c.kind() == PAREN_EXPR))
             .and_then(ast::ParenExpr::cast)
             .and_then(|p| p.expr())
-            .map_or_else(|| pref(node), |e| pref(e.syntax()));
-        let selector =
-            crate::ecj_spans::anchor_captures(&self.ecj_captured_type(&captured), anchor);
-        let args = [self.ecj_found_display(&v.ty, node), selector];
+            .map_or_else(|| pref(node), |e| start(e.syntax()));
+        let selector = crate::ecj_spans::anchor_captures(&self.ecj_captured_type(selector), anchor);
+        let args = [self.ecj_found_display(found, node), selector];
         self.error(crate::ecj_messages::INCOMPATIBLE_CASE_TYPE, at, &args);
-        false
     }
 
     pub(crate) fn ecj_enum_label(&self, e: &ast::Expr) -> ast::Expr {
@@ -1521,12 +1528,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             if first_is_default_kw {
                 continue;
             }
-            let at = |a: &Self, k: usize| a.span_at(lp[k], node);
+            let at = |a: &Self, k: usize| a.label_span(lp[k], node);
             let kinds: Vec<u8> = self.label_kinds(c, lp);
             if kinds.is_empty() {
                 continue;
             }
+            let with_null = self.syms().ecj && kinds.len() > 1 && kinds.contains(&1);
             match kinds[0] {
+                _ if with_null && !kinds.contains(&2) => {}
                 1 => {
                     if kinds.len() > 1 {
                         if kinds[1] == 3 {
@@ -1555,7 +1564,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             CaseLabel::Pattern(p) => !pattern_has_bindings(p),
                             _ => true,
                         });
-                        if !all_underscore {
+                        if !all_underscore && !with_null {
                             let a = at(self, 1);
                             self.error(messages::FLOWS_THROUGH_FROM_PATTERN, a, &[]);
                         }
@@ -1566,6 +1575,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 break;
                             }
                         }
+                    }
+                }
+            }
+            if with_null {
+                let mut nulls = 0;
+                for (k, kind) in kinds.iter().enumerate() {
+                    nulls += usize::from(*kind == 1);
+                    if k > 0 && nulls == 1 && matches!(kind, 0 | 1) {
+                        let a = at(self, k);
+                        self.error(crate::ecj_messages::NULL_CASE_ONLY_OR_FIRST, a, &[]);
                     }
                 }
             }
@@ -1614,6 +1633,22 @@ impl<'a, 'c> Attr<'a, 'c> {
         c.guard.as_ref().is_some_and(expr)
     }
 
+    fn label_span(&self, pos: TextSize, node: &SyntaxNode) -> merapi_span::Span {
+        let label = self
+            .syms()
+            .ecj
+            .then(|| node.token_at_offset(pos).right_biased())
+            .flatten()
+            .and_then(|t| {
+                t.parent_ancestors()
+                    .find(|n| matches!(n.kind(), CASE_CONSTANT | CASE_PATTERN))
+            });
+        match label {
+            Some(l) => self.span_of(&l),
+            None => self.span_at(pos, node),
+        }
+    }
+
     fn label_kinds(&self, c: &Case, lp: &[TextSize]) -> Vec<u8> {
         let mut out = Vec::new();
         let mut pi = 0;
@@ -1656,7 +1691,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let kinds = self.label_kinds(c, lp);
             let mut pi = 0;
             for (k, kind) in kinds.iter().enumerate() {
-                let at = self.span_at(lp[k], &nodes[ci]);
+                let at = self.label_span(lp[k], &nodes[ci]);
                 if *kind == 3 {
                     seen_default = true;
                     seen_default_label |= matches!(c.pats.first(), Some((CaseLabel::Null, _)));

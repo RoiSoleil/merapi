@@ -210,6 +210,7 @@ fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> O
     }
     if key == messages::INCOMPATIBLE_TYPES
         || key == crate::ecj_messages::INCOMPATIBLE_CASE_TYPE
+        || key == crate::ecj_messages::NULL_CASE_ONLY_OR_FIRST
         || key == crate::ecj_messages::ENUM_SWITCH_CANNOT_TARGET_FIELD
         || key == crate::ecj_messages::ENUM_CONSTANT_IN_PARENTHESES
         || key == messages::PATTERN_OR_ENUM_REQ

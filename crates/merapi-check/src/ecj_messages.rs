@@ -670,6 +670,10 @@ pub const STATIC_REFERENCE_TO_OUTER_LOCAL: MessageKey = ecj(
     "M3202",
     "Cannot make a static reference to the non-static variable {0}",
 );
+pub const NULL_CASE_ONLY_OR_FIRST: MessageKey = ecj(
+    "M3203",
+    "A null case label has to be either the only expression in a case label or the first expression followed only by a default",
+);
 pub const INCOMPATIBLE_CASE_TYPE: MessageKey = ecj(
     "M3199",
     "Case constant of type {0} is incompatible with switch selector type {1}",

@@ -5563,3 +5563,194 @@ fn method_type_variables_and_local_classes_like_ecj() {
         verdict("25", &source, accepted);
     }
 }
+
+#[test]
+fn null_and_constant_case_labels_like_ecj() {
+    exact(
+        "25",
+        r#"class C {
+enum E { A, B }
+static final String CS = "x";
+void m(String s, Integer i, E e, Object o) {
+switch (s) { case "a", null -> { } default -> { } }
+switch (s) { case null, "a" -> { } default -> { } }
+switch (s) { case null, "a", CS -> { } default -> { } }
+switch (s) { case "a", null, "b" -> { } default -> { } }
+switch (s) { case "a", null: default: }
+switch (i) { case 1, null -> { } default -> { } }
+switch (e) { case A, null -> { } default -> { } }
+switch (e) { case E.A, null, B -> { } default -> { } }
+switch (s) { case null, null -> { } default -> { } }
+switch (o) { case null, String t -> { } default -> { } }
+switch (o) { case String t, null -> { } default -> { } }
+switch (s) { case null, default, "a" -> { } }
+}
+}
+"#,
+        &[
+            (
+                5,
+                24,
+                r#"null"#,
+                r#"A null case label has to be either the only expression in a case label or the first expression followed only by a default"#,
+            ),
+            (
+                6,
+                25,
+                r#""a""#,
+                r#"A null case label has to be either the only expression in a case label or the first expression followed only by a default"#,
+            ),
+            (
+                7,
+                25,
+                r#""a""#,
+                r#"A null case label has to be either the only expression in a case label or the first expression followed only by a default"#,
+            ),
+            (
+                7,
+                30,
+                r#"CS"#,
+                r#"A null case label has to be either the only expression in a case label or the first expression followed only by a default"#,
+            ),
+            (
+                8,
+                24,
+                r#"null"#,
+                r#"A null case label has to be either the only expression in a case label or the first expression followed only by a default"#,
+            ),
+            (
+                8,
+                30,
+                r#""b""#,
+                r#"A null case label has to be either the only expression in a case label or the first expression followed only by a default"#,
+            ),
+            (
+                9,
+                24,
+                r#"null"#,
+                r#"A null case label has to be either the only expression in a case label or the first expression followed only by a default"#,
+            ),
+            (
+                10,
+                22,
+                r#"null"#,
+                r#"A null case label has to be either the only expression in a case label or the first expression followed only by a default"#,
+            ),
+            (
+                11,
+                22,
+                r#"null"#,
+                r#"A null case label has to be either the only expression in a case label or the first expression followed only by a default"#,
+            ),
+            (
+                12,
+                24,
+                r#"null"#,
+                r#"A null case label has to be either the only expression in a case label or the first expression followed only by a default"#,
+            ),
+            (
+                12,
+                30,
+                r#"B"#,
+                r#"A null case label has to be either the only expression in a case label or the first expression followed only by a default"#,
+            ),
+            (13, 25, r#"null"#, r#"Duplicate case"#),
+            (
+                14,
+                25,
+                r#"String t"#,
+                r#"Cannot mix pattern with other case labels"#,
+            ),
+            (
+                15,
+                29,
+                r#"null"#,
+                r#"Cannot mix pattern with other case labels"#,
+            ),
+            (
+                15,
+                29,
+                r#"null"#,
+                r#"A null case label has to be either the only expression in a case label or the first expression followed only by a default"#,
+            ),
+            (
+                16,
+                34,
+                r#""a""#,
+                r#"A null case label has to be either the only expression in a case label or the first expression followed only by a default"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class C {
+static List<? super String> s(int i) { return null; }
+void a(List<? super String> l) { switch (l.get(0)) { case "x": default: } }
+void b(List<? super String> l) { switch (((l.get(0)))) { case "x": default: } }
+void c() { switch (s(1).get(0)) { case "x": default: } }
+void d(List<List<? super String>> l) { switch (l.get(0).get(0)) { case "x": default: } }
+void e(List<? super String> l) { var v = l.get(0); switch (v) { case "x": default: } }
+void f(List<? super String> l) { l.get(0); l.get(1); switch (l.get(0)) { case "x": case "y": default: } }
+void g(List<?> l) { switch (l.get(l.size())) { case 1: default: } }
+void i(Iterator<? extends Number>[] l) { switch (l[0].next()) { case 1: default: } }
+}
+"#,
+        &[
+            (
+                4,
+                59,
+                r#""x""#,
+                r#"Case constant of type String is incompatible with switch selector type capture#1-of ? super String"#,
+            ),
+            (
+                5,
+                63,
+                r#""x""#,
+                r#"Case constant of type String is incompatible with switch selector type capture#2-of ? super String"#,
+            ),
+            (
+                6,
+                40,
+                r#""x""#,
+                r#"Case constant of type String is incompatible with switch selector type capture#3-of ? super String"#,
+            ),
+            (
+                7,
+                72,
+                r#""x""#,
+                r#"Case constant of type String is incompatible with switch selector type capture#4-of ? super String"#,
+            ),
+            (
+                8,
+                70,
+                r#""x""#,
+                r#"Case constant of type String is incompatible with switch selector type Object"#,
+            ),
+            (
+                9,
+                79,
+                r#""x""#,
+                r#"Case constant of type String is incompatible with switch selector type capture#8-of ? super String"#,
+            ),
+            (
+                9,
+                89,
+                r#""y""#,
+                r#"Case constant of type String is incompatible with switch selector type capture#8-of ? super String"#,
+            ),
+            (
+                10,
+                53,
+                r#"1"#,
+                r#"Case constant of type int is incompatible with switch selector type capture#9-of ?"#,
+            ),
+            (
+                11,
+                70,
+                r#"1"#,
+                r#"Case constant of type int is incompatible with switch selector type capture#11-of ? extends Number"#,
+            ),
+        ],
+    );
+}
