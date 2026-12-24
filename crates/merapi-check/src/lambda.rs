@@ -1638,7 +1638,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                                     .map(|n| merapi_span::Span::new(self.cx.file, n.text_range()))
                             })
                             .flatten();
-                        if self.check_accessible_type(ty, at, false) {
+                        if self.check_synthetic_type(ty, at) {
                             *ty = Type::Error;
                         }
                     }

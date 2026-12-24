@@ -633,6 +633,20 @@ impl Attr<'_, '_> {
         }
     }
 
+    pub(crate) fn check_synthetic_type(&mut self, t: &Type, at: Option<Span>) -> bool {
+        match t {
+            Type::Array(e) => self.check_synthetic_type(e, at),
+            Type::Intersection(i) => {
+                let mut found = false;
+                for c in i.explicit_components() {
+                    found |= self.check_synthetic_type(c, at);
+                }
+                found
+            }
+            _ => self.check_accessible_type(t, at, false),
+        }
+    }
+
     pub(crate) fn check_accessible_type(
         &mut self,
         t: &Type,

@@ -1664,7 +1664,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let decl = f.variable();
         if let Some(d) = &decl {
             self.check_annotation_types(d.syntax(), |a| {
-                let var = d.ty().is_some_and(|t| a.is_var_local(&t));
+                let var = a.var_rules() >= 27 && d.ty().is_some_and(|t| a.is_var_local(&t));
                 crate::annotate::DeclKind::Local { var }
             });
         }
@@ -1703,6 +1703,16 @@ impl<'a, 'c> Attr<'a, 'c> {
             None => Type::Error,
         };
         self.settle_lints(type_mark, declarator.as_ref().map(|d| d.syntax()));
+        let mut declared = declared;
+        if self.var_rules() < 27
+            && let Some(t) = decl.as_ref().and_then(|d| d.ty())
+            && self.is_var_local(&t)
+        {
+            let at = (self.cx.sources.options.javac >= 25).then(|| self.span_of(t.syntax()));
+            if self.check_synthetic_type(&declared, at) {
+                declared = Type::Error;
+            }
+        }
         if let Some(d) = &decl
             && let Some(t) = d.ty()
             && self.identity_on()

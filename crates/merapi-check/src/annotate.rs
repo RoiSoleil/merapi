@@ -203,7 +203,7 @@ fn decl_applicable(target: &str, kind: DeclKind) -> bool {
     }
 }
 
-fn type_use_applicable(kind: DeclKind) -> bool {
+fn type_use_applicable(kind: DeclKind, javac: u32) -> bool {
     match kind {
         DeclKind::Type { .. }
         | DeclKind::Field
@@ -213,7 +213,7 @@ fn type_use_applicable(kind: DeclKind) -> bool {
         | DeclKind::Constructor => true,
         DeclKind::Method { void } => !void,
         DeclKind::Local { var } => !var,
-        DeclKind::VarParameter => false,
+        DeclKind::VarParameter => javac < 27,
         DeclKind::Package | DeclKind::Module => false,
     }
 }
@@ -260,6 +260,13 @@ thread_local! {
 }
 
 impl Attr<'_, '_> {
+    pub(crate) fn var_rules(&self) -> u32 {
+        match self.syms().ecj {
+            true => u32::MAX,
+            false => self.cx.sources.options.javac,
+        }
+    }
+
     fn not_applicable_at(
         &self,
         a: &ast::Annotation,
@@ -1050,7 +1057,8 @@ impl Attr<'_, '_> {
             };
             let names = target_set(self.cx, compound.ty);
             let mut is_decl = names.any(|t| decl_applicable(t, kind));
-            let mut is_type = names.any(|t| t == "TYPE_USE") && type_use_applicable(kind);
+            let mut is_type =
+                names.any(|t| t == "TYPE_USE") && type_use_applicable(kind, self.var_rules());
             if !separates(kind) && is_type {
                 is_decl = true;
                 is_type = false;
@@ -1122,8 +1130,9 @@ impl Attr<'_, '_> {
                 let names = target_set(self.cx, container.ty);
                 let c_decl = names.any(|t| decl_applicable(t, kind))
                     || (!separates(kind) && names.any(|t| t == "TYPE_USE"));
-                let c_type =
-                    separates(kind) && names.any(|t| t == "TYPE_USE") && type_use_applicable(kind);
+                let c_type = separates(kind)
+                    && names.any(|t| t == "TYPE_USE")
+                    && type_use_applicable(kind, self.var_rules());
                 if first.is_decl && c_decl {
                     out.decl.push(container.clone());
                 }
@@ -1245,7 +1254,8 @@ impl Attr<'_, '_> {
             }
             None => {
                 let applicable = names.any(|t| decl_applicable(t, kind))
-                    || (names.any(|t| t == "TYPE_USE") && type_use_applicable(kind));
+                    || (names.any(|t| t == "TYPE_USE")
+                        && type_use_applicable(kind, self.var_rules()));
                 if !applicable && kind != DeclKind::RecordComponent {
                     self.error(
                         messages::INVALID_REPEATABLE_ANNOTATION_NOT_APPLICABLE,
