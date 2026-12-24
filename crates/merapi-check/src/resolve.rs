@@ -4213,6 +4213,10 @@ impl Attr<'_, '_> {
                     Pick::Found(m1)
                 };
             }
+            let a_default = a.flags.contains(Flags::DEFAULT);
+            if ecj && !a_abstract && a_default != b.flags.contains(Flags::DEFAULT) {
+                return Pick::Found(if a_default { m2 } else { m1 });
+            }
             if a_abstract && !self.same_declared_erasure(a, b) {
                 return ambiguity(cands, m1, m2);
             }

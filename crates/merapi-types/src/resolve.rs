@@ -3802,6 +3802,10 @@ impl Types<'_> {
             if self.ecj && a1 != a2 && !self.same_erased_params(m1, m2) {
                 return ambiguity();
             }
+            let d1 = f1.contains(Flags::DEFAULT);
+            if self.ecj && !a1 && !a2 && d1 != f2.contains(Flags::DEFAULT) {
+                return Best::Found(if d1 { m2 } else { m1 });
+            }
             if a1 && !a2 {
                 return Best::Found(m2);
             }

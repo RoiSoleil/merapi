@@ -6540,3 +6540,37 @@ fn imports_after_types_like_ecj() {
         ],
     );
 }
+
+#[test]
+fn class_methods_beat_default_methods_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*;
+interface A { default int m() { return 1; } default Object o(List<String> l) { return l; } }
+interface A2 { default int m() { return 2; } }
+class B { public int m() { return 0; } public String o(List<String> l) { return "b"; } }
+class C extends B implements A {
+    <T extends B & A> int t(T t) { return t.m() + t.o(null).length(); }
+    <T extends A & A2> int u(T t) { return t.m(); }
+    String v() { java.util.function.Function<List<String>, String> f = this::o; return o(null) + f.apply(null) + super.o(null); }
+    public static void main(String[] a) { System.out.println(new C().m() + new C().v() + new C().t(new C())); }
+}
+abstract class G<T> { public T g(T t) { return t; } }
+interface GI<T> { default T g(T t) { return null; } }
+class GG extends G<String> implements GI<String> { String z() { return g("a") + this.g("b"); } }
+class GR extends G implements GI { Object z() { return g("a"); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class C {
+    interface A { default int m() { return C.m(this); } }
+    static abstract class B { public int m() { return 0; } }
+    static class D extends B implements A { void test() { D.this.m(); m(); this.m(); A.super.m(); new D().m(); Runnable r = this::m; Runnable s = D.this::m; class In { int z() { return D.this.m() + m(); } } } }
+    static int m(A a) { return 0; }
+}
+"#,
+        &[],
+    );
+}
