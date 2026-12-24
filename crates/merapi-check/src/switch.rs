@@ -199,6 +199,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 display: self.deferred_display(&ast::Expr::SwitchExpr(sw.clone())),
                 bad_branch: None,
                 ecj_error,
+                ecj: self.syms().ecj,
                 constants,
             }))
         });

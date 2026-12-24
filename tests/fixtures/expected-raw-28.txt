@@ -732,6 +732,7 @@ errors/concrete-inheritance-conflict
 errors/condition-types
 errors/conditional-arg-captured-branch
 errors/conditional-arg-most-specific
+errors/conditional-branch-mismatch
 errors/constant-expression-super-qualified
 errors/constant-field-case-label
 errors/ctor-prologue

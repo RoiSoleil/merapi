@@ -1584,6 +1584,7 @@ pub(crate) struct ConditionalArg<'c> {
     pub display: String,
     pub bad_branch: Option<BadBranch>,
     pub ecj_error: bool,
+    pub ecj: bool,
     pub constants: Vec<Option<i32>>,
 }
 
@@ -1643,6 +1644,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             display: self.deferred_display(&ast::Expr::ConditionalExpr(c.clone())),
             bad_branch,
             ecj_error,
+            ecj: self.syms().ecj,
             constants: constants.to_vec(),
         })))
     }
@@ -1861,11 +1863,14 @@ impl ConditionalArg<'_> {
             && constant_assignable(cx, self.constants.get(i).copied().flatten(), formal)
     }
 
-    fn at_branch(&self, i: usize, d: MethodCheckDetail) -> MethodCheckDetail {
+    fn at_branch(&self, i: usize, d: MethodCheckDetail, structural: bool) -> MethodCheckDetail {
         let standalone = matches!(self.branches.get(i), Some(ArgType::Standalone(_)));
         match (d.position(), self.positions.get(i)) {
             (None, Some(&pos)) if standalone => {
                 MethodCheckDetail::functional_with(pos, self.wrapper, d)
+            }
+            (own, Some(&pos)) if !self.ecj && !structural => {
+                MethodCheckDetail::functional_with(own.unwrap_or(pos), self.wrapper, d)
             }
             _ => d,
         }
@@ -2049,7 +2054,7 @@ impl<'c> DeferredArg<'c> for ConditionalArg<'c> {
                 } else {
                     d.check(cx, formal, &mut PendingNodes::default())
                 }
-                .map_err(|e| self.at_branch(i, e))?;
+                .map_err(|e| self.at_branch(i, e, true))?;
             }
         }
         Ok(())
@@ -2067,7 +2072,7 @@ impl<'c> DeferredArg<'c> for ConditionalArg<'c> {
                     continue;
                 }
                 cx.check_nested(b, formal, pending)
-                    .map_err(|d| self.at_branch(i, d))?;
+                    .map_err(|d| self.at_branch(i, d, false))?;
             }
             return Ok(());
         }
@@ -2075,7 +2080,7 @@ impl<'c> DeferredArg<'c> for ConditionalArg<'c> {
         for (i, b) in self.branches.iter().enumerate() {
             let checked = cx
                 .check_nested(b, formal, pending)
-                .map_err(|d| self.at_branch(i, d));
+                .map_err(|d| self.at_branch(i, d, false));
             if first.is_ok() {
                 first = checked;
             }
@@ -2093,7 +2098,7 @@ impl<'c> DeferredArg<'c> for ConditionalArg<'c> {
         for (i, b) in self.branches.iter().enumerate() {
             thrown.extend(
                 cx.check_nested_thrown(b, formal, pending)
-                    .map_err(|e| self.at_branch(i, e))?,
+                    .map_err(|e| self.at_branch(i, e, false))?,
             );
         }
         Ok(thrown)
@@ -2110,7 +2115,7 @@ impl<'c> DeferredArg<'c> for ConditionalArg<'c> {
             let at = self.keys.get(i).copied().unwrap_or(u32::MAX);
             let nested = cx
                 .check_nested_thrown_at(b, formal, at, pending)
-                .map_err(|e| self.at_branch(i, e))?;
+                .map_err(|e| self.at_branch(i, e, false))?;
             let merged: Vec<Type> = nested.iter().flat_map(|(_, ts)| ts.clone()).collect();
             thrown.extend(
                 nested
