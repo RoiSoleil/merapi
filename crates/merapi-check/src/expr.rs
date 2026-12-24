@@ -2336,12 +2336,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         for d in &mut region {
             d.region = true;
         }
+        let source = self.lambda_var_source();
         if let Some(keep) = keep {
             for d in &mut region {
                 d.recovered = d.primary.as_ref().is_some_and(|l| {
                     l.span.file == file
                         && keep.text_range().contains_range(l.span.range)
-                        && Self::recovered_arg_diag(keep, l.span.range)
+                        && Self::recovered_arg_diag(keep, l.span.range, source)
                 });
             }
         }
@@ -2364,7 +2365,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.last_missing = result.map(|pos| (pos, index, span));
     }
 
-    fn recovered_arg_diag(args: &SyntaxNode, range: TextRange) -> bool {
+    fn recovered_arg_diag(args: &SyntaxNode, range: TextRange, source: u32) -> bool {
         let start = match args.covering_element(range) {
             rowan::NodeOrToken::Node(n) => n,
             rowan::NodeOrToken::Token(t) => match t.parent() {
@@ -2377,7 +2378,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let Some(lambda) = ast::LambdaExpr::cast(n.clone()) else {
                 continue;
             };
-            if !crate::lambda::is_implicit(&lambda) {
+            if !crate::lambda::is_implicit(&lambda, source) {
                 continue;
             }
             let unit = match i {

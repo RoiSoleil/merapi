@@ -423,12 +423,12 @@ pub fn anon_constructor(
     (unit, attr.diags)
 }
 
-fn in_explicit_lambda_argument(node: &SyntaxNode) -> bool {
+fn in_explicit_lambda_argument(node: &SyntaxNode, source: u32) -> bool {
     node.ancestors().skip(1).any(|anc| {
         let Some(lambda) = ast::LambdaExpr::cast(anc.clone()) else {
             return false;
         };
-        if crate::lambda::is_implicit(&lambda) {
+        if crate::lambda::is_implicit(&lambda, source) {
             return false;
         }
         let mut arg = anc;
@@ -2008,7 +2008,7 @@ impl<'a> Attr<'a, '_> {
             let speculative_site = problems
                 .iter()
                 .any(|p| matches!(p, merapi_model::SupertypeProblem::Bad(_)))
-                && in_explicit_lambda_argument(node);
+                && in_explicit_lambda_argument(node, self.lambda_var_source());
             if !emitted_bad {
                 for problem in problems {
                     match problem {

@@ -847,7 +847,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let all_var = params
             .iter()
-            .all(|p| matches!(p.ty(), Some(ast::Type::ClassType(c)) if crate::attr::is_var(&c)));
+            .all(|p| matches!(p.ty(), Some(ast::Type::ClassType(c)) if self.is_lambda_var(&c)));
         if all_var {
             return None;
         }
@@ -906,8 +906,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             let mut decl_annos = Vec::new();
             if !speculative {
                 let var = p.ty().is_none_or(|t| {
-                    matches!(&t, ast::Type::ClassType(c) if c.qualifier().is_none()
-                        && c.name().is_some_and(|n| n.text() == "var"))
+                    self.lambda_var_source() >= 10
+                        && matches!(&t, ast::Type::ClassType(c) if c.qualifier().is_none()
+                            && c.name().is_some_and(|n| n.text() == "var"))
                 });
                 let shown = ast::token_name(&tok).to_string();
                 let explicit = if var { None } else { p.ty() };
@@ -990,7 +991,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
             }
             let ecj_void = self.syms().ecj
-                && matches!(p.ty(), Some(t) if !matches!(&t, ast::Type::ClassType(c) if crate::attr::is_var(c)))
+                && matches!(p.ty(), Some(t) if !matches!(&t, ast::Type::ClassType(c) if self.is_lambda_var(c)))
                 && crate::enter::void_rooted(&ty);
             let id = self.declare_local(
                 name,
@@ -1403,11 +1404,22 @@ impl<'a, 'c> Attr<'a, 'c> {
         let pos = start(node);
         let at = self.span_at(pos, node);
         let at_target = self.lambda_target_span(l, at);
-        if let Some((resolved, name)) = self.ecj_mixed_var_param(l) {
+        let mixed = self.ecj_mixed_var_param(l);
+        if self.syms().ecj && self.cx.sources.options.source < 10 && !self.speculative {
+            let count = mixed.map_or(usize::MAX, |(resolved, _)| resolved);
+            for p in l.parameters().iter().take(count) {
+                if let Some(t) = p.ty()
+                    && matches!(&t, ast::Type::ClassType(c) if self.is_lambda_var(c))
+                {
+                    self.resolve_type_node(&t);
+                }
+            }
+        }
+        if let Some((resolved, name)) = mixed {
             if !self.speculative {
                 for p in l.parameters().iter().take(resolved) {
                     let Some(t) = p.ty() else { continue };
-                    if matches!(&t, ast::Type::ClassType(c) if crate::attr::is_var(c)) {
+                    if matches!(&t, ast::Type::ClassType(c) if self.is_lambda_var(c)) {
                         if name.is_none() {
                             let at = self.span_of(t.syntax());
                             self.error(messages::VAR_NOT_ALLOWED_HERE, at, &[]);
@@ -1648,13 +1660,24 @@ impl<'a, 'c> Attr<'a, 'c> {
                 expression: body.expression,
                 can_complete_normally: body.can_complete,
                 from_method_ref: false,
-                implicit_params: is_implicit(l),
+                implicit_params: is_implicit(l, self.lambda_var_source()),
                 locals: (first_local, last_local),
                 extra: Vec::new(),
             })),
             info.target,
             pos,
         )
+    }
+
+    pub(crate) fn lambda_var_source(&self) -> u32 {
+        match self.syms().ecj {
+            true => u32::MAX,
+            false => self.cx.sources.options.source,
+        }
+    }
+
+    fn is_lambda_var(&self, c: &ast::ClassType) -> bool {
+        crate::attr::is_var(c) && self.lambda_var_source() >= 10
     }
 
     pub(crate) fn ecj_mixed_var_param(
@@ -1672,7 +1695,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             .iter()
             .map(|p| {
                 p.name()?;
-                Some(matches!(p.ty()?, ast::Type::ClassType(c) if crate::attr::is_var(&c)))
+                Some(matches!(p.ty()?, ast::Type::ClassType(c) if self.is_lambda_var(&c)))
             })
             .collect::<Option<_>>()?;
         let i = (1..vars.len()).find(|&i| vars[i] != vars[i - 1])?;
@@ -2553,6 +2576,7 @@ pub(crate) fn stuck_vars_of(
     cx: &ArgCheck<'_, '_>,
     e: &ast::Expr,
     pt: &Type,
+    source: u32,
     out: &mut Vec<InferVar>,
     deps: &mut Vec<InferVar>,
 ) {
@@ -2566,15 +2590,15 @@ pub(crate) fn stuck_vars_of(
     match strip_parens(e) {
         ast::Expr::ConditionalExpr(c) => {
             if let Some(t) = c.then_expr() {
-                stuck_vars_of(cx, &t, pt, out, deps);
+                stuck_vars_of(cx, &t, pt, source, out, deps);
             }
             if let Some(t) = c.else_expr() {
-                stuck_vars_of(cx, &t, pt, out, deps);
+                stuck_vars_of(cx, &t, pt, source, out, deps);
             }
         }
         ast::Expr::SwitchExpr(sw) => {
             for r in crate::switch::switch_results(&sw) {
-                stuck_vars_of(cx, &r, pt, out, deps);
+                stuck_vars_of(cx, &r, pt, source, out, deps);
             }
         }
         ast::Expr::LambdaExpr(l) => {
@@ -2585,7 +2609,7 @@ pub(crate) fn stuck_vars_of(
             let Ok(desc) = cx.types.find_descriptor_type(pt) else {
                 return;
             };
-            if is_implicit(&l) && desc.params.iter().any(|p| !cx.free_vars(p).is_empty()) {
+            if is_implicit(&l, source) && desc.params.iter().any(|p| !cx.free_vars(p).is_empty()) {
                 for p in desc.params.iter() {
                     push_free(p, out);
                 }
@@ -2595,13 +2619,13 @@ pub(crate) fn stuck_vars_of(
                 }
             }
             if let Some(b) = l.body_expr() {
-                stuck_vars_of(cx, &b, &desc.ret, out, deps);
+                stuck_vars_of(cx, &b, &desc.ret, source, out, deps);
             } else {
                 let mut rets = Vec::new();
                 let mut void = false;
                 lambda_returns(&l, &mut rets, &mut void);
                 for r in rets {
-                    stuck_vars_of(cx, &r, &desc.ret, out, deps);
+                    stuck_vars_of(cx, &r, &desc.ret, source, out, deps);
                 }
             }
         }
@@ -2652,13 +2676,14 @@ fn ecj_more_specific_result(
     }
 }
 
-pub(crate) fn is_implicit(l: &ast::LambdaExpr) -> bool {
+pub(crate) fn is_implicit(l: &ast::LambdaExpr, source: u32) -> bool {
     let params = l.parameters();
     !params.is_empty()
         && (!l.has_explicit_types()
-            || params.iter().all(
-                |p| matches!(p.ty(), Some(ast::Type::ClassType(c)) if crate::attr::is_var(&c)),
-            ))
+            || source >= 10
+                && params.iter().all(
+                    |p| matches!(p.ty(), Some(ast::Type::ClassType(c)) if crate::attr::is_var(&c)),
+                ))
 }
 
 impl<'a, 'c> DeferredArg<'c> for LambdaArg<'a, 'c> {
@@ -2691,6 +2716,7 @@ impl<'a, 'c> DeferredArg<'c> for LambdaArg<'a, 'c> {
                 cx,
                 &ast::Expr::LambdaExpr(self.node.clone()),
                 formal,
+                self.env.lambda_var_source(),
                 &mut vars,
                 &mut deps,
             ),

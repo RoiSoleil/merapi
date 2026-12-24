@@ -367,6 +367,7 @@ fn parse_file(
     let options = ParseOptions {
         reject_module_decl: lang.ecj && source_level < 9,
         no_yield_statements: source_level < 14,
+        no_var_type: source_level < 10,
         string_templates: lang.string_templates(),
         no_value_classes: lang.javac < 28,
         value_restricted: lang.value_classes(),

@@ -103,6 +103,7 @@ pub struct ParseOptions {
     pub module_info: bool,
     pub reject_module_decl: bool,
     pub no_yield_statements: bool,
+    pub no_var_type: bool,
     pub string_templates: bool,
     pub no_value_classes: bool,
     pub value_restricted: bool,
@@ -117,6 +118,7 @@ impl ParseOptions {
             module_info: path.file_name().is_some_and(|n| n == "module-info.java"),
             reject_module_decl: false,
             no_yield_statements: false,
+            no_var_type: false,
             string_templates: false,
             no_value_classes: false,
             value_restricted: false,
@@ -139,6 +141,7 @@ pub fn parse_with(text: &str, options: ParseOptions) -> Parse {
         p.module_info = options.module_info;
         p.reject_module_decl = options.reject_module_decl;
         p.no_yield_statements = options.no_yield_statements;
+        p.no_var_type = options.no_var_type;
         p.string_templates = options.string_templates;
         p.no_value_classes = options.no_value_classes;
         p.value_restricted = options.value_restricted;

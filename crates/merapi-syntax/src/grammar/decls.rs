@@ -477,7 +477,9 @@ fn decl_type_restriction(
         } else {
             p.current_range()
         };
-        restricted_type_name(p, 0).map(|(name, release)| (name, release, range))
+        restricted_type_name(p, 0)
+            .filter(|(name, _)| *name != "var" || !p.no_var_type)
+            .map(|(name, release)| (name, release, range))
     };
     if existing.is_some() || !p.ecj {
         return existing;

@@ -355,6 +355,12 @@ impl Scan {
             RECORD_COMPONENT => self.out.push(
                 Diagnostic::error(messages::USE_OF_UNDERSCORE_NOT_ALLOWED_NON_VARIABLE).at(at),
             ),
+            LABELED_STMT => self.out.push(
+                Diagnostic::error(merapi_syntax::messages::INVALID_TOKEN)
+                    .arg("_")
+                    .arg("Label")
+                    .at(at),
+            ),
             PARAMETER
                 if above_kind != Some(LAMBDA_PARAMETERS)
                     && above
@@ -379,7 +385,8 @@ impl Scan {
     }
 
     fn ecj_var_array(&mut self, element: &SyntaxNode, end: TextSize) {
-        if let Some(c) = ast::ClassType::cast(element.clone())
+        if self.source >= 10
+            && let Some(c) = ast::ClassType::cast(element.clone())
             && crate::attr::is_var(&c)
             && let Some(name) = c.name()
         {

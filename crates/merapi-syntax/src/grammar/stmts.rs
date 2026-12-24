@@ -284,7 +284,7 @@ fn block_statement_inner(p: &mut Parser<'_>) -> Option<SyntaxKind> {
         modifiers(p);
         return Some(type_decl(p, m).kind());
     }
-    if is_lax_ident(p.current()) && p.nth_at(1, COLON) && p.at(IDENT) {
+    if matches!(p.current(), IDENT | UNDERSCORE) && p.nth_at(1, COLON) {
         let m = p.start();
         p.bump_any();
         p.bump(COLON);
