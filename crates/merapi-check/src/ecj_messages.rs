@@ -670,6 +670,16 @@ pub const STATIC_REFERENCE_TO_OUTER_LOCAL: MessageKey = ecj(
     "M3202",
     "Cannot make a static reference to the non-static variable {0}",
 );
+pub const SWITCH_EXPRESSION_LACKS_DEFAULT: MessageKey =
+    ecj("M4591", "A switch expression should have a default case");
+pub const SWITCH_EXPRESSION_LACKS_PATTERNS: MessageKey = ecj(
+    "M4592",
+    "A switch expression should have a default case, or add the missing case patterns: {0}",
+);
+pub const ENHANCED_SWITCH_LACKS_PATTERNS: MessageKey = ecj(
+    "M4593",
+    "An enhanced switch statement should be exhaustive; a default label expected, or add the missing case patterns: {0}",
+);
 pub const NULL_CASE_ONLY_OR_FIRST: MessageKey = ecj(
     "M3203",
     "A null case label has to be either the only expression in a case label or the first expression followed only by a default",

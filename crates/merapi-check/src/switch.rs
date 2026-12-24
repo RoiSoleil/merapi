@@ -1002,6 +1002,20 @@ impl<'a, 'c> Attr<'a, 'c> {
         {
             let (ok, m) = self.exhausts(&seltype, &cases, boolean_switch && !error_primitive);
             exhaustive = ok;
+            if !ok
+                && self.cx.sources.options.ecj.active
+                && let Some(selector) = &selector_node
+            {
+                self.ecj_not_exhaustive(
+                    &seltype,
+                    &cases,
+                    &cases_ast,
+                    enum_class,
+                    expression,
+                    &m,
+                    selector.syntax(),
+                );
+            }
             missing = if self.cx.sources.options.exhaustive_details {
                 m
             } else {
@@ -1060,6 +1074,100 @@ impl<'a, 'c> Attr<'a, 'c> {
                 reference_result: false,
             },
             missing,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn ecj_not_exhaustive(
+        &mut self,
+        seltype: &Type,
+        cases: &[Case],
+        nodes: &[ast::SwitchCase],
+        enum_class: Option<ClassId>,
+        expression: bool,
+        missing: &[String],
+        selector: &SyntaxNode,
+    ) {
+        let patterns: Vec<merapi_span::TextRange> = nodes
+            .iter()
+            .filter_map(case_label_of)
+            .flat_map(|l| l.labels())
+            .filter_map(|l| match l {
+                ast::CaseLabel::CasePattern(p) => Some(p.syntax().text_range()),
+                _ => None,
+            })
+            .collect();
+        let failed = self.diags.iter().any(|d| {
+            d.severity == merapi_diag::Severity::Error
+                && d.primary.as_ref().is_some_and(|l| {
+                    l.span.file == self.cx.file
+                        && patterns.iter().any(|p| p.contains_range(l.span.range))
+                })
+        });
+        if failed {
+            return;
+        }
+        let at = Span::new(self.cx.file, crate::unused::trimmed_range(selector));
+        if let Some(class) = enum_class {
+            let plain = cases.iter().all(|c| {
+                c.pats
+                    .iter()
+                    .all(|(l, _)| matches!(l, CaseLabel::Enum { .. }))
+            });
+            let names = self.enum_constant_names(class);
+            let constants: Vec<Symbol> = nodes
+                .iter()
+                .filter_map(case_label_of)
+                .flat_map(|l| l.labels())
+                .filter_map(|l| match l {
+                    ast::CaseLabel::CaseConstant(c) => match strip_parens(&c.expr()?) {
+                        ast::Expr::NameExpr(n) => n.name(),
+                        ast::Expr::FieldAccess(f) => f.name().filter(|t| {
+                            let name = ast::token_name(t);
+                            cases.iter().flat_map(|c| &c.pats).any(|(l, _)| {
+                                matches!(l, CaseLabel::Enum { name: n, .. } if n.as_str() == &*name)
+                            })
+                        }),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .map(|t| Symbol::intern(&ast::token_name(&t)))
+                .filter(|n| names.contains(n))
+                .collect();
+            if plain && (constants.len() < nodes.len() || constants.len() == names.len()) {
+                return;
+            }
+            if expression {
+                for _ in names.iter().filter(|n| !constants.contains(n)) {
+                    self.error(messages::NOT_EXHAUSTIVE, at, &[]);
+                }
+                return;
+            }
+        }
+        let records = cases.iter().any(|c| {
+            c.pats.iter().any(|(l, _)| {
+                matches!(l, CaseLabel::Pattern(p) if matches!(p.kind, PatternKind::Record { .. }))
+            })
+        });
+        let sealed = seltype
+            .class_id()
+            .and_then(|c| self.model().complete(c).ok())
+            .is_some_and(|i| i.flags.contains(merapi_model::Flags::SEALED));
+        let listed =
+            self.cx.sources.options.source >= 27 && (records || sealed) && !missing.is_empty();
+        let key = match (expression, listed) {
+            (true, false) => crate::ecj_messages::SWITCH_EXPRESSION_LACKS_DEFAULT,
+            (true, true) => crate::ecj_messages::SWITCH_EXPRESSION_LACKS_PATTERNS,
+            (false, false) => messages::NOT_EXHAUSTIVE_STATEMENT,
+            (false, true) => crate::ecj_messages::ENHANCED_SWITCH_LACKS_PATTERNS,
+        };
+        match listed {
+            true => {
+                let shown: Vec<String> = missing.iter().map(|m| simple_pattern(m)).collect();
+                self.error(key, at, &[shown.join(", ")]);
+            }
+            false => self.error(key, at, &[]),
         }
     }
 
@@ -1868,4 +1976,25 @@ impl<'a, 'c> Attr<'a, 'c> {
         seen.push(c.clone());
         Some(c)
     }
+}
+
+fn simple_pattern(pattern: &str) -> String {
+    let mut out = String::new();
+    let mut word = 0;
+    for c in pattern.chars() {
+        match c {
+            '.' => out.truncate(word),
+            ',' => {
+                out.push_str(", ");
+                word = out.len();
+            }
+            _ => {
+                out.push(c);
+                if !c.is_alphanumeric() && c != '_' && c != '$' {
+                    word = out.len();
+                }
+            }
+        }
+    }
+    out
 }

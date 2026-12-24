@@ -25237,3 +25237,352 @@ Lambda expression's signature does not match the signature of the functional int
 "#,
     );
 }
+
+#[test]
+fn unexhaustive_switches_read_like_ecj() {
+    ecj_exact_release(
+        r#"import java.util.*;
+class T { enum E { A, B, C, D } sealed interface S permits X, Y { } record X(S a, int b) implements S { } record Y() implements S { } enum F { }
+ int a(int i) { return switch (i) { case 1 -> 1; }; }
+ int b(E e) { return switch (e) { case A -> 1; }; }
+ int c(E e) { return switch (e) { case A, B, C -> 1; }; }
+ int d(E e) { return switch (e) { case A, nope -> 1; }; }
+ int e(E e) { return switch (e) { case nope -> 1; }; }
+ int f(E e) { return switch (e) { case null -> 1; case A -> 2; }; }
+ int g(E e) { return switch (e) { case E x when x == E.A -> 1; case B -> 2; }; }
+ int h(E e) { return switch (e) { }; }
+ int i(int i) { return switch (i) { }; }
+ int j(Boolean i) { return switch (i) { case Boolean b when b -> 1; }; }
+ int k(S s) { return switch (s) { case X x -> 1; }; }
+ int l(S s) { return switch (s) { case X(Y y, var b) -> 1; case Y y -> 2; }; }
+ int m(String s) { return switch (s.trim().toLowerCase()) { case "a" -> undefined; case "b" -> 2; }; }
+ int n(E e) { return switch (E.valueOf("A")) { case A -> foo(); case B -> 2; }; }
+ void p(Object o) { switch (o) { case String s -> { } case Integer i -> { } } switch (o) { case List l: break; } }
+ void q(S s) { switch (s) { case X(var a, var b) -> { } } switch (s) { } }
+ void s(String o) { switch (o) { case Integer n -> { } } }
+ int t(F f) { return switch (f) { }; }
+ void u(E e) { int x = switch ((e)) { case A -> { yield 1; } case B -> { yield 2; } }; var y = switch (e) { case A -> 1; case D -> 2; }; }
+ int v(E e) { return switch (e) { case A -> throw new RuntimeException(); case B -> 1; }; }
+ int w(E e) { return switch (e) { case A -> 1; case A -> 2; }; }
+ int x(char c) { return switch (c) { case 'a': yield 1; case 'b': yield 2; }; }
+ Runnable y(E e) { return () -> { int q = switch (e) { case A -> 1; }; }; }
+ int aa(Object o) { return switch (o) { case String s when s.isEmpty() -> 1; case String s -> "a"; }; }
+ int bb(E e) { switch (e) { case A: return 1; case B: return 2; case C: return 3; case D: return 4; } }
+}
+"#,
+        "21",
+        &["-nowarn"],
+        r#"----------
+1. ERROR in T.java (at line 3)
+	int a(int i) { return switch (i) { case 1 -> 1; }; }
+	                              ^
+A switch expression should have a default case
+----------
+2. ERROR in T.java (at line 4)
+	int b(E e) { return switch (e) { case A -> 1; }; }
+	                            ^
+A Switch expression should cover all possible values
+----------
+3. ERROR in T.java (at line 4)
+	int b(E e) { return switch (e) { case A -> 1; }; }
+	                            ^
+A Switch expression should cover all possible values
+----------
+4. ERROR in T.java (at line 4)
+	int b(E e) { return switch (e) { case A -> 1; }; }
+	                            ^
+A Switch expression should cover all possible values
+----------
+5. ERROR in T.java (at line 5)
+	int c(E e) { return switch (e) { case A, B, C -> 1; }; }
+	                            ^
+A Switch expression should cover all possible values
+----------
+6. ERROR in T.java (at line 6)
+	int d(E e) { return switch (e) { case A, nope -> 1; }; }
+	                            ^
+A Switch expression should cover all possible values
+----------
+7. ERROR in T.java (at line 6)
+	int d(E e) { return switch (e) { case A, nope -> 1; }; }
+	                            ^
+A Switch expression should cover all possible values
+----------
+8. ERROR in T.java (at line 6)
+	int d(E e) { return switch (e) { case A, nope -> 1; }; }
+	                            ^
+A Switch expression should cover all possible values
+----------
+9. ERROR in T.java (at line 6)
+	int d(E e) { return switch (e) { case A, nope -> 1; }; }
+	                                         ^^^^
+nope cannot be resolved or is not a field
+----------
+10. ERROR in T.java (at line 7)
+	int e(E e) { return switch (e) { case nope -> 1; }; }
+	                                      ^^^^
+nope cannot be resolved or is not a field
+----------
+11. ERROR in T.java (at line 8)
+	int f(E e) { return switch (e) { case null -> 1; case A -> 2; }; }
+	                            ^
+A Switch expression should cover all possible values
+----------
+12. ERROR in T.java (at line 8)
+	int f(E e) { return switch (e) { case null -> 1; case A -> 2; }; }
+	                            ^
+A Switch expression should cover all possible values
+----------
+13. ERROR in T.java (at line 8)
+	int f(E e) { return switch (e) { case null -> 1; case A -> 2; }; }
+	                            ^
+A Switch expression should cover all possible values
+----------
+14. ERROR in T.java (at line 9)
+	int g(E e) { return switch (e) { case E x when x == E.A -> 1; case B -> 2; }; }
+	                            ^
+A Switch expression should cover all possible values
+----------
+15. ERROR in T.java (at line 9)
+	int g(E e) { return switch (e) { case E x when x == E.A -> 1; case B -> 2; }; }
+	                            ^
+A Switch expression should cover all possible values
+----------
+16. ERROR in T.java (at line 9)
+	int g(E e) { return switch (e) { case E x when x == E.A -> 1; case B -> 2; }; }
+	                            ^
+A Switch expression should cover all possible values
+----------
+17. ERROR in T.java (at line 10)
+	int h(E e) { return switch (e) { }; }
+	                    ^^^^^^^^^^^^^^
+A switch expression should have at least one result expression
+----------
+18. ERROR in T.java (at line 10)
+	int h(E e) { return switch (e) { }; }
+	                            ^
+A Switch expression should cover all possible values
+----------
+19. ERROR in T.java (at line 10)
+	int h(E e) { return switch (e) { }; }
+	                            ^
+A Switch expression should cover all possible values
+----------
+20. ERROR in T.java (at line 10)
+	int h(E e) { return switch (e) { }; }
+	                            ^
+A Switch expression should cover all possible values
+----------
+21. ERROR in T.java (at line 10)
+	int h(E e) { return switch (e) { }; }
+	                            ^
+A Switch expression should cover all possible values
+----------
+22. ERROR in T.java (at line 11)
+	int i(int i) { return switch (i) { }; }
+	                      ^^^^^^^^^^^^^^
+A switch expression should have at least one result expression
+----------
+23. ERROR in T.java (at line 11)
+	int i(int i) { return switch (i) { }; }
+	                              ^
+A switch expression should have a default case
+----------
+24. ERROR in T.java (at line 12)
+	int j(Boolean i) { return switch (i) { case Boolean b when b -> 1; }; }
+	                                  ^
+A switch expression should have a default case
+----------
+25. ERROR in T.java (at line 13)
+	int k(S s) { return switch (s) { case X x -> 1; }; }
+	                            ^
+A switch expression should have a default case
+----------
+26. ERROR in T.java (at line 14)
+	int l(S s) { return switch (s) { case X(Y y, var b) -> 1; case Y y -> 2; }; }
+	                            ^
+A switch expression should have a default case
+----------
+27. ERROR in T.java (at line 15)
+	int m(String s) { return switch (s.trim().toLowerCase()) { case "a" -> undefined; case "b" -> 2; }; }
+	                                 ^^^^^^^^^^^^^^^^^^^^^^
+A switch expression should have a default case
+----------
+28. ERROR in T.java (at line 15)
+	int m(String s) { return switch (s.trim().toLowerCase()) { case "a" -> undefined; case "b" -> 2; }; }
+	                                                                       ^^^^^^^^^
+undefined cannot be resolved to a variable
+----------
+29. ERROR in T.java (at line 16)
+	int n(E e) { return switch (E.valueOf("A")) { case A -> foo(); case B -> 2; }; }
+	                            ^^^^^^^^^^^^^^
+A Switch expression should cover all possible values
+----------
+30. ERROR in T.java (at line 16)
+	int n(E e) { return switch (E.valueOf("A")) { case A -> foo(); case B -> 2; }; }
+	                            ^^^^^^^^^^^^^^
+A Switch expression should cover all possible values
+----------
+31. ERROR in T.java (at line 16)
+	int n(E e) { return switch (E.valueOf("A")) { case A -> foo(); case B -> 2; }; }
+	                                                        ^^^
+The method foo() is undefined for the type T
+----------
+32. ERROR in T.java (at line 17)
+	void p(Object o) { switch (o) { case String s -> { } case Integer i -> { } } switch (o) { case List l: break; } }
+	                           ^
+An enhanced switch statement should be exhaustive; a default label expected
+----------
+33. ERROR in T.java (at line 17)
+	void p(Object o) { switch (o) { case String s -> { } case Integer i -> { } } switch (o) { case List l: break; } }
+	                                                                                     ^
+An enhanced switch statement should be exhaustive; a default label expected
+----------
+34. ERROR in T.java (at line 18)
+	void q(S s) { switch (s) { case X(var a, var b) -> { } } switch (s) { } }
+	                      ^
+An enhanced switch statement should be exhaustive; a default label expected
+----------
+35. ERROR in T.java (at line 18)
+	void q(S s) { switch (s) { case X(var a, var b) -> { } } switch (s) { } }
+	                                                                 ^
+An enhanced switch statement should be exhaustive; a default label expected
+----------
+36. ERROR in T.java (at line 19)
+	void s(String o) { switch (o) { case Integer n -> { } } }
+	                                     ^^^^^^^^^
+Type mismatch: cannot convert from String to Integer
+----------
+37. ERROR in T.java (at line 20)
+	int t(F f) { return switch (f) { }; }
+	                    ^^^^^^^^^^^^^^
+A switch expression should have at least one result expression
+----------
+38. ERROR in T.java (at line 21)
+	void u(E e) { int x = switch ((e)) { case A -> { yield 1; } case B -> { yield 2; } }; var y = switch (e) { case A -> 1; case D -> 2; }; }
+	                              ^^^
+A Switch expression should cover all possible values
+----------
+39. ERROR in T.java (at line 21)
+	void u(E e) { int x = switch ((e)) { case A -> { yield 1; } case B -> { yield 2; } }; var y = switch (e) { case A -> 1; case D -> 2; }; }
+	                              ^^^
+A Switch expression should cover all possible values
+----------
+40. ERROR in T.java (at line 21)
+	void u(E e) { int x = switch ((e)) { case A -> { yield 1; } case B -> { yield 2; } }; var y = switch (e) { case A -> 1; case D -> 2; }; }
+	                                                                                                      ^
+A Switch expression should cover all possible values
+----------
+41. ERROR in T.java (at line 21)
+	void u(E e) { int x = switch ((e)) { case A -> { yield 1; } case B -> { yield 2; } }; var y = switch (e) { case A -> 1; case D -> 2; }; }
+	                                                                                                      ^
+A Switch expression should cover all possible values
+----------
+42. ERROR in T.java (at line 22)
+	int v(E e) { return switch (e) { case A -> throw new RuntimeException(); case B -> 1; }; }
+	                            ^
+A Switch expression should cover all possible values
+----------
+43. ERROR in T.java (at line 22)
+	int v(E e) { return switch (e) { case A -> throw new RuntimeException(); case B -> 1; }; }
+	                            ^
+A Switch expression should cover all possible values
+----------
+44. ERROR in T.java (at line 23)
+	int w(E e) { return switch (e) { case A -> 1; case A -> 2; }; }
+	                            ^
+A Switch expression should cover all possible values
+----------
+45. ERROR in T.java (at line 23)
+	int w(E e) { return switch (e) { case A -> 1; case A -> 2; }; }
+	                            ^
+A Switch expression should cover all possible values
+----------
+46. ERROR in T.java (at line 23)
+	int w(E e) { return switch (e) { case A -> 1; case A -> 2; }; }
+	                            ^
+A Switch expression should cover all possible values
+----------
+47. ERROR in T.java (at line 23)
+	int w(E e) { return switch (e) { case A -> 1; case A -> 2; }; }
+	                                                   ^
+Duplicate case
+----------
+48. ERROR in T.java (at line 24)
+	int x(char c) { return switch (c) { case 'a': yield 1; case 'b': yield 2; }; }
+	                               ^
+A switch expression should have a default case
+----------
+49. ERROR in T.java (at line 25)
+	Runnable y(E e) { return () -> { int q = switch (e) { case A -> 1; }; }; }
+	                                                 ^
+A Switch expression should cover all possible values
+----------
+50. ERROR in T.java (at line 25)
+	Runnable y(E e) { return () -> { int q = switch (e) { case A -> 1; }; }; }
+	                                                 ^
+A Switch expression should cover all possible values
+----------
+51. ERROR in T.java (at line 25)
+	Runnable y(E e) { return () -> { int q = switch (e) { case A -> 1; }; }; }
+	                                                 ^
+A Switch expression should cover all possible values
+----------
+52. ERROR in T.java (at line 26)
+	int aa(Object o) { return switch (o) { case String s when s.isEmpty() -> 1; case String s -> "a"; }; }
+	                                  ^
+A switch expression should have a default case
+----------
+53. ERROR in T.java (at line 26)
+	int aa(Object o) { return switch (o) { case String s when s.isEmpty() -> 1; case String s -> "a"; }; }
+	                                                                                             ^^^
+Type mismatch: cannot convert from String to int
+----------
+53 problems (53 errors)
+"#,
+    );
+}
+
+#[test]
+fn unexhaustive_switches_list_the_missing_patterns_from_27_like_ecj() {
+    ecj_exact_release(
+        r#"class T { sealed interface S permits X, Y { } record X(S a, int b) implements S { } record Y() implements S { }
+ int l(S s) { return switch (s) { case X(Y y, var b) -> 1; case Y y -> 2; }; }
+ int m(X s) { return switch (s) { case X(Y y, var b) -> 1; }; }
+ void q(S s) { switch (s) { case X(Y a, var b) -> { } } }
+ int k(S s) { return switch (s) { case X x -> 1; }; }
+ int a(Object s) { return switch (s) { case String x -> 1; }; }
+}
+"#,
+        "27",
+        &["-nowarn"],
+        r#"----------
+1. ERROR in T.java (at line 2)
+	int l(S s) { return switch (s) { case X(Y y, var b) -> 1; case Y y -> 2; }; }
+	                            ^
+A switch expression should have a default case, or add the missing case patterns: X(X _, int _)
+----------
+2. ERROR in T.java (at line 3)
+	int m(X s) { return switch (s) { case X(Y y, var b) -> 1; }; }
+	                            ^
+A switch expression should have a default case, or add the missing case patterns: X(X _, int _)
+----------
+3. ERROR in T.java (at line 4)
+	void q(S s) { switch (s) { case X(Y a, var b) -> { } } }
+	                      ^
+An enhanced switch statement should be exhaustive; a default label expected, or add the missing case patterns: X(X _, int _), Y _
+----------
+4. ERROR in T.java (at line 5)
+	int k(S s) { return switch (s) { case X x -> 1; }; }
+	                            ^
+A switch expression should have a default case, or add the missing case patterns: Y _
+----------
+5. ERROR in T.java (at line 6)
+	int a(Object s) { return switch (s) { case String x -> 1; }; }
+	                                 ^
+A switch expression should have a default case
+----------
+5 problems (5 errors)
+"#,
+    );
+}

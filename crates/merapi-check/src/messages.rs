@@ -2519,7 +2519,7 @@ pub const SWITCH_EXPRESSION_EMPTY: MessageKey = MessageKey {
     code: "M2306",
     merapi: "switch expression does not have any case clauses",
     javac: "switch expression does not have any case clauses",
-    ecj: "A switch expression should have a default case",
+    ecj: "A switch expression should have at least one result expression",
     raw: "compiler.err.switch.expression.empty",
 };
 

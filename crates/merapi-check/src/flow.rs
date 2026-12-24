@@ -301,7 +301,7 @@ impl Alive {
                 }
             }
         }
-        if !sw.info.unconditional && !sw.info.exhaustive {
+        if !self.ecj && !sw.info.unconditional && !sw.info.exhaustive {
             self.not_exhaustive(sw, true);
         }
         self.alive = prev_alive;
@@ -473,7 +473,11 @@ impl Alive {
                         self.warning("fallthrough", lm::POSSIBLE_FALL_THROUGH, next.pos);
                     }
                 }
-                if sw.info.needs_exhaustive && !sw.info.unconditional && !sw.info.exhaustive {
+                if !self.ecj
+                    && sw.info.needs_exhaustive
+                    && !sw.info.unconditional
+                    && !sw.info.exhaustive
+                {
                     self.not_exhaustive(sw, false);
                 }
                 if !sw.info.unconditional && !sw.info.needs_exhaustive {

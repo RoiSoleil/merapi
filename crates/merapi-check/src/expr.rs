@@ -1953,6 +1953,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let name = m.name()?.text().to_string();
                 Some(format!("{lhs}::{targs}{name}"))
             }
+            ast::Expr::SwitchExpr(s) => Some(format!(
+                "switch ({}) {{ ... }}",
+                Self::ecj_compact(&s.selector()?.syntax().to_string())
+            )),
             ast::Expr::CastExpr(c) if matches!(ty, Type::Error) => {
                 let text = Self::ecj_compact(&c.ty()?.syntax().to_string());
                 let base = text.split('<').next().unwrap_or(&text);
