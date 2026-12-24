@@ -648,3 +648,27 @@ fn updates_of_boxed_generic_super_fields_read_the_field_first() {
         }
     }
 }
+
+#[test]
+fn inference_variables_are_shown_as_type_variables() {
+    let source = "import java.util.*; import java.util.function.*;\nclass T {\n static class Box<T> {}\n static <T> T first(T a, T b) { return a; }\n static <T> void suppliers(String s, Supplier<T>[] a) {}\n static <T> void suppliers(int i, T[] a) {}\n static <T> void array(T[] a) {}\n static <T> void list(List<? extends T> l) {}\n static <T> void box(Box<T> b) {}\n void m() {\n  suppliers(\"\", () -> 1);\n  array(() -> 1);\n  list(() -> 1);\n  box(first(1, \"s\"));\n }\n}\n";
+    let mut outputs = Vec::new();
+    for jobs in ["--jobs=1", "--jobs=4"] {
+        let Some((ok, text)) = compile_javac(source, &[jobs]) else {
+            return;
+        };
+        assert!(!ok);
+        assert!(!text.contains("ivar"), "{text}");
+        assert!(text.contains("(argument mismatch; Array is not a functional interface)"));
+        assert!(text.contains("T.java:12: error: incompatible types: Array is not a functional interface\n  array(() -> 1);\n  ^\n"), "{text}");
+        assert!(
+            text.contains(
+                "T.java:13: error: incompatible types: List is not a functional interface"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("upper bound(s): Box<T>,Object"), "{text}");
+        outputs.push(text);
+    }
+    assert_eq!(outputs[0], outputs[1]);
+}

@@ -889,6 +889,7 @@ errors/inference-campaign-negatives
 errors/inference-errors
 errors/inference-family-negatives
 errors/inference-late-upper-bounds
+errors/inference-variables-in-mismatches
 errors/inherit-diff-arg-erased-supertypes
 errors/inherit-different-type-arguments
 errors/inherit-final-keeps-supertype

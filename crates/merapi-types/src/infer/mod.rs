@@ -423,7 +423,7 @@ impl InferenceContext {
     ) {
         types
             .ivars
-            .set_upper(var, types.bounds_to_upper(declared.clone()));
+            .declare(var, origin.clone(), types.bounds_to_upper(declared.clone()));
         let token = self.created.borrow().iter().find(|t| t.var == var).cloned();
         let data = VarData {
             var,
@@ -619,10 +619,7 @@ impl InferenceContext {
             .iter()
             .map(|d| (Type::Infer(d.var), d.origin.clone()))
             .unzip();
-        if from.is_empty() {
-            return t.clone();
-        }
-        types.subst(t, &from, &to)
+        types.origin_type(&types.subst(t, &from, &to))
     }
 
     fn rewrite_capture_origins(&self, types: &Types, t: &Type) -> Type {
@@ -694,10 +691,7 @@ impl InferenceContext {
             .iter()
             .map(|d| (Type::Infer(d.var), d.origin.clone()))
             .unzip();
-        if from.is_empty() {
-            return t.clone();
-        }
-        let mapped = types.subst(t, &from, &to);
+        let mapped = types.origin_type(&types.subst(t, &from, &to));
         self.rewrite_capture_origins(types, &mapped)
     }
 

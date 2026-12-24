@@ -68,9 +68,9 @@ impl Types<'_> {
                 false,
             );
         }
-        let desc = self
-            .find_descriptor_type(&formal)
-            .map_err(|_| FunctionalInstError::NoSuitableInstance)?;
+        let Ok(desc) = self.find_descriptor_type(&formal) else {
+            return Ok(target.clone());
+        };
         if desc.params.len() != params.len() {
             return Err(FunctionalInstError::WrongNumberArgs);
         }

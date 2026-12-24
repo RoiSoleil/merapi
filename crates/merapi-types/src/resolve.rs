@@ -698,6 +698,7 @@ pub enum MethodCheckDetail {
         pos: u32,
         message: String,
         nested: Option<Box<MethodCheckDetail>>,
+        symbols: bool,
     },
 }
 
@@ -707,6 +708,16 @@ impl MethodCheckDetail {
             pos,
             message: message.into(),
             nested: None,
+            symbols: false,
+        }
+    }
+
+    pub fn not_functional(pos: u32, message: String) -> MethodCheckDetail {
+        MethodCheckDetail::Functional {
+            pos,
+            message,
+            nested: None,
+            symbols: true,
         }
     }
 
@@ -719,6 +730,7 @@ impl MethodCheckDetail {
             pos,
             message: message.into(),
             nested: Some(Box::new(nested)),
+            symbols: false,
         }
     }
 

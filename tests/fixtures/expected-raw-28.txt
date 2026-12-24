@@ -854,6 +854,7 @@ errors/inaccessible-varargs-element-type
 errors/incompatible-types
 errors/inexact-varargs-call
 errors/inference-errors
+errors/inference-variables-in-mismatches
 errors/inherit-diff-arg-erased-supertypes
 errors/inherit-different-type-arguments
 errors/inherit-final-keeps-supertype

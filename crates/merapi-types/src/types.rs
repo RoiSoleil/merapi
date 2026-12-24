@@ -23,9 +23,15 @@ pub(crate) enum Tsym {
     Other,
 }
 
+#[derive(Clone)]
+struct IvarInfo {
+    origin: Type,
+    upper: Type,
+}
+
 pub(crate) struct IvarRegistry {
     next: AtomicU32,
-    shards: [RwLock<FxHashMap<InferVar, Type>>; SHARDS],
+    shards: [RwLock<FxHashMap<InferVar, IvarInfo>>; SHARDS],
 }
 
 impl IvarRegistry {
@@ -40,16 +46,22 @@ impl IvarRegistry {
         InferVar(self.next.fetch_add(1, Ordering::Relaxed))
     }
 
-    fn shard(&self, var: InferVar) -> &RwLock<FxHashMap<InferVar, Type>> {
+    fn shard(&self, var: InferVar) -> &RwLock<FxHashMap<InferVar, IvarInfo>> {
         &self.shards[var.0 as usize % SHARDS]
     }
 
-    pub(crate) fn set_upper(&self, var: InferVar, upper: Type) {
-        self.shard(var).write().insert(var, upper);
+    pub(crate) fn declare(&self, var: InferVar, origin: Type, upper: Type) {
+        self.shard(var)
+            .write()
+            .insert(var, IvarInfo { origin, upper });
     }
 
     pub(crate) fn upper(&self, var: InferVar) -> Option<Type> {
-        self.shard(var).read().get(&var).cloned()
+        self.shard(var).read().get(&var).map(|i| i.upper.clone())
+    }
+
+    pub(crate) fn origin(&self, var: InferVar) -> Option<Type> {
+        self.shard(var).read().get(&var).map(|i| i.origin.clone())
     }
 
     pub(crate) fn remove(&self, var: InferVar) {
@@ -642,6 +654,27 @@ pub(crate) fn has_any_params(t: &Type) -> bool {
 
 pub(crate) fn exact_slice_eq(a: &[Type], b: &[Type]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.exact_eq(y))
+}
+
+impl Types<'_> {
+    pub fn origin_type(&self, t: &Type) -> Type {
+        let mut from = Vec::new();
+        let mut to = Vec::new();
+        mentions(t, &mut |x| {
+            if let Type::Infer(v) = x
+                && !from.contains(x)
+                && let Some(origin) = self.ivars.origin(*v)
+            {
+                from.push(x.clone());
+                to.push(origin);
+            }
+            false
+        });
+        if from.is_empty() {
+            return t.clone();
+        }
+        self.subst(t, &from, &to)
+    }
 }
 
 pub(crate) fn mentions<F: FnMut(&Type) -> bool>(t: &Type, pred: &mut F) -> bool {

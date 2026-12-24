@@ -4049,7 +4049,9 @@ impl MethodRefArg<'_, '_> {
             let found = if desc.params.is_empty() {
                 "no arguments".to_string()
             } else {
-                cx.display_list(&desc.params)
+                self.env
+                    .types()
+                    .display_list(&self.env.origins(cx, &desc.params))
             };
             return Err(self.fail(format!(
                 "constructor Array in class Array cannot be applied to given types\n  required: int\n  found:    {found}\n  reason: actual and formal argument lists differ in length"
@@ -4288,7 +4290,8 @@ impl<'d> DeferredArg<'d> for MethodRefArg<'_, '_> {
             return Ok(());
         }
         let desc = cx.types.find_descriptor_type(formal).map_err(|e| {
-            MethodCheckDetail::functional(self.pos(), self.env.not_functional(formal, &e))
+            let message = self.env.not_functional(formal, &e);
+            self.env.target_failure(self.pos(), formal, message)
         })?;
         let n = desc.params.len();
         let model = cx.types.model();
@@ -4383,7 +4386,7 @@ impl<'d> DeferredArg<'d> for MethodRefArg<'_, '_> {
         let info = self
             .env
             .target_info(formal, None, false)
-            .map_err(|f| MethodCheckDetail::functional(self.pos(), f))?;
+            .map_err(|f| self.env.target_failure(self.pos(), formal, f))?;
         let desc = info.desc;
         if let Some(m) = self.exact {
             self.exact_check(cx, formal, m, &desc)?;

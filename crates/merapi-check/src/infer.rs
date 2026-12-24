@@ -745,25 +745,46 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
-    fn compressed_functional(&mut self, e: &MethodCheckError) -> bool {
-        if !self.cx.sources.options.compact_diags && !self.syms().ecj {
+    fn compressed_functional(
+        &mut self,
+        e: &MethodCheckError,
+        resolving: Option<(&CallArgs, Span)>,
+    ) -> bool {
+        let ecj = self.syms().ecj;
+        if !self.cx.sources.options.compact_diags && !ecj {
             return false;
         }
-        let MethodCheckError::ArgMismatch {
-            infer_vars: None,
-            detail,
-        } = e
-        else {
+        let MethodCheckError::ArgMismatch { infer_vars, detail } = e else {
             return false;
         };
+        let call = resolving.filter(|_| {
+            !ecj && matches!(
+                detail,
+                merapi_types::MethodCheckDetail::Functional { symbols: true, .. }
+            )
+        });
+        if infer_vars.is_some() && call.is_none() {
+            return false;
+        }
         let Some(pos) = detail.position() else {
             return false;
         };
         let frag = crate::lambda::render_detail(self, detail, 2);
-        let at = Span::new(
+        let own = Span::new(
             self.cx.file,
             merapi_span::TextRange::empty(merapi_span::TextSize::from(pos)),
         );
+        let at = match call {
+            Some((cargs, at))
+                if cargs.poly.iter().flatten().any(|a| {
+                    matches!(strip(a), ast::Expr::LambdaExpr(l)
+                        if u32::from(crate::attr::start(l.syntax())) == pos)
+                }) =>
+            {
+                at
+            }
+            _ => own,
+        };
         let mut inner = detail;
         while let merapi_types::MethodCheckDetail::Functional {
             nested: Some(n), ..
@@ -1349,7 +1370,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 expected_missing,
                             );
                         }
-                        if self.compressed_functional(&e) {
+                        if self.compressed_functional(&e, None) {
                             self.finish_failed_call(Some(base), true, cargs);
                             return Outcome::Failed;
                         }
@@ -1781,7 +1802,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             .collect();
         let found = found.join(",");
         if let [(_, e)] = failing
-            && self.compressed_functional(e)
+            && self.compressed_functional(e, Some((cargs, at)))
         {
             return;
         }

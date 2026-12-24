@@ -169,6 +169,8 @@ pub(crate) fn simple_string(res: String) -> String {
     }
 }
 
+const LAMBDA_PARAMETER_TYPES_SINCE: u32 = 27;
+
 impl<'a, 'c> Attr<'a, 'c> {
     pub(crate) fn deferred_display(&self, node: &ast::Expr) -> String {
         if !self.types().syms.raw {
@@ -199,10 +201,54 @@ impl<'a, 'c> Attr<'a, 'c> {
         a
     }
 
+    fn display_target(&self, pt: &Type) -> String {
+        match self.types().mt {
+            Some(mt) => self.display(&mt.origin_type(pt)),
+            None => self.display(pt),
+        }
+    }
+
+    pub(crate) fn origins(&self, cx: &ArgCheck<'_, '_>, ts: &[Type]) -> Vec<Type> {
+        ts.iter().map(|t| cx.origin(t)).collect()
+    }
+
+    fn parameter_mismatch(&self, required: &[Type], found: &[Type]) -> String {
+        let message = "incompatible parameter types in lambda expression";
+        if !self.syms().ecj && self.cx.sources.options.javac < LAMBDA_PARAMETER_TYPES_SINCE {
+            return message.to_string();
+        }
+        format!(
+            "{message}\n  required: {}\n  found:    {}",
+            self.types().display_list(required),
+            self.types().display_list(found)
+        )
+    }
+
+    pub(crate) fn target_failure(
+        &self,
+        pos: u32,
+        formal: &Type,
+        message: String,
+    ) -> MethodCheckDetail {
+        let symbols = match formal {
+            Type::Class(c) => self
+                .types()
+                .mt
+                .is_some_and(|mt| mt.find_descriptor_symbol(c.class).is_err()),
+            other => !matches!(other, Type::Intersection(_)),
+        };
+        if symbols {
+            MethodCheckDetail::not_functional(pos, message)
+        } else {
+            MethodCheckDetail::functional(pos, message)
+        }
+    }
+
     pub(crate) fn not_functional(&self, pt: &Type, e: &FunctionalError) -> String {
         let shown = match pt {
             Type::Class(c) => self.display(&Type::class(c.class)),
-            other => self.display(other),
+            Type::Array(_) if !self.syms().ecj => "Array".to_string(),
+            other => self.display_target(other),
         };
         let symbol = |c: ClassId| self.display(&Type::class(c));
         match e {
@@ -221,7 +267,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             FunctionalError::NotAnInterface(_) => format!("{shown} is not a functional interface"),
             FunctionalError::NoSuitableInstance(site) => format!(
                 "cannot infer functional interface descriptor for {}",
-                self.display(site)
+                self.display_target(site)
             ),
         }
     }
@@ -266,7 +312,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                                     }
                                     FunctionalInstError::NoSuitableInstance => Err(format!(
                                         "cannot infer functional interface descriptor for {}",
-                                        self.display(pt)
+                                        self.display_target(pt)
                                     )),
                                 };
                             }
@@ -286,7 +332,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if !self.speculative && !self.syms().ecj && !mt.is_functional_as_raw(pt) {
             return Err(format!(
                 "cannot infer functional interface descriptor for {}",
-                self.display(pt)
+                self.display_target(pt)
             ));
         }
         if self.ecj_invalid_descriptor(&target, mt, lambda) {
@@ -1423,11 +1469,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                 });
                 if !same {
-                    let frag = format!(
-                        "incompatible parameter types in lambda expression\n  required: {}\n  found:    {}",
-                        self.types().display_list(&info.desc.params),
-                        self.types().display_list(ex)
-                    );
+                    let frag = self.parameter_mismatch(&info.desc.params, ex);
                     self.functional_error(at, &frag, "Lambda expression's signature does not match the signature of the functional interface method");
                     return self.recover_lambda(l);
                 }
@@ -2443,10 +2485,10 @@ impl<'a, 'c> DeferredArg<'c> for LambdaArg<'a, 'c> {
             return Ok(());
         }
         let pos = self.pos();
-        let desc = cx
-            .types
-            .find_descriptor_type(formal)
-            .map_err(|e| MethodCheckDetail::functional(pos, self.env.not_functional(formal, &e)))?;
+        let desc = cx.types.find_descriptor_type(formal).map_err(|e| {
+            let message = self.env.not_functional(formal, &e);
+            self.env.target_failure(pos, formal, message)
+        })?;
         if desc.params.len() != self.node.parameters().len()
             && !(self.env.syms().ecj
                 && self
@@ -2508,7 +2550,7 @@ impl<'a, 'c> DeferredArg<'c> for LambdaArg<'a, 'c> {
         let info = self
             .env
             .target_info(formal, self.explicit.as_deref(), true)
-            .map_err(|f| MethodCheckDetail::functional(pos, f))?;
+            .map_err(|f| self.env.target_failure(pos, formal, f))?;
         if self.explicit.is_some() && &info.target != formal {
             let _ = cx.compatible(&info.target, formal);
         }
@@ -2545,10 +2587,9 @@ impl<'a, 'c> DeferredArg<'c> for LambdaArg<'a, 'c> {
                     if !same {
                         return Err(MethodCheckDetail::functional(
                             pos,
-                            format!(
-                                "incompatible parameter types in lambda expression\n  required: {}\n  found:    {}",
-                                cx.display_list(&desc.params),
-                                cx.display_list(ex)
+                            self.env.parameter_mismatch(
+                                &self.env.origins(cx, &desc.params),
+                                &self.env.origins(cx, ex),
                             ),
                         ));
                     }
