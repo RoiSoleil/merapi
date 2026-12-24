@@ -3162,7 +3162,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             }
             ExprKind::NullCheck(inner) => {
                 self.gen_expr(inner);
-                self.null_check(e.pos);
+                if self.constant_of(inner).is_none() {
+                    self.null_check(e.pos);
+                }
             }
             ExprKind::Local(id) => {
                 self.load_local_id(*id);

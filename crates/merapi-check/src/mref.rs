@@ -322,6 +322,21 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             other => {
                 let v = self.value(other);
+                let checked = matches!(q, ast::Expr::ParenExpr(_))
+                    && match &v.kind {
+                        ExprKind::New { .. } => true,
+                        ExprKind::This | ExprKind::OuterThis { .. } => {
+                            self.cx.sources.options.javac < LEGACY_MREF_LAMBDA_BEFORE
+                                || matches!(crate::lambda::strip_parens(&q),
+                                    ast::Expr::ThisExpr(t) if t.qualifier().is_none())
+                        }
+                        _ => false,
+                    };
+                if checked {
+                    let (ty, pos) = (v.ty.clone(), v.pos);
+                    let checked = Expr::new(ExprKind::NullCheck(Box::new(v)), ty, pos);
+                    return Some(Qual::Expr(checked));
+                }
                 (!v.is_error()).then_some(Qual::Expr(v))
             }
         }
@@ -3537,7 +3552,7 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     fn never_null(&self, e: &Expr) -> bool {
         match e.kind {
-            ExprKind::This | ExprKind::New { .. } => true,
+            ExprKind::This | ExprKind::New { .. } | ExprKind::NullCheck(_) => true,
             ExprKind::OuterThis { .. } => self.cx.sources.options.javac < LEGACY_MREF_LAMBDA_BEFORE,
             _ => false,
         }

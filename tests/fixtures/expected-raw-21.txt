@@ -227,6 +227,7 @@ basic/member-type-package-chain
 basic/member-type-via-type-variable
 basic/merged-abstract-return-types
 basic/merged-raw-return-types
+basic/method-reference-null-checks
 basic/method-reference-static-interface-bound
 basic/methodref-converted-params
 basic/methodref-forms
