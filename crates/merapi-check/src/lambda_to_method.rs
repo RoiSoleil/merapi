@@ -788,6 +788,9 @@ pub fn lambda_to_method(
     if !unit_has_functional(unit) {
         return;
     }
+    if !ecj && (LOWER_BEFORE_LAMBDAS_SINCE..SYNTHETIC_LAMBDA_LOCALS_SINCE).contains(&javac) {
+        crate::lowered_names::name_lowered_locals(unit);
+    }
     let is_interface = unit.flags.contains(Flags::INTERFACE);
     let mut low = Lowering {
         types,

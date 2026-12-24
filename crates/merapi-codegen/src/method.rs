@@ -2257,8 +2257,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         let saved = self.open_scope();
         let int = Type::Primitive(PrimitiveType::Int);
         self.stat_begin(array.start());
-        self.gen_expr(array);
         let arr = self.declare(temps[0], false);
+        self.gen_expr(array);
         let arr_ty = array.ty.clone();
         self.store_local(arr, &arr_ty);
         self.stat_begin(array.start());

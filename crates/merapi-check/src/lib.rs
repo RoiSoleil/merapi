@@ -42,6 +42,7 @@ pub mod ecjflow;
 mod hiding;
 mod lints;
 pub mod lower;
+mod lowered_names;
 pub mod messages;
 pub mod modules;
 mod mref;

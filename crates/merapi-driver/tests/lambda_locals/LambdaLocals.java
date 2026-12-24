@@ -17,6 +17,46 @@ class LambdaLocals {
         run(() -> { new Object() { void z() { for (String x : a) System.out.println(x); } }.z(); });
         run(() -> { String u = s; u += u + g; assert u != null; });
     }
+    void p(String s, String t, AutoCloseable r, AutoCloseable q, Object o) {
+        run(() -> { switch (s) { case "a": g++; break; case "b": g--; } });
+        run(() -> {
+            switch (s) {
+                case "a":
+                    switch (t) { case "x": g++; }
+                    break;
+                case "b": { switch (t) { case "y": g++; } }
+            }
+            switch (t) { case "z": g--; }
+            int k = switch (s) { case "k" -> 1; default -> 2; };
+            switch (t) { case "z": g--; }
+            if (g > k) { switch (s) { case "u": g = 1; } }
+            for (String x : l) switch (x) { case "v": g++; }
+            for (String x : new String[] { switch (s) { case "k" -> t; default -> s; } }) switch (x) { case "v": g++; }
+            for (int i = 0; i < switch (s) { case "k" -> 1; default -> 2; }; i += switch (s) { case "k" -> 1; default -> 2; })
+                switch (t) { case "v": g++; }
+            do switch (t) { case "v": g++; } while (switch (s) { case "k" -> false; default -> false; });
+            synchronized (o) { switch (t) { case "v": g++; } }
+        });
+        run(() -> {
+            try (r; q; AutoCloseable c = r) {
+                try (q) { g++; switch (s) { case "m": g++; } }
+                run(() -> { try (r) { g++; } catch (Exception e) { switch (s) { case "m": g++; } } });
+            } catch (Exception e) {
+                try (r) { g++; } catch (Exception f) { }
+            } finally {
+                switch (s) { case "m": g++; }
+            }
+            try (r) { g++; } catch (Exception e) { }
+        });
+        switch (s) { case "w": g++; }
+        java.util.function.IntSupplier i = () -> switch (s) { case "k" -> 1; default -> 2; };
+        g += val(() -> switch (s) { case "k" -> 1; default -> 2; }) + val(() -> switch (t) { case "k" -> 1; default -> 2; });
+        run(() -> { java.util.function.IntSupplier j = () -> { switch (s) { case "k": return 1; } return val(() -> switch (t) { case "k" -> 1; default -> 2; }); }; });
+    }
+    List<String> l = new ArrayList<>();
+    java.util.function.IntSupplier f = () -> switch (l.get(0)) { case "k" -> 1; default -> 2; };
+    { run(() -> { switch (l.get(0)) { case "k": g++; } }); }
+    static int val(java.util.function.IntSupplier i) { return i.getAsInt(); }
     void n(String[] a, List<String> l) {
         for (String x : a) System.out.println(x);
         for (String x : l) System.out.println(x);
