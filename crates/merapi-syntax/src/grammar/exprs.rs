@@ -55,6 +55,10 @@ pub(crate) fn can_start_expr(kind: SyntaxKind) -> bool {
         )
 }
 
+pub(crate) fn at_void_class(p: &Parser<'_>) -> bool {
+    p.at(VOID_KW) && p.nth(1) == DOT && p.nth(2) == CLASS_KW
+}
+
 pub(crate) fn expr(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
     crate::parser::guarded(|| expr_inner(p, ctx))
 }
@@ -203,7 +207,7 @@ fn missing_assign_rhs(
             return Rhs::Parse;
         }
     }
-    if t == ERROR_TOKEN || t == EOF || can_start_expr(t) {
+    if t == ERROR_TOKEN || t == EOF || can_start_expr(t) || at_void_class(p) {
         return Rhs::Parse;
     }
     if ctx.for_cond && t == R_PAREN {

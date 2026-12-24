@@ -5873,3 +5873,196 @@ switch (s) { case "b" -> { } case default -> { } }
         ],
     );
 }
+
+#[test]
+fn misplaced_methods_and_local_creations_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*;
+interface C {
+    default String toString() { return ""; }
+    default int hashCode() { return 1; }
+    default boolean equals(Object o) { return true; }
+    default boolean equals(C o) { return true; }
+    default void finalize() { }
+    default Object clone() { return null; }
+    default void wait(int i) { }
+}
+interface O2 { default Class<?> getClass() { return null; } }
+interface O3 extends Comparator<String> { default boolean equals(Object x) { return false; } }
+"#,
+        &[
+            (
+                3,
+                16,
+                r#"toString()"#,
+                r#"A default method cannot override a method from java.lang.Object "#,
+            ),
+            (
+                4,
+                13,
+                r#"hashCode()"#,
+                r#"A default method cannot override a method from java.lang.Object "#,
+            ),
+            (
+                5,
+                17,
+                r#"equals(Object o)"#,
+                r#"A default method cannot override a method from java.lang.Object "#,
+            ),
+            (
+                11,
+                33,
+                r#"getClass()"#,
+                r#"Cannot override the final method from Object"#,
+            ),
+            (
+                12,
+                59,
+                r#"equals(Object x)"#,
+                r#"A default method cannot override a method from java.lang.Object "#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class C<T> {
+    @SafeVarargs static void a(String[] x) { }
+    @SafeVarargs void b(List<String>... x) { }
+    @SafeVarargs final void c(List<String>... x) { }
+    @SafeVarargs private void d(List<String>... x) { }
+    @SafeVarargs C(T... x) { }
+    @SafeVarargs static void e(String... x) { }
+    @SafeVarargs static <Q> void f(Q... x) { }
+    @SafeVarargs static void g() { }
+    @SafeVarargs public void h(int... x) { }
+    @SafeVarargs C(int i) { }
+}
+interface S2 { @SafeVarargs void a(List<String>... x); @SafeVarargs default void b(List<String>... x) { } @SafeVarargs static void c(List<String>... x) { } @SafeVarargs private void d(List<String>... x) { } }
+record S3(List<String>... x) { @SafeVarargs S3 { } }
+record S4(List<String>... x) { @SafeVarargs S4(List<String>... x) { this.x = x; } @SafeVarargs public List<String>[] x() { return x; } }
+"#,
+        &[
+            (
+                3,
+                26,
+                r#"a(String[] x)"#,
+                r#"@SafeVarargs annotation cannot be applied to fixed arity method a"#,
+            ),
+            (
+                4,
+                19,
+                r#"b(List<String>... x)"#,
+                r#"@SafeVarargs annotation cannot be applied to non-final instance method b"#,
+            ),
+            (
+                10,
+                26,
+                r#"g()"#,
+                r#"@SafeVarargs annotation cannot be applied to fixed arity method g"#,
+            ),
+            (
+                11,
+                26,
+                r#"h(int... x)"#,
+                r#"@SafeVarargs annotation cannot be applied to non-final instance method h"#,
+            ),
+            (
+                12,
+                14,
+                r#"C(int i)"#,
+                r#"@SafeVarargs annotation cannot be applied to fixed arity method C<T>"#,
+            ),
+            (
+                14,
+                34,
+                r#"a(List<String>... x)"#,
+                r#"@SafeVarargs annotation cannot be applied to non-final instance method a"#,
+            ),
+            (
+                14,
+                82,
+                r#"b(List<String>... x)"#,
+                r#"@SafeVarargs annotation cannot be applied to non-final instance method b"#,
+            ),
+            (
+                16,
+                118,
+                r#"x()"#,
+                r#"@SafeVarargs annotation cannot be applied to fixed arity method x"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class C {
+    static void a() { class A { static { new A(); } static A f() { return new A(); } static A g = new A(); } }
+    void b() { class A { static { new A(); } static A f() { return new A(); } } }
+    void c() { int k = 1; class A { int z = k; static { new A(); } } record R(int i) { static Object o = new A(); } }
+}
+"#,
+        &[
+            (
+                2,
+                38,
+                r#"new A()"#,
+                r#"Cannot instantiate local class 'A' in a static context"#,
+            ),
+            (
+                2,
+                71,
+                r#"new A()"#,
+                r#"Cannot instantiate local class 'A' in a static context"#,
+            ),
+            (
+                2,
+                95,
+                r#"new A()"#,
+                r#"Cannot instantiate local class 'A' in a static context"#,
+            ),
+            (
+                3,
+                31,
+                r#"new A()"#,
+                r#"Cannot instantiate local class 'A' in a static context"#,
+            ),
+            (
+                3,
+                64,
+                r#"new A()"#,
+                r#"Cannot instantiate local class 'A' in a static context"#,
+            ),
+            (
+                4,
+                53,
+                r#"new A()"#,
+                r#"Cannot instantiate local class 'A' in a static context"#,
+            ),
+            (
+                4,
+                102,
+                r#"new A()"#,
+                r#"Cannot instantiate local class 'A' in a static context"#,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn void_class_literals_like_ecj() {
+    exact(
+        "25",
+        r#"class C {
+    Class<?> a = void.class;
+    static final Class<Void> B = void.class;
+    Object[] c = { void.class, int.class };
+    void m() { Class<?> x = void.class; System.out.println(void.class.getName()); Object o = true ? void.class : int[].class; take(void.class, int.class); x = void.class; }
+    static void take(Class<?>... c) { }
+    Class<?> r() { return void.class; }
+    boolean s(Class<?> c) { return c == void.class || void.class.equals(c); }
+}
+"#,
+        &[],
+    );
+}

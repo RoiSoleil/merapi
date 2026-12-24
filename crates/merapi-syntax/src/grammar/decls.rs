@@ -6451,6 +6451,7 @@ pub(crate) fn variable_declarator_tail(
         } else if p.ecj
             && p.current() != ERROR_TOKEN
             && !can_start_var_init(p.current())
+            && !super::exprs::at_void_class(p)
             && !matches!(p.current(), SEMICOLON | COMMA | R_BRACE | R_PAREN | EOF)
         {
             if can_start_var_init(p.nth(1)) {
