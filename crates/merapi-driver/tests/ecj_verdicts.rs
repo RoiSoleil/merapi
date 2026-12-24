@@ -7351,3 +7351,109 @@ class C { interface I0<V> { Integer get(String k); } interface I1<V> { Integer g
         &[],
     );
 }
+
+#[test]
+fn wildcard_bounds_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*;
+class C {
+    interface O { } interface P extends Comparable<String> { }
+    static final class F { } static class G { } static class H extends G implements O { }
+    interface I<R extends String> { } interface J<R extends F> { } interface K<R extends G> { } interface L<R extends Number & O> { } interface M<R extends O> { }
+    I<? extends O> a; I<? extends Comparable<String>> b; I<? extends Runnable> c; I<? extends P> d;
+    J<? extends O> e; J<? extends G> f; K<? extends O> g; K<? extends F> h; L<? extends Runnable> i; L<? extends Integer> j; L<? extends String> k;
+    M<? extends F> l; M<? extends G> m; M<? extends Runnable> n; M<? extends H> o; I<? extends List<String>> p; K<? extends H> q; K<? extends String> r;
+}
+class W2 { interface O { } static final class F { } static class G { } interface J<R extends F> { } interface K<R extends G> { } interface M<R extends O> { } J<? super O> a; K<? super F> b; K<? super G> c; M<? super F> d; K<? super Object> e; M<? super O> f; interface N<R extends Comparable<R>> { } N<? extends Number> g; N<? extends F> h; N<? extends O> i; N<? super String> j; N<? super F> k; }
+"#,
+        &[
+            (
+                7,
+                21,
+                r#"? extends G"#,
+                r#"Bound mismatch: The type ? extends C.G is not a valid substitute for the bounded parameter <R extends C.F> of the type C.J<R>"#,
+            ),
+            (
+                7,
+                57,
+                r#"? extends F"#,
+                r#"Bound mismatch: The type ? extends C.F is not a valid substitute for the bounded parameter <R extends C.G> of the type C.K<R>"#,
+            ),
+            (
+                7,
+                100,
+                r#"? extends Integer"#,
+                r#"Bound mismatch: The type ? extends Integer is not a valid substitute for the bounded parameter <R extends Number & C.O> of the type C.L<R>"#,
+            ),
+            (
+                7,
+                124,
+                r#"? extends String"#,
+                r#"Bound mismatch: The type ? extends String is not a valid substitute for the bounded parameter <R extends Number & C.O> of the type C.L<R>"#,
+            ),
+            (
+                8,
+                3,
+                r#"? extends F"#,
+                r#"Bound mismatch: The type ? extends C.F is not a valid substitute for the bounded parameter <R extends C.O> of the type C.M<R>"#,
+            ),
+            (
+                8,
+                129,
+                r#"? extends String"#,
+                r#"Bound mismatch: The type ? extends String is not a valid substitute for the bounded parameter <R extends C.G> of the type C.K<R>"#,
+            ),
+            (
+                10,
+                161,
+                r#"? super O"#,
+                r#"Bound mismatch: The type ? super W2.O is not a valid substitute for the bounded parameter <R extends W2.F> of the type W2.J<R>"#,
+            ),
+            (
+                10,
+                177,
+                r#"? super F"#,
+                r#"Bound mismatch: The type ? super W2.F is not a valid substitute for the bounded parameter <R extends W2.G> of the type W2.K<R>"#,
+            ),
+            (
+                10,
+                209,
+                r#"? super F"#,
+                r#"Bound mismatch: The type ? super W2.F is not a valid substitute for the bounded parameter <R extends W2.O> of the type W2.M<R>"#,
+            ),
+            (
+                10,
+                225,
+                r#"? super Object"#,
+                r#"Bound mismatch: The type ? super Object is not a valid substitute for the bounded parameter <R extends W2.G> of the type W2.K<R>"#,
+            ),
+            (
+                10,
+                326,
+                r#"? extends F"#,
+                r#"Bound mismatch: The type ? extends W2.F is not a valid substitute for the bounded parameter <R extends Comparable<R>> of the type W2.N<R>"#,
+            ),
+            (
+                10,
+                383,
+                r#"? super F"#,
+                r#"Bound mismatch: The type ? super W2.F is not a valid substitute for the bounded parameter <R extends Comparable<R>> of the type W2.N<R>"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C<A, B extends Number, ZC extends Comparable<ZC>, D extends Enum<D>> { interface N<R extends Comparable<R>> { } interface K<R extends Number> { } interface E<R extends Enum<R>> { } interface S<R extends Collection<? super Integer>> { }
+ N<? super ZC> a; K<? super B> b; K<? super Integer> c; E<? super D> d; N<? super A> e; K<? super A> f; K<? super ZC> g; S<? super List<Number>> h; S<? super List<Integer>> i; S<? super ArrayList> j; EnumMap<? super D, A> k; N<? super Date> l; N<? super Integer> m; <T extends Comparable<? super T>> void z(N<? super T> q) { }
+}
+"#,
+        &[(
+            3,
+            178,
+            r#"? super ArrayList"#,
+            r#"Bound mismatch: The type ? super ArrayList is not a valid substitute for the bounded parameter <R extends Collection<? super Integer>> of the type C.S<R>"#,
+        )],
+    );
+}

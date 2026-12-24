@@ -27624,3 +27624,108 @@ Duplicate field Pe<T>.In.q
 "#,
     );
 }
+
+#[test]
+fn lower_bounds_against_wildcard_bounds_read_like_ecj() {
+    ecj_exact_release(
+        r#"class T {
+    static class G<X extends Y, Y> {}
+    interface S<A extends B, B extends Number> {}
+    G<? super Integer, ?> a;
+    G<? super Integer, ? extends Number> b;
+    G<? super Integer, ? extends String> c;
+    G<? super Integer, ? super String> d;
+    G<? super Integer, String> e;
+    G<? super Integer, Number> f;
+    G<? super Integer, ? extends Runnable> g;
+    G<? super String, ? extends Integer> h;
+    S<? super Integer, ?> i;
+    S<? super String, ?> j;
+    S<? super String, ? extends Integer> k;
+    <Z extends Number> void m(G<? super Z, ? extends String> x, G<? super Z, ?> y) {}
+    G<? super Integer, ? super Integer> o;
+    G<? super Number, ? super Integer> p;
+    <Z> void q(G<? super Z, ? extends String> x) {}
+    java.util.Map<Class<?>, G<? super Number, ?>> n;
+}
+class T2 {
+    static class G<X extends Y, Y> {}
+    G<? super Integer, ? super Number> a;
+    G<? super Integer, ? super Object> b;
+    G<? super Number, ? super Object> c;
+    G<? super Object, ? super Integer> d;
+    G<? super Object, ? super Object> e;
+    G<? super String, ? super CharSequence> f;
+    G<? super CharSequence, ? super String> g;
+    <Z extends Number, W extends Z> void m(G<? super W, ? super Z> x, G<? super Z, ? super W> y) {}
+    G<Integer, ? super Number> h;
+    G<Number, ? super Integer> i;
+}
+"#,
+        "25",
+        &["-nowarn"],
+        r#"----------
+1. ERROR in T.java (at line 6)
+	G<? super Integer, ? extends String> c;
+	  ^^^^^^^^^^^^^^^
+Bound mismatch: The type ? super Integer is not a valid substitute for the bounded parameter <X extends Y> of the type T.G<X,Y>
+----------
+2. ERROR in T.java (at line 7)
+	G<? super Integer, ? super String> d;
+	  ^^^^^^^^^^^^^^^
+Bound mismatch: The type ? super Integer is not a valid substitute for the bounded parameter <X extends Y> of the type T.G<X,Y>
+----------
+3. ERROR in T.java (at line 8)
+	G<? super Integer, String> e;
+	  ^^^^^^^^^^^^^^^
+Bound mismatch: The type ? super Integer is not a valid substitute for the bounded parameter <X extends Y> of the type T.G<X,Y>
+----------
+4. ERROR in T.java (at line 10)
+	G<? super Integer, ? extends Runnable> g;
+	  ^^^^^^^^^^^^^^^
+Bound mismatch: The type ? super Integer is not a valid substitute for the bounded parameter <X extends Y> of the type T.G<X,Y>
+----------
+5. ERROR in T.java (at line 11)
+	G<? super String, ? extends Integer> h;
+	  ^^^^^^^^^^^^^^
+Bound mismatch: The type ? super String is not a valid substitute for the bounded parameter <X extends Y> of the type T.G<X,Y>
+----------
+6. ERROR in T.java (at line 14)
+	S<? super String, ? extends Integer> k;
+	  ^^^^^^^^^^^^^^
+Bound mismatch: The type ? super String is not a valid substitute for the bounded parameter <A extends B> of the type T.S<A,B>
+----------
+7. ERROR in T.java (at line 15)
+	<Z extends Number> void m(G<? super Z, ? extends String> x, G<? super Z, ?> y) {}
+	                            ^^^^^^^^^
+Bound mismatch: The type ? super Z is not a valid substitute for the bounded parameter <X extends Y> of the type T.G<X,Y>
+----------
+8. ERROR in T.java (at line 17)
+	G<? super Number, ? super Integer> p;
+	  ^^^^^^^^^^^^^^
+Bound mismatch: The type ? super Number is not a valid substitute for the bounded parameter <X extends Y> of the type T.G<X,Y>
+----------
+9. ERROR in T.java (at line 26)
+	G<? super Object, ? super Integer> d;
+	  ^^^^^^^^^^^^^^
+Bound mismatch: The type ? super Object is not a valid substitute for the bounded parameter <X extends Y> of the type T2.G<X,Y>
+----------
+10. ERROR in T.java (at line 29)
+	G<? super CharSequence, ? super String> g;
+	  ^^^^^^^^^^^^^^^^^^^^
+Bound mismatch: The type ? super CharSequence is not a valid substitute for the bounded parameter <X extends Y> of the type T2.G<X,Y>
+----------
+11. ERROR in T.java (at line 30)
+	<Z extends Number, W extends Z> void m(G<? super W, ? super Z> x, G<? super Z, ? super W> y) {}
+	                                                                    ^^^^^^^^^
+Bound mismatch: The type ? super Z is not a valid substitute for the bounded parameter <X extends Y> of the type T2.G<X,Y>
+----------
+12. ERROR in T.java (at line 32)
+	G<Number, ? super Integer> i;
+	  ^^^^^^
+Bound mismatch: The type Number is not a valid substitute for the bounded parameter <X extends Y> of the type T2.G<X,Y>
+----------
+12 problems (12 errors)
+"#,
+    );
+}

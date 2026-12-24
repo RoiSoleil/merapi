@@ -2170,7 +2170,27 @@ impl Attr<'_, '_> {
             match arg {
                 Type::Wildcard(w) => match &**w {
                     merapi_model::Wildcard::Extends(u) => {
-                        types.is_castable(u, &types.erasure(&bound))
+                        let interface =
+                            |t: &Type| t.class_id().is_some_and(|c| types.is_interface(c));
+                        self.syms().ecj && interface(u) && !interface(&bound)
+                            || types.is_castable(u, &types.erasure(&bound))
+                    }
+                    merapi_model::Wildcard::Super(u) if self.syms().ecj => {
+                        let open = matches!(u, Type::TypeVar(v)
+                        if types.type_var_bounds(*v).iter().all(|b| {
+                            b.class_id().is_none_or(|c| {
+                                c == self.syms().object || types.is_interface(c)
+                            })
+                        }));
+                        open || crate::enter::is_erroneous_type(self.model(), &bound)
+                            || types.mt.is_none_or(|mt| match &bound {
+                                Type::Wildcard(b) => match &**b {
+                                    merapi_model::Wildcard::Extends(b)
+                                    | merapi_model::Wildcard::Super(b) => mt.is_subtype(u, b),
+                                    _ => true,
+                                },
+                                bound => mt.is_subtype(u, bound),
+                            })
                     }
                     _ => true,
                 },
