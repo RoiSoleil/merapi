@@ -2487,6 +2487,7 @@ fn collect_annotations(
         let mods = crate::enter::decl_modifiers(d);
         let shown = cx.types.class_symbol(cx.class);
         attr.class_header = true;
+        attr.outside_class = true;
         attr.scope.header = sources.classes()[index].kind == crate::enter::NestKind::Top;
         let a = attr.annotate(
             mods.as_ref(),
@@ -2496,6 +2497,7 @@ fn collect_annotations(
             &shown,
         );
         out.class = a.decl;
+        attr.class_header &= !sources.options.ecj.active;
         attr.scope.header &= !sources.options.ecj.active;
         let tp_types = cx.type_parameters(
             attr,
@@ -2504,7 +2506,6 @@ fn collect_annotations(
             true,
             || cx.types.class_symbol(cx.class),
         );
-        attr.class_header = false;
         attr.scope.header = false;
         let (superclass, interfaces): (Option<ast::Type>, Vec<ast::Type>) = match d {
             ast::TypeDecl::ClassDecl(c) => (
@@ -2544,6 +2545,8 @@ fn collect_annotations(
             out.class_types.extend(found);
         }
         out.class_types.extend(tp_types);
+        attr.outside_class = false;
+        attr.class_header = false;
     } else if let Some(node) = &class_node
         && let Some(new) = node.ancestors().take(2).find_map(ast::NewExpr::cast)
         && let Some(ct) = new.ty()
@@ -2621,6 +2624,7 @@ fn collect_annotations(
                 DeclKind::Field,
             )
         };
+        attr.is_static = finfo.flags.contains(Flags::STATIC);
         let a = attr.annotate(mods.as_ref(), kind, finfo.name.as_str());
         let type_at = syntax.as_ref().map(|t| start(t.syntax())).unwrap_or(pos);
         let element_types = cx.type_compounds(
@@ -2666,6 +2670,7 @@ fn collect_annotations(
             });
         }
     }
+    attr.is_static = false;
     for (mi, source) in header.methods.iter().enumerate() {
         let MethodSource::Declared { member } = *source else {
             continue;
@@ -2705,6 +2710,7 @@ fn collect_annotations(
             ast::Member::ConstructorDecl(d) => d.throws_clause(),
             _ => None,
         };
+        attr.is_static = minfo.flags.contains(Flags::STATIC);
         let ctor = minfo.is_constructor();
         let kind = if ctor {
             DeclKind::Constructor
@@ -2905,6 +2911,7 @@ fn collect_annotations(
             });
         }
     }
+    attr.is_static = false;
     record_annotations(cx, attr, &mut out);
     out
 }

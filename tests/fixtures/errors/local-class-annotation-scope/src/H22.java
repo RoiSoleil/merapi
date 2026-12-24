@@ -1,0 +1,1 @@
+import java.lang.annotation.*; public class H22 { @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE,ElementType.TYPE_USE,ElementType.TYPE_PARAMETER}) @interface An { int value() default 0; }  int X = 1; interface R extends @An(X) Runnable { int X = 7; } }

@@ -1,0 +1,1 @@
+import java.util.*; import java.util.function.*; public class D23 { @interface An { int v() default 0; String s() default ""; Class<?> c() default Object.class; } static <T> void m(T t){ final int X = 1; final String S = "a"; class L extends ArrayList<T> { @SuppressWarnings(S) static <T> T z(T u){ return u; } } } }

@@ -1,0 +1,2 @@
+import java.lang.annotation.*;
+public class Da17 { @Retention(RetentionPolicy.RUNTIME) @interface An { int v() default 0; Class<?> c() default Object.class; } @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE_PARAMETER,ElementType.TYPE_USE}) @interface Tp { int v() default 0; } static <T> void m(int N) { final int X = 1; @An(v = X) @Tp(v = X) enum E { A; static final int X = 3; } } public static void main(String[] a) { m(4); } }

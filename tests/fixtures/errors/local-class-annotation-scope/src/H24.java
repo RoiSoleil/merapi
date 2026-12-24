@@ -1,0 +1,1 @@
+import java.lang.annotation.*; public class H24 { @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE,ElementType.TYPE_USE,ElementType.TYPE_PARAMETER}) @interface An { int value() default 0; }  static class B { static final int X = 7; } int X = 1; static class R<@An(X) T> extends B {} }

@@ -1,0 +1,1 @@
+import java.util.*; import java.util.function.*; public class I28x07 { static class T { int mem; } static <T> void m(T p){ record R(int q) implements Supplier<T> { public T get(){ return null; } } } }

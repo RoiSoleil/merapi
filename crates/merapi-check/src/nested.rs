@@ -733,6 +733,8 @@ impl<'a> Attr<'a, '_> {
     fn nested_outers(&self, inner: usize) -> Vec<OuterLevel<'a>> {
         let mut level = self.cx.level(self.visible_locals());
         level.suppress |= self.suppress;
+        level.static_code = self.is_static;
+        level.block_locals = self.scopes.last().map_or(0, Vec::len);
         let mut outers = vec![level];
         outers.extend(self.cx.outers.iter().cloned());
         recompute_instances(self.cx.sources, inner, &mut outers);
@@ -1090,6 +1092,59 @@ impl<'a> Attr<'a, '_> {
         None
     }
 
+    fn declared_static(&self, index: usize) -> bool {
+        self.cx
+            .sources
+            .class_node(index)
+            .is_some_and(|n| crate::enter::declared_static(&n))
+    }
+
+    fn inside_local_record(&self, crossed: &[OuterLevel<'_>]) -> bool {
+        std::iter::once(self.cx.index)
+            .chain(crossed.iter().map(|l| l.index))
+            .any(|i| {
+                self.cx
+                    .sources
+                    .class_node(i)
+                    .is_some_and(|n| n.kind() == merapi_syntax::SyntaxKind::RECORD_DECL)
+            })
+    }
+
+    fn ecj_static_here(&self) -> bool {
+        self.is_static
+            || self.outside_class
+            || self.cx.sources.class_node(self.cx.index).is_some_and(|n| {
+                crate::enter::declared_static(&n)
+                    || n.parent()
+                        .is_some_and(|p| p.kind() == merapi_syntax::SyntaxKind::ENUM_CONSTANT)
+            })
+    }
+
+    fn ecj_outer_local_site(&self, crossed: &[OuterLevel<'_>]) -> Option<Span> {
+        if self.ecj_static_here() || self.inside_local_record(crossed) {
+            return None;
+        }
+        let depth = crossed.iter().position(|l| l.static_code)?;
+        let inner = depth
+            .checked_sub(1)
+            .map_or(self.cx.index, |d| crossed[d].index);
+        let new = self.cx.sources.class_node(inner)?.parent()?;
+        (new.kind() == merapi_syntax::SyntaxKind::NEW_EXPR)
+            .then(|| self.span_at(crate::attr::start(&new), &new))
+    }
+
+    fn outer_local_static(&self, crossed: &[OuterLevel<'_>], local: &OuterLocal) -> bool {
+        if self.cx.sources.options.ecj.active {
+            return self.inside_local_record(crossed)
+                || local.constant.is_none()
+                    && (self.ecj_static_here() || crossed.iter().any(|l| l.static_code));
+        }
+        !self.outside_class && (self.is_static || self.declared_static(self.cx.index))
+            || crossed
+                .iter()
+                .any(|l| l.static_code || self.declared_static(l.index))
+    }
+
     pub fn outer_var(
         &mut self,
         name: &str,
@@ -1101,9 +1156,40 @@ impl<'a> Attr<'a, '_> {
     ) -> Option<Resolved> {
         let sym = Symbol::intern(name);
         let model = self.model();
-        let levels = self.cx.outers.clone();
-        for level in &levels {
+        let mut levels = self.cx.outers.clone();
+        let ecj = self.cx.sources.options.ecj.active;
+        if self.outside_class
+            && !ecj
+            && let Some((first, rest)) = levels.split_first_mut()
+        {
+            recompute_instances(self.cx.sources, first.index, rest);
+            first.instance = true;
+            for level in rest {
+                level.instance &= !first.static_code;
+            }
+            let (found, _) = self.lookup_accessible_field(first.class, name, first.class);
+            if matches!(found, merapi_model::FieldLookup::Found(_)) {
+                let outer_blocks = first.locals.len().saturating_sub(first.block_locals);
+                first.locals.drain(..outer_blocks);
+            }
+        }
+        for (depth, level) in levels.iter().enumerate() {
             if let Some(l) = level.locals.iter().rev().find(|l| l.name == sym) {
+                if self.outer_local_static(&levels[..depth], l) {
+                    if self.cx.sources.options.ecj.active {
+                        let at = self.ecj_outer_local_site(&levels[..depth]).unwrap_or(at);
+                        self.error(
+                            crate::ecj_messages::STATIC_REFERENCE_TO_OUTER_LOCAL,
+                            at,
+                            &[name.to_string()],
+                        );
+                        if self.inside_local_record(&levels[..depth]) {
+                            return Some(Resolved::Error);
+                        }
+                    } else {
+                        self.error(messages::NON_STATIC_VAR, at, &[name.to_string()]);
+                    }
+                }
                 let mut e = Expr::new(
                     ExprKind::Captured {
                         frame: l.frame,
@@ -1157,7 +1243,9 @@ impl<'a> Attr<'a, '_> {
                     );
                     return Some(Resolved::Error);
                 }
-                if (!level.instance || self.is_static) && !problem_field {
+                if (!level.instance || self.is_static || ecj && self.outside_class)
+                    && !problem_field
+                {
                     self.error(messages::NON_STATIC_VAR, at, &[name.to_string()]);
                     return Some(Resolved::Error);
                 }

@@ -1318,6 +1318,16 @@ fn decl_name_of(node: &SyntaxNode) -> Option<SyntaxToken> {
     ast::TypeDecl::cast(node.clone()).and_then(|d| decl_name(&d))
 }
 
+pub fn declared_static(node: &SyntaxNode) -> bool {
+    implicitly_static(node.kind())
+        || ast::has_modifier(node, STATIC_KW)
+        || class_decl_kind(node.kind())
+            && node
+                .parent()
+                .and_then(|b| b.parent())
+                .is_some_and(|c| matches!(c.kind(), INTERFACE_DECL | ANNOTATION_TYPE_DECL))
+}
+
 pub fn implicitly_static(kind: merapi_syntax::SyntaxKind) -> bool {
     matches!(
         kind,
@@ -9609,6 +9619,59 @@ impl TypeScope<'_> {
         false
     }
 
+    fn method_var_hidden(&self, node: &SyntaxNode, method: &SyntaxNode) -> (bool, bool) {
+        let mut hidden = false;
+        let mut left_class = false;
+        let mut base_clause = None;
+        let mut prev = node.clone();
+        for anc in node.ancestors().skip(1) {
+            if anc == *method {
+                break;
+            }
+            match anc.kind() {
+                METHOD_DECL => hidden |= ast::has_modifier(&anc, STATIC_KW),
+                FIELD_DECL => {
+                    hidden |= ast::has_modifier(&anc, STATIC_KW)
+                        || anc.parent().and_then(|b| b.parent()).is_some_and(|c| {
+                            matches!(c.kind(), INTERFACE_DECL | ANNOTATION_TYPE_DECL)
+                        })
+                }
+                INITIALIZER => {
+                    hidden |= ast::Initializer::cast(anc.clone()).is_some_and(|i| i.is_static())
+                }
+                _ if is_class_level(&anc) => {
+                    let in_base = !matches!(prev.kind(), CLASS_BODY | ENUM_BODY | RECORD_HEADER)
+                        && !matches!(anc.kind(), CLASS_BODY | COMPILATION_UNIT);
+                    base_clause.get_or_insert(in_base);
+                    if !in_base {
+                        left_class = anc.kind() != CLASS_BODY;
+                    }
+                    hidden |= prev.kind() != MODIFIERS && declared_static(&anc);
+                }
+                _ => {}
+            }
+            prev = anc;
+        }
+        let hidden = hidden && (left_class || !self.sources.options.ecj.active);
+        (hidden, base_clause == Some(true))
+    }
+
+    fn member_type_of(&self, index: usize, sym: Symbol) -> Option<Lookup> {
+        if let Some(c) = self.sources.member_classes_named(index, sym) {
+            return Some(Lookup::Found(c));
+        }
+        let class = self.sources.classes()[index].id;
+        match self
+            .sources
+            .checked_member_type(self.model, class, sym, false, &|c| {
+                self.member_class_accessible(c)
+            }) {
+            MemberType::Found(c) => Some(Lookup::Found(c)),
+            MemberType::Ambiguous(a, b) => Some(Lookup::Ambiguous(a, b)),
+            MemberType::NotFound => None,
+        }
+    }
+
     pub(crate) fn lookup_type_in_scope(&self, name: &str, node: &SyntaxNode) -> Lookup {
         let sources = self.sources;
         let sym = Symbol::intern(name);
@@ -9616,6 +9679,7 @@ impl TypeScope<'_> {
         let mut static_only = false;
         let mut annotation_static = false;
         let mut crossed = false;
+        let mut base_of_local = false;
         let mut prev = node.clone();
         for anc in node.ancestors().skip(1) {
             match anc.kind() {
@@ -9643,6 +9707,15 @@ impl TypeScope<'_> {
                             break;
                         }
                     }
+                    if std::mem::take(&mut base_of_local)
+                        && let Some(owner) = anc
+                            .ancestors()
+                            .find(is_class_level)
+                            .and_then(|c| sources.class_at(self.file_index, &c))
+                        && let Some(found) = self.member_type_of(owner, sym)
+                    {
+                        return found;
+                    }
                 }
                 METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL => {
                     if type_param_named(&anc, name) {
@@ -9659,7 +9732,14 @@ impl TypeScope<'_> {
                             .and_then(|c| sources.class_at(self.file_index, &c))
                             && let Some(v) = sources.method_type_var(self.model, owner, &anc, name)
                         {
-                            return Lookup::TypeVar(v, false);
+                            let (hidden, base_clause) = self.method_var_hidden(node, &anc);
+                            if !hidden
+                                || base_clause
+                                || sources.options.ecj.active
+                                || sources.member_classes_named(owner, sym).is_none()
+                            {
+                                return Lookup::TypeVar(v, hidden);
+                            }
                         }
                     }
                     let is_static = ast::has_modifier(&anc, STATIC_KW);
@@ -9734,6 +9814,10 @@ impl TypeScope<'_> {
                         }
                         return Lookup::Found(c);
                     }
+                    base_of_local = !crossed
+                        && in_base
+                        && class.kind == NestKind::Local
+                        && !sources.options.ecj.active;
                     crossed = true;
                     if class.static_ctx {
                         annotation_static =

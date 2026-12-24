@@ -1,0 +1,2 @@
+import java.lang.annotation.*;
+public class Da08 { @Retention(RetentionPolicy.RUNTIME) @interface An { int v() default 0; Class<?> c() default Object.class; } @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE_PARAMETER,ElementType.TYPE_USE}) @interface Tp { int v() default 0; } static <T> void m(int N) { final int X = 1; class L<@Tp(v = X) A> { static class M<@Tp(v = X) B> {} } } public static void main(String[] a) { m(4); } }

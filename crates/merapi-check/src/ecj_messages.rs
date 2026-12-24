@@ -666,6 +666,10 @@ pub const ENUM_CONSTANT_IN_PARENTHESES: MessageKey = ecj(
     "M3201",
     "Enum constants cannot be surrounded by parenthesis",
 );
+pub const STATIC_REFERENCE_TO_OUTER_LOCAL: MessageKey = ecj(
+    "M3202",
+    "Cannot make a static reference to the non-static variable {0}",
+);
 pub const INCOMPATIBLE_CASE_TYPE: MessageKey = ecj(
     "M3199",
     "Case constant of type {0} is incompatible with switch selector type {1}",

@@ -199,6 +199,7 @@ pub struct Attr<'a, 'c> {
     pub lambda_in_ctor: bool,
     pub constant_only: bool,
     pub class_header: bool,
+    pub outside_class: bool,
     pub select_super: bool,
     pub in_prologue: bool,
     pub early_owner: Option<TextSize>,
@@ -438,6 +439,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             lambda_in_ctor: false,
             constant_only: false,
             class_header: false,
+            outside_class: false,
             select_super: false,
             in_prologue: false,
             early_owner: None,
@@ -2812,6 +2814,8 @@ pub struct OuterLevel<'a> {
     pub this_type: Type,
     pub locals: Vec<OuterLocal>,
     pub instance: bool,
+    pub static_code: bool,
+    pub block_locals: usize,
     pub early: bool,
     pub suppress: crate::lint::LintSet,
 }
@@ -2883,6 +2887,8 @@ impl<'a> ClassCx<'a> {
             this_type: self.this_type.clone(),
             locals,
             instance: true,
+            static_code: false,
+            block_locals: 0,
             early: false,
             suppress: self.class_suppress,
         }
@@ -2920,6 +2926,8 @@ pub fn member_outers<'a>(
             this_type: sources.source_this_type(o),
             locals: Vec::new(),
             instance,
+            static_code: false,
+            block_locals: 0,
             early: false,
             suppress: class_suppressions(sources, o),
         });

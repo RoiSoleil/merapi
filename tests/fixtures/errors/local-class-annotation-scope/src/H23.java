@@ -1,0 +1,1 @@
+import java.lang.annotation.*; public class H23 { @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE,ElementType.TYPE_USE,ElementType.TYPE_PARAMETER}) @interface An { int value() default 0; }  int X = 1; enum R implements @An(X) Runnable { A; static final int X = 7; public void run(){} } }

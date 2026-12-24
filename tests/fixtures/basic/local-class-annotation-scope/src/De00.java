@@ -1,0 +1,2 @@
+import java.lang.annotation.*;
+public class De00 { @Retention(RetentionPolicy.RUNTIME) @interface An { int v() default 0; } final int X = 5; static int m() { final int X = 1; @An(v = X) record R(int q) { } @An(v = X) class C2 { } @An(v = X) int k; return R.class.getAnnotation(An.class).v() * 10 + C2.class.getAnnotation(An.class).v(); } public static void main(String[] a) { System.out.println(m()); } }

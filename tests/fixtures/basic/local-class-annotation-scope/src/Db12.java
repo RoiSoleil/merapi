@@ -1,0 +1,1 @@
+class Db12 { @interface An { int v() default 0; } final int c = 1; static final int s = 2; @An(v = c) enum E { A } }

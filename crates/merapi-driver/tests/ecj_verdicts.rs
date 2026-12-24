@@ -119,6 +119,465 @@ class C { @Target(ElementType.TYPE_USE) @interface B {}
 }
 
 #[test]
+fn annotations_in_local_scopes_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; public class C { @interface An { int v() default 0; String s() default ""; Class<?> c() default Object.class; } static <T> void m(T t){ final int X = 1; final String S = "a"; @An(v = X) record R(int q){} } }
+"#,
+        &[(
+            1,
+            233,
+            r#"X"#,
+            r#"Cannot make a static reference to the non-static variable X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; public class C { @interface An { int v() default 0; String s() default ""; Class<?> c() default Object.class; } static <T> void m(T t){ final int X = 1; final String S = "a"; @SuppressWarnings(S) record R(int q){} } }
+"#,
+        &[(
+            1,
+            243,
+            r#"S"#,
+            r#"Cannot make a static reference to the non-static variable S"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; public class C { @interface An { int v() default 0; String s() default ""; Class<?> c() default Object.class; } static <T> void m(T t){ final int X = 1; final String S = "a"; class L { @An(v = X) static class M {} } } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; public class C { @interface An { int v() default 0; String s() default ""; Class<?> c() default Object.class; } static <T> void m(T t){ final int X = 1; final String S = "a"; Runnable r = () -> { @An(v = X) record R(int q){} }; } }
+"#,
+        &[(
+            1,
+            254,
+            r#"X"#,
+            r#"Cannot make a static reference to the non-static variable X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; public class C { @interface An { int v() default 0; String s() default ""; Class<?> c() default Object.class; } static <T> void m(T t){ final int X = 1; final String S = "a"; switch (1) { case X: @SuppressWarnings(S) record R(int q){} break; default: } } }
+"#,
+        &[(
+            1,
+            264,
+            r#"S"#,
+            r#"Cannot make a static reference to the non-static variable S"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*;
+public class C { @Retention(RetentionPolicy.RUNTIME) @interface An { int v() default 0; Class<?> c() default Object.class; } @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE_PARAMETER,ElementType.TYPE_USE}) @interface Tp { int v() default 0; } static <T> void m(int N) { final int X = 1; record R(@An(v = X) int q) {} } public static void main(String[] a) { m(4); } }
+"#,
+        &[(
+            2,
+            319,
+            r#"X"#,
+            r#"Cannot make a static reference to the non-static variable X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*;
+public class C { @Retention(RetentionPolicy.RUNTIME) @interface An { int v() default 0; Class<?> c() default Object.class; } @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE_PARAMETER,ElementType.TYPE_USE}) @interface Tp { int v() default 0; } static <T> void m(int N) { final int X = 1; record R<@Tp(v = X) A>(int q) {} } public static void main(String[] a) { m(4); } }
+"#,
+        &[(
+            2,
+            319,
+            r#"X"#,
+            r#"Cannot make a static reference to the non-static variable X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*;
+public class C { @Retention(RetentionPolicy.RUNTIME) @interface An { int v() default 0; Class<?> c() default Object.class; } @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE_PARAMETER,ElementType.TYPE_USE}) @interface Tp { int v() default 0; } static <T> void m(int N) { final int X = 1; record R(int q) { @An(v = X) int z() { return 1; } } } public static void main(String[] a) { m(4); } }
+"#,
+        &[(
+            2,
+            328,
+            r#"X"#,
+            r#"Cannot make a static reference to the non-static variable X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*;
+public class C { @Retention(RetentionPolicy.RUNTIME) @interface An { int v() default 0; Class<?> c() default Object.class; } @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE_PARAMETER,ElementType.TYPE_USE}) @interface Tp { int v() default 0; } static <T> void m(int N) { final int X = 1; record R(@Tp(v = X) int q) {} } public static void main(String[] a) { m(4); } }
+"#,
+        &[(
+            2,
+            319,
+            r#"X"#,
+            r#"Cannot make a static reference to the non-static variable X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*;
+public class C { @Retention(RetentionPolicy.RUNTIME) @interface An { int v() default 0; Class<?> c() default Object.class; } @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE_PARAMETER,ElementType.TYPE_USE}) @interface Tp { int v() default 0; } static <T> void m(int N) { final int X = 1; enum E { @An(v = X) A } } public static void main(String[] a) { m(4); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*;
+public class C { @Retention(RetentionPolicy.RUNTIME) @interface An { int v() default 0; Class<?> c() default Object.class; } @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE_PARAMETER,ElementType.TYPE_USE}) @interface Tp { int v() default 0; } static <T> void m(int N) { final int X = 1; interface I { @An(v = X) int z(); } } public static void main(String[] a) { m(4); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*;
+public class C { @Retention(RetentionPolicy.RUNTIME) @interface An { int v() default 0; Class<?> c() default Object.class; } @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE_PARAMETER,ElementType.TYPE_USE}) @interface Tp { int v() default 0; } static <T> void m(int N) { final int X = 1; interface I<@Tp(v = X) A> {} } public static void main(String[] a) { m(4); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*;
+public class C { @Retention(RetentionPolicy.RUNTIME) @interface An { int v() default 0; Class<?> c() default Object.class; } @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE_PARAMETER,ElementType.TYPE_USE}) @interface Tp { int v() default 0; } static <T> void m(int N) { final int X = 1; class L { @An(v = X) static int z; @An(v = X) static void f() {} @An(v = X) int y; static void g(@An(v = X) int k) { @An(v = X) int j; } } } public static void main(String[] a) { m(4); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*;
+public class C { @Retention(RetentionPolicy.RUNTIME) @interface An { int v() default 0; Class<?> c() default Object.class; } @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE_PARAMETER,ElementType.TYPE_USE}) @interface Tp { int v() default 0; } static <T> void m(int N) { final int X = 1; class L<@Tp(v = X) A> { static class M<@Tp(v = X) B> {} } } public static void main(String[] a) { m(4); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*;
+public class C { @Retention(RetentionPolicy.RUNTIME) @interface An { int v() default 0; Class<?> c() default Object.class; } @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE_PARAMETER,ElementType.TYPE_USE}) @interface Tp { int v() default 0; } static <T> void m(int N) { final int X = 1; record R(int q) { @An(v = X) record S(int k) {} } } public static void main(String[] a) { m(4); } }
+"#,
+        &[(
+            2,
+            328,
+            r#"X"#,
+            r#"Cannot make a static reference to the non-static variable X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*;
+public class C { @Retention(RetentionPolicy.RUNTIME) @interface An { int v() default 0; Class<?> c() default Object.class; } @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE_PARAMETER,ElementType.TYPE_USE}) @interface Tp { int v() default 0; } static <T> void m(int N) { final int X = 1; record R(int q) { @An(v = X) class S {} } } public static void main(String[] a) { m(4); } }
+"#,
+        &[(
+            2,
+            328,
+            r#"X"#,
+            r#"Cannot make a static reference to the non-static variable X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*;
+public class C { @Retention(RetentionPolicy.RUNTIME) @interface An { int v() default 0; Class<?> c() default Object.class; } @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE_PARAMETER,ElementType.TYPE_USE}) @interface Tp { int v() default 0; } static <T> void m(int N) { final int X = 1; @An(v = Y) record R(int q) { static final int Y = 2; } } public static void main(String[] a) { m(4); } }
+"#,
+        &[(2, 310, r#"Y"#, r#"Y cannot be resolved to a variable"#)],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*;
+public class C { @Retention(RetentionPolicy.RUNTIME) @interface An { int v() default 0; Class<?> c() default Object.class; } @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE_PARAMETER,ElementType.TYPE_USE}) @interface Tp { int v() default 0; } static <T> void m(int N) { final int X = 1; @An(v = N) record R(int q) {} } public static void main(String[] a) { m(4); } }
+"#,
+        &[(
+            2,
+            310,
+            r#"N"#,
+            r#"Cannot make a static reference to the non-static variable N"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*;
+public class C { @Retention(RetentionPolicy.RUNTIME) @interface An { int v() default 0; Class<?> c() default Object.class; } @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE_PARAMETER,ElementType.TYPE_USE}) @interface Tp { int v() default 0; } static <T> void m(int N) { final int X = 1; enum E { A { @An(v = X) class Z {} } } } public static void main(String[] a) { m(4); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*;
+public class C { @Retention(RetentionPolicy.RUNTIME) @interface An { int v() default 0; Class<?> c() default Object.class; } @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE_PARAMETER,ElementType.TYPE_USE}) @interface Tp { int v() default 0; } static <T> void m(int N) { final int X = 1; record R(int q) implements Comparable<@Tp(v = X) R> { public int compareTo(R r) { return 0; } } } public static void main(String[] a) { m(4); } }
+"#,
+        &[(
+            2,
+            348,
+            r#"X"#,
+            r#"Cannot make a static reference to the non-static variable X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*;
+public class C { @Retention(RetentionPolicy.RUNTIME) @interface An { int v() default 0; Class<?> c() default Object.class; } @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE_PARAMETER,ElementType.TYPE_USE}) @interface Tp { int v() default 0; } static <T> void m(int N) { final int X = 1; @An(v = X) @Tp(v = X) enum E { A; static final int X = 3; } } public static void main(String[] a) { m(4); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*;
+public class C { @Retention(RetentionPolicy.RUNTIME) @interface An { int v() default 0; Class<?> c() default Object.class; } @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE_PARAMETER,ElementType.TYPE_USE}) @interface Tp { int v() default 0; } static <T> void m(int N) { final int X = 1; class L { static int z() { @An(v = X) record Q(int i) {} @An(v = X) class P {} return 1; } } } public static void main(String[] a) { m(4); } }
+"#,
+        &[(
+            2,
+            337,
+            r#"X"#,
+            r#"Cannot make a static reference to the non-static variable X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*;
+public class C { @Retention(RetentionPolicy.RUNTIME) @interface An { int v() default 0; Class<?> c() default Object.class; } @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE_PARAMETER,ElementType.TYPE_USE}) @interface Tp { int v() default 0; } static <T> void m(int N) { final int X = 1; Object o = new Object() { @An(v = X) record Q(int i) {} static void f() { @An(v = X) interface G {} } }; } public static void main(String[] a) { m(4); } }
+"#,
+        &[(
+            2,
+            336,
+            r#"X"#,
+            r#"Cannot make a static reference to the non-static variable X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*;
+public class C { @Retention(RetentionPolicy.RUNTIME) @interface An { int v() default 0; Class<?> c() default Object.class; } @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE_PARAMETER,ElementType.TYPE_USE}) @interface Tp { int v() default 0; } static <T> void m(int N) { final int X = 1; @An(v = X) @Deprecated record R(int q) {} @An(v = X) class C2 { } System.out.println(R.class.getAnnotation(An.class).v()); } public static void main(String[] a) { m(4); } }
+"#,
+        &[(
+            2,
+            310,
+            r#"X"#,
+            r#"Cannot make a static reference to the non-static variable X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class C { @interface An { int v() default 0; } final int c = 1; static final int s = 2; @An(v = c) static void f() {} }
+"#,
+        &[(
+            1,
+            97,
+            r#"c"#,
+            r#"Cannot make a static reference to the non-static field c"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class C { @interface An { int v() default 0; } final int c = 1; static final int s = 2; @An(v = c) static int k; }
+"#,
+        &[(
+            1,
+            97,
+            r#"c"#,
+            r#"Cannot make a static reference to the non-static field c"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class C { @interface An { int v() default 0; } final int c = 1; static final int s = 2; @An(v = c) static class M {} }
+"#,
+        &[(
+            1,
+            97,
+            r#"c"#,
+            r#"Cannot make a static reference to the non-static field c"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class C { @interface An { int v() default 0; } final int c = 1; static final int s = 2; @An(v = c) class M {} }
+"#,
+        &[(
+            1,
+            97,
+            r#"c"#,
+            r#"Cannot make a static reference to the non-static field c"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class C { @interface An { int v() default 0; } final int c = 1; static final int s = 2; @An(v = c) enum E { A } }
+"#,
+        &[(
+            1,
+            97,
+            r#"c"#,
+            r#"Cannot make a static reference to the non-static field c"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class C { @interface An { int v() default 0; } final int c = 1; class M { @An(v = c) static class N {} @An(v = c) record P(int i) {} } }
+"#,
+        &[
+            (
+                1,
+                83,
+                r#"c"#,
+                r#"Cannot make a static reference to the non-static field c"#,
+            ),
+            (
+                1,
+                112,
+                r#"c"#,
+                r#"Cannot make a static reference to the non-static field c"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class C { @interface An { int v() default 0; } final int c = 1; void f() { @An(v = c) record P(int i) {} } }
+"#,
+        &[(
+            1,
+            84,
+            r#"c"#,
+            r#"Cannot make a static reference to the non-static field c"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class C { @interface An { int v() default 0; } final int c = 1; static void f() { @An(v = c) record P(int i) {} } }
+"#,
+        &[(
+            1,
+            91,
+            r#"c"#,
+            r#"Cannot make a static reference to the non-static field c"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*;
+public class C { @Retention(RetentionPolicy.RUNTIME) @interface An { int v() default 0; } static class S { static final int X = 7; } static class U extends S { int m() { final int X = 1; @An(v = X) enum R { A } return R.class.getAnnotation(An.class).v(); } } public static void main(String[] a) { System.out.println(new U().m()); } }
+"#,
+        &[],
+    );
+}
+
+#[test]
+fn annotations_of_type_parameters_see_the_class_like_ecj() {
+    exact(
+        "25",
+        r#"import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE,ElementType.TYPE_USE,ElementType.TYPE_PARAMETER}) @interface An { int value() default 0; } public class C { final int X = 1; class R<@An(X) T> { static final int X = 7; } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE,ElementType.TYPE_USE,ElementType.TYPE_PARAMETER}) @interface An { int value() default 0; } public class C { final int X = 1; static class R<@An(X) T> { static final int X = 7; } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE,ElementType.TYPE_USE,ElementType.TYPE_PARAMETER}) @interface An { int value() default 0; } public class C { final int X = 1; void m(){ class R<@An(X) T> { static final int X = 7; } } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE,ElementType.TYPE_USE,ElementType.TYPE_PARAMETER}) @interface An { int value() default 0; } public class C { int X = 1; static class R<@An(X) T> { static final int X = 7; } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE,ElementType.TYPE_USE,ElementType.TYPE_PARAMETER}) @interface An { int value() default 0; } public class C { static class R<@An(X) T> extends @An(X) Object { static final int X = 7; } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE,ElementType.TYPE_USE,ElementType.TYPE_PARAMETER}) @interface An { int value() default 0; } public class C { void m(int X){ class R<@An(X) T> extends @An(X) Object { static final int X = 7; } } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE,ElementType.TYPE_USE,ElementType.TYPE_PARAMETER}) @interface An { int value() default 0; } public class C { void m(){ int X = 1; class R<@An(X) T> { static final int X = 7; } } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE,ElementType.TYPE_USE,ElementType.TYPE_PARAMETER}) @interface An { int value() default 0; } public class C { void m(){ int X = 1; record R<@An(X) T>(T t) { static final int X = 7; } } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE,ElementType.TYPE_USE,ElementType.TYPE_PARAMETER}) @interface An { int value() default 0; } public class C { void m(){ int X = 1; interface R<@An(X) T> { int X = 7; } } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE,ElementType.TYPE_USE,ElementType.TYPE_PARAMETER}) @interface An { int value() default 0; } public class C { int X = 1; interface R<@An(X) T> { int X = 7; } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE,ElementType.TYPE_USE,ElementType.TYPE_PARAMETER}) @interface An { int value() default 0; } public class C { static class B { static final int X = 7; } int X = 1; static class R<@An(X) T> extends B {} }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE,ElementType.TYPE_USE,ElementType.TYPE_PARAMETER,ElementType.FIELD,ElementType.METHOD,ElementType.PARAMETER,ElementType.CONSTRUCTOR,ElementType.LOCAL_VARIABLE,ElementType.ANNOTATION_TYPE,ElementType.RECORD_COMPONENT}) @interface An { int value() default 0; String s() default ""; Class<?> c() default Object.class; int[] r() default {}; ElementType e() default ElementType.TYPE; An2[] n() default {}; } @interface An2 { int value(); } public class C {  static void m() { final int X = 1; record O(int q) { void z(){ class R<@An(X) T> extends @An(X) Object { static final int X = 77; } } } } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME) @Target({ElementType.TYPE,ElementType.TYPE_USE,ElementType.TYPE_PARAMETER,ElementType.FIELD,ElementType.METHOD,ElementType.PARAMETER,ElementType.CONSTRUCTOR,ElementType.LOCAL_VARIABLE,ElementType.ANNOTATION_TYPE,ElementType.RECORD_COMPONENT}) @interface An { int value() default 0; String s() default ""; Class<?> c() default Object.class; int[] r() default {}; ElementType e() default ElementType.TYPE; An2[] n() default {}; } @interface An2 { int value(); } public class C {  void m() { final int X = 1; class O { final int X = 8; void z(){ class R<@An(X) T> extends @An(X) Object { static final int X = 77; } } } } }
+"#,
+        &[],
+    );
+}
+
+#[test]
+fn annotation_value_of_a_type_parameter_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let path = work.path().join("C.java");
+    fs::write(
+        &path,
+        r#"import java.lang.annotation.*;
+class C { @Target(ElementType.TYPE_PARAMETER) @interface An { int value(); }
+ final int X = 11111111; class R<@An(X) T> { static final int X = 77777777; } }
+"#,
+    )
+    .unwrap();
+    for (mode, outer) in [("ecj", false), ("javac", true)] {
+        let status = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .arg(format!("--mode={mode}"))
+            .arg("-d")
+            .arg(work.path())
+            .arg(&path)
+            .env("JAVA_HOME", &jdk.home)
+            .status()
+            .unwrap();
+        assert!(status.success(), "{mode}");
+        let class = fs::read(work.path().join("C$R.class")).unwrap();
+        let value = 11111111i32.to_be_bytes();
+        assert_eq!(class.windows(4).any(|w| w == value), outer, "{mode}");
+    }
+}
+
+#[test]
 fn break_out_of_a_switch_expression_like_ecj() {
     check(
         r#"class C { static int m(int i, int j) { switch (i) { case 0:

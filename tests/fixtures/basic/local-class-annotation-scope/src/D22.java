@@ -1,0 +1,1 @@
+import java.util.*; import java.util.function.*; public class D22 { @interface An { int v() default 0; String s() default ""; Class<?> c() default Object.class; } static <T> void m(T t){ final int X = 1; final String S = "a"; switch (1) { case X: @SuppressWarnings(S) record R(int q){} break; default: } } }

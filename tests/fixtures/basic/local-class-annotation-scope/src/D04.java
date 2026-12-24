@@ -1,0 +1,1 @@
+import java.util.*; import java.util.function.*; public class D04 { @interface An { int v() default 0; String s() default ""; Class<?> c() default Object.class; } static <T> void m(T t){ final int X = 1; final String S = "a"; @SuppressWarnings(S) record R(int q){} } }

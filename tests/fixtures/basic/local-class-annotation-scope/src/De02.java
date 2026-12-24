@@ -1,0 +1,2 @@
+import java.lang.annotation.*;
+public class De02 { @Retention(RetentionPolicy.RUNTIME) @interface An { int v() default 0; } static int m(int n) { final int X = 1; Runnable r = () -> { final int Y = 2; @An(v = X + Y) record R(int q) { } System.out.println(R.class.getAnnotation(An.class).v()); }; r.run(); switch (n) { case 1: final int Z = 4; @An(v = Z) interface I { } return I.class.getAnnotation(An.class).v(); default: return 0; } } public static void main(String[] a) { System.out.println(m(1)); } }
