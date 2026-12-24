@@ -7611,6 +7611,15 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub(crate) fn ecj_parameterized_allocation(&mut self, ct: &ast::ClassType, created: &Type) {
+        self.ecj_parameterized_allocation_of(ct, created, false);
+    }
+
+    pub(crate) fn ecj_parameterized_allocation_of(
+        &mut self,
+        ct: &ast::ClassType,
+        created: &Type,
+        mut diamond: bool,
+    ) {
         let mut q = ct.qualifier();
         let mut qualified_args = false;
         while let Some(c) = q {
@@ -7633,9 +7642,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             if member && !sources.has_outer_instance(self.model(), t.class) {
                 return;
             }
-            if t.args.is_empty() && !self.types().type_params(t.class).is_empty() {
+            if !diamond && t.args.is_empty() && !self.types().type_params(t.class).is_empty() {
                 return;
             }
+            diamond = false;
             cur = match &t.outer {
                 Some(Type::Class(o)) => Some(o),
                 _ => None,

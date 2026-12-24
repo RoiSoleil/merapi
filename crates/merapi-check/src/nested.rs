@@ -2503,11 +2503,69 @@ impl<'a> Attr<'a, '_> {
         }
     }
 
+    fn explicit_outer(&self, ct: &ast::ClassType) -> Option<Type> {
+        let q = ct.qualifier()?;
+        let written = q
+            .syntax()
+            .descendants()
+            .any(|n| ast::TypeArguments::can_cast(n.kind()));
+        written.then(|| {
+            let ty = ast::Type::ClassType(q);
+            self.scope.resolve_type(&ty, &mut Vec::new())
+        })
+    }
+
+    fn ecj_qualified_diamond(&mut self, ct: &ast::ClassType, class: ClassId) {
+        if !self.cx.sources.has_outer_instance(self.model(), class) {
+            return;
+        }
+        let Some(q) = ct.qualifier() else {
+            return;
+        };
+        let site = match self.explicit_outer(ct) {
+            Some(t) => t,
+            None => self
+                .scope
+                .resolve_type(&ast::Type::ClassType(q), &mut Vec::new()),
+        };
+        let Type::Class(outer) = &site else {
+            return;
+        };
+        let end = ct
+            .name()
+            .map_or(ct.syntax().text_range().end(), |n| n.text_range().end());
+        let at = Span::new(
+            self.cx.file,
+            merapi_span::TextRange::new(start(ct.syntax()), end),
+        );
+        let name = crate::unused::Short(self.model()).raw_short(class);
+        let raw = outer.args.is_empty()
+            && !crate::generics::TypeOps::type_params(self.types(), outer.class).is_empty();
+        if raw {
+            let shown = format!("{name}<>");
+            self.error(
+                messages::IMPROPERLY_FORMED_TYPE_INNER_RAW_PARAM,
+                at,
+                &[shown],
+            );
+            return;
+        }
+        let shown = Type::Class(std::sync::Arc::new(merapi_model::ClassType {
+            class,
+            args: Box::default(),
+            outer: Some(site.clone()),
+        }));
+        self.ecj_parameterized_allocation_of(ct, &shown, true);
+    }
+
     pub fn check_diamond_generic(&mut self, ct: &ast::ClassType, created: &Type) -> bool {
         let Some(class) = created.class_id() else {
             return true;
         };
         if !crate::generics::TypeOps::type_params(self.types(), class).is_empty() {
+            if self.syms().ecj && ct.qualifier().is_some() {
+                self.ecj_qualified_diamond(ct, class);
+            }
             return true;
         }
         let shown = self.display(created);
@@ -2528,7 +2586,10 @@ impl<'a> Attr<'a, '_> {
                 let qt = self.types().mt.map_or(q.ty.clone(), |mt| mt.capture(&q.ty));
                 self.member_outer(&qt, class)
             }
-            None => self.scope.implicit_outer(class, ct.syntax(), false),
+            None => self
+                .explicit_outer(ct)
+                .and_then(|q| self.member_outer(&q, class))
+                .or_else(|| self.scope.implicit_outer(class, ct.syntax(), false)),
         };
         match crate::generics::TypeOps::this_type(self.types(), class) {
             Type::Class(t) if outer.is_some() => {

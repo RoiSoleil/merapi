@@ -6880,3 +6880,64 @@ fn inner_classes_of_generics_need_an_instance_like_ecj() {
         ],
     );
 }
+
+#[test]
+fn qualified_diamonds_like_ecj() {
+    exact(
+        "25",
+        r#"class C<U> {
+    class Foo<V> { Foo(V x) { } }
+    class Bar { }
+    static class SN<V> { }
+    void a() {
+        Foo<Integer> f1 = new C<U>.Foo<>(1);
+        Foo<Integer> f2 = new C<U>.Foo<>(1) { };
+        C<String>.Foo<Integer> f3 = new C<String>.Foo<>(1);
+        C<?>.Foo<String> f4 = new C.Foo<>("");
+        C.Foo f5 = new C.Foo("");
+        C.SN<String> f6 = new C.SN<>();
+        var f7 = new C.Foo<>("") { };
+        Object f8 = new C<U>.Bar();
+    }
+}
+"#,
+        &[
+            (
+                6,
+                23,
+                r#"C<U>.Foo"#,
+                r#"Cannot allocate the member type C<U>.Foo using a parameterized compound name; use its simple name and an enclosing instance of type C<U>"#,
+            ),
+            (
+                7,
+                23,
+                r#"C<U>.Foo"#,
+                r#"Cannot allocate the member type C<U>.Foo using a parameterized compound name; use its simple name and an enclosing instance of type C<U>"#,
+            ),
+            (
+                8,
+                33,
+                r#"C<String>.Foo"#,
+                r#"Cannot allocate the member type C<String>.Foo using a parameterized compound name; use its simple name and an enclosing instance of type C<String>"#,
+            ),
+            (
+                9,
+                27,
+                r#"C.Foo"#,
+                r#"The member type C.Foo<> must be qualified with a parameterized type, since it is not static"#,
+            ),
+            (
+                12,
+                14,
+                r#"C.Foo"#,
+                r#"The member type C.Foo<> must be qualified with a parameterized type, since it is not static"#,
+            ),
+            (
+                13,
+                17,
+                r#"C<U>.Bar"#,
+                r#"Cannot allocate the member type C<U>.Bar using a parameterized compound name; use its simple name and an enclosing instance of type C<U>"#,
+            ),
+        ],
+    );
+}

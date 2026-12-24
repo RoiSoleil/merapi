@@ -1137,6 +1137,7 @@ errors/protected-member-type
 errors/protected-member-type-via-type-variable
 errors/protected-override-in-other-package
 errors/public-class-name
+errors/qualified-diamond
 errors/qualified-name-inaccessible-field-and-member-type
 errors/qualified-name-inaccessible-member-type
 errors/qualified-new-inaccessible-member
