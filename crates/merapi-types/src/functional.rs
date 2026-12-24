@@ -303,7 +303,19 @@ impl Types<'_> {
             return Err(FunctionalError::NoSuitableInstance(site));
         }
         let mut mt = (*self.method_type(&site, d.method)).clone();
-        if let Some(throws) = d.merged_throws {
+        let args = match &site {
+            Type::Class(c) => &c.args[..],
+            _ => &[],
+        };
+        if let Some(mut throws) = d.merged_throws.filter(|_| !self.ecj || args.is_empty()) {
+            let vars: Vec<Type> = self
+                .own_type_params(class)
+                .iter()
+                .map(|&v| Type::TypeVar(v))
+                .collect();
+            if vars.len() == args.len() {
+                throws = self.subst_all(&throws, &vars, args);
+            }
             mt.throws = throws.into_boxed_slice();
         }
         Ok(mt)

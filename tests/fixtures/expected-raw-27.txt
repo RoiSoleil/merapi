@@ -120,6 +120,7 @@ basic/foreach-captured-element
 basic/foreach-intersection-wildcard-formal-bound
 basic/foreach-typevar-wildcard-formal-bound
 basic/frames
+basic/functional-interface-throws
 basic/functional-thrown-nested-generic
 basic/functional-thrown-poly-arg
 basic/generic-bound-clone-override
@@ -974,6 +975,7 @@ errors/many-overloads-overrides
 errors/member-class-modifiers
 errors/merged-abstract-return-types
 errors/merged-abstract-thrown
+errors/merged-descriptor-throws
 errors/method-reference-clash-search
 errors/method-reference-qualifier-checks
 errors/method-type-var-bound-cycle

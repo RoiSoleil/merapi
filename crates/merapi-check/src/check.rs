@@ -2150,6 +2150,11 @@ impl<'a> ClassCx<'a> {
                         info,
                     })
                 });
+                let merged_throws = desc_imp.is_some()
+                    && desc.is_some_and(|d| {
+                        mt.find_descriptor_type(&site)
+                            .is_ok_and(|t| t.throws != mt.method_type(&site, d).throws)
+                    });
                 let imp =
                     desc_imp.or_else(|| self.intersection_implementation(mt, &site, &abs, false));
                 let Some(imp) = imp else {
@@ -2158,7 +2163,16 @@ impl<'a> ClassCx<'a> {
                 if imp.owner == abs.owner && std::ptr::eq(imp.info, abs.info) {
                     continue;
                 }
+                let start = out.len();
                 self.check_override_pair(&mut out, pos, &imp, &abs, Some(&site));
+                if merged_throws {
+                    let thrown = [
+                        messages::OVERRIDE_METH_DOESNT_THROW,
+                        crate::lint_messages::OVERRIDE_UNCHECKED_THROWN,
+                    ];
+                    let added = out.split_off(start);
+                    out.extend(added.into_iter().filter(|d| !thrown.contains(&d.key)));
+                }
             }
         }
         out
