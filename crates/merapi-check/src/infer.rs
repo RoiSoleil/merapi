@@ -59,7 +59,6 @@ fn selected_cand(
         name: base.name,
         params,
         unerased_params: base.unerased_params.clone(),
-        member_params: base.member_params.clone(),
         varargs: base.varargs,
         flags: base.flags,
         ret,

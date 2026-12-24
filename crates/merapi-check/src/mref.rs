@@ -3775,7 +3775,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             name: minfo.name,
             params: inst.params.iter().cloned().collect(),
             unerased_params: None,
-            member_params: None,
             varargs: minfo.flags.contains(Flags::VARARGS),
             flags: minfo.flags,
             ret: inst.ret.clone(),

@@ -124,7 +124,6 @@ pub struct Cand {
     pub name: Symbol,
     pub params: std::sync::Arc<[Type]>,
     pub unerased_params: Option<std::sync::Arc<[Type]>>,
-    pub member_params: Option<std::sync::Arc<[Type]>>,
     pub varargs: bool,
     pub flags: Flags,
     pub ret: Type,
@@ -2274,7 +2273,6 @@ impl Attr<'_, '_> {
                 name: info.name,
                 params: Arc::from(info.params.as_ref()),
                 unerased_params: None,
-                member_params: None,
                 varargs: info.is_varargs(),
                 flags: info.flags,
                 ret: if info.is_constructor() {
@@ -2469,12 +2467,16 @@ impl Attr<'_, '_> {
                 }
             }
         };
+        let params: Arc<[Type]> = params.into();
+        if let Some(member) = member_params {
+            let entry = (Arc::clone(&params), member);
+            self.cx.explicit_params.borrow_mut().push(entry);
+        }
         Cand {
             owner,
             name: info.name,
-            params: params.into(),
+            params,
             unerased_params,
-            member_params,
             varargs: info.is_varargs(),
             flags: info.flags,
             ret,

@@ -119,9 +119,11 @@ impl Attr<'_, '_> {
     }
 
     pub(crate) fn member_desc(&self, cand: &Cand) -> (String, Vec<Type>) {
-        let generic = cand
-            .member_params
-            .as_ref()
+        let explicit = self.cx.explicit_params.borrow();
+        let generic = explicit
+            .iter()
+            .find(|(params, _)| std::sync::Arc::ptr_eq(params, &cand.params))
+            .map(|(_, member)| member)
             .or(cand.unerased_params.as_ref().filter(|_| cand.infer));
         let params = generic.unwrap_or(&cand.params).to_vec();
         let name = if cand.name.as_str() == "<init>" {

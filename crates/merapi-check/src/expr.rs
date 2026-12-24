@@ -5725,7 +5725,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             name: info.name,
             params: params.into(),
             unerased_params: None,
-            member_params: None,
             varargs,
             flags: info.flags,
             ret: ret.clone(),

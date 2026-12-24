@@ -28,6 +28,8 @@ pub(crate) fn without_foreach_marks<R>(f: impl FnOnce() -> R) -> R {
 use crate::messages;
 use crate::types::{Symtab, Types, fits, prim_widens};
 
+type ExplicitParams = (std::sync::Arc<[Type]>, std::sync::Arc<[Type]>);
+
 pub struct ClassCx<'a> {
     pub model: &'a Model,
     pub sources: &'a Sources,
@@ -50,6 +52,7 @@ pub struct ClassCx<'a> {
     pub uses_preview: std::cell::Cell<bool>,
     pub early_reads: std::cell::RefCell<Vec<(Option<TextSize>, MemberRef, Type)>>,
     pub(crate) candidates: std::cell::RefCell<crate::resolve::CandidateCache>,
+    pub(crate) explicit_params: std::cell::RefCell<Vec<ExplicitParams>>,
     pub(crate) mref_captures:
         std::cell::RefCell<rustc_hash::FxHashMap<(TextSize, u32, Type), Type>>,
     pub(crate) mref_unchecked:
@@ -2834,6 +2837,7 @@ impl<'a> ClassCx<'a> {
             uses_preview: std::cell::Cell::new(false),
             early_reads: Default::default(),
             candidates: Default::default(),
+            explicit_params: Default::default(),
             mref_captures: Default::default(),
             mref_unchecked: Default::default(),
             ecj_inference_missing: Default::default(),
