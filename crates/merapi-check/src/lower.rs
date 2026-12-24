@@ -386,6 +386,12 @@ impl ClassDefScan<'_> {
     }
 }
 
+fn contains_lambda(e: &Expr) -> bool {
+    let mut found = matches!(e.kind, ExprKind::Lambda(_));
+    e.for_each_child(&mut |child| found = found || contains_lambda(child));
+    found
+}
+
 impl Rewriter<'_> {
     fn outer_this(&mut self, ctx: &Ctx<'_>, target: ClassId, pos: TextSize) -> Expr {
         let mut cur = ctx.class;
@@ -1371,7 +1377,11 @@ impl Rewriter<'_> {
         let this_field = matches!(&lhs.kind, ExprKind::Field { receiver, .. }
             if matches!(receiver.kind, ExprKind::This));
         let plain = value != short && null_value.is_none() && !this_field;
-        if plain || !(self.lambdas_before_lower && self.in_lambda > 0) {
+        let dead_lambda = self.lambdas_before_lower
+            && value == short
+            && null_value.is_none()
+            && contains_lambda(rhs);
+        if plain || !dead_lambda && !(self.lambdas_before_lower && self.in_lambda > 0) {
             let live = if value == short { lhs } else { rhs };
             return Some(std::mem::replace(
                 live,
