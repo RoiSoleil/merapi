@@ -674,6 +674,10 @@ pub const NULL_CASE_ONLY_OR_FIRST: MessageKey = ecj(
     "M3203",
     "A null case label has to be either the only expression in a case label or the first expression followed only by a default",
 );
+pub const CASE_DEFAULT_ONLY_AS_SECOND: MessageKey = ecj(
+    "M3204",
+    "A 'default' can occur after 'case' only as a second case label expression and that too only if 'null' precedes  in 'case null, default' ",
+);
 pub const INCOMPATIBLE_CASE_TYPE: MessageKey = ecj(
     "M3199",
     "Case constant of type {0} is incompatible with switch selector type {1}",

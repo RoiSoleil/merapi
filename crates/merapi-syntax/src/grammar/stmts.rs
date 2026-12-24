@@ -1128,7 +1128,7 @@ fn switch_group(p: &mut Parser<'_>, is_expr: bool) {
 
 fn case_label(p: &mut Parser<'_>, allow_default: bool) -> (bool, bool) {
     if p.at(DEFAULT_KW) {
-        if !allow_default {
+        if !allow_default && !p.ecj {
             p.error_here(messages::DEFAULT_LABEL_NOT_ALLOWED);
         }
         let m = p.start();

@@ -5771,3 +5771,105 @@ void c() { String s = go(new V<String>() { public String n(int i) { return null;
     );
     exact("9", source, &[]);
 }
+
+#[test]
+fn default_in_case_labels_like_ecj() {
+    exact(
+        "25",
+        r#"class C {
+void m(String s, Object o) {
+switch (s) { case null, "a", default -> { } }
+switch (s) { case "a", null, default -> { } }
+switch (s) { case "a", default -> { } }
+switch (s) { case default -> { } }
+switch (s) { case null, default, "a" -> { } }
+switch (s) { case "a", default: break; }
+switch (s) { case default: break; }
+int i = switch (s) { case "a", default -> 1; };
+switch (s) { case null, default -> { } case "a", default -> { } }
+switch (s) { case "b" -> { } case default -> { } }
+}
+}
+"#,
+        &[
+            (
+                3,
+                25,
+                r#""a""#,
+                r#"A null case label has to be either the only expression in a case label or the first expression followed only by a default"#,
+            ),
+            (
+                3,
+                30,
+                r#"default"#,
+                r#"A 'default' can occur after 'case' only as a second case label expression and that too only if 'null' precedes  in 'case null, default' "#,
+            ),
+            (
+                4,
+                24,
+                r#"null"#,
+                r#"A null case label has to be either the only expression in a case label or the first expression followed only by a default"#,
+            ),
+            (
+                4,
+                30,
+                r#"default"#,
+                r#"A 'default' can occur after 'case' only as a second case label expression and that too only if 'null' precedes  in 'case null, default' "#,
+            ),
+            (
+                5,
+                24,
+                r#"default"#,
+                r#"A 'default' can occur after 'case' only as a second case label expression and that too only if 'null' precedes  in 'case null, default' "#,
+            ),
+            (
+                6,
+                19,
+                r#"default"#,
+                r#"A 'default' can occur after 'case' only as a second case label expression and that too only if 'null' precedes  in 'case null, default' "#,
+            ),
+            (
+                7,
+                34,
+                r#""a""#,
+                r#"A null case label has to be either the only expression in a case label or the first expression followed only by a default"#,
+            ),
+            (
+                8,
+                24,
+                r#"default"#,
+                r#"A 'default' can occur after 'case' only as a second case label expression and that too only if 'null' precedes  in 'case null, default' "#,
+            ),
+            (
+                9,
+                19,
+                r#"default"#,
+                r#"A 'default' can occur after 'case' only as a second case label expression and that too only if 'null' precedes  in 'case null, default' "#,
+            ),
+            (
+                10,
+                32,
+                r#"default"#,
+                r#"A 'default' can occur after 'case' only as a second case label expression and that too only if 'null' precedes  in 'case null, default' "#,
+            ),
+            (
+                11,
+                50,
+                r#"default"#,
+                r#"The default case is already defined"#,
+            ),
+            (
+                11,
+                50,
+                r#"default"#,
+                r#"A 'default' can occur after 'case' only as a second case label expression and that too only if 'null' precedes  in 'case null, default' "#,
+            ),
+            (
+                12,
+                35,
+                r#"default"#,
+                r#"A 'default' can occur after 'case' only as a second case label expression and that too only if 'null' precedes  in 'case null, default' "#,
+            ),
+        ],
+    );
+}

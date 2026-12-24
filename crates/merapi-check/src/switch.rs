@@ -723,6 +723,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                             }
                             has_default = true;
                             is_default = true;
+                            let after_null = matches!(pats.last(), Some((CaseLabel::Null, _)))
+                                && pats.len() == 1;
+                            if self.syms().ecj && !(after_null && positions.len() == 2) {
+                                let key = crate::ecj_messages::CASE_DEFAULT_ONLY_AS_SECOND;
+                                self.error(key, lat, &[]);
+                            }
                         }
                         ast::CaseLabel::CaseConstant(cc) => {
                             let Some(e) = cc.expr() else {
@@ -1558,7 +1564,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
                 0 => {
                     for (k, kind) in kinds.iter().enumerate().skip(1) {
-                        if *kind != 0 {
+                        if *kind != 0 && !(*kind == 3 && self.syms().ecj) {
                             let a = at(self, k);
                             self.error(messages::INVALID_CASE_LABEL_COMBINATION, a, &[]);
                             break;
@@ -1573,7 +1579,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                         });
                         if !all_underscore && !with_null {
                             let a = at(self, 1);
-                            self.error(messages::FLOWS_THROUGH_FROM_PATTERN, a, &[]);
+                            let key = if kinds[1] == 3 && self.syms().ecj {
+                                messages::INVALID_CASE_LABEL_COMBINATION
+                            } else {
+                                messages::FLOWS_THROUGH_FROM_PATTERN
+                            };
+                            self.error(key, a, &[]);
                         }
                         for (k, kind) in kinds.iter().enumerate().skip(1) {
                             if *kind == 0 || *kind == 1 {
@@ -1648,7 +1659,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             .flatten()
             .and_then(|t| {
                 t.parent_ancestors()
-                    .find(|n| matches!(n.kind(), CASE_CONSTANT | CASE_PATTERN))
+                    .find(|n| matches!(n.kind(), CASE_CONSTANT | CASE_PATTERN | DEFAULT_LABEL))
             });
         match label {
             Some(l) => self.span_of(&l),
