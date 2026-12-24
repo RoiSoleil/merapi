@@ -4001,6 +4001,11 @@ impl Types<'_> {
                 .is_ok()
                 && !note.has_unchecked();
         }
+        let count = actuals.len() + usize::from(s2.params.len() == actuals.len() + 1);
+        let formals1 = match self.ecj && phase.varargs() && formals1.len() > count {
+            true => &formals1[..count],
+            false => formals1,
+        };
         let r = self.raw_instantiate(
             s2,
             Args::MostSpecific(formals1, actuals),
