@@ -92,6 +92,7 @@ basic/enum-switch
 basic/enum-switch-in-constant-body
 basic/enum-values-name-conflict
 basic/erasure-cast-protected-from-inner
+basic/exhaustive-nested-record-patterns
 basic/explicit-type-arg-class-bound
 basic/expression-lambda-return-line
 basic/failcomplete-synthesized-interface
