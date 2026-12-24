@@ -123,8 +123,13 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             );
             return;
         }
-        let Nesting::Member { outer: owner } = info.nesting else {
-            return;
+        let owner = match info.nesting {
+            Nesting::Member { outer } => self.types.class_symbol(outer),
+            Nesting::TopLevel => model
+                .package_name(model.class_package(c))
+                .as_str()
+                .replace('/', "."),
+            _ => return,
         };
         let key = if flags.contains(Flags::PRIVATE) {
             crate::messages::PRIVATE_ACCESS
@@ -136,7 +141,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
         self.diags.push(
             Diagnostic::error(key)
                 .arg(self.types.class_symbol(c))
-                .arg(self.types.class_symbol(owner))
+                .arg(owner)
                 .at(Span::new(file, TextRange::empty(pos))),
         );
     }
