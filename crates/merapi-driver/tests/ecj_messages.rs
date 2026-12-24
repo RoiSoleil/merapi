@@ -27283,3 +27283,36 @@ Foo cannot be resolved to a type
 "#,
     );
 }
+
+#[test]
+fn implicit_super_constructors_read_like_ecj() {
+    ecj_exact_release(
+        r#"class T { }
+class Sup { Sup(int a) { } }
+class Sub extends Sup { int f; }
+class Sub2 extends Sup { Sub2() { } Sub2(int a) { super(a); } Sub2(String s) { this(); } }
+class Gen<X> { Gen(X x) { } }
+class Sub4 extends Gen<String> { }
+"#,
+        "21",
+        &["-nowarn"],
+        r#"----------
+1. ERROR in T.java (at line 3)
+	class Sub extends Sup { int f; }
+	      ^^^
+Implicit super constructor Sup() is undefined for default constructor. Must define an explicit constructor
+----------
+2. ERROR in T.java (at line 4)
+	class Sub2 extends Sup { Sub2() { } Sub2(int a) { super(a); } Sub2(String s) { this(); } }
+	                         ^^^^^^
+Implicit super constructor Sup() is undefined. Must explicitly invoke another constructor
+----------
+3. ERROR in T.java (at line 6)
+	class Sub4 extends Gen<String> { }
+	      ^^^^
+Implicit super constructor Gen<String>() is undefined for default constructor. Must define an explicit constructor
+----------
+3 problems (3 errors)
+"#,
+    );
+}

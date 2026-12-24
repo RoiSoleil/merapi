@@ -83,6 +83,24 @@ pub fn field_constant(cx: &ClassCx<'_>, field: usize) -> Option<Const> {
     cell.get().cloned().flatten()
 }
 
+impl Attr<'_, '_> {
+    fn ecj_implicit_super(&mut self, mark: usize, at: Option<Span>, generated: bool) {
+        let Some(at) = at.filter(|_| self.syms().ecj) else {
+            return;
+        };
+        for d in self.diags.iter_mut().skip(mark) {
+            if d.key == crate::messages::CANT_APPLY_CTOR {
+                d.key = match generated {
+                    true => crate::ecj_messages::UNDEFINED_SUPER_IN_DEFAULT_CONSTRUCTOR,
+                    false => crate::ecj_messages::UNDEFINED_IMPLICIT_SUPER,
+                };
+                d.args.truncate(1);
+                d.primary = Diagnostic::error(d.key).at(at).primary;
+            }
+        }
+    }
+}
+
 pub fn default_constructor(
     cx: &ClassCx<'_>,
     index: usize,
@@ -126,7 +144,9 @@ pub fn default_constructor(
                 _ => None,
             };
             attr.ecj_decl_ctor = Some((true, name_span, false));
+            let mark = attr.diags.len();
             let call = attr.resolve_ctor_call(sup, Vec::new(), pos, at);
+            attr.ecj_implicit_super(mark, name_span, true);
             attr.select_super = false;
             call
         };
@@ -554,7 +574,9 @@ pub fn method_with<'a>(
                     } else {
                         attr.select_super = true;
                         attr.ecj_decl_ctor = Some((true, implicit_ctor_span, false));
+                        let mark = attr.diags.len();
                         let call = attr.resolve_ctor_call(sup, Vec::new(), body_pos, at);
+                        attr.ecj_implicit_super(mark, implicit_ctor_span, false);
                         attr.select_super = false;
                         call
                     };

@@ -672,6 +672,14 @@ pub const STATIC_REFERENCE_TO_OUTER_LOCAL: MessageKey = ecj(
 );
 pub const CANNOT_INFER_INVOCATION_TYPE: MessageKey =
     ecj("M4594", "Cannot infer type argument(s) for <{0}> {1}");
+pub const UNDEFINED_SUPER_IN_DEFAULT_CONSTRUCTOR: MessageKey = ecj(
+    "M4596",
+    "Implicit super constructor {0}() is undefined for default constructor. Must define an explicit constructor",
+);
+pub const UNDEFINED_IMPLICIT_SUPER: MessageKey = ecj(
+    "M4597",
+    "Implicit super constructor {0}() is undefined. Must explicitly invoke another constructor",
+);
 pub const MISSING_ENUM_CONSTANT_CASE: MessageKey = ecj(
     "W4662",
     "The enum constant {1} needs a corresponding case label in this enum switch on {0}",
