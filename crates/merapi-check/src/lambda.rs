@@ -1408,6 +1408,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 for p in l.parameters().iter().take(resolved) {
                     let Some(t) = p.ty() else { continue };
                     if matches!(&t, ast::Type::ClassType(c) if crate::attr::is_var(c)) {
+                        if name.is_none() {
+                            let at = self.span_of(t.syntax());
+                            self.error(messages::VAR_NOT_ALLOWED_HERE, at, &[]);
+                        }
                         continue;
                     }
                     let ty = self.resolve_type_node(&t);
@@ -1417,11 +1421,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                         self.error(messages::VOID_ARRAY_TYPE, at, &[]);
                     }
                 }
-                self.error(
-                    merapi_syntax::messages::INVALID_LAMBDA_PARAMETER_DECLARATION,
-                    name,
-                    &[],
-                );
+                if let Some(name) = name {
+                    self.error(
+                        merapi_syntax::messages::INVALID_LAMBDA_PARAMETER_DECLARATION,
+                        name,
+                        &[],
+                    );
+                } else {
+                    let mut fork = self.fork();
+                    let n = l.parameters().len();
+                    let _ = fork.lambda_body(l, &vec![Type::Error; n], &Type::Error, false);
+                    self.diags.extend(std::mem::take(&mut fork.diags));
+                }
             }
             return Expr::error(pos);
         }
@@ -1649,11 +1660,14 @@ impl<'a, 'c> Attr<'a, 'c> {
     pub(crate) fn ecj_mixed_var_param(
         &self,
         l: &ast::LambdaExpr,
-    ) -> Option<(usize, merapi_span::Span)> {
+    ) -> Option<(usize, Option<merapi_span::Span>)> {
         if !self.syms().ecj || !l.has_explicit_types() {
             return None;
         }
         let params = l.parameters();
+        if params.iter().any(|p| p.ty().is_none()) && params.iter().any(|p| p.ty().is_some()) {
+            return Some((params.len(), None));
+        }
         let vars: Vec<bool> = params
             .iter()
             .map(|p| {
@@ -1663,7 +1677,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             .collect::<Option<_>>()?;
         let i = (1..vars.len()).find(|&i| vars[i] != vars[i - 1])?;
         let name = params[if vars[i] { i } else { i - 1 }].name()?;
-        Some((i, merapi_span::Span::new(self.cx.file, name.text_range())))
+        Some((
+            i,
+            Some(merapi_span::Span::new(self.cx.file, name.text_range())),
+        ))
     }
 
     fn recover_lambda(&mut self, l: &ast::LambdaExpr) -> Expr {

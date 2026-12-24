@@ -863,3 +863,569 @@ fn underscore_lambda_parameters_in_8_like_ecj() {
         ],
     );
 }
+
+#[test]
+fn typed_and_elided_lambda_parameters_like_ecj() {
+    exact(
+        "25",
+        r#"interface F { void m(String a, String b); } class X { F y = (var a, b) -> { }; }
+"#,
+        &[
+            (
+                1,
+                62,
+                r#"var"#,
+                r#"Syntax error on token "var", ( expected after this token"#,
+            ),
+            (1, 62, r#"var"#, r#"'var' is not allowed here"#),
+            (
+                1,
+                70,
+                r#")"#,
+                r#"Syntax error on token ")", delete this token"#,
+            ),
+            (
+                1,
+                77,
+                r#"}"#,
+                r#"Syntax error, insert ")" to complete MethodInvocation"#,
+            ),
+            (
+                1,
+                77,
+                r#"}"#,
+                r#"Syntax error, insert ")" to complete Expression"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"interface F { void m(String a, String b); } class X { void m() { F y = (var a, b) -> { }; } }
+"#,
+        &[
+            (
+                1,
+                73,
+                r#"var"#,
+                r#"Syntax error on token "var", ( expected after this token"#,
+            ),
+            (
+                1,
+                81,
+                r#")"#,
+                r#"Syntax error on token ")", delete this token"#,
+            ),
+            (
+                1,
+                88,
+                r#"}"#,
+                r#"Syntax error, insert ")" to complete Expression"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"interface F { void m(String a, String b); } class X { void m() { F y = (var a, b) -> null; } }
+"#,
+        &[
+            (
+                1,
+                72,
+                r#"(var a, b)"#,
+                r#"Syntax error on tokens, TypeElidedUnnamedFormalParameter expected instead"#,
+            ),
+            (
+                1,
+                73,
+                r#"var"#,
+                r#"Syntax error on token "var", ( expected after this token"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"interface F { void m(String a, String b); } class X { void m() { F y = (var a, b) -> { }; int z = 1; } }
+"#,
+        &[
+            (
+                1,
+                73,
+                r#"var"#,
+                r#"Syntax error on token "var", ( expected after this token"#,
+            ),
+            (
+                1,
+                81,
+                r#")"#,
+                r#"Syntax error on token ")", delete this token"#,
+            ),
+            (
+                1,
+                88,
+                r#"}"#,
+                r#"Syntax error, insert ")" to complete MethodInvocation"#,
+            ),
+            (
+                1,
+                88,
+                r#"}"#,
+                r#"Syntax error, insert ")" to complete Expression"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"interface F { void m(String a, String b); } class X { void m() { g((var a, b) -> { }); } }
+"#,
+        &[
+            (
+                1,
+                69,
+                r#"var"#,
+                r#"Syntax error on token "var", ( expected after this token"#,
+            ),
+            (
+                1,
+                77,
+                r#")"#,
+                r#"Syntax error on token ")", delete this token"#,
+            ),
+            (
+                1,
+                85,
+                r#")"#,
+                r#"Syntax error, insert ")" to complete ArgumentList"#,
+            ),
+            (
+                1,
+                85,
+                r#")"#,
+                r#"Syntax error, insert ")" to complete Expression"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"interface F { void m(String a, String b); } class X { void m() { g((var a, b) -> null); } }
+"#,
+        &[
+            (
+                1,
+                69,
+                r#"var"#,
+                r#"Syntax error on token "var", ( expected after this token"#,
+            ),
+            (
+                1,
+                79,
+                r#"->"#,
+                r#"Syntax error on token "->", invalid AssignmentOperator"#,
+            ),
+            (
+                1,
+                86,
+                r#")"#,
+                r#"Syntax error, insert ")" to complete Expression"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"interface F { void m(String a, String b); } class X { void m() { g((var a, b) -> null, 1); } }
+"#,
+        &[
+            (
+                1,
+                69,
+                r#"var"#,
+                r#"Syntax error on token "var", ( expected after this token"#,
+            ),
+            (
+                1,
+                77,
+                r#")"#,
+                r#"Syntax error on token ")", delete this token"#,
+            ),
+            (
+                1,
+                89,
+                r#")"#,
+                r#"Syntax error, insert ")" to complete ArgumentList"#,
+            ),
+            (
+                1,
+                89,
+                r#")"#,
+                r#"Syntax error, insert ")" to complete Expression"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"interface F { void m(String a, String b); } class X { void m() { g(1, (var a, b) -> { }); } }
+"#,
+        &[
+            (
+                1,
+                72,
+                r#"var"#,
+                r#"Syntax error on token "var", ( expected after this token"#,
+            ),
+            (
+                1,
+                80,
+                r#")"#,
+                r#"Syntax error on token ")", delete this token"#,
+            ),
+            (
+                1,
+                88,
+                r#")"#,
+                r#"Syntax error, insert ")" to complete Expression"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"interface F { void m(String a, String b); } class X { F m() { return (String a, b) -> { }; } }
+"#,
+        &[
+            (
+                1,
+                71,
+                r#"String"#,
+                r#"Syntax error on token "String", ( expected after this token"#,
+            ),
+            (
+                1,
+                82,
+                r#")"#,
+                r#"Syntax error on token ")", delete this token"#,
+            ),
+            (
+                1,
+                89,
+                r#"}"#,
+                r#"Syntax error, insert ")" to complete Expression"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"interface F { void m(String a, String b); } class X { void m() { Object o = (F) (String a, b) -> { }; } }
+"#,
+        &[
+            (
+                1,
+                82,
+                r#"String"#,
+                r#"Syntax error on token "String", ( expected after this token"#,
+            ),
+            (
+                1,
+                93,
+                r#")"#,
+                r#"Syntax error on token ")", delete this token"#,
+            ),
+            (
+                1,
+                100,
+                r#"}"#,
+                r#"Syntax error, insert ")" to complete Expression"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"interface F { void m(String a, String b); } class X { F y = (a, var b) -> { }; }
+"#,
+        &[
+            (
+                1,
+                63,
+                r#","#,
+                r#"Syntax error on token ",", instanceof expected"#,
+            ),
+            (1, 65, r#"var"#, r#"'var' is not allowed here"#),
+            (1, 72, r#"->"#, r#"Syntax error on token "->", ; expected"#),
+        ],
+    );
+    exact(
+        "25",
+        r#"interface F { void m(String a, String b); } class X { void m() { F y = (a, var b) -> null; } }
+"#,
+        &[
+            (
+                1,
+                74,
+                r#","#,
+                r#"Syntax error on token ",", instanceof expected"#,
+            ),
+            (
+                1,
+                83,
+                r#"->"#,
+                r#"Syntax error on token "->", invalid AssignmentOperator"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"interface F { void m(String a, String b); } class X { void m() { g((a, var b) -> { }); } }
+"#,
+        &[
+            (
+                1,
+                68,
+                r#"(a, var b)"#,
+                r#"Syntax error on tokens, TypeElidedUnnamedFormalParameter expected instead"#,
+            ),
+            (
+                1,
+                70,
+                r#","#,
+                r#"Syntax error on token ",", instanceof expected"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"interface F { void m(String a, String b); } class X { void m() { g((a, var b) -> null); } }
+"#,
+        &[
+            (
+                1,
+                70,
+                r#","#,
+                r#"Syntax error on token ",", instanceof expected"#,
+            ),
+            (
+                1,
+                79,
+                r#"->"#,
+                r#"Syntax error on token "->", invalid AssignmentOperator"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"interface F { void m(String a, String b); } class X { void m() { Object o = (F) (a, var b) -> null; } }
+"#,
+        &[
+            (
+                1,
+                83,
+                r#","#,
+                r#"Syntax error on token ",", instanceof expected"#,
+            ),
+            (1, 92, r#"->"#, r#"Syntax error on token "->", - expected"#),
+        ],
+    );
+}
+
+#[test]
+fn lambdas_of_several_calls_like_ecj() {
+    exact(
+        "25",
+        r#"interface F { void m(String a, String b); } class k1 { void k(F f) { } void m() { k((var a, b) -> { }); k((a, var b) -> { }); } }
+"#,
+        &[
+            (
+                1,
+                86,
+                r#"var"#,
+                r#"Syntax error on token "var", ( expected after this token"#,
+            ),
+            (
+                1,
+                94,
+                r#")"#,
+                r#"Syntax error on token ")", delete this token"#,
+            ),
+            (
+                1,
+                102,
+                r#")"#,
+                r#"Syntax error, insert ")" to complete Expression"#,
+            ),
+            (
+                1,
+                107,
+                r#"(a, var b)"#,
+                r#"Syntax error on tokens, TypeElidedUnnamedFormalParameter expected instead"#,
+            ),
+            (
+                1,
+                109,
+                r#","#,
+                r#"Syntax error on token ",", instanceof expected"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"interface F { void m(String a, String b); } class k2 { void k(F f) { } void m() { k((var a, b) -> { }); k((var a, b) -> { }); int i; k((a, var b) -> null); } }
+"#,
+        &[
+            (
+                1,
+                86,
+                r#"var"#,
+                r#"Syntax error on token "var", ( expected after this token"#,
+            ),
+            (
+                1,
+                94,
+                r#")"#,
+                r#"Syntax error on token ")", delete this token"#,
+            ),
+            (
+                1,
+                102,
+                r#")"#,
+                r#"Syntax error, insert ")" to complete Expression"#,
+            ),
+            (
+                1,
+                108,
+                r#"var"#,
+                r#"Syntax error on token "var", ( expected after this token"#,
+            ),
+            (
+                1,
+                116,
+                r#")"#,
+                r#"Syntax error on token ")", delete this token"#,
+            ),
+            (
+                1,
+                124,
+                r#")"#,
+                r#"Syntax error, insert ")" to complete Expression"#,
+            ),
+            (
+                1,
+                138,
+                r#","#,
+                r#"Syntax error on token ",", instanceof expected"#,
+            ),
+            (
+                1,
+                147,
+                r#"->"#,
+                r#"Syntax error on token "->", invalid AssignmentOperator"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"interface F { void m(String a, String b); } class k3 { void k(F f) { } void m() { k((a, var b) -> { }); k((var a, b) -> { }); } }
+"#,
+        &[
+            (
+                1,
+                85,
+                r#"(a, var b)"#,
+                r#"Syntax error on tokens, TypeElidedUnnamedFormalParameter expected instead"#,
+            ),
+            (
+                1,
+                87,
+                r#","#,
+                r#"Syntax error on token ",", instanceof expected"#,
+            ),
+            (
+                1,
+                108,
+                r#"var"#,
+                r#"Syntax error on token "var", ( expected after this token"#,
+            ),
+            (
+                1,
+                116,
+                r#")"#,
+                r#"Syntax error on token ")", delete this token"#,
+            ),
+            (
+                1,
+                124,
+                r#")"#,
+                r#"Syntax error, insert ")" to complete ArgumentList"#,
+            ),
+            (
+                1,
+                124,
+                r#")"#,
+                r#"Syntax error, insert ")" to complete Expression"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"interface F { void m(String a, String b); } class k4 { void k(F f) { } void m() { k((var a, b) -> null); k((a, var b) -> null); } }
+"#,
+        &[
+            (
+                1,
+                86,
+                r#"var"#,
+                r#"Syntax error on token "var", ( expected after this token"#,
+            ),
+            (
+                1,
+                96,
+                r#"->"#,
+                r#"Syntax error on token "->", invalid AssignmentOperator"#,
+            ),
+            (
+                1,
+                103,
+                r#")"#,
+                r#"Syntax error, insert ")" to complete Expression"#,
+            ),
+            (
+                1,
+                110,
+                r#","#,
+                r#"Syntax error on token ",", instanceof expected"#,
+            ),
+            (
+                1,
+                119,
+                r#"->"#,
+                r#"Syntax error on token "->", invalid AssignmentOperator"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"interface F { void m(String a, String b); } class z1 { z1 x; void k(F f) { } void m() { x.k((var a, b) -> { }); } }
+"#,
+        &[
+            (
+                1,
+                94,
+                r#"var"#,
+                r#"Syntax error on token "var", ( expected after this token"#,
+            ),
+            (
+                1,
+                102,
+                r#")"#,
+                r#"Syntax error on token ")", delete this token"#,
+            ),
+            (
+                1,
+                110,
+                r#")"#,
+                r#"Syntax error, insert ")" to complete ArgumentList"#,
+            ),
+            (
+                1,
+                110,
+                r#")"#,
+                r#"Syntax error, insert ")" to complete Expression"#,
+            ),
+        ],
+    );
+}

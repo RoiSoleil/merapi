@@ -1198,8 +1198,25 @@ fn lambda(p: &mut Parser<'_>, has_parens: bool, explicit: bool) -> CompletedMark
     } else {
         None
     };
+    let before = BeforeLambda {
+        cast: unnamed_lambda.is_some() && p.prev_kind() == R_PAREN,
+        first_argument: unnamed_lambda.is_some()
+            && p.prev_kind() == L_PAREN
+            && p.nth_prev(2) == IDENT,
+    };
+    let mut mixed_params = None;
     if explicit {
+        let open = p.current_range();
         let _ = formal_parameters(p, ParamCtx::Lambda, BodyKind::Class, None, false);
+        if matches!(
+            unnamed_lambda,
+            Some(
+                EcjUnnamedLambda::ElidedThenTyped { .. }
+                    | EcjUnnamedLambda::NamedRefThenElided { .. }
+            )
+        ) {
+            mixed_params = Some(open.cover(p.prev_range()));
+        }
     } else {
         let params = p.start();
         if has_parens {
@@ -1259,6 +1276,11 @@ fn lambda(p: &mut Parser<'_>, has_parens: bool, explicit: bool) -> CompletedMark
         }
     }
     let cm = m.complete(p, LAMBDA_EXPR);
+    if let Some((header, arrow)) = repair
+        && let Some(params) = mixed_params
+    {
+        ecj_mixed_lambda_repair(p, header, params, arrow, before);
+    }
     if let Some(unnamed) = unnamed_lambda
         && (p.prev_kind() == R_BRACE
             || matches!(
@@ -1280,6 +1302,95 @@ fn lambda(p: &mut Parser<'_>, has_parens: bool, explicit: bool) -> CompletedMark
         }
     }
     cm
+}
+
+#[derive(Clone, Copy)]
+struct BeforeLambda {
+    cast: bool,
+    first_argument: bool,
+}
+
+fn ecj_mixed_lambda_repair(
+    p: &mut Parser<'_>,
+    header: EcjUnnamedLambda,
+    params: merapi_span::TextRange,
+    arrow: merapi_span::TextRange,
+    before: BeforeLambda,
+) {
+    use super::decls::{
+        push_delete_token, push_expected_on, push_insert_to_complete, push_invalid_token,
+    };
+    let block = p.prev_kind() == R_BRACE;
+    let mut close = 0usize;
+    let mut depth = 0u32;
+    while p.at(COMMA) {
+        match p.nth(close) {
+            L_PAREN | L_BRACK | L_BRACE => depth += 1,
+            R_PAREN | R_BRACK | R_BRACE if depth == 0 => break,
+            R_PAREN | R_BRACK | R_BRACE => depth -= 1,
+            SEMICOLON if depth == 0 => break,
+            EOF => break,
+            _ => {}
+        }
+        close += 1;
+    }
+    let argument = p.nth_at(close, R_PAREN);
+    let whole = |p: &mut Parser<'_>| {
+        p.push_error_force_args(
+            params,
+            messages::EXPECTED_INSTEAD_TOKENS,
+            vec!["TypeElidedUnnamedFormalParameter".to_string()],
+        );
+    };
+    match header {
+        EcjUnnamedLambda::ElidedThenTyped { .. } if block && argument => whole(p),
+        EcjUnnamedLambda::ElidedThenTyped { .. } if block => push_expected_on(p, arrow, "->", ";"),
+        EcjUnnamedLambda::ElidedThenTyped { .. } if before.cast => {
+            push_expected_on(p, arrow, "->", "-")
+        }
+        EcjUnnamedLambda::ElidedThenTyped { .. } => {
+            push_invalid_token(p, arrow, "->", "AssignmentOperator")
+        }
+        EcjUnnamedLambda::NamedRefThenElided { .. } if !block && !argument => whole(p),
+        EcjUnnamedLambda::NamedRefThenElided { .. } if !block && p.at(R_PAREN) => {
+            push_invalid_token(p, arrow, "->", "AssignmentOperator");
+            push_insert_to_complete(p, p.current_range(), ")", "Expression");
+        }
+        EcjUnnamedLambda::NamedRefThenElided { .. } => {
+            let close_paren = merapi_span::TextRange::new(
+                params.end() - merapi_span::TextSize::from(1),
+                params.end(),
+            );
+            push_delete_token(p, close_paren, ")");
+            let anchor = if argument {
+                let mut last = close;
+                while !matches!(p.nth(close + 1), SEMICOLON | L_BRACE | R_BRACE | EOF) {
+                    close += 1;
+                    if p.nth_at(close, R_PAREN) {
+                        last = close;
+                    }
+                }
+                p.nth_range(last)
+            } else if close > 0 {
+                p.nth_range(close - 1)
+            } else {
+                p.prev_range()
+            };
+            let last_statement =
+                p.block_depth > 0 && p.nth_at(close, SEMICOLON) && p.nth_at(close + 1, R_BRACE);
+            let last_call = p.nth_at(close + 1, SEMICOLON) && p.nth_at(close + 2, R_BRACE);
+            let completed = if argument && before.first_argument && last_call {
+                "ArgumentList"
+            } else if argument || last_statement {
+                "Expression"
+            } else {
+                "MethodInvocation"
+            };
+            push_insert_to_complete(p, anchor, ")", completed);
+            push_insert_to_complete(p, anchor, ")", "Expression");
+        }
+        _ => {}
+    }
 }
 
 fn creator(p: &mut Parser<'_>) -> CompletedMarker {

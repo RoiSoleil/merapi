@@ -3320,9 +3320,10 @@ pub(crate) fn formal_parameters(
         Some(EcjUnnamedLambda::NamedPrimThenUnnamedRef { first_off, .. }) => {
             (Some(p.nth_text(first_off)), None)
         }
-        Some(EcjUnnamedLambda::DisplacedRefThenPrim { token_off, .. }) => {
-            (None, Some(p.nth_text(token_off)))
-        }
+        Some(
+            EcjUnnamedLambda::DisplacedRefThenPrim { token_off, .. }
+            | EcjUnnamedLambda::NamedRefThenElided { token_off, .. },
+        ) => (None, Some(p.nth_text(token_off))),
         _ => (None, None),
     };
     let fallback_anchor = match unnamed_lambda {
@@ -3660,6 +3661,12 @@ pub(crate) fn formal_parameters(
                     push_expected_on(p, arrow, "->", ";");
                 }
             }
+            EcjUnnamedLambda::ElidedThenTyped { comma } => {
+                push_expected_on(p, comma, ",", "instanceof");
+            }
+            EcjUnnamedLambda::NamedRefThenElided { token, .. } => {
+                push_expected_after(p, token, special_last_text.unwrap_or(""), "(");
+            }
             EcjUnnamedLambda::PrimMixedRefExpr { comma } => {
                 push_expected_on(p, comma, ",", "&");
             }
@@ -3763,7 +3770,15 @@ pub(crate) fn formal_parameters(
             );
         }
     }
-    if let Some(fragment) = lambda_error {
+    if let Some(fragment) = lambda_error
+        && !matches!(
+            unnamed_lambda,
+            Some(
+                EcjUnnamedLambda::ElidedThenTyped { .. }
+                    | EcjUnnamedLambda::NamedRefThenElided { .. }
+            )
+        )
+    {
         p.push_error_force_args(
             start_range,
             messages::INVALID_LAMBDA_PARAMETER_DECLARATION,
@@ -4506,7 +4521,7 @@ pub(super) fn push_insert_to_complete(
     );
 }
 
-fn push_delete_token(p: &mut Parser<'_>, range: merapi_span::TextRange, text: &str) {
+pub(super) fn push_delete_token(p: &mut Parser<'_>, range: merapi_span::TextRange, text: &str) {
     p.push_error_force_args(
         range,
         messages::DELETE_THIS_TOKEN,

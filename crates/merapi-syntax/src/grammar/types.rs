@@ -645,6 +645,13 @@ pub(crate) enum EcjUnnamedLambda {
         comma: merapi_span::TextRange,
         expr_body: bool,
     },
+    ElidedThenTyped {
+        comma: merapi_span::TextRange,
+    },
+    NamedRefThenElided {
+        token_off: usize,
+        token: merapi_span::TextRange,
+    },
     PrimMixedRefExpr {
         comma: merapi_span::TextRange,
     },
@@ -932,7 +939,37 @@ fn ecj_mixed_lambda_scan(p: &Parser<'_>) -> Option<EcjUnnamedLambda> {
         && !second.varargs
         && second.dims == 0
     {
+        if second.name.is_some() {
+            return Some(EcjUnnamedLambda::ElidedThenTyped { comma });
+        }
         return Some(EcjUnnamedLambda::RefUnnamedThenPrim { comma, expr_body });
+    }
+    let elided = |param: &MixParam| {
+        !param.prim
+            && param.name.is_none()
+            && !param.has_at
+            && !param.has_final
+            && !param.varargs
+            && param.dims == 0
+            && !param.generic
+            && !param.dot
+    };
+    if elided(&first) && second.name.is_some() && !second.varargs && !second.generic {
+        return Some(EcjUnnamedLambda::ElidedThenTyped { comma });
+    }
+    if elided(&second)
+        && !first.prim
+        && first.name.is_some()
+        && !first.has_at
+        && !first.has_final
+        && !first.varargs
+        && first.dims == 0
+        && !first.generic
+    {
+        return Some(EcjUnnamedLambda::NamedRefThenElided {
+            token_off: first.type_end - 1,
+            token: first_last,
+        });
     }
     if !first.prim
         && first.name.is_none()
