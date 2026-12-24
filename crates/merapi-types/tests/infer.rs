@@ -981,6 +981,7 @@ fn raw_error(e: &Env, err: &MethodCheckError) -> String {
         MethodCheckError::ArgMismatch {
             infer_vars: None,
             detail: d,
+            ..
         }
         | MethodCheckError::VarargsMismatch {
             infer_vars: None,
@@ -989,6 +990,7 @@ fn raw_error(e: &Env, err: &MethodCheckError) -> String {
         MethodCheckError::ArgMismatch {
             infer_vars: Some(v),
             detail: d,
+            ..
         }
         | MethodCheckError::VarargsMismatch {
             infer_vars: Some(v),

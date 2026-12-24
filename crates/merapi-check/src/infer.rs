@@ -593,10 +593,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             MethodCheckError::ArgMismatch {
                 infer_vars: None,
                 detail,
+                ..
             } => format!("argument mismatch; {}", self.detail_message(detail)),
             MethodCheckError::ArgMismatch {
                 infer_vars: Some(v),
                 detail,
+                ..
             } => format!(
                 "cannot infer type-variable(s) {}\n    (argument mismatch; {})",
                 vars(v),
@@ -745,46 +747,26 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
-    fn compressed_functional(
-        &mut self,
-        e: &MethodCheckError,
-        resolving: Option<(&CallArgs, Span)>,
-    ) -> bool {
-        let ecj = self.syms().ecj;
-        if !self.cx.sources.options.compact_diags && !ecj {
+    fn compressed_functional(&mut self, e: &MethodCheckError) -> bool {
+        if !self.cx.sources.options.compact_diags && !self.syms().ecj {
             return false;
         }
-        let MethodCheckError::ArgMismatch { infer_vars, detail } = e else {
+        let MethodCheckError::ArgMismatch {
+            infer_vars: None,
+            detail,
+            ..
+        } = e
+        else {
             return false;
         };
-        let call = resolving.filter(|_| {
-            !ecj && matches!(
-                detail,
-                merapi_types::MethodCheckDetail::Functional { symbols: true, .. }
-            )
-        });
-        if infer_vars.is_some() && call.is_none() {
-            return false;
-        }
         let Some(pos) = detail.position() else {
             return false;
         };
         let frag = crate::lambda::render_detail(self, detail, 2);
-        let own = Span::new(
+        let at = Span::new(
             self.cx.file,
             merapi_span::TextRange::empty(merapi_span::TextSize::from(pos)),
         );
-        let at = match call {
-            Some((cargs, at))
-                if cargs.poly.iter().flatten().any(|a| {
-                    matches!(strip(a), ast::Expr::LambdaExpr(l)
-                        if u32::from(crate::attr::start(l.syntax())) == pos)
-                }) =>
-            {
-                at
-            }
-            _ => own,
-        };
         let mut inner = detail;
         while let merapi_types::MethodCheckDetail::Functional {
             nested: Some(n), ..
@@ -802,6 +784,85 @@ impl<'a, 'c> Attr<'a, 'c> {
             _ => frag.clone(),
         };
         self.error(messages::COMPRESSED_PROB, at, &[frag, ecj]);
+        true
+    }
+
+    fn compressed_mismatch(
+        &mut self,
+        c: &Cand,
+        e: &MethodCheckError,
+        cargs: &CallArgs,
+        at: Span,
+    ) -> bool {
+        if self.syms().ecj {
+            return self.compressed_functional(e);
+        }
+        if !self.cx.sources.options.compact_diags {
+            return false;
+        }
+        let MethodCheckError::ArgMismatch {
+            infer_vars,
+            detail,
+            arg,
+        } = e
+        else {
+            return false;
+        };
+        let vars = infer_vars.as_deref().unwrap_or_default();
+        if detail
+            .direct_types()
+            .iter()
+            .any(|t| vars.iter().any(|v| crate::types::mentions_type(t, v)))
+        {
+            return false;
+        }
+        let params = match c.name.as_str() {
+            "<init>" => c.params.to_vec(),
+            _ => self.method_desc(c).1,
+        };
+        if self.compressed_diamond(cargs, detail, &params, c.varargs) {
+            return true;
+        }
+        let mut cause = detail;
+        while let merapi_types::MethodCheckDetail::Functional {
+            nested: Some(nested),
+            ..
+        } = cause
+        {
+            cause = nested;
+        }
+        let at = match (detail, detail.position(), arg) {
+            _ if matches!(cause, merapi_types::MethodCheckDetail::Inference(_)) => at,
+            (merapi_types::MethodCheckDetail::Functional { symbols: true, .. }, Some(pos), _)
+                if cargs.poly.iter().flatten().any(|a| {
+                    matches!(strip(a), ast::Expr::LambdaExpr(l)
+                        if u32::from(crate::attr::start(l.syntax())) == pos)
+                }) =>
+            {
+                at
+            }
+            (_, Some(pos), _) => Span::new(
+                self.cx.file,
+                merapi_span::TextRange::empty(merapi_span::TextSize::from(pos)),
+            ),
+            (_, None, Some(i)) => {
+                let pos = match cargs.poly.get(*i) {
+                    Some(Some(a)) => crate::attr::pref(a.syntax()),
+                    _ => match cargs.exprs.get(*i) {
+                        Some(a) => self.upcast_pos.get(&a.pos).copied().unwrap_or(a.pos),
+                        None => return false,
+                    },
+                };
+                Span::new(self.cx.file, merapi_span::TextRange::empty(pos))
+            }
+            _ => return false,
+        };
+        let shown = detail.shown_types();
+        let text = self.numbered(&shown, || {
+            let frag = crate::lambda::render_detail(self, detail, 2);
+            format!("{frag}{}", self.where_clause(&shown))
+        });
+        self.error(messages::COMPRESSED_PROB, at, &[text.clone(), text]);
         true
     }
 
@@ -1370,7 +1431,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 expected_missing,
                             );
                         }
-                        if self.compressed_functional(&e, None) {
+                        if self.compressed_functional(&e) {
                             self.finish_failed_call(Some(base), true, cargs);
                             return Outcome::Failed;
                         }
@@ -1478,7 +1539,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     .iter()
                     .filter_map(|m| {
                         let err = res.candidates.iter().rev().find_map(|c| {
-                            if c.method != *m || c.phase != res.phase {
+                            if c.method != *m || self.syms().ecj && c.phase != res.phase {
                                 return None;
                             }
                             match &c.outcome {
@@ -1738,6 +1799,48 @@ impl<'a, 'c> Attr<'a, 'c> {
         name_at: Option<Span>,
         closest_fallback: bool,
     ) {
+        let from = self.diags.len();
+        let mut filtered = Vec::new();
+        if self.cx.sources.options.compact_diags && !self.syms().ecj && !diamond {
+            filtered.extend(
+                failing
+                    .iter()
+                    .filter(|(_, e)| {
+                        !matches!(e, MethodCheckError::ArityMismatch { infer_vars: None })
+                    })
+                    .cloned(),
+            );
+        }
+        let truncated = !filtered.is_empty() && filtered.len() != failing.len();
+        self.report_inferred_filtered(
+            if truncated { &filtered } else { failing },
+            cargs,
+            name,
+            site,
+            at,
+            ctor,
+            diamond,
+            name_at,
+            closest_fallback,
+        );
+        if truncated {
+            self.mark_compressed(from);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn report_inferred_filtered(
+        &mut self,
+        failing: &[(Cand, MethodCheckError)],
+        cargs: &CallArgs,
+        name: &str,
+        site: ClassId,
+        at: Span,
+        ctor: bool,
+        diamond: bool,
+        name_at: Option<Span>,
+        closest_fallback: bool,
+    ) {
         if diamond {
             let shown = format!("{}<>", self.types().class_symbol(site));
             match failing {
@@ -1801,8 +1904,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             .map(|a| self.arg_type_display(a))
             .collect();
         let found = found.join(",");
-        if let [(_, e)] = failing
-            && self.compressed_functional(e, Some((cargs, at)))
+        if let [(c, e)] = failing
+            && self.compressed_mismatch(c, e, cargs, at)
         {
             return;
         }

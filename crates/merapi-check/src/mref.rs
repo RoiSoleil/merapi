@@ -1660,6 +1660,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if let Some(merapi_types::MethodCheckError::ArgMismatch {
                     infer_vars: None,
                     detail,
+                    ..
                 }) = &err
                 {
                     return LookupError {

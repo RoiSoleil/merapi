@@ -810,7 +810,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         {
             return;
         }
-        if d.key.code == cm::COMPRESSED_PROB.code {
+        if d.compressed || d.key.code == cm::COMPRESSED_PROB.code {
             self.compressed = true;
         }
         if self.emitter.error_count() < self.limits.max_errors {

@@ -705,6 +705,8 @@ pub enum MethodCheckDetail {
         message: String,
         nested: Option<Box<MethodCheckDetail>>,
         symbols: bool,
+        types: Vec<Type>,
+        undetermined: bool,
     },
 }
 
@@ -715,6 +717,8 @@ impl MethodCheckDetail {
             message: message.into(),
             nested: None,
             symbols: false,
+            types: Vec::new(),
+            undetermined: false,
         }
     }
 
@@ -724,6 +728,24 @@ impl MethodCheckDetail {
             message,
             nested: None,
             symbols: true,
+            types: Vec::new(),
+            undetermined: false,
+        }
+    }
+
+    pub fn about_type(
+        pos: u32,
+        message: impl Into<String>,
+        ty: Type,
+        undetermined: bool,
+    ) -> MethodCheckDetail {
+        MethodCheckDetail::Functional {
+            pos,
+            message: message.into(),
+            nested: None,
+            symbols: false,
+            types: vec![ty],
+            undetermined,
         }
     }
 
@@ -737,6 +759,80 @@ impl MethodCheckDetail {
             message: message.into(),
             nested: Some(Box::new(nested)),
             symbols: false,
+            types: Vec::new(),
+            undetermined: false,
+        }
+    }
+
+    pub fn direct_types(&self) -> Vec<&Type> {
+        match self {
+            MethodCheckDetail::InconvertibleTypes { found, req }
+            | MethodCheckDetail::PossibleLossOfPrecision { found, req } => vec![found, req],
+            MethodCheckDetail::Inference(e) => match e {
+                InferenceError::IncompatibleEqBounds { var, .. }
+                | InferenceError::IncompatibleUpperBounds { var, .. }
+                | InferenceError::IncompatibleBounds { var, .. }
+                | InferenceError::NoUniqueMaximalInstance { var, .. }
+                | InferenceError::NoUniqueMinimalInstance { var, .. } => vec![var],
+                InferenceError::InferredDoNotConform { inferred, .. } => vec![inferred],
+                InferenceError::NoConformingInstance { from, to, .. } => vec![from, to],
+                InferenceError::NoProgress => Vec::new(),
+            },
+            MethodCheckDetail::Functional {
+                nested,
+                types,
+                undetermined,
+                ..
+            } => {
+                let mut out = nested
+                    .as_ref()
+                    .map(|n| n.direct_types())
+                    .unwrap_or_default();
+                if !undetermined {
+                    out.extend(types);
+                }
+                out
+            }
+            MethodCheckDetail::Other(_) => Vec::new(),
+        }
+    }
+
+    pub fn shown_types(&self) -> Vec<Type> {
+        let list =
+            |first: Option<&Type>, rest: &[Type]| first.into_iter().chain(rest).cloned().collect();
+        match self {
+            MethodCheckDetail::InconvertibleTypes { found, req }
+            | MethodCheckDetail::PossibleLossOfPrecision { found, req } => {
+                vec![found.clone(), req.clone()]
+            }
+            MethodCheckDetail::Inference(e) => match e {
+                InferenceError::IncompatibleEqBounds { var, bounds }
+                | InferenceError::IncompatibleUpperBounds { var, bounds }
+                | InferenceError::NoUniqueMaximalInstance { var, bounds }
+                | InferenceError::NoUniqueMinimalInstance { var, bounds } => {
+                    list(Some(var), bounds)
+                }
+                InferenceError::IncompatibleBounds { var, first, second } => {
+                    let mut out: Vec<Type> = list(Some(var), &first.1);
+                    out.extend(second.1.iter().cloned());
+                    out
+                }
+                InferenceError::InferredDoNotConform {
+                    inferred, bounds, ..
+                } => list(Some(inferred), bounds),
+                InferenceError::NoConformingInstance { vars, from, to } => {
+                    let mut out: Vec<Type> = list(None, vars);
+                    out.extend([from.clone(), to.clone()]);
+                    out
+                }
+                InferenceError::NoProgress => Vec::new(),
+            },
+            MethodCheckDetail::Functional { nested, types, .. } => {
+                let mut out = nested.as_ref().map(|n| n.shown_types()).unwrap_or_default();
+                out.extend(types.iter().cloned());
+                out
+            }
+            MethodCheckDetail::Other(_) => Vec::new(),
         }
     }
 
@@ -780,6 +876,7 @@ pub enum MethodCheckError {
     ArgMismatch {
         infer_vars: Option<Vec<Type>>,
         detail: MethodCheckDetail,
+        arg: Option<usize>,
     },
     VarargsMismatch {
         infer_vars: Option<Vec<Type>>,
@@ -846,10 +943,12 @@ impl MethodCheckError {
             MethodCheckError::ArgMismatch {
                 infer_vars: None,
                 detail,
+                ..
             } => format!("argument mismatch; {}", detail.message(types)),
             MethodCheckError::ArgMismatch {
                 infer_vars: Some(v),
                 detail,
+                ..
             } => format!(
                 "cannot infer type-variable(s) {}\n    (argument mismatch; {})",
                 vars(v),
@@ -1696,7 +1795,11 @@ impl Types<'_> {
                             if varargs {
                                 MethodCheckError::VarargsMismatch { infer_vars, detail }
                             } else {
-                                MethodCheckError::ArgMismatch { infer_vars, detail }
+                                MethodCheckError::ArgMismatch {
+                                    infer_vars,
+                                    detail,
+                                    arg: None,
+                                }
                             }
                         })?;
                 }
@@ -1868,7 +1971,11 @@ impl Types<'_> {
                 if formal_varargs {
                     MethodCheckError::VarargsMismatch { infer_vars, detail }
                 } else {
-                    MethodCheckError::ArgMismatch { infer_vars, detail }
+                    MethodCheckError::ArgMismatch {
+                        infer_vars,
+                        detail,
+                        arg: None,
+                    }
                 }
             })
     }
@@ -2306,7 +2413,11 @@ impl Types<'_> {
         if node.varargs {
             MethodCheckError::VarargsMismatch { infer_vars, detail }
         } else {
-            MethodCheckError::ArgMismatch { infer_vars, detail }
+            MethodCheckError::ArgMismatch {
+                infer_vars,
+                detail,
+                arg: None,
+            }
         }
     }
 
@@ -2592,6 +2703,7 @@ impl Types<'_> {
                     if !ok {
                         return Err(MethodCheckError::ArgMismatch {
                             infer_vars: None,
+                            arg: None,
                             detail: MethodCheckDetail::InconvertibleTypes {
                                 found: f1.clone(),
                                 req: f2.clone(),
@@ -2697,6 +2809,7 @@ impl Types<'_> {
                 .map_err(|detail| MethodCheckError::ArgMismatch {
                     infer_vars: self.infer_vars_for_diag(ic),
                     detail,
+                    arg: Some(i),
                 })?;
             push_poly(&mut records, &mut record_count, r);
             i += 1;

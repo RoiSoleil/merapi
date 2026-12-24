@@ -240,7 +240,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         if symbols {
             MethodCheckDetail::not_functional(pos, message)
         } else {
-            MethodCheckDetail::functional(pos, message)
+            let formal = match self.types().mt {
+                Some(mt) => mt.origin_type(formal),
+                None => formal.clone(),
+            };
+            MethodCheckDetail::about_type(pos, message, formal, false)
         }
     }
 
@@ -2277,7 +2281,12 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
                 (None, false) => {
                     return Err(self.wrap_return(
                         pos,
-                        MethodCheckDetail::functional(pos, "missing return value"),
+                        MethodCheckDetail::about_type(
+                            pos,
+                            "missing return value",
+                            cx.origin(ret),
+                            false,
+                        ),
                     ));
                 }
                 (Some(_), false) if constant_assignable(cx, r.constant, ret) => {}
@@ -2293,7 +2302,7 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
         if body.can_complete && !void && !matches!(ret, Type::Error) {
             return Err(self.wrap_return(
                 pos,
-                MethodCheckDetail::functional(pos, "missing return value"),
+                MethodCheckDetail::about_type(pos, "missing return value", cx.origin(ret), true),
             ));
         }
         cx.complete_pending(own)?;
@@ -2556,7 +2565,12 @@ impl<'a, 'c> DeferredArg<'c> for LambdaArg<'a, 'c> {
             if void && !is_expression_statement(&e) {
                 return Err(self.wrap_return(
                     pos,
-                    MethodCheckDetail::functional(pos, "missing return value"),
+                    MethodCheckDetail::about_type(
+                        pos,
+                        "missing return value",
+                        cx.origin(&desc.ret),
+                        false,
+                    ),
                 ));
             }
             return Ok(());
@@ -2574,7 +2588,12 @@ impl<'a, 'c> DeferredArg<'c> for LambdaArg<'a, 'c> {
         } else if has_void_return || self.can_complete_normally() {
             return Err(self.wrap_return(
                 pos,
-                MethodCheckDetail::functional(pos, "missing return value"),
+                MethodCheckDetail::about_type(
+                    pos,
+                    "missing return value",
+                    cx.origin(&desc.ret),
+                    false,
+                ),
             ));
         }
         Ok(())

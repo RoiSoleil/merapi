@@ -4186,8 +4186,12 @@ impl Attr<'_, '_> {
             for (i, a) in args.iter().enumerate() {
                 let p = c.vararg_param(i);
                 if !self.compatible(a, &p, true) {
+                    let kind = match i + 1 < n && !self.cx.sources.options.ecj.active {
+                        true => "argument",
+                        false => "varargs",
+                    };
                     return format!(
-                        "varargs mismatch; {}",
+                        "{kind} mismatch; {}",
                         self.conversion_text(a, &p, self.source_declared(c))
                     );
                 }
@@ -4214,15 +4218,15 @@ impl Attr<'_, '_> {
     }
 
     fn compress_mismatch(&mut self, c: &Cand, args: &[Expr]) -> bool {
-        if c.bad_type_args.is_some()
-            || (c.varargs && args.len() + 1 >= c.params.len())
-            || args.len() != c.params.len()
-        {
+        let n = c.params.len();
+        let varargs = c.varargs && args.len() + 1 >= n;
+        if c.bad_type_args.is_some() || varargs && self.syms().ecj || !varargs && args.len() != n {
             return false;
         }
+        let fixed = if varargs { n - 1 } else { n };
         let Some((a, p)) = args
             .iter()
-            .zip(c.params.iter())
+            .zip(&c.params[..fixed])
             .find(|(a, p)| !self.compatible(a, p, true))
         else {
             return false;
@@ -4251,7 +4255,40 @@ impl Attr<'_, '_> {
         self.types().display_list(&types)
     }
 
+    pub(crate) fn mark_compressed(&mut self, from: usize) {
+        for d in self.diags.iter_mut().skip(from) {
+            d.compressed = true;
+        }
+    }
+
     pub fn report_inapplicable(
+        &mut self,
+        cands: &[Cand],
+        args: &[Expr],
+        name: &str,
+        site: ClassId,
+        at: Span,
+        ctor: bool,
+    ) {
+        let filtered: Vec<Cand> = if self.cx.sources.options.compact_diags {
+            cands
+                .iter()
+                .filter(|c| !self.arity_mismatch(c, args))
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if filtered.is_empty() || filtered.len() == cands.len() {
+            self.report_filtered(cands, args, name, site, at, ctor);
+        } else {
+            let from = self.diags.len();
+            self.report_filtered(&filtered, args, name, site, at, ctor);
+            self.mark_compressed(from);
+        }
+    }
+
+    fn report_filtered(
         &mut self,
         cands: &[Cand],
         args: &[Expr],
@@ -4285,20 +4322,6 @@ impl Attr<'_, '_> {
             self.arg_list(args)
         };
         let compact = self.cx.sources.options.compact_diags;
-        let filtered: Vec<Cand> = if compact {
-            cands
-                .iter()
-                .filter(|c| !self.arity_mismatch(c, args))
-                .cloned()
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let cands = if filtered.is_empty() {
-            cands
-        } else {
-            &filtered[..]
-        };
         if ecj && !ctor && cands.len() > 1 {
             let refs: Vec<&Cand> = cands.iter().collect();
             let arg_tys: Vec<Type> = args.iter().map(|a| a.ty.clone()).collect();

@@ -34,6 +34,7 @@ pub struct Diagnostic {
     pub recovered: bool,
     pub region: bool,
     pub nopos_file: Option<merapi_span::FileId>,
+    pub compressed: bool,
 }
 
 impl Diagnostic {
@@ -55,6 +56,7 @@ impl Diagnostic {
             recovered: false,
             region: false,
             nopos_file: None,
+            compressed: false,
         }
     }
 
