@@ -669,12 +669,10 @@ impl Scan<'_> {
     }
 
     fn stmt(&mut self, s: &Stmt) {
-        for part in s.parts() {
-            match part {
-                crate::walk::Part::Expr(e) => self.expr(e),
-                crate::walk::Part::Stmt(st) => self.stmt(st),
-            }
-        }
+        s.visit_parts(&mut |part| match part {
+            crate::walk::Part::Expr(e) => self.expr(e),
+            crate::walk::Part::Stmt(st) => self.stmt(st),
+        });
     }
 }
 

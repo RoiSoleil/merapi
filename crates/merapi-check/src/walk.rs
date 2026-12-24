@@ -375,6 +375,19 @@ pub enum Part<'s> {
 }
 
 impl Stmt {
+    pub fn visit_parts<'s>(&'s self, visit: &mut dyn FnMut(Part<'s>)) {
+        let visit = std::cell::RefCell::new(visit);
+        self.for_each_part(&mut |e| (visit.borrow_mut())(Part::Expr(e)), &mut |s| {
+            (visit.borrow_mut())(Part::Stmt(s))
+        });
+    }
+
+    pub fn any_part<'s>(&'s self, test: &mut dyn FnMut(Part<'s>) -> bool) -> bool {
+        let mut found = false;
+        self.visit_parts(&mut |part| found = found || test(part));
+        found
+    }
+
     pub fn parts(&self) -> Vec<Part<'_>> {
         let parts = std::cell::RefCell::new(Vec::new());
         self.for_each_part(&mut |e| parts.borrow_mut().push(Part::Expr(e)), &mut |s| {
@@ -402,12 +415,10 @@ pub fn lambdas_in_expr<'e>(e: &'e Expr, out: &mut Vec<&'e Lambda>) {
 }
 
 pub fn stmt_exprs<'s>(s: &'s Stmt, f: &mut dyn FnMut(&'s Expr)) {
-    for part in s.parts() {
-        match part {
-            Part::Expr(e) => f(e),
-            Part::Stmt(st) => stmt_exprs(st, f),
-        }
-    }
+    s.visit_parts(&mut |part| match part {
+        Part::Expr(e) => f(e),
+        Part::Stmt(st) => stmt_exprs(st, f),
+    });
 }
 
 pub fn stmt_exprs_mut<'s>(s: &'s mut Stmt, f: &mut dyn FnMut(&'s mut Expr)) {

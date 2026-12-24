@@ -377,7 +377,7 @@ impl ClassDefScan<'_> {
         if let StmtKind::LocalClass { class, .. } = s.kind {
             return visit(class);
         }
-        s.parts().into_iter().any(|part| match part {
+        s.any_part(&mut |part| match part {
             crate::walk::Part::Expr(e) => self.any_expr(e, visit),
             crate::walk::Part::Stmt(s) => self.any_stmt(s, visit),
         })
@@ -608,7 +608,7 @@ impl Rewriter<'_> {
         if let StmtKind::LocalClass { class, .. } = s.kind {
             return self.class_writes(ctx, class, field);
         }
-        s.parts().into_iter().any(|part| match part {
+        s.any_part(&mut |part| match part {
             crate::walk::Part::Expr(e) => self.writes(ctx, e, field),
             crate::walk::Part::Stmt(s) => self.stmt_writes(ctx, s, field),
         })

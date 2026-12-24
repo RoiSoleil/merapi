@@ -402,12 +402,10 @@ fn stmt_refs(s: &Stmt, out: &mut Vec<CaptureRef>) {
     if let StmtKind::LocalClass { refs, .. } = &s.kind {
         out.extend(refs.iter().copied());
     }
-    for part in s.parts() {
-        match part {
-            crate::walk::Part::Expr(e) => expr_refs(e, out),
-            crate::walk::Part::Stmt(st) => stmt_refs(st, out),
-        }
-    }
+    s.visit_parts(&mut |part| match part {
+        crate::walk::Part::Expr(e) => expr_refs(e, out),
+        crate::walk::Part::Stmt(st) => stmt_refs(st, out),
+    });
 }
 
 fn expr_refs(e: &Expr, out: &mut Vec<CaptureRef>) {

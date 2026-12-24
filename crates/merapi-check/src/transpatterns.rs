@@ -1624,7 +1624,7 @@ fn needs_pass(unit: &ClassUnit) -> bool {
         {
             return true;
         }
-        s.parts().into_iter().any(|p| match p {
+        s.any_part(&mut |p| match p {
             crate::walk::Part::Expr(e) => expr(e),
             crate::walk::Part::Stmt(st) => stmt(st),
         })

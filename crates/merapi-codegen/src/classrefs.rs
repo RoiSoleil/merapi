@@ -182,7 +182,7 @@ impl<'a, 'm> ClassRefs<'a, 'm> {
         if matches!(s.kind, StmtKind::LocalClass { .. }) {
             return true;
         }
-        s.parts().into_iter().any(|p| match p {
+        s.any_part(&mut |p| match p {
             WalkPart::Expr(e) => self.class_def_in(e),
             WalkPart::Stmt(st) => self.class_def_in_stmt(st),
         })
@@ -320,12 +320,10 @@ impl<'u, 'a> Pruned<'u, 'a> {
             self.switch(sw);
             return;
         }
-        for part in s.parts() {
-            match part {
-                WalkPart::Expr(e) => self.expr(e),
-                WalkPart::Stmt(st) => self.stmt(st),
-            }
-        }
+        s.visit_parts(&mut |part| match part {
+            WalkPart::Expr(e) => self.expr(e),
+            WalkPart::Stmt(st) => self.stmt(st),
+        });
     }
 
     fn switch(&mut self, sw: &'u SwitchStmt) {
