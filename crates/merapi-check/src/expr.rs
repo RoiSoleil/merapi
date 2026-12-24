@@ -1205,7 +1205,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             ast::Expr::ParenExpr(p) => match p.expr() {
                 Some(inner) => {
                     let mut v = self.expr(&inner);
-                    v.literal = false;
+                    v.literal = v.is_retyped();
                     if let ExprKind::StringConcat(parts) = &mut v.kind {
                         if let Some(first) = parts.first_mut() {
                             first.literal = false;

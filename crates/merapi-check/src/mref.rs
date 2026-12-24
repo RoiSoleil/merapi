@@ -3377,7 +3377,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             Kind::Ctor => HandleKind::NewInvokeSpecial,
             Kind::Static => HandleKind::InvokeStatic,
             _ if minfo.flags.contains(Flags::PRIVATE)
-                && self.cx.sources.options.major_version < 55 =>
+                && self.cx.sources.options.major_version
+                    < crate::lambda_to_method::RUNTIME_NEST_ACCESS_SINCE =>
             {
                 HandleKind::InvokeSpecial
             }

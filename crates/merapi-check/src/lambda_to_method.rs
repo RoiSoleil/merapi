@@ -774,6 +774,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
 const POST_ORDER_NAMES_BEFORE: u32 = 24;
 const SYNTHETIC_LAMBDA_LOCALS_SINCE: u32 = 27;
 const LOWERED_LOCALS: [&str; 5] = ["arr$", "len$", "i$", "t$", "x2"];
+pub(crate) const RUNTIME_NEST_ACCESS_SINCE: u16 = 59;
 pub const LOWER_BEFORE_LAMBDAS_SINCE: u32 = 24;
 
 pub fn lambda_to_method(
@@ -792,7 +793,7 @@ pub fn lambda_to_method(
         types,
         class: unit.class,
         is_interface,
-        private_virtual: major_version >= 55,
+        private_virtual: major_version >= RUNTIME_NEST_ACCESS_SINCE,
         names: FxHashMap::default(),
         added: Vec::new(),
         deserialize: Vec::new(),

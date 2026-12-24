@@ -18,6 +18,7 @@ pub struct TransTypes<'a, 'b> {
     erased_yields: bool,
     array_foreach_cast: bool,
     class: Option<(ClassId, FileId)>,
+    moved_casts: u32,
     diags: Vec<Diagnostic>,
 }
 
@@ -41,6 +42,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             erased_yields: true,
             array_foreach_cast: true,
             class: None,
+            moved_casts: 0,
             diags: Vec::new(),
         }
     }
@@ -268,7 +270,11 @@ impl<'a, 'b> TransTypes<'a, 'b> {
 
     pub fn expr(&mut self, e: Expr, pt: Option<&Type>) -> Expr {
         let orig = pt.is_some_and(Type::is_primitive).then(|| e.ty.clone());
-        let e = self.inner(e);
+        let casts = self.moved_casts;
+        let mut e = self.inner(e);
+        if self.moved_casts != casts {
+            e.follow_leading();
+        }
         if e.ty.is_primitive() || matches!(e.ty, Type::Void | Type::Null | Type::Error) {
             return e;
         }
@@ -315,10 +321,10 @@ impl<'a, 'b> TransTypes<'a, 'b> {
         if !same_class {
             self.check_cast_access(&target, pos);
         }
-        let start = e.start();
-        let mut cast = Expr::new(ExprKind::CheckCast(Box::new(e)), target, pos);
-        cast.set_start(start);
-        cast
+        if e.start() != pos {
+            self.moved_casts += 1;
+        }
+        Expr::new(ExprKind::CheckCast(Box::new(e)), target, pos)
     }
 
     fn sub(&mut self, e: &mut Box<Expr>, pt: Option<&Type>) {
@@ -332,6 +338,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
     }
 
     fn lvalue(&mut self, mut e: Expr) -> Expr {
+        let casts = self.moved_casts;
         match &mut e.kind {
             ExprKind::Local(id) => {
                 e.ty = self.erase(&self.locals[id.index()].ty);
@@ -362,6 +369,9 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             _ => {
                 e = self.inner(e);
             }
+        }
+        if self.moved_casts != casts {
+            e.follow_leading();
         }
         e
     }

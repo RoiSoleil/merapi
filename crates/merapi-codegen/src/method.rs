@@ -1563,12 +1563,12 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         )
     }
 
-    fn line_of(&mut self, pos: TextSize) -> u16 {
+    fn line_of(&mut self, pos: TextSize) -> Option<u16> {
         self.last_line = self
             .source
             .original_line_index_near(pos, self.last_line)
             .unwrap_or_default();
-        (self.last_line + 1).min(u16::MAX as usize) as u16
+        u16::try_from(self.last_line + 1).ok()
     }
 
     #[inline]
@@ -1593,7 +1593,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         if !self.alive || !self.opts.lines {
             return;
         }
-        let line = self.line_of(pos);
+        let Some(line) = self.line_of(pos) else {
+            return;
+        };
         if self.lines.last().is_some_and(|l| l.2 == self.insns) {
             let len = self.lines.len();
             if len >= 2 && self.lines[len - 2].1 == line {
@@ -2259,6 +2261,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         let arr = self.declare(temps[0], false);
         let arr_ty = array.ty.clone();
         self.store_local(arr, &arr_ty);
+        self.stat_begin(array.start());
         let len = self.declare(temps[1], false);
         self.load_local(arr, &arr_ty);
         self.op(Opcode::Arraylength, 1, Some(VT::Int));

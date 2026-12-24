@@ -462,6 +462,67 @@ impl Expr {
         self.set_start(start);
     }
 
+    pub fn is_retyped(&self) -> bool {
+        matches!(
+            self.kind,
+            ExprKind::Invoke { .. }
+                | ExprKind::Field { .. }
+                | ExprKind::StaticField { .. }
+                | ExprKind::ArrayElement { .. }
+        )
+    }
+
+    pub fn leading(&self) -> Option<&Expr> {
+        match &self.kind {
+            ExprKind::Field { receiver: x, .. }
+            | ExprKind::Invoke {
+                receiver: Some(x), ..
+            }
+            | ExprKind::ArrayLength(x)
+            | ExprKind::ArrayElement { array: x, .. }
+            | ExprKind::Binary { lhs: x, .. }
+            | ExprKind::RefCompare { lhs: x, .. }
+            | ExprKind::CondAnd(x, _)
+            | ExprKind::CondOr(x, _)
+            | ExprKind::Conditional { cond: x, .. }
+            | ExprKind::InstanceOf { expr: x, .. }
+            | ExprKind::PatternTest { expr: x, .. }
+            | ExprKind::Convert { expr: x, .. }
+            | ExprKind::Unbox { expr: x, .. }
+            | ExprKind::Assign { target: x, .. }
+            | ExprKind::CompoundAssign { target: x, .. }
+            | ExprKind::IncDec {
+                target: x,
+                prefix: false,
+                ..
+            } => Some(x),
+            _ => None,
+        }
+    }
+
+    fn start_before_casts(&self) -> Option<TextSize> {
+        let mut e = self;
+        loop {
+            let inner = match &e.kind {
+                ExprKind::CheckCast(inner) if inner.start() <= e.start() => inner,
+                _ => match e.leading() {
+                    Some(inner) if inner.start() == e.start() => inner,
+                    _ => return (!(e.literal && e.is_retyped())).then(|| e.start()),
+                },
+            };
+            e = inner;
+        }
+    }
+
+    pub fn follow_leading(&mut self) {
+        if let Some(leading) = self.leading() {
+            let start = leading.start();
+            if start != self.start() && leading.start_before_casts() == Some(self.start()) {
+                self.set_start(start);
+            }
+        }
+    }
+
     pub fn is_noop_cast(&self) -> bool {
         matches!(self.kind, ExprKind::CheckCast(_)) && self.literal
     }

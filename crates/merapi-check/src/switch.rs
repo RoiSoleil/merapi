@@ -581,6 +581,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         if let Some(paren) = selector_node.as_ref().and_then(|e| e.syntax().parent()) {
             selector.set_start(paren.text_range().start());
+            selector.literal |= selector.is_retyped();
         }
         let cases_ast: Vec<ast::SwitchCase> = block.iter().flat_map(|b| b.cases()).collect();
         let has_pattern_labels = cases_ast.iter().any(|c| {
