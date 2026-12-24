@@ -1017,6 +1017,7 @@ errors/preview28-value-volatile-field
 errors/primitive-patterns
 errors/primitive-patterns-removed
 errors/primitive-selector-javac28
+errors/primitive-type-variable-bound
 errors/private-access
 errors/private-member-type-display
 errors/private-member-type-in-cyclic-header
@@ -1136,6 +1137,7 @@ errors/super-method-ref-prologue
 errors/super-this-checker
 errors/supertype-kind-positions
 errors/supertype-name-clashes-and-bounds
+errors/supertype-with-wildcard
 errors/switch-arg-ambiguous
 errors/switch-expr-attr
 errors/switch-expr-flow

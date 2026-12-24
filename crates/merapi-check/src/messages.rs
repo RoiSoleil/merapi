@@ -1667,6 +1667,14 @@ pub const ANONYMOUS_EXTENDS_SEALED: MessageKey = MessageKey {
     raw: "compiler.err.local.classes.cant.extend.sealed: (compiler.misc.anonymous)",
 };
 
+pub const ECJ_PRIMITIVE_BOUND: MessageKey = MessageKey {
+    code: "M3168",
+    merapi: "a type variable bound cannot be a primitive type",
+    javac: "unexpected type\n  required: class\n  found:    {0}",
+    ecj: "Syntax error, insert \"Dimensions\" to complete ArrayType",
+    raw: "compiler.err.type.found.req: {0}, (compiler.misc.type.req.class)",
+};
+
 pub const ECJ_WILDCARD_ARGUMENT: MessageKey = MessageKey {
     code: "M3169",
     merapi: "a wildcard is not allowed here",

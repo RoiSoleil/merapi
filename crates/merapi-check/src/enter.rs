@@ -4707,7 +4707,7 @@ impl Sources {
              -> bool {
                 let node = tref.syntax();
                 let Some(id) = ty.class_id() else {
-                    if let Type::TypeVar(_) = ty {
+                    if let Type::TypeVar(_) | Type::Primitive(_) = ty {
                         d.push(scope.type_found_req(ty, "class", node));
                     } else if let Type::Array(_) = ty {
                         let pos = crate::annotate::type_tree_pos(node);
@@ -4870,7 +4870,23 @@ impl Sources {
                     None => ty.clone(),
                 };
                 let mut sup = Vec::new();
-                let ok = check_super(&checked, t, want_interface, &mut sup);
+                let wildcard = match &ty {
+                    Type::Class(c) => c.args.iter().find(|a| matches!(a, Type::Wildcard(_))),
+                    _ => None,
+                };
+                let ok = match wildcard {
+                    Some(w) => {
+                        let node = t.syntax();
+                        let at = node_span(file.file, crate::attr::start(node), node);
+                        sup.push(
+                            Diagnostic::error(messages::TYPE_FOUND_REQ_EXACT)
+                                .arg(types.display(w))
+                                .at(at),
+                        );
+                        false
+                    }
+                    None => check_super(&checked, t, want_interface, &mut sup),
+                };
                 let blocking_base = sup.iter().any(|d| {
                     d.key == messages::INTERFACE_EXPECTED
                         || d.key == messages::NO_INTERFACE_EXPECTED
@@ -6844,6 +6860,21 @@ impl Sources {
                         Type::Class(c) if self.source_flags(scope.model, c.class).0 => {
                             interface_bounds.push(ty);
                         }
+                        Type::Primitive(_) if self.options.ecj.active => {
+                            diagnostics
+                                .push(Diagnostic::error(messages::ECJ_PRIMITIVE_BOUND).at(at));
+                            bound_diagnosed = true;
+                        }
+                        Type::Primitive(_) | Type::Array(_) if !self.options.ecj.active => {
+                            diagnostics.push(
+                                scope.type_found_req(&ty, "class", b.syntax()).at(node_span(
+                                    file,
+                                    javac_type_pos(b.syntax()),
+                                    b.syntax(),
+                                )),
+                            );
+                            bound_diagnosed = true;
+                        }
                         _ => class_bound = Some(ty),
                     }
                     if matches!(class_bound, Some(Type::TypeVar(_))) {
@@ -6872,12 +6903,17 @@ impl Sources {
                             interface_bounds.push(ty)
                         }
                     }
-                    Type::Array(_) | Type::TypeVar(_) if !self.options.ecj.active => diagnostics
-                        .push(scope.type_found_req(&ty, "class", b.syntax()).at(node_span(
-                            file,
-                            javac_type_pos(b.syntax()),
-                            b.syntax(),
-                        ))),
+                    Type::Array(_) | Type::TypeVar(_) | Type::Primitive(_)
+                        if !self.options.ecj.active =>
+                    {
+                        diagnostics.push(
+                            scope.type_found_req(&ty, "class", b.syntax()).at(node_span(
+                                file,
+                                javac_type_pos(b.syntax()),
+                                b.syntax(),
+                            )),
+                        )
+                    }
                     _ => diagnostics.push(
                         Diagnostic::error(messages::INTERFACE_EXPECTED)
                             .arg(Types::new(scope.model, &self.syms).display(&ty))

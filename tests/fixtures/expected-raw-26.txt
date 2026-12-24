@@ -985,6 +985,7 @@ errors/pattern-modifiers
 errors/patterns-attr
 errors/preview-api-ct-sym
 errors/primitive-patterns
+errors/primitive-type-variable-bound
 errors/private-access
 errors/private-member-type-display
 errors/private-member-type-in-cyclic-header
@@ -1104,6 +1105,7 @@ errors/super-method-ref-prologue
 errors/super-this-checker
 errors/supertype-kind-positions
 errors/supertype-name-clashes-and-bounds
+errors/supertype-with-wildcard
 errors/switch-arg-ambiguous
 errors/switch-expr-attr
 errors/switch-expression-jumps
