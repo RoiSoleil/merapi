@@ -411,7 +411,7 @@ fn generate_class(
     let mut synth_refs = SynthRefs::default();
     let mut resolve_cache = RESOLVE_CACHE.with(|cell| std::mem::take(&mut *cell.borrow_mut()));
     resolve_cache.clear();
-    for mi in gen_order(unit) {
+    for mi in gen_order(unit, opts.javac) {
         let m = &unit.methods[mi];
         let is_static = m.flags.contains(Flags::STATIC);
         let code = match &m.body {
@@ -1247,7 +1247,9 @@ fn inner_classes(
     (out, entered)
 }
 
-fn gen_order(unit: &ClassUnit) -> Vec<usize> {
+const LAMBDAS_AFTER_LOWER_SINCE: u32 = 23;
+
+fn gen_order(unit: &ClassUnit, javac: u32) -> Vec<usize> {
     let mut access: Vec<(u32, u32, usize)> = Vec::new();
     let mut next = 0;
     for (i, m) in unit.methods.iter().enumerate() {
@@ -1282,14 +1284,62 @@ fn gen_order(unit: &ClassUnit) -> Vec<usize> {
             }
         }
     }
-    if order.is_empty() {
+    let mut last: Vec<usize> = Vec::new();
+    if unit.flags.contains(Flags::RECORD) {
+        for wanted in [true, false] {
+            last.extend((0..unit.methods.len()).filter(|&i| {
+                matches!(unit.methods[i].kind, MethodKind::RecordMember { accessor } if accessor == wanted)
+            }));
+        }
+        if !last.is_empty() && javac >= LAMBDAS_AFTER_LOWER_SINCE {
+            last.extend((0..unit.methods.len()).filter(|&i| {
+                let m = &unit.methods[i];
+                m.flags.contains(Flags::SYNTHETIC)
+                    && (m.name.as_str().starts_with("lambda$")
+                        || m.name.as_str().starts_with("$deserializeLambda$"))
+            }));
+        }
+    }
+    if order.is_empty() && last.is_empty() {
         return (0..unit.methods.len()).collect();
     }
     let mut taken = vec![false; unit.methods.len()];
-    for &i in &order {
+    for &i in order.iter().chain(&last) {
         taken[i] = true;
     }
+    let from = order.len();
     order.extend((0..unit.methods.len()).filter(|&i| !taken[i]));
+    if unit.flags.contains(Flags::RECORD) {
+        order[from..].sort_by_key(|&i| {
+            !matches!(
+                unit.methods[i].kind,
+                MethodKind::Constructor {
+                    generated: true,
+                    ..
+                }
+            )
+        });
+        let declared: Vec<usize> = (from..order.len())
+            .filter(|&at| {
+                let m = &unit.methods[order[at]];
+                !m.flags.contains(Flags::SYNTHETIC)
+                    && m.name.as_str() != "<clinit>"
+                    && !matches!(
+                        m.kind,
+                        MethodKind::Constructor {
+                            generated: true,
+                            ..
+                        }
+                    )
+            })
+            .collect();
+        let mut sorted: Vec<usize> = declared.iter().map(|&at| order[at]).collect();
+        sorted.sort_by_key(|&i| unit.methods[i].pos);
+        for (at, i) in declared.into_iter().zip(sorted) {
+            order[at] = i;
+        }
+    }
+    order.extend(last);
     order
 }
 

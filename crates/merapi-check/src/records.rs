@@ -281,7 +281,9 @@ pub fn generated_method(cx: &ClassCx<'_>, index: usize, pos: TextSize) -> Option
         name: minfo.name,
         descriptor: minfo.descriptor,
         flags: minfo.flags,
-        kind: MethodKind::Method,
+        kind: MethodKind::RecordMember {
+            accessor: matches!(source, MethodSource::RecordAccessor { .. }),
+        },
         ret: minfo.ret.clone(),
         params,
         locals,

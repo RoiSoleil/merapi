@@ -1,0 +1,2 @@
+import java.util.function.*;
+record Y(int x, int y) implements Comparable<Y> { static int z = 8; static int s() { return z; } int g() { return x + y + z; } Y { x = x + 1; y++; } Y(int z) { this(z, z); } static Y of(int x) { int y = x; return new Y(x, y); } public int x() { return x; } static { System.out.println(z); } public int compareTo(Y o) { return 0; } record In(int a, Object... b) { In(int a, Object... b) { this.b = b; this.a = a; } } record Emp() { static final Object O = new Object(); int k() { return 1; } } }

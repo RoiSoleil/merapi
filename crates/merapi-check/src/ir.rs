@@ -774,6 +774,9 @@ pub struct Block {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MethodKind {
     Method,
+    RecordMember {
+        accessor: bool,
+    },
     Constructor {
         calls_this: bool,
         generated: bool,
