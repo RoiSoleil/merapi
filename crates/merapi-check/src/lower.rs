@@ -2060,7 +2060,11 @@ impl Rewriter<'_> {
                     Type::Class(c) => self.model.class_name(c.class).as_str() == "java/lang/String",
                     _ => false,
                 };
-                if (skip_then || skip_else) && foldable {
+                if skip_then && matches!(otherwise.ty, Type::Null)
+                    || skip_else && matches!(then.ty, Type::Null)
+                {
+                    e.ty = Type::Null;
+                } else if (skip_then || skip_else) && foldable {
                     e.constant = if skip_then {
                         otherwise.constant.clone()
                     } else {

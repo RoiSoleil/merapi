@@ -2273,7 +2273,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.stat_begin(array.start());
         let arr = self.declare(temps[0], false);
         self.gen_expr(array);
-        let arr_ty = array.ty.clone();
+        let arr_ty = match &array.ty {
+            Type::Null => self.local_ty(temps[0]),
+            ty => ty.clone(),
+        };
         self.store_local(arr, &arr_ty);
         self.stat_begin(array.start());
         let len = self.declare(temps[1], false);
@@ -2517,7 +2520,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 c
             }
             ExprKind::RefCompare { equal, lhs, rhs } => {
-                if matches!(rhs.kind, ExprKind::Null) {
+                if null_literal(rhs) {
                     self.gen_expr(lhs);
                     Cond::new(CondOp::Op(if *equal {
                         Opcode::Ifnull
@@ -4185,7 +4188,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                         }
                         continue;
                     }
-                    if matches!(p.kind, ExprKind::Null) {
+                    if null_literal(p) {
                         recipe.extend("null".encode_utf16());
                         continue;
                     }
@@ -4381,5 +4384,24 @@ fn local_insn(kind: LocalKind, store: bool, index: u16) -> Insn {
             index,
             wide: false,
         }
+    }
+}
+
+fn null_literal(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Null => true,
+        ExprKind::Conditional {
+            cond,
+            then,
+            otherwise,
+        } => {
+            matches!(e.ty, Type::Null)
+                && match cond.constant.as_ref().and_then(Const::as_bool) {
+                    Some(true) => null_literal(then),
+                    Some(false) => null_literal(otherwise),
+                    None => false,
+                }
+        }
+        _ => false,
     }
 }

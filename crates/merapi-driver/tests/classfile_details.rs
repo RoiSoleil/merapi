@@ -510,6 +510,9 @@ fn folded_final_variables_match_javac_without_debug_variables() {
         "g_c40.Main",
         "g_c42.Main",
         "un_fk.Main",
+        "g_c09.Main",
+        "un_nl.Main",
+        "null_loops.Main",
     ];
     compare_every_debug_option("folded_locals", 21, &mains);
 }
