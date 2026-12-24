@@ -3,7 +3,10 @@ use std::sync::Arc;
 
 use merapi_model::{ClassId, MethodId, Type};
 use merapi_span::Span;
-use merapi_syntax::SyntaxKind::{CONDITIONAL_EXPR, LAMBDA_EXPR, PAREN_EXPR, SWITCH_EXPR};
+use merapi_syntax::SyntaxKind::{
+    CONDITIONAL_EXPR, EXPR_STMT, FIELD_ACCESS, FOREACH_STMT, LAMBDA_EXPR, METHOD_CALL, PAREN_EXPR,
+    SWITCH_EXPR,
+};
 use merapi_syntax::ast::{self, AstNode};
 use merapi_types::{
     ArgType, CandidateOutcome, Instantiated, Instantiation, MethodCheckError, MethodType, Phase,
@@ -1397,6 +1400,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 match inst {
                     Ok(Instantiation::Done(i)) => {
                         let phase = phase_number(res.phase);
+                        let ecj_polys = self
+                            .ecj_infers_from_lambdas(base)
+                            .then(|| (cargs.poly.clone(), self.diags.len()));
                         let cand = if !poly && self.resolved.is_some() {
                             let cand = cand_from_method_type(base, &i.method_type, i.unchecked);
                             self.reattribute_poly(
@@ -1442,6 +1448,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                             }
                             cand
                         };
+                        if let Some((polys, mark)) = ecj_polys
+                            && self.ecj_failed_lambda_returns(base, cargs, polys, mark, name, at)
+                        {
+                            return Outcome::Failed;
+                        }
                         Outcome::Selected(cand, phase)
                     }
                     Ok(Instantiation::Partial(p)) => {
@@ -1452,6 +1463,32 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                     Err(e) => {
                         let phase = phase_number(res.phase);
+                        if self.ecj_infers_from_lambdas(base)
+                            && diamond.is_none()
+                            && matches!(e, MethodCheckError::Inference(_))
+                            && let Some(target) = &expected
+                            && !cargs.poly.iter().flatten().any(implicit_lambda)
+                            && let Some(call) =
+                                cargs.list.as_ref().and_then(|l| l.syntax().parent())
+                            && let Ok(Instantiation::Done(i)) = mt.check_method(
+                                site,
+                                m,
+                                &cargs.types,
+                                targs,
+                                res.phase,
+                                Target::None,
+                            )
+                        {
+                            let found = self.display(&i.method_type.ret);
+                            let req = self.display(target);
+                            self.error(
+                                messages::INCOMPATIBLE_TYPES,
+                                Span::new(self.cx.file, crate::unused::trimmed_range(&call)),
+                                &[found, req],
+                            );
+                            self.finish_failed_call(Some(base), true, cargs);
+                            return Outcome::Failed;
+                        }
                         self.report_selected_error(
                             base,
                             e,
@@ -1634,6 +1671,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return;
             }
         }
+        if self.ecj_infers_from_lambdas(base) && self.ecj_lambda_return_mismatch(&e, cargs) {
+            self.finish_failed_call(Some(base), true, cargs);
+            return;
+        }
         if self.compressed_functional(&e) {
             self.finish_failed_call(Some(base), true, cargs);
             return;
@@ -1808,6 +1849,166 @@ impl<'a, 'c> Attr<'a, 'c> {
         } else {
             params.get(i).cloned()
         }
+    }
+
+    fn ecj_lambda_return_mismatch(&mut self, e: &MethodCheckError, cargs: &CallArgs) -> bool {
+        let Some(detail) = Self::arg_detail(e) else {
+            return false;
+        };
+        let mut inner = detail;
+        while let merapi_types::MethodCheckDetail::Functional {
+            nested: Some(n), ..
+        } = inner
+        {
+            inner = n;
+        }
+        let (merapi_types::MethodCheckDetail::InconvertibleTypes { found, req }
+        | merapi_types::MethodCheckDetail::PossibleLossOfPrecision { found, req }) = inner
+        else {
+            return false;
+        };
+        let Some(pos) = detail.position().map(merapi_span::TextSize::from) else {
+            return false;
+        };
+        let Some(node) = cargs
+            .poly
+            .iter()
+            .flatten()
+            .filter_map(|p| match strip(p) {
+                ast::Expr::LambdaExpr(l) => Some(l.syntax().clone()),
+                _ => None,
+            })
+            .filter(|l| l.text_range().contains(pos) && crate::attr::start(l) != pos)
+            .find_map(|l| {
+                l.descendants().skip(1).find(|n| {
+                    ast::Expr::can_cast(n.kind())
+                        && (crate::attr::pref(n) == pos || crate::attr::start(n) == pos)
+                })
+            })
+        else {
+            return false;
+        };
+        let args = [self.display(found), self.display(req)];
+        let at = Span::new(self.cx.file, crate::unused::trimmed_range(&node));
+        self.error(messages::INCOMPATIBLE_TYPES, at, &args);
+        true
+    }
+
+    fn ecj_typed_return(&self, l: &ast::LambdaExpr) -> bool {
+        let typed = |e: &ast::Expr| match strip(e) {
+            ast::Expr::CastExpr(_) => true,
+            ast::Expr::NewExpr(n) => self.ecj_new_type(&n).is_some(),
+            _ => false,
+        };
+        match l.body_expr() {
+            Some(e) => typed(&e),
+            None => l
+                .syntax()
+                .descendants()
+                .filter_map(ast::ReturnStmt::cast)
+                .filter_map(|r| r.expr())
+                .all(|e| typed(&e)),
+        }
+    }
+
+    fn ecj_infers_from_lambdas(&self, base: &Cand) -> bool {
+        self.syms().ecj && base.infer && !self.speculative && !self.suppress_ctor_errors
+    }
+
+    fn ecj_failed_lambda_returns(
+        &mut self,
+        base: &Cand,
+        cargs: &mut CallArgs,
+        polys: Vec<Option<ast::Expr>>,
+        mark: usize,
+        name: &str,
+        at: Span,
+    ) -> bool {
+        let Some(info) = base.method.and_then(|m| self.model().method(m).cloned()) else {
+            return false;
+        };
+        if self.diags.len() == mark || name == "<init>" {
+            return false;
+        }
+        let tvars = self.method_tvars(base.method);
+        let mentions = |t: &Type| -> Vec<bool> {
+            tvars
+                .iter()
+                .map(|v| crate::types::mentions_type(t, v))
+                .collect()
+        };
+        let mut explicit = false;
+        let mut implicit = false;
+        for (i, node) in polys.iter().enumerate() {
+            let Some(ast::Expr::LambdaExpr(l)) = node.as_ref().map(strip) else {
+                continue;
+            };
+            let Some(e) = cargs.exprs.get(i) else {
+                continue;
+            };
+            let Some(desc) = Self::arg_formal(&info.params, if base.varargs { 3 } else { 1 }, i)
+                .and_then(|f| self.types().mt?.find_descriptor_type(&f).ok())
+            else {
+                continue;
+            };
+            let returned = mentions(&desc.ret);
+            if !returned.contains(&true) || !failed_lambda_return(e) || self.ecj_typed_return(&l) {
+                continue;
+            }
+            if l.parameters().is_empty() || l.has_explicit_types() {
+                explicit = true;
+            } else {
+                let taken = desc.params.iter().flat_map(|p| {
+                    let found = mentions(p);
+                    returned
+                        .iter()
+                        .zip(found)
+                        .map(|(a, b)| *a && b)
+                        .collect::<Vec<_>>()
+                });
+                implicit |= !taken.into_iter().any(|b| b);
+            }
+        }
+        if !explicit && !implicit {
+            return false;
+        }
+        let secondary = self.diags.split_off(mark);
+        if explicit {
+            cargs.poly = polys;
+            for (i, e) in cargs.exprs.iter().enumerate() {
+                if !failed_lambda_return(e) && !e.is_error() {
+                    cargs.poly[i] = None;
+                }
+            }
+            let error = MethodCheckError::ArityMismatch { infer_vars: None };
+            self.report_inferred_inapplicable(
+                &[(base.clone(), error)],
+                cargs,
+                name,
+                base.owner,
+                at,
+                false,
+                false,
+                None,
+                true,
+            );
+        } else {
+            let call = cargs.list.as_ref().and_then(|l| l.syntax().parent());
+            let poly = mentions(&info.ret).contains(&true);
+            if let Some(call) = call
+                && (!poly || vanilla_context(&call))
+            {
+                let shown: Vec<String> = tvars.iter().map(|v| self.display(v)).collect();
+                let params: Vec<String> = info.params.iter().map(|p| self.display(p)).collect();
+                self.error(
+                    crate::ecj_messages::CANNOT_INFER_INVOCATION_TYPE,
+                    Span::new(self.cx.file, crate::unused::trimmed_range(&call)),
+                    &[shown.join(", "), format!("{name}({})", params.join(", "))],
+                );
+            }
+        }
+        self.diags.extend(secondary);
+        true
     }
 
     fn ecj_resolve_functional_args(&mut self, cand: &Cand, cargs: &CallArgs) -> Vec<bool> {
@@ -2313,4 +2514,43 @@ impl<'a, 'c> Attr<'a, 'c> {
             &[kind.to_string(), shown, found, details, location],
         );
     }
+}
+
+fn failed_lambda_return(e: &Expr) -> bool {
+    fn failed(e: &Expr) -> bool {
+        e.is_error() || matches!(e.ty, Type::Error)
+    }
+    fn stmt(s: &Stmt) -> bool {
+        if let StmtKind::Return(Some(e)) = &s.kind {
+            return failed(e);
+        }
+        s.any_part(&mut |part| match part {
+            crate::walk::Part::Expr(_) => false,
+            crate::walk::Part::Stmt(s) => stmt(s),
+        })
+    }
+    let ExprKind::Lambda(l) = &e.kind else {
+        return false;
+    };
+    l.body.stmts.iter().any(|s| match &s.kind {
+        StmtKind::Expr(e) if l.expression => failed(e),
+        _ => stmt(s),
+    })
+}
+
+fn vanilla_context(call: &merapi_syntax::SyntaxNode) -> bool {
+    let mut node = call.clone();
+    while let Some(parent) = node.parent() {
+        match parent.kind() {
+            PAREN_EXPR => node = parent,
+            METHOD_CALL | FIELD_ACCESS | EXPR_STMT | FOREACH_STMT => return true,
+            _ => return false,
+        }
+    }
+    false
+}
+
+fn implicit_lambda(node: &ast::Expr) -> bool {
+    matches!(strip(node), ast::Expr::LambdaExpr(l)
+        if !l.parameters().is_empty() && !l.has_explicit_types())
 }

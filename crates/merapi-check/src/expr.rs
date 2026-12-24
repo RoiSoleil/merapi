@@ -157,7 +157,7 @@ fn ecj_arg_type_error(t: &merapi_types::ArgType<'_>) -> bool {
 }
 
 impl Attr<'_, '_> {
-    fn ecj_new_type(&self, n: &ast::NewExpr) -> Option<Type> {
+    pub(crate) fn ecj_new_type(&self, n: &ast::NewExpr) -> Option<Type> {
         let ct = n.ty()?;
         let mut ignored = Vec::new();
         let ty = self
