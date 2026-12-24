@@ -1271,6 +1271,7 @@ errors/super-in-interface
 errors/super-in-static-context
 errors/super-method-ref-prologue
 errors/super-this-checker
+errors/superclass-qualifier-nested
 errors/superclass-qualifier-type
 errors/supertype-kind-positions
 errors/supertype-name-clashes-and-bounds

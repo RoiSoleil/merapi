@@ -4116,14 +4116,44 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn superclass_ref(&self) -> Option<ast::ClassType> {
+        let node = self.cx.sources.class_node(self.cx.index)?;
+        let clause = ast::ClassDecl::cast(node)?.extends_clause()?;
+        match clause.types().next()? {
+            ast::Type::ClassType(c) => Some(c),
+            _ => None,
+        }
+    }
+
     fn unqualified_superclass(&self) -> bool {
-        self.cx
-            .sources
-            .class_node(self.cx.index)
-            .and_then(ast::ClassDecl::cast)
-            .and_then(|d| d.extends_clause())
-            .and_then(|e| e.types().next())
-            .is_some_and(|t| matches!(t, ast::Type::ClassType(c) if c.qualifier().is_none()))
+        self.superclass_ref()
+            .is_some_and(|c| c.qualifier().is_none())
+    }
+
+    fn enclosing_type_of(&self, mt: &merapi_types::Types, inner: ClassId) -> Option<Type> {
+        use merapi_model::Nesting;
+        let model = self.model();
+        if !self.cx.sources.has_outer_instance(model, inner)
+            || !crate::generics::TypeOps::type_params(self.types(), inner).is_empty()
+        {
+            return None;
+        }
+        let Ok(Nesting::Member { outer }) = model.complete(inner).map(|i| i.nesting) else {
+            return None;
+        };
+        let mut current = self.cx.class;
+        for _ in 0..64 {
+            current = match model.complete(current).map(|i| i.nesting) {
+                Ok(Nesting::Member { outer }) => outer,
+                Ok(Nesting::Local { enclosing } | Nesting::Anonymous { enclosing }) => enclosing,
+                _ => return None,
+            };
+            let this = crate::generics::TypeOps::this_type(self.types(), current);
+            if let Some(found) = mt.as_super(&this, outer) {
+                return Some(found);
+            }
+        }
+        None
     }
 
     fn superclass_enclosing_type(
@@ -4142,11 +4172,28 @@ impl<'a, 'c> Attr<'a, 'c> {
         {
             return Some(Type::class(outer));
         }
-        if let Some(o) = &sup.outer {
+        if let Some(o) = &sup.outer
+            && (self.syms().ecj
+                || !matches!(o, Type::Class(c) if c.args.is_empty()
+                    && c.outer.as_ref().is_none_or(|o| mt.is_raw(o))))
+        {
             return Some(o.clone());
         }
         if !self.unqualified_superclass() {
-            return Some(Type::class(outer));
+            let simple = self.superclass_ref().and_then(|c| c.qualifier());
+            let site = simple
+                .filter(|q| q.qualifier().is_none() && !self.syms().ecj)
+                .and_then(|_| self.enclosing_type_of(mt, outer));
+            return Some(match (Type::class(outer), site) {
+                (Type::Class(c), Some(o)) if c.args.is_empty() => {
+                    Type::Class(std::sync::Arc::new(merapi_model::ClassType {
+                        class: outer,
+                        args: Box::default(),
+                        outer: Some(o),
+                    }))
+                }
+                (raw, _) => raw,
+            });
         }
         let mut current = self.cx.class;
         for _ in 0..64 {
