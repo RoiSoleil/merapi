@@ -556,6 +556,13 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 let v = boxed_take(inner);
                 let v = if target.is_primitive() {
                     self.expr(v, Some(&target))
+                } else if e.literal {
+                    let view = self.erase(&v.ty);
+                    let v = self.expr(v, Some(&view));
+                    if !self.assignable(&v.ty, &target) {
+                        self.check_cast_access(&target, e.pos);
+                    }
+                    v
                 } else {
                     self.inner(v)
                 };
@@ -685,6 +692,22 @@ impl<'a, 'b> TransTypes<'a, 'b> {
         self.at(e, Some(&pt));
     }
 
+    fn iterated_element(&self, init: &Option<Expr>) -> bool {
+        matches!(
+            init,
+            Some(Expr {
+                kind: ExprKind::CheckCast(call),
+                ..
+            }) if matches!(
+                &call.kind,
+                ExprKind::Invoke {
+                    receiver: Some(r),
+                    ..
+                } if matches!(r.kind, ExprKind::Local(id) if self.locals[id.index()].synthetic)
+            )
+        )
+    }
+
     pub fn stmt(&mut self, s: &mut Stmt) {
         let boolean = Type::Primitive(PrimitiveType::Boolean);
         match &mut s.kind {
@@ -692,7 +715,11 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             StmtKind::Local { local, init } => {
                 if init.is_some() {
                     let pt = self.erase(&self.locals[local.index()].ty);
+                    let mark = self.diags.len();
                     self.opt(init, Some(&pt));
+                    if self.diags.len() > mark && self.iterated_element(init) {
+                        self.diags[mark..].iter_mut().for_each(|d| d.lower = true);
+                    }
                 }
             }
             StmtKind::Block(b) | StmtKind::PatternCatch { body: b, .. } => self.block(b),

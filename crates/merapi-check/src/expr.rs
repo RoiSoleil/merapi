@@ -3703,12 +3703,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         if let Some(c) = cand.via {
             site_class = c;
             if let Site::Value(v) = site {
-                let vpos = v.pos;
-                site = Site::Value(Expr::new(
-                    ExprKind::CheckCast(Box::new(v)),
-                    Type::class(c),
-                    vpos,
-                ));
+                let vpos = match ast::MethodCall::cast(node.clone()).and_then(|c| c.receiver()) {
+                    Some(r @ ast::Expr::ParenExpr(_)) if !self.syms().ecj => start(r.syntax()),
+                    _ => v.pos,
+                };
+                let mut cast = Expr::new(ExprKind::CheckCast(Box::new(v)), Type::class(c), vpos);
+                cast.literal = !self.syms().ecj;
+                site = Site::Value(cast);
             }
         }
         let (kind, mut member) = self.invoke_kind(&cand, site_class, super_call);

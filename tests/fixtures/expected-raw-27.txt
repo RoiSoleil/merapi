@@ -175,6 +175,7 @@ basic/intersection-bound-static-interface-methods
 basic/intersection-bound-thrown
 basic/intersection-bounds-accepted
 basic/intersection-cast-component-bounds
+basic/intersection-receiver-casts
 basic/intersection-thrown-substituted
 basic/intersection-typevar-covariant-bound
 basic/javac-abstract-overload-specificity
@@ -893,6 +894,7 @@ errors/inherited-return-conflicts-newest-first
 errors/initializer-complete
 errors/inner-constructor-reference-without-this
 errors/inner-static-declarations-below-16
+errors/inserted-cast-errors-first-class
 errors/instanceof-inconvertible-position
 errors/instanceof-reifiable-capture
 errors/instanceof-reifiable-capture-16
@@ -909,6 +911,7 @@ errors/intersection-bound-thrown
 errors/intersection-bound-weaker-access
 errors/intersection-class-checks
 errors/intersection-invalid-components
+errors/intersection-receiver-inaccessible
 errors/jumps
 errors/lambda-constant-return-ambiguity
 errors/lambda-diamond-captured-arg

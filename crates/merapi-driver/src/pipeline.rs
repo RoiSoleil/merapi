@@ -694,6 +694,27 @@ fn newer_classfiles(model: &Model, options: &Options) -> Vec<(u64, Diagnostic)> 
         .collect()
 }
 
+fn first_class_errors(
+    model: &Model,
+    units: &[merapi_check::ir::ClassUnit],
+    errors: Vec<Vec<Diagnostic>>,
+) -> Vec<Diagnostic> {
+    let mut first = None;
+    let mut out: Vec<Diagnostic> = Vec::new();
+    for (unit, diags) in units.iter().zip(errors) {
+        if !diags.is_empty() {
+            let class = merapi_check::outermost_class(model, unit.class);
+            if *first.get_or_insert(class) == class {
+                out.extend(diags);
+            }
+        }
+    }
+    if out.iter().any(|d| !d.lower) {
+        out.retain(|d| !d.lower);
+    }
+    out
+}
+
 fn drain_newer(model: &Model, options: &Options) -> Vec<Diagnostic> {
     newer_classfiles(model, options)
         .into_iter()
@@ -3075,8 +3096,8 @@ fn attempt(
             })
             .collect();
         if options.ecj.is_none() {
-            for diags in &erasure_errors {
-                reporter.emit(diags);
+            if erasure_errors.iter().any(|diags| !diags.is_empty()) {
+                reporter.emit(&first_class_errors(&model, &todo, erasure_errors));
             }
             for u in todo.iter().filter(|u| u.preview) {
                 reporter.uses_preview(u.file);

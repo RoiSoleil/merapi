@@ -3934,13 +3934,20 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mut receiver = receiver;
         if !self.types().is_subclass(site_class, method.class) {
             site_class = method.class;
+            let implicit =
+                !self.syms().ecj && self.cx.sources.options.javac >= LEGACY_MREF_LAMBDA_BEFORE;
             receiver = receiver.map(|r| {
-                let p = r.pos;
-                Expr::new(
+                let p = match q {
+                    Qual::Expr(e) if implicit => e.start(),
+                    _ => r.pos,
+                };
+                let mut cast = Expr::new(
                     ExprKind::CheckCast(Box::new(r)),
                     Type::class(method.class),
                     p,
-                )
+                );
+                cast.literal = implicit;
+                cast
             });
         }
         if lookup.kind == Kind::Ctor {
