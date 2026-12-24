@@ -72,6 +72,26 @@ fn captured_parameters_like_ecj() {
 }
 
 #[test]
+fn wildcard_type_arguments_like_ecj() {
+    check(
+        r#"import java.util.List;
+class C { interface B<E extends Enum<?>> {}
+ static List<Enum<? extends Enum<?>>> a(List<Enum<?>> l) {
+ return l;
+ }
+ static List<B<? extends Enum<?>>> b(List<B<?>> l) { return l; }
+ static List<List<?>> c(List<List<? extends Object>> l) { return l; }
+ static Enum<? extends Enum<?>> d(Enum<?> e) { return e; }
+}
+"#,
+        &[(
+            4,
+            r#"Type mismatch: cannot convert from List<Enum<?>> to List<Enum<? extends Enum<?>>>"#,
+        )],
+    );
+}
+
+#[test]
 fn var_as_a_return_type_like_ecj() {
     check(
         r#"class V { static var os() { return 1; } }

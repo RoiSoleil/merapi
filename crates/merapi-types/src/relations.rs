@@ -592,6 +592,20 @@ impl Types<'_> {
         tmap.is_empty()
     }
 
+    fn ecj_same_wildcards(&self, t: &Type, s: &Type, formal: Option<TypeVarId>) -> bool {
+        let (Type::Wildcard(t), Type::Wildcard(s), Some(formal)) = (t, s, formal) else {
+            return false;
+        };
+        match (&**t, &**s) {
+            (Wildcard::Unbounded, Wildcard::Extends(bound))
+            | (Wildcard::Extends(bound), Wildcard::Unbounded) => self
+                .type_var_bounds(formal)
+                .first()
+                .is_some_and(|b| self.is_same_type(b, bound)),
+            _ => false,
+        }
+    }
+
     fn contains_type_equivalent_list(
         &self,
         ts: &[Type],
@@ -603,8 +617,15 @@ impl Types<'_> {
             && ts.iter().zip(ss).enumerate().all(|(i, (a, b))| {
                 let formal = formals.get(i).copied();
                 self.is_same_type_in(a, b, ics)
-                    || (self.contains_type_formal(a, b, formal, ics)
-                        && self.contains_type_formal(b, a, formal, ics))
+                    || self.ecj
+                        && !crate::types::contains_infer(a)
+                        && !crate::types::contains_infer(b)
+                        && self.ecj_same_wildcards(a, b, formal)
+                    || (!self.ecj
+                        || crate::types::contains_infer(a)
+                        || crate::types::contains_infer(b))
+                        && (self.contains_type_formal(a, b, formal, ics)
+                            && self.contains_type_formal(b, a, formal, ics))
             })
     }
 
