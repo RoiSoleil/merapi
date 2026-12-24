@@ -2709,10 +2709,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         return Expr::error(pos);
                     }
                     Type::Null | Type::Primitive(_) if self.cx.sources.options.ecj.active => {
-                        let receiver = match &v.ty {
-                            Type::Null => "null".to_string(),
-                            ty => self.display(ty),
-                        };
+                        let receiver = self.display(&v.ty);
                         let from = self.diags.len();
                         let args = self.args(args_node.clone());
                         if self.has_errors_since(from) && args.iter().any(Expr::is_error) {

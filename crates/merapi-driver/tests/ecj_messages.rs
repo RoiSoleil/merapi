@@ -27079,3 +27079,64 @@ Unreachable code
 "#,
     );
 }
+
+#[test]
+fn null_mismatches_read_like_ecj() {
+    ecj_exact_release(
+        r#"class T {
+ boolean a() { return null; } int b() { int x = null; x = null; b2(null); return null; } void b2(int i) { }
+ void n() { if (null) { } while (null) { } } char u() { return null; } double v() { return null; }
+}
+"#,
+        "21",
+        &["-nowarn"],
+        r#"----------
+1. ERROR in T.java (at line 2)
+	boolean a() { return null; } int b() { int x = null; x = null; b2(null); return null; } void b2(int i) { }
+	                     ^^^^
+Type mismatch: cannot convert from null to boolean
+----------
+2. ERROR in T.java (at line 2)
+	boolean a() { return null; } int b() { int x = null; x = null; b2(null); return null; } void b2(int i) { }
+	                                               ^^^^
+Type mismatch: cannot convert from null to int
+----------
+3. ERROR in T.java (at line 2)
+	boolean a() { return null; } int b() { int x = null; x = null; b2(null); return null; } void b2(int i) { }
+	                                                         ^^^^
+Type mismatch: cannot convert from null to int
+----------
+4. ERROR in T.java (at line 2)
+	boolean a() { return null; } int b() { int x = null; x = null; b2(null); return null; } void b2(int i) { }
+	                                                               ^^
+The method b2(int) in the type T is not applicable for the arguments (null)
+----------
+5. ERROR in T.java (at line 2)
+	boolean a() { return null; } int b() { int x = null; x = null; b2(null); return null; } void b2(int i) { }
+	                                                                                ^^^^
+Type mismatch: cannot convert from null to int
+----------
+6. ERROR in T.java (at line 3)
+	void n() { if (null) { } while (null) { } } char u() { return null; } double v() { return null; }
+	               ^^^^
+Type mismatch: cannot convert from null to boolean
+----------
+7. ERROR in T.java (at line 3)
+	void n() { if (null) { } while (null) { } } char u() { return null; } double v() { return null; }
+	                                ^^^^
+Type mismatch: cannot convert from null to boolean
+----------
+8. ERROR in T.java (at line 3)
+	void n() { if (null) { } while (null) { } } char u() { return null; } double v() { return null; }
+	                                                              ^^^^
+Type mismatch: cannot convert from null to char
+----------
+9. ERROR in T.java (at line 3)
+	void n() { if (null) { } while (null) { } } char u() { return null; } double v() { return null; }
+	                                                                                          ^^^^
+Type mismatch: cannot convert from null to double
+----------
+9 problems (9 errors)
+"#,
+    );
+}

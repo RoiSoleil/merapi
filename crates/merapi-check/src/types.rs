@@ -537,6 +537,7 @@ impl<'a> Types<'a> {
             Type::Primitive(p) => out.push_str(p.keyword()),
             Type::Void => out.push_str("void"),
             Type::Null if self.syms.raw => out.push_str("compiler.misc.type.null"),
+            Type::Null if self.syms.ecj => out.push_str("null"),
             Type::Null => out.push_str("<null>"),
             Type::Error => out.push_str("<any>"),
             Type::Class(c) => {
