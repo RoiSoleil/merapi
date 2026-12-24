@@ -1213,6 +1213,7 @@ errors/void-value
 errors/where-clause-record-type-variable
 errors/where-clauses
 errors/wildcard-implicit-bound
+errors/wildcard-target-not-supertype
 errors/xdiags-compact
 errors/xdiags-verbose
 errors/xplugin-not-found

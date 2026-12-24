@@ -1365,12 +1365,12 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub(crate) fn explicit_mismatch_detail(
-        l: &ast::LambdaExpr,
+        source: &merapi_syntax::SyntaxNode,
         found: Type,
         req: Type,
     ) -> MethodCheckDetail {
         let mut detail = MethodCheckDetail::InconvertibleTypes { found, req };
-        let mut node = l.syntax().clone();
+        let mut node = source.clone();
         while let Some(parent) = node.parent() {
             let wrapper = match parent.kind() {
                 PAREN_EXPR | SWITCH_EXPR => None,
@@ -1386,7 +1386,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     match owner {
                         Some(o) if o.kind() == LAMBDA_EXPR => {
                             detail = MethodCheckDetail::functional_with(
-                                u32::from(start(l.syntax())),
+                                u32::from(start(source)),
                                 "bad return type in lambda expression",
                                 detail,
                             );
@@ -1401,7 +1401,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         break;
                     };
                     detail = MethodCheckDetail::functional_with(
-                        u32::from(start(l.syntax())),
+                        u32::from(start(source)),
                         "bad type in switch expression",
                         detail,
                     );
@@ -1411,11 +1411,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                 _ => break,
             };
             if let Some(wrapper) = wrapper {
-                detail = MethodCheckDetail::functional_with(
-                    u32::from(start(l.syntax())),
-                    wrapper,
-                    detail,
-                );
+                detail =
+                    MethodCheckDetail::functional_with(u32::from(start(source)), wrapper, detail);
             }
             node = parent;
         }
@@ -1657,15 +1654,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         if !self.syms().ecj {
             self.check_accessible_type(&info.target, Some(at), true);
         }
-        if !self.syms().ecj
-            && explicit.is_some()
-            && info.target != pt
-            && !self.types().is_subtype(&info.target, &pt)
-        {
+        if !self.syms().ecj && info.target != pt && !self.types().is_subtype(&info.target, &pt) {
             if argument {
                 self.explicit_mismatch = Some((l.clone(), info.target, pt, 0));
             } else {
-                let detail = Self::explicit_mismatch_detail(l, info.target, pt);
+                let detail = Self::explicit_mismatch_detail(l.syntax(), info.target, pt);
                 let shown = detail.shown_types();
                 let text = self.numbered(&shown, || {
                     let frag = render_detail(self, &detail, 2);

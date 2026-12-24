@@ -2884,6 +2884,16 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if !self.syms().ecj {
             self.check_accessible_type(&info.target, Some(at), true);
+            if info.target != pt && !self.types().is_subtype(&info.target, &pt) {
+                let detail = Self::explicit_mismatch_detail(node, info.target, pt);
+                let shown = detail.shown_types();
+                let text = self.numbered(&shown, || {
+                    let frag = crate::lambda::render_detail(self, &detail, 2);
+                    format!("{frag}{}", self.where_clause(&shown))
+                });
+                self.error(messages::PROB_FOUND_REQ, at, &[text]);
+                return Expr::error(pos);
+            }
         }
         if crate::identity::candidate(&pt)
             && self.identity_on()
@@ -4565,6 +4575,12 @@ impl<'d> DeferredArg<'d> for MethodRefArg<'_, '_> {
             .env
             .target_info(formal, None, false)
             .map_err(|f| self.env.target_failure(self.pos(), formal, f))?;
+        if !self.env.syms().ecj && &info.target != formal && !cx.compatible(&info.target, formal) {
+            return Err(MethodCheckDetail::InconvertibleTypes {
+                found: info.target,
+                req: formal.clone(),
+            });
+        }
         let desc = info.desc;
         if let Some(m) = self.exact {
             self.exact_check(cx, formal, m, &desc)?;

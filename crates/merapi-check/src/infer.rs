@@ -1680,7 +1680,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Some((l, found, req, arg)) = self.explicit_mismatch.take() else {
             return false;
         };
-        let detail = Self::explicit_mismatch_detail(&l, found, req);
+        let detail = Self::explicit_mismatch_detail(l.syntax(), found, req);
         let tvars = self.method_tvars(base.method);
         let generic = base.infer || diamond.is_some();
         let infer_vars = generic.then_some(tvars);
