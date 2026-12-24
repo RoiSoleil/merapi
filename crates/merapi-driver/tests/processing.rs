@@ -3089,6 +3089,7 @@ public final class LoaderCheck {
     private static final String PROPERTY = "merapi.processor-loaders";
     private static final String NOTIFIER = "lombok/launch/AnnotationProcessorHider$AstModificationNotifierData.class";
     private static Path root;
+    private static int archives;
     private static Path source;
     private static Method process;
 
@@ -3104,17 +3105,24 @@ public final class LoaderCheck {
             main.putValue("Class-Path", classPath);
         }
         try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar), manifest)) {
+            archives++;
             for (String name : new String[] {"Counting.class", NOTIFIER}) {
-                out.putNextEntry(new JarEntry(name));
+                out.putNextEntry(entry(name));
                 out.write(Files.readAllBytes(classes.resolve(name)));
             }
-            out.putNextEntry(new JarEntry("META-INF/services/javax.annotation.processing.Processor"));
+            out.putNextEntry(entry("META-INF/services/javax.annotation.processing.Processor"));
             out.write("Counting".getBytes());
             if (extra != null) {
-                out.putNextEntry(new JarEntry(extra));
+                out.putNextEntry(entry(extra));
                 out.write(1);
             }
         }
+    }
+
+    static JarEntry entry(String name) {
+        JarEntry entry = new JarEntry(name);
+        entry.setTimeLocal(java.time.LocalDateTime.of(2020, 1, 1, 0, 0).plusSeconds(2L * archives));
+        return entry;
     }
 
     static void archive(Path jar, Path classes, String classPath, String service, String... names) throws Exception {
@@ -3124,13 +3132,14 @@ public final class LoaderCheck {
             manifest.getMainAttributes().put(Attributes.Name.CLASS_PATH, classPath);
         }
         try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar), manifest)) {
+            archives++;
             for (String name : names) {
-                out.putNextEntry(new JarEntry(name));
+                out.putNextEntry(entry(name));
                 Path file = classes.resolve(name);
                 out.write(Files.exists(file) ? Files.readAllBytes(file) : "lombok".getBytes());
             }
             if (service != null) {
-                out.putNextEntry(new JarEntry("META-INF/services/javax.annotation.processing.Processor"));
+                out.putNextEntry(entry("META-INF/services/javax.annotation.processing.Processor"));
                 out.write(service.getBytes());
             }
         }
@@ -3298,8 +3307,12 @@ public final class LoaderCheck {
             executor.shutdown();
         }
         Object time = Files.getLastModifiedTime(lombok);
+        Path replaced = Files.copy(lombok, directory.resolve("replaced"));
         archive(lombok, classes, null, service, content);
         Files.setLastModifiedTime(lombok, (java.nio.file.attribute.FileTime) time);
+        if (Files.size(lombok) != Files.size(replaced) || Files.mismatch(lombok, replaced) < 0) {
+            throw new AssertionError("not replaced by other bytes of the same size");
+        }
         expect("not audited", "shared=1 false;" + beside, notes(true, path));
         expect("not audited again", "shared=1 false;" + beside, notes(true, path));
         verify(lombok);
