@@ -365,6 +365,57 @@ fn javac21_details_match_javac() {
 }
 
 #[test]
+fn classes_in_enum_lambdas_name_an_existing_constructor() {
+    let source = r#"
+import java.util.function.Supplier;
+public class Main {
+    enum E {
+        A;
+        Object field = ((Supplier<Object>) () -> new Object() { }).get();
+        Object local;
+        E() { Supplier<Object> s = () -> new Object() { }; local = s.get(); }
+    }
+    public static void main(String[] args) {
+        System.out.println(E.A.local.getClass().getEnclosingConstructor());
+        System.out.println(E.A.field.getClass().getEnclosingConstructor());
+    }
+}
+"#;
+    let ctor = "private Main$E(java.lang.String,int)";
+    for jdk in jdk::discover().into_iter().filter(|jdk| jdk.feature >= 21) {
+        let work = tempfile::tempdir().unwrap();
+        let file = work.path().join("Main.java");
+        std::fs::write(&file, source).unwrap();
+        let status = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .env("JAVA_HOME", &jdk.home)
+            .args(["--mode=javac", "-d"])
+            .arg(work.path())
+            .arg(&file)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let run = Command::new(jdk.java())
+            .arg("-cp")
+            .arg(work.path())
+            .arg("Main")
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let field = if jdk.feature < 24 { ctor } else { "null" };
+        assert_eq!(
+            stdout_text(&run.stdout),
+            format!("{ctor}\n{field}"),
+            "JDK {}",
+            jdk.feature
+        );
+    }
+}
+
+#[test]
 fn release8_details_match_javac() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");

@@ -124,6 +124,13 @@ impl Sources {
             outer_this_used: false,
             local: matches!(class.kind, NestKind::Local | NestKind::Anonymous)
                 || self.inside_local(index),
+            local_name: match class.kind {
+                NestKind::Anonymous => Some(Symbol::intern("")),
+                _ if class.kind == NestKind::Local || self.inside_local(index) => {
+                    Some(class.simple_name)
+                }
+                _ => None,
+            },
             host,
             members: class
                 .members

@@ -919,6 +919,7 @@ pub struct Nest {
     pub outer_this: Option<MemberRef>,
     pub outer_this_used: bool,
     pub local: bool,
+    pub local_name: Option<Symbol>,
     pub host: Option<ClassId>,
     pub members: Vec<ClassId>,
     pub nest_members: Vec<ClassId>,

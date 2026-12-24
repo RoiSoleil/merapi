@@ -5127,6 +5127,51 @@ impl Sources {
         info.methods.get(mi).cloned()
     }
 
+    fn lambda_initializer(
+        &self,
+        model: &Model,
+        index: usize,
+        outer: usize,
+    ) -> Option<(Symbol, Symbol)> {
+        if self.options.ecj.active
+            || self.options.javac >= crate::lambda_to_method::LOWER_BEFORE_LAMBDAS_SINCE
+            || self.classes()[outer].kind == NestKind::Anonymous
+        {
+            return None;
+        }
+        let local = self.classes()[outer].kind == NestKind::Local || self.inside_local(outer);
+        let node = self.class_node(index)?;
+        let mut in_lambda = false;
+        for anc in node.ancestors().skip(1) {
+            let is_static = match anc.kind() {
+                LAMBDA_EXPR => {
+                    in_lambda = true;
+                    continue;
+                }
+                FIELD_DECL => {
+                    ast::has_modifier(&anc, STATIC_KW)
+                        || anc.parent().and_then(|b| b.parent()).is_some_and(|c| {
+                            matches!(c.kind(), INTERFACE_DECL | ANNOTATION_TYPE_DECL)
+                        })
+                }
+                INITIALIZER => ast::Initializer::cast(anc.clone()).is_some_and(|i| i.is_static()),
+                ENUM_CONSTANT => true,
+                _ if is_class_level(&anc) => return None,
+                _ => continue,
+            };
+            if !in_lambda || local && anc.kind() == FIELD_DECL {
+                return None;
+            }
+            if is_static {
+                return Some((Symbol::intern("<clinit>"), Symbol::intern("()V")));
+            }
+            let info = model.complete(self.classes()[outer].id).ok()?;
+            let ctor = info.methods.iter().rev().find(|m| m.is_constructor())?;
+            return Some((ctor.name, ctor.descriptor));
+        }
+        None
+    }
+
     pub fn enclosing_method(&self, model: &Model, index: usize) -> Option<EnclosingMethodInfo> {
         let class = &self.classes()[index];
         if !matches!(class.kind, NestKind::Local | NestKind::Anonymous) {
@@ -5144,6 +5189,7 @@ impl Sources {
             let m = &info.methods[mi];
             Some((m.name, m.descriptor))
         });
+        let method = method.or_else(|| self.lambda_initializer(model, index, outer));
         Some(EnclosingMethodInfo {
             class: outer_id,
             method,

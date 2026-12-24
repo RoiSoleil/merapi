@@ -903,6 +903,19 @@ pub fn lambda_to_method(
                 signature: "()V".to_string(),
                 strict: class_strict,
             };
+            let owner = match (&*init, unit.nest.local_name) {
+                (Initializer::Field { .. }, Some(name))
+                    if !ecj && javac < LOWER_BEFORE_LAMBDAS_SINCE =>
+                {
+                    OwnerInfo {
+                        component: "",
+                        name,
+                        signature: format!("L{};", types.model.class_name(unit.class)),
+                        strict: class_strict,
+                    }
+                }
+                _ => owner,
+            };
             match init {
                 Initializer::Field {
                     value,
