@@ -1244,10 +1244,13 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             };
             let descriptor = var.ty.descriptor(model);
             let name = var.name;
-            let erased = var.kind == VarKind::Param
-                && (self.erased_params
-                    || name.as_str().starts_with("this$")
-                    || name.as_str().starts_with("val$"));
+            let text = name.as_str();
+            let erased = match var.kind {
+                VarKind::Param => {
+                    self.erased_params || text.starts_with("this$") || text.starts_with("val$")
+                }
+                _ => self.erased_params && (text == "arr$" || text.ends_with("$temp")),
+            };
             let signature = (merapi_check::needs_signature(&var.ty)
                 || !erased && model.has_generic_local(&var.ty))
             .then(|| var.ty.signature(model));

@@ -345,6 +345,17 @@ fn private_method_handles_match_javac() {
 }
 
 #[test]
+fn javac25_details_match_javac() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/javac25_details");
+    for jdk in jdk::discover()
+        .into_iter()
+        .filter(|jdk| matches!(jdk.feature, 25 | 26))
+    {
+        let _work = compare_details(&jdk, &fixture, &[]);
+    }
+}
+
+#[test]
 fn javac21_details_match_javac() {
     let Some(jdk) = jdk::discover().into_iter().find(|jdk| jdk.feature == 21) else {
         return;

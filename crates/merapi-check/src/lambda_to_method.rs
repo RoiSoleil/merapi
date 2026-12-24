@@ -538,12 +538,20 @@ impl<'t, 'a> Lowering<'t, 'a> {
         let hides_lowered = hides_locals || post_order;
         for i in first..last {
             let mut v = cx.table[i as usize].clone();
+            let lowered = v.synthetic;
             v.synthetic &= hides_lowered || !LOWERED_LOCALS.contains(&v.name.as_str());
+            if lowered && !v.synthetic {
+                v.ty = v.ty.erasure(self.model());
+            }
             table.push(v);
         }
         for e in &l.extra {
             let mut v = cx.table[e.index()].clone();
+            let lowered = v.synthetic;
             v.synthetic &= hides_locals || v.name.as_str().starts_with("tmp");
+            if lowered && !v.synthetic {
+                v.ty = v.ty.erasure(self.model());
+            }
             table.push(v);
         }
         let caps = captured.clone();
