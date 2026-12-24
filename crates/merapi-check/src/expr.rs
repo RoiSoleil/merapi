@@ -9514,6 +9514,89 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn ecj_invalid_compound(
+        &self,
+        op: BinaryOp,
+        target: &Type,
+        value: &Type,
+    ) -> Option<(Type, Type)> {
+        let syms = self.syms();
+        let unboxed = |t: &Type| match (self.numeric_of(t), self.boolean_of(t)) {
+            (Some(p), _) => Type::Primitive(p),
+            (None, true) => bool_ty(),
+            _ => t.clone(),
+        };
+        let left = match syms.is_string(value) || matches!(value, Type::Null) {
+            true => target.clone(),
+            false => unboxed(target),
+        };
+        let right = match syms.is_string(&left) {
+            true => value.clone(),
+            false => unboxed(value),
+        };
+        let result = match (&left, &right) {
+            _ if syms.is_string(&left) => (op == BinaryOp::Add).then_some(None),
+            (Type::Class(c), r) if c.class == syms.object && syms.is_string(r) => {
+                (op == BinaryOp::Add).then_some(None)
+            }
+            (Type::Primitive(a), Type::Primitive(b)) => match op {
+                BinaryOp::Shl | BinaryOp::Shr | BinaryOp::Ushr => {
+                    (is_integral(*a) && is_integral(*b)).then(|| Some(unary_promote(*a)))
+                }
+                BinaryOp::And | BinaryOp::Or | BinaryOp::Xor => match (a, b) {
+                    (PrimitiveType::Boolean, PrimitiveType::Boolean) => {
+                        Some(Some(PrimitiveType::Boolean))
+                    }
+                    _ => (is_integral(*a) && is_integral(*b)).then(|| Some(binary_promote(*a, *b))),
+                },
+                _ => (is_numeric(*a) && is_numeric(*b)).then(|| Some(binary_promote(*a, *b))),
+            },
+            _ => None,
+        };
+        match result {
+            None => Some((left, right)),
+            Some(Some(p)) if target.is_reference() && left != Type::Primitive(p) => {
+                Some((target.clone(), right))
+            }
+            Some(_) => None,
+        }
+    }
+
+    fn ecj_bad_compound(
+        &mut self,
+        op: BinaryOp,
+        left: &Type,
+        right: &Type,
+        pos: TextSize,
+        node: &SyntaxNode,
+    ) -> Expr {
+        let shown = |t: &Type| match t {
+            Type::Null => "null".to_string(),
+            _ => self.ecj_captured_types(&[self.mref_capture(pos, crate::mref::CAPTURE_ARG, t)]),
+        };
+        let (mut l, mut r) = (shown(left), shown(right));
+        if l == r {
+            let long = |t: &Type| match t.class_id() {
+                Some(c) => self.cx.sources.canonical_name(self.model(), c),
+                None => l.clone(),
+            };
+            (l, r) = (long(left), long(right));
+        }
+        let whole = node
+            .ancestors()
+            .skip(1)
+            .take_while(|n| n.kind() == PAREN_EXPR)
+            .last()
+            .unwrap_or_else(|| node.clone());
+        let at = Span::new(self.cx.file, crate::unused::trimmed_range(&whole));
+        self.error(
+            messages::BAD_BINARY_OPERANDS,
+            at,
+            &[format!("{}=", op.symbol()), l, r],
+        );
+        Expr::error(pos)
+    }
+
     fn assign(&mut self, a: &ast::AssignExpr) -> Expr {
         let node = a.syntax();
         let pos = pref(node);
@@ -9593,6 +9676,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Some(bop) = binary_op(op) else {
             return Expr::error(pos);
         };
+        if self.syms().ecj
+            && is_variable_expr(&target)
+            && let Some((left, right)) = self.ecj_invalid_compound(bop, &target.ty, &value.ty)
+        {
+            return self.ecj_bad_compound(bop, &left, &right, pos, node);
+        }
         let symbol = bop.symbol();
         let ty = target.ty.clone();
         let syms = self.syms();

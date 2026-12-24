@@ -1595,3 +1595,282 @@ fn arrays_of_var_like_ecj() {
         ],
     );
 }
+
+#[test]
+fn compound_assignments_like_ecj() {
+    exact(
+        "25",
+        r#"class X { static CharSequence cs() { return ""; } <T extends CharSequence> void m(CharSequence a, CharSequence[] r) { a += "b"; r[0] += "b"; } }
+"#,
+        &[
+            (
+                1,
+                119,
+                r#"a += "b""#,
+                r#"The operator += is undefined for the argument type(s) CharSequence, String"#,
+            ),
+            (
+                1,
+                129,
+                r#"r[0] += "b""#,
+                r#"The operator += is undefined for the argument type(s) CharSequence, String"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class X { static CharSequence cs() { return ""; } <T extends CharSequence> void m(CharSequence a, CharSequence[] r) { a += cs(); r[0] += cs(); } }
+"#,
+        &[
+            (
+                1,
+                119,
+                r#"a += cs()"#,
+                r#"The operator += is undefined for the argument type(s) java.lang.CharSequence, java.lang.CharSequence"#,
+            ),
+            (
+                1,
+                130,
+                r#"r[0] += cs()"#,
+                r#"The operator += is undefined for the argument type(s) java.lang.CharSequence, java.lang.CharSequence"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class X { static CharSequence cs() { return ""; } <T extends CharSequence> void m(Object a, Object[] r) { a += "b"; r[0] += "b"; } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class X { static CharSequence cs() { return ""; } <T extends CharSequence> void m(Object a, Object[] r) { a += new Object(); r[0] += new Object(); } }
+"#,
+        &[
+            (
+                1,
+                107,
+                r#"a += new Object()"#,
+                r#"The operator += is undefined for the argument type(s) java.lang.Object, java.lang.Object"#,
+            ),
+            (
+                1,
+                126,
+                r#"r[0] += new Object()"#,
+                r#"The operator += is undefined for the argument type(s) java.lang.Object, java.lang.Object"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class X { static CharSequence cs() { return ""; } <T extends CharSequence> void m(T a, T[] r) { a += "b"; r[0] += "b"; } }
+"#,
+        &[
+            (
+                1,
+                97,
+                r#"a += "b""#,
+                r#"The operator += is undefined for the argument type(s) T, String"#,
+            ),
+            (
+                1,
+                107,
+                r#"r[0] += "b""#,
+                r#"The operator += is undefined for the argument type(s) T, String"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class X { static CharSequence cs() { return ""; } <T extends CharSequence> void m(Comparable<String> a, Comparable<String>[] r) { a += "b"; r[0] += "b"; } }
+"#,
+        &[
+            (
+                1,
+                131,
+                r#"a += "b""#,
+                r#"The operator += is undefined for the argument type(s) Comparable<String>, String"#,
+            ),
+            (
+                1,
+                141,
+                r#"r[0] += "b""#,
+                r#"The operator += is undefined for the argument type(s) Comparable<String>, String"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class X { static CharSequence cs() { return ""; } <T extends CharSequence> void m(Character a, Character[] r) { a += 1; r[0] += 1; } }
+"#,
+        &[
+            (
+                1,
+                113,
+                r#"a += 1"#,
+                r#"The operator += is undefined for the argument type(s) Character, int"#,
+            ),
+            (
+                1,
+                121,
+                r#"r[0] += 1"#,
+                r#"The operator += is undefined for the argument type(s) Character, int"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class X { static CharSequence cs() { return ""; } <T extends CharSequence> void m(Character a, Character[] r) { a += 'c'; r[0] += 'c'; } }
+"#,
+        &[
+            (
+                1,
+                113,
+                r#"a += 'c'"#,
+                r#"The operator += is undefined for the argument type(s) Character, char"#,
+            ),
+            (
+                1,
+                123,
+                r#"r[0] += 'c'"#,
+                r#"The operator += is undefined for the argument type(s) Character, char"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class X { static CharSequence cs() { return ""; } <T extends CharSequence> void m(Integer a, Integer[] r) { a += "b"; r[0] += "b"; } }
+"#,
+        &[
+            (
+                1,
+                109,
+                r#"a += "b""#,
+                r#"The operator += is undefined for the argument type(s) Integer, String"#,
+            ),
+            (
+                1,
+                119,
+                r#"r[0] += "b""#,
+                r#"The operator += is undefined for the argument type(s) Integer, String"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class X { static CharSequence cs() { return ""; } <T extends CharSequence> void m(Integer a, Integer[] r) { a += Integer.valueOf(1); r[0] += Integer.valueOf(1); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class X { static CharSequence cs() { return ""; } <T extends CharSequence> void m(Integer a, Integer[] r) { a += null; r[0] += null; } }
+"#,
+        &[
+            (
+                1,
+                109,
+                r#"a += null"#,
+                r#"The operator += is undefined for the argument type(s) Integer, null"#,
+            ),
+            (
+                1,
+                120,
+                r#"r[0] += null"#,
+                r#"The operator += is undefined for the argument type(s) Integer, null"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class X { static CharSequence cs() { return ""; } <T extends CharSequence> void m(String a, String[] r) { a += new Object(); r[0] += new Object(); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class X { static CharSequence cs() { return ""; } <T extends CharSequence> void m(int a, int[] r) { a += true; r[0] += true; } }
+"#,
+        &[
+            (
+                1,
+                101,
+                r#"a += true"#,
+                r#"The operator += is undefined for the argument type(s) int, boolean"#,
+            ),
+            (
+                1,
+                112,
+                r#"r[0] += true"#,
+                r#"The operator += is undefined for the argument type(s) int, boolean"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class X { void m(CharSequence a, Object b, Integer c) { a |= "x"; b |= 1; c |= 1; } }
+"#,
+        &[
+            (
+                1,
+                57,
+                r#"a |= "x""#,
+                r#"The operator |= is undefined for the argument type(s) CharSequence, String"#,
+            ),
+            (
+                1,
+                67,
+                r#"b |= 1"#,
+                r#"The operator |= is undefined for the argument type(s) Object, int"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class X { CharSequence f = "a"; static Object g = ""; void m(X x) { f += "b"; x.f += 1; this.f += null; X.g += "b"; g += 1; Object o = (f += "c"); m2(g += "d"); } void m2(Object o) { } }
+"#,
+        &[
+            (
+                1,
+                69,
+                r#"f += "b""#,
+                r#"The operator += is undefined for the argument type(s) CharSequence, String"#,
+            ),
+            (
+                1,
+                79,
+                r#"x.f += 1"#,
+                r#"The operator += is undefined for the argument type(s) CharSequence, int"#,
+            ),
+            (
+                1,
+                89,
+                r#"this.f += null"#,
+                r#"The operator += is undefined for the argument type(s) CharSequence, null"#,
+            ),
+            (
+                1,
+                117,
+                r#"g += 1"#,
+                r#"The operator += is undefined for the argument type(s) Object, int"#,
+            ),
+            (
+                1,
+                136,
+                r#"(f += "c")"#,
+                r#"The operator += is undefined for the argument type(s) CharSequence, String"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class X { Object o; void m() { Runnable r = () -> o += "a"; for (o = ""; ; o += "x") { break; } } <T extends String> void n(T t) { t += "a"; } }
+"#,
+        &[(
+            1,
+            132,
+            r#"t += "a""#,
+            r#"The operator += is undefined for the argument type(s) T, String"#,
+        )],
+    );
+}
