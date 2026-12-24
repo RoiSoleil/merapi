@@ -3619,7 +3619,18 @@ fn check_annotation_decl(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, d: &ast::Ann
         }) else {
             return;
         };
-        let at = node_span(file, start(repeatable.syntax()), repeatable.syntax());
+        let value = repeatable
+            .args()
+            .filter(|_| attr.syms().ecj)
+            .and_then(|args| args.syntax().children().last())
+            .map(|v| match child_token_kind(&v, EQ) {
+                true => v.children().last().unwrap_or(v),
+                false => v,
+            });
+        let at = match value {
+            Some(v) => merapi_span::Span::new(file, crate::unused::trimmed_range(&v)),
+            None => node_span(file, start(repeatable.syntax()), repeatable.syntax()),
+        };
         validate_repeatable(cx, attr, container, at);
     }
 }
@@ -3663,6 +3674,41 @@ fn element_cycle(cx: &ClassCx<'_>, t: &Type, visiting: &mut Vec<ClassId>) -> Opt
         }
         _ => None,
     }
+}
+
+fn child_token_kind(node: &SyntaxNode, kind: merapi_syntax::SyntaxKind) -> bool {
+    node.children_with_tokens()
+        .any(|c| c.as_token().is_some_and(|t| t.kind() == kind))
+}
+
+fn ecj_missing_targets(container: &TargetSet<'_>, contained: &TargetSet<'_>) -> Vec<&'static str> {
+    const TARGETS: [&str; 12] = [
+        "TYPE",
+        "FIELD",
+        "METHOD",
+        "PARAMETER",
+        "CONSTRUCTOR",
+        "LOCAL_VARIABLE",
+        "ANNOTATION_TYPE",
+        "PACKAGE",
+        "TYPE_PARAMETER",
+        "TYPE_USE",
+        "MODULE",
+        "RECORD_COMPONENT",
+    ];
+    let has = |set: &TargetSet<'_>, target: &str| match set {
+        TargetSet::Explicit(list) if !list.is_empty() => list.iter().any(|t| t.as_str() == target),
+        _ => target != "TYPE_USE",
+    };
+    TARGETS
+        .into_iter()
+        .filter(|&target| {
+            has(container, target)
+                && !has(contained, target)
+                && !(target == "TYPE" && has(contained, "TYPE_USE"))
+                && !(target == "ANNOTATION_TYPE" && has(contained, "TYPE"))
+        })
+        .collect()
 }
 
 fn validate_repeatable(
@@ -3749,7 +3795,16 @@ fn validate_repeatable(
             })
         }),
     };
-    if !subset {
+    if attr.syms().ecj {
+        let missing = ecj_missing_targets(&container_targets, &contained_targets);
+        if !missing.is_empty() {
+            attr.error(
+                crate::ecj_messages::REPEATABLE_TARGET_MISMATCH,
+                at,
+                &[cname.clone(), shown.clone(), missing.join(", ")],
+            );
+        }
+    } else if !subset {
         attr.error(
             messages::INVALID_REPEATABLE_ANNOTATION_INCOMPATIBLE_TARGET,
             at,

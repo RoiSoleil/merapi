@@ -686,6 +686,10 @@ pub const SAFE_VARARGS_ON_NON_FINAL_INSTANCE: MessageKey = ecj(
     "M3206",
     "@SafeVarargs annotation cannot be applied to non-final instance method {0}",
 );
+pub const REPEATABLE_TARGET_MISMATCH: MessageKey = ecj(
+    "M3207",
+    "The container annotation type @{0} is allowed at targets where the repeatable annotation type @{1} is not: {2}",
+);
 pub const INCOMPATIBLE_CASE_TYPE: MessageKey = ecj(
     "M3199",
     "Case constant of type {0} is incompatible with switch selector type {1}",

@@ -6066,3 +6066,323 @@ fn void_class_literals_like_ecj() {
         &[],
     );
 }
+
+#[test]
+fn repeatable_containers_like_ecj() {
+    exact(
+        "25",
+        r#"import java.lang.annotation.*;
+@Repeatable(R1s.class) @interface R1 { }
+@interface R1s { R1[] value(); }
+@Repeatable(R2s.class) @Target(ElementType.METHOD) @interface R2 { }
+@interface R2s { R2[] value(); }
+@Repeatable(R3s.class) @interface R3 { }
+@Target(ElementType.TYPE_PARAMETER) @interface R3s { R3[] value(); }
+@Repeatable(R4s.class) @interface R4 { }
+@Target(ElementType.TYPE_USE) @interface R4s { R4[] value(); }
+@Repeatable(R5s.class) @Target({ElementType.TYPE_USE}) @interface R5 { }
+@Target({ElementType.TYPE, ElementType.TYPE_PARAMETER}) @interface R5s { R5[] value(); }
+@Repeatable(R6s.class) @Target(ElementType.TYPE) @interface R6 { }
+@Target({ElementType.ANNOTATION_TYPE}) @interface R6s { R6[] value(); }
+@Repeatable(R7s.class) @Target({ElementType.TYPE_USE}) @interface R7 { }
+@interface R7s { R7[] value(); }
+@Repeatable(R8s.class) @Target({ElementType.TYPE}) @interface R8 { }
+@Target({ElementType.TYPE_USE}) @interface R8s { R8[] value(); }
+@Repeatable(R9s.class) @interface R9 { }
+@Target({}) @interface R9s { R9[] value(); }
+@Repeatable(RAs.class) @interface RA { }
+@Target({ElementType.METHOD, ElementType.RECORD_COMPONENT, ElementType.MODULE}) @interface RAs { RA[] value(); }
+"#,
+        &[
+            (
+                4,
+                13,
+                r#"R2s.class"#,
+                r#"The container annotation type @R2s is allowed at targets where the repeatable annotation type @R2 is not: TYPE, FIELD, PARAMETER, CONSTRUCTOR, LOCAL_VARIABLE, ANNOTATION_TYPE, PACKAGE, TYPE_PARAMETER, MODULE, RECORD_COMPONENT"#,
+            ),
+            (
+                8,
+                13,
+                r#"R4s.class"#,
+                r#"The container annotation type @R4s is allowed at targets where the repeatable annotation type @R4 is not: TYPE_USE"#,
+            ),
+            (
+                10,
+                13,
+                r#"R5s.class"#,
+                r#"The container annotation type @R5s is allowed at targets where the repeatable annotation type @R5 is not: TYPE_PARAMETER"#,
+            ),
+            (
+                14,
+                13,
+                r#"R7s.class"#,
+                r#"The container annotation type @R7s is allowed at targets where the repeatable annotation type @R7 is not: FIELD, METHOD, PARAMETER, CONSTRUCTOR, LOCAL_VARIABLE, ANNOTATION_TYPE, PACKAGE, TYPE_PARAMETER, MODULE, RECORD_COMPONENT"#,
+            ),
+            (
+                16,
+                13,
+                r#"R8s.class"#,
+                r#"The container annotation type @R8s is allowed at targets where the repeatable annotation type @R8 is not: TYPE_USE"#,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn functional_targets_and_references_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*;
+import java.lang.annotation.*;
+import java.io.*;
+class C {
+    interface A { void a(); default void b() { } }
+    Object a = (Object & Runnable) () -> { };
+    Object b = (Runnable & Serializable) () -> { };
+    Object c = (Serializable & Runnable) () -> { };
+    Object d = (Runnable & Cloneable & Serializable) () -> { };
+    Object e = (Comparator<String> & Serializable) (x, y) -> 0;
+    Object f = (Object & Runnable) System::gc;
+    Object g = (Object & Serializable & A) () -> { };
+}
+"#,
+        &[
+            (
+                6,
+                32,
+                r#"() ->"#,
+                r#"The target type of this expression must be a functional interface"#,
+            ),
+            (
+                11,
+                32,
+                r#"System::gc"#,
+                r#"The target type of this expression must be a functional interface"#,
+            ),
+            (
+                12,
+                40,
+                r#"() ->"#,
+                r#"The target type of this expression must be a functional interface"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+import java.util.function.*;
+class C {
+    interface F1 { <X> Object apply(Object arg); }
+    interface F2 { String apply(Object arg); }
+    interface F3 { Object apply(Object arg); }
+    interface F4 { <X> String apply(Object arg); }
+    static String m(F1 f) { return "1"; } static String m(F2 f) { return "2"; }
+    static String n(F3 f) { return "3"; } static String n(F2 f) { return "2"; }
+    static String o(F1 f) { return "1"; } static String o(F4 f) { return "4"; }
+    static String p(F3 f) { return "3"; } static String p(F4 f) { return "4"; }
+    static String q(Supplier<Object> f) { return "O"; } static String q(IntSupplier f) { return "I"; }
+    static String r(Function<String, Integer> f) { return "O"; } static String r(ToIntFunction<String> f) { return "I"; }
+    static String s(Supplier<int[]> f, int[] a) { return "O"; } static <T> String s(Supplier<T[]> f, T[] a) { return "I"; }
+    static String foo(Object in) { return "a"; }
+    static int len(String s) { return 1; }
+    static Integer box(String s) { return 1; }
+    void t() { m(C::foo); }
+    void t2() { n(C::foo); }
+    void t3() { o(C::foo); }
+    void t4() { p(C::foo); }
+    void t5() { q(() -> 1); q(() -> new Object()); q("a"::length); }
+    void t6() { r(C::len); r(C::box); r(String::length); }
+    void t7(int[] a, String[] b) { s(a::clone, a); s(b::clone, b); }
+}
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*;
+import java.io.*;
+class C {
+    Object a = (String & Runnable) () -> { };
+    Object b = (Object & Runnable) () -> { };
+    Object c = (Runnable & Serializable) () -> { };
+    Object d = (Runnable & Supplier<String>) () -> { };
+    Object e = (Runnable & Deprecated) () -> { };
+    Object f = (Number & Runnable) C::m;
+    static void m() { }
+    static class Foo<X> { Foo() { } <Z> Foo(Z z) { } }
+    Supplier<Foo<String>> s1 = Foo::<Number>new;
+    Supplier<Foo<String>> s2 = Foo::new;
+    Supplier<Foo<String>> s3 = Foo<String>::<Number>new;
+    Function<Integer, Foo<String>> s4 = Foo::<Integer>new;
+}
+"#,
+        &[
+            (
+                4,
+                32,
+                r#"() ->"#,
+                r#"The target type of this expression must be a functional interface"#,
+            ),
+            (
+                5,
+                32,
+                r#"() ->"#,
+                r#"The target type of this expression must be a functional interface"#,
+            ),
+            (
+                7,
+                42,
+                r#"() ->"#,
+                r#"The target type of this expression must be a functional interface"#,
+            ),
+            (
+                8,
+                36,
+                r#"() ->"#,
+                r#"The target type of this expression must be a functional interface"#,
+            ),
+            (
+                9,
+                32,
+                r#"C::m"#,
+                r#"The target type of this expression must be a functional interface"#,
+            ),
+            (
+                12,
+                34,
+                r#"Number"#,
+                r#"Explicit type arguments cannot be specified in raw constructor reference expression"#,
+            ),
+            (
+                15,
+                43,
+                r#"Integer"#,
+                r#"Explicit type arguments cannot be specified in raw constructor reference expression"#,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn generic_functional_interfaces_are_ambiguous_like_ecj() {
+    exact(
+        "25",
+        r#"class C {
+    public static void main(String[] args) {
+        new C().test();
+    }
+
+    interface F1 { <X> Object apply(X arg); }
+    interface F2 { <Y> String apply(Y arg); }
+
+    static void m1(F1 f) {
+        throw new AssertionError("Less-specific method invocation.");
+    }
+    static void m1(F2 f) {}
+
+    static String foo(Object in) { return "a"; }
+
+    void test() {
+        m1(C::foo);
+    }
+}
+"#,
+        &[(
+            17,
+            1,
+            r#"m1"#,
+            r#"The method m1(C.F1) is ambiguous for the type C"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class C {
+
+    public static void main(String[] args) {
+        new C().test();
+    }
+
+    interface A<T> {}
+    interface B<T> extends A<T> {}
+
+    interface F1 { <X> A<? super X> apply(Object arg); }
+    interface F2 { <Y> B<? super Y> apply(Object arg); }
+
+    static void m1(F1 f) {
+        throw new AssertionError("Less-specific method invocation.");
+    }
+    static void m1(F2 f) {}
+
+    static B<Object> foo(Object in) { return null; }
+
+    void test() {
+        m1(C::foo);
+    }
+}
+"#,
+        &[(
+            21,
+            1,
+            r#"m1"#,
+            r#"The method m1(C.F1) is ambiguous for the type C"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class C {
+    public static void main(String[] args) {
+        new C().test();
+    }
+
+    interface F1 { <X extends Number> Object apply(X arg); }
+    interface F2 { <Y extends Number> String apply(Y arg); }
+
+    static void m1(F1 f) {
+        throw new AssertionError("Less-specific method invocation.");
+    }
+    static void m1(F2 f) {}
+
+    static String foo(Object in) { return "a"; }
+
+    void test() {
+        m1(C::foo);
+    }
+}
+"#,
+        &[(
+            17,
+            1,
+            r#"m1"#,
+            r#"The method m1(C.F1) is ambiguous for the type C"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class C {
+    public static void main(String[] args) {
+        new C().test();
+    }
+
+    interface F1 { <X extends Iterable<X>> Object apply(X arg); }
+    interface F2 { <Y extends Iterable<Y>> String apply(Y arg); }
+
+    static void m1(F1 f) {
+        throw new AssertionError("Less-specific method invocation.");
+    }
+    static void m1(F2 f) {}
+
+    static String foo(Object in) { return "a"; }
+
+    void test() {
+        m1(C::foo);
+    }
+}
+"#,
+        &[(
+            17,
+            1,
+            r#"m1"#,
+            r#"The method m1(C.F1) is ambiguous for the type C"#,
+        )],
+    );
+}
