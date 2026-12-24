@@ -15,9 +15,11 @@ pub(crate) fn compilation_unit(p: &mut Parser<'_>) {
     let mut first = true;
     let mut seen_package = false;
     let mut seen_import = false;
+    let mut types_since_import = None;
     let mut empty_before_package = false;
     while !p.at(EOF) {
         let start = p.position();
+        let start_offset = p.current_range().start();
         if p.at(SEMICOLON) {
             if !seen_package {
                 empty_before_package = true;
@@ -34,6 +36,19 @@ pub(crate) fn compilation_unit(p: &mut Parser<'_>) {
             continue;
         }
         if p.at(IMPORT_KW) {
+            if let Some(from) = types_since_import.take()
+                && p.ecj
+            {
+                let range = merapi_span::TextRange::new(from, p.prev_end());
+                p.push_error_force(range, messages::MISPLACED_CONSTRUCTS);
+            } else if !first && !p.ecj {
+                let key = match seen_package {
+                    true => messages::CLASS_OR_INTERFACE_EXPECTED,
+                    false => messages::CLASS_METHOD_OR_FIELD_EXPECTED,
+                };
+                let args = vec![p.found_description(), p.found_text()];
+                p.push_error(p.current_range(), key, args);
+            }
             import_decl(p);
             seen_import = true;
             continue;
@@ -92,6 +107,7 @@ pub(crate) fn compilation_unit(p: &mut Parser<'_>) {
                 p.error_here(messages::EXPECTED_MODULE);
             }
         }
+        types_since_import.get_or_insert(start_offset);
         top_level_decl(p, decl, seen_package);
         first = false;
         if p.position() == start {

@@ -901,6 +901,7 @@ errors/illegal-forward-and-enum-static-ref
 errors/implementation-prefers-newest-member
 errors/implicit-class-errors
 errors/implicit-super
+errors/import-after-type
 errors/import-checks-after-first-class-members
 errors/import-clashes
 errors/import-cycle-inherited-member-type
