@@ -242,7 +242,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 let vt = self.handler_vt(h);
                 let handler = self.entry_with(&state_try, vt);
                 let types = self.handler_types(h);
-                if let Handler::User(c) = h {
+                if let Handler::User(c) = h
+                    && !self
+                        .local_name(c.param)
+                        .is_some_and(|name| self.unnamed(name))
+                {
                     let mut seq = 0;
                     for ((ty, _), annos) in c.types.iter().zip(c.annos.iter()) {
                         if matches!(ty, Type::Error) {

@@ -1234,7 +1234,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         if w == 2 {
             self.state.define(slot as usize + 1, false);
         }
-        if (self.opts.vars || !var.annos.is_empty()) && !var.synthetic {
+        let listed = self.opts.vars && !self.unnamed(var.name);
+        if (listed || !var.annos.is_empty()) && !var.synthetic {
             let start = if defined {
                 let l = self.code.here();
                 self.mark_bound(l);
@@ -1380,10 +1381,20 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
+    fn local_name(&self, id: LocalId) -> Option<Symbol> {
+        let table = self.tables.last()?;
+        table.vars.get(id.index()).map(|v| v.name)
+    }
+
+    fn unnamed(&self, name: Symbol) -> bool {
+        !self.opts.ecj && self.opts.major_version >= UNNAMED_VARIABLES_MAJOR && name.as_str() == "_"
+    }
+
     fn close_var(&mut self, v: OpenVar, end: Label) {
+        let unnamed = self.unnamed(v.name);
         let tracked =
             matches!(v.kind, VarKind::Binding | VarKind::PreservedBinding) || !v.ranges.is_empty();
-        self.lvt_present |= v.open_range.is_some() || !v.ranges.is_empty();
+        self.lvt_present |= !unnamed && (v.open_range.is_some() || !v.ranges.is_empty());
         let mut segments = v.ranges;
         self.close_seq += 1;
         let seq = self.close_seq;
@@ -1398,36 +1409,38 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             }
             segments.push((v.start, end, seq));
         }
-        let name = v.name;
-        let descriptor = self.lvt_strings.len() as u32;
-        self.lvt_strings.push(v.descriptor);
-        if let Some(sig) = v.signature {
-            let signature = self.lvt_strings.len() as u32;
-            self.lvt_strings.push(sig);
+        if !unnamed {
+            let name = v.name;
+            let descriptor = self.lvt_strings.len() as u32;
+            self.lvt_strings.push(v.descriptor);
+            if let Some(sig) = v.signature {
+                let signature = self.lvt_strings.len() as u32;
+                self.lvt_strings.push(sig);
+                for (start, end, seq) in &segments {
+                    self.lvtt.push((
+                        *seq,
+                        PendingLvt {
+                            start: *start,
+                            end: *end,
+                            name,
+                            descriptor: signature,
+                            index: v.slot,
+                        },
+                    ));
+                }
+            }
             for (start, end, seq) in &segments {
-                self.lvtt.push((
+                self.lvt.push((
                     *seq,
                     PendingLvt {
                         start: *start,
                         end: *end,
                         name,
-                        descriptor: signature,
+                        descriptor,
                         index: v.slot,
                     },
                 ));
             }
-        }
-        for (start, end, seq) in &segments {
-            self.lvt.push((
-                *seq,
-                PendingLvt {
-                    start: *start,
-                    end: *end,
-                    name,
-                    descriptor,
-                    index: v.slot,
-                },
-            ));
         }
         let mut shared = 0;
         for (seq, (anno, path, group)) in v.annos.iter().enumerate() {
@@ -4242,6 +4255,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 const NO_EMPTY_TABLES_SINCE: u32 = 28;
 const JOINED_BRANCH_TYPES_SINCE: u32 = 25;
 const MAX_INDY_CONCAT_ARG_SLOTS: usize = 200;
+const UNNAMED_VARIABLES_MAJOR: u16 = 66;
 const TAG_ARG: u16 = 1;
 const TAG_CONST: u16 = 2;
 

@@ -415,11 +415,17 @@ public class Main {
     }
 }
 
-#[test]
-fn folded_final_variables_match_javac_without_debug_variables() {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/folded_locals");
-    for jdk in jdk::discover().into_iter().filter(|jdk| jdk.feature >= 21) {
-        for debug in [None, Some("-g:none")] {
+fn compare_every_debug_option(name: &str, since: u32, mains: &[&str]) {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join(name);
+    let mut sources = Vec::new();
+    collect(&fixture, &fixture, "java", &mut sources);
+    for jdk in jdk::discover()
+        .into_iter()
+        .filter(|jdk| jdk.feature >= since)
+    {
+        for debug in [None, Some("-g"), Some("-g:none")] {
             let work = tempfile::tempdir().unwrap();
             let javac = work.path().join("javac");
             let merapi = work.path().join("merapi");
@@ -435,14 +441,19 @@ fn folded_final_variables_match_javac_without_debug_variables() {
                     .args(debug)
                     .arg("-d")
                     .arg(out)
-                    .args(["FoldedOperands.java", "FoldedBranches.java"])
+                    .args(&sources)
                     .status()
                     .unwrap();
                 assert!(status.success());
             }
-            let mut classes = Vec::new();
-            collect(&javac, &javac, "class", &mut classes);
-            for class in &classes {
+            let [expected, actual] = [&javac, &merapi].map(|out| {
+                let mut classes = Vec::new();
+                collect(out, out, "class", &mut classes);
+                classes.sort();
+                classes
+            });
+            assert_eq!(actual, expected);
+            for class in &expected {
                 assert!(
                     std::fs::read(javac.join(class)).unwrap()
                         == std::fs::read(merapi.join(class)).unwrap(),
@@ -451,9 +462,10 @@ fn folded_final_variables_match_javac_without_debug_variables() {
                     class.display()
                 );
             }
-            for main in ["FoldedOperands", "FoldedBranches"] {
+            for main in mains {
                 let [expected, actual] = [&javac, &merapi].map(|dir| {
                     let run = Command::new(jdk.java())
+                        .arg("-Xverify:all")
                         .arg("-cp")
                         .arg(dir)
                         .arg(main)
@@ -466,6 +478,16 @@ fn folded_final_variables_match_javac_without_debug_variables() {
             }
         }
     }
+}
+
+#[test]
+fn folded_final_variables_match_javac_without_debug_variables() {
+    compare_every_debug_option("folded_locals", 21, &["FoldedOperands", "FoldedBranches"]);
+}
+
+#[test]
+fn unnamed_variables_match_javac() {
+    compare_every_debug_option("unnamed_variables", 22, &[]);
 }
 
 #[test]
