@@ -7156,3 +7156,66 @@ class C {
         ],
     );
 }
+
+#[test]
+fn superclass_qualifiers_like_ecj() {
+    exact(
+        "25",
+        r#"class C<T> { class Inner { } static class S extends C<String>.Inner { S(C<Integer> f) { f.super(); } } class V extends Inner { V(C<String> f, C<T> g) { f.super(); } }
+ static class W extends Inner { W(C f) { f.super(); } W(String s) { s.super(); } } }
+"#,
+        &[
+            (
+                1,
+                89,
+                r#"f"#,
+                r#"Type mismatch: cannot convert from C<Integer> to C<String>"#,
+            ),
+            (
+                1,
+                153,
+                r#"f"#,
+                r#"Type mismatch: cannot convert from C<String> to C<T>"#,
+            ),
+            (
+                2,
+                24,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class C<T> { class Inner { } static class S extends Inner { S(C<String> f) { f.super(); } } }
+"#,
+        &[(
+            1,
+            53,
+            r#"Inner"#,
+            r#"Cannot make a static reference to the non-static type Inner"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class C<T> { class Inner { Inner() { } } class Deep { class D2 { } } }
+class R1 extends C.Inner { R1(C<String> f) { f.super(); } R1(C f, int a) { f.super(); } }
+class R2 extends C<String>.Inner { R2(C<String> f) { f.super(); } R2(C f, int a) { f.super(); } <Q extends C<String>> R2(Q q, long b) { q.super(); } R2(List<? extends C<String>> l) { l.get(0).super(); } }
+class R3<X> extends C<X>.Inner { R3(C<X> f) { f.super(); } }
+class R4 extends C<String>.Deep.D2 { R4(C<String>.Deep d) { d.super(); } }
+class R5 extends C<String> { class Z extends Inner { Z(R5 r) { r.super(); } Z(C<String> r) { r.super(); } Z() { new R5().super(); } } }
+class R6 { class I { } static class J extends I { J(R6 r) { (r).super(); } J(boolean b, R6 x) { (b ? x : null).super(); } J(K k) { k.super(); } } }
+class K extends R6 { class L extends I { L() { K.this.super(); } } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class C<K> { class In<Z> {}
+class S extends In{ S(C<?> q){ q.super(); } }
+}
+"#,
+        &[],
+    );
+}

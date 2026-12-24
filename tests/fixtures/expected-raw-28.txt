@@ -414,6 +414,7 @@ basic/strings
 basic/stuck-lambda-pick-order
 basic/super-call-concrete
 basic/super-call-concrete-over-raw-override
+basic/superclass-qualifiers
 basic/switch-arg-strict-phase
 basic/switch-enum-body-hides-constant
 basic/switch-enum-constant-expressions
@@ -1207,6 +1208,7 @@ errors/super-in-interface
 errors/super-in-static-context
 errors/super-method-ref-prologue
 errors/super-this-checker
+errors/superclass-qualifier-type
 errors/supertype-kind-positions
 errors/supertype-name-clashes-and-bounds
 errors/supertype-with-wildcard

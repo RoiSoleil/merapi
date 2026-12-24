@@ -4116,6 +4116,89 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn unqualified_superclass(&self) -> bool {
+        self.cx
+            .sources
+            .class_node(self.cx.index)
+            .and_then(ast::ClassDecl::cast)
+            .and_then(|d| d.extends_clause())
+            .and_then(|e| e.types().next())
+            .is_some_and(|t| matches!(t, ast::Type::ClassType(c) if c.qualifier().is_none()))
+    }
+
+    fn superclass_enclosing_type(
+        &self,
+        mt: &merapi_types::Types,
+        sup: &merapi_model::ClassType,
+    ) -> Option<Type> {
+        use merapi_model::Nesting;
+        let model = self.model();
+        let Ok(Nesting::Member { outer }) = model.complete(sup.class).map(|i| i.nesting) else {
+            return None;
+        };
+        let this_type = |c| crate::generics::TypeOps::this_type(self.types(), c);
+        if sup.args.is_empty()
+            && !crate::generics::TypeOps::type_params(self.types(), sup.class).is_empty()
+        {
+            return Some(Type::class(outer));
+        }
+        if let Some(o) = &sup.outer {
+            return Some(o.clone());
+        }
+        if !self.unqualified_superclass() {
+            return Some(Type::class(outer));
+        }
+        let mut current = self.cx.class;
+        for _ in 0..64 {
+            current = match model.complete(current).map(|i| i.nesting) {
+                Ok(Nesting::Member { outer }) => outer,
+                Ok(Nesting::Local { enclosing } | Nesting::Anonymous { enclosing }) => enclosing,
+                _ => break,
+            };
+            if let Some(found) = mt.as_super(&this_type(current), outer) {
+                return Some(match self.syms().ecj {
+                    true => Type::class(outer),
+                    false => found,
+                });
+            }
+        }
+        if self.syms().ecj && !sup.args.is_empty() {
+            return Some(this_type(outer));
+        }
+        Some(Type::class(outer))
+    }
+
+    fn check_super_qualifier(&mut self, r: &ast::Expr, v: &Expr, sup: &merapi_model::ClassType) {
+        let Some(mt) = self.types().mt else {
+            return;
+        };
+        let Some(outer) = self.superclass_enclosing_type(mt, sup) else {
+            return;
+        };
+        if v.is_error() || matches!(v.ty, Type::Null) || matches!(outer, Type::Error) {
+            return;
+        }
+        let mut warner = merapi_types::Warner::new();
+        let found = match self.syms().ecj {
+            true => v.ty.clone(),
+            false => mt.capture(&v.ty),
+        };
+        if mt.is_subtype(&found, &outer) {
+            return;
+        }
+        let strict = !self.syms().ecj && self.cx.sources.options.javac >= 28;
+        if !strict && mt.is_subtype_unchecked(&found, &outer, &mut warner) {
+            self.warn_unchecked_assign(self.span_of(r.syntax()), &found, &outer);
+            return;
+        }
+        let shown = [self.display(&found), self.display(&outer)];
+        self.error(
+            messages::INCOMPATIBLE_TYPES,
+            self.span_of(r.syntax()),
+            &shown,
+        );
+    }
+
     pub fn ctor_invocation(&mut self, mc: &ast::MethodCall) -> (Expr, bool) {
         let before = self.arg_missing;
         let out = self.ctor_invocation_inner(mc);
@@ -4242,6 +4325,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                         self.span_of(r.syntax()),
                         &[shown],
                     );
+                }
+                if let Type::Class(sup) = &site_ty
+                    && self.cx.sources.has_outer_instance(self.model(), site)
+                {
+                    self.check_super_qualifier(&r, &v, sup);
                 }
                 if self.qualifier_needs_null_check(&r, &v) {
                     let ty = v.ty.clone();
