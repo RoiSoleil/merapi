@@ -7086,6 +7086,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         Expr::error(pos)
     }
 
+    pub(crate) fn type_found_req(&mut self, found: &Type, required: &str, node: &SyntaxNode) {
+        let mut d = self.scope.type_found_req(found, required, node);
+        d.where_clause = self.where_clause(std::slice::from_ref(found));
+        self.diags.push(d);
+    }
+
     fn new_expr(&mut self, n: &ast::NewExpr) -> Expr {
         let node = n.syntax();
         let pos = start(node);
@@ -7167,11 +7173,19 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.syms().ecj && qualifier.is_none() {
             self.ecj_parameterized_allocation(&ct, &created);
         }
+        let variable = matches!(created, Type::TypeVar(_));
+        if variable && !self.syms().ecj {
+            self.type_found_req(&created, "class", ct.syntax());
+        }
         let cargs = self.call_args(n.args());
         let at = self.span_at(pos, node);
-        if let Type::TypeVar(_) = created {
-            let req = self.scope.type_found_req(&created, "class", ct.syntax());
-            self.diags.push(req);
+        if variable {
+            if self.syms().ecj && !cargs.has_error() {
+                let shown = self.display(&created);
+                let at =
+                    crate::sealed::type_ref_span(self.cx.file, &ast::Type::ClassType(ct.clone()));
+                self.error(messages::ABSTRACT_INSTANTIATION, at, &[shown]);
+            }
             return Expr::error(pos);
         }
         let Some(class) = created.class_id() else {
@@ -7602,7 +7616,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                     return target.or_else(|| Some(c.clone()));
                 }
                 Type::TypeVar(_) | Type::Array(_) => {
-                    let d = self.scope.type_found_req(c, "class", t.syntax());
+                    let mut d = self.scope.type_found_req(c, "class", t.syntax());
+                    d.where_clause = self.where_clause(std::slice::from_ref(c));
                     self.diags.push(d.at(at));
                     target = Some(Type::Error);
                 }

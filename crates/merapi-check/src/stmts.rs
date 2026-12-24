@@ -404,8 +404,7 @@ impl Attr<'_, '_> {
                     continue;
                 }
                 if matches!(ty, Type::TypeVar(_)) {
-                    let d = self.scope.type_found_req(&ty, "class", tn.syntax());
-                    self.diags.push(d);
+                    self.type_found_req(&ty, "class", tn.syntax());
                     alts.push((Type::Error, tpos));
                     alt_annos.push(annos);
                     continue;

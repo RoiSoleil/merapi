@@ -1603,6 +1603,14 @@ pub const QUALIFIED_NEW_OF_STATIC_CLASS: MessageKey = MessageKey {
     raw: "compiler.err.qualified.new.of.static.class",
 };
 
+pub const TYPE_VARIABLE_AS_SUPERTYPE: MessageKey = MessageKey {
+    code: "M3159",
+    merapi: "a type parameter cannot be a supertype",
+    javac: "unexpected type\n  required: class\n  found:    type parameter {0}",
+    ecj: "Cannot refer to the type parameter {0} as a supertype",
+    raw: "compiler.err.type.found.req: (compiler.misc.type.parameter: {0}), (compiler.misc.type.req.class)",
+};
+
 pub const UNEXPECTED_LAMBDA: MessageKey = MessageKey {
     code: "M2501",
     merapi: "lambda expression not expected here: it needs a functional interface target",

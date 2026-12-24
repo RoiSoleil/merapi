@@ -1474,10 +1474,17 @@ impl<'a> Attr<'a, '_> {
             if let Type::TypeVar(_) = created
                 && !self.syms().ecj
             {
-                let req = self.scope.type_found_req(&created, "class", ct.syntax());
-                self.diags.push(req);
+                self.type_found_req(&created, "class", ct.syntax());
             }
-            let _ = self.call_args(n.args());
+            let cargs = self.call_args(n.args());
+            if let Type::TypeVar(_) = created
+                && self.syms().ecj
+                && !cargs.has_error()
+            {
+                let shown = self.display(&created);
+                let at = Span::new(self.cx.file, crate::unused::trimmed_range(node));
+                self.error(messages::TYPE_VARIABLE_AS_SUPERTYPE, at, &[shown]);
+            }
             return Expr::error(pos);
         };
         let cargs = self.call_args(n.args());

@@ -1216,6 +1216,7 @@ errors/type-import-on-demand-skips-inherited-types
 errors/type-var-member-locations
 errors/type-var-self-bound-deref
 errors/type-variable-deref
+errors/type-variable-instantiation
 errors/type-variable-member-type-ambiguity
 errors/unchecked-call-poly-arg
 errors/unchecked-thrown-override
