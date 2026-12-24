@@ -676,7 +676,14 @@ impl Scan {
                         && has_token(g, PRIVATE_KW))
             }
             PERMITS_CLAUSE => self.check_sealed,
-            ARRAY_CREATION_EXPR => has_token(g, TYPE_ARGUMENTS),
+            ARRAY_CREATION_EXPR => {
+                has_token(g, TYPE_ARGUMENTS)
+                    || g.children().any(|c| {
+                        c.as_node().is_some_and(|t| {
+                            t.kind().0 == CLASS_TYPE as u16 && has_token(t, TYPE_ARGUMENTS)
+                        })
+                    })
+            }
             RESOURCE => self.check_var_try && !has_token(g, VARIABLE_DECLARATOR),
             PARAMETER => {
                 (self.source >= 10
@@ -838,6 +845,18 @@ impl Scan {
                     .map_or_else(|| args.text_range().start(), |a| a.text_range().start());
                 self.out.push(
                     Diagnostic::error(messages::CANNOT_CREATE_ARRAY_WITH_TYPE_ARGUMENTS)
+                        .at(Span::new(self.file, TextRange::empty(pos))),
+                );
+            }
+            let diamond = n
+                .children()
+                .find_map(ast::ClassType::cast)
+                .and_then(|t| t.type_arguments())
+                .filter(|args| args.is_diamond() && !self.lang.ecj);
+            if let Some(args) = diamond {
+                let pos = args.syntax().text_range().start();
+                self.out.push(
+                    Diagnostic::error(messages::CANNOT_CREATE_ARRAY_WITH_DIAMOND)
                         .at(Span::new(self.file, TextRange::empty(pos))),
                 );
             }

@@ -3643,6 +3643,14 @@ pub const TYPE_FOUND_REQ_EXACT: MessageKey = MessageKey {
     raw: "compiler.err.type.found.req: {0}, (compiler.misc.type.req.exact)",
 };
 
+pub const CANNOT_CREATE_ARRAY_WITH_DIAMOND: MessageKey = MessageKey {
+    code: "M2721",
+    merapi: "cannot create an array with `<>`",
+    javac: "cannot create array with '<>'",
+    ecj: "Cannot create a generic array",
+    raw: "compiler.err.cannot.create.array.with.diamond",
+};
+
 pub const CANNOT_CREATE_ARRAY_WITH_TYPE_ARGUMENTS: MessageKey = MessageKey {
     code: "M2683",
     merapi: "cannot create an array with type arguments",

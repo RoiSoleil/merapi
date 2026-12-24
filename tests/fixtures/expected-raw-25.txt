@@ -777,6 +777,7 @@ errors/deref-array
 errors/diagnostic-class-name-clash
 errors/diamond-anonymous
 errors/diamond-anonymous-inaccessible-argument
+errors/diamond-array-creation
 errors/diamond-enclosing-type
 errors/diamond-source-class-throws-var
 errors/diamond-type-parameter-bound
