@@ -334,6 +334,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                         Err(inst) => {
                             if !self.syms().ecj {
                                 return match inst {
+                                    FunctionalInstError::WrongNumberArgs
+                                        if self.cx.sources.options.javac
+                                            < LAMBDA_PARAMETER_TYPES_SINCE =>
+                                    {
+                                        Err(self.parameter_mismatch(&[], ex))
+                                    }
                                     FunctionalInstError::WrongNumberArgs => {
                                         Err(self.wrong_arity(pt))
                                     }
@@ -1344,6 +1350,71 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub fn lambda_expr(&mut self, l: &ast::LambdaExpr, pt: Option<Type>) -> Expr {
+        let argument = std::mem::replace(&mut self.lambda_is_argument, false);
+        let e = self.lambda_expr_in(l, pt, argument);
+        self.lambda_is_argument = argument;
+        e
+    }
+
+    pub(crate) fn explicit_mismatch_detail(
+        l: &ast::LambdaExpr,
+        found: Type,
+        req: Type,
+    ) -> MethodCheckDetail {
+        let mut detail = MethodCheckDetail::InconvertibleTypes { found, req };
+        let mut node = l.syntax().clone();
+        while let Some(parent) = node.parent() {
+            let wrapper = match parent.kind() {
+                PAREN_EXPR | SWITCH_EXPR => None,
+                CONDITIONAL_EXPR => Some("bad type in conditional expression"),
+                LAMBDA_EXPR => Some("bad return type in lambda expression"),
+                RETURN_STMT => {
+                    let owner = parent.ancestors().skip(1).find(|a| {
+                        matches!(
+                            a.kind(),
+                            LAMBDA_EXPR | METHOD_DECL | CONSTRUCTOR_DECL | CLASS_BODY
+                        )
+                    });
+                    match owner {
+                        Some(o) if o.kind() == LAMBDA_EXPR => {
+                            detail = MethodCheckDetail::functional_with(
+                                u32::from(start(l.syntax())),
+                                "bad return type in lambda expression",
+                                detail,
+                            );
+                            node = o;
+                            continue;
+                        }
+                        _ => break,
+                    }
+                }
+                YIELD_STMT | SWITCH_RULE => {
+                    let Some(switch) = parent.ancestors().find(|a| a.kind() == SWITCH_EXPR) else {
+                        break;
+                    };
+                    detail = MethodCheckDetail::functional_with(
+                        u32::from(start(l.syntax())),
+                        "bad type in switch expression",
+                        detail,
+                    );
+                    node = switch;
+                    continue;
+                }
+                _ => break,
+            };
+            if let Some(wrapper) = wrapper {
+                detail = MethodCheckDetail::functional_with(
+                    u32::from(start(l.syntax())),
+                    wrapper,
+                    detail,
+                );
+            }
+            node = parent;
+        }
+        detail
+    }
+
+    fn lambda_expr_in(&mut self, l: &ast::LambdaExpr, pt: Option<Type>, argument: bool) -> Expr {
         let node = l.syntax();
         let pos = start(node);
         let at = self.span_at(pos, node);
@@ -1394,7 +1465,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         if self.syms().ecj
             && explicit.is_some()
-            && matches!(pt, Type::Class(_))
+            && matches!(pt, Type::Class(_) | Type::Intersection(_))
             && info.target != pt
             && !self.types().is_subtype(&info.target, &pt)
         {
@@ -1530,6 +1601,24 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.serializable_lambda = saved_ser_lambda;
         if !self.syms().ecj {
             self.check_accessible_type(&info.target, Some(at), true);
+        }
+        if !self.syms().ecj
+            && explicit.is_some()
+            && info.target != pt
+            && !self.types().is_subtype(&info.target, &pt)
+        {
+            if argument {
+                self.explicit_mismatch = Some((l.clone(), info.target, pt, 0));
+            } else {
+                let detail = Self::explicit_mismatch_detail(l, info.target, pt);
+                let shown = detail.shown_types();
+                let text = self.numbered(&shown, || {
+                    let frag = render_detail(self, &detail, 2);
+                    format!("{frag}{}", self.where_clause(&shown))
+                });
+                self.error(messages::PROB_FOUND_REQ, at, &[text]);
+            }
+            return Expr::error(pos);
         }
         let last_local = self.locals.len() as u32;
         let func = self.functional_info(&info.target, &info.desc);

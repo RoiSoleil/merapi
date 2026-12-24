@@ -1115,6 +1115,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 i.nested(),
                 expected_missing,
             );
+            if self.explicit_lambda_failed(
+                base, phase, cargs, diamond, name, site_class, call_at, diamond_at,
+            ) {
+                return Outcome::Failed;
+            }
             if !poly && let Some(log) = self.resolved.as_mut() {
                 let mut i = *i;
                 i.logged_target = Some(expected);
@@ -1227,6 +1232,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                                         i.nested(),
                                         expected_missing,
                                     );
+                                    if self.explicit_lambda_failed(
+                                        base, phase_num, cargs, diamond, name, site_class, call_at,
+                                        diamond_at,
+                                    ) {
+                                        return Outcome::Failed;
+                                    }
                                     if let Some(log) = self.resolved.as_mut() {
                                         let mut i = *i;
                                         i.logged_target = Some(expected.clone());
@@ -1251,6 +1262,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                                     nested.as_deref().unwrap_or(&[]),
                                     expected_missing,
                                 );
+                                if self.explicit_lambda_failed(
+                                    base, phase_num, cargs, diamond, name, site_class, call_at,
+                                    diamond_at,
+                                ) {
+                                    return Outcome::Failed;
+                                }
                                 return Outcome::Selected(cand, phase_num);
                             }
                             Instantiation::Partial(p) => {
@@ -1390,6 +1407,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 i.nested(),
                                 expected_missing,
                             );
+                            if self.explicit_lambda_failed(
+                                base, phase, cargs, diamond, name, site_class, call_at, diamond_at,
+                            ) {
+                                return Outcome::Failed;
+                            }
                             if let Some(log) = self.resolved.as_mut() {
                                 let mut i = *i;
                                 i.logged_target = Some(expected.clone());
@@ -1413,6 +1435,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 nested.as_deref().unwrap_or(&[]),
                                 expected_missing,
                             );
+                            if self.explicit_lambda_failed(
+                                base, phase, cargs, diamond, name, site_class, call_at, diamond_at,
+                            ) {
+                                return Outcome::Failed;
+                            }
                             cand
                         };
                         Outcome::Selected(cand, phase)
@@ -1424,110 +1451,21 @@ impl<'a, 'c> Attr<'a, 'c> {
                         Outcome::Partial(ret)
                     }
                     Err(e) => {
-                        if self.suppress_ctor_errors && cargs.has_poly() {
-                            let phase = phase_number(res.phase);
-                            self.report_hidden_ctor_arg_errors(
-                                &[base],
-                                phase,
-                                cargs,
-                                expected_missing,
-                            );
-                        }
-                        if self.compressed_functional(&e) {
-                            self.finish_failed_call(Some(base), true, cargs);
-                            return Outcome::Failed;
-                        }
-                        let nested_vars = if !self.syms().ecj && diamond.is_none() {
-                            match &e {
-                                MethodCheckError::ArgMismatch {
-                                    infer_vars: Some(vars),
-                                    ..
-                                }
-                                | MethodCheckError::VarargsMismatch {
-                                    infer_vars: Some(vars),
-                                    ..
-                                } => {
-                                    let tvars = self.method_tvars(Some(m));
-                                    (!vars.iter().all(|v| tvars.contains(v))).then(|| vars.clone())
-                                }
-                                MethodCheckError::Inference(e2) => {
-                                    let var = match e2 {
-                                        merapi_types::InferenceError::IncompatibleEqBounds {
-                                            var,
-                                            ..
-                                        }
-                                        | merapi_types::InferenceError::IncompatibleUpperBounds {
-                                            var,
-                                            ..
-                                        }
-                                        | merapi_types::InferenceError::IncompatibleBounds {
-                                            var,
-                                            ..
-                                        }
-                                        | merapi_types::InferenceError::NoUniqueMaximalInstance {
-                                            var,
-                                            ..
-                                        }
-                                        | merapi_types::InferenceError::NoUniqueMinimalInstance {
-                                            var,
-                                            ..
-                                        } => Some(var.clone()),
-                                        _ => None,
-                                    };
-                                    var.and_then(|var| {
-                                        let tvars = self.method_tvars(Some(m));
-                                        (!tvars.contains(&var)).then(|| vec![var])
-                                    })
-                                }
-                                _ => None,
-                            }
-                        } else {
-                            None
-                        };
-                        if nested_vars.is_none()
-                            && !self.cx.sources.options.compact_diags
-                            && matches!(e, MethodCheckError::ArgMismatch { .. })
-                        {
-                            self.report_inferred_inapplicable(
-                                &[(base.clone(), e)],
-                                cargs,
-                                name,
-                                site_class,
-                                call_at,
-                                diamond.is_some() || name == "<init>",
-                                diamond.is_some(),
-                                ecj_decl_name,
-                                false,
-                            );
-                            self.finish_failed_call(Some(base), true, cargs);
-                            return Outcome::Failed;
-                        }
-                        if let Some(c) = diamond
-                            && self.syms().ecj
-                        {
-                            let shown = format!("{}<>", self.types().simple_name(c));
-                            self.error(messages::CANT_APPLY_DIAMOND, call_at, &[shown]);
-                            self.finish_failed_call(Some(base), true, cargs);
-                            return Outcome::Failed;
-                        }
-                        let tvars = match nested_vars {
-                            Some(vars) => vars,
-                            None => self.method_tvars(Some(m)),
-                        };
-                        let msg = self.numbered(&tvars, || {
-                            let reason = self.check_error_message_diamond(cargs, &e);
-                            let reason = match diamond {
-                                Some(c) => format!(
-                                    "cannot infer type arguments for {}<>\n    reason: {reason}",
-                                    self.types().class_symbol(c)
-                                ),
-                                None => reason,
-                            };
-                            format!("{reason}{}", self.where_clause(&tvars))
-                        });
-                        let at = diamond_at.unwrap_or(call_at);
-                        self.error(messages::PROB_FOUND_REQ, at, &[msg]);
-                        self.finish_failed_call(Some(base), true, cargs);
+                        let phase = phase_number(res.phase);
+                        self.report_selected_error(
+                            base,
+                            e,
+                            phase,
+                            cargs,
+                            diamond,
+                            name,
+                            site_class,
+                            call_at,
+                            diamond_at,
+                            ecj_decl_name,
+                            expected_missing,
+                            false,
+                        );
                         Outcome::Failed
                     }
                 }
@@ -1621,6 +1559,159 @@ impl<'a, 'c> Attr<'a, 'c> {
                 Outcome::Failed
             }
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn report_selected_error(
+        &mut self,
+        base: &Cand,
+        e: MethodCheckError,
+        phase: u8,
+        cargs: &CallArgs<'c>,
+        diamond: Option<ClassId>,
+        name: &str,
+        site_class: ClassId,
+        call_at: Span,
+        diamond_at: Option<Span>,
+        ecj_decl_name: Option<Span>,
+        expected_missing: bool,
+        inferred: bool,
+    ) {
+        if self.suppress_ctor_errors && cargs.has_poly() {
+            self.report_hidden_ctor_arg_errors(&[base], phase, cargs, expected_missing);
+        }
+        if self.compressed_functional(&e) {
+            self.finish_failed_call(Some(base), true, cargs);
+            return;
+        }
+        let nested_vars = if !self.syms().ecj && diamond.is_none() {
+            match &e {
+                MethodCheckError::ArgMismatch {
+                    infer_vars: Some(vars),
+                    ..
+                }
+                | MethodCheckError::VarargsMismatch {
+                    infer_vars: Some(vars),
+                    ..
+                } => {
+                    let tvars = self.method_tvars(base.method);
+                    (!vars.iter().all(|v| tvars.contains(v))).then(|| vars.clone())
+                }
+                MethodCheckError::Inference(e2) => {
+                    let var = match e2 {
+                        merapi_types::InferenceError::IncompatibleEqBounds { var, .. }
+                        | merapi_types::InferenceError::IncompatibleUpperBounds { var, .. }
+                        | merapi_types::InferenceError::IncompatibleBounds { var, .. }
+                        | merapi_types::InferenceError::NoUniqueMaximalInstance { var, .. }
+                        | merapi_types::InferenceError::NoUniqueMinimalInstance { var, .. } => {
+                            Some(var.clone())
+                        }
+                        _ => None,
+                    };
+                    var.and_then(|var| {
+                        let tvars = self.method_tvars(base.method);
+                        (!tvars.contains(&var)).then(|| vec![var])
+                    })
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if nested_vars.is_none()
+            && !inferred
+            && !self.cx.sources.options.compact_diags
+            && matches!(e, MethodCheckError::ArgMismatch { .. })
+        {
+            self.report_inferred_inapplicable(
+                &[(base.clone(), e)],
+                cargs,
+                name,
+                site_class,
+                call_at,
+                diamond.is_some() || name == "<init>",
+                diamond.is_some(),
+                ecj_decl_name,
+                false,
+            );
+            self.finish_failed_call(Some(base), true, cargs);
+            return;
+        }
+        if let Some(c) = diamond
+            && self.syms().ecj
+        {
+            let shown = format!("{}<>", self.types().simple_name(c));
+            self.error(messages::CANT_APPLY_DIAMOND, call_at, &[shown]);
+            self.finish_failed_call(Some(base), true, cargs);
+            return;
+        }
+        let tvars = match nested_vars {
+            Some(vars) => vars,
+            None => self.method_tvars(base.method),
+        };
+        let msg = self.numbered(&tvars, || {
+            let reason = self.check_error_message_diamond(cargs, &e);
+            let reason = match diamond {
+                Some(c) => format!(
+                    "cannot infer type arguments for {}<>\n    reason: {reason}",
+                    self.types().class_symbol(c)
+                ),
+                None => reason,
+            };
+            format!("{reason}{}", self.where_clause(&tvars))
+        });
+        let at = diamond_at.unwrap_or(call_at);
+        self.error(messages::PROB_FOUND_REQ, at, &[msg]);
+        self.finish_failed_call(Some(base), true, cargs);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn explicit_lambda_failed(
+        &mut self,
+        base: &Cand,
+        phase: u8,
+        cargs: &CallArgs<'c>,
+        diamond: Option<ClassId>,
+        name: &str,
+        site_class: ClassId,
+        call_at: Span,
+        diamond_at: Option<Span>,
+    ) -> bool {
+        let Some((l, found, req, arg)) = self.explicit_mismatch.take() else {
+            return false;
+        };
+        let detail = Self::explicit_mismatch_detail(&l, found, req);
+        let tvars = self.method_tvars(base.method);
+        let generic = base.infer || diamond.is_some();
+        let infer_vars = generic.then_some(tvars);
+        let e = match phase {
+            3 => MethodCheckError::VarargsMismatch { infer_vars, detail },
+            _ => MethodCheckError::ArgMismatch {
+                infer_vars,
+                detail,
+                arg: Some(arg),
+            },
+        };
+        if generic {
+            self.report_selected_error(
+                base, e, phase, cargs, diamond, name, site_class, call_at, diamond_at, None, false,
+                true,
+            );
+        } else {
+            self.report_inferred_inapplicable(
+                &[(base.clone(), e)],
+                cargs,
+                name,
+                site_class,
+                call_at,
+                name == "<init>",
+                false,
+                None,
+                false,
+            );
+            self.finish_failed_call(Some(base), true, cargs);
+        }
+        true
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1773,6 +1864,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 });
             }
             let prev_suppress = std::mem::replace(&mut self.suppress_ctor_errors, false);
+            let direct = !self.syms().ecj
+                && !matches!(strip(&node), ast::Expr::CastExpr(_))
+                && !is_poly_call(&strip(&node));
+            let prev_argument = std::mem::replace(&mut self.lambda_is_argument, direct);
             let e = if is_conditional_expr(&node) {
                 self.expr_targeted(&node, &formal)
             } else {
@@ -1783,6 +1878,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
             self.suppress_ctor_errors = prev_suppress;
             self.ecj_decl_expected = prev_decl;
+            self.lambda_is_argument = prev_argument;
+            if let Some(mismatch) = self.explicit_mismatch.as_mut() {
+                mismatch.3 = i;
+                cargs.exprs[i] = e;
+                return;
+            }
             cargs.types[i] = ArgType::Standalone(e.ty.clone());
             cargs.exprs[i] = e;
         }

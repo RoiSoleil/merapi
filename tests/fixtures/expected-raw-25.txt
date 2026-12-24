@@ -795,6 +795,7 @@ errors/exceptions-init
 errors/exhaustivity-max-base-checks-zero
 errors/expected-identifier-raw
 errors/explicit-lambda-implicit-returns
+errors/explicit-lambda-target-mismatch
 errors/extraneous-semicolon
 errors/failcomplete-synthesized-box
 errors/failed-import-recovery
