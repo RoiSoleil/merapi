@@ -3669,6 +3669,57 @@ class Internal {
 "#;
 
 #[test]
+fn raw_diagnostics_name_the_classes_of_jars_like_javac() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    let root = dir.path();
+    std::fs::write(root.join("Dep.java"), "package dep; public class Dep { }\n").unwrap();
+    let status = Command::new(jdk.javac())
+        .current_dir(root)
+        .args(["-proc:none", "-d", "classes", "Dep.java"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let class = root.join("classes/dep/Dep.class");
+    let mut bytes = std::fs::read(&class).unwrap();
+    bytes[7] = 99;
+    std::fs::write(&class, bytes).unwrap();
+    let jar = jar_test_classes(root, &jdk, "dep", &root.join("classes"));
+    std::fs::write(
+        root.join("B.java"),
+        "@org.merapi.testproc.Gen class B { dep.Dep d; }\n",
+    )
+    .unwrap();
+    let class_path = join_class_path(&[&jar, &processors]);
+    for lint in [&[][..], &["-Xlint:all"]] {
+        let mut args = vec!["-XDrawDiagnostics", "-proc:full", "-d", "out"];
+        args.extend(lint);
+        args.extend(["-cp", &class_path, "B.java"]);
+        std::fs::create_dir_all(root.join("out")).unwrap();
+        let javac = Command::new(jdk.javac())
+            .current_dir(root)
+            .args(&args)
+            .output()
+            .unwrap();
+        let mut merapi_args = vec!["--mode=javac"];
+        merapi_args.extend(&args);
+        let merapi = merapi(root, &jdk, &merapi_args).output().unwrap();
+        let access = |stderr: &[u8]| {
+            text(stderr)
+                .lines()
+                .filter(|line| line.contains("compiler.err.cant.access"))
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        let expected = access(&javac.stderr);
+        assert_eq!(expected.len(), 1, "{}", text(&javac.stderr));
+        assert!(expected[0].contains("bad.class.file.header: Dep.class,"));
+        assert_eq!(expected, access(&merapi.stderr), "{lint:?}");
+    }
+}
+
+#[test]
 fn processor_loaders_are_reused_only_when_verified_and_reset() {
     let Some(jdk) = merapi_testkit::jdk::latest().filter(|j| j.feature >= 21) else {
         return;

@@ -154,8 +154,10 @@ and the Merapi-only options removed, so the rest is javac's own logic:
 
 `CachingJavacFileManager` uses the index for eligible class path listings and lookups.
 It delegates to javac when the index cannot reproduce the requested behavior. In particular,
-`disabled` checks `fileManager.deferClose`, `-Xlint`, `-Xlint:all` and
-`-Xlint:output-file-clash` so javac controls deferred closing and output collision checks.
+`disabled` checks `fileManager.deferClose` so javac controls deferred closing, and
+`-XDrawDiagnostics` because `RawDiagnosticFormatter.formatArgument` shortens the name of a
+`PathFileObject` only. `-Xlint` keeps the index: listings do not matter to the collision checks of
+`-Xlint:output-file-clash`, and only `PathFileObject` writes files.
 This is separate from the processor discovery probe below.
 
 ### Compilations no processor claims

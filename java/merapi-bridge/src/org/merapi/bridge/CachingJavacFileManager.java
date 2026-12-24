@@ -298,9 +298,7 @@ final class CachingJavacFileManager extends JavacFileManager {
         if (options == null) {
             return false;
         }
-        if (options.isSet("fileManager.deferClose") || options.isSet(Option.XLINT)
-                || options.isSet(Option.XLINT_CUSTOM, "all")
-                || options.isSet(Option.XLINT_CUSTOM, "output-file-clash")) {
+        if (options.isSet("fileManager.deferClose") || options.isSet("rawDiagnostics")) {
             return true;
         }
         for (Option option : DISABLED_OPTIONS) {
@@ -829,15 +827,8 @@ final class CachingJavacFileManager extends JavacFileManager {
             return shortName;
         }
 
-        private void ensureParentDirectoriesExist() throws IOException {
-            Path parent = path.getParent();
-            if (parent != null && !Files.isDirectory(parent)) {
-                try {
-                    Files.createDirectories(parent);
-                } catch (IOException e) {
-                    throw new IOException("could not create parent directories", e);
-                }
-            }
+        private JavaFileObject output() {
+            return CachingJavacFileManager.super.getJavaFileObjects(path).iterator().next();
         }
 
         @Override
@@ -848,8 +839,7 @@ final class CachingJavacFileManager extends JavacFileManager {
         @Override
         public OutputStream openOutputStream() throws IOException {
             CachingJavacFileManager.this.flushCache(this);
-            ensureParentDirectoriesExist();
-            return Files.newOutputStream(path);
+            return output().openOutputStream();
         }
 
         @Override
@@ -884,9 +874,7 @@ final class CachingJavacFileManager extends JavacFileManager {
         @Override
         public Writer openWriter() throws IOException {
             CachingJavacFileManager.this.flushCache(this);
-            ensureParentDirectoriesExist();
-            return new java.io.OutputStreamWriter(Files.newOutputStream(path),
-                    CachingJavacFileManager.this.getEncodingName());
+            return output().openWriter();
         }
 
         @Override
