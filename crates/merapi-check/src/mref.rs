@@ -231,9 +231,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         _ => return None,
                     }
                 }
-                if self.is_static {
-                    let at = self.span_of(q.syntax());
-                    self.error(messages::NON_STATIC_THIS, at, &["super".to_string()]);
+                if self.misplaced_super(q.syntax()).is_some() {
                     return None;
                 }
                 if self.in_prologue {
@@ -281,6 +279,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
                 let outer = self.ident_outer(c, q.syntax());
                 Some(Qual::Type(Type::parameterized(c, Vec::new(), outer)))
+            }
+            ast::Expr::NameExpr(_) | ast::Expr::FieldAccess(_)
+                if m.is_constructor_ref()
+                    && !matches!(
+                        self.type_named(&q),
+                        Some(Resolved::Type(_) | Resolved::TypeVar(_) | Resolved::Error)
+                    ) =>
+            {
+                self.missing_type_name(&q, true);
+                None
             }
             ast::Expr::NameExpr(_) | ast::Expr::FieldAccess(_) => {
                 let prev = self.ecj_mref_lhs;

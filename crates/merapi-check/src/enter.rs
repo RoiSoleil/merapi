@@ -3886,7 +3886,7 @@ impl Sources {
         model.find_class(module, internal).is_some() || self.class_named(module, internal).is_some()
     }
 
-    fn package_reachable(&self, model: &Model, module: ModuleId, path: &str) -> bool {
+    pub(crate) fn package_reachable(&self, model: &Model, module: ModuleId, path: &str) -> bool {
         model.package_exists(model.lookup_package(module, path))
             || model.package_prefix_exists(module, path)
     }
@@ -11054,7 +11054,7 @@ impl TypeScope<'_> {
         self.ecj_missing_type_segments(segments, ranges, node)
     }
 
-    fn cant_resolve_unqualified(&self, name: String, at: Span) -> Diagnostic {
+    pub(crate) fn cant_resolve_unqualified(&self, name: String, at: Span) -> Diagnostic {
         if self.header {
             let outer = self
                 .class

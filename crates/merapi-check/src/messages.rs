@@ -1611,6 +1611,14 @@ pub const ILLEGAL_QUALIFIER_NOT_INNER: MessageKey = MessageKey {
     raw: "compiler.err.illegal.qual.not.icls: {0}",
 };
 
+pub const SUPER_IN_INTERFACE: MessageKey = MessageKey {
+    code: "M3160",
+    merapi: "`super` cannot be used in an interface",
+    javac: "non-static variable {0} cannot be referenced from a static context",
+    ecj: "super reference is illegal in interface context",
+    raw: "compiler.err.non-static.cant.be.ref: kindname.variable, {0}",
+};
+
 pub const ANON_CLASS_IMPL_INTF_NO_TYPEARGS: MessageKey = MessageKey {
     code: "M3164",
     merapi: "an anonymous class implementing an interface cannot have constructor type arguments",

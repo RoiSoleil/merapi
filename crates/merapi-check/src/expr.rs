@@ -1301,11 +1301,95 @@ impl<'a, 'c> Attr<'a, 'c> {
     pub(crate) fn type_qualifier(&mut self, e: &ast::Expr) -> Resolved {
         match self.type_named(e) {
             Some(r) => r,
+            None if dotted_name(e).is_some() => {
+                self.missing_type_name(e, false);
+                Resolved::Error
+            }
             None => self.qualifier(e, true, false),
         }
     }
 
-    fn type_named(&mut self, e: &ast::Expr) -> Option<Resolved> {
+    pub(crate) fn missing_type_name(&mut self, e: &ast::Expr, reference: bool) {
+        let node = e.syntax();
+        if self.syms().ecj {
+            let mut names = Vec::new();
+            let mut current = Some(e.clone());
+            while let Some(c) = current {
+                let (name, next) = match &c {
+                    ast::Expr::NameExpr(n) => (n.name(), None),
+                    ast::Expr::FieldAccess(f) => (f.name(), f.receiver()),
+                    _ => (None, None),
+                };
+                names.extend(name);
+                current = next;
+            }
+            names.reverse();
+            let segments: Vec<String> = names
+                .iter()
+                .map(|t| ast::token_name(t).to_string())
+                .collect();
+            let ranges: Vec<TextRange> = names.iter().map(|t| t.text_range()).collect();
+            if let Some((shown, at)) = self
+                .scope
+                .ecj_missing_annotation_type(&segments, &ranges, node)
+            {
+                let key = match reference && shown != segments.join(".") {
+                    true => messages::UNDEFINED_NAME,
+                    false => messages::CANT_RESOLVE_TYPE,
+                };
+                self.error(key, at, &[shown, String::new()]);
+            }
+            return;
+        }
+        match e {
+            ast::Expr::NameExpr(n) => {
+                let Some(tok) = n.name() else {
+                    return;
+                };
+                let name = ast::token_name(&tok).to_string();
+                let at = self.span_at(tok.text_range().start(), node);
+                let missing = self.scope.cant_resolve_unqualified(name, at);
+                self.diags.push(missing);
+            }
+            ast::Expr::FieldAccess(f) => {
+                let (Some(recv), Some(name)) = (f.receiver(), f.name()) else {
+                    return;
+                };
+                let name = ast::token_name(&name).to_string();
+                let at = self.span_at(pref(node), node);
+                match self.type_named(&recv) {
+                    Some(Resolved::Type(c)) => {
+                        let location = self.types().location(c);
+                        self.error(messages::CANT_RESOLVE_TYPE, at, &[name, location]);
+                    }
+                    Some(Resolved::TypeVar(_)) => {
+                        self.error(messages::CANT_DEREF_TYPE_VAR, at, &[]);
+                    }
+                    Some(_) => {}
+                    None => {
+                        let Some(package) = dotted_name(&recv) else {
+                            return;
+                        };
+                        let path = package.replace('.', "/");
+                        let module = self.cx.sources.files[self.cx.scope.file_index].module;
+                        if self
+                            .cx
+                            .sources
+                            .package_reachable(self.model(), module, &path)
+                        {
+                            let location = format!("package {package}");
+                            self.error(messages::CANT_RESOLVE_TYPE, at, &[name, location]);
+                        } else {
+                            self.error(messages::PACKAGE_DOES_NOT_EXIST, at, &[package]);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn type_named(&mut self, e: &ast::Expr) -> Option<Resolved> {
         let node = e.syntax();
         match e {
             ast::Expr::NameExpr(n) => {
@@ -1467,15 +1551,17 @@ impl<'a, 'c> Attr<'a, 'c> {
                         }
                     }
                     ast::Expr::SuperExpr(_) => {
-                        if self.is_static {
-                            let at = self.span_of(recv.syntax());
-                            self.error(messages::NON_STATIC_THIS, at, &["super".to_string()]);
+                        let misplaced = self.misplaced_super(recv.syntax());
+                        if let Some(Type::Error) = misplaced {
                             return Resolved::Error;
                         }
                         if self.ecj_early_super(recv.syntax()) {
                             return Resolved::Error;
                         }
-                        if self.in_prologue && !self.early_super_select(recv.syntax()) {
+                        if misplaced.is_none()
+                            && self.in_prologue
+                            && !self.early_super_select(recv.syntax())
+                        {
                             let at = self.span_of(recv.syntax());
                             self.error(
                                 messages::CANT_REF_BEFORE_CTOR_CALLED,
@@ -1483,11 +1569,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 &["super".to_string()],
                             );
                         }
-                        if self.erroneous_superclass() {
+                        if misplaced.is_none() && self.erroneous_superclass() {
                             self.super_not_found(recv.syntax());
                             return Resolved::Error;
                         }
-                        let sup = self.cx.info.superclass.clone().unwrap_or(Type::Error);
+                        let sup = misplaced
+                            .or_else(|| self.cx.info.superclass.clone())
+                            .unwrap_or(Type::Error);
                         Resolved::Value(Expr::new(ExprKind::This, sup, pref(recv.syntax())))
                     }
                     other => Resolved::Value(self.value(other)),
@@ -1584,6 +1672,50 @@ impl<'a, 'c> Attr<'a, 'c> {
         )
     }
 
+    pub(crate) fn misplaced_super(&mut self, node: &SyntaxNode) -> Option<Type> {
+        let ecj = self.syms().ecj;
+        let interface = self.cx.info.is_interface();
+        if !interface && !self.is_static {
+            return None;
+        }
+        let at = self.span_of(node);
+        let shown = "super".to_string();
+        if ecj {
+            let key = match self.is_static {
+                true => messages::NON_STATIC_THIS,
+                false => messages::SUPER_IN_INTERFACE,
+            };
+            self.error(key, at, &[shown]);
+            return Some(Type::Error);
+        }
+        let mut class = Some(self.cx.class);
+        let found = loop {
+            let Some(c) = class else { break None };
+            if !self.types().is_interface(c)
+                && let Some(index) = self.cx.sources.class_index(c)
+                && !self
+                    .cx
+                    .sources
+                    .supers(self.model(), index)
+                    .erroneous_superclass
+            {
+                break Some(c);
+            }
+            class = self.cx.sources.outer_class(self.model(), c);
+        };
+        let Some(class) = found else {
+            let location = self.types().location(self.cx.class);
+            self.error(messages::CANT_RESOLVE_VAR, at, &[shown, location]);
+            return Some(Type::Error);
+        };
+        self.error(messages::NON_STATIC_THIS, at, &[shown]);
+        let info = self.model().complete(class).ok();
+        Some(
+            info.and_then(|i| i.superclass.clone())
+                .unwrap_or(Type::Error),
+        )
+    }
+
     pub(crate) fn qualified_super(
         &mut self,
         c: ClassId,
@@ -1601,7 +1733,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if !self.types().is_interface(c) {
             if c == self.cx.class {
                 if self.is_static {
-                    let at = self.span_of(s.syntax());
+                    let at = self.this_at(s.syntax());
                     self.error(messages::NON_STATIC_THIS, at, &super_arg);
                     return None;
                 }
@@ -2366,6 +2498,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             Value(Expr),
         }
         let mut outer_super: Option<(ClassId, Type)> = None;
+        let mut misplaced = None;
+        let mut super_error = None;
         let mut via_type_var = false;
         let mut bound_location: Option<String> = None;
         let mut intersection_members = false;
@@ -2398,17 +2532,21 @@ impl<'a, 'c> Attr<'a, 'c> {
                         }
                     },
                     None => {
-                        if self.is_static {
-                            let at = self.span_of(s.syntax());
-                            self.error(messages::NON_STATIC_THIS, at, &["super".to_string()]);
+                        let mark = self.diags.len();
+                        misplaced = self.misplaced_super(s.syntax());
+                        super_error = (self.diags.len() > mark && !self.syms().ecj).then_some(mark);
+                        if let Some(Type::Error) = misplaced {
                             let _ = self.args(args_node.clone());
+                            if let Some(mark) = super_error {
+                                self.diags[mark..].rotate_left(1);
+                            }
                             return Expr::error(pos);
                         }
                         if self.ecj_early_super(s.syntax()) {
                             let _ = self.args(args_node.clone());
                             return Expr::error(pos);
                         }
-                        if self.in_prologue {
+                        if misplaced.is_none() && self.in_prologue {
                             let at = self.span_of(s.syntax());
                             self.error(
                                 messages::CANT_REF_BEFORE_CTOR_CALLED,
@@ -2431,7 +2569,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                             .unwrap_or_else(|| Type::class(c));
                         (c, ty, Site::Super)
                     }
-                    None if outer_super.is_none() && self.erroneous_superclass() => {
+                    None if outer_super.is_none()
+                        && misplaced.is_none()
+                        && self.erroneous_superclass() =>
+                    {
                         self.super_not_found(s.syntax());
                         let _ = self.args(args_node.clone());
                         return Expr::error(pos);
@@ -2443,7 +2584,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 .complete(*c)
                                 .ok()
                                 .and_then(|i| i.superclass.clone()),
-                            None => self.cx.info.superclass.clone(),
+                            None => misplaced
+                                .clone()
+                                .or_else(|| self.cx.info.superclass.clone()),
                         };
                         match sup {
                             Some(ty) => match ty.class_id() {
@@ -2559,6 +2702,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             },
         };
         let mut cargs = self.call_args(args_node.clone());
+        if let Some(mark) = super_error {
+            self.diags[mark..].rotate_left(1);
+        }
         if matches!(site, Site::Value(_) | Site::Type) {
             let receiver = match &site {
                 Site::Value(v) => Some(v.pos),
@@ -3652,7 +3798,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     && matches!(site, Site::Super)
                     && outer_super.is_none()
                     && self.types().is_interface(site_class);
-                if explicit || (self.is_static && !ecj_iface_super) {
+                if explicit || (self.is_static && !ecj_iface_super && misplaced.is_none()) {
                     let params = self.types().display_list(&cand.params);
                     let owner = self.types().class_symbol(site_class);
                     self.error(

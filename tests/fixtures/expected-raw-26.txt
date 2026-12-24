@@ -1090,6 +1090,8 @@ errors/static-ondemand-private-only
 errors/static-via-type-variable
 errors/string-templates-removed
 errors/super-args-field-assign-release21
+errors/super-in-interface
+errors/super-in-static-context
 errors/super-method-ref-prologue
 errors/super-this-checker
 errors/supertype-kind-positions
@@ -1117,6 +1119,7 @@ errors/top-level-enum-record-modifiers
 errors/twr-effectively-final
 errors/type-annotations-in-expressions
 errors/type-import-on-demand-skips-inherited-types
+errors/type-qualified-this-of-variable
 errors/type-var-member-locations
 errors/type-var-self-bound-deref
 errors/type-variable-deref
