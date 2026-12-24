@@ -229,14 +229,8 @@ fn sealed_type_follows(p: &Parser<'_>, mut lookahead: usize) -> bool {
 }
 
 fn allowed_after_sealed(p: &Parser<'_>, mut lookahead: usize) -> bool {
-    if !p.value_restricted {
-        return match p.nth(lookahead) {
-            AT => lookahead == 3 || !p.nth_at(lookahead + 1, INTERFACE_KW),
-            PUBLIC_KW | PROTECTED_KW | PRIVATE_KW | ABSTRACT_KW | STATIC_KW | FINAL_KW
-            | STRICTFP_KW | CLASS_KW | INTERFACE_KW | ENUM_KW => true,
-            IDENT => p.at_non_sealed(lookahead) || p.nth_at_ckw(lookahead, SEALED_KW),
-            _ => false,
-        };
+    if p.no_value_classes && !p.ecj {
+        return allowed_after_sealed_before_28(p, lookahead);
     }
     loop {
         match p.nth(lookahead) {
@@ -2828,16 +2822,7 @@ pub(crate) fn member_rest(
         return;
     }
     if is_record && p.at(IDENT) && p.nth_at(1, L_BRACE) {
-        if !ctx
-            .name
-            .is_some_and(|name| names_equal(p.nth_text(0), name))
-        {
-            p.push_error(
-                p.current_range(),
-                messages::INVALID_METH_DECL_RET_TYPE_REQ,
-                vec![],
-            );
-        }
+        compact_constructor_name(p, ctx.name);
         p.bump(IDENT);
         block_named(p, "MethodBody", "MethodBody");
         m.complete(p, COMPACT_CONSTRUCTOR_DECL);
@@ -4622,17 +4607,12 @@ fn formal_parameter(
     };
     let mods = modifiers(p);
     let has_mods = mods.is_some();
-    if !p.ecj
+    if let Some(mods) = &mods
+        && mods.flags & !modifier_flag(FINAL_KW) != 0
+        && !p.ecj
         && ctx != ParamCtx::Record
-        && let Some(name) = mods
-            .as_ref()
-            .and_then(|mods| javac_lowest_modifier(mods.flags & !modifier_flag(FINAL_KW)))
     {
-        p.push_error(
-            p.current_range(),
-            messages::PATTERN_MOD_NOT_ALLOWED_HERE,
-            vec![name.into()],
-        );
+        misplaced_modifier(p, mods.flags);
     }
     let component_mods = ctx == ParamCtx::Record && mods.is_some_and(|m| m.flags != 0);
     if ctx == ParamCtx::Lambda
@@ -6510,5 +6490,39 @@ pub(crate) fn check_restricted_decl_type(
             messages::RESTRICTED_TYPE_NOT_ALLOWED_COMPOUND,
             vec![name.into()],
         );
+    }
+}
+
+#[cold]
+fn misplaced_modifier(p: &mut Parser<'_>, flags: u32) {
+    if let Some(name) = javac_lowest_modifier(flags & !modifier_flag(FINAL_KW)) {
+        p.push_error(
+            p.current_range(),
+            messages::PATTERN_MOD_NOT_ALLOWED_HERE,
+            vec![name.into()],
+        );
+    }
+}
+
+#[cold]
+fn compact_constructor_name(p: &mut Parser<'_>, record: Option<&str>) {
+    let recovered = matches!(p.prev_kind(), THROWS_KW | COMMA);
+    if !recovered && !record.is_some_and(|name| names_equal(p.nth_text(0), name)) {
+        p.push_error(
+            p.current_range(),
+            messages::INVALID_METH_DECL_RET_TYPE_REQ,
+            vec![],
+        );
+    }
+}
+
+#[cold]
+fn allowed_after_sealed_before_28(p: &Parser<'_>, lookahead: usize) -> bool {
+    match p.nth(lookahead) {
+        AT => lookahead == 3 || !p.nth_at(lookahead + 1, INTERFACE_KW),
+        PUBLIC_KW | PROTECTED_KW | PRIVATE_KW | ABSTRACT_KW | STATIC_KW | FINAL_KW
+        | STRICTFP_KW | CLASS_KW | INTERFACE_KW | ENUM_KW => true,
+        IDENT => p.at_non_sealed(lookahead) || p.nth_at_ckw(lookahead, SEALED_KW),
+        _ => false,
     }
 }

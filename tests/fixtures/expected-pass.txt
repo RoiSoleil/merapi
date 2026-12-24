@@ -1158,6 +1158,7 @@ errors/sealed-errors
 errors/sealed-member-modifiers
 errors/sealed-member-permits-order
 errors/sealed-modifier-before-type
+errors/sealed-record-and-enum
 errors/signature-polymorphic-cast
 errors/source-15-local-enum-and-labels
 errors/source-24-early-assignment
@@ -1245,6 +1246,7 @@ errors/unobserved-parent-release9
 errors/unreachable
 errors/unresolved-method-poly-arguments
 errors/value-classes-disabled
+errors/value-modifier-without-preview
 errors/value-restricted-name-warning
 errors/var-below-source-10
 errors/var-decl-not-allowed

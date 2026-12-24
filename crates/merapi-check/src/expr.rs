@@ -7269,8 +7269,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.diags.push(d);
     }
 
-    pub(crate) fn new_expr_span(&self, node: &SyntaxNode) -> Span {
-        let new = token_of(node, |k| k == NEW_KW).filter(|_| !self.syms().ecj);
+    pub(crate) fn new_expr_span(&self, node: &SyntaxNode, qualified: bool) -> Span {
+        let new = match qualified && !self.syms().ecj {
+            true => token_of(node, |k| k == NEW_KW),
+            false => None,
+        };
         let pos = new.map_or_else(|| start(node), |t| t.text_range().start());
         self.span_at(pos, node)
     }
@@ -7365,7 +7368,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let cargs = self.call_args(n.args());
         let args_failed = cargs.has_error();
-        let at = self.new_expr_span(node);
+        let at = self.new_expr_span(node, qualifier.is_some());
         if variable {
             if self.syms().ecj && !cargs.has_error() {
                 let shown = self.display(&created);
@@ -7692,8 +7695,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return Expr::error(pos);
             }
         };
-        let generic = !matches!(element_of(&component), Type::Error)
-            && !self.types().is_reifiable(&component);
+        let generic = match element_of(&component) {
+            Type::Class(c) if c.args.is_empty() && c.outer.is_none() => false,
+            Type::Primitive(_) | Type::Error => false,
+            _ => !self.types().is_reifiable(&component),
+        };
         if generic && self.syms().ecj {
             self.generic_array_creation(&component, node);
         }

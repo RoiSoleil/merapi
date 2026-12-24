@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use merapi_model::{ClassId, MethodId, Type};
 use merapi_span::Span;
+use merapi_syntax::SyntaxKind::{CONDITIONAL_EXPR, LAMBDA_EXPR, PAREN_EXPR, SWITCH_EXPR};
 use merapi_syntax::ast::{self, AstNode};
 use merapi_types::{
     ArgType, CandidateOutcome, Instantiated, Instantiation, MethodCheckError, MethodType, Phase,
@@ -1864,8 +1865,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             let prev_suppress = std::mem::replace(&mut self.suppress_ctor_errors, false);
             let direct = !self.syms().ecj
-                && !matches!(strip(&node), ast::Expr::CastExpr(_))
-                && !is_poly_call(&strip(&node));
+                && match node.syntax().kind() {
+                    LAMBDA_EXPR | CONDITIONAL_EXPR | SWITCH_EXPR => true,
+                    PAREN_EXPR => {
+                        let inner = strip(&node);
+                        !matches!(inner, ast::Expr::CastExpr(_)) && !is_poly_call(&inner)
+                    }
+                    _ => false,
+                };
             let prev_argument = std::mem::replace(&mut self.lambda_is_argument, direct);
             let e = if is_conditional_expr(&node) {
                 self.expr_targeted(&node, &formal)

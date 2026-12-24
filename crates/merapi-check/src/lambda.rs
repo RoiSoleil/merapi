@@ -53,14 +53,6 @@ pub(crate) fn placeholder_key(e: &ast::Expr) -> u32 {
     }
 }
 
-fn void_rooted(ty: &Type) -> bool {
-    match ty {
-        Type::Void => true,
-        Type::Array(e) => void_rooted(e),
-        _ => false,
-    }
-}
-
 pub(crate) fn strip_parens(e: &ast::Expr) -> ast::Expr {
     let mut e = e.clone();
     while let ast::Expr::ParenExpr(p) = &e {
@@ -740,7 +732,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     ) {
         let params = l.parameters();
         for (i, (arg, exp)) in explicit.iter().zip(expected.iter()).enumerate() {
-            if void_rooted(arg) {
+            if crate::enter::void_rooted(arg) {
                 continue;
             }
             let Some(p) = params.get(i) else { continue };
@@ -813,7 +805,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.functional_error(at, "", &msg);
         }
         for (i, arg) in explicit.iter().enumerate() {
-            if !matches!(arg, Type::Array(_)) || !void_rooted(arg) {
+            if !matches!(arg, Type::Array(_)) || !crate::enter::void_rooted(arg) {
                 continue;
             }
             let Some(p) = params.get(i) else { continue };
@@ -1007,7 +999,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let ecj_void = self.syms().ecj
                 && !mixed_var
                 && matches!(p.ty(), Some(t) if !matches!(&t, ast::Type::ClassType(c) if crate::attr::is_var(c)))
-                && void_rooted(&ty);
+                && crate::enter::void_rooted(&ty);
             let id = self.declare_local(
                 name,
                 ty,

@@ -140,11 +140,7 @@ pub(crate) fn parse_type_unchecked(p: &mut Parser<'_>) -> Option<CompletedMarker
 fn parse_type_inner(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     let m = p.start();
     type_annotations(p);
-    let void = !p.ecj && p.at(VOID_KW);
     let ty = unannotated_type_in(p, m)?;
-    if void {
-        return Some(ty);
-    }
     Some(type_dims_opt(p, ty))
 }
 
@@ -222,6 +218,9 @@ pub(crate) fn at_dims(p: &Parser<'_>) -> bool {
 
 pub(crate) fn dims_opt(p: &mut Parser<'_>, mut ty: CompletedMarker) -> CompletedMarker {
     while at_dims(p) {
+        if ty.kind() == VOID_TYPE && !p.ecj {
+            break;
+        }
         let m = ty.precede(p);
         type_annotations(p);
         p.bump(L_BRACK);
@@ -242,7 +241,7 @@ fn type_dims_opt(p: &mut Parser<'_>, ty: CompletedMarker) -> CompletedMarker {
             m.complete(p, ERROR);
             p.push_error(range, messages::ILLEGAL_START_OF_TYPE, vec![]);
         }
-    } else if p.at(L_BRACK) && !p.nth_at(1, R_BRACK) {
+    } else if p.at(L_BRACK) && !p.nth_at(1, R_BRACK) && (ty.kind() != VOID_TYPE || p.ecj) {
         let m = ty.precede(p);
         p.bump(L_BRACK);
         p.expect(R_BRACK);

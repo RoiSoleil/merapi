@@ -1340,7 +1340,7 @@ impl<'a> Attr<'a, '_> {
         let Some(ct) = n.ty() else {
             return Expr::error(pos);
         };
-        let at = self.new_expr_span(node);
+        let at = self.new_expr_span(node, qualifier.is_some());
         let anon_at = {
             let end = n
                 .args()
@@ -1495,7 +1495,6 @@ impl<'a> Attr<'a, '_> {
         }
         let cargs = self.call_args(n.args());
         let args_failed = cargs.has_error();
-        let arg_types: Vec<Type> = cargs.exprs.iter().map(|a| a.ty.clone()).collect();
         let Ok((targs, _targ_annos)) = self.ctor_type_args(node) else {
             return Expr::error(pos);
         };
@@ -1503,6 +1502,10 @@ impl<'a> Attr<'a, '_> {
         let sup_info = match model.complete(sup) {
             Ok(i) => i,
             Err(_) => return Expr::error(pos),
+        };
+        let arg_types: Vec<Type> = match self.syms().ecj && sup_info.is_interface() {
+            true => cargs.exprs.iter().map(|a| a.ty.clone()).collect(),
+            false => Vec::new(),
         };
         if !self.speculative
             && !self.constant_only

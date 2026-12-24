@@ -820,11 +820,22 @@ pub fn decl_keyword_pos(decl: &ast::TypeDecl) -> TextSize {
 }
 
 pub fn modifier_flags(mods: Option<&ast::Modifiers>) -> Flags {
+    member_modifiers(mods).0
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct SealedModifiers {
+    sealed: bool,
+    non_sealed: bool,
+}
+
+pub fn member_modifiers(mods: Option<&ast::Modifiers>) -> (Flags, SealedModifiers) {
     let Some(mods) = mods else {
-        return Flags(0);
+        return (Flags(0), SealedModifiers::default());
     };
     let green = mods.syntax().green();
     let mut flags = 0u32;
+    let mut sealed = SealedModifiers::default();
     for child in green.children() {
         if let rowan::NodeOrToken::Token(token) = child {
             let kind = merapi_syntax::SyntaxKind::from_raw(token.kind().0);
@@ -845,11 +856,19 @@ pub fn modifier_flags(mods: Option<&ast::Modifiers>) -> Flags {
                 DEFAULT_KW => Flags::DEFAULT.0,
                 STRICTFP_KW => Flags::STRICT.0,
                 VALUE_KW => Flags::VALUE_CLASS.0,
+                SEALED_KW => {
+                    sealed.sealed = true;
+                    0
+                }
+                NON_SEALED_KW => {
+                    sealed.non_sealed = true;
+                    0
+                }
                 _ => 0,
             };
         }
     }
-    Flags(flags)
+    (Flags(flags), sealed)
 }
 
 const PERMITS_ACCESS_SINCE: u32 = 24;
@@ -988,26 +1007,35 @@ const ECJ_TYPE_MODIFIERS: u32 = Flags::PUBLIC.0
     | Flags::ABSTRACT.0
     | Flags::STRICT.0;
 
+#[inline]
 pub fn check_modifiers(
     target: ModTarget,
     flags: Flags,
-    mods: Option<&ast::Modifiers>,
+    modifiers: SealedModifiers,
     at: Span,
 ) -> Option<Diagnostic> {
-    let found = check_flags(target, flags, at);
-    let has = |kind| mods.is_some_and(|m| m.has(kind));
-    let (sealed, non_sealed) = (has(SEALED_KW), has(NON_SEALED_KW));
-    if !sealed && !non_sealed {
-        return found;
+    match modifiers.sealed || modifiers.non_sealed {
+        true => check_sealed_modifiers(target, flags, modifiers, at),
+        false => check_flags(target, flags, at),
     }
+}
+
+#[cold]
+fn check_sealed_modifiers(
+    target: ModTarget,
+    flags: Flags,
+    modifiers: SealedModifiers,
+    at: Span,
+) -> Option<Diagnostic> {
+    let SealedModifiers { sealed, non_sealed } = modifiers;
+    let found = check_flags(target, flags, at);
     let allowed = matches!(
         target,
         ModTarget::TopClass {
             enumeration: false,
-            record: false
+            ..
         } | ModTarget::MemberClass {
             enumeration: false,
-            record: false,
             ..
         }
     );
@@ -1128,6 +1156,15 @@ pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnost
                 .arg(flag_set(illegal))
                 .at(at),
         );
+    }
+    let combined = Flags::ABSTRACT.0
+        | Flags::DEFAULT.0
+        | Flags::INTERFACE.0
+        | Flags::VOLATILE.0
+        | Flags::STRICT.0
+        | Flags::VALUE_CLASS.0;
+    if f & combined == 0 && (f & access).count_ones() < 2 {
+        return None;
     }
     let disjoint: [(u32, u32); 8] = [
         (
@@ -1347,9 +1384,9 @@ impl Discover<'_> {
         outer_is_interface: bool,
     ) -> usize {
         let decl = ast::TypeDecl::cast(node.clone());
-        let flags = decl
+        let (flags, sealed) = decl
             .as_ref()
-            .map(|d| modifier_flags(decl_modifiers(d).as_ref()))
+            .map(|d| member_modifiers(decl_modifiers(d).as_ref()))
             .unwrap_or_default();
         let pos = match &decl {
             Some(d) => decl_keyword_pos(d),
@@ -1408,12 +1445,8 @@ impl Discover<'_> {
                 decl_span,
             ));
             if !self.ecj {
-                self.diagnostics.extend(check_modifiers(
-                    target,
-                    Flags(checked),
-                    decl.as_ref().and_then(decl_modifiers).as_ref(),
-                    decl_span,
-                ));
+                self.diagnostics
+                    .extend(check_modifiers(target, Flags(checked), sealed, decl_span));
             } else {
                 let explicit_static = flags.contains(Flags::STATIC);
                 let rest = checked & !ECJ_TYPE_MODIFIERS;
@@ -2003,7 +2036,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             };
             let pos = decl_keyword_pos(&decl);
             let decl_span = node_span(unit.file, pos, decl.syntax());
-            let flags = modifier_flags(decl_modifiers(&decl).as_ref());
+            let (flags, sealed) = member_modifiers(decl_modifiers(&decl).as_ref());
             let checked = match decl {
                 ast::TypeDecl::InterfaceDecl(_) => Flags(flags.0 | Flags::INTERFACE.0),
                 ast::TypeDecl::AnnotationTypeDecl(_) => {
@@ -2035,12 +2068,9 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                 record: matches!(decl, ast::TypeDecl::RecordDecl(_)),
             };
             if !options.ecj.active {
-                discover.diagnostics.extend(check_modifiers(
-                    target,
-                    checked,
-                    decl_modifiers(&decl).as_ref(),
-                    decl_span,
-                ));
+                discover
+                    .diagnostics
+                    .extend(check_modifiers(target, checked, sealed, decl_span));
             } else {
                 discover.diagnostics.extend(check_flags(
                     target,
@@ -5311,9 +5341,10 @@ impl Sources {
                                     .at(token_span(file.file, &tok)),
                             );
                         }
+                        let void = void_rooted(&ty).then(|| c.ty()).flatten();
                         diagnostics.extend(ecj_void_type(
                             file.file,
-                            c.ty(),
+                            void,
                             Some(&tok),
                             c.dims() + usize::from(c.is_varargs()),
                             messages::VOID_VARIABLE_TYPE,
@@ -5587,9 +5618,10 @@ impl Sources {
             for (member_index, member) in members.into_iter().enumerate() {
                 match member {
                     ast::Member::FieldDecl(f) => {
-                        let raw_fflags = modifier_flags(f.modifiers().as_ref());
+                        let modifiers = f.modifiers();
+                        let (raw_fflags, sealed) = member_modifiers(modifiers.as_ref());
                         let mut fflags =
-                            raw_fflags.0 | decl_deprecation(f.syntax(), f.modifiers().as_ref());
+                            raw_fflags.0 | decl_deprecation(f.syntax(), modifiers.as_ref());
                         if class.is_interface {
                             fflags |= Flags::PUBLIC.0 | Flags::STATIC.0 | Flags::FINAL.0;
                         } else if strict_fields != 0 && !is_record && fflags & Flags::STATIC.0 == 0
@@ -5650,7 +5682,7 @@ impl Sources {
                                     iface: class.is_interface,
                                 },
                                 Flags(raw_fflags.0 | implicit_final),
-                                f.modifiers().as_ref(),
+                                sealed,
                                 token_span(file.file, &name_tok),
                             ) {
                                 diagnostics.push(d);
@@ -5692,13 +5724,14 @@ impl Sources {
                         }
                     }
                     ast::Member::MethodDecl(m) => {
+                        let modifiers = m.modifiers();
                         if self.options.ecj.active && ecj_malformed_param_extends(m.parameters()) {
                             continue;
                         }
                         let Some(name_tok) = m.name() else {
                             continue;
                         };
-                        let raw_mflags = modifier_flags(m.modifiers().as_ref());
+                        let (raw_mflags, sealed) = member_modifiers(modifiers.as_ref());
                         let mut mscope = scope.clone();
                         mscope.static_ctx = raw_mflags.contains(Flags::STATIC);
                         let tv_mark = type_vars.len();
@@ -5722,7 +5755,7 @@ impl Sources {
                             diagnostics.extend(strictfp_warnings(
                                 self.options.ecj.active,
                                 self.options.source,
-                                m.modifiers().as_ref(),
+                                modifiers.as_ref(),
                                 raw_mflags,
                                 token_span(file.file, &name_tok),
                             ));
@@ -5740,7 +5773,7 @@ impl Sources {
                                     }
                                 },
                                 raw_mflags,
-                                m.modifiers().as_ref(),
+                                sealed,
                                 token_span(file.file, &name_tok),
                             )
                         {
@@ -5790,11 +5823,11 @@ impl Sources {
                         if varargs {
                             mflags |= Flags::VARARGS.0;
                         }
-                        mflags |= decl_deprecation(m.syntax(), m.modifiers().as_ref());
+                        mflags |= decl_deprecation(m.syntax(), modifiers.as_ref());
                         if class.node.kind == ANNOTATION_TYPE_DECL && m.default_value().is_some() {
                             mflags |= Flags::ANNOTATION_DEFAULT.0;
                         }
-                        if has_annotation(m.modifiers().as_ref(), "SafeVarargs") {
+                        if has_annotation(modifiers.as_ref(), "SafeVarargs") {
                             mflags |= Flags::SAFE_VARARGS.0;
                         }
                         let throws = self.throws(
@@ -5950,6 +5983,7 @@ impl Sources {
                         }
                     }
                     ast::Member::ConstructorDecl(c) => {
+                        let modifiers = c.modifiers();
                         if self.options.ecj.active && ecj_malformed_param_extends(c.parameters()) {
                             continue;
                         }
@@ -5977,7 +6011,7 @@ impl Sources {
                             None => Vec::new(),
                         };
                         let scope = &cscope;
-                        let raw_ctor = modifier_flags(c.modifiers().as_ref());
+                        let (raw_ctor, sealed) = member_modifiers(modifiers.as_ref());
                         let ctor_closed = c
                             .syntax()
                             .descendants_with_tokens()
@@ -5990,7 +6024,7 @@ impl Sources {
                             && let Some(d) = check_modifiers(
                                 ModTarget::Ctor,
                                 raw_ctor,
-                                c.modifiers().as_ref(),
+                                sealed,
                                 token_span(file.file, &name_tok),
                             )
                         {
@@ -6015,8 +6049,8 @@ impl Sources {
                         if varargs {
                             mflags |= Flags::VARARGS.0;
                         }
-                        mflags |= decl_deprecation(c.syntax(), c.modifiers().as_ref());
-                        if has_annotation(c.modifiers().as_ref(), "SafeVarargs") {
+                        mflags |= decl_deprecation(c.syntax(), modifiers.as_ref());
+                        if has_annotation(modifiers.as_ref(), "SafeVarargs") {
                             mflags |= Flags::SAFE_VARARGS.0;
                         }
                         let throws = self.throws(
@@ -7258,7 +7292,7 @@ impl Sources {
                 } else {
                     0
                 };
-                if self.options.ecj.active {
+                if self.options.ecj.active && (void_rooted(&ty) || other_modifiers(p.syntax())) {
                     ecj_parameter_checks(scope.file_id(), &p, diagnostics);
                 }
                 infos.push(ParameterInfo {
@@ -8171,6 +8205,37 @@ pub(crate) fn ecj_void_type(
     let name = name?;
     let shown = ast::token_name(name).to_string();
     Some(Diagnostic::error(key).arg(shown).at(token_span(file, name)))
+}
+
+pub(crate) fn void_rooted(ty: &Type) -> bool {
+    match ty {
+        Type::Void => true,
+        Type::Array(e) => void_rooted(e),
+        _ => false,
+    }
+}
+
+fn other_modifiers(node: &SyntaxNode) -> bool {
+    node.green().children().any(|c| {
+        c.as_node().is_some_and(|n| {
+            n.kind().0 == MODIFIERS as u16
+                && n.children().any(|t| {
+                    t.as_token().is_some_and(|t| {
+                        let kind = merapi_syntax::SyntaxKind::from_raw(t.kind().0);
+                        kind != FINAL_KW
+                            && (kind.is_reserved_keyword() || kind.is_contextual_keyword())
+                    })
+                })
+        })
+    })
+}
+
+pub(crate) fn has_annotated_modifiers(node: &SyntaxNode) -> bool {
+    node.green().children().any(|c| {
+        c.as_node().is_some_and(|n| {
+            n.kind().0 == MODIFIERS as u16 && n.children().any(|t| t.kind().0 == ANNOTATION as u16)
+        })
+    })
 }
 
 fn ecj_parameter_checks(file: FileId, p: &ast::Parameter, diagnostics: &mut Vec<Diagnostic>) {
