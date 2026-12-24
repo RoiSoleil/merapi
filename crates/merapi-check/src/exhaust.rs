@@ -79,6 +79,19 @@ impl<'a, 'c> Attr<'a, 'c> {
                 add(&mut patterns, Pd::Binding(Type::class(*e)));
             }
         }
+        if self.cx.sources.options.ecj.active && matches!(seltype, Type::Intersection(_)) {
+            let covered = patterns.iter().any(|p| match p {
+                Pd::Binding(t) => {
+                    !enums.iter().any(|(e, _)| Some(*e) == t.class_id())
+                        && self
+                            .components(seltype)
+                            .iter()
+                            .any(|c| self.bp_covered(c, p))
+                }
+                Pd::Record { .. } => false,
+            });
+            return (covered, Vec::new());
+        }
         let (covered, incomplete) = self.coverage(seltype, patterns.clone());
         if covered {
             return (true, Vec::new());
@@ -142,7 +155,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 .flat_map(|c| self.components(c))
                 .collect(),
             Type::TypeVar(_) | Type::Captured(_) => {
-                let up = self.types().upper_bound(t);
+                let up = match self.types().mt {
+                    Some(mt) => mt.upper_bound(t),
+                    None => self.types().upper_bound(t),
+                };
                 if &up == t {
                     vec![t.clone()]
                 } else {

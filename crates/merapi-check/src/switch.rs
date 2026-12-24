@@ -46,6 +46,17 @@ fn strip_parens(e: &ast::Expr) -> ast::Expr {
     }
 }
 
+fn string_literals(e: &ast::Expr) -> bool {
+    match strip_parens(e) {
+        ast::Expr::Literal(_) => true,
+        ast::Expr::BinaryExpr(b) => {
+            b.lhs().is_some_and(|l| string_literals(&l))
+                && b.rhs().is_some_and(|r| string_literals(&r))
+        }
+        _ => false,
+    }
+}
+
 fn is_null_literal(e: &ast::Expr) -> bool {
     matches!(strip_parens(e), ast::Expr::Literal(l) if matches!(l.value(), ast::LiteralValue::Null))
 }
@@ -1223,7 +1234,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         if lfdb && (same || !self.cx.sources.options.ecj.active) {
             self.check_preview_primitive(e.syntax());
         }
-        if !string_switch && !int_switch && !(lfdb && same) {
+        let ecj_string = self.cx.sources.options.ecj.active
+            && !string_switch
+            && self.syms().is_string(&cty)
+            && !string_literals(e);
+        if !string_switch && !int_switch && !(lfdb && same) && !ecj_string {
             let args = [self.display(&cty), self.display(seltype)];
             self.error(messages::CONSTANT_LABEL_NOT_COMPATIBLE, lat, &args);
             return;
@@ -1234,7 +1249,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return;
         }
         seen.push(c.clone());
-        let label_ty = if string_switch {
+        let label_ty = if string_switch || ecj_string {
             self.syms().string_type()
         } else {
             match unboxed_sel {
@@ -1659,7 +1674,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                     continue;
                 }
                 let is_pattern = matches!(label, CaseLabel::Pattern(_));
-                if seen_default && !warned && (is_pattern || seen_default_label) {
+                let default_dominates = if self.cx.sources.options.ecj.active {
+                    is_pattern
+                } else {
+                    !warned && (is_pattern || seen_default_label)
+                };
+                if seen_default && default_dominates {
                     self.error(messages::PATTERN_DOMINATED, at, &[]);
                     warned = true;
                 }
