@@ -3679,7 +3679,13 @@ impl Types<'_> {
         }
         let selection = match prev {
             Best::Found(m) => Selection::Found(m),
-            Best::Ambiguous(v) => Selection::Ambiguous(v.into_iter().rev().collect()),
+            Best::Ambiguous(v) => {
+                let ordered: Vec<MethodId> = v.into_iter().rev().collect();
+                match self.merged_abstract(&ordered, site) {
+                    Some(m) => Selection::Found(m),
+                    None => Selection::Ambiguous(ordered),
+                }
+            }
             Best::Absent => Selection::NotFound,
             Best::WrongMth | Best::WrongMths => {
                 let mut v: Vec<MethodId> = Vec::new();
@@ -3815,15 +3821,6 @@ impl Types<'_> {
             }
             if a2 && !a1 {
                 return Best::Found(m1);
-            }
-            if !self.ecj
-                && a1
-                && a2
-                && self.same_erased_params(m1, m2)
-                && !f1.contains(Flags::CLASH)
-                && !f2.contains(Flags::CLASH)
-            {
-                return Best::Found(m2);
             }
             return ambiguity();
         }
@@ -4012,7 +4009,7 @@ impl Types<'_> {
         }
     }
 
-    fn same_erased_params(&self, m1: MethodId, m2: MethodId) -> bool {
+    pub(crate) fn same_erased_params(&self, m1: MethodId, m2: MethodId) -> bool {
         let (Some(i1), Some(i2)) = (self.model.method(m1), self.model.method(m2)) else {
             return true;
         };

@@ -2504,6 +2504,63 @@ impl<'a, 'c> Attr<'a, 'c> {
             .is_some_and(|a| a.kind() == ARG_LIST)
     }
 
+    fn add_abstract_bound(
+        &self,
+        i: usize,
+        mut f: crate::resolve::Cand,
+        cands: &mut [crate::resolve::Cand],
+        merges: &mut Vec<(usize, Vec<crate::resolve::Cand>)>,
+    ) {
+        let types = self.types();
+        let known = merges.iter().position(|(at, _)| *at == i);
+        let listed: Vec<ClassId> = match known {
+            Some(at) => merges[at].1.iter().map(|c| c.owner).collect(),
+            None => vec![cands[i].owner],
+        };
+        if listed.iter().all(|&o| types.is_subclass(o, f.owner)) {
+            return;
+        }
+        let thrown = self.intersect_thrown(&cands[i].thrown, &f.thrown);
+        if listed.iter().all(|&o| types.is_subclass(f.owner, o)) {
+            merges.retain(|(at, _)| *at != i);
+            f.thrown = thrown.into_boxed_slice();
+            cands[i] = f;
+            return;
+        }
+        match known {
+            Some(at) => merges[at].1.push(f),
+            None => merges.push((i, vec![f, cands[i].clone()])),
+        }
+        cands[i].thrown = thrown.into_boxed_slice();
+    }
+
+    fn merge_abstract_bounds(
+        &self,
+        site: &Type,
+        i: usize,
+        list: Vec<crate::resolve::Cand>,
+        cands: &mut crate::resolve::CandidateVec,
+    ) {
+        let ids: Option<Vec<merapi_model::MethodId>> = list.iter().map(|c| c.method).collect();
+        let (Some(mt), Some(ids)) = (self.types().mt, ids) else {
+            return;
+        };
+        let merged = mt.merged_abstract(&ids, site);
+        let thrown = std::mem::take(&mut cands[i].thrown);
+        let mut list = list.into_iter();
+        if let Some(id) = merged {
+            if let Some(found) = list.find(|c| c.method == Some(id)) {
+                cands[i] = found;
+            }
+        } else if let (Some(mut second), Some(mut first)) = (list.next(), list.next()) {
+            first.unmerged = true;
+            second.unmerged = true;
+            cands[i] = first;
+            cands.push(second);
+        }
+        cands[i].thrown = thrown;
+    }
+
     fn ecj_concrete_object_method(
         &self,
         cand: &crate::resolve::Cand,
@@ -2885,6 +2942,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             )
         {
             let comps = self.receiver_components(&v.ty);
+            let mut merges: Vec<(usize, Vec<crate::resolve::Cand>)> = Vec::new();
             for (i, b) in comps.iter().enumerate() {
                 let Some(c) = self.types().erasure(b).class_id() else {
                     continue;
@@ -2925,27 +2983,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                         }
                         Some(i)
                             if cands[i].flags.contains(Flags::ABSTRACT)
-                                && f.flags.contains(Flags::ABSTRACT)
-                                && self.more_specific_return(&f.ret, &cands[i].ret) =>
+                                && f.flags.contains(Flags::ABSTRACT) =>
                         {
                             let mut f = f.clone();
                             f.via = Some(c);
-                            f.thrown = self
-                                .intersect_thrown(&cands[i].thrown, &f.thrown)
-                                .into_boxed_slice();
-                            cands[i] = f;
-                        }
-                        Some(i)
-                            if cands[i].flags.contains(Flags::ABSTRACT)
-                                && f.flags.contains(Flags::ABSTRACT) =>
-                        {
-                            cands[i].thrown = self
-                                .intersect_thrown(&cands[i].thrown, &f.thrown)
-                                .into_boxed_slice();
+                            self.add_abstract_bound(i, f, &mut cands, &mut merges);
                         }
                         Some(_) => {}
                     }
                 }
+            }
+            for (i, list) in merges {
+                self.merge_abstract_bounds(&v.ty, i, list, &mut cands);
             }
         }
         let mut via_static_import = false;
@@ -5905,6 +5954,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             method: Some(method),
             via: None,
             inaccessible: false,
+            unmerged: false,
             may_be_bad: std::cell::Cell::new(None),
         };
         let mvars: Vec<TypeVarId> = info.type_params.to_vec();

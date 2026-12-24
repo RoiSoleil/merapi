@@ -235,6 +235,8 @@ basic/many-overloads-bridges
 basic/max-locals-parity
 basic/member-type-package-chain
 basic/member-type-via-type-variable
+basic/merged-abstract-return-types
+basic/merged-raw-return-types
 basic/method-reference-static-interface-bound
 basic/methodref-converted-params
 basic/methodref-forms
@@ -491,6 +493,9 @@ errors/access-protected
 errors/already-defined
 errors/ambiguous
 errors/ambiguous-arity-scope-order
+errors/ambiguous-bounds-generic-method
+errors/ambiguous-bounds-parameter-erasure
+errors/ambiguous-bounds-return-types
 errors/ambiguous-functional-args
 errors/ambiguous-inherited-member-type
 errors/ambiguous-methods-in-lookup-order
@@ -1007,6 +1012,7 @@ errors/lower-error-call-args-flow
 errors/many-overloads-overrides
 errors/member-class-modifiers
 errors/member-type-package-chain
+errors/merged-abstract-return-types
 errors/merged-abstract-thrown
 errors/method-reference-clash-search
 errors/method-reference-qualifier-checks

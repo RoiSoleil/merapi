@@ -100,6 +100,7 @@ fn selected_cand(
         method: base.method,
         via: base.via,
         inaccessible: base.inaccessible,
+        unmerged: false,
         may_be_bad: std::cell::Cell::new(None),
     }
 }

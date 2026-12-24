@@ -6985,3 +6985,174 @@ abstract class C<U> {
         ],
     );
 }
+
+#[test]
+fn merged_abstract_return_types_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*;
+class C {
+    interface J { List<Number> getAll(String s); }
+    interface K { Collection<Integer> getAll(String s); }
+    interface L { List getAll(String s); }
+    interface M { Collection getAll(String s); }
+    static abstract class E1 implements J, L { void t() { List<String> l = getAll(""); } }
+    static abstract class E2 implements L, J { void t() { List<String> l = getAll(""); } }
+    static abstract class E3 implements J, K, L, M { void t() { List<String> l = getAll(""); } }
+    static abstract class E4 implements J, K, L { void t() { List<String> l = getAll(""); } }
+    static abstract class E5 implements J, M { void t() { List<String> l = getAll(""); } }
+    static abstract class E6 implements M, L { void t() { List<String> l = getAll(""); } }
+}
+"#,
+        &[
+            (
+                7,
+                72,
+                r#"getAll("")"#,
+                r#"Type mismatch: cannot convert from List<Number> to List<String>"#,
+            ),
+            (
+                11,
+                72,
+                r#"getAll("")"#,
+                r#"Type mismatch: cannot convert from List<Number> to List<String>"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class C {
+    interface J { List<Number> g(String s); }
+    interface K { Collection<Integer> g(String s); }
+    interface L { List g(String s); }
+    interface M { Collection g(String s); }
+    interface JKL extends J, K, L { }
+    interface KJL extends K, J, L { }
+    interface LKJ extends L, K, J { }
+    interface JKLM extends J, K, L, M { }
+    interface MLKJ extends M, L, K, J { }
+    interface KLJ extends K, L, J { }
+    interface LJ extends L, J { }
+    interface ML extends M, L { }
+    interface LM extends L, M { }
+    interface MJ extends M, J { }
+    static void t(JKL a, KJL b, LKJ c, JKLM d, MLKJ e, KLJ f, LJ g, ML h, LM i, MJ j) {
+        int x1 = a.g("").get(0);
+        int x2 = b.g("").get(0);
+        int x3 = c.g("").get(0);
+        int x4 = d.g("").get(0);
+        int x5 = e.g("").get(0);
+        int x6 = f.g("").get(0);
+        int x7 = g.g("").get(0);
+        int x8 = h.g("").get(0);
+        int x9 = i.g("").get(0);
+        int x10 = j.g("").get(0);
+        java.util.function.Function<String, Object> z = d::g;
+    }
+}
+"#,
+        &[
+            (
+                18,
+                10,
+                r#"a.g("").get(0)"#,
+                r#"Type mismatch: cannot convert from Object to int"#,
+            ),
+            (
+                19,
+                10,
+                r#"b.g("").get(0)"#,
+                r#"Type mismatch: cannot convert from Object to int"#,
+            ),
+            (
+                20,
+                10,
+                r#"c.g("").get(0)"#,
+                r#"Type mismatch: cannot convert from Object to int"#,
+            ),
+            (
+                21,
+                10,
+                r#"d.g("").get(0)"#,
+                r#"Type mismatch: cannot convert from Object to int"#,
+            ),
+            (
+                22,
+                10,
+                r#"e.g("").get(0)"#,
+                r#"Type mismatch: cannot convert from Object to int"#,
+            ),
+            (
+                23,
+                10,
+                r#"f.g("").get(0)"#,
+                r#"Type mismatch: cannot convert from Object to int"#,
+            ),
+            (
+                24,
+                10,
+                r#"g.g("").get(0)"#,
+                r#"Type mismatch: cannot convert from Object to int"#,
+            ),
+            (
+                25,
+                10,
+                r#"h.g("").get(0)"#,
+                r#"Type mismatch: cannot convert from Object to int"#,
+            ),
+            (
+                26,
+                10,
+                r#"i.g("").get(0)"#,
+                r#"Type mismatch: cannot convert from Object to int"#,
+            ),
+            (
+                27,
+                11,
+                r#"j.g("").get(0)"#,
+                r#"Type mismatch: cannot convert from Number to int"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+import java.util.function.*;
+class C {
+    static class R4 { interface A { List<String> g(); } interface B { List g(); } interface D { Collection<String> g(); } interface ZC extends A, B, D { } static String u(ZC c) { String s = c.g().get(0); return s; } }
+    static class M173 { interface I0 { Collection g(String s); } interface I1 { Collection<String> g(String s); } interface I2<X> { Iterable<X> g(String s); } interface D extends I0, I1 { } }
+    static class H { interface D { Object g(); } interface E { CharSequence g(); } interface ZC { String g(); } static <Z extends D & E & ZC> int t(Z z) { Supplier<String> s = z::g; return z.g().length() + s.get().length(); } }
+    static class I { interface I0<X> { Iterable<X> g(String s); } interface I1 { List<String> g(String s); } interface I2 { Object g(String s); } static <Z extends I0 & I1 & I2> List<String> u(Z c) { Function<String, List<String>> f = c::g; return f.apply("a"); } }
+    static class KK implements H.D, H.E, H.ZC { public String g() { return "kk"; } }
+    static class LL implements I.I0<String>, I.I1, I.I2 { public List<String> g(String s) { return List.of(s, "b"); } }
+    static class CC implements R4.ZC { public List<String> g() { return List.of("c"); } }
+    public static void main(String[] args) { System.out.println(R4.u(new CC()) + H.t(new KK()) + I.u(new LL())); }
+}
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class C {
+    interface R5A { Collection<String> g(); } interface R5B { List g(); } interface R5D { List<String> g(); } interface R5C extends R5A, R5B, R5D { } static void r5(R5C c) { String s = c.g().get(0); }
+    interface J0 { Collection g(String s); } interface J1 { Collection<String> g(String s); } interface J2<X> { Iterable<X> g(String s); } interface JD extends J0, J1 { } interface JC extends JD, J2 { } static void mr173(JC c) { c.g("a").iterator().next().length(); }
+}
+"#,
+        &[
+            (
+                3,
+                182,
+                r#"c.g().get(0)"#,
+                r#"Type mismatch: cannot convert from Object to String"#,
+            ),
+            (
+                4,
+                253,
+                r#"length"#,
+                r#"The method length() is undefined for the type Object"#,
+            ),
+        ],
+    );
+}

@@ -1434,6 +1434,24 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
             }
         }
+        if !cands.is_empty()
+            && let Some(Type::Intersection(bounds)) = self.upper_intersection(site)
+        {
+            for (i, b) in bounds.components.iter().enumerate() {
+                let Some(c) = self.types().erasure(b).class_id() else {
+                    continue;
+                };
+                let role = crate::resolve::CAPTURE_RECEIVER + 1 + i as u32;
+                let (found, _, _) = self.method_candidates_at_shared(pos, role, b, c, name, targs);
+                for f in found.iter() {
+                    let hidden = f.flags.contains(Flags::PRIVATE)
+                        || f.is_static() && self.types().is_interface(f.owner);
+                    if !hidden && !cands.iter().any(|x| x.method == f.method) {
+                        cands.push(f.clone());
+                    }
+                }
+            }
+        }
         self.select_super = prev;
         let ids: Vec<MethodId> = cands.iter().filter_map(|c| c.method).collect();
         let arg_types: Vec<ArgType<'_>> = args.iter().cloned().map(ArgType::Standalone).collect();
@@ -3965,6 +3983,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             method: Some(method),
             via: None,
             inaccessible: false,
+            unmerged: false,
             may_be_bad: std::cell::Cell::new(None),
         };
         let phase = match lookup.phase {

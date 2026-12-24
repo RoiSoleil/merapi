@@ -139,6 +139,7 @@ pub struct Cand {
     pub method: Option<MethodId>,
     pub via: Option<ClassId>,
     pub inaccessible: bool,
+    pub unmerged: bool,
     pub may_be_bad: std::cell::Cell<Option<bool>>,
 }
 
@@ -2362,6 +2363,7 @@ impl Attr<'_, '_> {
                 method: None,
                 via: None,
                 inaccessible: false,
+                unmerged: false,
                 may_be_bad: std::cell::Cell::new(None),
             };
         }
@@ -2562,6 +2564,7 @@ impl Attr<'_, '_> {
             method: None,
             via: None,
             inaccessible: false,
+            unmerged: false,
             may_be_bad: std::cell::Cell::new(None),
         }
     }
@@ -2822,6 +2825,7 @@ impl Attr<'_, '_> {
         } else {
             rustc_hash::FxHashMap::default()
         };
+        let mut merges: Vec<(usize, Vec<MethodId>)> = Vec::new();
         let lookup = (!site_iface && first_iface < ids.len())
             .then(|| self.interface_lookup(site))
             .flatten();
@@ -2945,6 +2949,10 @@ impl Attr<'_, '_> {
                         let better = if new_params != old_params {
                             new_params
                         } else {
+                            match merges.iter_mut().find(|(at, _)| *at == i) {
+                                Some((_, list)) => list.push(id),
+                                None => merges.extend(old_method.map(|old| (i, vec![id, old]))),
+                            }
                             self.more_specific_return(&candidate.ret, &out[i].ret)
                         };
                         if better && self.accessible(id.class, info.flags, site) {
@@ -2992,11 +3000,24 @@ impl Attr<'_, '_> {
                 if both_abstract && id.class != out[i].owner {
                     let types = self.types();
                     if types.is_subclass(out[i].owner, id.class) {
+                        if let Some((_, list)) = merges.iter_mut().find(|(at, _)| *at == i)
+                            && !list.iter().all(|m| types.is_subclass(m.class, id.class))
+                        {
+                            list.push(id);
+                        }
                         continue;
                     }
                     if types.is_subclass(id.class, out[i].owner)
                         && self.accessible(id.class, info.flags, site)
                     {
+                        if let Some(at) = merges.iter().position(|(at, _)| *at == i) {
+                            let list = &mut merges[at].1;
+                            if list.iter().all(|m| types.is_subclass(id.class, m.class)) {
+                                merges.swap_remove(at);
+                            } else {
+                                list.push(id);
+                            }
+                        }
                         let mut candidate = self.member_cand(site_ty, id.class, info, targs);
                         candidate.method = Some(id);
                         let merged = self.intersect_thrown(&out[i].thrown, &candidate.thrown);
@@ -3009,6 +3030,10 @@ impl Attr<'_, '_> {
                     }
                 }
                 if both_abstract {
+                    match merges.iter_mut().find(|(at, _)| *at == i) {
+                        Some((_, list)) => list.push(id),
+                        None => merges.extend(out[i].method.map(|old| (i, vec![id, old]))),
+                    }
                     let mut candidate = self.member_cand(site_ty, id.class, info, targs);
                     candidate.method = Some(id);
                     let merged = self.intersect_thrown(&out[i].thrown, &candidate.thrown);
@@ -3105,6 +3130,9 @@ impl Attr<'_, '_> {
             }
             out.push(cand);
         }
+        for (i, list) in merges {
+            self.merge_abstract_candidates(site_ty, targs, i, &list, &mut out);
+        }
         self.merge_intersection_thrown(site_ty, site, name, &mut out);
         let hidden = hidden_flags.map(|flags| HiddenCands {
             flags,
@@ -3112,6 +3140,42 @@ impl Attr<'_, '_> {
             ecj_first,
         });
         (out, hidden)
+    }
+
+    fn merge_abstract_candidates(
+        &self,
+        site_ty: &Type,
+        targs: Option<&[Type]>,
+        i: usize,
+        list: &[MethodId],
+        out: &mut Vec<Cand>,
+    ) {
+        let Some(mt) = self.types().mt else {
+            return;
+        };
+        let cand = |id: MethodId| {
+            let info = self.model().method(id)?;
+            let mut c = self.member_cand(site_ty, id.class, info, targs);
+            c.method = Some(id);
+            Some(c)
+        };
+        match mt.merged_abstract(list, site_ty) {
+            Some(id) if out[i].method == Some(id) => {}
+            Some(id) => {
+                if let Some(mut c) = cand(id) {
+                    c.thrown = std::mem::take(&mut out[i].thrown);
+                    out[i] = c;
+                }
+            }
+            None => {
+                if let (Some(mut first), Some(mut second)) = (cand(list[1]), cand(list[0])) {
+                    first.unmerged = true;
+                    second.unmerged = true;
+                    out[i] = first;
+                    out.push(second);
+                }
+            }
+        }
     }
 
     fn interface_lookup(
@@ -4233,7 +4297,9 @@ impl Attr<'_, '_> {
                 (true, false) => Pick::Found(m2),
                 (false, true) => Pick::Found(m1),
                 (true, true)
-                    if !a.flags.contains(Flags::CLASH) && !b.flags.contains(Flags::CLASH) =>
+                    if !(a.unmerged && b.unmerged)
+                        && !a.flags.contains(Flags::CLASH)
+                        && !b.flags.contains(Flags::CLASH) =>
                 {
                     Pick::Found(m2)
                 }

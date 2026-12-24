@@ -545,6 +545,66 @@ impl Types<'_> {
         })
     }
 
+    pub fn merged_abstract(&self, ambiguous: &[MethodId], site: &Type) -> Option<MethodId> {
+        if self.ecj {
+            return self.ecj_merged_abstract(ambiguous, site);
+        }
+        let erased = |m: &MethodId| {
+            let declared = self.declared_method_type(*m)?;
+            Some(self.erasure_all(&declared.params))
+        };
+        let first = erased(ambiguous.first()?)?;
+        let same = ambiguous.iter().all(|m| {
+            erased(m).is_some_and(|other| {
+                other.len() == first.len()
+                    && other
+                        .iter()
+                        .zip(&first)
+                        .all(|(a, b)| self.is_same_type(a, b))
+            })
+        });
+        self.merge_abstracts(ambiguous, site)
+            .filter(|_| same)
+            .map(|d| d.method)
+    }
+
+    fn ecj_merged_abstract(&self, ambiguous: &[MethodId], site: &Type) -> Option<MethodId> {
+        let mut order = ambiguous.to_vec();
+        if order.len() > 1 {
+            order.swap(0, 1);
+        }
+        let same = |m| self.same_erased_params(order[0], m);
+        if order
+            .iter()
+            .any(|&m| !self.method_flags(m).contains(Flags::ABSTRACT) || !same(m))
+        {
+            return None;
+        }
+        let returns: Vec<(Type, bool)> = order
+            .iter()
+            .map(|&m| {
+                let t = self.method_type(site, m);
+                (t.ret.clone(), t.is_generic())
+            })
+            .collect();
+        let fits = |a: &Type, (b, generic): &(Type, bool)| {
+            if self.is_same_type(a, b) {
+                return true;
+            }
+            if a.is_primitive() || b.is_primitive() {
+                return false;
+            }
+            if *generic {
+                return self.is_subtype(&self.erasure(a), &self.erasure(b));
+            }
+            self.is_subtype_unchecked(a, b, &mut Warner::new())
+        };
+        let first = returns
+            .iter()
+            .position(|(a, _)| returns.iter().all(|other| fits(a, other)))?;
+        Some(order[first])
+    }
+
     fn merge_abstracts(&self, ambiguous: &[MethodId], site: &Type) -> Option<Descriptor> {
         let mut should_erase = false;
         for &s in ambiguous {
@@ -570,9 +630,11 @@ impl Types<'_> {
                     let ret_ok = if rts {
                         self.return_type_substitutable(&mt, &mt2)
                     } else {
-                        let mut w = Warner::new();
                         let r2 = self.subst(&mt2.ret, &mt2.tvar_types(), &mt.tvar_types());
-                        self.covariant_return_type(&mt.ret, &r2, &mut w)
+                        self.is_same_type(&mt.ret, &r2)
+                            || !mt.ret.is_primitive()
+                                && !r2.is_primitive()
+                                && self.is_subtype(&mt.ret, &r2)
                     };
                     if !self.is_sub_signature(&mt, &mt2) || !ret_ok {
                         continue 'outer;
