@@ -981,6 +981,7 @@ errors/local-class-annotation-scope
 errors/local-class-member-type-scope
 errors/local-class-names-skip-explicit-classes
 errors/local-class-static-context
+errors/local-class-static-instantiation
 errors/local-class-static-subclass
 errors/local-interface-source-15
 errors/lossy

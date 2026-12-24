@@ -1024,6 +1024,61 @@ impl<'a> Attr<'a, '_> {
         outer
     }
 
+    pub(crate) fn local_class_from_static(
+        &mut self,
+        class: ClassId,
+        node: &SyntaxNode,
+        pos: TextSize,
+    ) -> bool {
+        let sources = self.cx.sources;
+        let ecj = self.syms().ecj;
+        if !ecj && sources.options.javac < 25 {
+            return false;
+        }
+        let Some(i) = sources.class_index(class) else {
+            return false;
+        };
+        if sources.classes()[i].kind != NestKind::Local {
+            return false;
+        }
+        let Some(declared) = sources.class_node(i).filter(|n| n.kind() == CLASS_DECL) else {
+            return false;
+        };
+        let mut from_static = false;
+        for anc in node.ancestors().skip(1) {
+            match anc.kind() {
+                METHOD_DECL
+                | CONSTRUCTOR_DECL
+                | COMPACT_CONSTRUCTOR_DECL
+                | INITIALIZER
+                | FIELD_DECL => {
+                    if anc.text_range().contains_range(declared.text_range()) {
+                        break;
+                    }
+                    from_static |= match anc.kind() {
+                        INITIALIZER => ast::Initializer::cast(anc).is_some_and(|i| i.is_static()),
+                        _ => ast::has_modifier(&anc, merapi_syntax::SyntaxKind::STATIC_KW),
+                    };
+                }
+                CLASS_DECL | INTERFACE_DECL | ENUM_DECL | RECORD_DECL
+                    if !ecj && sources.options.javac >= 27 =>
+                {
+                    from_static |= crate::enter::declared_static(&anc);
+                }
+                _ => {}
+            }
+        }
+        if from_static {
+            let shown = match ecj {
+                true => self.ecj_short_type(&Type::class(class)),
+                false => self.types().class_symbol(class),
+            };
+            let at = self.span_at(pos, node);
+            self.error(messages::LOCAL_CANT_BE_INST_STATIC, at, &[shown]);
+        }
+        from_static
+    }
+
     fn encl_class_required_names(&mut self, mark: usize, member: ClassId) {
         if self.syms().ecj {
             return;

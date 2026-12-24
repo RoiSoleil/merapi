@@ -2935,7 +2935,7 @@ pub const LOCAL_CANT_BE_INST_STATIC: MessageKey = MessageKey {
     code: "M2677",
     merapi: "local class `{0}` cannot be instantiated from a static context",
     javac: "local class {0} cannot be instantiated from a static context",
-    ecj: "Cannot instantiate local class {0} in a static context",
+    ecj: "Cannot instantiate local class '{0}' in a static context",
     raw: "compiler.err.local.cant.be.inst.static: kindname.class, {0}",
 };
 

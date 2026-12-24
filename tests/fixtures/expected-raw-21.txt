@@ -918,6 +918,7 @@ errors/legacy-texts-before-26
 errors/local-class-annotation-scope
 errors/local-class-member-type-scope
 errors/local-class-names-skip-explicit-classes
+errors/local-class-static-instantiation
 errors/local-interface-source-15
 errors/lossy
 errors/lower-error-after-flow

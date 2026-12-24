@@ -7364,6 +7364,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             let _ = self.call_args(n.args());
             return Expr::error(pos);
         }
+        if let Some(class) = created.class_id()
+            && self.local_class_from_static(class, node, pos)
+        {
+            let _ = self.call_args(n.args());
+            return Expr::new(ExprKind::Error, created, pos);
+        }
         let diamond = diamond && self.check_diamond_generic(&ct, &created);
         if diamond || (qualifier.is_some() && ct.type_arguments().is_some()) {
             self.diamond_inner_raw(&ct, &created, qualifier.as_ref().map(|q| &q.ty));
