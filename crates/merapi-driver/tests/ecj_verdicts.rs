@@ -6651,3 +6651,232 @@ fn inferred_generic_descriptors_like_ecj() {
         &[],
     );
 }
+
+#[test]
+fn inner_classes_of_generics_need_an_instance_like_ecj() {
+    exact(
+        "25",
+        r#"class C<T> {
+    @interface A { Class<?> value(); Class<?>[] x() default { }; }
+    class Inner { }
+    @A(Inner.class) static class N1 { }
+    @A(Inner.class) class N2 { }
+    @A(Inner.class) static int f;
+    @A(Inner.class) static void m() { }
+    @A(Inner.class) void n() { Object o = Inner.class; }
+    static class P { Object o = Inner.class; Inner i; @A(Inner.class) int z; }
+    static Object s = Inner.class;
+    static Inner t;
+    static void q() { Inner u = null; Object v = Inner.class; }
+    @A(value = String.class, x = { Inner.class, C.Inner.class }) static class N3 { }
+    @A(Inner.class) interface I { }
+    @A(Inner.class) record R(@A(Inner.class) int z) { }
+    @A(Inner.class) enum E { @A(Inner.class) X }
+}
+"#,
+        &[
+            (
+                4,
+                4,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                5,
+                4,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                6,
+                4,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                7,
+                4,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                9,
+                29,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                9,
+                42,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                9,
+                54,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                10,
+                19,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                11,
+                8,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                12,
+                19,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                12,
+                46,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                13,
+                32,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                14,
+                4,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                15,
+                4,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                15,
+                29,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                16,
+                4,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                16,
+                29,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class C<T> {
+    class Inner { }
+    static Inner a;
+    static Inner m(Inner p) throws RuntimeException { return null; }
+    static C<String>.Inner b;
+    static C.Inner c;
+    static Inner[] d;
+    static java.util.List<Inner> e;
+    static java.util.function.Supplier<Inner> f() { return null; }
+    interface I { Inner g(); Inner H = null; }
+    static class S extends Inner { }
+    enum E { X; Inner j; }
+    record R(Inner k) { }
+    static final Inner l = null, n = null;
+    static @Deprecated Inner o;
+}
+"#,
+        &[
+            (
+                3,
+                8,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                4,
+                8,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                4,
+                16,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                7,
+                8,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                8,
+                23,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                9,
+                36,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                10,
+                15,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                10,
+                26,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                11,
+                24,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                12,
+                13,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                13,
+                10,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                14,
+                14,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+            (
+                15,
+                20,
+                r#"Inner"#,
+                r#"Cannot make a static reference to the non-static type Inner"#,
+            ),
+        ],
+    );
+}

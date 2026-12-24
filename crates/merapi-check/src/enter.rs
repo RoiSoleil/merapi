@@ -9707,11 +9707,14 @@ impl TypeScope<'_> {
             let Some(o) = current else {
                 return false;
             };
-            if self
-                .model
-                .complete(o)
-                .is_ok_and(|i| !i.type_params.is_empty())
-            {
+            let generic = match self.sources.class_index(o) {
+                Some(i) => !self.sources.class_vars(i).is_empty(),
+                None => self
+                    .model
+                    .complete(o)
+                    .is_ok_and(|i| !i.type_params.is_empty()),
+            };
+            if generic {
                 return true;
             }
             current = self.sources.instance_outer_class(self.model, o);
@@ -9818,6 +9821,7 @@ impl TypeScope<'_> {
         STATIC_TYPE_ERROR.with(|e| e.set(None));
         let mut static_only = false;
         let mut annotation_static = false;
+        let mut member_base = false;
         let mut crossed = false;
         let mut base_of_local = false;
         let mut prev = node.clone();
@@ -9956,7 +9960,8 @@ impl TypeScope<'_> {
                     };
                     if let Some(c) = found {
                         if static_only
-                            && !annotation_static
+                            && !member_base
+                            && (!annotation_static || sources.options.ecj.active)
                             && sources.has_outer_instance(self.model, c)
                             && sources.generic_with_outers(idx)
                             && self.enclosing_parameterized(c)
@@ -9976,7 +9981,12 @@ impl TypeScope<'_> {
                         && class.kind == NestKind::Local
                         && !sources.options.ecj.active;
                     crossed = true;
-                    if class.static_ctx {
+                    member_base = in_base
+                        && !static_only
+                        && prev.kind() != MODIFIERS
+                        && class.kind == NestKind::Member
+                        && !sources.options.ecj.active;
+                    if class.static_ctx || prev.kind() == MODIFIERS && sources.options.ecj.active {
                         annotation_static =
                             prev.kind() == MODIFIERS && (annotation_static || !static_only);
                         static_only = true;

@@ -902,6 +902,7 @@ errors/inherited-method-clashes
 errors/inherited-return-conflicts-newest-first
 errors/initializer-complete
 errors/inner-constructor-reference-without-this
+errors/inner-of-generic-in-supertypes
 errors/inner-static-declarations-below-16
 errors/inserted-cast-errors-first-class
 errors/instanceof-inconvertible-position
@@ -1148,6 +1149,7 @@ errors/static-member-parameterized-supertype
 errors/static-ondemand-field-ambiguous
 errors/static-ondemand-filters
 errors/static-ondemand-private-only
+errors/static-reference-to-inner-of-generic
 errors/static-via-type-variable
 errors/string-templates-removed
 errors/super-args-field-assign-release21
