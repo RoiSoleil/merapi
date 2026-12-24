@@ -11,6 +11,7 @@ enum Ctx {
 }
 
 const TYPE_TEST_LINES_SINCE: u32 = 28;
+const CONSTANT_TEMPORARIES_SINCE: u32 = 27;
 
 struct Tp<'a, 't> {
     types: &'a Types<'t>,
@@ -53,6 +54,21 @@ fn true_lit(pos: TextSize) -> Expr {
 
 fn exact_true(pos: TextSize) -> Expr {
     materialize(true_lit(pos))
+}
+
+fn read_constant(e: &mut Expr, local: LocalId, constant: &Const) {
+    if matches!(e.kind, ExprKind::Local(id) if id == local) {
+        *e = Expr::constant(constant.clone(), e.ty.clone(), e.pos);
+        return;
+    }
+    if let ExprKind::Let { stmts, expr } = &mut e.kind {
+        for s in stmts {
+            crate::walk::stmt_exprs_mut(s, &mut |e| read_constant(e, local, constant));
+        }
+        read_constant(expr, local, constant);
+        return;
+    }
+    e.for_each_child_mut(&mut |c| read_constant(c, local, constant));
 }
 
 pub(crate) fn materialize(e: Expr) -> Expr {
@@ -675,6 +691,14 @@ impl<'a, 't> Tp<'a, 't> {
         if let Some(x) = extra {
             let x = self.guard(x);
             result = and(result, x);
+        }
+        if fresh
+            && self.javac >= CONSTANT_TEMPORARIES_SINCE
+            && let Some(constant) = &value.constant
+        {
+            self.locals[current.index()].is_final =
+                matches!(value.kind, ExprKind::Local(_) | ExprKind::Captured { .. });
+            read_constant(&mut result, current, constant);
         }
         let stmts = if fresh {
             let decl_pos = if self.javac >= TYPE_TEST_LINES_SINCE {
