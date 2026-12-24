@@ -1897,24 +1897,42 @@ impl<'a, 'c> Attr<'a, 'c> {
         Some(exact.map_or((index, false), |i| (i, true)))
     }
 
-    fn ecj_call_args_text(&self, cargs: &crate::infer::CallArgs) -> String {
+    fn ecj_undefined_texts(
+        &self,
+        site: &Type,
+        class: ClassId,
+        cargs: &crate::infer::CallArgs,
+    ) -> (String, String) {
         let nodes: Vec<ast::Expr> = cargs
             .list
             .as_ref()
             .map(|l| l.args().collect())
             .unwrap_or_default();
-        cargs
+        let captured = crate::attr::mentions_captured(site);
+        let mut captures = 0u32;
+        let shown = match captured {
+            true => self.ecj_render_type_into(site, &mut captures, &mut Vec::new()),
+            false => self.ecj_site_name(site, class),
+        };
+        let args: Vec<String> = cargs
             .exprs
             .iter()
             .enumerate()
             .map(|(i, a)| {
-                nodes
-                    .get(i)
-                    .and_then(|n| Self::ecj_poly_text(n, &a.ty))
-                    .unwrap_or_else(|| self.types().display(&a.ty))
+                if let Some(text) = nodes.get(i).and_then(|n| Self::ecj_poly_text(n, &a.ty)) {
+                    return text;
+                }
+                let ty = match Self::ecj_expr_captures(a) {
+                    true => self.ecj_direct_capture(&a.ty),
+                    false => a.ty.clone(),
+                };
+                match crate::attr::mentions_captured(&ty) {
+                    true => self.ecj_render_type_into(&ty, &mut captures, &mut Vec::new()),
+                    false => self.types().display(&ty),
+                }
             })
-            .collect::<Vec<_>>()
-            .join(", ")
+            .collect();
+        (shown, args.join(", "))
     }
 
     fn ecj_compact(text: &str) -> String {
@@ -3158,12 +3176,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                     _ => self.types().location(site_class),
                 };
-                let args_text = if self.cx.sources.options.ecj.active {
-                    self.ecj_call_args_text(&cargs)
+                let (simple, args_text) = if self.cx.sources.options.ecj.active {
+                    let shown = match &site {
+                        Site::Value(v) if matches!(v.ty, Type::Captured(_)) => &v.ty,
+                        _ => &site_ty,
+                    };
+                    self.ecj_undefined_texts(shown, site_class, &cargs)
                 } else {
-                    self.call_args_text(&cargs)
+                    let simple = self.ecj_site_name(&site_ty, site_class);
+                    (simple, self.call_args_text(&cargs))
                 };
-                let simple = self.ecj_site_name(&site_ty, site_class);
                 if !self.cx.sources.options.ecj.active
                     && receiver_node
                         .as_ref()

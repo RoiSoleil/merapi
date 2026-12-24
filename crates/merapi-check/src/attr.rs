@@ -4128,7 +4128,7 @@ fn wildcard_formal_upper(types: &Types<'_>, base: &Type, target: ClassId) -> Opt
     matches!(ct.args[i], Type::Wildcard(_)).then(|| mt.type_var_upper(*f))
 }
 
-fn mentions_captured(t: &Type) -> bool {
+pub(crate) fn mentions_captured(t: &Type) -> bool {
     match t {
         Type::Captured(_) => true,
         Type::Class(c) => {

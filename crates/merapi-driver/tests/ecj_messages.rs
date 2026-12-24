@@ -27438,3 +27438,51 @@ The target type of this expression must be a functional interface
 "#,
     );
 }
+
+#[test]
+fn captures_of_undefined_methods_read_like_ecj() {
+    ecj_exact_release(
+        r#"import java.util.List;
+import java.util.Map;
+class T<T> {
+ void r(Map<String, ?> m) { m.putX("a", m.get("b")); m.get("a").foo(); T t = null; t.foo(m.get("a")); }
+ void s(List<? extends T> l, List<? super Integer> k) { l.addX(l.get(0), k.get(0)); nope(l, k); this.nope(l.get(0), 1); }
+}
+"#,
+        "21",
+        &["-nowarn"],
+        r#"----------
+1. ERROR in T.java (at line 4)
+	void r(Map<String, ?> m) { m.putX("a", m.get("b")); m.get("a").foo(); T t = null; t.foo(m.get("a")); }
+	                             ^^^^
+The method putX(String, capture#2-of ?) is undefined for the type Map<String,capture#1-of ?>
+----------
+2. ERROR in T.java (at line 4)
+	void r(Map<String, ?> m) { m.putX("a", m.get("b")); m.get("a").foo(); T t = null; t.foo(m.get("a")); }
+	                                                               ^^^
+The method foo() is undefined for the type capture#3-of ?
+----------
+3. ERROR in T.java (at line 4)
+	void r(Map<String, ?> m) { m.putX("a", m.get("b")); m.get("a").foo(); T t = null; t.foo(m.get("a")); }
+	                                                                                    ^^^
+The method foo(capture#4-of ?) is undefined for the type T
+----------
+4. ERROR in T.java (at line 5)
+	void s(List<? extends T> l, List<? super Integer> k) { l.addX(l.get(0), k.get(0)); nope(l, k); this.nope(l.get(0), 1); }
+	                                                         ^^^^
+The method addX(capture#6-of ? extends T, capture#7-of ? super Integer) is undefined for the type List<capture#5-of ? extends T>
+----------
+5. ERROR in T.java (at line 5)
+	void s(List<? extends T> l, List<? super Integer> k) { l.addX(l.get(0), k.get(0)); nope(l, k); this.nope(l.get(0), 1); }
+	                                                                                   ^^^^
+The method nope(List<capture#8-of ? extends T>, List<capture#9-of ? super Integer>) is undefined for the type T<T>
+----------
+6. ERROR in T.java (at line 5)
+	void s(List<? extends T> l, List<? super Integer> k) { l.addX(l.get(0), k.get(0)); nope(l, k); this.nope(l.get(0), 1); }
+	                                                                                                    ^^^^
+The method nope(capture#10-of ? extends T, int) is undefined for the type T<T>
+----------
+6 problems (6 errors)
+"#,
+    );
+}
