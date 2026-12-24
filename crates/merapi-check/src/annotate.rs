@@ -405,10 +405,7 @@ impl Attr<'_, '_> {
                 self.diags.push(d);
                 return None;
             }
-            if ecj && self.scope.inaccessible_member_type(&Type::class(c)) {
-                let at = node_span(self.cx.file, first_range.start(), name.syntax());
-                self.error(messages::ECJ_TYPE_NOT_VISIBLE, at, &[segments.join(".")]);
-            }
+            self.check_annotation_type_access(c, &segments, first_range, &name);
             return Some(c);
         }
         let first = first_range.start();
@@ -448,6 +445,70 @@ impl Attr<'_, '_> {
             self.error(messages::PACKAGE_DOES_NOT_EXIST, at, &[prefix]);
         }
         None
+    }
+
+    fn check_annotation_type_access(
+        &mut self,
+        c: ClassId,
+        segments: &[String],
+        first_range: TextRange,
+        name: &ast::Name,
+    ) {
+        let sources = self.cx.sources;
+        if !sources.options.ecj.active && sources.outer_class(self.model(), c).is_none() {
+            return;
+        }
+        let mut hidden = None;
+        let mut current = Some(c);
+        let mut visible = segments.len();
+        for i in (0..segments.len()).rev() {
+            let Some(x) = current else { break };
+            let outer = sources.outer_class(self.model(), x);
+            let private = sources
+                .type_access_flags(self.model(), x)
+                .is_some_and(|f| f.contains(Flags::PRIVATE));
+            if private && outer.is_some_and(|o| self.outside_header(o)) {
+                hidden = Some(x);
+                visible = i + 1;
+            }
+            current = outer;
+        }
+        if hidden.is_none() && !self.scope.inaccessible_member_type(&Type::class(c)) {
+            return;
+        }
+        if self.cx.sources.options.ecj.active {
+            let ranges = crate::enter::green_name_ranges(name.syntax());
+            let end = ranges
+                .get(visible - 1)
+                .map_or(first_range.end(), |r| r.end());
+            let at = crate::enter::span(self.cx.file, first_range.start(), end);
+            self.error(
+                messages::ECJ_TYPE_NOT_VISIBLE,
+                at,
+                &[segments[..visible].join(".")],
+            );
+            return;
+        }
+        let found = hidden.unwrap_or(c);
+        let Some(owner) = sources.outer_class(self.model(), found) else {
+            return;
+        };
+        let flags = sources.type_access_flags(self.model(), found);
+        let dot = name
+            .syntax()
+            .descendants_with_tokens()
+            .filter_map(|e| e.into_token())
+            .filter(|t| t.kind() == DOT)
+            .nth(visible.saturating_sub(2))
+            .filter(|_| visible > 1)
+            .map_or(first_range.start(), |t| t.text_range().start());
+        let at = node_span(self.cx.file, dot, name.syntax());
+        let shown = [
+            self.types().class_display(found),
+            self.types().class_symbol(owner),
+        ];
+        let key = Self::access_error_key(flags.unwrap_or(Flags(0)));
+        self.error(key, at, &shown);
     }
 
     fn bad_annotation_class(
@@ -2426,6 +2487,7 @@ fn collect_annotations(
         let mods = crate::enter::decl_modifiers(d);
         let shown = cx.types.class_symbol(cx.class);
         attr.class_header = true;
+        attr.scope.header = sources.classes()[index].kind == crate::enter::NestKind::Top;
         let a = attr.annotate(
             mods.as_ref(),
             DeclKind::Type {
@@ -2434,6 +2496,7 @@ fn collect_annotations(
             &shown,
         );
         out.class = a.decl;
+        attr.scope.header &= !sources.options.ecj.active;
         let tp_types = cx.type_parameters(
             attr,
             sources.decl_type_params(index),
@@ -2442,6 +2505,7 @@ fn collect_annotations(
             || cx.types.class_symbol(cx.class),
         );
         attr.class_header = false;
+        attr.scope.header = false;
         let (superclass, interfaces): (Option<ast::Type>, Vec<ast::Type>) = match d {
             ast::TypeDecl::ClassDecl(c) => (
                 c.extends_clause().and_then(|e| e.types().next()),

@@ -4425,7 +4425,7 @@ impl Sources {
         Some(model.class_package(class) == model.lookup_package(module, package.as_str()))
     }
 
-    fn type_access_flags(&self, model: &Model, class: ClassId) -> Option<Flags> {
+    pub(crate) fn type_access_flags(&self, model: &Model, class: ClassId) -> Option<Flags> {
         Some(match self.class_index(class) {
             Some(i) => {
                 let c = &self.classes()[i];

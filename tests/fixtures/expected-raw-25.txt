@@ -987,6 +987,7 @@ errors/preview-api-ct-sym
 errors/primitive-patterns
 errors/primitive-type-variable-bound
 errors/private-access
+errors/private-member-in-header-annotation
 errors/private-member-type-display
 errors/private-member-type-in-cyclic-header
 errors/private-member-type-in-header

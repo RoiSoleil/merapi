@@ -540,11 +540,16 @@ impl Attr<'_, '_> {
         best
     }
 
+    pub(crate) fn outside_header(&self, owner: ClassId) -> bool {
+        self.scope.header && outermost_class(self.model(), owner) == self.cx.class
+    }
+
     pub fn accessible(&self, owner: ClassId, flags: Flags, site: ClassId) -> bool {
         let model = self.model();
         let me = self.cx.class;
         if flags.contains(Flags::PRIVATE) {
             return owner == site
+                && !self.outside_header(owner)
                 && (owner == me || outermost_class(model, owner) == outermost_class(model, me));
         }
         let package_private = !flags.intersects(Flags(Flags::PUBLIC.0 | Flags::PROTECTED.0));
