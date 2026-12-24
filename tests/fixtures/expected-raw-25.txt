@@ -731,6 +731,7 @@ errors/capture-where-after-message
 errors/case-label-definite-assignment
 errors/case-underscore-guard
 errors/cast-inaccessible-class
+errors/cast-wildcard-to-primitive
 errors/casts
 errors/class-file-version-newer
 errors/class-file-version-newer-header-order

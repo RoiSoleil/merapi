@@ -8025,7 +8025,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             (Type::Null, Type::Primitive(_)) => false,
             (s, Type::Primitive(b)) => match self.unboxed(s) {
                 Some(a) => crate::types::prim_widens(a, *b),
-                None => self.types().is_castable(s, &syms.boxed(*b)),
+                None => match self.types().mt.filter(|_| !syms.ecj) {
+                    Some(mt) => {
+                        let s = mt.capture(s);
+                        mt.is_castable(&s, &Type::Primitive(*b), &mut merapi_types::Warner::new())
+                    }
+                    None => self.types().is_castable(s, &syms.boxed(*b)),
+                },
             },
             (s, t) => self.types().is_castable(s, t),
         };
@@ -8040,7 +8046,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 };
                 [source, self.ecj_cast_name(&target)]
             } else {
-                [self.display(&v.ty), self.display(&target)]
+                let source = match self.types().mt.filter(|_| target.is_primitive()) {
+                    Some(mt) => mt.capture(&v.ty),
+                    None => v.ty.clone(),
+                };
+                [self.display(&source), self.display(&target)]
             };
             self.error(messages::INCONVERTIBLE_CAST, at, &args);
             if inner_ok {
