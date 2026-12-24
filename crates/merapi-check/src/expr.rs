@@ -374,6 +374,8 @@ pub(crate) enum MissingKind {
     ExplicitCtor,
 }
 
+const TYPE_TEST_WITHOUT_VARIABLE_SINCE: u32 = 26;
+
 impl<'a, 'c> Attr<'a, 'c> {
     pub fn value(&mut self, e: &ast::Expr) -> Expr {
         let v = self.expr(e);
@@ -7961,110 +7963,104 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.error(messages::INCOMPATIBLE_TYPES, at, &args);
                 return Expr::new(ExprKind::Error, bool_ty(), pos);
             }
-            let folded = |v: Expr| {
+            let pos = v.start();
+            let always_stored = self.cx.sources.options.javac < TYPE_TEST_WITHOUT_VARIABLE_SINCE;
+            let test_after = |stmt: Option<StmtKind>, test: Expr| {
                 Expr::new(
-                    ExprKind::Seq {
-                        first: Box::new(v),
-                        then: Box::new(Expr::constant(Const::Int(1), bool_ty(), pos)),
+                    ExprKind::Let {
+                        stmts: stmt.map(|kind| Stmt { kind, pos }).into_iter().collect(),
+                        expr: Box::new(crate::transpatterns::materialize(test)),
                     },
                     bool_ty(),
                     pos,
                 )
             };
-            if self.types().is_unconditionally_exact(&v.ty, &target) {
-                return folded(v);
+            let holds = || Expr::constant(Const::Int(1), bool_ty(), pos);
+            let exact = self.types().is_unconditionally_exact(&v.ty, &target);
+            if exact && !always_stored {
+                let evaluated = match v.kind {
+                    ExprKind::Local(_) | ExprKind::StaticField { .. } => None,
+                    _ if v.constant.is_some() => None,
+                    ExprKind::Field { receiver, .. } => Some(StmtKind::Expr(*receiver)),
+                    _ => Some(StmtKind::Expr(v)),
+                };
+                return test_after(evaluated, holds());
             }
             if let Type::Primitive(tp) = target {
-                if v.ty.is_primitive() {
-                    let sp = match v.ty {
-                        Type::Primitive(p) => p,
-                        _ => unreachable!(),
-                    };
-                    let owner = crate::transpatterns::exact_conversions_owner(
-                        self.model(),
-                        self.syms().string,
-                    );
-                    return crate::transpatterns::exact_conversion_invoke(
-                        owner,
-                        v.clone(),
-                        sp,
-                        tp,
-                        pos,
-                    )
-                    .unwrap_or_else(|| folded(v));
-                }
-                let not_null = |value: &Expr| {
+                let owner =
+                    crate::transpatterns::exact_conversions_owner(self.model(), self.syms().string);
+                let exactness = |value: Expr, from: PrimitiveType| {
+                    crate::transpatterns::exact_conversion_invoke(owner, value, from, tp, pos)
+                        .unwrap_or_else(holds)
+                };
+                let not_null = |value: Expr| {
                     Expr::new(
                         ExprKind::RefCompare {
                             equal: false,
-                            lhs: Box::new(value.clone()),
+                            lhs: Box::new(value),
                             rhs: Box::new(Expr::new(ExprKind::Null, Type::Null, pos)),
                         },
                         bool_ty(),
                         pos,
                     )
                 };
-                return match self.types().unboxed_type(&v.ty) {
-                    Some(u)
-                        if self
-                            .types()
-                            .is_unconditionally_exact(&Type::Primitive(u), &target) =>
-                    {
-                        not_null(&v)
+                let unboxed = self.types().unboxed_type(&self.types().erasure(&v.ty));
+                let only_null = !exact
+                    && unboxed.is_some_and(|u| {
+                        self.types()
+                            .is_unconditionally_exact(&Type::Primitive(u), &target)
+                    });
+                if !always_stored {
+                    if let Type::Primitive(from) = v.ty {
+                        return exactness(v, from);
                     }
-                    other => {
-                        let temp = self.synthetic_local("pv$", v.ty.clone(), pos);
-                        let stored = Expr::new(ExprKind::Local(temp), v.ty.clone(), pos);
-                        let check_null = not_null(&stored);
-                        let inner = match other {
-                            Some(u) => {
-                                let unboxed = Expr::new(
-                                    ExprKind::Unbox {
-                                        expr: Box::new(stored.clone()),
-                                        prim: u,
-                                    },
-                                    Type::Primitive(u),
-                                    pos,
-                                );
-                                let owner = crate::transpatterns::exact_conversions_owner(
-                                    self.model(),
-                                    self.syms().string,
-                                );
-                                crate::transpatterns::exact_conversion_invoke(
-                                    owner, unboxed, u, tp, pos,
-                                )
-                                .unwrap_or_else(|| Expr::constant(Const::Int(1), bool_ty(), pos))
-                            }
-                            None => Expr::new(
-                                ExprKind::InstanceOf {
-                                    expr: Box::new(stored.clone()),
-                                    test: self.syms().boxed(tp),
-                                },
-                                bool_ty(),
-                                pos,
-                            ),
-                        };
-                        let test = Expr::new(
-                            ExprKind::CondAnd(Box::new(check_null), Box::new(inner)),
-                            bool_ty(),
+                    if only_null {
+                        return not_null(v);
+                    }
+                }
+                let ty = v.ty.clone();
+                let temp = self.synthetic_local("pv$", ty.clone(), pos);
+                let stored = match &v.constant {
+                    Some(c) => Expr::constant(c.clone(), ty.clone(), pos),
+                    None => Expr::new(ExprKind::Local(temp), ty.clone(), pos),
+                };
+                let and = |a: Expr, b: Expr| {
+                    Expr::new(ExprKind::CondAnd(Box::new(a), Box::new(b)), bool_ty(), pos)
+                };
+                let test = match (&ty, unboxed) {
+                    _ if exact => holds(),
+                    (Type::Primitive(from), _) => exactness(stored, *from),
+                    _ if only_null => not_null(stored),
+                    (_, Some(from)) => {
+                        let value = Expr::new(
+                            ExprKind::Unbox {
+                                expr: Box::new(stored.clone()),
+                                prim: from,
+                            },
+                            Type::Primitive(from),
                             pos,
                         );
+                        and(not_null(stored), exactness(value, from))
+                    }
+                    (_, None) => and(
+                        not_null(stored.clone()),
                         Expr::new(
-                            ExprKind::Let {
-                                stmts: vec![Stmt {
-                                    kind: StmtKind::Local {
-                                        local: temp,
-                                        init: Some(v),
-                                    },
-                                    pos,
-                                }],
-                                expr: Box::new(test),
+                            ExprKind::InstanceOf {
+                                expr: Box::new(stored),
+                                test: self.syms().boxed(tp),
                             },
                             bool_ty(),
                             pos,
-                        )
-                    }
+                        ),
+                    ),
                 };
+                return test_after(
+                    Some(StmtKind::Local {
+                        local: temp,
+                        init: Some(v),
+                    }),
+                    test,
+                );
             }
             let vp = match v.ty {
                 Type::Primitive(p) => p,

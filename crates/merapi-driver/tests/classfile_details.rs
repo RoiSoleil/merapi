@@ -315,6 +315,18 @@ fn bound_method_references_match_javac() {
 }
 
 #[test]
+fn primitive_type_tests_match_javac() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/primitive_type_tests");
+    for jdk in jdk::discover() {
+        if (23..=27).contains(&jdk.feature) {
+            let release = jdk.feature.to_string();
+            let args = ["--enable-preview", "--release", &release];
+            let _work = compare_details(&jdk, &fixture, &args);
+        }
+    }
+}
+
+#[test]
 fn private_method_handles_match_javac() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/nest_handles");
     for jdk in jdk::discover().into_iter().filter(|jdk| jdk.feature >= 24) {

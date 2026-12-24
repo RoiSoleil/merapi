@@ -55,7 +55,7 @@ fn exact_true(pos: TextSize) -> Expr {
     materialize(true_lit(pos))
 }
 
-fn materialize(e: Expr) -> Expr {
+pub(crate) fn materialize(e: Expr) -> Expr {
     let pos = e.pos;
     Expr::new(
         ExprKind::Convert {
