@@ -2627,6 +2627,31 @@ pub(crate) fn stuck_vars_of(
     }
 }
 
+fn ecj_more_specific_result(
+    cx: &merapi_types::SpecificCx<'_, '_>,
+    inferred: bool,
+    found: &Type,
+    other: &Type,
+    results: &[(bool, bool)],
+) -> bool {
+    match (inferred, found.is_primitive()) {
+        (true, true) => cx.unbounded_var(other),
+        (true, false) => false,
+        (false, true) => {
+            !results.is_empty()
+                && results
+                    .iter()
+                    .all(|&(standalone, primitive)| standalone && primitive)
+        }
+        (false, false) => {
+            !results.is_empty()
+                && results
+                    .iter()
+                    .all(|&(standalone, primitive)| !(standalone && primitive))
+        }
+    }
+}
+
 pub(crate) fn is_implicit(l: &ast::LambdaExpr) -> bool {
     let params = l.parameters();
     !params.is_empty()
@@ -2852,6 +2877,23 @@ impl<'a, 'c> DeferredArg<'c> for LambdaArg<'a, 'c> {
                         }
                         _ => false,
                     });
+                }
+                if self.env.syms().ecj
+                    && t_ret.is_primitive() != s_ret.is_primitive()
+                    && !results
+                        .iter()
+                        .any(|r| matches!(r.arg, Some(ArgType::Deferred(_))))
+                {
+                    return ecj_more_specific_result(
+                        cx,
+                        cx.free(t),
+                        t_ret,
+                        s_ret,
+                        &results
+                            .iter()
+                            .map(|r| (r.standalone, r.ty.is_primitive()))
+                            .collect::<Vec<_>>(),
+                    );
                 }
                 if !results.is_empty() && t_ret.is_primitive() != s_ret.is_primitive() {
                     return results.iter().all(|r| {

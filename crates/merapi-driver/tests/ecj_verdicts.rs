@@ -2015,3 +2015,227 @@ fn record_patterns_of_captured_arrays_are_accepted() {
         &[],
     );
 }
+
+#[test]
+fn most_specific_lambda_results_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.function.*; import java.util.concurrent.*; class X { static <T> T id(T t) { return t; } static boolean c() { return true; } static long pl() { return 1; } static Long bl() { return 1L; } <T> void r(Supplier<T> s) { } void r(LongSupplier s) { } void m() { r(() -> id(4L)); } }
+"#,
+        &[(
+            1,
+            273,
+            r#"r"#,
+            r#"The method r(Supplier<Long>) is ambiguous for the type X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; import java.util.concurrent.*; class X { static <T> T id(T t) { return t; } static boolean c() { return true; } static long pl() { return 1; } static Long bl() { return 1L; } <T> void r(Supplier<T> s) { } void r(LongSupplier s) { } void m() { r(() -> 4L); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; import java.util.concurrent.*; class X { static <T> T id(T t) { return t; } static boolean c() { return true; } static long pl() { return 1; } static Long bl() { return 1L; } <T> void r(Supplier<T> s) { } void r(LongSupplier s) { } void m() { r(() -> { if (c()) return 4L; return id(4L); }); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; import java.util.concurrent.*; class X { static <T> T id(T t) { return t; } static boolean c() { return true; } static long pl() { return 1; } static Long bl() { return 1L; } <T> void r(Supplier<T> s) { } void r(LongSupplier s) { } void m() { r(() -> { if (c()) return 4L; return Long.valueOf(1); }); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; import java.util.concurrent.*; class X { static <T> T id(T t) { return t; } static boolean c() { return true; } static long pl() { return 1; } static Long bl() { return 1L; } <T> void r(Supplier<T> s) { } void r(LongSupplier s) { } void m() { r(() -> { throw new RuntimeException(); }); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; import java.util.concurrent.*; class X { static <T> T id(T t) { return t; } static boolean c() { return true; } static long pl() { return 1; } static Long bl() { return 1L; } void r(LongSupplier s) { } <T> void r(Supplier<T> s) { } void m() { r(() -> Long.valueOf(4)); } }
+"#,
+        &[(
+            1,
+            273,
+            r#"r"#,
+            r#"The method r(LongSupplier) is ambiguous for the type X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; import java.util.concurrent.*; class X { static <T> T id(T t) { return t; } static boolean c() { return true; } static long pl() { return 1; } static Long bl() { return 1L; } void r(Supplier<Long> s) { } void r(LongSupplier s) { } void m() { r(() -> id(4L)); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; import java.util.concurrent.*; class X { static <T> T id(T t) { return t; } static boolean c() { return true; } static long pl() { return 1; } static Long bl() { return 1L; } <T extends Number> void r(Supplier<T> s) { } void r(LongSupplier s) { } void m() { r(() -> id(4L)); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; import java.util.concurrent.*; class X { static <T> T id(T t) { return t; } static boolean c() { return true; } static long pl() { return 1; } static Long bl() { return 1L; } <T extends Number> void r(Supplier<T> s) { } void r(LongSupplier s) { } void m() { r(() -> 4L); } }
+"#,
+        &[(
+            1,
+            288,
+            r#"r"#,
+            r#"The method r(Supplier<Long>) is ambiguous for the type X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; import java.util.concurrent.*; class X { static <T> T id(T t) { return t; } static boolean c() { return true; } static long pl() { return 1; } static Long bl() { return 1L; } <T> void r(Supplier<T> s) { } <U> void r(LongSupplier s) { } void m() { r(() -> (Long) id(4L)); } }
+"#,
+        &[(
+            1,
+            277,
+            r#"r"#,
+            r#"The method r(Supplier<Long>) is ambiguous for the type X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; import java.util.concurrent.*; class X { static <T> T id(T t) { return t; } static boolean c() { return true; } static long pl() { return 1; } static Long bl() { return 1L; } <T> void r(Supplier<T>... s) { } void r(LongSupplier... s) { } void m() { r(() -> id(4L)); } }
+"#,
+        &[(
+            1,
+            279,
+            r#"r"#,
+            r#"The method r(Supplier<Long>[]) is ambiguous for the type X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; import java.util.concurrent.*; class X { static <T> T id(T t) { return t; } static boolean c() { return true; } static long pl() { return 1; } static Long bl() { return 1L; } <T> void r(Callable<T> s) { } void r(LongSupplier s) { } void m() { r(X::bl); } }
+"#,
+        &[(
+            1,
+            273,
+            r#"r"#,
+            r#"The method r(Callable<Long>) is ambiguous for the type X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; import java.util.concurrent.*; class X { static <T> T id(T t) { return t; } static boolean c() { return true; } static long pl() { return 1; } static Long bl() { return 1L; } <T> void r(Supplier<T> s) { } void r(LongSupplier s) { } void m() { r(X::pl); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; import java.util.concurrent.*; class X { static <T> T id(T t) { return t; } static boolean c() { return true; } static long pl() { return 1; } static Long bl() { return 1L; } <T> X(Supplier<T> s) { } X(LongSupplier s) { } void m() { new X(() -> id(4L)); } }
+"#,
+        &[(
+            1,
+            263,
+            r#"new X(() -> id(4L))"#,
+            r#"The constructor X(Supplier<Long>) is ambiguous"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; import java.util.concurrent.*; class X { static <T> T id(T t) { return t; } static boolean c() { return true; } static long pl() { return 1; } static Long bl() { return 1L; } <T> void r(Supplier<T> s, Object o) { } void r(LongSupplier s, String t) { } void m() { r(() -> id(4L), "a"); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; import java.util.concurrent.*; class X { static <T> T id(T t) { return t; } static boolean c() { return true; } static long pl() { return 1; } static Long bl() { return 1L; } <T> void r(Function<String, T> s) { } void r(ToLongFunction<String> s) { } void m() { r((String x) -> id(4L)); } }
+"#,
+        &[(
+            1,
+            291,
+            r#"r"#,
+            r#"The method r(Function<String,Long>) is ambiguous for the type X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; import java.util.concurrent.*; class X { static <T> T id(T t) { return t; } static boolean c() { return true; } static long pl() { return 1; } static Long bl() { return 1L; } <T> void r(Function<String, T> s) { } void r(ToLongFunction<String> s) { } void m() { r((String x) -> 4L); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; import java.util.concurrent.*; class X { static <T> T id(T t) { return t; } static boolean c() { return true; } static long pl() { return 1; } static Long bl() { return 1L; } <T, U> void r(Function<U, T> s) { } <U> void r(ToLongFunction<U> s) { } void m() { r((String x) -> 4L); } }
+"#,
+        &[(
+            1,
+            288,
+            r#"r"#,
+            r#"The method r(Function<String,Long>) is ambiguous for the type X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; class X { static <T> T id(T t) { return t; } static long pl(Object o) { return 1; } <T> void r(Function<String, T> s) { } <U> void r(ToLongFunction<U> s) { } void m() { r((String x) -> id(4L)); } }
+"#,
+        &[(
+            1,
+            199,
+            r#"r"#,
+            r#"The method r(Function<String,Long>) is ambiguous for the type X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; class X { static <T> T id(T t) { return t; } static long pl(Object o) { return 1; } <T, U> void r(Function<U, T> s) { } void r(ToLongFunction<String> s) { } void m() { r((String x) -> 4L); } }
+"#,
+        &[(
+            1,
+            198,
+            r#"r"#,
+            r#"The method r(Function<String,Long>) is ambiguous for the type X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; class X { static <T> T id(T t) { return t; } static long pl(Object o) { return 1; } <U> void r(Function<U, Long> s) { } <U> void r(ToLongFunction<U> s) { } void m() { r((String x) -> id(4L)); } }
+"#,
+        &[(
+            1,
+            197,
+            r#"r"#,
+            r#"The method r(Function<String,Long>) is ambiguous for the type X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; class X { static <T> T id(T t) { return t; } static long pl(Object o) { return 1; } <T> void r(Supplier<T> s, T t) { } void r(LongSupplier s, Long t) { } void m() { r(() -> 4L, 5L); } }
+"#,
+        &[(
+            1,
+            195,
+            r#"r"#,
+            r#"The method r(Supplier<Long>, Long) is ambiguous for the type X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; class X { static <T> T id(T t) { return t; } static long pl(Object o) { return 1; } <T, U> void r(Supplier<T> s) { } void r(LongSupplier s) { } void m() { r(() -> 4L); } }
+"#,
+        &[(
+            1,
+            185,
+            r#"r"#,
+            r#"The method r(Supplier<Long>) is ambiguous for the type X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; class X { static <T> T id(T t) { return t; } static long pl(Object o) { return 1; } <T, U> void r(Supplier<T> s) { } void r(LongSupplier s) { } void m() { r(() -> id(4L)); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; class X { static <T> T id(T t) { return t; } static long pl(Object o) { return 1; } <T extends Object> void r(Supplier<T> s) { } void r(LongSupplier s) { } void m() { r(() -> 4L); } }
+"#,
+        &[],
+    );
+}

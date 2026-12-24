@@ -4547,6 +4547,13 @@ impl<'d> DeferredArg<'d> for MethodRefArg<'_, '_> {
                 if matches!(t_ret, Type::Void) {
                     return false;
                 }
+                if self.env.syms().ecj
+                    && cx.free(t)
+                    && t_ret.is_primitive()
+                    && !s_ret.is_primitive()
+                {
+                    return primitive || cx.unbounded_var(s_ret);
+                }
                 if t_ret.is_primitive() != s_ret.is_primitive() {
                     return primitive == t_ret.is_primitive() && primitive != s_ret.is_primitive();
                 }

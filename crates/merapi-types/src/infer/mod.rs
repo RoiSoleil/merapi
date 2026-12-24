@@ -336,12 +336,23 @@ impl InferenceContext {
         }
     }
 
+    pub(crate) fn var_count(&self) -> usize {
+        self.vars.borrow().len()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.vars.borrow().is_empty()
     }
 
     pub fn owns(&self, v: InferVar) -> bool {
         self.vars.borrow().iter().any(|d| d.var == v)
+    }
+
+    pub(crate) fn upper_bounds(&self, v: InferVar) -> Vec<Type> {
+        match self.index(v) {
+            Some(i) => self.vars.borrow()[i].bounds(BoundKind::Upper).to_vec(),
+            None => Vec::new(),
+        }
     }
 
     fn index(&self, v: InferVar) -> Option<usize> {

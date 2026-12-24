@@ -171,6 +171,7 @@ pub trait DeferredArg<'d> {
 pub struct SpecificCx<'a, 't> {
     pub types: &'a Types<'t>,
     ics: crate::relations::Ics<'a>,
+    lone_var: bool,
 }
 
 impl SpecificCx<'_, '_> {
@@ -184,6 +185,17 @@ impl SpecificCx<'_, '_> {
 
     pub fn free(&self, t: &Type) -> bool {
         self.ics.iter().any(|ic| ic.free(t))
+    }
+
+    pub fn unbounded_var(&self, t: &Type) -> bool {
+        match t {
+            Type::Infer(v) if self.lone_var => self.ics.iter().filter(|ic| ic.owns(*v)).all(|ic| {
+                ic.upper_bounds(*v)
+                    .iter()
+                    .all(|b| b.class_id() == Some(self.types.syms.object))
+            }),
+            _ => false,
+        }
     }
 
     pub fn compatible_by_subtyping(&self, found: &Type, req: &Type) -> bool {
@@ -2694,6 +2706,9 @@ impl Types<'_> {
                     let cx = SpecificCx {
                         types: self,
                         ics: &ics,
+                        lone_var: self.ecj
+                            && ic.var_count() == 1
+                            && formals2.iter().filter(|f| ic.free(f)).count() == 1,
                     };
                     let functional = match actuals.get(k) {
                         Some(ArgType::Deferred(d))
