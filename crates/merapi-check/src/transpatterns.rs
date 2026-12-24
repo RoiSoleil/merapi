@@ -1137,6 +1137,18 @@ impl<'a, 't> Tp<'a, 't> {
             .model
             .find("java/lang/runtime/SwitchBootstraps")
             .unwrap_or(syms.object);
+        let subject = local(temp, seltype.clone(), pos);
+        let subject = match &seltype {
+            Type::Primitive(p) if self.javac < REFERENCE_SELECTORS_SINCE => Expr::new(
+                ExprKind::Box {
+                    expr: Box::new(subject),
+                    prim: *p,
+                },
+                self.types.syms.boxed(*p),
+                pos,
+            ),
+            _ => subject,
+        };
         let sel_type = match self.javac < REFERENCE_SELECTORS_SINCE && !enum_selector {
             true => syms.object_type(),
             false => seltype.clone(),
@@ -1156,10 +1168,7 @@ impl<'a, 't> Tp<'a, 't> {
                 },
                 name: Symbol::intern(bsm_name),
                 descriptor: Symbol::intern(&format!("({sel_desc}I)I")),
-                args: vec![
-                    local(temp, seltype.clone(), pos),
-                    local(index, int_ty(), pos),
-                ],
+                args: vec![subject, local(index, int_ty(), pos)],
                 static_args,
             })),
             int_ty(),
@@ -1534,7 +1543,9 @@ impl<'a, 't> Tp<'a, 't> {
         self.next_target += 1;
         let target = TargetId(0x8000_0000 + self.next_target);
         let seltype = match &selector.ty {
-            _ if self.major < 67 => self.types.syms.object_type(),
+            _ if self.major < 67 && self.javac >= REFERENCE_SELECTORS_SINCE => {
+                self.types.syms.object_type()
+            }
             t => self.erase(t),
         };
         let shell = SwitchStmt {
