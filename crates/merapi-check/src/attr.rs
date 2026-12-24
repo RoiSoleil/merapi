@@ -1961,6 +1961,16 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let end = match &body.kind {
             StmtKind::Block(b) => b.end,
+            _ if self.syms().ecj => body.pos,
+            StmtKind::Synchronized { body, .. } => body.end,
+            StmtKind::Try(t) => {
+                t.finalizer
+                    .as_ref()
+                    .or(t.catches.last().map(|c| &c.body))
+                    .unwrap_or(&t.body)
+                    .end
+            }
+            StmtKind::Switch(s) => s.end,
             _ => body.pos,
         };
         StmtKind::For {
