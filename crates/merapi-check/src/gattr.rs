@@ -118,6 +118,32 @@ impl Attr<'_, '_> {
         (format!("{prefix}{name}({declared})"), params)
     }
 
+    pub(crate) fn member_desc(&self, cand: &Cand) -> (String, Vec<Type>) {
+        let generic = cand
+            .member_params
+            .as_ref()
+            .or(cand.unerased_params.as_ref().filter(|_| cand.infer));
+        let params = generic.unwrap_or(&cand.params).to_vec();
+        let name = if cand.name.as_str() == "<init>" {
+            self.types().class_symbol(cand.owner)
+        } else {
+            cand.name.to_string()
+        };
+        let prefix = if generic.is_some() {
+            let (tvars, _) = self.declared_signature(cand);
+            format!("<{}>", self.types().display_list(&tvars))
+        } else {
+            String::new()
+        };
+        let shown = if self.source_declared(cand) {
+            self.types().display_list_source(&params)
+        } else {
+            self.types().display_list(&params)
+        };
+        let shown = crate::types::method_args(shown, cand.varargs);
+        (format!("{prefix}{name}({shown})"), params)
+    }
+
     pub fn numbered<R>(&self, tys: &[Type], f: impl FnOnce() -> R) -> R {
         self.types().with_distinct_type_vars(tys, f)
     }

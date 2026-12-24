@@ -59,6 +59,7 @@ fn selected_cand(
         name: base.name,
         params,
         unerased_params: base.unerased_params.clone(),
+        member_params: base.member_params.clone(),
         varargs: base.varargs,
         flags: base.flags,
         ret,
@@ -287,7 +288,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.display(found),
                 self.display(req)
             ),
-            D::Inference(e) => self.inference_message(e),
+            D::Inference(e) if self.syms().ecj => self.inference_message(e),
+            D::Inference(e) => {
+                let shown = self.inference_message(e);
+                shown.replace("\n    ", &format!("\n{}", " ".repeat(base + 2)))
+            }
             D::Other(s) => s.clone(),
         }
     }
@@ -816,10 +821,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         {
             return false;
         }
-        let params = match c.name.as_str() {
-            "<init>" => c.params.to_vec(),
-            _ => self.method_desc(c).1,
-        };
+        let (_, params) = self.member_desc(c);
         if self.compressed_diamond(cargs, detail, &params, c.varargs) {
             return true;
         }
@@ -1969,8 +1971,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         }
         if let [(c, e)] = failing {
-            let (_, declared) = self.method_desc(c);
-            let params: Vec<Type> = if ctor { c.params.to_vec() } else { declared };
+            let params = if self.syms().ecj {
+                let (_, declared) = self.method_desc(c);
+                if ctor { c.params.to_vec() } else { declared }
+            } else {
+                self.member_desc(c).1
+            };
             if let Some(detail) = Self::arg_detail(e)
                 && self.compressed_diamond(cargs, detail, &params, c.varargs)
             {
@@ -2080,8 +2086,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let mut details = Vec::new();
         for (c, e) in failing {
-            let owner = self.types().class_symbol(c.owner);
-            let (desc, _) = self.method_desc(c);
+            let owner = self.types().class_display(c.owner);
+            let (desc, _) = self.member_desc(c);
             let reason = self.check_error_message_diamond(cargs, e);
             details.push(self.inapplicable_detail(kind, &owner, &desc, &reason));
         }

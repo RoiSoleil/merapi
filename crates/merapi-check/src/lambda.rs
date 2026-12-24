@@ -224,6 +224,29 @@ impl<'a, 'c> Attr<'a, 'c> {
         )
     }
 
+    fn missing_return(
+        &self,
+        cx: &ArgCheck<'_, '_>,
+        pos: u32,
+        ret: &Type,
+        undetermined: bool,
+    ) -> MethodCheckDetail {
+        let shown = cx.origin(ret);
+        let message = if self.types().syms.raw {
+            let mark = match ret {
+                Type::Infer(_) if undetermined => "?",
+                _ => "",
+            };
+            format!(
+                "(compiler.misc.missing.ret.val: {}{mark})",
+                self.display(&shown)
+            )
+        } else {
+            "missing return value".to_string()
+        };
+        MethodCheckDetail::about_type(pos, message, shown, undetermined)
+    }
+
     pub(crate) fn target_failure(
         &self,
         pos: u32,
@@ -2279,15 +2302,7 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
                     ));
                 }
                 (None, false) => {
-                    return Err(self.wrap_return(
-                        pos,
-                        MethodCheckDetail::about_type(
-                            pos,
-                            "missing return value",
-                            cx.origin(ret),
-                            false,
-                        ),
-                    ));
+                    return Err(self.wrap_return(pos, self.env.missing_return(cx, pos, ret, false)));
                 }
                 (Some(_), false) if constant_assignable(cx, r.constant, ret) => {}
                 (Some(arg), false) => {
@@ -2300,10 +2315,7 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
             }
         }
         if body.can_complete && !void && !matches!(ret, Type::Error) {
-            return Err(self.wrap_return(
-                pos,
-                MethodCheckDetail::about_type(pos, "missing return value", cx.origin(ret), true),
-            ));
+            return Err(self.wrap_return(pos, self.env.missing_return(cx, pos, ret, true)));
         }
         cx.complete_pending(own)?;
         Ok(call_thrown)
@@ -2563,15 +2575,9 @@ impl<'a, 'c> DeferredArg<'c> for LambdaArg<'a, 'c> {
         let void = matches!(desc.ret, Type::Void);
         if let Some(e) = self.node.body_expr() {
             if void && !is_expression_statement(&e) {
-                return Err(self.wrap_return(
-                    pos,
-                    MethodCheckDetail::about_type(
-                        pos,
-                        "missing return value",
-                        cx.origin(&desc.ret),
-                        false,
-                    ),
-                ));
+                return Err(
+                    self.wrap_return(pos, self.env.missing_return(cx, pos, &desc.ret, false))
+                );
             }
             return Ok(());
         }
@@ -2586,15 +2592,7 @@ impl<'a, 'c> DeferredArg<'c> for LambdaArg<'a, 'c> {
                 ));
             }
         } else if has_void_return || self.can_complete_normally() {
-            return Err(self.wrap_return(
-                pos,
-                MethodCheckDetail::about_type(
-                    pos,
-                    "missing return value",
-                    cx.origin(&desc.ret),
-                    false,
-                ),
-            ));
+            return Err(self.wrap_return(pos, self.env.missing_return(cx, pos, &desc.ret, false)));
         }
         Ok(())
     }

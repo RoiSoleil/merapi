@@ -3576,7 +3576,8 @@ impl Types<'_> {
             Best::Absent => Selection::NotFound,
             Best::WrongMth | Best::WrongMths => {
                 let mut v: Vec<MethodId> = Vec::new();
-                for c in records.iter().filter(|c| c.phase == prev_phase) {
+                let all = !self.ecj && prev == Best::WrongMths;
+                for c in records.iter().filter(|c| all || c.phase == prev_phase) {
                     if !v.contains(&c.method) {
                         v.push(c.method);
                     }

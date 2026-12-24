@@ -124,6 +124,7 @@ pub struct Cand {
     pub name: Symbol,
     pub params: std::sync::Arc<[Type]>,
     pub unerased_params: Option<std::sync::Arc<[Type]>>,
+    pub member_params: Option<std::sync::Arc<[Type]>>,
     pub varargs: bool,
     pub flags: Flags,
     pub ret: Type,
@@ -2273,6 +2274,7 @@ impl Attr<'_, '_> {
                 name: info.name,
                 params: Arc::from(info.params.as_ref()),
                 unerased_params: None,
+                member_params: None,
                 varargs: info.is_varargs(),
                 flags: info.flags,
                 ret: if info.is_constructor() {
@@ -2369,6 +2371,9 @@ impl Attr<'_, '_> {
         let track_bad_bound = !self.cx.sources.options.ecj.active;
         let mut unchecked_targs = false;
         let mut unerased_params: Option<Arc<[Type]>> = None;
+        let member_params: Option<Arc<[Type]>> =
+            (targs.is_some() && !type_params.is_empty() && !self.syms().ecj)
+                .then(|| info.params.iter().map(map).collect());
         let (params, ret, thrown): (Vec<Type>, Type, Vec<Type>) = if type_params.is_empty() {
             (
                 info.params.iter().map(map).collect(),
@@ -2469,6 +2474,7 @@ impl Attr<'_, '_> {
             name: info.name,
             params: params.into(),
             unerased_params,
+            member_params,
             varargs: info.is_varargs(),
             flags: info.flags,
             ret,
@@ -3778,7 +3784,7 @@ impl Attr<'_, '_> {
                 .all(|(p, q)| types.is_same_type(&types.erasure(p), &types.erasure(q)))
     }
 
-    fn source_declared(&self, c: &Cand) -> bool {
+    pub(crate) fn source_declared(&self, c: &Cand) -> bool {
         !self.cx.sources.options.ecj.active
             && c.method.is_some()
             && matches!(
@@ -4181,57 +4187,60 @@ impl Attr<'_, '_> {
         if let Some(reason) = &c.bad_type_args {
             return reason.clone();
         }
+        match self.argument_mismatch(c, args) {
+            Some((i, a, p)) => {
+                let kind = match c.varargs && (self.syms().ecj || i + 1 >= c.params.len()) {
+                    true if args.len() + 1 >= c.params.len() => "varargs",
+                    _ => "argument",
+                };
+                format!(
+                    "{kind} mismatch; {}",
+                    self.conversion_text(a, &p, self.source_declared(c))
+                )
+            }
+            None if self.arity_mismatch(c, args) => {
+                "actual and formal argument lists differ in length".to_string()
+            }
+            None => "argument mismatch".to_string(),
+        }
+    }
+
+    fn argument_mismatch<'e>(&self, c: &Cand, args: &'e [Expr]) -> Option<(usize, &'e Expr, Type)> {
         let n = c.params.len();
-        if c.varargs && args.len() + 1 >= n {
-            for (i, a) in args.iter().enumerate() {
-                let p = c.vararg_param(i);
-                if !self.compatible(a, &p, true) {
-                    let kind = match i + 1 < n && !self.cx.sources.options.ecj.active {
-                        true => "argument",
-                        false => "varargs",
-                    };
-                    return format!(
-                        "{kind} mismatch; {}",
-                        self.conversion_text(a, &p, self.source_declared(c))
-                    );
-                }
-            }
+        let varargs = c.varargs && (args.len() + 1 >= n || !self.syms().ecj);
+        if !varargs && args.len() != n {
+            return None;
         }
-        if args.len() != n {
-            return "actual and formal argument lists differ in length".to_string();
-        }
-        for (a, p) in args.iter().zip(c.params.iter()) {
-            if !self.compatible(a, p, true) {
-                return format!(
-                    "argument mismatch; {}",
-                    self.conversion_text(a, p, self.source_declared(c))
-                );
-            }
-        }
-        "argument mismatch".to_string()
+        let param = |i: usize| match varargs {
+            true => c.vararg_param(i),
+            false => c.params[i].clone(),
+        };
+        args.iter()
+            .enumerate()
+            .map(|(i, a)| (i, a, param(i)))
+            .find(|(_, a, p)| !self.compatible(a, p, true))
     }
 
     fn arity_mismatch(&self, c: &Cand, args: &[Expr]) -> bool {
         c.bad_type_args.is_none()
             && !(c.varargs && args.len() + 1 >= c.params.len())
             && args.len() != c.params.len()
+            && self.argument_mismatch(c, args).is_none()
     }
 
     fn compress_mismatch(&mut self, c: &Cand, args: &[Expr]) -> bool {
-        let n = c.params.len();
-        let varargs = c.varargs && args.len() + 1 >= n;
-        if c.bad_type_args.is_some() || varargs && self.syms().ecj || !varargs && args.len() != n {
+        if c.bad_type_args.is_some() {
             return false;
         }
-        let fixed = if varargs { n - 1 } else { n };
-        let Some((a, p)) = args
-            .iter()
-            .zip(&c.params[..fixed])
-            .find(|(a, p)| !self.compatible(a, p, true))
-        else {
+        let Some((i, a, p)) = self.argument_mismatch(c, args) else {
             return false;
         };
-        let text = self.conversion_text(a, p, self.source_declared(c));
+        if c.varargs
+            && (i + 1 >= c.params.len() || self.syms().ecj && args.len() + 1 >= c.params.len())
+        {
+            return false;
+        }
+        let text = self.conversion_text(a, &p, self.source_declared(c));
         let pos = self.upcast_pos.get(&a.pos).copied().unwrap_or(a.pos);
         let at = Span::new(self.cx.file, merapi_span::TextRange::empty(pos));
         self.error(messages::COMPRESSED_PROB, at, &[text.clone(), text]);
@@ -4358,7 +4367,11 @@ impl Attr<'_, '_> {
             let c = &cands[0];
             let owner = c.owner;
             let owner_ty = self.types().this_type(owner);
-            let mut numbered_tys: Vec<Type> = c.params.to_vec();
+            let params = match ecj {
+                true => c.params.to_vec(),
+                false => self.member_desc(c).1,
+            };
+            let mut numbered_tys = params.clone();
             numbered_tys.push(owner_ty.clone());
             let (required, reason, owner_shown) = self.numbered(&numbered_tys, || {
                 let required = if ecj {
@@ -4371,12 +4384,12 @@ impl Attr<'_, '_> {
                         *last = format!("{base}...");
                     }
                     shown.join(", ")
-                } else if c.params.is_empty() {
+                } else if params.is_empty() {
                     "no arguments".to_string()
                 } else if self.source_declared(c) {
-                    self.types().display_list_source(&c.params)
+                    self.types().display_list_source(&params)
                 } else {
-                    self.types().display_list(&c.params)
+                    self.types().display_list(&params)
                 };
                 let reason = format!(
                     "{}{}",
@@ -4453,17 +4466,8 @@ impl Attr<'_, '_> {
         }
         let mut details = Vec::new();
         for c in cands {
-            let owner = self.types().class_symbol(c.owner);
-            let params = if self.source_declared(c) {
-                self.types().display_list_source(&c.params)
-            } else {
-                self.types().display_list(&c.params)
-            };
-            let member = if ctor {
-                format!("{owner}({params})")
-            } else {
-                format!("{}({params})", c.name)
-            };
+            let owner = self.types().class_display(c.owner);
+            let (member, _) = self.member_desc(c);
             let reason = self.mismatch_reason(c, args);
             details.push(self.inapplicable_detail(kind, &owner, &member, &reason));
         }
@@ -4490,6 +4494,7 @@ impl Attr<'_, '_> {
                 merapi_diag::raw_reason(reason)
             )
         } else {
+            let reason = reason.replace('\n', "\n    ");
             format!("\n    {kind} {owner}.{member} is not applicable\n      ({reason})")
         }
     }

@@ -708,11 +708,7 @@ impl<'a> Types<'a> {
                         } else {
                             mi.name.to_string()
                         };
-                        let mut params = self.display_list(&mi.params);
-                        if mi.is_varargs() && params.ends_with("[]") {
-                            params.truncate(params.len() - 2);
-                            params.push_str("...");
-                        }
+                        let params = method_args(self.display_list(&mi.params), mi.is_varargs());
                         format!(
                             "{} <{}>{}({})",
                             if mi.is_constructor() {
@@ -1009,6 +1005,14 @@ impl<'a> Types<'a> {
             _ => info.simple_name.to_string(),
         }
     }
+}
+
+pub(crate) fn method_args(mut params: String, varargs: bool) -> String {
+    if varargs && params.ends_with("[]") {
+        params.truncate(params.len() - 2);
+        params.push_str("...");
+    }
+    params
 }
 
 pub(crate) fn mentions_type(t: &Type, target: &Type) -> bool {
