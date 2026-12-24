@@ -7083,6 +7083,25 @@ impl<'a, 'c> Attr<'a, 'c> {
                     let _ = self.call_args(n.args());
                     return Expr::error(pos);
                 }
+                let ecj = self.syms().ecj;
+                if !v.ty.is_reference()
+                    || matches!(v.ty, Type::Null)
+                    || ecj && matches!(v.ty, Type::Array(_))
+                {
+                    let (at, shown) = if ecj {
+                        let shown = match v.ty {
+                            Type::Null => "null".to_string(),
+                            _ => self.display(&v.ty),
+                        };
+                        let range = crate::unused::trimmed_range(o.syntax());
+                        (Span::new(self.cx.file, range), shown)
+                    } else {
+                        (self.span_of(o.syntax()), self.display(&v.ty))
+                    };
+                    self.error(messages::ENCLOSING_INSTANCE_NOT_REFERENCE, at, &[shown]);
+                    let _ = self.call_args(n.args());
+                    return Expr::error(pos);
+                }
                 Some(v)
             }
             None => None,

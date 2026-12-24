@@ -2147,19 +2147,34 @@ impl<'a> Attr<'a, '_> {
         Some(site).filter(crate::enter::needs_signature)
     }
 
+    fn enclosed_type_span(&self, ct: &ast::ClassType) -> Span {
+        let args = ct.type_arguments().filter(|_| !self.syms().ecj);
+        match args
+            .and_then(|a| crate::enter::first_token(a.syntax(), merapi_syntax::SyntaxKind::LT))
+        {
+            Some(tok) => Span::new(self.cx.file, tok.text_range()),
+            None => self.span_of(ct.syntax()),
+        }
+    }
+
     pub fn qualified_member_type(
         &mut self,
         q: &Expr,
         ct: &ast::ClassType,
         diags: &mut Vec<Diagnostic>,
     ) -> (Type, bool) {
-        let Some(owner) = self.types().erasure(&q.ty).class_id() else {
-            return (Type::Error, false);
-        };
         let Some(tok) = ct.name() else {
             return (Type::Error, false);
         };
         let name = ast::token_name(&tok).to_string();
+        let Some(owner) = self.types().erasure(&q.ty).class_id() else {
+            if let Type::Array(_) = q.ty {
+                let location = format!("class {}", self.display(&q.ty));
+                let at = self.enclosed_type_span(ct);
+                self.error(messages::CANT_RESOLVE_TYPE, at, &[name, location]);
+            }
+            return (Type::Error, false);
+        };
         let found = self.unambiguous_member_type(owner, &name, |cx| {
             if cx.syms().ecj {
                 let site = cx.types().display(&q.ty);
@@ -2178,7 +2193,7 @@ impl<'a> Attr<'a, '_> {
             let location = self.types().location(owner);
             self.error(
                 messages::CANT_RESOLVE_TYPE,
-                self.span_of(ct.syntax()),
+                self.enclosed_type_span(ct),
                 &[name, location],
             );
             return (Type::Error, false);

@@ -995,6 +995,14 @@ pub const UNDERSCORE_AS_IDENTIFIER_WARNING: MessageKey = MessageKey {
     raw: "compiler.warn.underscore.as.identifier",
 };
 
+pub const ENCLOSING_INSTANCE_NOT_REFERENCE: MessageKey = MessageKey {
+    code: "M3156",
+    merapi: "expected a reference type, found `{0}`",
+    javac: "unexpected type\n  required: reference\n  found:    {0}",
+    ecj: "Cannot use an expression of the type {0} as a valid enclosing instance",
+    raw: "compiler.err.type.found.req: {0:frag}, (compiler.misc.type.req.ref)",
+};
+
 pub const TYPE_FOUND_REQ_IDENTITY: MessageKey = MessageKey {
     code: "M2659",
     merapi: "expected an identity class type, found `{0}`",

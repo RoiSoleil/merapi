@@ -491,3 +491,44 @@ fn members_of_null_are_reported_like_ecj() {
         assert!(text.contains("1 problem (1 error)"), "{text}");
     }
 }
+
+#[test]
+fn enclosing_instances_that_are_not_references_are_reported_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let source = work.path().join("C.java");
+    for (outer, ty) in [
+        ("(null)", "null"),
+        ("(i)", "int"),
+        ("i", "int"),
+        ("(a)", "int[]"),
+    ] {
+        let line = format!("return {outer}.new I();");
+        fs::write(
+            &source,
+            format!("class C {{ class I {{}} Object m(int i, int[] a) {{\n{line}\n}} }}\n"),
+        )
+        .unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .args(["--mode=ecj", "-21", "-nowarn", "-d"])
+            .arg(work.path())
+            .arg(&source)
+            .env("JAVA_HOME", &jdk.home)
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stderr).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        let at = lines.iter().position(|l| l.trim_start() == line).unwrap();
+        let from = lines[at + 1].find('^').unwrap();
+        let to = lines[at + 1].rfind('^').unwrap();
+        assert_eq!(&lines[at][from..=to], outer);
+        assert_eq!(
+            lines[at + 2],
+            format!("Cannot use an expression of the type {ty} as a valid enclosing instance")
+        );
+        assert!(text.contains("1 problem (1 error)"), "{text}");
+    }
+}

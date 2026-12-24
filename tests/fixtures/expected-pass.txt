@@ -807,6 +807,7 @@ errors/early-reference-messages
 errors/early-super-field-javac28
 errors/encl-class-required-member-name
 errors/enclosing-class-non-denotable
+errors/enclosing-instance-not-reference
 errors/enum-constant-body-position
 errors/enum-errors
 errors/enum-label-qualified
