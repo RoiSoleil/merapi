@@ -276,3 +276,155 @@ void m(C<String> c, D d) { Optional<String> o = c.save(""); Optional<String> p =
         &[],
     );
 }
+
+#[test]
+fn exceptions_of_nested_calls_in_lambdas_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.function.*; import java.io.*;
+class T1 { interface CS<O, T extends Throwable> { O get() throws T; }
+ static <R, T extends Throwable> R attempt(CS<R, T> s) throws T { return s.get(); }
+ static <R, X extends Throwable> R re(R r, Supplier<X> s) throws X { return r; }
+ static String a() { return attempt(() -> { try { return re("a", IOException::new); } catch (Exception e) { return "c"; } }); }
+}
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; import java.io.*;
+class T4 { interface CS<O, T extends Throwable> { O get() throws T; } static <R, T extends Throwable> R attempt(CS<R, T> s) throws T { return s.get(); } static <R, X extends Throwable> R re(R r, Supplier<X> s) throws X { return r; } static <X extends Throwable> void vo(Supplier<X> s) throws X { }
+ static String a() { return attempt(() -> { try { return re("a", () -> new IOException()); } catch (Exception e) { return "c"; } }); }
+ static String b() { return attempt(() -> { try { String s = re("a", IOException::new); return s; } catch (Exception e) { return "c"; } }); }
+ static String c() { return attempt(() -> { try { vo(IOException::new); return "x"; } catch (Exception e) { return "c"; } }); }
+ static Object d() { return attempt(() -> { try { return re("a", IOException::new); } catch (IOException e) { return "c"; } }); }
+}
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; import java.io.*;
+class T5 { interface CS<O, T extends Throwable> { O get() throws T; } static <R, T extends Throwable> R attempt(CS<R, T> s) throws T { return s.get(); } static <R, X extends Throwable> R re(R r, Supplier<X> s) throws X { return r; } static <X extends Throwable> void vo(Supplier<X> s) throws X { }
+ static String a() { return attempt(() -> { try { return re("a", IOException::new); } catch (FileNotFoundException e) { return "c"; } }); }
+ static String b() { return attempt(() -> re("a", IOException::new)); }
+ static String c() { return attempt(() -> { return re("a", IOException::new); }); }
+ static String d() { return attempt(() -> { try { return re("a", IOException::new); } finally { } }); }
+}
+"#,
+        &[
+            (
+                3,
+                28,
+                r#"attempt(() -> { try { return re("a", IOException::new); } catch (FileNotFoundException e) { return "c"; } })"#,
+                r#"Unhandled exception type IOException"#,
+            ),
+            (
+                4,
+                28,
+                r#"attempt(() -> re("a", IOException::new))"#,
+                r#"Unhandled exception type IOException"#,
+            ),
+            (
+                5,
+                28,
+                r#"attempt(() -> { return re("a", IOException::new); })"#,
+                r#"Unhandled exception type IOException"#,
+            ),
+            (
+                6,
+                28,
+                r#"attempt(() -> { try { return re("a", IOException::new); } finally { } })"#,
+                r#"Unhandled exception type IOException"#,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn nested_calls_without_their_target_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.function.*;
+class T { interface X<R,E extends Exception>{ R get() throws E; }
+static <R,E extends Exception> R run(X<R,E> x) throws E { return x.get(); }
+static <R> R s(Supplier<R> x){ return x.get(); }
+public static void main(String[] a){ Function<String,Integer> f = s(() -> run(() -> x -> x.length())); System.out.println(f.apply("abc")); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*;
+class T { interface X<R,E extends Exception>{ R get() throws E; }
+static <R,E extends Exception> R run(X<R,E> x) throws E { return x.get(); }
+static <R> R s(Supplier<R> x){ return x.get(); }
+public static void main(String[] a){ Function<String,Integer> f = s(() -> run(() -> String::length)); System.out.println(f.apply("abc")); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*;
+class T { interface X<R,E extends Exception>{ R get() throws E; }
+static <R,E extends Exception> R run(X<R,E> x) throws E { return x.get(); }
+static <R> R s(Supplier<R> x){ return x.get(); }
+public static void main(String[] a){ Runnable f = s(() -> { return run(() -> { return () -> System.out.println("r"); }); }); f.run(); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*;
+class T { static <R,E extends Exception> R id(R x, Supplier<E> e) throws E { return x; }
+static <R> R s(java.util.concurrent.Callable<R> x) throws Exception { return x.call(); }
+public static void main(String[] a) throws Exception { Runnable f = s(() -> id(() -> System.out.println("r"), java.io.IOException::new)); f.run(); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*;
+class T { static <R,E extends Exception> R id(R x, Class<E> e) throws E { return x; }
+static <R> R s(java.util.concurrent.Callable<R> x) throws Exception { return x.call(); }
+public static void main(String[] a) throws Exception { Runnable f = s(() -> id(() -> System.out.println("r"), java.io.IOException.class)); f.run(); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class T { interface X<R,E extends Exception>{ R get() throws E; }
+static <R,E extends Exception> R run(X<R,E> x) throws E { return x.get(); }
+static void s(java.util.concurrent.Callable<?> x){ }
+static <R> R s2(java.util.concurrent.Callable<? extends R> x){ return null; }
+void m(){ Runnable r = s2(() -> run(() -> () -> {})); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*;import java.util.*;
+class T { static <R,E extends Exception> R id(R x, Class<E> e) throws E { return x; }
+static <R> R s(java.util.concurrent.Callable<R> x) throws Exception { return x.call(); }
+public static void main(String[] a) throws Exception { Comparator<String> f = s(() -> id((p, q) -> p.length() - q.length(), java.io.IOException.class)); System.out.println(f.compare("a","bbb")); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;import java.util.concurrent.*;
+class T { static <R,E extends Exception> R id(R x, Class<E> e) throws E { return x; }
+public static void main(String[] a) throws Exception { ExecutorService x=Executors.newSingleThreadExecutor(); Future<Runnable> f = x.submit(() -> id(() -> System.out.println("r"), java.io.IOException.class)); f.get().run(); x.shutdown(); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;import java.util.concurrent.*;
+class T { static <R,E extends Exception> R id(R x, Class<E> e) throws E { return x; }
+static <R> R s(Callable<R> x) throws Exception { return x.call(); } static <R> R s(Runnable x) { return null; }
+public static void main(String[] a) throws Exception { Runnable f = s(() -> id(() -> System.out.println("r"), java.io.IOException.class)); f.run(); } }
+"#,
+        &[],
+    );
+}

@@ -460,7 +460,7 @@ impl ArgCheck<'_, '_> {
             self.mode,
             self.warn,
         )?;
-        Ok(vec![(at, self.record_thrown(record))])
+        Ok(vec![(at, self.call_thrown(partial, record)?)])
     }
 
     pub fn complete_pending(&mut self, pending: PendingNodes<'_>) -> Result<(), MethodCheckDetail> {
@@ -480,7 +480,7 @@ impl ArgCheck<'_, '_> {
         pending: &mut PendingNodes<'d>,
     ) -> Result<Vec<Type>, MethodCheckDetail> {
         let record = self.check_nested_call(partial, req, false, pending)?;
-        Ok(self.record_thrown(record))
+        self.call_thrown(partial, record)
     }
 
     fn check_nested_call<'d>(
@@ -512,6 +512,21 @@ impl ArgCheck<'_, '_> {
                 out
             }
         }
+    }
+
+    fn call_thrown(
+        &mut self,
+        partial: &Rc<PartialCall<'_>>,
+        record: PolyRecord<'_>,
+    ) -> Result<Vec<Type>, MethodCheckDetail> {
+        let thrown = self.record_thrown(record);
+        if !self.types.ecj || !thrown.iter().any(|t| matches!(t, Type::Infer(_))) {
+            return Ok(thrown);
+        }
+        let saved = std::mem::take(self.warn);
+        let solved = self.check_statement_call(partial);
+        *self.warn = saved;
+        Ok(solved.unwrap_or(thrown))
     }
 
     pub fn check_statement_call(
