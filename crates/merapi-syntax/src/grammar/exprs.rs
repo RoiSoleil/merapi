@@ -1024,7 +1024,7 @@ fn ecj_diamond_reference(
     }
     if p.eat(COLON2) {
         if p.at(LT) {
-            type_arguments(p, false);
+            constructor_type_arguments(p);
         }
         if !p.eat(NEW_KW) {
             ident_or_error(p);
@@ -1275,7 +1275,7 @@ fn creator(p: &mut Parser<'_>) -> CompletedMarker {
     let m = p.start();
     p.bump(NEW_KW);
     if p.at(LT) {
-        type_arguments(p, false);
+        constructor_type_arguments(p);
     }
     let t = p.start();
     let restricted = if p.ecj {
@@ -1325,7 +1325,7 @@ fn class_creator_rest(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
 fn inner_creator(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
     p.bump(NEW_KW);
     if p.at(LT) {
-        type_arguments(p, false);
+        constructor_type_arguments(p);
     }
     let t = p.start();
     type_annotations(p);
@@ -1762,4 +1762,11 @@ pub(crate) fn element_value(p: &mut Parser<'_>) {
             conditional(p, Ctx::default());
         }
     }
+}
+
+fn constructor_type_arguments(p: &mut Parser<'_>) {
+    if !p.ecj && p.nth_at(1, QUESTION) {
+        p.push_error(p.nth_range(1), messages::ILLEGAL_START_OF_TYPE, vec![]);
+    }
+    type_arguments(p, false);
 }

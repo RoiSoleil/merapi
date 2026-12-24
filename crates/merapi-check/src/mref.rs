@@ -1254,6 +1254,7 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     fn mref_targs(&mut self, m: &ast::MethodRef) -> Option<Vec<Type>> {
         let ta = m.type_arguments()?;
+        self.ecj_wildcard_argument(&ta);
         let mut diags = Vec::new();
         let r = self.scope.type_args(&ta, &mut diags);
         self.diags.extend(diags);

@@ -296,6 +296,9 @@ fn type_arguments_impl(p: &mut Parser<'_>, allow_void: bool, diamond: bool) -> C
         return cm;
     }
     loop {
+        if allow_void && !p.ecj && p.at(QUESTION) {
+            p.error_here(messages::ILLEGAL_START_OF_TYPE);
+        }
         type_argument(p, allow_void);
         if !p.eat(COMMA) {
             break;

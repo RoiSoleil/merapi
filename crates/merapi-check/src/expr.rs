@@ -6675,6 +6675,21 @@ impl<'a, 'c> Attr<'a, 'c> {
             .insert(start(list.syntax()), entry);
     }
 
+    pub(crate) fn ecj_wildcard_argument(&mut self, ta: &ast::TypeArguments) -> bool {
+        if !self.syms().ecj {
+            return false;
+        }
+        let mut found = false;
+        for a in ta.args() {
+            if let ast::Type::WildcardType(w) = &a {
+                let at = Span::new(self.cx.file, crate::unused::trimmed_range(w.syntax()));
+                self.error(messages::ECJ_WILDCARD_ARGUMENT, at, &[]);
+                found = true;
+            }
+        }
+        found
+    }
+
     pub(crate) fn ctor_type_args(
         &mut self,
         node: &SyntaxNode,
@@ -6683,6 +6698,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Ok((None, Vec::new()));
         };
         let mut diags = Vec::new();
+        if self.ecj_wildcard_argument(&ta) {
+            return Err(());
+        }
         let resolved = if self.cx.sources.options.ecj.active {
             self.scope.type_args_ecj_lenient(&ta, &mut diags)
         } else {

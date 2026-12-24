@@ -1667,6 +1667,14 @@ pub const ANONYMOUS_EXTENDS_SEALED: MessageKey = MessageKey {
     raw: "compiler.err.local.classes.cant.extend.sealed: (compiler.misc.anonymous)",
 };
 
+pub const ECJ_WILDCARD_ARGUMENT: MessageKey = MessageKey {
+    code: "M3169",
+    merapi: "a wildcard is not allowed here",
+    javac: "illegal start of type",
+    ecj: "Wildcard is not allowed at this location",
+    raw: "compiler.err.illegal.start.of.type",
+};
+
 pub const TYPE_VARIABLE_AS_SUPERTYPE: MessageKey = MessageKey {
     code: "M3159",
     merapi: "a type parameter cannot be a supertype",
