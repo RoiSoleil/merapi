@@ -11,7 +11,7 @@ use crate::messages;
 use crate::resolve::Selection;
 
 impl Attr<'_, '_> {
-    fn ecj_type_ref_span(&self, tn: &ast::Type) -> merapi_span::Span {
+    pub(crate) fn ecj_type_ref_span(&self, tn: &ast::Type) -> merapi_span::Span {
         let mut span = node_span(self.cx.file, start(tn.syntax()), tn.syntax());
         if let Some(args) = tn.syntax().children().find(|n| n.kind() == TYPE_ARGUMENTS) {
             span.range = merapi_span::TextRange::new(span.range.start(), args.text_range().start());

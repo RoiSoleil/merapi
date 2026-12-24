@@ -5754,3 +5754,20 @@ void i(Iterator<? extends Number>[] l) { switch (l[0].next()) { case 1: default:
         ],
     );
 }
+
+#[test]
+fn anonymous_diamond_before_9_like_ecj() {
+    let source = r#"import java.util.*;
+class C { interface V<R> { R n(int i); } static <R> R go(V<R> v) { return null; }
+Iterator<Integer> a() { return new Iterator<>() { public boolean hasNext() { return false; } public Integer next() { return null; } }; }
+void b() { String s = go(new V<>() { public String n(int i) { return null; } }); }
+void c() { String s = go(new V<String>() { public String n(int i) { return null; } }); } }
+"#;
+    let message = "'<>' cannot be used with anonymous classes";
+    exact(
+        "8",
+        source,
+        &[(3, 36, "Iterator", message), (4, 30, "V", message)],
+    );
+    exact("9", source, &[]);
+}

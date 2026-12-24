@@ -1671,7 +1671,13 @@ impl<'a> Attr<'a, '_> {
         }
         let feature = crate::features::Feature::DiamondWithAnonymousClassCreation;
         let level = self.cx.sources.options.source;
-        if diamond && !feature.allowed_in(level) && !self.syms().ecj {
+        if diamond && !feature.allowed_in(level) {
+            if self.syms().ecj {
+                let _ = self.call_args(n.args());
+                let at = self.ecj_type_ref_span(&ast::Type::ClassType(ct.clone()));
+                self.error(messages::CANT_APPLY_DIAMOND_SOURCE, at, &[]);
+                return Expr::error(pos);
+            }
             self.diamond_source_error(&ct, &created, feature.fragment(level));
         }
         if !self.syms().ecj && self.new_wildcard_args(&ct, &created) {
