@@ -24,6 +24,7 @@ struct Lowering<'t, 'a> {
     deserialize: Vec<crate::lambda_serial::Case>,
     javac: u32,
     lambda_count: u32,
+    receiver: Option<LocalId>,
     prune_dead: bool,
     ecj: bool,
 }
@@ -332,6 +333,35 @@ impl<'t, 'a> Lowering<'t, 'a> {
                 };
                 *e = self.lambda(*l, pos, cx);
                 e.annos = annos;
+            }
+            ExprKind::Seq { first, then }
+                if self.javac < POST_ORDER_NAMES_BEFORE
+                    && matches!(&then.kind, ExprKind::Lambda(l) if l.from_method_ref)
+                    && matches!(&first.kind, ExprKind::Assign { target, .. }
+                        if matches!(target.kind, ExprKind::Local(_))) =>
+            {
+                let nothing = || Expr::new(ExprKind::Null, Type::Null, e.pos);
+                let first = std::mem::replace(&mut **first, nothing());
+                let mut lambda = std::mem::replace(&mut **then, nothing());
+                let ExprKind::Assign { target, mut value } = first.kind else {
+                    return;
+                };
+                self.expr(&mut value, cx);
+                if let ExprKind::Local(receiver) = target.kind {
+                    self.receiver = Some(receiver);
+                }
+                self.expr(&mut lambda, cx);
+                self.receiver = None;
+                if let (ExprKind::Indy(indy), ExprKind::Local(receiver)) =
+                    (&mut lambda.kind, &target.kind)
+                    && let Some(arg) = indy
+                        .args
+                        .iter_mut()
+                        .find(|a| matches!(&a.kind, ExprKind::Local(l) if l == receiver))
+                {
+                    *arg = *value;
+                }
+                *e = lambda;
             }
             ExprKind::MethodRef(_) => {
                 let pos = e.pos;
@@ -750,7 +780,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
                 disam.push_str(v.as_str());
                 disam.push('=');
             }
-            for &c in captured {
+            for &c in captured.iter().filter(|c| self.receiver != Some(**c)) {
                 disam.push_str(&cx.source_type(c).signature(model));
                 disam.push(' ');
                 disam.push_str(cx.table[c.index()].name.as_str());
@@ -773,7 +803,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
 
 const POST_ORDER_NAMES_BEFORE: u32 = 24;
 const SYNTHETIC_LAMBDA_LOCALS_SINCE: u32 = 27;
-const LOWERED_LOCALS: [&str; 5] = ["arr$", "len$", "i$", "t$", "x2"];
+const LOWERED_LOCALS: [&str; 6] = ["arr$", "len$", "i$", "t$", "x2", "rec$"];
 pub(crate) const RUNTIME_NEST_ACCESS_SINCE: u16 = 59;
 pub const LOWER_BEFORE_LAMBDAS_SINCE: u32 = 24;
 
@@ -802,6 +832,7 @@ pub fn lambda_to_method(
         deserialize: Vec::new(),
         javac,
         lambda_count: 0,
+        receiver: None,
         prune_dead: !ecj && javac >= LOWER_BEFORE_LAMBDAS_SINCE,
         ecj,
     };

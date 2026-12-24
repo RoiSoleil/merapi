@@ -293,14 +293,25 @@ fn lambda_locals_match_javac() {
     }
 }
 
-#[test]
-fn boxed_updates_match_javac() {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/boxed_updates");
+fn compare_with_every_jdk(name: &str) {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join(name);
     for jdk in jdk::discover().into_iter().filter(|jdk| jdk.feature >= 21) {
         for args in [&[][..], &["--release", "8"]] {
             let _work = compare_details(&jdk, &fixture, args);
         }
     }
+}
+
+#[test]
+fn boxed_updates_match_javac() {
+    compare_with_every_jdk("boxed_updates");
+}
+
+#[test]
+fn bound_method_references_match_javac() {
+    compare_with_every_jdk("bound_mrefs");
 }
 
 #[test]

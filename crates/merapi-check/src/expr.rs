@@ -7691,9 +7691,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             if v.is_error() {
                 return v;
             }
-            for c in components.iter().skip(1) {
-                let erased = self.types().erasure(c);
-                v = Expr::new(ExprKind::CheckCast(Box::new(v)), erased, pos);
+            let typed_like_target = matches!(v.kind, ExprKind::Seq { .. })
+                && self.cx.sources.options.javac >= crate::mref::LEGACY_MREF_LAMBDA_BEFORE;
+            if !typed_like_target {
+                for c in components.iter().skip(1) {
+                    let erased = self.types().erasure(c);
+                    v = Expr::new(ExprKind::CheckCast(Box::new(v)), erased, pos);
+                }
             }
             fn attach_cast_annos(e: &mut Expr, annos: Vec<crate::annotate::TypeAnno>) {
                 match &mut e.kind {
@@ -7701,7 +7705,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     _ => e.annos.extend(annos),
                 }
             }
-            if components.is_empty() {
+            if components.is_empty() || typed_like_target {
                 v.ty = self.mref_capture(pos, crate::mref::CAPTURE_RESULT, &target);
                 attach_cast_annos(&mut v, cast_annos);
                 return v;

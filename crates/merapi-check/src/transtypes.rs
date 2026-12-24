@@ -388,6 +388,13 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             | ExprKind::Error => {
                 self.erase_in_place(&mut e.ty);
             }
+            ExprKind::NullCheck(a) if e.literal => {
+                e.literal = false;
+                self.erase_in_place(&mut e.ty);
+                let v = boxed_take(a);
+                let v = self.expr(v, None);
+                **a = self.cast(v, e.ty.clone());
+            }
             ExprKind::NullCheck(a) | ExprKind::Guarded(a) => {
                 self.sub_erased(a);
                 self.erase_in_place(&mut e.ty);

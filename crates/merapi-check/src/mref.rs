@@ -45,7 +45,8 @@ pub(crate) enum Kind {
     ArrayClone,
 }
 
-const LEGACY_MREF_LAMBDA_BEFORE: u32 = 24;
+pub(crate) const LEGACY_MREF_LAMBDA_BEFORE: u32 = 24;
+const UNCAST_RECEIVER_SINCE: u32 = 28;
 
 #[derive(Clone)]
 pub(crate) struct Lookup {
@@ -3527,10 +3528,21 @@ impl<'a, 'c> Attr<'a, 'c> {
                 e.ty.clone()
             };
             let rec = self.synthetic_local("rec$", ty.clone(), pos);
-            let mut checked = if self.never_null(e) {
+            let mut checked = if self.never_null(e) || matches!(e.kind, ExprKind::OuterThis { .. })
+            {
                 e.clone()
             } else {
-                Expr::new(ExprKind::NullCheck(Box::new(e.clone())), e.ty.clone(), pos)
+                let checked_ty = if legacy {
+                    self.types().erasure(&e.ty)
+                } else {
+                    e.ty.clone()
+                };
+                let mut checked =
+                    Expr::new(ExprKind::NullCheck(Box::new(e.clone())), checked_ty, pos);
+                checked.literal = (LEGACY_MREF_LAMBDA_BEFORE..UNCAST_RECEIVER_SINCE)
+                    .contains(&self.cx.sources.options.javac)
+                    && matches!(checked.ty, Type::TypeVar(_));
+                checked
             };
             if legacy && !self.types().is_subtype(&checked.ty, &ty) {
                 checked = Expr::new(ExprKind::CheckCast(Box::new(checked)), ty.clone(), pos);
@@ -3734,8 +3746,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             let p = r.pos;
             if self.cx.sources.options.javac < LEGACY_MREF_LAMBDA_BEFORE {
                 let mut cloned = self.array_clone(r, pos);
-                cloned.ty = self.types().erasure(&site);
-                return cloned;
+                cloned.ty = self.syms().object_type();
+                let erased = self.types().erasure(&site);
+                return Expr::new(ExprKind::CheckCast(Box::new(cloned)), erased, pos);
             }
             let r = if self.types().is_subtype(&r.ty, &site) {
                 r
