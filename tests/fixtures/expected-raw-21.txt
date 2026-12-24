@@ -442,6 +442,7 @@ errors/annotation-element-modifiers
 errors/annotation-header-location
 errors/annotation-locals
 errors/annotation-targets
+errors/annotation-values
 errors/anon-init-exceptions
 errors/anon-init-lambda-inference
 errors/anon-init-twr-close
@@ -723,6 +724,7 @@ errors/condition-types
 errors/conditional-arg-captured-branch
 errors/conditional-arg-most-specific
 errors/conditional-branch-mismatch
+errors/conditional-poly-classification
 errors/constant-expression-super-qualified
 errors/constant-field-case-label
 errors/cyclic
@@ -920,6 +922,7 @@ errors/name-clash-two-inherited-methods
 errors/name-clash-varargs
 errors/name-clash-via-interface
 errors/names-and-throws
+errors/nested-attr
 errors/nested-call-captured-arg-bounds
 errors/nested-call-eager-capture-once
 errors/nested-call-stuck-lambda
