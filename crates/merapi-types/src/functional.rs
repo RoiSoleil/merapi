@@ -568,12 +568,31 @@ impl Types<'_> {
             .map(|d| d.method)
     }
 
+    pub fn ecj_same_inherited_params(&self, site: &Type, m1: MethodId, m2: MethodId) -> bool {
+        let base = match (site, self.erasure(site).class_id()) {
+            (Type::Captured(_), _) | (_, None) => site.clone(),
+            (_, Some(c)) => self.declared_type(c),
+        };
+        let params = |m: MethodId| {
+            if self.as_super(&base, m.class).is_some() {
+                return Some(self.erasure_all(&self.method_type(&base, m).params));
+            }
+            Some(self.erasure_all(&self.declared_method_type(m)?.params))
+        };
+        match (params(m1), params(m2)) {
+            (Some(a), Some(b)) => {
+                a.len() == b.len() && a.iter().zip(&b).all(|(x, y)| self.is_same_type(x, y))
+            }
+            _ => true,
+        }
+    }
+
     fn ecj_merged_abstract(&self, ambiguous: &[MethodId], site: &Type) -> Option<MethodId> {
         let mut order = ambiguous.to_vec();
         if order.len() > 1 {
             order.swap(0, 1);
         }
-        let same = |m| self.same_erased_params(order[0], m);
+        let same = |m| self.ecj_same_inherited_params(site, order[0], m);
         if order
             .iter()
             .any(|&m| !self.method_flags(m).contains(Flags::ABSTRACT) || !same(m))

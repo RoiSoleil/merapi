@@ -7219,3 +7219,101 @@ class S extends In{ S(C<?> q){ q.super(); } }
         &[],
     );
 }
+
+#[test]
+fn inherited_parameters_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*;import java.util.function.*;
+class C { interface Fn<A> { Object a(A a) throws Exception; }
+interface I0<V> { Object get(V k); }
+interface I1<V> { ArrayList<V> get(String k); }
+interface I2<V> { Collection<V> get(V k); }
+interface I3<V> { Object get(V k); }
+interface ZC extends I3<String>, I2<String>, I1<String>, I0<String> {}
+static void u(ZC c) throws Exception {
+for (String s : c.get("k")) {}
+} }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;import java.util.function.*;
+class C { interface Fn<A> { Object a(A a) throws Exception; }
+interface I0<V> { V get(V k); }
+interface I1<V> { V get(V k); }
+interface I2<V> { V get(String k); }
+interface I3<V> { V get(V k) throws Exception; }
+interface ZC extends I2<String>, I1<String>, I0<String>, I3<String> {}
+static void u(ZC c) throws Exception {
+c.get("k").length();
+} }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;import java.util.function.*;
+class C { interface Fn<A> { Object a(A a) throws Exception; }
+interface I0<V> { V get(String k); }
+interface I1<V> extends I0<V> { V get(V k); }
+interface I2<V> { V get(V k) throws java.io.IOException; }
+static abstract class ZC implements I0<String>, I1<String>, I2<String> {}
+static void u(ZC c) throws Exception {
+var v = c.get("k"); System.out.println(v);
+} }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;import java.util.function.*;
+class C { interface Fn<A> { Object a(A a) throws Exception; }
+interface I0<V> { int get(V k); }
+interface I1<V> { <Q> int get(V k) throws java.io.IOException; }
+interface I2 { int get(String k); }
+static abstract class ZC implements I0<String>, I1<String>, I2 {}
+static void u(ZC c) throws Exception {
+Fn<String> s = c::get;
+} }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class C { interface I0 { List g(String s); } interface I1<X> { Collection<String> g(X s); } interface I2 { ArrayList<String> g(String s); }
+interface ZC extends I0, I1<String>, I2 {} static void u(ZC c){ c.g("a").size(); }
+}
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class C { interface I0<X> { Iterable<X> g(X s); } interface I1<X> { Collection<String> g(X s); } interface I2 { List g(String s); }
+interface ZC extends I0<String>, I1<String>, I2 {} static void u(ZC c){ java.util.function.Function<String,List<String>> f=c::g; }
+}
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class C { interface I0<X> { ArrayList<String> g(String s); } interface I1<X> { List<X> g(X s); }
+interface ZC extends I0<String>, I1<String> {} static void u(ZC c){ List<String> l=c.g("a"); }
+}
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class C { interface I0 { List<?> g(String s); } interface I1<X> { Iterable<? extends String> g(X s); } interface I2<X> { List<X> g(String s); }
+interface ZC extends I0, I1<String>, I2<String> {} static void u(ZC c){ java.util.function.Function<String,List<String>> f=c::g; }
+}
+"#,
+        &[],
+    );
+}

@@ -2937,7 +2937,11 @@ impl Attr<'_, '_> {
                 if both_abstract {
                     let mut candidate = self.member_cand(site_ty, id.class, info, targs);
                     candidate.method = Some(id);
-                    if self.same_declared_erasure(&out[i], &candidate) {
+                    let same = match (self.types().mt, old_method) {
+                        (Some(mt), Some(old)) => mt.ecj_same_inherited_params(site_ty, old, id),
+                        _ => self.same_declared_erasure(&out[i], &candidate),
+                    };
+                    if same {
                         let merged = self.intersect_thrown(&out[i].thrown, &candidate.thrown);
                         let types = self.types();
                         let sub = |a: &[Type], b: &[Type]| {
