@@ -574,8 +574,12 @@ pub fn method_with<'a>(
         }
         attr.in_prologue = saved;
         if compact {
-            let end_pos = b.syntax().text_range().end();
-            let assigns = attr.component_assignments(&params, end_pos);
+            let at = if attr.syms().ecj {
+                b.syntax().text_range().end()
+            } else {
+                pos
+            };
+            let assigns = attr.component_assignments(&params, at);
             prologue.extend(assigns);
         }
         prologue.extend(implicit_super);
