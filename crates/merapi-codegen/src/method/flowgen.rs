@@ -5,8 +5,8 @@ use merapi_model::{ModuleId, PrimitiveType, Type};
 use merapi_span::{Symbol, TextSize};
 
 use super::{
-    Cond, CondOp, Conversion, EntryPoint, Env, FinData, FinKind, HandlerEntry, JumpEnv, MethodGen,
-    SwitchExprCx, width,
+    Chain, Cond, CondOp, Conversion, EntryPoint, Env, FinData, FinKind, HandlerEntry, JumpEnv,
+    MethodGen, SwitchExprCx, width,
 };
 use crate::state::{State, VT};
 
@@ -228,9 +228,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.stat_begin(pos.body_end);
         self.gen_finalizer(id);
         self.stat_begin(pos.end);
-        let mut exit = Vec::new();
+        let mut exit = Chain::default();
         if !(start.1 == end.1 && is_try) {
-            exit.extend(self.branch(Opcode::Goto));
+            exit = self.branch(Opcode::Goto);
         }
         self.end_gap(id);
         if matches!(self.fins[id].kind, FinKind::TwrClose(..)) {
@@ -286,7 +286,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.gen_finalizer(id);
                 if has_fin || i + 1 < handlers.len() {
                     self.stat_begin(pos.end);
-                    exit.extend(self.branch(Opcode::Goto));
+                    let chain = self.branch(Opcode::Goto);
+                    exit = self.merge(exit, chain);
                 }
                 self.end_gap(id);
             }
@@ -346,11 +347,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 let limit = self.open_scope();
                 let t = self.declare(r.primary, false);
                 self.store_local(t, &throwable);
-                let mut skip = Vec::new();
+                let mut skip = Chain::default();
                 if !r.non_null {
                     let ty = self.local_ty(r.var);
                     self.load_local(var, &ty);
-                    skip.extend(self.branch(Opcode::Ifnull));
+                    skip = self.branch(Opcode::Ifnull);
                 }
                 self.gen_try(
                     TryBody::Close(r, var),
@@ -525,9 +526,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         } else {
             let false_jumps = self.jump_false(&first);
             self.resolve(first.true_jumps);
-            let mut r = self.gen_cond(cond).negate();
-            let mut merged = false_jumps;
-            merged.append(&mut r.false_jumps);
+            let r = self.gen_cond(cond).negate();
+            let merged = self.merge(false_jumps, r.false_jumps);
             Cond {
                 op: r.op,
                 true_jumps: r.true_jumps,
@@ -776,7 +776,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             result,
             exit_vt,
             converted,
-            cond: cond.then(|| (Vec::new(), Vec::new())),
+            cond: cond.then(Default::default),
         });
     }
 
@@ -832,21 +832,17 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             self.pending_line = saved;
             self.reload_stash(index);
             let true_jumps = self.branch(Opcode::Goto);
-            for &l in &true_jumps {
-                self.exclude_exit(target, l);
-            }
+            self.exclude_exits(target, true_jumps);
             self.end_gaps(Some(target));
             self.resolve(false_jumps);
             self.unwind(Some(target));
             self.pending_line = saved;
             self.reload_stash(index);
             let false_jumps = self.branch(Opcode::Goto);
-            for &l in &false_jumps {
-                self.exclude_exit(target, l);
-            }
+            self.exclude_exits(target, false_jumps);
             if let Some((t, f)) = self.switch_exprs[index].cond.as_mut() {
-                t.extend(true_jumps);
-                f.extend(false_jumps);
+                *t = t.merge(true_jumps, &mut self.jumps);
+                *f = f.merge(false_jumps, &mut self.jumps);
             }
             self.end_gaps(Some(target));
             return;
@@ -962,10 +958,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             .map(|(i, (h, _))| (*h, i))
             .collect();
         let (labels, default, state_switch) = self.emit_switch(&keys, hashes.len());
-        let mut exits = Vec::new();
+        let mut exits = Chain::default();
         for (ci, (_, group)) in hashes.iter().enumerate() {
             self.bind_entry(labels[ci], &state_switch);
-            let mut done = Vec::new();
+            let mut done = Chain::default();
             for &idx in group.iter().rev() {
                 let (units, pos) = positions[idx].clone();
                 self.load_local(s, &string);
@@ -986,11 +982,13 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 let else_chain = self.branch(Opcode::Ifeq);
                 self.push_const(&Const::Int(pos), &int);
                 self.store_local(tmp, &int);
-                done.extend(self.branch(Opcode::Goto));
+                let chain = self.branch(Opcode::Goto);
+                done = self.merge(done, chain);
                 self.resolve(else_chain);
             }
             self.resolve(done);
-            exits.extend(self.branch(Opcode::Goto));
+            let chain = self.branch(Opcode::Goto);
+            exits = self.merge(exits, chain);
         }
         self.resolve(exits);
         self.bind_entry(default, &state_switch);

@@ -27,8 +27,8 @@ enum CondOp {
 
 struct Cond {
     op: CondOp,
-    true_jumps: Vec<Label>,
-    false_jumps: Vec<Label>,
+    true_jumps: Chain,
+    false_jumps: Chain,
 }
 
 impl Cond {
@@ -36,8 +36,8 @@ impl Cond {
     fn new(op: CondOp) -> Cond {
         Cond {
             op,
-            true_jumps: Vec::new(),
-            false_jumps: Vec::new(),
+            true_jumps: Chain::default(),
+            false_jumps: Chain::default(),
         }
     }
 
@@ -89,7 +89,48 @@ impl Lv {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct Chain(u32);
+
+impl Chain {
+    #[inline]
+    fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    #[inline]
+    fn head(self) -> usize {
+        self.0 as usize - 1
+    }
+
+    fn merge(self, other: Chain, jumps: &mut [PendingJump]) -> Chain {
+        if self.is_empty() {
+            return other;
+        }
+        if other.is_empty() {
+            return self;
+        }
+        let (first, mut rest) = if self.0 > other.0 {
+            (self, other)
+        } else {
+            (other, self)
+        };
+        let mut last = first.head();
+        while !rest.is_empty() {
+            let next = jumps[last].next;
+            if next.0 < rest.0 {
+                jumps[last].next = rest;
+                rest = next;
+            }
+            last = jumps[last].next.head();
+        }
+        first
+    }
+}
+
 struct PendingJump {
+    label: Label,
+    next: Chain,
     state: State,
     at: usize,
     item: usize,
@@ -104,8 +145,8 @@ struct EntryPoint {
 
 #[derive(Default)]
 struct JumpEnv {
-    breaks: Vec<Label>,
-    conts: Vec<Label>,
+    breaks: Chain,
+    conts: Chain,
     limit: usize,
 }
 
@@ -202,8 +243,8 @@ pub struct MethodGen<'a, 'u> {
     lvar: Vec<Option<VT>>,
     state: State,
     alive: bool,
-    pending: FxHashMap<Label, PendingJump>,
-    pending_jumps: Vec<Label>,
+    jumps: Vec<PendingJump>,
+    pending_jumps: Chain,
     fixed_pc: bool,
     pending_stack_map: bool,
     insns: usize,
@@ -510,7 +551,7 @@ struct SwitchExprCx {
     result: Option<(u16, Type)>,
     exit_vt: VT,
     converted: Option<Conversion>,
-    cond: Option<(Vec<Label>, Vec<Label>)>,
+    cond: Option<(Chain, Chain)>,
 }
 
 fn has_reference_result(e: &Expr) -> bool {
@@ -902,8 +943,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             lvar: Vec::new(),
             state: State::default(),
             alive: true,
-            pending: FxHashMap::default(),
-            pending_jumps: Vec::new(),
+            jumps: Vec::new(),
+            pending_jumps: Chain::default(),
             fixed_pc: true,
             pending_stack_map: false,
             insns: 0,
@@ -1692,65 +1733,66 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.frames.push((label, self.insns, locals, stack, unset));
     }
 
-    fn branch(&mut self, op: Opcode) -> Vec<Label> {
-        let mut chain = Vec::new();
-        if op == Opcode::Goto {
-            chain = std::mem::take(&mut self.pending_jumps);
-        }
-        if self.begin_op() {
-            let label = self.code.new_label();
-            let item = self.code.position();
-            let at = self.insns;
-            self.code.branch(op, label);
-            self.insns += 1;
-            self.state.pop(branch_pops(op));
-            let goto = op == Opcode::Goto;
-            self.pending.insert(
-                label,
-                PendingJump {
-                    state: self.state.clone(),
-                    at,
-                    item,
-                    goto,
-                },
-            );
-            chain.push(label);
-            self.fixed_pc = false;
-            if goto {
-                self.alive = false;
-            }
-        }
-        chain
-    }
-
-    fn resolve(&mut self, chain: Vec<Label>) {
-        if chain.is_empty() {
-            return;
-        }
-        if self.pending_jumps.is_empty() {
-            self.pending_jumps = chain;
+    fn branch(&mut self, op: Opcode) -> Chain {
+        let goto = op == Opcode::Goto;
+        let next = if goto {
+            std::mem::take(&mut self.pending_jumps)
         } else {
-            self.pending_jumps.extend(chain);
+            Chain::default()
+        };
+        if !self.begin_op() {
+            return next;
         }
-        if self.pending_jumps.len() > 1 {
-            self.pending_jumps.sort_unstable_by_key(|l| l.id());
+        let label = self.code.new_label();
+        let item = self.code.position();
+        let at = self.insns;
+        self.code.branch(op, label);
+        self.insns += 1;
+        self.state.pop(branch_pops(op));
+        self.jumps.push(PendingJump {
+            label,
+            next,
+            state: self.state.clone(),
+            at,
+            item,
+            goto,
+        });
+        self.fixed_pc = false;
+        if goto {
+            self.alive = false;
+        }
+        Chain(self.jumps.len() as u32)
+    }
+
+    #[inline]
+    fn merge(&mut self, a: Chain, b: Chain) -> Chain {
+        a.merge(b, &mut self.jumps)
+    }
+
+    #[inline]
+    fn resolve(&mut self, chain: Chain) {
+        self.pending_jumps = self.merge(self.pending_jumps, chain);
+    }
+
+    #[inline]
+    fn resolve_pending(&mut self) {
+        if !self.pending_jumps.is_empty() {
+            self.resolve_pending_now();
         }
     }
 
-    fn resolve_pending(&mut self) {
-        if self.pending_jumps.is_empty() {
-            return;
-        }
-        let chain = std::mem::take(&mut self.pending_jumps);
+    fn resolve_pending_now(&mut self) {
+        let mut chain = std::mem::take(&mut self.pending_jumps);
         let mut joined: Option<State> = None;
-        for (left, label) in chain.into_iter().enumerate().rev() {
-            let Some(jump) = self.pending.remove(&label) else {
-                continue;
-            };
+        while !chain.is_empty() {
+            let jump = &mut self.jumps[chain.head()];
+            chain = jump.next;
+            let label = jump.label;
+            let mut state = std::mem::take(&mut jump.state);
             if jump.goto && jump.at + 1 == self.insns && !self.fixed_pc {
                 self.code.remove_branch(jump.item);
                 self.insns -= 1;
-                if left == 0 {
+                if chain.is_empty() {
                     self.alive = true;
                     break;
                 }
@@ -1758,7 +1800,6 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.bind(label);
             }
             self.fixed_pc = true;
-            let mut state = jump.state;
             if self.alive {
                 self.join_state(&mut state, joined.as_ref().unwrap_or(&self.state));
             }
@@ -1770,15 +1811,13 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
     }
 
-    fn resolve_back(&mut self, mut chain: Vec<Label>, entry: EntryPoint) {
-        chain.sort_unstable_by_key(|l| l.id());
+    fn resolve_back(&mut self, mut chain: Chain, entry: EntryPoint) {
         let mut target = entry;
-        for label in chain.into_iter().rev() {
-            let Some(jump) = self.pending.remove(&label) else {
-                continue;
-            };
+        while !chain.is_empty() {
+            let jump = &self.jumps[chain.head()];
+            chain = jump.next;
             if let Some(next) = self.code.goto_target(target.item)
-                && self.code_bound(next)
+                && is_bound(&self.bound, next)
             {
                 target = EntryPoint {
                     label: next,
@@ -1787,6 +1826,14 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             }
             self.code.set_branch_target(jump.item, target.label);
             self.fixed_pc = true;
+        }
+    }
+
+    fn undefine_jumps(&mut self, mut chain: Chain, limit: usize) {
+        while !chain.is_empty() {
+            let jump = &mut self.jumps[chain.head()];
+            jump.state.undefine_from(limit);
+            chain = jump.next;
         }
     }
 
@@ -1856,26 +1903,25 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         VT::of(&self.types.common_super_class(&ty(a), &ty(b)), self.model)
     }
 
-    fn exclude_exit(&mut self, target: TargetId, label: Label) {
-        if let Some(env) = self.targets.get(&target)
-            && let Some(jump) = self.pending.get_mut(&label)
-        {
-            jump.state.undefine_from(env.limit);
+    fn exclude_exits(&mut self, target: TargetId, chain: Chain) {
+        if let Some(env) = self.targets.get(&target) {
+            self.undefine_jumps(chain, env.limit);
         }
     }
 
-    fn add_exit(&mut self, target: TargetId, chain: Vec<Label>, cont: bool) {
-        if let Some(&label) = chain.last() {
-            self.exclude_exit(target, label);
-        }
+    fn add_exit(&mut self, target: TargetId, chain: Chain, cont: bool) {
         let Some(env) = self.targets.get_mut(&target) else {
             return;
         };
-        if cont {
-            env.conts.extend(chain);
-        } else {
-            env.breaks.extend(chain);
+        if !chain.is_empty() {
+            self.jumps[chain.head()].state.undefine_from(env.limit);
         }
+        let exits = if cont {
+            &mut env.conts
+        } else {
+            &mut env.breaks
+        };
+        *exits = exits.merge(chain, &mut self.jumps);
     }
 
     fn entry_point(&mut self) -> EntryPoint {
@@ -2009,11 +2055,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     self.gen_cond(cond)
                 };
                 let else_chain = self.jump_false(&c);
-                let mut then_exit = Vec::new();
+                let mut then_exit = Chain::default();
                 if !c.is_false() {
                     self.resolve(c.true_jumps);
                     self.gen_scoped(then);
-                    then_exit.extend(self.branch(Opcode::Goto));
+                    then_exit = self.branch(Opcode::Goto);
                 }
                 match otherwise {
                     Some(o) if !else_chain.is_empty() => {
@@ -2022,8 +2068,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                         self.resolve(then_exit);
                     }
                     _ => {
-                        then_exit.extend(else_chain);
                         self.resolve(then_exit);
+                        self.resolve(else_chain);
                     }
                 }
             }
@@ -2268,24 +2314,22 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.close_scope(saved);
     }
 
-    fn jump_true(&mut self, c: &Cond) -> Vec<Label> {
-        let mut out = c.true_jumps.clone();
-        match c.op {
-            CondOp::Op(op) => out.extend(self.branch(op)),
-            CondOp::Always => out.extend(self.branch(Opcode::Goto)),
-            CondOp::Never => {}
-        }
-        out
+    fn jump_true(&mut self, c: &Cond) -> Chain {
+        let chain = match c.op {
+            CondOp::Op(op) => self.branch(op),
+            CondOp::Always => self.branch(Opcode::Goto),
+            CondOp::Never => return c.true_jumps,
+        };
+        self.merge(c.true_jumps, chain)
     }
 
-    fn jump_false(&mut self, c: &Cond) -> Vec<Label> {
-        let mut out = c.false_jumps.clone();
-        match c.op {
-            CondOp::Op(op) => out.extend(self.branch(op.negate().unwrap_or(op))),
-            CondOp::Never => out.extend(self.branch(Opcode::Goto)),
-            CondOp::Always => {}
-        }
-        out
+    fn jump_false(&mut self, c: &Cond) -> Chain {
+        let chain = match c.op {
+            CondOp::Op(op) => self.branch(op.negate().unwrap_or(op)),
+            CondOp::Never => self.branch(Opcode::Goto),
+            CondOp::Always => return c.false_jumps,
+        };
+        self.merge(c.false_jumps, chain)
     }
 
     fn constant_cond(&mut self, e: &'u Expr) -> Cond {
@@ -2335,9 +2379,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 }
                 let false_jumps = self.jump_false(&l);
                 self.resolve(l.true_jumps);
-                let mut r = self.gen_cond(b);
-                let mut merged = false_jumps;
-                merged.append(&mut r.false_jumps);
+                let r = self.gen_cond(b);
+                let merged = self.merge(false_jumps, r.false_jumps);
                 Cond {
                     op: r.op,
                     true_jumps: r.true_jumps,
@@ -2351,9 +2394,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 }
                 let true_jumps = self.jump_true(&l);
                 self.resolve(l.false_jumps);
-                let mut r = self.gen_cond(b);
-                let mut merged = true_jumps;
-                merged.append(&mut r.true_jumps);
+                let r = self.gen_cond(b);
+                let merged = self.merge(true_jumps, r.true_jumps);
                 Cond {
                     op: r.op,
                     true_jumps: merged,
@@ -2412,17 +2454,15 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 let second_jumps = self.jump_false(&c);
                 self.resolve(c.true_jumps);
                 let first = self.gen_cond(then);
-                let mut false_jumps = self.jump_false(&first);
+                let false_jumps = self.jump_false(&first);
                 self.resolve(first.true_jumps);
-                let mut true_jumps = self.branch(Opcode::Goto);
+                let true_jumps = self.branch(Opcode::Goto);
                 self.resolve(second_jumps);
-                let mut second = self.gen_cond(otherwise);
-                true_jumps.append(&mut second.true_jumps);
-                false_jumps.append(&mut second.false_jumps);
+                let second = self.gen_cond(otherwise);
                 Cond {
                     op: second.op,
-                    true_jumps,
-                    false_jumps,
+                    true_jumps: self.merge(true_jumps, second.true_jumps),
+                    false_jumps: self.merge(false_jumps, second.false_jumps),
                 }
             }
             ExprKind::Switch(sw) => {
@@ -2451,11 +2491,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 }
                 let c = self.gen_cond(expr);
                 let bound = limit.0 as usize;
-                for l in c.true_jumps.iter().chain(c.false_jumps.iter()) {
-                    if let Some(jump) = self.pending.get_mut(l) {
-                        jump.state.undefine_from(bound);
-                    }
-                }
+                self.undefine_jumps(c.true_jumps, bound);
+                self.undefine_jumps(c.false_jumps, bound);
                 self.close_scope(limit);
                 c
             }
@@ -2486,11 +2523,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
 
     fn load_cond(&mut self, c: Cond) {
         let false_chain = self.jump_false(&c);
-        let mut true_chain = Vec::new();
+        let mut true_chain = Chain::default();
         if !c.is_false() {
             self.resolve(c.true_jumps);
             self.op(Opcode::Iconst1, 0, Some(VT::Int));
-            true_chain.extend(self.branch(Opcode::Goto));
+            true_chain = self.branch(Opcode::Goto);
         }
         if !false_chain.is_empty() {
             self.resolve(false_chain);
@@ -3479,7 +3516,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.stat_begin(cond.pos);
         let c = self.lowered_cond(cond, then, otherwise);
         let else_chain = self.jump_false(&c);
-        let mut then_exit = Vec::new();
+        let mut then_exit = Chain::default();
         let vt = match converted {
             Some(c) => self.vt(&Type::Primitive(c.to)),
             None => self.vt(ty),
@@ -3489,7 +3526,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             self.stat_begin(then.pos);
             self.gen_result(then, converted);
             self.force_stack_top(&vt);
-            then_exit.extend(self.branch(Opcode::Goto));
+            then_exit = self.branch(Opcode::Goto);
         }
         if !else_chain.is_empty() {
             self.resolve(else_chain);
