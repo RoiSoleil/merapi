@@ -1441,10 +1441,15 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     #[inline]
     fn mark_bound(&mut self, label: Label) {
         let i = label.id() as usize;
-        if self.bound.len() <= i {
+        let position = self.code.position() as u32;
+        if self.bound.len() == i {
+            self.bound.push(position);
+            return;
+        }
+        if self.bound.len() < i {
             self.bound.resize(i + 1, u32::MAX);
         }
-        self.bound[i] = self.code.position() as u32;
+        self.bound[i] = position;
     }
 
     #[inline]
@@ -1579,11 +1584,17 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.code.bind(label);
     }
 
-    #[inline]
+    #[inline(always)]
     fn begin_op(&mut self) -> bool {
-        if !self.pending_jumps.is_empty() {
-            self.resolve_pending();
+        if self.pending_line.is_none() && !self.pending_stack_map && self.pending_jumps.is_empty() {
+            return self.alive;
         }
+        self.begin_op_slow()
+    }
+
+    #[inline(never)]
+    fn begin_op_slow(&mut self) -> bool {
+        self.resolve_pending();
         if !self.alive {
             return false;
         }
