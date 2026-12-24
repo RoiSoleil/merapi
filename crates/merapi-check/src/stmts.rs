@@ -243,8 +243,27 @@ impl Attr<'_, '_> {
                     let at = node_span(self.cx.file, pos, &rnode);
                     self.lint_resource_close(&ty, at);
                 }
+                let closeable = self
+                    .types()
+                    .erasure(&ty)
+                    .class_id()
+                    .is_some_and(|c| self.types().is_subclass(c, self.syms().auto_closeable));
+                if !declared && !closeable && !matches!(ty, Type::Error) {
+                    let target = Type::class(self.syms().auto_closeable);
+                    self.locals[var.index()].ty = target;
+                }
                 let (close_kind, close, close_thrown) = match self.close_method(&ty, pos) {
-                    Some(c) => c,
+                    Some(c) if closeable => c,
+                    Some((_, _, thrown)) => (
+                        InvokeKind::Interface,
+                        MemberRef {
+                            owner: self.syms().auto_closeable,
+                            name: Symbol::intern("close"),
+                            descriptor: Symbol::intern("()V"),
+                            owner_is_interface: true,
+                        },
+                        thrown,
+                    ),
                     None => (
                         InvokeKind::Interface,
                         MemberRef {

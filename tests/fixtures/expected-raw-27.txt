@@ -424,6 +424,7 @@ basic/throws-own-class
 basic/try-catch
 basic/try-finally
 basic/try-with-resources
+basic/try-with-type-variable-resources
 basic/twr-captured-resource
 basic/type-annotation-values-see-fields
 basic/type-annotations

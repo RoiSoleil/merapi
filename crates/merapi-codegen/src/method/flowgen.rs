@@ -393,6 +393,18 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     fn gen_close(&mut self, r: &'u Resource, slot: u16) {
         let ty = self.local_ty(r.var);
         self.load_local(slot, &ty);
+        let closeable = ty
+            .erasure(self.model)
+            .class_id()
+            .is_none_or(|c| self.model.is_subclass(c, r.close.owner).unwrap_or(true));
+        if !closeable {
+            let owner = Type::class(r.close.owner);
+            let c = self
+                .pool
+                .class(self.model.class_name(r.close.owner).as_str());
+            let vt = self.vt(&owner);
+            self.op_const(Opcode::Checkcast, c, 1, Some(vt));
+        }
         let i = self.member_ref(&r.close, false);
         match r.close_kind {
             InvokeKind::Interface => {
