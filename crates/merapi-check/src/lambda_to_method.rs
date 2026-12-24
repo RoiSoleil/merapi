@@ -6,6 +6,8 @@ use crate::ir::*;
 use crate::types::Types;
 use crate::walk::{Part, PartMut};
 
+pub type OwnedClass = (merapi_model::ClassId, Symbol, Symbol);
+
 #[derive(Clone)]
 struct OwnerInfo {
     component: &'static str,
@@ -27,6 +29,7 @@ struct Lowering<'t, 'a> {
     receiver: Option<LocalId>,
     prune_dead: bool,
     ecj: bool,
+    owned: Option<Vec<OwnedClass>>,
 }
 
 struct Ctx<'v> {
@@ -672,6 +675,15 @@ impl<'t, 'a> Lowering<'t, 'a> {
         for (i, anno) in lambda_annos {
             param_annos.push((i, anno));
         }
+        if self.owned.is_some() {
+            let mut classes = Vec::new();
+            for s in &body.stmts {
+                self.class_defs().class_defs_in_stmt(s, &mut classes);
+            }
+            if let Some(owned) = &mut self.owned {
+                owned.extend(classes.into_iter().map(|c| (c, name, descriptor)));
+            }
+        }
         let method = MethodUnit {
             name,
             descriptor,
@@ -850,10 +862,10 @@ pub fn lambda_to_method(
     major_version: u16,
     javac: u32,
     ecj: bool,
-) {
+) -> Vec<OwnedClass> {
     crate::types::clear_captures();
     if !unit_has_functional(unit) {
-        return;
+        return Vec::new();
     }
     if !ecj && (LOWER_BEFORE_LAMBDAS_SINCE..SYNTHETIC_LAMBDA_LOCALS_SINCE).contains(&javac) {
         crate::lowered_names::name_lowered_locals(unit);
@@ -872,7 +884,9 @@ pub fn lambda_to_method(
         receiver: None,
         prune_dead: !ecj && javac >= LOWER_BEFORE_LAMBDAS_SINCE,
         ecj,
+        owned: None,
     };
+    let mut owned = Vec::new();
     let class_strict = unit.flags.contains(Flags::STRICT);
     let mut order: Vec<(TextSize, bool, usize)> = Vec::new();
     for (i, m) in unit.methods.iter().enumerate() {
@@ -885,6 +899,14 @@ pub fn lambda_to_method(
         order.push((pos, true, i));
     }
     order.sort_by_key(|(p, _, _)| *p);
+    let instance_signature = (!ecj && javac < LOWER_BEFORE_LAMBDAS_SINCE)
+        .then(|| {
+            let info = types.model.complete(unit.class).ok()?;
+            let ctor = info.methods.iter().rev().find(|m| m.is_constructor())?;
+            let params = ctor.params.iter().map(|p| p.signature(types.model));
+            Some(format!("({})V", params.collect::<String>()))
+        })
+        .flatten();
     for (_, is_init, i) in order {
         if is_init {
             let is_static = unit.initializers[i].is_static();
@@ -900,7 +922,10 @@ pub fn lambda_to_method(
             let owner = OwnerInfo {
                 component: if is_static { "static" } else { "new" },
                 name: Symbol::intern(if is_static { "<clinit>" } else { "<init>" }),
-                signature: "()V".to_string(),
+                signature: instance_signature
+                    .as_ref()
+                    .filter(|_| !is_static)
+                    .map_or_else(|| "()V".to_string(), Clone::clone),
                 strict: class_strict,
             };
             let owner = match (&*init, unit.nest.local_name) {
@@ -942,7 +967,14 @@ pub fn lambda_to_method(
                         proxies: init_proxies.clone(),
                         source_types: FxHashMap::default(),
                     };
+                    if unit.nest.local_name.is_some() && !ecj && javac < LOWER_BEFORE_LAMBDAS_SINCE
+                    {
+                        low.owned = Some(std::mem::take(&mut owned));
+                    }
                     low.expr(value, &mut cx);
+                    if let Some(classes) = low.owned.take() {
+                        owned = classes;
+                    }
                 }
                 Initializer::Block { locals, body, .. } => {
                     let mut cx = Ctx {
@@ -953,8 +985,24 @@ pub fn lambda_to_method(
                         proxies: init_proxies,
                         source_types: FxHashMap::default(),
                     };
+                    let anonymous = unit.nest.local_name.is_some_and(|n| n.as_str().is_empty());
+                    let ctor = match !ecj && javac < LOWER_BEFORE_LAMBDAS_SINCE && anonymous {
+                        false => None,
+                        true if is_static => {
+                            Some((Symbol::intern("<clinit>"), Symbol::intern("()V")))
+                        }
+                        true => unit
+                            .methods
+                            .iter()
+                            .find(|m| matches!(m.kind, MethodKind::Constructor { .. }))
+                            .map(|m| (m.name, m.descriptor)),
+                    };
+                    low.owned = ctor.is_some().then(Vec::new);
                     for s in body.stmts.iter_mut() {
                         low.stmt(s, &mut cx);
+                    }
+                    if let (Some(classes), Some((name, descriptor))) = (low.owned.take(), ctor) {
+                        owned.extend(classes.into_iter().map(|(c, _, _)| (c, name, descriptor)));
                     }
                 }
             }
@@ -1011,6 +1059,7 @@ pub fn lambda_to_method(
         unit.methods.len()
     };
     unit.methods.splice(at..at, added);
+    owned
 }
 
 fn unit_has_functional(unit: &ClassUnit) -> bool {

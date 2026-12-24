@@ -3128,14 +3128,24 @@ fn attempt(
             merapi_check::lower_nest(&model, units, major_version, jdk, options.ecj.is_some())
         });
         nests.par_iter_mut().for_each(|units| {
+            let mut owned = Vec::new();
             for unit in units.iter_mut() {
-                merapi_check::lambda_to_method::lambda_to_method(
+                owned.extend(merapi_check::lambda_to_method::lambda_to_method(
                     &types,
                     unit,
                     major_version,
                     jdk,
                     options.ecj.is_some(),
-                );
+                ));
+            }
+            for (class, name, descriptor) in owned {
+                if let Some((_, method @ None)) = units
+                    .iter_mut()
+                    .find(|u| u.class == class)
+                    .and_then(|u| u.nest.enclosing_method.as_mut())
+                {
+                    *method = Some((name, descriptor));
+                }
             }
         });
         nests
