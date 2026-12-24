@@ -27585,3 +27585,42 @@ Recursive constructor invocation Rd<T>(T)
 "#,
     );
 }
+
+#[test]
+fn public_types_and_duplicate_fields_read_like_ecj() {
+    ecj_exact_release(
+        r#"public interface Oth<E extends Throwable> { int f(); }
+class Pe<T> { int dup = 1; int dup = 2; class In { int q; String q; } }
+"#,
+        "21",
+        &["-nowarn"],
+        r#"----------
+1. ERROR in T.java (at line 1)
+	public interface Oth<E extends Throwable> { int f(); }
+	                 ^^^
+The public type Oth must be defined in its own file
+----------
+2. ERROR in T.java (at line 2)
+	class Pe<T> { int dup = 1; int dup = 2; class In { int q; String q; } }
+	                  ^^^
+Duplicate field Pe<T>.dup
+----------
+3. ERROR in T.java (at line 2)
+	class Pe<T> { int dup = 1; int dup = 2; class In { int q; String q; } }
+	                               ^^^
+Duplicate field Pe<T>.dup
+----------
+4. ERROR in T.java (at line 2)
+	class Pe<T> { int dup = 1; int dup = 2; class In { int q; String q; } }
+	                                                       ^
+Duplicate field Pe<T>.In.q
+----------
+5. ERROR in T.java (at line 2)
+	class Pe<T> { int dup = 1; int dup = 2; class In { int q; String q; } }
+	                                                                 ^
+Duplicate field Pe<T>.In.q
+----------
+5 problems (5 errors)
+"#,
+    );
+}

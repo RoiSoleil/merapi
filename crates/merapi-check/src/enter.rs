@@ -2105,7 +2105,10 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                         Diagnostic::error(messages::CLASS_PUBLIC_IN_FILE)
                             .arg(kind)
                             .arg(simple.clone())
-                            .at(decl_span),
+                            .at(match decl_name(&decl) {
+                                Some(name) if options.ecj.active => token_span(unit.file, &name),
+                                _ => decl_span,
+                            }),
                     );
                 }
             }
@@ -5325,7 +5328,10 @@ impl Sources {
                     Diagnostic::error(messages::ALREADY_DEFINED_FIELD)
                         .arg(name.as_str())
                         .arg(kind)
-                        .arg(class.simple_name.as_str())
+                        .arg(match self.options.ecj.active {
+                            true => self.ecj_short_readable(model, index, true),
+                            false => class.simple_name.to_string(),
+                        })
                         .at(at),
                 );
             }
