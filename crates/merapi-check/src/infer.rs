@@ -1618,6 +1618,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                     } else {
                         refs[Self::ecj_best_guess(&refs, &arg_tys)].clone()
                     };
+                    if closest.params.iter().any(|p| matches!(p, Type::Error)) {
+                        self.ecj_missing_parameter(&closest, cargs, name, ctor, at, ecj_decl_name);
+                        self.ecj_resolve_functional_args(&closest, cargs);
+                        self.finish_failed_call(None, false, cargs);
+                        return Outcome::Failed;
+                    }
                     let mark = self.diags.len();
                     let resolved = self.ecj_resolve_functional_args(&closest, cargs);
                     let secondary = self.diags.split_off(mark);
@@ -1999,7 +2005,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         else {
             return;
         };
-        let owner = self.types().class_symbol(cand.owner);
+        let owner = self.ecj_short_type(&self.types().this_type(cand.owner));
         if ctor {
             let args = [owner, params, missing];
             self.error(messages::MISSING_TYPE_IN_CONSTRUCTOR, at, &args);
@@ -2293,9 +2299,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 _ => continue,
             }
             let mark = self.diags.len();
+            self.ecj_missing_formal = matches!(formal, Type::Error);
             self.expected = Some(formal.clone());
             let e = self.value(node);
             self.expected = None;
+            self.ecj_missing_formal = false;
             resolved[i] = !self.has_errors_since(mark)
                 && self.ecj_tested_lambda(cand, cargs, i, &formal)
                 && !e.is_error()
@@ -2439,9 +2447,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.expr_targeted(&node, &formal)
             } else {
                 self.expected = Some(formal);
+                self.ecj_missing_formal = matches!(cand.params.get(i), Some(Type::Error));
                 self.ecj_plain_call = self.syms().ecj && self.method_tvars(cand.method).is_empty();
                 let e = self.value(&node);
                 self.expected = None;
+                self.ecj_missing_formal = false;
                 self.ecj_plain_call = false;
                 e
             };

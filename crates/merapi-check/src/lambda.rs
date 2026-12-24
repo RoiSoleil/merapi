@@ -1410,6 +1410,17 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    pub(crate) fn ecj_missing_target(&mut self, node: &merapi_syntax::SyntaxNode) -> bool {
+        let formal = std::mem::take(&mut self.ecj_missing_formal);
+        let parent = node.ancestors().skip(1).find(|a| a.kind() != PAREN_EXPR);
+        self.syms().ecj
+            && !self.speculative
+            && (formal
+                || self.lambda.is_none()
+                    && parent
+                        .is_some_and(|p| matches!(p.kind(), VARIABLE_DECLARATOR | RETURN_STMT)))
+    }
+
     pub fn lambda_expr(&mut self, l: &ast::LambdaExpr, pt: Option<Type>) -> Expr {
         let argument = std::mem::replace(&mut self.lambda_is_argument, false);
         let e = self.lambda_expr_in(l, pt, argument);
@@ -1522,7 +1533,16 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::error(pos);
         }
         let pt = match pt {
-            Some(Type::Error) => return self.recover_lambda(l),
+            Some(Type::Error) => {
+                if self.ecj_missing_target(l.syntax()) {
+                    self.functional_error(
+                        at_target,
+                        "",
+                        "The target type of this expression must be a functional interface",
+                    );
+                }
+                return self.recover_lambda(l);
+            }
             Some(t) if self.speculative => return Expr::new(ExprKind::Error, t, pos),
             Some(t) => t,
             None => {

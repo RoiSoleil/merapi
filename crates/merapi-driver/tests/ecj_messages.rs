@@ -27316,3 +27316,125 @@ Implicit super constructor Gen<String>() is undefined for default constructor. M
 "#,
     );
 }
+
+#[test]
+fn functional_arguments_of_missing_types_read_like_ecj() {
+    ecj_exact_release(
+        r#"class T<T> {
+ void j(FooX f, FooX<String> h) { } void j2(FooX f) { }
+ void k() { j(x -> x, y -> y); j2(x -> x); j2(String::length); j2(() -> { }); j2((String x) -> { }); j2("a"); }
+ void l() { FooX f = x -> x; FooX g = String::length; } FooX m() { return x -> x; }
+}
+"#,
+        "21",
+        &["-nowarn"],
+        r#"----------
+1. ERROR in T.java (at line 2)
+	void j(FooX f, FooX<String> h) { } void j2(FooX f) { }
+	       ^^^^
+FooX cannot be resolved to a type
+----------
+2. ERROR in T.java (at line 2)
+	void j(FooX f, FooX<String> h) { } void j2(FooX f) { }
+	               ^^^^
+FooX cannot be resolved to a type
+----------
+3. ERROR in T.java (at line 2)
+	void j(FooX f, FooX<String> h) { } void j2(FooX f) { }
+	                                           ^^^^
+FooX cannot be resolved to a type
+----------
+4. ERROR in T.java (at line 3)
+	void k() { j(x -> x, y -> y); j2(x -> x); j2(String::length); j2(() -> { }); j2((String x) -> { }); j2("a"); }
+	           ^
+The method j(FooX, FooX<String>) from the type T<T> refers to the missing type FooX
+----------
+5. ERROR in T.java (at line 3)
+	void k() { j(x -> x, y -> y); j2(x -> x); j2(String::length); j2(() -> { }); j2((String x) -> { }); j2("a"); }
+	             ^^^^^^
+The target type of this expression must be a functional interface
+----------
+6. ERROR in T.java (at line 3)
+	void k() { j(x -> x, y -> y); j2(x -> x); j2(String::length); j2(() -> { }); j2((String x) -> { }); j2("a"); }
+	                     ^^^^^^
+The target type of this expression must be a functional interface
+----------
+7. ERROR in T.java (at line 3)
+	void k() { j(x -> x, y -> y); j2(x -> x); j2(String::length); j2(() -> { }); j2((String x) -> { }); j2("a"); }
+	                              ^^
+The method j2(FooX) from the type T<T> refers to the missing type FooX
+----------
+8. ERROR in T.java (at line 3)
+	void k() { j(x -> x, y -> y); j2(x -> x); j2(String::length); j2(() -> { }); j2((String x) -> { }); j2("a"); }
+	                                 ^^^^^^
+The target type of this expression must be a functional interface
+----------
+9. ERROR in T.java (at line 3)
+	void k() { j(x -> x, y -> y); j2(x -> x); j2(String::length); j2(() -> { }); j2((String x) -> { }); j2("a"); }
+	                                          ^^
+The method j2(FooX) from the type T<T> refers to the missing type FooX
+----------
+10. ERROR in T.java (at line 3)
+	void k() { j(x -> x, y -> y); j2(x -> x); j2(String::length); j2(() -> { }); j2((String x) -> { }); j2("a"); }
+	                                             ^^^^^^^^^^^^^^
+The target type of this expression must be a functional interface
+----------
+11. ERROR in T.java (at line 3)
+	void k() { j(x -> x, y -> y); j2(x -> x); j2(String::length); j2(() -> { }); j2((String x) -> { }); j2("a"); }
+	                                                              ^^
+The method j2(FooX) from the type T<T> refers to the missing type FooX
+----------
+12. ERROR in T.java (at line 3)
+	void k() { j(x -> x, y -> y); j2(x -> x); j2(String::length); j2(() -> { }); j2((String x) -> { }); j2("a"); }
+	                                                                 ^^^^^
+The target type of this expression must be a functional interface
+----------
+13. ERROR in T.java (at line 3)
+	void k() { j(x -> x, y -> y); j2(x -> x); j2(String::length); j2(() -> { }); j2((String x) -> { }); j2("a"); }
+	                                                                             ^^
+The method j2(FooX) from the type T<T> refers to the missing type FooX
+----------
+14. ERROR in T.java (at line 3)
+	void k() { j(x -> x, y -> y); j2(x -> x); j2(String::length); j2(() -> { }); j2((String x) -> { }); j2("a"); }
+	                                                                                ^^^^^^^^^^^^^
+The target type of this expression must be a functional interface
+----------
+15. ERROR in T.java (at line 3)
+	void k() { j(x -> x, y -> y); j2(x -> x); j2(String::length); j2(() -> { }); j2((String x) -> { }); j2("a"); }
+	                                                                                                    ^^
+The method j2(FooX) from the type T<T> refers to the missing type FooX
+----------
+16. ERROR in T.java (at line 4)
+	void l() { FooX f = x -> x; FooX g = String::length; } FooX m() { return x -> x; }
+	           ^^^^
+FooX cannot be resolved to a type
+----------
+17. ERROR in T.java (at line 4)
+	void l() { FooX f = x -> x; FooX g = String::length; } FooX m() { return x -> x; }
+	                    ^^^^^^
+The target type of this expression must be a functional interface
+----------
+18. ERROR in T.java (at line 4)
+	void l() { FooX f = x -> x; FooX g = String::length; } FooX m() { return x -> x; }
+	                            ^^^^
+FooX cannot be resolved to a type
+----------
+19. ERROR in T.java (at line 4)
+	void l() { FooX f = x -> x; FooX g = String::length; } FooX m() { return x -> x; }
+	                                     ^^^^^^^^^^^^^^
+The target type of this expression must be a functional interface
+----------
+20. ERROR in T.java (at line 4)
+	void l() { FooX f = x -> x; FooX g = String::length; } FooX m() { return x -> x; }
+	                                                       ^^^^
+FooX cannot be resolved to a type
+----------
+21. ERROR in T.java (at line 4)
+	void l() { FooX f = x -> x; FooX g = String::length; } FooX m() { return x -> x; }
+	                                                                         ^^^^^^
+The target type of this expression must be a functional interface
+----------
+21 problems (21 errors)
+"#,
+    );
+}

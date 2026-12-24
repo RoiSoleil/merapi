@@ -2268,7 +2268,16 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.cx.mref_unchecked.borrow_mut().remove(&u32::from(pos));
         }
         let pt = match pt {
-            Some(Type::Error) => return Expr::error(pos),
+            Some(Type::Error) => {
+                if self.ecj_missing_target(node) {
+                    self.functional_error(
+                        at,
+                        "",
+                        "The target type of this expression must be a functional interface",
+                    );
+                }
+                return Expr::error(pos);
+            }
             Some(t)
                 if !self.cx.sources.options.ecj.active
                     && crate::enter::is_erroneous_type(self.model(), &t) =>
