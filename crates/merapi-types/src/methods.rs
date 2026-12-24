@@ -717,6 +717,9 @@ impl Types<'_> {
         if !self.is_subtype(&r1.ret, &self.erasure(r2res)) {
             return false;
         }
+        if require_raw_fallback && !r1.is_generic() && r2.is_generic() {
+            return true;
+        }
         if require_raw_fallback && !self.is_raw(&r1.ret) {
             return false;
         }

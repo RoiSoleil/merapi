@@ -40,6 +40,50 @@ fn check(source: &str, expected: &[(usize, &str)]) {
     }
 }
 
+fn exact(release: &str, source: &str, expected: &[(usize, usize, &str, &str)]) {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let path = work.path().join("C.java");
+    fs::write(&path, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .arg("--mode=ecj")
+        .arg(format!("-{release}"))
+        .args(["-nowarn", "-proc:none", "-d"])
+        .arg(work.path())
+        .arg(&path)
+        .env("JAVA_HOME", &jdk.home)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stderr).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    let mut found = Vec::new();
+    for (i, l) in lines.iter().enumerate() {
+        let Some((_, at)) = l.split_once(" (at line ") else {
+            continue;
+        };
+        let caret = lines[i + 2];
+        let start = caret.find('^').unwrap();
+        let problem = (
+            at.trim_end_matches(')').parse::<usize>().unwrap(),
+            start,
+            &lines[i + 1][start..caret.len()],
+            lines[i + 3],
+        );
+        if !found.contains(&problem) {
+            found.push(problem);
+        }
+    }
+    assert_eq!(found, expected, "{source}{text}");
+    assert_eq!(
+        output.status.success(),
+        expected.is_empty(),
+        "{source}{text}"
+    );
+}
+
 #[test]
 fn static_member_of_a_parameterized_type_like_ecj() {
     check(
@@ -199,5 +243,36 @@ fn throws_of_a_compact_constructor_is_reported_once() {
     check(
         "record C() {\n public C throws Exception { }\n}\n",
         &[(2, "")],
+    );
+}
+
+#[test]
+fn overrides_of_generic_methods_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*;
+class R1 { interface C<T> { <S extends T> Optional<S> save(S s); <S extends T> S one(S s); <S extends T> List<S> all(List<S> l); }
+interface D extends C<String> { Optional<String> save(String a); String one(String s); List<String> all(List l); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class R2 { interface C<T> { <S extends T> Optional<S> save(S s); }
+interface D extends C<String> { Optional<Integer> save(String a); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class R3 { interface C<T> { <S extends T> Optional<S> save(S s); }
+static class D implements C<String> { public Optional<String> save(String a) { return null; } }
+static class E implements C<String> { public Optional save(String a) { return null; } }
+interface F { <S> Set<S> f(S s); } static class G implements F { public HashSet<Object> f(Object s) { return null; } }
+void m(C<String> c, D d) { Optional<String> o = c.save(""); Optional<String> p = d.save(""); } }
+"#,
+        &[],
     );
 }
