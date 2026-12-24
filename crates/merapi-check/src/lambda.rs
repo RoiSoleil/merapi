@@ -335,7 +335,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                                     FunctionalInstError::WrongNumberArgs => {
                                         Err(self.wrong_arity(pt))
                                     }
-                                    FunctionalInstError::NoSuitableInstance => Err(format!(
+                                    FunctionalInstError::NoSuitableInstance
+                                    | FunctionalInstError::IllFormed => Err(format!(
                                         "cannot infer functional interface descriptor for {}",
                                         self.display_target(pt)
                                     )),
@@ -560,6 +561,28 @@ impl<'a, 'c> Attr<'a, 'c> {
             has_bridges: !all_bridges.is_empty(),
             alt,
         }
+    }
+
+    pub(crate) fn ecj_ill_formed_target(
+        &mut self,
+        pt: &Type,
+        explicit: Option<&[Type]>,
+        at: merapi_span::Span,
+    ) -> bool {
+        let ill = self.syms().ecj
+            && !self.speculative
+            && self
+                .types()
+                .mt
+                .is_some_and(|mt| mt.ecj_ill_formed_target(pt, explicit));
+        if ill {
+            self.functional_error(
+                at,
+                "",
+                "The target type of this expression is not a well formed parameterized type due to bound(s) mismatch",
+            );
+        }
+        ill
     }
 
     pub(crate) fn functional_error(&mut self, at: merapi_span::Span, fragment: &str, ecj: &str) {
@@ -1480,6 +1503,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.deprecated_no_effect(p.modifiers().as_ref(), at);
                 }
             }
+        }
+        if self.ecj_ill_formed_target(&pt, explicit.as_deref(), at_target) {
+            return self.recover_lambda(l);
         }
         let info = match self.target_info(&pt, explicit.as_deref(), true) {
             Ok(i) => i,

@@ -32,6 +32,7 @@ pub(crate) struct DescriptorCache {
 pub enum FunctionalInstError {
     WrongNumberArgs,
     NoSuitableInstance,
+    IllFormed,
 }
 
 impl Types<'_> {
@@ -57,7 +58,10 @@ impl Types<'_> {
         let from: Vec<Type> = tvars.iter().map(|&v| Type::TypeVar(v)).collect();
         let to: Vec<Type> = ivars.iter().map(|&v| Type::Infer(v)).collect();
         for (i, &tv) in tvars.iter().enumerate() {
-            let bounds = self.subst_type_var_bounds(tv, &from, &to);
+            let bounds = match self.ecj {
+                true => vec![self.object_type()],
+                false => self.subst_type_var_bounds(tv, &from, &to),
+            };
             ic.add_var(
                 self,
                 ivars[i],
@@ -92,9 +96,61 @@ impl Types<'_> {
         }
         let owntype = Type::parameterized(class, args, ct.outer.clone());
         if !self.is_well_formed_class(&owntype) {
-            return Err(FunctionalInstError::NoSuitableInstance);
+            return Err(match self.ecj {
+                true => FunctionalInstError::IllFormed,
+                false => FunctionalInstError::NoSuitableInstance,
+            });
         }
         Ok(owntype)
+    }
+
+    pub fn ecj_ill_formed_target(&self, target: &Type, params: Option<&[Type]>) -> bool {
+        let wild = |t: &Type| match t {
+            Type::Class(c) => c.args.iter().any(|a| matches!(a, Type::Wildcard(_))),
+            _ => false,
+        };
+        if !wild(target)
+            || crate::types::mentions(target, &mut |t| matches!(t, Type::Infer(_)))
+            || self.find_descriptor_type(target).is_err()
+        {
+            return false;
+        }
+        let ground = match params.map(|p| self.instantiate_functional_interface(target, p)) {
+            Some(Err(FunctionalInstError::IllFormed)) => return true,
+            Some(Err(FunctionalInstError::WrongNumberArgs)) => return false,
+            Some(Ok(t)) => t,
+            _ => target.clone(),
+        };
+        let Type::Class(c) = &ground else {
+            return false;
+        };
+        let own = self.own_type_params(c.class);
+        if own.len() != c.args.len() {
+            return false;
+        }
+        let formals: Vec<Type> = own.iter().map(|&v| Type::TypeVar(v)).collect();
+        let mut types = Vec::with_capacity(own.len());
+        for (i, a) in c.args.iter().enumerate() {
+            let Type::Wildcard(w) = a else {
+                types.push(a.clone());
+                continue;
+            };
+            let bounds = self.type_var_bounds(own[i]);
+            let others: Vec<Type> = formals
+                .iter()
+                .filter(|f| **f != formals[i])
+                .cloned()
+                .collect();
+            if bounds.iter().any(|b| contains_any(b, &others)) {
+                return true;
+            }
+            types.push(match &**w {
+                Wildcard::Unbounded => bounds[0].clone(),
+                Wildcard::Extends(b) => self.glb(&self.upper_bound(&formals[i]), b),
+                Wildcard::Super(b) => b.clone(),
+            });
+        }
+        !self.is_well_formed_class(&Type::parameterized(c.class, types, c.outer.clone()))
     }
 
     fn is_well_formed_class(&self, t: &Type) -> bool {

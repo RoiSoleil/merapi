@@ -2339,6 +2339,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
             }
         }
+        if self.ecj_ill_formed_target(&pt, None, at) {
+            return Expr::error(pos);
+        }
         let info = match self.target_info(&pt, None, false) {
             Ok(i) => i,
             Err(frag) => {
