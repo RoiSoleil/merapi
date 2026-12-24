@@ -569,9 +569,7 @@ impl<'a, 't> Tp<'a, 't> {
             let test = match (&principal, &current_ty) {
                 (Type::Primitive(p), Type::Primitive(s)) => {
                     let dollar = (23..=25).contains(&self.javac).then(|| {
-                        let n = self.index;
-                        self.index += 1;
-                        self.synthetic(format!("tmp{n}$"), current_ty.clone(), pos, VarKind::Local)
+                        self.synthetic("tmp$".to_string(), current_ty.clone(), pos, VarKind::Local)
                     });
                     let check = dollar.unwrap_or(current);
                     let mut test = if self.types.is_unconditionally_exact(&current_ty, &principal) {
@@ -609,9 +607,7 @@ impl<'a, 't> Tp<'a, 't> {
                             .is_unconditionally_exact(&Type::Primitive(u), &principal)
                     });
                     let dollar = ((23..=25).contains(&self.javac) || !exact).then(|| {
-                        let n = self.index;
-                        self.index += 1;
-                        self.synthetic(format!("tmp{n}$"), current_ty.clone(), pos, VarKind::Local)
+                        self.synthetic("tmp$".to_string(), current_ty.clone(), pos, VarKind::Local)
                     });
                     let check = dollar.unwrap_or(current);
                     let here = local(check, current_ty.clone(), pos);
