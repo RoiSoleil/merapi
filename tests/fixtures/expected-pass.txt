@@ -811,6 +811,7 @@ errors/early-super-field-javac28
 errors/encl-class-required-member-name
 errors/enclosing-class-non-denotable
 errors/enclosing-instance-not-reference
+errors/enclosing-instance-void
 errors/enum-constant-body-position
 errors/enum-errors
 errors/enum-label-qualified

@@ -7092,7 +7092,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let ctx = self.take_call_context();
         let qualifier = match n.outer() {
             Some(o) => {
-                let v = self.value(&o);
+                let v = self.expr(&o);
                 if v.is_error() {
                     return self.erroneous_new(n, pos);
                 }
@@ -7111,7 +7111,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                     } else {
                         (self.span_of(o.syntax()), self.display(&v.ty))
                     };
-                    self.error(messages::ENCLOSING_INSTANCE_NOT_REFERENCE, at, &[shown]);
+                    let key = match v.ty {
+                        Type::Void => messages::ENCLOSING_INSTANCE_VOID,
+                        _ => messages::ENCLOSING_INSTANCE_NOT_REFERENCE,
+                    };
+                    self.error(key, at, &[shown]);
                     return self.erroneous_new(n, pos);
                 }
                 Some(v)

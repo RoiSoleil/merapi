@@ -505,11 +505,15 @@ fn enclosing_instances_that_are_not_references_are_reported_like_ecj() {
         ("(i)", "int"),
         ("i", "int"),
         ("(a)", "int[]"),
+        ("v()", "void"),
+        ("this.v()", "void"),
     ] {
         let line = format!("return {outer}.new I();");
         fs::write(
             &source,
-            format!("class C {{ class I {{}} Object m(int i, int[] a) {{\n{line}\n}} }}\n"),
+            format!(
+                "class C {{ class I {{}} void v() {{}} Object m(int i, int[] a) {{\n{line}\n}} }}\n"
+            ),
         )
         .unwrap();
         let output = Command::new(env!("CARGO_BIN_EXE_merapi"))

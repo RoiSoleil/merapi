@@ -1003,6 +1003,14 @@ pub const ENCLOSING_INSTANCE_NOT_REFERENCE: MessageKey = MessageKey {
     raw: "compiler.err.type.found.req: {0:frag}, (compiler.misc.type.req.ref)",
 };
 
+pub const ENCLOSING_INSTANCE_VOID: MessageKey = MessageKey {
+    code: "M3157",
+    merapi: "an expression of type `void` has no inner classes",
+    javac: "illegal start of type",
+    ecj: "Cannot use an expression of the type {0} as a valid enclosing instance",
+    raw: "compiler.err.illegal.start.of.type",
+};
+
 pub const TYPE_FOUND_REQ_IDENTITY: MessageKey = MessageKey {
     code: "M2659",
     merapi: "expected an identity class type, found `{0}`",
