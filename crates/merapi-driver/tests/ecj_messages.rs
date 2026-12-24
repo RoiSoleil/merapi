@@ -27035,3 +27035,47 @@ The enum constant C needs a corresponding case label in this enum switch on T.E
 "#,
     );
 }
+
+#[test]
+fn unreachable_declarations_read_like_ecj() {
+    ecj_exact_release(
+        r#"class T {
+ int f(int i) { return i; int zz = 1; }
+ int g(int i) { throw new RuntimeException(); final int a = 1, b = 2; }
+ int h2() { return 1; int z; }
+ void h4() { while (true) { } int[] q = { 1 }; }
+ void h6() { for (;;) { } String s = "a", t; }
+}
+"#,
+        "21",
+        &["-nowarn"],
+        r#"----------
+1. ERROR in T.java (at line 2)
+	int f(int i) { return i; int zz = 1; }
+	                         ^^^^^^^^^^^
+Unreachable code
+----------
+2. ERROR in T.java (at line 3)
+	int g(int i) { throw new RuntimeException(); final int a = 1, b = 2; }
+	                                             ^^^^^^^^^^^^^^^^^^^^^^^
+Unreachable code
+----------
+3. ERROR in T.java (at line 4)
+	int h2() { return 1; int z; }
+	                     ^^^^^^
+Unreachable code
+----------
+4. ERROR in T.java (at line 5)
+	void h4() { while (true) { } int[] q = { 1 }; }
+	                             ^^^^^^^^^^^^^^^^
+Unreachable code
+----------
+5. ERROR in T.java (at line 6)
+	void h6() { for (;;) { } String s = "a", t; }
+	                         ^^^^^^^^^^^^^^^^^^
+Unreachable code
+----------
+5 problems (5 errors)
+"#,
+    );
+}

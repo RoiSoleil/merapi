@@ -47,6 +47,17 @@ fn class_name(root: &SyntaxNode, pos: TextSize) -> Option<TextRange> {
 
 fn unreachable_statement(root: &SyntaxNode, pos: TextSize) -> Option<TextRange> {
     let token = root.token_at_offset(pos).right_biased()?;
+    if let Some(local) = token
+        .parent_ancestors()
+        .find(|n| ast::Stmt::can_cast(n.kind()))
+        .filter(|n| n.kind() == LOCAL_VAR_DECL)
+        && local
+            .children()
+            .find(|n| n.kind() == VARIABLE_DECLARATOR)
+            .is_some_and(|first| first.text_range().contains(pos))
+    {
+        return Some(trimmed_range(&local));
+    }
     let stmt = token
         .parent_ancestors()
         .take_while(|n| n.text_range().start() == pos)
