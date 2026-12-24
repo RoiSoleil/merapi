@@ -43,6 +43,19 @@ Deliberate divergences:
 - `run(() -> switch (n) { default -> p ? 'a' : switch (n) { default -> aLong; }; })` with the overloads `run(Supplier<Integer>)` and `run(DoubleSupplier)` is accepted: ECJ selects the first one, since `SwitchExpression.Results.add` ignores a failed conditional result, and then rejects the call. It accepts the same lambda without the outer switch;
 - javac's `rawtypes` lint follows `rawTypeReference`: in ECJ mode raw array creations are not reported, casts and explicit method type arguments are, and the message uses ECJ's short names and spans (`ProblemReporter.rawTypeReference`, `unsafeRawInvocation`).
 
+### Verdicts that follow ECJ against the JLS
+
+Where ECJ departs from the JLS in a deterministic way, `ecj` mode does the same, with ECJ's message and span. Bugs of ECJ that depend on order, crash or contradict themselves are not emulated; they are listed in `PLAN.md`. The rules below were checked with ECJ 3.37.0, 3.42.0, 3.44.0, 3.46.0, 3.47.0 and 3.47.100, which agree.
+
+- **Compound assignment** (`CompoundAssignment.resolveType`). `a += "x"` needs an `a` of type `String` or exactly `Object`: `CharSequence`, `Comparable<String>`, `Serializable` and type variables are rejected (JLS 15.26.2 allows them). The operands are unboxed first, and a boxed `a` must unbox to the type of the result: `Character c; c += 1` is rejected.
+- **Values whose type is captured from `? extends int[]`** (`Scope.getMethod`). Only the members of `Object` are found, so `list.get(0).clone()` is not visible (JLS 10.7 makes it public); `length` and iteration work on the expression itself. A local variable or a `for` variable declared with `var` has the type `Object` for such a value; a binding of a record pattern keeps the array type, since ECJ crashes there.
+- **Most specific method with an explicitly typed lambda** (`Scope.mostSpecificMethodBinding`), when one function type returns a primitive type and the other a reference type:
+  - against a method that is not generic in this parameter (`LambdaExpression.sIsMoreSpecific`), the reference type wins if no result is a standalone primitive expression, the primitive type if all are;
+  - against a generic one (`InferenceContext18.isMoreSpecificThan`), the results are ignored: only `long <: T` is reduced, which holds if `T` has no bound, is the only type parameter and is used by no other parameter.
+  - So `r(() -> id(4L))` is ambiguous between `<T> r(Supplier<T>)` and `r(LongSupplier)`.
+- **Most specific method with variable arity.** The first parameter beyond the arguments only excludes a method when that of the other one is a proper subtype. `m(1)` selects `m(Integer, int...)` rather than `m(Object, String...)`; javac reports an ambiguity (JLS 15.12.2.5).
+- **Members of an intersection type** (`IntersectionTypeBinding18.canBeSeenBy`). All its types must be visible to select a member, also through an array: after `var x = flag ? new p.A() : new p.B()`, `x.hi()` fails with "The type H & I is not visible" when `p.H` is not public. Assigning or casting `x` is allowed.
+
 ## 3. ECJ-only warnings (in progress)
 
 The test bases enable several warnings by default (`AbstractRegressionTest.getCompilerOptions`): unused private members, unused imports, local and field hiding, accidental boolean assignment, synthetic access, unnecessary else, dead code. These analyses have no javac counterpart, and their absence is the largest source of log differences after Javadoc.
