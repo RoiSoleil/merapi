@@ -482,7 +482,36 @@ fn compare_every_debug_option(name: &str, since: u32, mains: &[&str]) {
 
 #[test]
 fn folded_final_variables_match_javac_without_debug_variables() {
-    compare_every_debug_option("folded_locals", 21, &["FoldedOperands", "FoldedBranches"]);
+    let mains = [
+        "FoldedOperands",
+        "FoldedBranches",
+        "u_a.Main",
+        "u_b.Main",
+        "u_c.Main",
+        "u_d.Main",
+        "u_e.Main",
+        "u_f.Main",
+        "u_g.Main",
+        "g_c00.Main",
+        "g_c01.Main",
+        "g_c02.Main",
+        "g_c04.Main",
+        "g_c05.Main",
+        "g_c06.Main",
+        "g_c08.Main",
+        "g_c10.Main",
+        "g_c11.Main",
+        "g_c12.Main",
+        "g_c16.Main",
+        "g_c17.Main",
+        "g_c23.Main",
+        "g_c28.Main",
+        "g_c35.Main",
+        "g_c40.Main",
+        "g_c42.Main",
+        "un_fk.Main",
+    ];
+    compare_every_debug_option("folded_locals", 21, &mains);
 }
 
 #[test]

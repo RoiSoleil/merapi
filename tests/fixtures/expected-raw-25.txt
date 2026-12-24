@@ -60,6 +60,7 @@ basic/conditional-explicit-type-argument
 basic/conditional-poly-classification
 basic/conditional-switch-conversions
 basic/conditional-switch-rounding
+basic/constant-condition-operands
 basic/constant-field-receiver
 basic/constant-left-operands
 basic/constant-true-assert-dropped

@@ -1,0 +1,2 @@
+package u_f;
+import java.util.function.*; public class Main { static void p(Object o){ System.out.print(o + " "); } final int f = true ? 3 : hashCode(); static final String S = false ? null : "s"; class In { int g(){ return f; } } public static void main(String[] a) throws Exception { var m = new Main(); var fd = Main.class.getDeclaredField("f"); fd.setAccessible(true); fd.set(m, 9); p(m.f); p(m.new In().g()); p(S); } }

@@ -2055,9 +2055,12 @@ impl Rewriter<'_> {
                 let branched = self.branch_cond(cond);
                 let skip_then = self.branch_expr(ctx, then, branched == Some(false), true);
                 let skip_else = self.branch_expr(ctx, otherwise, branched == Some(true), true);
-                if (skip_then || skip_else)
-                    && matches!(e.ty, Type::Primitive(PrimitiveType::Boolean))
-                {
+                let foldable = match &e.ty {
+                    Type::Primitive(_) => true,
+                    Type::Class(c) => self.model.class_name(c.class).as_str() == "java/lang/String",
+                    _ => false,
+                };
+                if (skip_then || skip_else) && foldable {
                     e.constant = if skip_then {
                         otherwise.constant.clone()
                     } else {
