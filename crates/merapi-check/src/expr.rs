@@ -7463,8 +7463,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             .collect();
         let hidden_elem = self.syms().ecj && self.inaccessible_member_class(&elem).is_some();
         if !hidden_elem && !matches!(elem, Type::Error) && !self.types().is_reifiable(&elem) {
-            let at = self.span_at(pos, node);
-            self.error(messages::GENERIC_ARRAY_CREATION, at, &[]);
+            let initializer = node
+                .children()
+                .find(|c| self.syms().ecj && c.kind() == ARRAY_INITIALIZER);
+            self.generic_array_creation(&elem, initializer.as_ref().unwrap_or(node));
             return Expr::error(pos);
         }
         let mut dims = Vec::new();
@@ -7505,6 +7507,15 @@ impl<'a, 'c> Attr<'a, 'c> {
         out
     }
 
+    fn generic_array_creation(&mut self, elem: &Type, node: &SyntaxNode) {
+        let shown = self.display(element_of(elem));
+        let at = match self.syms().ecj {
+            true => Span::new(self.cx.file, crate::unused::trimmed_range(node)),
+            false => self.span_at(start(node), node),
+        };
+        self.error(messages::GENERIC_ARRAY_CREATION, at, &[shown]);
+    }
+
     pub fn array_literal(&mut self, init: &ast::ArrayInitializer, ty: &Type) -> Expr {
         let node = init.syntax();
         let pos = start(node);
@@ -7518,9 +7529,20 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return Expr::error(pos);
             }
         };
+        let generic = !matches!(element_of(&component), Type::Error)
+            && !self.types().is_reifiable(&component);
+        if generic && self.syms().ecj {
+            self.generic_array_creation(&component, node);
+        }
         let mut elements = Vec::new();
         for e in init.elements() {
             elements.push(self.initializer(&e, &component));
+        }
+        if generic {
+            if !self.syms().ecj {
+                self.generic_array_creation(&component, node);
+            }
+            return Expr::error(pos);
         }
         Expr::new(ExprKind::ArrayLiteral { elements }, ty.clone(), pos)
     }
@@ -9582,4 +9604,12 @@ fn ecj_name_reference(node: &SyntaxNode) -> bool {
             _ => return false,
         }
     }
+}
+
+fn element_of(ty: &Type) -> &Type {
+    let mut element = ty;
+    while let Type::Array(e) = element {
+        element = e;
+    }
+    element
 }

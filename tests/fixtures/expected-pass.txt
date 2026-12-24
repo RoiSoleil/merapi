@@ -856,6 +856,7 @@ errors/functional-class-weaker-access
 errors/functional-descriptor-checks
 errors/functional-target-inaccessible-type
 errors/functional-thrown-nested-generic
+errors/generic-array-initializer
 errors/generic-call-argument-mismatch
 errors/generic-class-static-context
 errors/generic-method-same-signature
