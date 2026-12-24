@@ -369,6 +369,29 @@ impl Scan {
         }
     }
 
+    fn ecj_extra_dims(&self, g: &rowan::GreenNodeData) -> bool {
+        self.lang.ecj
+            && self.source >= 10
+            && g.children().any(|c| {
+                let kind = c.kind().0;
+                kind == DIMS as u16 || kind == ELLIPSIS as u16
+            })
+    }
+
+    fn ecj_var_array(&mut self, element: &SyntaxNode, end: TextSize) {
+        if let Some(c) = ast::ClassType::cast(element.clone())
+            && crate::attr::is_var(&c)
+            && let Some(name) = c.name()
+        {
+            let range = TextRange::new(name.text_range().start(), end);
+            self.out.push(
+                Diagnostic::error(merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED_ARRAY)
+                    .arg("var")
+                    .at(Span::new(self.file, range)),
+            );
+        }
+    }
+
     fn ecj_identifier_expected(&mut self, at: Span) {
         self.out.push(
             Diagnostic::error(merapi_syntax::messages::EXPECTED)
@@ -619,6 +642,15 @@ impl Scan {
                 })
                 .is_some_and(|t| t.text() == "yield"),
             CASE_PATTERN => self.check_pattern_switch,
+            ARRAY_TYPE => {
+                self.lang.ecj
+                    && self.source >= 10
+                    && !matches!(
+                        self.ancestor(1),
+                        Some(ARRAY_TYPE | FIELD_DECL | LOCAL_VAR_DECL)
+                    )
+            }
+            PARAMETER | RECORD_COMPONENT | METHOD_DECL if self.ecj_extra_dims(g) => true,
             RECORD_DECL => {
                 self.check_records
                     || (!self.lang.ecj
@@ -930,6 +962,22 @@ impl Scan {
                             );
                         }
                     }
+                }
+            }
+            ARRAY_TYPE => {
+                let mut element = n.clone();
+                while element.kind() == ARRAY_TYPE {
+                    let Some(e) = element.children().find_map(ast::Type::cast) else {
+                        return;
+                    };
+                    element = e.syntax().clone();
+                }
+                self.ecj_var_array(&element, crate::unused::trimmed_range(n).end());
+            }
+            PARAMETER | RECORD_COMPONENT | METHOD_DECL if self.ecj_extra_dims(&n.green()) => {
+                if let Some(ty) = n.children().find_map(ast::Type::cast) {
+                    let end = crate::unused::trimmed_range(ty.syntax()).end();
+                    self.ecj_var_array(ty.syntax(), end);
                 }
             }
             METHOD_CALL => {

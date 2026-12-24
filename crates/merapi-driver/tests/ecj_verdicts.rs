@@ -1429,3 +1429,169 @@ fn lambdas_of_several_calls_like_ecj() {
         ],
     );
 }
+
+#[test]
+fn arrays_of_var_like_ecj() {
+    exact(
+        "25",
+        r#"class M2 { void m() { var[] a = null; var b[] = null; for (var[] c : new int[0][0]) { } Object o = (var[]) null; java.util.List<var[]> l; var[] q; } }
+"#,
+        &[
+            (
+                1,
+                23,
+                r#"var[]"#,
+                r#"'var' is not allowed as an element type of an array"#,
+            ),
+            (
+                1,
+                29,
+                r#"a"#,
+                r#"Cannot infer type for local variable initialized to 'null'"#,
+            ),
+            (
+                1,
+                39,
+                r#"var"#,
+                r#"'var' is not allowed as an element type of an array"#,
+            ),
+            (
+                1,
+                43,
+                r#"b"#,
+                r#"Cannot infer type for local variable initialized to 'null'"#,
+            ),
+            (
+                1,
+                60,
+                r#"var[]"#,
+                r#"'var' is not allowed as an element type of an array"#,
+            ),
+            (
+                1,
+                101,
+                r#"var[]"#,
+                r#"'var' is not allowed as an element type of an array"#,
+            ),
+            (1, 101, r#"var[]"#, r#"'var' is not allowed here"#),
+            (
+                1,
+                129,
+                r#"var[]"#,
+                r#"'var' is not allowed as an element type of an array"#,
+            ),
+            (1, 129, r#"var[]"#, r#"'var' is not allowed here"#),
+            (
+                1,
+                139,
+                r#"var[]"#,
+                r#"'var' is not allowed as an element type of an array"#,
+            ),
+            (
+                1,
+                145,
+                r#"q"#,
+                r#"Cannot use 'var' on variable without initializer"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class M4 { static var[] os() { return null; } static void p(var[] a) { } void m() { os(); p(null); Object o = f; var x = f; } var[] f; }
+"#,
+        &[
+            (
+                1,
+                19,
+                r#"var[]"#,
+                r#"'var' is not allowed as an element type of an array"#,
+            ),
+            (1, 19, r#"var[]"#, r#"'var' is not allowed here"#),
+            (
+                1,
+                61,
+                r#"var[]"#,
+                r#"'var' is not allowed as an element type of an array"#,
+            ),
+            (1, 61, r#"var[]"#, r#"'var' is not allowed here"#),
+            (
+                1,
+                91,
+                r#"p"#,
+                r#"The method p(var[]) from the type M4 refers to the missing type var"#,
+            ),
+            (1, 111, r#"f"#, r#"var cannot be resolved to a type"#),
+            (1, 122, r#"f"#, r#"var cannot be resolved to a type"#),
+            (
+                1,
+                127,
+                r#"var[]"#,
+                r#"'var' is not allowed as an element type of an array"#,
+            ),
+            (1, 127, r#"var[]"#, r#"'var' is not allowed here"#),
+        ],
+    );
+    exact(
+        "25",
+        r#"class M { var[] a; var b[]; var[][] c; var[] m() { return null; } void p(var[] x, var z[], var... y) { } var n()[] { return null; } }
+"#,
+        &[
+            (
+                1,
+                11,
+                r#"var[]"#,
+                r#"'var' is not allowed as an element type of an array"#,
+            ),
+            (1, 11, r#"var[]"#, r#"'var' is not allowed here"#),
+            (
+                1,
+                20,
+                r#"var"#,
+                r#"'var' is not allowed as an element type of an array"#,
+            ),
+            (1, 20, r#"var"#, r#"'var' is not allowed here"#),
+            (
+                1,
+                29,
+                r#"var[][]"#,
+                r#"'var' is not allowed as an element type of an array"#,
+            ),
+            (1, 29, r#"var[][]"#, r#"'var' is not allowed here"#),
+            (
+                1,
+                40,
+                r#"var[]"#,
+                r#"'var' is not allowed as an element type of an array"#,
+            ),
+            (1, 40, r#"var[]"#, r#"'var' is not allowed here"#),
+            (
+                1,
+                74,
+                r#"var[]"#,
+                r#"'var' is not allowed as an element type of an array"#,
+            ),
+            (1, 74, r#"var[]"#, r#"'var' is not allowed here"#),
+            (
+                1,
+                83,
+                r#"var"#,
+                r#"'var' is not allowed as an element type of an array"#,
+            ),
+            (1, 83, r#"var z[]"#, r#"'var' is not allowed here"#),
+            (
+                1,
+                92,
+                r#"var"#,
+                r#"'var' is not allowed as an element type of an array"#,
+            ),
+            (1, 92, r#"var..."#, r#"'var' is not allowed here"#),
+            (
+                1,
+                106,
+                r#"var"#,
+                r#"'var' is not allowed as an element type of an array"#,
+            ),
+            (1, 106, r#"var"#, r#"'var' is not allowed here"#),
+        ],
+    );
+}

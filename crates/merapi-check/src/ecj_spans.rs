@@ -270,6 +270,14 @@ fn restricted_whole_type(
 }
 
 pub fn restricted_type_name(d: &mut Diagnostic, source: u32, tree: Option<&crate::Green>) {
+    if d.key == messages::VAR_NOT_ALLOWED_HERE
+        && let (Some(tree), Some(label)) = (tree, d.primary.as_mut())
+        && let Some(range) =
+            var_type_reference(&SyntaxNode::new_root(tree.clone()), label.span.range)
+    {
+        label.span.range = range;
+        return;
+    }
     if d.key != messages::CANT_RESOLVE_TYPE
         && d.key != messages::CANT_RESOLVE_TYPE_NO_LOCATION
         && d.key != messages::PACKAGE_DOES_NOT_EXIST
@@ -515,4 +523,27 @@ pub fn adjust(sources: &Sources, diagnostics: &[Diagnostic]) -> Vec<Diagnostic> 
             d
         })
         .collect()
+}
+
+fn var_type_reference(root: &SyntaxNode, range: TextRange) -> Option<TextRange> {
+    let token = root.token_at_offset(range.start()).right_biased()?;
+    let mut node = token.parent().filter(|n| n.kind() == CLASS_TYPE)?;
+    while let Some(parent) = node.parent().filter(|p| p.kind() == ARRAY_TYPE) {
+        node = parent;
+    }
+    let mut end = trimmed_range(&node).end();
+    if let Some(parent) = node.parent()
+        && matches!(parent.kind(), PARAMETER | RECORD_COMPONENT)
+    {
+        for child in parent.children_with_tokens() {
+            if child.kind() == ELLIPSIS {
+                end = child.text_range().end();
+            } else if child.kind() == DIMS
+                && let Some(dims) = child.as_node()
+            {
+                end = trimmed_range(dims).end();
+            }
+        }
+    }
+    Some(TextRange::new(token.text_range().start(), end))
 }

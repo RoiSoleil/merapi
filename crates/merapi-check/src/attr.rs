@@ -1674,7 +1674,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.find_probe = Some(ty.clone());
                 ty
             }
-            Some(ast::Type::ClassType(c)) if self.is_var_type(&c) => {
+            Some(t) if self.is_var_local(&t) => {
                 component.as_ref().map_or(Type::Error, |t| self.upward(t))
             }
             Some(t) => {
@@ -1982,7 +1982,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     ) {
         let is_final = decl.modifiers().is_some_and(|m| m.has(FINAL_KW));
         let ty_node = decl.ty();
-        let is_var_decl = matches!(&ty_node, Some(ast::Type::ClassType(c)) if self.is_var_type(c));
+        let is_var_decl = ty_node.as_ref().is_some_and(|t| self.is_var_local(t));
         let mut decl_annos = Vec::new();
         let type_mark = self.diags.len();
         if !self.speculative {
@@ -2122,6 +2122,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                             let v = self.value(e);
                             match &v.ty {
                                 Type::Null => {
+                                    let at = match self.syms().ecj {
+                                        true => Span::new(at.file, name_tok.range),
+                                        false => at,
+                                    };
                                     self.error(messages::CANT_INFER_NULL, at, &[name.to_string()]);
                                     (Type::Error, Some(v))
                                 }
@@ -2729,6 +2733,16 @@ impl<'a, 'c> Attr<'a, 'c> {
 }
 
 impl Attr<'_, '_> {
+    pub(crate) fn is_var_local(&self, t: &ast::Type) -> bool {
+        match t {
+            ast::Type::ClassType(c) => self.is_var_type(c),
+            ast::Type::ArrayType(a) if self.syms().ecj => {
+                a.element().is_some_and(|e| self.is_var_local(&e))
+            }
+            _ => false,
+        }
+    }
+
     pub(crate) fn is_var_type(&self, c: &ast::ClassType) -> bool {
         is_var(c) && self.cx.sources.options.source >= 10
     }
