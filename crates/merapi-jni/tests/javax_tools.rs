@@ -140,6 +140,11 @@ fn merapi_through_javax_tools() {
     let merapi = section(&stdout, "merapi");
     let javac = section(&stdout, "javac");
     assert_eq!(merapi, javac, "{stdout}");
+    assert_eq!(
+        section(&stdout, "named"),
+        "named true false\nnamed true true\nnamed true false\nnamed true rejected\nnamed true rejected",
+        "{stdout}"
+    );
     let sep = std::path::MAIN_SEPARATOR;
     assert!(
         merapi.contains(&format!(

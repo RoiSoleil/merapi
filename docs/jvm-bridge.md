@@ -590,7 +590,11 @@ maven-compiler-plugin 3.13 to 3.16 (plexus-compiler 2.15 to 2.17): a Sisu compon
 `MerapiCompiler`. The command line is therefore the one `JavacCompiler.buildCompilerArguments`
 builds for the in-process `javac`, the task is created as `JavaxToolsCompiler.compileInProcess`
 does (standard file manager with the source encoding, `getTask(null, fileManager, collector,
-args, null, units)`), and diagnostics become `CompilerMessage`s through the same code. Fork mode
+args, null, units)`), and diagnostics become `CompilerMessage`s through the same code. The source
+files go to `MerapiCompiler` as names, not as `units`: creating the `JavaFileObject`s asks for the
+real path of every file (`JavacFileManager.getJavaFileObjectsFromPaths`), which on Windows is one
+`FindFirstFile` per path component, and `toUri()` reads the attributes of the file again. The file
+objects are only created for the files with diagnostics and when `javac` compiles instead. Fork mode
 (`<fork>true</fork>`, toolchains) still runs an executable. The jar also contains `merapi-api`
 and the native libraries of every platform the release was built for
 (`org/merapi/api/native/<os>-<arch>/`): the release workflow builds a single jar from the

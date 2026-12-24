@@ -25,6 +25,40 @@ public class ToolsCheck {
         throw new AssertionError("no merapi JavaCompiler");
     }
 
+    static String report(JavaCompiler compiler, List<String> sources, boolean objects, Path out, boolean processors)
+            throws Exception {
+        DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
+        StringBuilder text = new StringBuilder();
+        try (StandardJavaFileManager fm = compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8)) {
+            fm.setLocationFromPaths(StandardLocation.CLASS_OUTPUT, List.of(out));
+            JavaCompiler.CompilationTask task = compiler.getTask(null, fm, diagnostics, List.of("-Xlint:all"), null,
+                    objects ? fm.getJavaFileObjectsFromStrings(sources) : List.of());
+            if (processors) {
+                task.setProcessors(List.of());
+            }
+            text.append(task.call());
+        } catch (IllegalArgumentException e) {
+            text.append("rejected ").append(e.getMessage());
+        }
+        for (Diagnostic<? extends JavaFileObject> d : diagnostics.getDiagnostics()) {
+            text.append("\n").append(d);
+            if (d.getSource() != null) {
+                text.append(" ").append(d.getSource().getName()).append(" ").append(d.getSource().toUri());
+            }
+        }
+        return text.toString();
+    }
+
+    static void named(List<String> sources, Path out, boolean processors) throws Exception {
+        String objects = report(merapi(), sources, true, out, processors);
+        JavaCompiler named = merapi().getClass().getConstructor(List.class).newInstance(sources);
+        String names = report(named, sources, false, out, processors);
+        System.out.println("named " + names.equals(objects) + " " + objects.lines().findFirst().orElse("").split(" ")[0]);
+        if (!names.equals(objects)) {
+            System.out.println(objects + "\n-- names\n" + names);
+        }
+    }
+
     static void check(String label, JavaCompiler compiler, Path root) throws Exception {
         System.out.println("== " + label);
         Path src = root.resolve("src");
@@ -157,5 +191,13 @@ public class ToolsCheck {
         System.out.println("tool " + tool);
         check("merapi", merapi(), root);
         check("javac", ToolProvider.getSystemJavaCompiler(), root);
+        System.out.println("== named");
+        Path out = root.resolve("out-merapi");
+        String src = root.resolve("src").resolve("p").toString();
+        named(List.of(src + "/../p/Bad.java", src + "/Rem.java"), out, false);
+        named(List.of(src + "/Rem.java", src + "/Hello.java"), out, false);
+        named(List.of(src + "/Bad.java"), out, true);
+        named(List.of(src + "/Absent.java"), out, false);
+        named(List.of(src), out, false);
     }
 }
