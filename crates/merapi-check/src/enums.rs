@@ -8,11 +8,27 @@ use crate::ir::*;
 use crate::messages;
 use crate::resolve::Resolved;
 
+fn unused_member_name(cx: &ClassCx<'_>, name: &str) -> Symbol {
+    let mut name = name.to_string();
+    if let Ok(info) = cx.model.complete(cx.class) {
+        while info
+            .fields
+            .iter()
+            .map(|f| (f.name, f.flags))
+            .chain(info.methods.iter().map(|m| (m.name, m.flags)))
+            .any(|(n, flags)| n.as_str() == name && !flags.contains(Flags::SYNTHETIC))
+        {
+            name.push('$');
+        }
+    }
+    Symbol::intern(&name)
+}
+
 pub fn values_field(cx: &ClassCx<'_>) -> MemberRef {
     let array = Type::array(Type::class(cx.class));
     MemberRef {
         owner: cx.class,
-        name: Symbol::intern("$VALUES"),
+        name: unused_member_name(cx, "$VALUES"),
         descriptor: Symbol::intern(&array.descriptor(cx.model)),
         owner_is_interface: false,
     }
@@ -178,7 +194,7 @@ pub fn private_values_method(
         .collect();
     let lit = Expr::new(ExprKind::ArrayLiteral { elements }, array.clone(), pos);
     method_unit(
-        "$values",
+        unused_member_name(cx, "$values").as_str(),
         format!("(){}", array.descriptor(cx.model)),
         Flags::PRIVATE.0 | Flags::STATIC.0 | Flags::SYNTHETIC.0,
         array,
@@ -201,7 +217,7 @@ pub fn values_init(cx: &ClassCx<'_>, pos: TextSize) -> (Initializer, FieldUnit) 
             receiver: None,
             method: MemberRef {
                 owner: cx.class,
-                name: Symbol::intern("$values"),
+                name: unused_member_name(cx, "$values"),
                 descriptor: Symbol::intern(&format!("(){}", array.descriptor(cx.model))),
                 owner_is_interface: false,
             },
