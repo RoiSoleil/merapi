@@ -354,6 +354,7 @@ pub struct Lambda {
     pub can_complete_normally: bool,
     pub from_method_ref: bool,
     pub implicit_params: bool,
+    pub captures_this: bool,
     pub locals: (u32, u32),
     pub extra: Vec<LocalId>,
 }

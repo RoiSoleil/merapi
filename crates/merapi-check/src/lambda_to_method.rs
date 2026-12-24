@@ -79,7 +79,7 @@ impl<'m> Captures<'m> {
             last: l.locals.1,
             extra: l.extra.clone(),
             locals: Vec::new(),
-            this: false,
+            this: !prune_dead && l.captures_this,
         };
         for s in &l.body.stmts {
             c.stmt(s);

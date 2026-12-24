@@ -1713,6 +1713,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 can_complete_normally: body.can_complete,
                 from_method_ref: false,
                 implicit_params: is_implicit(l, self.lambda_var_source()),
+                captures_this: self.captures_unused_this(l.syntax()),
                 locals: (first_local, last_local),
                 extra: Vec::new(),
             })),

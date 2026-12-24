@@ -786,6 +786,111 @@ impl<'a> Attr<'a, '_> {
         refs
     }
 
+    pub(crate) fn captures_unused_this(&self, lambda: &SyntaxNode) -> bool {
+        let options = &self.cx.sources.options;
+        if self.is_static
+            || self.in_prologue
+            || options.ecj.active
+            || options.javac >= crate::lambda_to_method::LOWER_BEFORE_LAMBDAS_SINCE
+        {
+            return false;
+        }
+        lambda.descendants().any(|n| match n.kind() {
+            NEW_EXPR => self.creates_enclosing_local(&n, lambda),
+            ANNOTATION => self.annotation_reads_field(&n, lambda),
+            _ => false,
+        })
+    }
+
+    fn creates_enclosing_local(&self, node: &SyntaxNode, lambda: &SyntaxNode) -> bool {
+        let Some(name) = ast::NewExpr::cast(node.clone())
+            .and_then(|n| n.ty())
+            .and_then(|t| t.name())
+        else {
+            return false;
+        };
+        let name = ast::token_name(&name);
+        let sources = self.cx.sources;
+        let mut in_lambda = false;
+        let mut inside = true;
+        for anc in node.ancestors().skip(1) {
+            inside &= anc.text_range() != lambda.text_range();
+            match anc.kind() {
+                LAMBDA_EXPR => in_lambda = inside,
+                METHOD_DECL | FIELD_DECL | INITIALIZER if in_lambda => {
+                    if ast::has_modifier(&anc, STATIC_KW) {
+                        return false;
+                    }
+                    in_lambda = false;
+                }
+                _ => {}
+            }
+            let Some(index) = sources.class_at(self.cx.scope.file_index, &anc) else {
+                continue;
+            };
+            let class = &sources.classes()[index];
+            if class.simple_name.as_str() != &*name {
+                continue;
+            }
+            return (class.kind == NestKind::Local || sources.inside_local(index))
+                && !(class.has_outer_this
+                    && class.outer.is_some_and(|o| {
+                        lambda
+                            .text_range()
+                            .contains_range(sources.classes()[o].node.range)
+                    }));
+        }
+        false
+    }
+
+    fn annotation_reads_field(&self, node: &SyntaxNode, lambda: &SyntaxNode) -> bool {
+        let in_class = node
+            .ancestors()
+            .take_while(|a| a.text_range() != lambda.text_range())
+            .any(|a| a.kind() == CLASS_BODY);
+        if in_class {
+            return false;
+        }
+        let model = self.cx.model;
+        let on_static = node
+            .ancestors()
+            .skip(1)
+            .find(|a| a.kind() != MODIFIERS)
+            .is_some_and(|a| {
+                matches!(
+                    a.kind(),
+                    RECORD_DECL | ENUM_DECL | INTERFACE_DECL | ANNOTATION_TYPE_DECL
+                )
+            });
+        let declared = |name: &str| {
+            node.ancestors()
+                .take_while(|a| a.text_range() != lambda.text_range())
+                .flat_map(|a| std::iter::successors(a.prev_sibling(), |p| p.prev_sibling()))
+                .filter(|s| s.kind() == LOCAL_VAR_DECL)
+                .flat_map(|s| s.children())
+                .filter_map(ast::VariableDeclarator::cast)
+                .filter_map(|d| d.name())
+                .any(|t| *ast::token_name(&t) == *name)
+        };
+        let classes = std::iter::once(self.cx.class).chain(self.cx.outers.iter().map(|o| o.class));
+        node.descendants()
+            .filter_map(ast::NameExpr::cast)
+            .filter_map(|n| n.name())
+            .any(|t| {
+                let name = ast::token_name(&t);
+                (on_static || self.lookup_local(Symbol::intern(&name)).is_none())
+                    && !declared(&name)
+                    && classes
+                        .clone()
+                        .find_map(|c| match self.lookup_field(c, &name, c) {
+                            merapi_model::FieldLookup::Found(f) => Some(f),
+                            _ => None,
+                        })
+                        .and_then(|f| model.field(f))
+                        .is_some_and(|f| !f.flags.contains(Flags::STATIC))
+            })
+    }
+
     pub fn local_class_stmt(&mut self, node: &SyntaxNode) -> StmtKind {
         let Some(index) = self.cx.sources.class_at(self.cx.scope.file_index, node) else {
             return StmtKind::Empty;

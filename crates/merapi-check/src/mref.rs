@@ -3830,6 +3830,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 },
                 expression: true,
                 can_complete_normally: true,
+                captures_this: false,
                 from_method_ref: true,
                 implicit_params: false,
                 locals: (first, last_local),
