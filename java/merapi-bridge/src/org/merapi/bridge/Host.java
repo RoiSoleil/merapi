@@ -55,12 +55,22 @@ public final class Host {
         boolean begun;
         String scanError;
         RecordingFileManager outputs;
+        CachingJavacFileManager files;
+        int listeners = 1;
+        private boolean entered;
+
+        private boolean alone() {
+            return com.sun.tools.javac.api.MultiTaskListener.instance(context).getTaskListeners().size() == listeners;
+        }
 
         @Override
         public void finished(TaskEvent e) {
             if (outputs != null && (e.getKind() == TaskEvent.Kind.ANNOTATION_PROCESSING_ROUND
                     || e.getKind() == TaskEvent.Kind.ANNOTATION_PROCESSING)) {
                 outputs.scan(context);
+            }
+            if (files != null && e.getKind() == TaskEvent.Kind.ANNOTATION_PROCESSING_ROUND) {
+                files.settle(alone());
             }
         }
         com.sun.tools.javac.util.Context context;
@@ -113,6 +123,15 @@ public final class Host {
 
         @Override
         public void started(TaskEvent e) {
+            if (files != null) {
+                if (e.getKind() == TaskEvent.Kind.ENTER && !entered) {
+                    entered = true;
+                    files.settle(alone());
+                } else if (e.getKind() == TaskEvent.Kind.ANNOTATION_PROCESSING_ROUND
+                        || e.getKind() == TaskEvent.Kind.ANALYZE && !analysis) {
+                    files.settle(false);
+                }
+            }
             begun = true;
             if (e.getKind() == TaskEvent.Kind.ANALYZE && !analysis) {
                 analysis = true;
@@ -1535,6 +1554,7 @@ public final class Host {
                 collector.context = basic.getContext();
                 if (standard instanceof CachingJavacFileManager cached) {
                     cached.configure(basic.getContext(), ProcessorLoaders.mode(!capture));
+                    collector.files = cached;
                 }
             }
             if (task instanceof JavacTask javacTask) {
@@ -1563,6 +1583,7 @@ public final class Host {
                     reemitter = new Reemitter(javacTask);
                     if (reemitter.available()) {
                         javacTask.addTaskListener(reemitter);
+                        collector.listeners++;
                     } else {
                         reemitter = null;
                     }

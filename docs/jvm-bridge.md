@@ -160,6 +160,13 @@ It delegates to javac when the index cannot reproduce the requested behavior. In
 `-Xlint:output-file-clash`, and only `PathFileObject` writes files.
 This is separate from the processor discovery probe below.
 
+Javac asks each directory of the class path for each package a source names. `DirectoryNames`
+answers from the names of the directories, read once, but only while no processor can create
+files: from the first `ENTER` event to the first `ANALYZE` event, outside the rounds, and only
+if the host's own task listeners are the only ones (a plug-in or a listener added by a processor
+turns it off). It is cleared at each round and each time an output file is requested. A name
+that differs by case only, or a name outside ASCII, is still asked to the file system.
+
 ### Compilations no processor claims
 
 Javac calls a processor only when one of its supported annotation types is present on the root

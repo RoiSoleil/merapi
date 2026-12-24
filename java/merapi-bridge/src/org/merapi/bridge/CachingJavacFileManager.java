@@ -77,6 +77,7 @@ final class CachingJavacFileManager extends JavacFileManager {
     private boolean reusable;
     private boolean entered;
     private final Map<Path, Path> canonicalRoots = new HashMap<>();
+    private final DirectoryNames directories = new DirectoryNames();
 
     private CachingJavacFileManager(Context context, boolean register, Charset charset) {
         super(context, register, charset);
@@ -134,6 +135,7 @@ final class CachingJavacFileManager extends JavacFileManager {
             JavaFileObject.Kind kind, FileObject sibling) throws IOException {
         ByteArrayOutputStream written = INTERCEPTED.get();
         if (written == null) {
+            directories.changed();
             return super.getJavaFileForOutput(location, className, kind, sibling);
         }
         return new SimpleJavaFileObject(URI.create("mem:///" + className.replace('.', '/') + kind.extension), kind) {
@@ -394,6 +396,10 @@ final class CachingJavacFileManager extends JavacFileManager {
         return loader;
     }
 
+    void settle(boolean quiet) {
+        directories.settle(quiet);
+    }
+
     void reusable() {
         reusable = true;
     }
@@ -524,7 +530,13 @@ final class CachingJavacFileManager extends JavacFileManager {
         }
         ClasspathIndex.Classpath snapshot = classpath((StandardLocation) location, paths);
         if (snapshot == null) {
-            return super.list(location, packageName, kinds, recurse);
+            String relative = packageName.replace('.', '/');
+            for (Path path : paths) {
+                if (directories.find(path, relative) != DirectoryNames.Presence.ABSENT) {
+                    return super.list(location, packageName, kinds, recurse);
+                }
+            }
+            return List.of();
         }
         ClasspathIndex.PackageListing listing =
                 ClasspathIndex.listPackage(session, snapshot, packageName, version, kinds);
@@ -596,13 +608,18 @@ final class CachingJavacFileManager extends JavacFileManager {
     private void listDirectory(Path root, String packageName, Set<JavaFileObject.Kind> kinds,
             List<JavaFileObject> out) throws IOException {
         String relative = packageName.isEmpty() ? "" : packageName.replace('.', '/');
+        DirectoryNames.Presence presence = directories.find(root, relative);
+        if (presence == DirectoryNames.Presence.ABSENT) {
+            return;
+        }
         Path directory;
         try {
             directory = relative.isEmpty() ? root : root.resolve(relative);
         } catch (InvalidPathException e) {
             return;
         }
-        if (!Files.exists(directory) || !caseMapCheck(directory, relative)) {
+        if (presence == DirectoryNames.Presence.UNKNOWN
+                && (!Files.exists(directory) || !caseMapCheck(directory, relative))) {
             return;
         }
         List<Path> files;
@@ -670,6 +687,13 @@ final class CachingJavacFileManager extends JavacFileManager {
             return ((DirectoryFileObject) file).binaryName;
         }
         return super.inferBinaryName(location, file);
+    }
+
+    @Override
+    public FileObject getFileForOutput(JavaFileManager.Location location, String packageName, String relativeName,
+            FileObject sibling) throws IOException {
+        directories.changed();
+        return super.getFileForOutput(location, packageName, relativeName, sibling);
     }
 
     @Override

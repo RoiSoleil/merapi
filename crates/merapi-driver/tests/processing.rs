@@ -3810,3 +3810,202 @@ fn processor_loaders_are_reused_only_when_verified_and_reset() {
     );
     dir.close().unwrap();
 }
+
+const MAKER_PROCESSOR: &str = r#"package make;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.io.Writer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Set;
+import javax.annotation.processing.AbstractProcessor;
+import javax.annotation.processing.RoundEnvironment;
+import javax.annotation.processing.SupportedAnnotationTypes;
+import javax.annotation.processing.SupportedOptions;
+import javax.lang.model.SourceVersion;
+import javax.lang.model.element.TypeElement;
+import javax.tools.Diagnostic;
+
+@SupportedAnnotationTypes("*")
+@SupportedOptions({"make.ask", "make.from", "make.to", "make.sources"})
+public class Maker extends AbstractProcessor {
+    private int round;
+
+    @Override
+    public SourceVersion getSupportedSourceVersion() {
+        return SourceVersion.latestSupported();
+    }
+
+    private void look(String when) {
+        StringBuilder text = new StringBuilder(when);
+        for (String name : new String[] {"dep.Old", "dep.sub.New", "dep.sub.deep.Deep", "plain.Plain", "gen.Uses"}) {
+            text.append(' ').append(processingEnv.getElementUtils().getTypeElement(name) != null);
+        }
+        processingEnv.getMessager().printMessage(Diagnostic.Kind.NOTE, text);
+    }
+
+    private static void copy(Path from, Path to) throws IOException {
+        Files.createDirectories(to.getParent());
+        Files.copy(from, to);
+    }
+
+    @Override
+    public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment env) {
+        round++;
+        if (round != 1 || processingEnv.getOptions().containsKey("make.ask")) {
+            look("round " + round);
+        }
+        if (round != 1) {
+            return false;
+        }
+        processingEnv.getElementUtils().getTypeElement("dep.none.None");
+        processingEnv.getElementUtils().getTypeElement("none.None");
+        Path from = Path.of(processingEnv.getOptions().get("make.from"));
+        Path to = Path.of(processingEnv.getOptions().get("make.to"));
+        try {
+            copy(from.resolve("dep/sub/New.class"), to.resolve("dep/sub/New.class"));
+            copy(from.resolve("dep/sub/deep/Deep.class"), to.resolve("dep/sub/deep/Deep.class"));
+            Path plain = Path.of(processingEnv.getOptions().get("make.sources")).resolve("plain/Plain.java");
+            Files.createDirectories(plain.getParent());
+            Files.writeString(plain, "package plain; public class Plain { }");
+            look("made");
+            try (Writer out = processingEnv.getFiler().createSourceFile("gen.Uses").openWriter()) {
+                out.write("package gen; import dep.sub.*; import dep.sub.deep.Deep; import plain.*;"
+                        + " public class Uses { public New a; Deep b; Plain c; dep.Old d; }");
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        look("written");
+        return false;
+    }
+}
+"#;
+
+#[test]
+fn packages_created_during_a_round_are_seen_like_javac() {
+    let Some((dir, _, jdk)) = setup() else {
+        return;
+    };
+    let root = dir.path();
+    let write = |path: &str, text: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("maker-src/make/Maker.java", MAKER_PROCESSOR);
+    write("dep-src/Old.java", "package dep; public class Old { }");
+    write("dep-src/New.java", "package dep.sub; public class New { }");
+    write(
+        "dep-src/Deep.java",
+        "package dep.sub.deep; public class Deep { }",
+    );
+    write(
+        "before/p/A.java",
+        "package p; public class A { dep.Old a; dep.sub.New b; plain.Plain c; gen.Uses d; dep.sub.deep.Deep e; }",
+    );
+    write(
+        "during/p/A.java",
+        "package p; public class A { dep.Old a; gen.Uses d; }",
+    );
+    let compile = |to: &str, sources: &[&str]| {
+        let output = Command::new(jdk.javac())
+            .args(["-proc:none", "-d"])
+            .arg(root.join(to))
+            .args(sources.iter().map(|s| root.join(s)))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+    };
+    compile("maker", &["maker-src/make/Maker.java"]);
+    compile(
+        "made",
+        &["dep-src/Old.java", "dep-src/New.java", "dep-src/Deep.java"],
+    );
+    let old = std::fs::read(root.join("made/dep/Old.class")).unwrap();
+    compile("jar-classes", &["dep-src/Old.java"]);
+    let jar = jar_test_classes(root, &jdk, "other", &root.join("jar-classes"));
+    for (with_jar, source) in [
+        (false, "before"),
+        (true, "before"),
+        (false, "during"),
+        (true, "during"),
+    ] {
+        for lint in [&[][..], &["-Xlint:all"], &["-Xlint:all", "-sourcepath"]] {
+            let mut results = Vec::new();
+            for tool in ["javac", "merapi"] {
+                let work = root.join("work");
+                let _ = std::fs::remove_dir_all(&work);
+                for name in ["deps/dep", "out", "sources"] {
+                    std::fs::create_dir_all(work.join(name)).unwrap();
+                }
+                std::fs::write(work.join("deps/dep/Old.class"), &old).unwrap();
+                let mut args: Vec<String> = vec![
+                    "-proc:full".into(),
+                    "-processorpath".into(),
+                    root.join("maker").display().to_string(),
+                    "-processor".into(),
+                    "make.Maker".into(),
+                    "-implicit:class".into(),
+                    format!("-Amake.from={}", root.join("made").display()),
+                    format!("-Amake.to={}", work.join("deps").display()),
+                    format!("-Amake.sources={}", work.join("sources").display()),
+                    "-d".into(),
+                    work.join("out").display().to_string(),
+                ];
+                let deps = work.join("deps");
+                let sources = work.join("sources");
+                let mut path: Vec<&Path> = vec![&deps, &sources];
+                if with_jar {
+                    path.push(&jar);
+                }
+                args.extend(["-cp".into(), join_class_path(&path)]);
+                for option in lint {
+                    args.push(option.to_string());
+                    if *option == "-sourcepath" {
+                        args.push(sources.display().to_string());
+                    }
+                }
+                if source == "before" {
+                    args.push("-Amake.ask".into());
+                }
+                args.push(root.join(source).join("p/A.java").display().to_string());
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                let output = if tool == "javac" {
+                    Command::new(jdk.javac())
+                        .current_dir(root)
+                        .args(&args)
+                        .output()
+                        .unwrap()
+                } else {
+                    merapi(root, &jdk, &args).output().unwrap()
+                };
+                let mut classes = Vec::new();
+                class_bytes(&work.join("out"), &work.join("out"), &mut classes);
+                classes.sort();
+                results.push((
+                    output.status.code(),
+                    without_jvm_warnings(&output.stderr),
+                    classes,
+                ));
+            }
+            assert_eq!(
+                results[0].0 == Some(0),
+                source == "during",
+                "{}",
+                results[0].1
+            );
+            assert!(
+                results[0].1.contains(if source == "during" {
+                    "made true true true true false"
+                } else {
+                    "made true false"
+                }),
+                "{}",
+                results[0].1
+            );
+            assert_eq!(results[0], results[1], "{with_jar} {source} {lint:?}");
+        }
+    }
+}
