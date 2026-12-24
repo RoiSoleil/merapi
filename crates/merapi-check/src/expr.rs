@@ -1897,7 +1897,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             .join(", ")
     }
 
-    fn ecj_poly_text(node: &ast::Expr, ty: &Type) -> Option<String> {
+    pub(crate) fn ecj_poly_text(node: &ast::Expr, ty: &Type) -> Option<String> {
         let mut e = node.clone();
         let mut parens = 0;
         while let ast::Expr::ParenExpr(p) = &e {

@@ -1495,6 +1495,52 @@ impl<'a, 'c> Attr<'a, 'c> {
                     let cands: Vec<&Cand> = failing.iter().map(|(c, _)| c).collect();
                     self.report_hidden_ctor_arg_errors(&cands, phase, cargs, false);
                 }
+                if self.syms().ecj
+                    && !self.suppress_ctor_errors
+                    && !failing.is_empty()
+                    && cargs.poly.iter().any(Option::is_some)
+                {
+                    let refs: Vec<&Cand> = failing.iter().map(|(c, _)| c).collect();
+                    let arg_tys: Vec<Type> = cargs.exprs.iter().map(|a| a.ty.clone()).collect();
+                    let ctor = diamond.is_some() || name == "<init>";
+                    let closest = if ctor {
+                        cands
+                            .iter()
+                            .find(|c| refs.iter().any(|r| r.method == c.method))
+                            .unwrap_or(refs[0])
+                            .clone()
+                    } else {
+                        refs[Self::ecj_best_guess(&refs, &arg_tys)].clone()
+                    };
+                    let mark = self.diags.len();
+                    let resolved = self.ecj_resolve_functional_args(&closest, cargs);
+                    let secondary = self.diags.split_off(mark);
+                    let shown = closest
+                        .unerased_params
+                        .as_deref()
+                        .unwrap_or(&closest.params);
+                    let phase = if closest.varargs { 3 } else { 1 };
+                    for (i, done) in resolved.into_iter().enumerate() {
+                        if done && let Some(formal) = Self::arg_formal(shown, phase, i) {
+                            cargs.poly[i] = None;
+                            cargs.exprs[i].ty = formal;
+                        }
+                    }
+                    self.report_inferred_inapplicable(
+                        &failing,
+                        cargs,
+                        name,
+                        site_class,
+                        at,
+                        ctor,
+                        diamond.is_some(),
+                        ecj_decl_name,
+                        true,
+                    );
+                    self.diags.extend(secondary);
+                    self.finish_failed_call(None, false, cargs);
+                    return Outcome::Failed;
+                }
                 self.report_inferred_inapplicable(
                     &failing,
                     cargs,
@@ -1579,6 +1625,14 @@ impl<'a, 'c> Attr<'a, 'c> {
     ) {
         if self.suppress_ctor_errors && cargs.has_poly() {
             self.report_hidden_ctor_arg_errors(&[base], phase, cargs, expected_missing);
+        }
+        if self.syms().ecj && !base.infer && !self.suppress_ctor_errors {
+            let mark = self.diags.len();
+            self.ecj_resolve_functional_args(base, cargs);
+            if self.diags.len() > mark {
+                self.finish_failed_call(None, true, cargs);
+                return;
+            }
         }
         if self.compressed_functional(&e) {
             self.finish_failed_call(Some(base), true, cargs);
@@ -1741,16 +1795,58 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn ctor_arg_formal(&self, cand: &Cand, phase: u8, i: usize) -> Option<Type> {
-        let n = cand.params.len();
-        if phase == 3 && i + 1 >= n {
-            match cand.params.last() {
+        Self::arg_formal(&cand.params, phase, i)
+    }
+
+    fn arg_formal(params: &[Type], phase: u8, i: usize) -> Option<Type> {
+        if phase == 3 && i + 1 >= params.len() {
+            match params.last() {
                 Some(Type::Array(c)) => Some((**c).clone()),
                 Some(t) => Some(t.clone()),
                 None => None,
             }
         } else {
-            cand.params.get(i).cloned()
+            params.get(i).cloned()
         }
+    }
+
+    fn ecj_resolve_functional_args(&mut self, cand: &Cand, cargs: &CallArgs) -> Vec<bool> {
+        let mut resolved = vec![false; cargs.poly.len()];
+        if self.speculative {
+            return resolved;
+        }
+        let shown = cand.unerased_params.as_deref().unwrap_or(&cand.params);
+        let phase = if cand.varargs { 3 } else { 1 };
+        for (i, node) in cargs.poly.iter().enumerate() {
+            let Some(node) = node else {
+                continue;
+            };
+            if !matches!(
+                strip(node),
+                ast::Expr::LambdaExpr(_) | ast::Expr::MethodRef(_)
+            ) {
+                continue;
+            }
+            let Some(formal) = Self::arg_formal(shown, phase, i) else {
+                continue;
+            };
+            let mark = self.diags.len();
+            self.expected = Some(formal.clone());
+            let e = self.value(node);
+            self.expected = None;
+            resolved[i] = self.diags.len() == mark
+                && !e.is_error()
+                && match (cargs.types.get(i), self.types().mt) {
+                    (Some(ArgType::Deferred(d)), Some(mt)) => {
+                        let mut warn = merapi_types::Warner::new();
+                        let mut cx = merapi_types::ArgCheck::recovery(mt, &mut warn);
+                        d.check(&mut cx, &formal, &mut merapi_types::PendingNodes::default())
+                            .is_ok()
+                    }
+                    _ => false,
+                };
+        }
+        resolved
     }
 
     fn report_hidden_ctor_arg_errors(
@@ -2013,7 +2109,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             .map(|a| self.arg_type_display(a))
             .collect();
         let found = found.join(",");
-        if let [(c, e)] = failing
+        if !(self.syms().ecj && closest_fallback)
+            && let [(c, e)] = failing
             && self.compressed_mismatch(c, e, cargs, at)
         {
             return;
@@ -2125,8 +2222,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
             if self.cx.sources.options.ecj.active {
                 let shown_params = c.unerased_params.as_deref().unwrap_or(&c.params);
-                let (owner_shown, required, found) =
-                    self.ecj_inapplicable_texts(c.owner, shown_params, c.varargs, ecj_exprs);
+                let (owner_shown, required, found) = self.ecj_inapplicable_texts(
+                    c.owner,
+                    shown_params,
+                    c.varargs,
+                    ecj_exprs,
+                    &cargs.poly,
+                );
                 let shown = if ctor { owner_shown.clone() } else { shown };
                 self.error(
                     key,
@@ -2169,8 +2271,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             let c = refs[Self::ecj_best_guess(&refs, &arg_tys)];
             let owner_kind = self.types().kind_name(c.owner).to_string();
             let shown_params = c.unerased_params.as_deref().unwrap_or(&c.params);
-            let (owner_shown, required, found) =
-                self.ecj_inapplicable_texts(c.owner, shown_params, c.varargs, ecj_exprs);
+            let (owner_shown, required, found) = self.ecj_inapplicable_texts(
+                c.owner,
+                shown_params,
+                c.varargs,
+                ecj_exprs,
+                &cargs.poly,
+            );
             let (key, shown) = if ctor {
                 (messages::CANT_APPLY_CTOR, owner_shown.clone())
             } else {

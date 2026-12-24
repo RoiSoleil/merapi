@@ -24698,3 +24698,542 @@ Case constant of type Thread.State is incompatible with switch selector type Tim
 "#,
     );
 }
+
+#[test]
+fn functional_arguments_of_inapplicable_calls_read_like_ecj() {
+    ecj_exact_release(
+        r#"import java.util.*; import java.util.function.*; import java.util.stream.*;
+class T<A> {
+  void two(int a, Runnable r) { } void two(String a, Supplier<String> r) { }
+  void va(Runnable... r) { } void mixed(String s, Function<String, Integer> f, Runnable r) { }
+  <T> void gen(T t, Function<T, T> f) { } <T> void genr(List<T> t, Runnable f) { } void str(String s) { } void it(Iterable<String> s, IntFunction<int[]> f) { }
+  static class In { In(String s, Runnable r) { } In(Runnable r, int k) { } } static int twice(int x) { return x; }
+  void t(List<String> l, Map<String, Integer> m) {
+    two(1, x -> { });
+    two(1, 2, () -> { });
+    two("a", () -> 1);
+    two(true, () -> { });
+    va(() -> { }, x -> { });
+    va(() -> 1);
+    mixed("a", s -> s.length(), () -> 5);
+    mixed("a", s -> s.foo(), x -> { });
+    gen("a", (x, y) -> x);
+    genr("a", () -> { });
+    genr(l, () -> 1);
+    str(() -> "a");
+    str(String::valueOf);
+    str(x -> x);
+    it(l, int[]::new);
+    it(l, String::length);
+    mixed("a", Integer::parseInt, T::twice);
+    mixed("a", T::twice, this::t);
+    mixed("a", String::nope, () -> { });
+    new In(() -> { }, "a");
+    new In(x -> { }, 1);
+    new In("a", x -> { }) { };
+    l.forEach(() -> { });
+    l.forEach((String a, String b) -> { });
+    l.forEach((Integer a) -> { });
+    l.sort(x -> 1);
+    l.sort((a, b) -> "x");
+    l.sort((a, b) -> { });
+    l.removeIf(x -> x);
+    l.stream().map((a, b) -> a).toList();
+    l.stream().map(a -> { }).toList();
+    l.stream().filter(a -> a).toList();
+    l.stream().filter((a, b) -> true).toList();
+    l.stream().collect(Collectors.toMap(a -> a));
+    l.stream().collect(Collectors.groupingBy((a, b) -> a));
+    m.forEach(k -> { });
+    m.computeIfAbsent("a", () -> 1);
+    m.computeIfAbsent("a", k -> "b");
+    m.merge("a", 1, x -> x);
+    Optional.of("a").orElseGet(x -> x);
+    Optional.of("a").orElseThrow(e -> e);
+    Optional.of("a").map(String::nope);
+    new Thread(x -> { }).start();
+    new Thread(() -> { return 1; });
+    Collections.sort(l, x -> 1);
+    l.forEach((x -> { int y = z; }));
+    l.forEach(x -> { int y = "a"; });
+    two(1, x -> { int y = "a"; });
+    str(((x) -> x));
+    va(null, (final String x) -> { });
+    va((@Deprecated String x) -> { });
+    va((int... x) -> { });
+    String s = l.stream().map(x -> x.length()).reduce((a) -> a);
+  }
+}
+"#,
+        "21",
+        &["-nowarn"],
+        r#"----------
+1. ERROR in T.java (at line 8)
+	two(1, x -> { });
+	^^^
+The method two(int, Runnable) in the type T<A> is not applicable for the arguments (int, (<no type> x) -> {})
+----------
+2. ERROR in T.java (at line 8)
+	two(1, x -> { });
+	       ^^^^
+Lambda expression's signature does not match the signature of the functional interface method run()
+----------
+3. ERROR in T.java (at line 9)
+	two(1, 2, () -> { });
+	^^^
+The method two(int, Runnable) in the type T<A> is not applicable for the arguments (int, int, () -> {})
+----------
+4. ERROR in T.java (at line 10)
+	two("a", () -> 1);
+	^^^
+The method two(String, Supplier<String>) in the type T<A> is not applicable for the arguments (String, () -> {})
+----------
+5. ERROR in T.java (at line 10)
+	two("a", () -> 1);
+	               ^
+Type mismatch: cannot convert from int to String
+----------
+6. ERROR in T.java (at line 11)
+	two(true, () -> { });
+	^^^
+The method two(int, Runnable) in the type T<A> is not applicable for the arguments (boolean, Runnable)
+----------
+7. ERROR in T.java (at line 12)
+	va(() -> { }, x -> { });
+	^^
+The method va(Runnable...) in the type T<A> is not applicable for the arguments (Runnable, (<no type> x) -> {})
+----------
+8. ERROR in T.java (at line 12)
+	va(() -> { }, x -> { });
+	              ^^^^
+Lambda expression's signature does not match the signature of the functional interface method run()
+----------
+9. ERROR in T.java (at line 13)
+	va(() -> 1);
+	^^
+The method va(Runnable...) in the type T<A> is not applicable for the arguments (() -> {})
+----------
+10. ERROR in T.java (at line 13)
+	va(() -> 1);
+	         ^
+Void methods cannot return a value
+----------
+11. ERROR in T.java (at line 14)
+	mixed("a", s -> s.length(), () -> 5);
+	^^^^^
+The method mixed(String, Function<String,Integer>, Runnable) in the type T<A> is not applicable for the arguments (String, Function<String,Integer>, () -> {})
+----------
+12. ERROR in T.java (at line 14)
+	mixed("a", s -> s.length(), () -> 5);
+	                                  ^
+Void methods cannot return a value
+----------
+13. ERROR in T.java (at line 15)
+	mixed("a", s -> s.foo(), x -> { });
+	^^^^^
+The method mixed(String, Function<String,Integer>, Runnable) in the type T<A> is not applicable for the arguments (String, (<no type> s) -> {}, (<no type> x) -> {})
+----------
+14. ERROR in T.java (at line 15)
+	mixed("a", s -> s.foo(), x -> { });
+	                  ^^^
+The method foo() is undefined for the type String
+----------
+15. ERROR in T.java (at line 15)
+	mixed("a", s -> s.foo(), x -> { });
+	                         ^^^^
+Lambda expression's signature does not match the signature of the functional interface method run()
+----------
+16. ERROR in T.java (at line 16)
+	gen("a", (x, y) -> x);
+	^^^
+The method gen(T, Function<T,T>) in the type T<A> is not applicable for the arguments (String, (<no type> x, <no type> y) -> {})
+----------
+17. ERROR in T.java (at line 16)
+	gen("a", (x, y) -> x);
+	         ^^^^^^^^^^^
+Lambda expression's signature does not match the signature of the functional interface method apply(T)
+----------
+18. ERROR in T.java (at line 17)
+	genr("a", () -> { });
+	^^^^
+The method genr(List<T>, Runnable) in the type T<A> is not applicable for the arguments (String, Runnable)
+----------
+19. ERROR in T.java (at line 18)
+	genr(l, () -> 1);
+	^^^^
+The method genr(List<T>, Runnable) in the type T<A> is not applicable for the arguments (List<String>, () -> {})
+----------
+20. ERROR in T.java (at line 18)
+	genr(l, () -> 1);
+	              ^
+Void methods cannot return a value
+----------
+21. ERROR in T.java (at line 19)
+	str(() -> "a");
+	^^^
+The method str(String) in the type T<A> is not applicable for the arguments (() -> {})
+----------
+22. ERROR in T.java (at line 19)
+	str(() -> "a");
+	    ^^^^^^^^^
+The target type of this expression must be a functional interface
+----------
+23. ERROR in T.java (at line 20)
+	str(String::valueOf);
+	^^^
+The method str(String) in the type T<A> is not applicable for the arguments (String::valueOf)
+----------
+24. ERROR in T.java (at line 20)
+	str(String::valueOf);
+	    ^^^^^^^^^^^^^^^
+The target type of this expression must be a functional interface
+----------
+25. ERROR in T.java (at line 21)
+	str(x -> x);
+	^^^
+The method str(String) in the type T<A> is not applicable for the arguments ((<no type> x) -> {})
+----------
+26. ERROR in T.java (at line 21)
+	str(x -> x);
+	    ^^^^^^
+The target type of this expression must be a functional interface
+----------
+27. ERROR in T.java (at line 23)
+	it(l, String::length);
+	^^
+The method it(Iterable<String>, IntFunction<int[]>) in the type T<A> is not applicable for the arguments (List<String>, String::length)
+----------
+28. ERROR in T.java (at line 23)
+	it(l, String::length);
+	      ^^^^^^^^^^^^^^
+The type String does not define length(int) that is applicable here
+----------
+29. ERROR in T.java (at line 24)
+	mixed("a", Integer::parseInt, T::twice);
+	^^^^^
+The method mixed(String, Function<String,Integer>, Runnable) in the type T<A> is not applicable for the arguments (String, Function<String,Integer>, T::twice)
+----------
+30. ERROR in T.java (at line 24)
+	mixed("a", Integer::parseInt, T::twice);
+	                              ^^^^^^^^
+The type T does not define twice() that is applicable here
+----------
+31. ERROR in T.java (at line 25)
+	mixed("a", T::twice, this::t);
+	^^^^^
+The method mixed(String, Function<String,Integer>, Runnable) in the type T<A> is not applicable for the arguments (String, T::twice, this::t)
+----------
+32. ERROR in T.java (at line 25)
+	mixed("a", T::twice, this::t);
+	           ^^^^^^^^
+The type T does not define twice(String) that is applicable here
+----------
+33. ERROR in T.java (at line 25)
+	mixed("a", T::twice, this::t);
+	                     ^^^^^^^
+The type T<A> does not define t() that is applicable here
+----------
+34. ERROR in T.java (at line 26)
+	mixed("a", String::nope, () -> { });
+	^^^^^
+The method mixed(String, Function<String,Integer>, Runnable) in the type T<A> is not applicable for the arguments (String, String::nope, Runnable)
+----------
+35. ERROR in T.java (at line 26)
+	mixed("a", String::nope, () -> { });
+	           ^^^^^^^^^^^^
+The type String does not define nope(String) that is applicable here
+----------
+36. ERROR in T.java (at line 27)
+	new In(() -> { }, "a");
+	^^^^^^^^^^^^^^^^^^^^^^
+The constructor T.In(() -> {}, String) is undefined
+----------
+37. ERROR in T.java (at line 27)
+	new In(() -> { }, "a");
+	       ^^^^^
+The target type of this expression must be a functional interface
+----------
+38. ERROR in T.java (at line 28)
+	new In(x -> { }, 1);
+	^^^^^^^^^^^^^^^^^^^
+The constructor T.In((<no type> x) -> {}, int) is undefined
+----------
+39. ERROR in T.java (at line 28)
+	new In(x -> { }, 1);
+	       ^^^^
+The target type of this expression must be a functional interface
+----------
+40. ERROR in T.java (at line 29)
+	new In("a", x -> { }) { };
+	^^^^^^^^^^^^^^^^^^^^^^^^^
+The constructor T.In(String, (<no type> x) -> {}) is undefined
+----------
+41. ERROR in T.java (at line 29)
+	new In("a", x -> { }) { };
+	            ^^^^
+Lambda expression's signature does not match the signature of the functional interface method run()
+----------
+42. ERROR in T.java (at line 30)
+	l.forEach(() -> { });
+	  ^^^^^^^
+The method forEach(Consumer<? super String>) in the type Iterable<String> is not applicable for the arguments (() -> {})
+----------
+43. ERROR in T.java (at line 30)
+	l.forEach(() -> { });
+	          ^^^^^
+Lambda expression's signature does not match the signature of the functional interface method accept(? super String)
+----------
+44. ERROR in T.java (at line 31)
+	l.forEach((String a, String b) -> { });
+	  ^^^^^^^
+The method forEach(Consumer<? super String>) in the type Iterable<String> is not applicable for the arguments ((String a, String b) -> {})
+----------
+45. ERROR in T.java (at line 31)
+	l.forEach((String a, String b) -> { });
+	          ^^^^^^^^^^^^^^^^^^^^^^^
+Lambda expression's signature does not match the signature of the functional interface method accept(? super String)
+----------
+46. ERROR in T.java (at line 31)
+	l.forEach((String a, String b) -> { });
+	           ^^^^^^
+Lambda expression's parameter a is expected to be of type ? super String
+----------
+47. ERROR in T.java (at line 32)
+	l.forEach((Integer a) -> { });
+	          ^^^^^^^^^^^^^^^^^^
+Type mismatch: cannot convert from Consumer<Integer> to Consumer<? super String>
+----------
+48. ERROR in T.java (at line 33)
+	l.sort(x -> 1);
+	  ^^^^
+The method sort(Comparator<? super String>) in the type List<String> is not applicable for the arguments ((<no type> x) -> {})
+----------
+49. ERROR in T.java (at line 33)
+	l.sort(x -> 1);
+	       ^^^^^^
+Lambda expression's signature does not match the signature of the functional interface method compare(String, String)
+----------
+50. ERROR in T.java (at line 34)
+	l.sort((a, b) -> "x");
+	                 ^^^
+Type mismatch: cannot convert from String to int
+----------
+51. ERROR in T.java (at line 35)
+	l.sort((a, b) -> { });
+	  ^^^^
+The method sort(Comparator<? super String>) in the type List<String> is not applicable for the arguments ((<no type> a, <no type> b) -> {})
+----------
+52. ERROR in T.java (at line 36)
+	l.removeIf(x -> x);
+	                ^
+Type mismatch: cannot convert from String to boolean
+----------
+53. ERROR in T.java (at line 37)
+	l.stream().map((a, b) -> a).toList();
+	           ^^^
+The method map(Function<? super String,? extends R>) in the type Stream<String> is not applicable for the arguments ((<no type> a, <no type> b) -> {})
+----------
+54. ERROR in T.java (at line 37)
+	l.stream().map((a, b) -> a).toList();
+	               ^^^^^^^^^^^
+Lambda expression's signature does not match the signature of the functional interface method apply(String)
+----------
+55. ERROR in T.java (at line 38)
+	l.stream().map(a -> { }).toList();
+	           ^^^
+The method map(Function<? super String,? extends R>) in the type Stream<String> is not applicable for the arguments ((<no type> a) -> {})
+----------
+56. ERROR in T.java (at line 39)
+	l.stream().filter(a -> a).toList();
+	                       ^
+Type mismatch: cannot convert from String to boolean
+----------
+57. ERROR in T.java (at line 40)
+	l.stream().filter((a, b) -> true).toList();
+	           ^^^^^^
+The method filter(Predicate<? super String>) in the type Stream<String> is not applicable for the arguments ((<no type> a, <no type> b) -> {})
+----------
+58. ERROR in T.java (at line 40)
+	l.stream().filter((a, b) -> true).toList();
+	                  ^^^^^^^^^^^^^^
+Lambda expression's signature does not match the signature of the functional interface method test(String)
+----------
+59. ERROR in T.java (at line 41)
+	l.stream().collect(Collectors.toMap(a -> a));
+	                              ^^^^^
+The method toMap(Function<? super T,? extends K>, Function<? super T,? extends U>) in the type Collectors is not applicable for the arguments ((<no type> a) -> {})
+----------
+60. ERROR in T.java (at line 41)
+	l.stream().collect(Collectors.toMap(a -> a));
+	                                         ^
+Type mismatch: cannot convert from T to K
+----------
+61. ERROR in T.java (at line 42)
+	l.stream().collect(Collectors.groupingBy((a, b) -> a));
+	                              ^^^^^^^^^^
+The method groupingBy(Function<? super T,? extends K>) in the type Collectors is not applicable for the arguments ((<no type> a, <no type> b) -> {})
+----------
+62. ERROR in T.java (at line 42)
+	l.stream().collect(Collectors.groupingBy((a, b) -> a));
+	                                         ^^^^^^^^^^^
+Lambda expression's signature does not match the signature of the functional interface method apply(T)
+----------
+63. ERROR in T.java (at line 43)
+	m.forEach(k -> { });
+	  ^^^^^^^
+The method forEach(BiConsumer<? super String,? super Integer>) in the type Map<String,Integer> is not applicable for the arguments ((<no type> k) -> {})
+----------
+64. ERROR in T.java (at line 43)
+	m.forEach(k -> { });
+	          ^^^^
+Lambda expression's signature does not match the signature of the functional interface method accept(String, Integer)
+----------
+65. ERROR in T.java (at line 44)
+	m.computeIfAbsent("a", () -> 1);
+	  ^^^^^^^^^^^^^^^
+The method computeIfAbsent(String, Function<? super String,? extends Integer>) in the type Map<String,Integer> is not applicable for the arguments (String, () -> {})
+----------
+66. ERROR in T.java (at line 44)
+	m.computeIfAbsent("a", () -> 1);
+	                       ^^^^^^^
+Lambda expression's signature does not match the signature of the functional interface method apply(? super String)
+----------
+67. ERROR in T.java (at line 45)
+	m.computeIfAbsent("a", k -> "b");
+	                            ^^^
+Type mismatch: cannot convert from String to Integer
+----------
+68. ERROR in T.java (at line 46)
+	m.merge("a", 1, x -> x);
+	  ^^^^^
+The method merge(String, Integer, BiFunction<? super Integer,? super Integer,? extends Integer>) in the type Map<String,Integer> is not applicable for the arguments (String, int, (<no type> x) -> {})
+----------
+69. ERROR in T.java (at line 46)
+	m.merge("a", 1, x -> x);
+	                ^^^^^^
+Lambda expression's signature does not match the signature of the functional interface method apply(Integer, Integer)
+----------
+70. ERROR in T.java (at line 47)
+	Optional.of("a").orElseGet(x -> x);
+	                 ^^^^^^^^^
+The method orElseGet(Supplier<? extends String>) in the type Optional<String> is not applicable for the arguments ((<no type> x) -> {})
+----------
+71. ERROR in T.java (at line 47)
+	Optional.of("a").orElseGet(x -> x);
+	                           ^^^^^^
+Lambda expression's signature does not match the signature of the functional interface method get()
+----------
+72. ERROR in T.java (at line 48)
+	Optional.of("a").orElseThrow(e -> e);
+	                 ^^^^^^^^^^^
+The method orElseThrow(Supplier<? extends X>) in the type Optional<String> is not applicable for the arguments ((<no type> e) -> {})
+----------
+73. ERROR in T.java (at line 48)
+	Optional.of("a").orElseThrow(e -> e);
+	                             ^^^^^^
+Lambda expression's signature does not match the signature of the functional interface method get()
+----------
+74. ERROR in T.java (at line 49)
+	Optional.of("a").map(String::nope);
+	                 ^^^
+The method map(Function<? super String,? extends U>) in the type Optional<String> is not applicable for the arguments (String::nope)
+----------
+75. ERROR in T.java (at line 49)
+	Optional.of("a").map(String::nope);
+	                     ^^^^^^^^^^^^
+The type String does not define nope(String) that is applicable here
+----------
+76. ERROR in T.java (at line 50)
+	new Thread(x -> { }).start();
+	^^^^^^^^^^^^^^^^^^^^
+The constructor Thread((<no type> x) -> {}) is undefined
+----------
+77. ERROR in T.java (at line 51)
+	new Thread(() -> { return 1; });
+	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The constructor Thread(() -> {}) is undefined
+----------
+78. ERROR in T.java (at line 52)
+	Collections.sort(l, x -> 1);
+	            ^^^^
+The method sort(List<T>, Comparator<? super T>) in the type Collections is not applicable for the arguments (List<String>, (<no type> x) -> {})
+----------
+79. ERROR in T.java (at line 52)
+	Collections.sort(l, x -> 1);
+	                    ^^^^^^
+Lambda expression's signature does not match the signature of the functional interface method compare(T, T)
+----------
+80. ERROR in T.java (at line 53)
+	l.forEach((x -> { int y = z; }));
+	                          ^
+z cannot be resolved to a variable
+----------
+81. ERROR in T.java (at line 54)
+	l.forEach(x -> { int y = "a"; });
+	                         ^^^
+Type mismatch: cannot convert from String to int
+----------
+82. ERROR in T.java (at line 55)
+	two(1, x -> { int y = "a"; });
+	^^^
+The method two(int, Runnable) in the type T<A> is not applicable for the arguments (int, (<no type> x) -> {})
+----------
+83. ERROR in T.java (at line 55)
+	two(1, x -> { int y = "a"; });
+	       ^^^^
+Lambda expression's signature does not match the signature of the functional interface method run()
+----------
+84. ERROR in T.java (at line 56)
+	str(((x) -> x));
+	^^^
+The method str(String) in the type T<A> is not applicable for the arguments (((<no type> x) -> {}))
+----------
+85. ERROR in T.java (at line 56)
+	str(((x) -> x));
+	    ^^^^^^^^^^
+The target type of this expression must be a functional interface
+----------
+86. ERROR in T.java (at line 57)
+	va(null, (final String x) -> { });
+	^^
+The method va(Runnable...) in the type T<A> is not applicable for the arguments (null, (final String x) -> {})
+----------
+87. ERROR in T.java (at line 57)
+	va(null, (final String x) -> { });
+	         ^^^^^^^^^^^^^^^^^^^
+Lambda expression's signature does not match the signature of the functional interface method run()
+----------
+88. ERROR in T.java (at line 58)
+	va((@Deprecated String x) -> { });
+	^^
+The method va(Runnable...) in the type T<A> is not applicable for the arguments ((@Deprecated String x) -> {})
+----------
+89. ERROR in T.java (at line 58)
+	va((@Deprecated String x) -> { });
+	   ^^^^^^^^^^^^^^^^^^^^^^^^^
+Lambda expression's signature does not match the signature of the functional interface method run()
+----------
+90. ERROR in T.java (at line 59)
+	va((int... x) -> { });
+	^^
+The method va(Runnable...) in the type T<A> is not applicable for the arguments ((int... x) -> {})
+----------
+91. ERROR in T.java (at line 59)
+	va((int... x) -> { });
+	   ^^^^^^^^^^^^^
+Lambda expression's signature does not match the signature of the functional interface method run()
+----------
+92. ERROR in T.java (at line 60)
+	String s = l.stream().map(x -> x.length()).reduce((a) -> a);
+	                                           ^^^^^^
+The method reduce(BinaryOperator<Integer>) in the type Stream<Integer> is not applicable for the arguments ((<no type> a) -> {})
+----------
+93. ERROR in T.java (at line 60)
+	String s = l.stream().map(x -> x.length()).reduce((a) -> a);
+	                                                  ^^^^^^^^
+Lambda expression's signature does not match the signature of the functional interface method apply(Integer, Integer)
+----------
+93 problems (93 errors)
+"#,
+    );
+}

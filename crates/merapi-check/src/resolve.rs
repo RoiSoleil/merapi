@@ -3449,6 +3449,7 @@ impl Attr<'_, '_> {
         params: &[Type],
         varargs: bool,
         args: &[Expr],
+        polys: &[Option<ast::Expr>],
     ) -> (String, String, String) {
         let site = self
             .ecj_site
@@ -3474,7 +3475,15 @@ impl Attr<'_, '_> {
         }
         let found: Vec<String> = args
             .iter()
-            .map(|a| {
+            .enumerate()
+            .map(|(i, a)| {
+                if let Some(text) = polys
+                    .get(i)
+                    .and_then(Option::as_ref)
+                    .and_then(|n| Self::ecj_poly_text(n, &a.ty))
+                {
+                    return text;
+                }
                 let ty = if Self::ecj_expr_captures(a) {
                     self.ecj_direct_capture(&a.ty)
                 } else {
@@ -4421,7 +4430,7 @@ impl Attr<'_, '_> {
             let c = &cands[Self::ecj_best_guess(&refs, &arg_tys)];
             let kind = self.types().kind_name(c.owner).to_string();
             let (owner_shown, required, found) =
-                self.ecj_inapplicable_texts(c.owner, &c.params, c.varargs, args);
+                self.ecj_inapplicable_texts(c.owner, &c.params, c.varargs, args, &[]);
             self.error(
                 messages::CANT_APPLY_METHOD,
                 at,
@@ -4499,7 +4508,7 @@ impl Attr<'_, '_> {
             };
             if ecj {
                 let (owner_shown, required, found) =
-                    self.ecj_inapplicable_texts(owner, &c.params, c.varargs, args);
+                    self.ecj_inapplicable_texts(owner, &c.params, c.varargs, args, &[]);
                 let shown = if ctor { owner_shown.clone() } else { shown };
                 self.error(
                     key,
@@ -4532,7 +4541,7 @@ impl Attr<'_, '_> {
             return;
         }
         if ecj && ctor {
-            let (owner_shown, _, found) = self.ecj_inapplicable_texts(site, &[], false, args);
+            let (owner_shown, _, found) = self.ecj_inapplicable_texts(site, &[], false, args, &[]);
             self.error(
                 messages::CANT_APPLY_CTOR,
                 at,
