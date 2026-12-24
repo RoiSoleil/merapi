@@ -1940,6 +1940,51 @@ impl<'a, 'c> Attr<'a, 'c> {
             .then(|| (cargs.poly.clone(), cargs.types.clone(), self.diags.len()))
     }
 
+    fn ecj_call_mismatch(&mut self, node: &ast::Expr, arg: Option<&ArgType>, formal: &Type) {
+        let (Some(ArgType::Call(p)), Some(mt)) = (arg, self.types().mt) else {
+            return;
+        };
+        let found = p.ecj_return_type(mt);
+        let fits = |a: &Type, b: &Type| {
+            let e = Expr::new(
+                ExprKind::Error,
+                a.clone(),
+                crate::attr::start(node.syntax()),
+            );
+            self.compatible(&e, b, true)
+        };
+        if matches!(formal, Type::TypeVar(_))
+            || fits(&found, formal)
+            || fits(&self.types().erasure(&found), &self.types().erasure(formal))
+        {
+            return;
+        }
+        let args = [self.display(&found), self.display(formal)];
+        let at = Span::new(self.cx.file, crate::unused::trimmed_range(node.syntax()));
+        self.error(messages::INCOMPATIBLE_TYPES, at, &args);
+    }
+
+    fn ecj_tested_lambda(&self, cand: &Cand, cargs: &CallArgs, i: usize, formal: &Type) -> bool {
+        let Some(ast::Expr::LambdaExpr(l)) = cargs.poly[i].as_ref().map(strip) else {
+            return true;
+        };
+        if l.body_expr().is_none()
+            || self
+                .types()
+                .mt
+                .and_then(|mt| mt.find_descriptor_type(formal).ok())
+                .is_none_or(|d| matches!(d.ret, Type::Void))
+        {
+            return true;
+        }
+        let phase = if cand.varargs { 3 } else { 1 };
+        (cand.varargs || cand.params.len() == cargs.exprs.len())
+            && cargs.exprs[..i].iter().enumerate().all(|(j, a)| {
+                Self::arg_formal(&cand.params, phase, j)
+                    .is_none_or(|p| self.compatible(a, &p, true))
+            })
+    }
+
     fn ecj_provisional_type(&mut self, call: &merapi_syntax::SyntaxNode) -> Option<Type> {
         let node = ast::Expr::cast(call.clone())?;
         let args = call.children().find(|n| n.kind() == ARG_LIST)?;
@@ -2154,20 +2199,27 @@ impl<'a, 'c> Attr<'a, 'c> {
             let Some(node) = node else {
                 continue;
             };
-            if !matches!(
-                strip(node),
-                ast::Expr::LambdaExpr(_) | ast::Expr::MethodRef(_)
-            ) {
-                continue;
-            }
             let Some(formal) = Self::arg_formal(shown, phase, i) else {
                 continue;
             };
+            match strip(node) {
+                ast::Expr::LambdaExpr(_) | ast::Expr::MethodRef(_) => {}
+                ast::Expr::ConditionalExpr(_) => {
+                    let _ = self.expr_targeted(node, &formal);
+                    continue;
+                }
+                ast::Expr::MethodCall(_) => {
+                    self.ecj_call_mismatch(node, cargs.types.get(i), &formal);
+                    continue;
+                }
+                _ => continue,
+            }
             let mark = self.diags.len();
             self.expected = Some(formal.clone());
             let e = self.value(node);
             self.expected = None;
             resolved[i] = !self.has_errors_since(mark)
+                && self.ecj_tested_lambda(cand, cargs, i, &formal)
                 && !e.is_error()
                 && match (cargs.types.get(i), self.types().mt) {
                     (Some(ArgType::Deferred(d)), Some(mt)) => {

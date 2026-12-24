@@ -26741,3 +26741,225 @@ Type mismatch: cannot convert from Stream<Object> to Stream<Integer>
 "#,
     );
 }
+
+#[test]
+fn conditional_and_untested_lambda_arguments_read_like_ecj() {
+    ecj_exact_release(
+        r#"import java.util.*; import java.util.function.*;
+class T { void f(Function<String, Integer> f) { } void r(Runnable r) { } void s(String s) { } void c(Comparator<String> c) { } <T> void g(Supplier<T> s) { } void b(boolean b, Function<String, Integer> f) { } void bi(BinaryOperator<String> f, int k) { } void ib(int k, BinaryOperator<String> f) { } void ff(String a, Function<String, Integer> f) { }
+ void t(boolean b, String x, int i) {
+  s(b ? y -> y : null);
+  s(b ? "a" : y -> y);
+  f(b ? y -> 1 : null);
+  f(b ? y -> "a" : y -> 1);
+  f(b ? (y, z) -> 1 : null);
+  f(b ? y -> 1 : "a");
+  c(b ? null : (p, q) -> "a");
+  s(b ? String::length : null);
+  s(b ? 1 : 2);
+  s(b ? "a" : 2);
+  f(b ? null : (y -> 1));
+  Function<String, Integer> h = b ? y -> "a" : null;
+  ff(1, y -> 1);
+  ff(1, y -> y.length());
+  ff(1, y -> "a");
+  ff(1, y -> { return 1; });
+  ff(1, y -> y);
+  ff(1, (String y) -> 1);
+  ff(1, String::length);
+  ff("a", y -> 1, 2);
+  ib("a", (p, q) -> p + q);
+  ib("a", (p, q) -> p);
+  ib("a", (p, q) -> "z");
+  bi((p, q) -> p + q, "a");
+  bi((p, q) -> p.concat(q), "a");
+  r(() -> { }, 1);
+  ff(1, y -> Integer.valueOf(1));
+  ff(1, y -> i);
+  ff(1, y -> 1 + 1);
+  ff(1, y -> { int k = 2; return k; });
+ }
+}
+"#,
+        "21",
+        &["-nowarn"],
+        r#"----------
+1. ERROR in T.java (at line 4)
+	s(b ? y -> y : null);
+	^
+The method s(String) in the type T is not applicable for the arguments ((b ? (<no type> y) -> y : null))
+----------
+2. ERROR in T.java (at line 4)
+	s(b ? y -> y : null);
+	      ^^^^^^
+The target type of this expression must be a functional interface
+----------
+3. ERROR in T.java (at line 5)
+	s(b ? "a" : y -> y);
+	^
+The method s(String) in the type T is not applicable for the arguments ((b ? "a" : (<no type> y) -> y))
+----------
+4. ERROR in T.java (at line 5)
+	s(b ? "a" : y -> y);
+	            ^^^^^^
+The target type of this expression must be a functional interface
+----------
+5. ERROR in T.java (at line 7)
+	f(b ? y -> "a" : y -> 1);
+	           ^^^
+Type mismatch: cannot convert from String to Integer
+----------
+6. ERROR in T.java (at line 8)
+	f(b ? (y, z) -> 1 : null);
+	^
+The method f(Function<String,Integer>) in the type T is not applicable for the arguments ((b ? (<no type> y, <no type> z) -> 1 : null))
+----------
+7. ERROR in T.java (at line 8)
+	f(b ? (y, z) -> 1 : null);
+	      ^^^^^^^^^^^
+Lambda expression's signature does not match the signature of the functional interface method apply(String)
+----------
+8. ERROR in T.java (at line 9)
+	f(b ? y -> 1 : "a");
+	               ^^^
+Type mismatch: cannot convert from String to Function<String,Integer>
+----------
+9. ERROR in T.java (at line 10)
+	c(b ? null : (p, q) -> "a");
+	                       ^^^
+Type mismatch: cannot convert from String to int
+----------
+10. ERROR in T.java (at line 11)
+	s(b ? String::length : null);
+	^
+The method s(String) in the type T is not applicable for the arguments ((b ? String::length : null))
+----------
+11. ERROR in T.java (at line 11)
+	s(b ? String::length : null);
+	      ^^^^^^^^^^^^^^
+The target type of this expression must be a functional interface
+----------
+12. ERROR in T.java (at line 12)
+	s(b ? 1 : 2);
+	^
+The method s(String) in the type T is not applicable for the arguments (int)
+----------
+13. ERROR in T.java (at line 13)
+	s(b ? "a" : 2);
+	^
+The method s(String) in the type T is not applicable for the arguments ((b ? "a" : 2))
+----------
+14. ERROR in T.java (at line 13)
+	s(b ? "a" : 2);
+	            ^
+Type mismatch: cannot convert from int to String
+----------
+15. ERROR in T.java (at line 15)
+	Function<String, Integer> h = b ? y -> "a" : null;
+	                                       ^^^
+Type mismatch: cannot convert from String to Integer
+----------
+16. ERROR in T.java (at line 16)
+	ff(1, y -> 1);
+	^^
+The method ff(String, Function<String,Integer>) in the type T is not applicable for the arguments (int, (<no type> y) -> {})
+----------
+17. ERROR in T.java (at line 17)
+	ff(1, y -> y.length());
+	^^
+The method ff(String, Function<String,Integer>) in the type T is not applicable for the arguments (int, (<no type> y) -> {})
+----------
+18. ERROR in T.java (at line 18)
+	ff(1, y -> "a");
+	^^
+The method ff(String, Function<String,Integer>) in the type T is not applicable for the arguments (int, (<no type> y) -> {})
+----------
+19. ERROR in T.java (at line 18)
+	ff(1, y -> "a");
+	           ^^^
+Type mismatch: cannot convert from String to Integer
+----------
+20. ERROR in T.java (at line 19)
+	ff(1, y -> { return 1; });
+	^^
+The method ff(String, Function<String,Integer>) in the type T is not applicable for the arguments (int, Function<String,Integer>)
+----------
+21. ERROR in T.java (at line 20)
+	ff(1, y -> y);
+	^^
+The method ff(String, Function<String,Integer>) in the type T is not applicable for the arguments (int, (<no type> y) -> {})
+----------
+22. ERROR in T.java (at line 20)
+	ff(1, y -> y);
+	           ^
+Type mismatch: cannot convert from String to Integer
+----------
+23. ERROR in T.java (at line 21)
+	ff(1, (String y) -> 1);
+	^^
+The method ff(String, Function<String,Integer>) in the type T is not applicable for the arguments (int, (String y) -> {})
+----------
+24. ERROR in T.java (at line 22)
+	ff(1, String::length);
+	^^
+The method ff(String, Function<String,Integer>) in the type T is not applicable for the arguments (int, Function<String,Integer>)
+----------
+25. ERROR in T.java (at line 23)
+	ff("a", y -> 1, 2);
+	^^
+The method ff(String, Function<String,Integer>) in the type T is not applicable for the arguments (String, (<no type> y) -> {}, int)
+----------
+26. ERROR in T.java (at line 24)
+	ib("a", (p, q) -> p + q);
+	^^
+The method ib(int, BinaryOperator<String>) in the type T is not applicable for the arguments (String, (<no type> p, <no type> q) -> {})
+----------
+27. ERROR in T.java (at line 25)
+	ib("a", (p, q) -> p);
+	^^
+The method ib(int, BinaryOperator<String>) in the type T is not applicable for the arguments (String, (<no type> p, <no type> q) -> {})
+----------
+28. ERROR in T.java (at line 26)
+	ib("a", (p, q) -> "z");
+	^^
+The method ib(int, BinaryOperator<String>) in the type T is not applicable for the arguments (String, (<no type> p, <no type> q) -> {})
+----------
+29. ERROR in T.java (at line 27)
+	bi((p, q) -> p + q, "a");
+	^^
+The method bi(BinaryOperator<String>, int) in the type T is not applicable for the arguments (BinaryOperator<String>, String)
+----------
+30. ERROR in T.java (at line 28)
+	bi((p, q) -> p.concat(q), "a");
+	^^
+The method bi(BinaryOperator<String>, int) in the type T is not applicable for the arguments (BinaryOperator<String>, String)
+----------
+31. ERROR in T.java (at line 29)
+	r(() -> { }, 1);
+	^
+The method r(Runnable) in the type T is not applicable for the arguments (Runnable, int)
+----------
+32. ERROR in T.java (at line 30)
+	ff(1, y -> Integer.valueOf(1));
+	^^
+The method ff(String, Function<String,Integer>) in the type T is not applicable for the arguments (int, (<no type> y) -> {})
+----------
+33. ERROR in T.java (at line 31)
+	ff(1, y -> i);
+	^^
+The method ff(String, Function<String,Integer>) in the type T is not applicable for the arguments (int, (<no type> y) -> {})
+----------
+34. ERROR in T.java (at line 32)
+	ff(1, y -> 1 + 1);
+	^^
+The method ff(String, Function<String,Integer>) in the type T is not applicable for the arguments (int, (<no type> y) -> {})
+----------
+35. ERROR in T.java (at line 33)
+	ff(1, y -> { int k = 2; return k; });
+	^^
+The method ff(String, Function<String,Integer>) in the type T is not applicable for the arguments (int, Function<String,Integer>)
+----------
+35 problems (35 errors)
+"#,
+    );
+}

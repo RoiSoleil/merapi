@@ -1953,6 +1953,26 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let name = m.name()?.text().to_string();
                 Some(format!("{lhs}::{targs}{name}"))
             }
+            ast::Expr::ConditionalExpr(c) if matches!(ty, Type::Error) => {
+                let branch = |e: Option<ast::Expr>| {
+                    let e = e?;
+                    if let ast::Expr::LambdaExpr(l) = crate::lambda::strip_parens(&e)
+                        && let Some(body) = l.body_expr()
+                    {
+                        let head = Self::ecj_poly_text(&e, ty)?;
+                        let body = Self::ecj_compact(&body.syntax().to_string());
+                        return Some(head.replacen("{}", &body, 1));
+                    }
+                    Self::ecj_poly_text(&e, ty)
+                        .or_else(|| Some(Self::ecj_compact(&e.syntax().to_string())))
+                };
+                Some(format!(
+                    "({} ? {} : {})",
+                    Self::ecj_compact(&c.condition()?.syntax().to_string()),
+                    branch(c.then_expr())?,
+                    branch(c.else_expr())?
+                ))
+            }
             ast::Expr::SwitchExpr(s) => Some(format!(
                 "switch ({}) {{ ... }}",
                 Self::ecj_compact(&s.selector()?.syntax().to_string())
