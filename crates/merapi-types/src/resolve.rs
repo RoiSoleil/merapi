@@ -35,6 +35,7 @@ impl Phase {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DeferredMode {
     Speculative,
+    Partial,
     Check,
     CheckEager,
     Recovery,
@@ -44,6 +45,7 @@ impl DeferredMode {
     fn nested(self) -> DeferredMode {
         match self {
             DeferredMode::CheckEager => DeferredMode::Speculative,
+            DeferredMode::Partial => DeferredMode::Check,
             other => other,
         }
     }
@@ -494,7 +496,11 @@ impl ArgCheck<'_, '_> {
     }
 
     pub fn hands_over_stuck(&self) -> bool {
-        self.mode == DeferredMode::Check && !self.types.ecj
+        match self.mode {
+            DeferredMode::Partial => true,
+            DeferredMode::Check => !self.types.ecj,
+            _ => false,
+        }
     }
 
     fn record_thrown(&self, record: PolyRecord<'_>) -> Vec<Type> {
@@ -1540,13 +1546,20 @@ impl Types<'_> {
     ) -> Result<Raw<'d>, MethodCheckError> {
         let mode = ri.deferred_mode();
         let mut nodes = Vec::new();
+        let argument_mode = if matches!(ri, Ri::AnyPoly)
+            || self.ecj && matches!(ri, Ri::Assign(target) if target.is_primitive())
+        {
+            DeferredMode::Partial
+        } else {
+            mode
+        };
         let poly = self.arguments_acceptable(
             &ic,
             args,
             &mt.params,
             sig.varargs,
             phase,
-            mode,
+            argument_mode,
             &mut nodes,
             warn,
         )?;
@@ -1573,8 +1586,10 @@ impl Types<'_> {
             }
             Ri::Applicability | Ri::ApplicabilityCheck => {}
             _ => {
-                if mode == DeferredMode::Check {
-                    self.complete_before_return(&ic, &mut nodes, warn)?;
+                if self.ecj && self.primitive_return_target(&ri, &mt.ret, &ic) {
+                    self.complete_ready(&ic, &mut nodes, mode, warn)?;
+                } else if mode == DeferredMode::Check {
+                    self.complete_before_return(&ic, &mut nodes, mode, warn)?;
                 }
                 if let Err(e) = ic.do_incorporation(self, warn) {
                     let err = MethodCheckError::Inference(e);
@@ -1589,6 +1604,9 @@ impl Types<'_> {
                     let new_ret = self
                         .generate_return_constraints(&ri, &mt, &ic, None)
                         .map_err(MethodCheckError::Inference)?;
+                    if self.ecj && self.primitive_return_target(&ri, &mt.ret, &ic) {
+                        self.reduce_implicit_lambdas(&ic, &mt.ret, &mut nodes, true, warn)?;
+                    }
                     mt.ret = new_ret;
                     if should_propagate {
                         self.complete_deferred(&ic, std::mem::take(&mut nodes), mode, warn)?;
@@ -2086,8 +2104,10 @@ impl Types<'_> {
     }
 
     fn primitive_return_target(&self, ri: &Ri, ret: &Type, ic: &InferenceContext) -> bool {
-        let Ri::Arg { formal, .. } = ri else {
-            return false;
+        let formal = match ri {
+            Ri::Arg { formal, .. } => *formal,
+            Ri::Assign(target) if self.ecj => *target,
+            _ => return false,
         };
         formal.is_primitive() && matches!(ret, Type::Infer(v) if ic.owns(*v))
     }
@@ -2099,14 +2119,88 @@ impl Types<'_> {
         mode: DeferredMode,
         warn: &mut Warner,
     ) -> Result<(), MethodCheckError> {
+        let ics = [ic];
+        let mut cx = ArgCheck {
+            types: self,
+            ics: &ics,
+            strict: false,
+            phase: Phase::Box,
+            warn: &mut Warner::new(),
+            mode,
+        };
         let (ready, rest): (Vec<DeferredNode<'d>>, Vec<DeferredNode<'d>>) =
             std::mem::take(nodes).into_iter().partition(|n| {
+                cx.strict = n.strict;
+                cx.phase = n.phase;
                 n.stuck
                     .iter()
                     .all(|v| ic.owns(*v) && ic.instantiation(*v).is_some())
+                    && !(self.ecj && n.arg.stuck(&cx, &n.formal).overload)
             });
         *nodes = rest;
+        if self.ecj && mode == DeferredMode::Check {
+            let mut ready = ready;
+            self.complete_unstuck(ic, &mut ready, DeferredMode::Partial, warn)?;
+            nodes.append(&mut ready);
+            return Ok(());
+        }
         complete_nested(self, ic, ready, mode, warn)
+    }
+
+    fn reduce_implicit_lambdas<'d>(
+        &self,
+        ic: &InferenceContext,
+        ret: &Type,
+        nodes: &mut Vec<DeferredNode<'d>>,
+        recorded: bool,
+        warn: &mut Warner,
+    ) -> Result<(), MethodCheckError> {
+        let ics = [ic];
+        let mut others = Vec::with_capacity(nodes.len());
+        for node in std::mem::take(nodes) {
+            let mut cx = ArgCheck {
+                types: self,
+                ics: &ics,
+                strict: node.strict,
+                phase: node.phase,
+                warn,
+                mode: DeferredMode::Partial,
+            };
+            let mut vars = 0;
+            let mut foreign = false;
+            crate::types::mentions(&node.formal, &mut |t| {
+                if matches!(t, Type::Infer(_)) {
+                    vars += 1;
+                    foreign |= !t.exact_eq(ret);
+                }
+                false
+            });
+            let direct = vars > 0 && !foreign;
+            if node.stuck.is_empty()
+                && !(direct && recorded)
+                && node.arg.stuck(&cx, &node.formal).overload
+            {
+                let saved = ic.save();
+                let reduced = node
+                    .arg
+                    .check(&mut cx, &node.formal, &mut PendingNodes::default())
+                    .map_err(|d| self.deferred_failure(ic, &node, d))
+                    .and_then(|()| {
+                        ic.do_incorporation(self, cx.warn)
+                            .map_err(MethodCheckError::Inference)
+                    });
+                if direct {
+                    ic.commit(saved);
+                    reduced?;
+                    continue;
+                }
+                ic.rollback(saved);
+                reduced?;
+            }
+            others.push(node);
+        }
+        *nodes = others;
+        Ok(())
     }
 
     fn complete_unstuck<'d>(
@@ -2127,16 +2221,21 @@ impl Types<'_> {
                 i += 1;
                 continue;
             }
-            let node = nodes.remove(i);
-            let formal = ic.as_inst_type(self, &node.formal);
+            let ics = [ic];
             let mut cx = ArgCheck {
                 types: self,
-                ics: &[ic],
-                strict: node.strict,
-                phase: node.phase,
+                ics: &ics,
+                strict: nodes[i].strict,
+                phase: nodes[i].phase,
                 warn,
                 mode,
             };
+            if mode == DeferredMode::Partial && nodes[i].arg.stuck(&cx, &nodes[i].formal).overload {
+                i += 1;
+                continue;
+            }
+            let node = nodes.remove(i);
+            let formal = ic.as_inst_type(self, &node.formal);
             let mut pending = PendingNodes(std::mem::take(nodes));
             let checked = node.arg.check(&mut cx, &formal, &mut pending);
             *nodes = pending.0;
@@ -2150,10 +2249,15 @@ impl Types<'_> {
         &self,
         ic: &InferenceContext,
         nodes: &mut Vec<DeferredNode<'d>>,
+        mode: DeferredMode,
         warn: &mut Warner,
     ) -> Result<(), MethodCheckError> {
-        if !self.ecj {
-            self.complete_unstuck(ic, nodes, DeferredMode::Check, warn)?;
+        if !self.ecj || mode == DeferredMode::Partial {
+            let mode = match mode {
+                DeferredMode::Partial => mode,
+                _ => DeferredMode::Check,
+            };
+            self.complete_unstuck(ic, nodes, mode, warn)?;
             return Ok(());
         }
         if nodes.iter().any(|n| !n.stuck.is_empty()) {
@@ -2676,9 +2780,10 @@ impl Types<'_> {
                 };
                 let stuck = d.stuck(&cx, formal);
                 let queued = match mode {
-                    DeferredMode::Check | DeferredMode::CheckEager | DeferredMode::Recovery => {
-                        cx.is_free_any(std::slice::from_ref(formal))
-                    }
+                    DeferredMode::Partial
+                    | DeferredMode::Check
+                    | DeferredMode::CheckEager
+                    | DeferredMode::Recovery => cx.is_free_any(std::slice::from_ref(formal)),
                     DeferredMode::Speculative => stuck.overload,
                 };
                 if !stuck.vars.is_empty() || queued {
@@ -2710,6 +2815,10 @@ impl Types<'_> {
         mode: DeferredMode,
         warn: &mut Warner,
     ) -> Result<(), MethodCheckError> {
+        let mode = match mode {
+            DeferredMode::Partial => DeferredMode::Check,
+            _ => mode,
+        };
         let ics = [ic];
         if mode == DeferredMode::Speculative {
             for node in &nodes {
@@ -2818,6 +2927,15 @@ impl Types<'_> {
         warn: &mut Warner,
     ) -> Result<PolyRecord<'d>, MethodCheckDetail> {
         let nested = partial.ic.duplicate();
+        let recorded = mode != DeferredMode::Speculative;
+        let mode = if self.ecj
+            && !partial.nodes.is_empty()
+            && !crate::types::mentions(formal, &mut |t| matches!(t, Type::Infer(_)))
+        {
+            DeferredMode::Check
+        } else {
+            mode
+        };
         let ri = Ri::Arg {
             ics: outer,
             formal,
@@ -2828,14 +2946,17 @@ impl Types<'_> {
         if !partial.unchecked && self.primitive_return_target(&ri, &mt.ret, &nested) {
             self.complete_ready(&nested, &mut pending, mode, warn)
                 .map_err(|e| e.into_detail(self))?;
+            nested
+                .do_incorporation(self, warn)
+                .map_err(MethodCheckDetail::Inference)?;
         } else if !partial.unchecked
             && !pending.is_empty()
             && !(self.ecj && pending.iter().any(|n| !n.stuck.is_empty()))
             && matches!(&mt.ret, Type::Infer(v) if nested.owns(*v))
         {
             match mode {
-                DeferredMode::Check | DeferredMode::CheckEager => {
-                    self.complete_before_return(&nested, &mut pending, warn)
+                DeferredMode::Partial | DeferredMode::Check | DeferredMode::CheckEager => {
+                    self.complete_before_return(&nested, &mut pending, mode, warn)
                 }
                 DeferredMode::Speculative | DeferredMode::Recovery => {
                     self.complete_ready(&nested, &mut pending, mode, warn)
@@ -2851,6 +2972,10 @@ impl Types<'_> {
             let new_ret = self
                 .generate_return_constraints(&ri, &mt, &nested, Some(&partial.captured_ret))
                 .map_err(MethodCheckDetail::Inference)?;
+            if self.ecj && formal.is_primitive() {
+                self.reduce_implicit_lambdas(&nested, &mt.ret, &mut pending, recorded, warn)
+                    .map_err(|e| e.into_detail(self))?;
+            }
             mt.ret = new_ret;
             if should_propagate {
                 if let Some(o) = outer.first() {
@@ -2870,9 +2995,7 @@ impl Types<'_> {
                     mt,
                     vars,
                 };
-                if mode != DeferredMode::Speculative
-                    && let (Some(key), Some(o)) = (partial.key.get(), outer.first())
-                {
+                if recorded && let (Some(key), Some(o)) = (partial.key.get(), outer.first()) {
                     o.record_nested(key, Arc::new(rec.detach()));
                 }
                 return Ok(rec);
@@ -2937,9 +3060,7 @@ impl Types<'_> {
             phase: partial.phase,
             logged_target: None,
         };
-        if mode != DeferredMode::Speculative
-            && let (Some(key), Some(o)) = (partial.key.get(), outer.first())
-        {
+        if recorded && let (Some(key), Some(o)) = (partial.key.get(), outer.first()) {
             o.record_nested(key, Arc::new(NestedPoly::Solved(instantiated.clone())));
         }
         Ok(PolyRecord::Solved(instantiated))

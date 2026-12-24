@@ -269,6 +269,7 @@ basic/nested-local-anon
 basic/nested-member
 basic/nested-release8
 basic/nested-review
+basic/nested-supplier-primitive-target
 basic/no-debug
 basic/null-check-line
 basic/null-equality-value-context
@@ -935,6 +936,7 @@ errors/nested-capture-in-arg
 errors/nested-capture-lambda
 errors/nested-class-location
 errors/nested-flow
+errors/nested-implicit-lambda-overload
 errors/nested-static-anon
 errors/new-with-wildcard-type-arguments
 errors/non-static

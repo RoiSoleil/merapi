@@ -1,4 +1,4 @@
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
 use merapi_model::{ClassId, InferVar, MethodId, Type, TypeVarId, Wildcard};
@@ -1544,6 +1544,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             display: self.deferred_display(&ast::Expr::LambdaExpr(l.clone())),
             completes: OnceCell::new(),
             explicit_body: OnceCell::new(),
+            implicit_bodies: RefCell::default(),
         }))
     }
 }
@@ -2123,6 +2124,13 @@ pub(crate) struct LambdaArg<'a, 'c> {
     display: String,
     completes: OnceCell<bool>,
     explicit_body: OnceCell<LambdaBody<'c>>,
+    implicit_bodies: RefCell<Vec<ImplicitBody<'c>>>,
+}
+
+struct ImplicitBody<'c> {
+    params: Vec<Type>,
+    void: bool,
+    body: Rc<LambdaBody<'c>>,
 }
 
 fn lambda_returns(body: &ast::LambdaExpr, out: &mut Vec<ast::Expr>, has_void_return: &mut bool) {
@@ -2164,6 +2172,41 @@ impl<'a, 'c> LambdaArg<'a, 'c> {
             body.resolved = a.resolved.take().unwrap_or_default();
             body
         })
+    }
+
+    fn implicit_body(
+        &self,
+        cx: &ArgCheck<'_, '_>,
+        params: &[Type],
+        ret: &Type,
+    ) -> Rc<LambdaBody<'c>> {
+        let void = matches!(ret, Type::Void);
+        let cached = self.env.syms().ecj && !cx.is_free_any(params);
+        if cached
+            && let Some(known) =
+                self.implicit_bodies.borrow().iter().find(|b| {
+                    b.void == void && b.params.iter().zip(params).all(|(a, b)| a.exact_eq(b))
+                })
+        {
+            return known.body.clone();
+        }
+        let mut a = self.env.fork();
+        a.resolved = Some(Vec::new());
+        let mut body = if cx.mode == DeferredMode::Speculative {
+            a.lambda_body(&self.node, params, ret, true)
+        } else {
+            crate::attr::without_foreach_marks(|| a.lambda_body(&self.node, params, ret, true))
+        };
+        body.resolved = a.resolved.take().unwrap_or_default();
+        let body = Rc::new(body);
+        if cached {
+            self.implicit_bodies.borrow_mut().push(ImplicitBody {
+                params: params.to_vec(),
+                void,
+                body: body.clone(),
+            });
+        }
+        body
     }
 
     fn can_complete_normally(&self) -> bool {
@@ -2599,21 +2642,12 @@ impl<'a, 'c> DeferredArg<'c> for LambdaArg<'a, 'c> {
             None => desc.params.iter().map(|p| cx.as_inst_type(p)).collect(),
         };
         let ret = desc.ret.clone();
-        let mut fresh;
+        let fresh;
         let body = match &self.explicit {
             Some(ex) => self.explicit_body(ex),
             None => {
-                let mut a = self.env.fork();
-                a.resolved = Some(Vec::new());
-                fresh = if cx.mode == DeferredMode::Speculative {
-                    a.lambda_body(&self.node, &param_types, &ret, true)
-                } else {
-                    crate::attr::without_foreach_marks(|| {
-                        a.lambda_body(&self.node, &param_types, &ret, true)
-                    })
-                };
-                fresh.resolved = a.resolved.take().unwrap_or_default();
-                &fresh
+                fresh = self.implicit_body(cx, &param_types, &ret);
+                &*fresh
             }
         };
         if cx.mode != DeferredMode::Speculative && !cx.is_free_any(&param_types) {
