@@ -690,6 +690,10 @@ pub const REPEATABLE_TARGET_MISMATCH: MessageKey = ecj(
     "M3207",
     "The container annotation type @{0} is allowed at targets where the repeatable annotation type @{1} is not: {2}",
 );
+pub const ILLEGAL_MODIFIER_FOR_VARIABLE: MessageKey = ecj(
+    "M3208",
+    "Illegal modifier for the variable {0}; only final is permitted",
+);
 pub const INCOMPATIBLE_CASE_TYPE: MessageKey = ecj(
     "M3199",
     "Case constant of type {0} is incompatible with switch selector type {1}",

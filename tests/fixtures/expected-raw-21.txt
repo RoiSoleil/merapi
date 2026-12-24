@@ -847,6 +847,7 @@ errors/guard-assignments
 errors/guard-effectively-final
 errors/header-cant-resolve
 errors/header-errors
+errors/header-variable-modifiers
 errors/illegal-forward-and-enum-static-ref
 errors/implementation-prefers-newest-member
 errors/implicit-super
@@ -922,6 +923,7 @@ errors/local-class-member-type-scope
 errors/local-class-names-skip-explicit-classes
 errors/local-class-static-instantiation
 errors/local-interface-source-15
+errors/local-variable-modifiers
 errors/lossy
 errors/lower-error-after-flow
 errors/lower-error-before-flow

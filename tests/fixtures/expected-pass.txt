@@ -898,6 +898,7 @@ errors/guard-assignments
 errors/guard-effectively-final
 errors/header-cant-resolve
 errors/header-errors
+errors/header-variable-modifiers
 errors/illegal-forward-and-enum-static-ref
 errors/implementation-prefers-newest-member
 errors/implicit-class-errors
@@ -988,6 +989,7 @@ errors/local-class-static-context
 errors/local-class-static-instantiation
 errors/local-class-static-subclass
 errors/local-interface-source-15
+errors/local-variable-modifiers
 errors/lossy
 errors/lower-error-after-flow
 errors/lower-error-before-flow

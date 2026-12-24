@@ -674,6 +674,15 @@ impl Scan {
                         && self.ancestor(1) == Some(METHOD_DECL)
                         && self.ancestor(3) == Some(INTERFACE_DECL)
                         && has_token(g, PRIVATE_KW))
+                    || (!self.lang.ecj
+                        && self.header_variable()
+                        && g.children().any(|c| {
+                            c.as_token().is_some_and(|t| {
+                                merapi_syntax::SyntaxKind::from_raw(t.kind().0)
+                                    .is_reserved_keyword()
+                                    && t.kind().0 != FINAL_KW as u16
+                            })
+                        }))
             }
             PERMITS_CLAUSE => self.check_sealed,
             ARRAY_CREATION_EXPR => {
@@ -836,7 +845,34 @@ impl Scan {
         self.stack.pop();
     }
 
+    fn header_variable(&self) -> bool {
+        match self.ancestor(1) {
+            Some(RESOURCE | CATCH_PARAMETER) => true,
+            Some(LOCAL_VAR_DECL) => !matches!(
+                self.ancestor(2),
+                None | Some(BLOCK | SWITCH_GROUP | SWITCH_RULE)
+            ),
+            _ => false,
+        }
+    }
+
     fn check(&mut self, n: &SyntaxNode) {
+        if n.kind() == MODIFIERS && self.header_variable() && !self.lang.ecj {
+            let flags = crate::enter::modifier_flags(ast::Modifiers::cast(n.clone()).as_ref()).0;
+            let illegal = flags & 0xfff & !merapi_model::Flags::FINAL.0;
+            if illegal != 0
+                && let Some(ty) = n
+                    .parent()
+                    .and_then(|p| p.children().find_map(ast::Type::cast))
+            {
+                let pos = crate::attr::start(ty.syntax());
+                self.out.push(
+                    Diagnostic::error(messages::MOD_NOT_ALLOWED_HERE)
+                        .arg(crate::enter::flag_set(illegal))
+                        .at(Span::new(self.file, TextRange::empty(pos))),
+                );
+            }
+        }
         if n.kind() == ARRAY_CREATION_EXPR {
             if let Some(args) = n.children().find(|c| c.kind() == TYPE_ARGUMENTS) {
                 let pos = args

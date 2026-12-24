@@ -1554,6 +1554,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
             }
         }
+        if self.syms().ecj {
+            for p in l.parameters() {
+                let flags = crate::enter::modifier_flags(p.modifiers().as_ref()).0;
+                if flags & 0xfff & !merapi_model::Flags::FINAL.0 != 0
+                    && let Some(name) = p.name()
+                {
+                    let at = merapi_span::Span::new(self.cx.file, name.text_range());
+                    let shown = ast::token_name(&name).to_string();
+                    self.error(messages::ECJ_PARAMETER_MODIFIER, at, &[shown]);
+                }
+            }
+        }
         if self.ecj_ill_formed_target(&pt, explicit.as_deref(), at_target) {
             return self.recover_lambda(l);
         }

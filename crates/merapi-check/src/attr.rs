@@ -1597,6 +1597,60 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    pub(crate) fn check_variable_modifiers(
+        &mut self,
+        mods: Option<&ast::Modifiers>,
+        header: bool,
+        name: Symbol,
+        at: Span,
+    ) {
+        if mods.is_none_or(|m| m.syntax().green().children().next().is_none()) {
+            return;
+        }
+        let standard = 0xfff | merapi_model::Flags::DEFAULT.0;
+        let flags = crate::enter::modifier_flags(mods).0 & standard & !merapi_model::Flags::FINAL.0;
+        if flags == 0 || self.speculative || header && !self.syms().ecj {
+            return;
+        }
+        if self.syms().ecj {
+            let end = at.range.start() + TextSize::of(name.as_str());
+            let at = Span::new(at.file, TextRange::new(at.range.start(), end));
+            let key = crate::ecj_messages::ILLEGAL_MODIFIER_FOR_VARIABLE;
+            self.error(key, at, &[name.to_string()]);
+        } else {
+            let shown = crate::enter::flag_set(flags);
+            self.error(messages::MOD_NOT_ALLOWED_HERE, at, &[shown]);
+        }
+    }
+
+    pub(crate) fn check_local_class_modifiers(&mut self, node: &SyntaxNode) {
+        use merapi_model::Flags;
+        let Some(decl) = ast::TypeDecl::cast(node.clone()) else {
+            return;
+        };
+        let mods = crate::enter::decl_modifiers(&decl);
+        let mut illegal = 0xfff | Flags::DEFAULT.0;
+        illegal &= !(Flags::FINAL.0 | Flags::ABSTRACT.0 | Flags::STRICT.0);
+        if !self.syms().ecj {
+            illegal &= !Flags::STATIC.0;
+        }
+        let flags = crate::enter::modifier_flags(mods.as_ref()).0 & illegal;
+        let Some(name) = crate::enter::decl_name(&decl).filter(|_| flags != 0) else {
+            return;
+        };
+        if self.syms().ecj {
+            if node.kind() == CLASS_DECL {
+                let at = Span::new(self.cx.file, name.text_range());
+                let shown = ast::token_name(&name).to_string();
+                self.error(messages::ILLEGAL_MODIFIER_FOR_LOCAL_CLASS, at, &[shown]);
+            }
+        } else if matches!(node.kind(), CLASS_DECL | INTERFACE_DECL) {
+            let at = self.span_at(crate::enter::decl_keyword_pos(&decl), node);
+            let shown = crate::enter::flag_set(flags);
+            self.error(messages::MOD_NOT_ALLOWED_HERE, at, &[shown]);
+        }
+    }
+
     pub(crate) fn check_annotation_types(
         &mut self,
         node: &SyntaxNode,
@@ -1836,7 +1890,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             Some(tok) => {
                 let name = Symbol::intern(tok.as_str());
                 let at = node_span(self.cx.file, tok.range.start(), node);
-                self.deprecated_no_effect(decl.as_ref().and_then(|d| d.modifiers()).as_ref(), at);
+                let mods = decl.as_ref().and_then(|d| d.modifiers());
+                self.deprecated_no_effect(mods.as_ref(), at);
+                self.check_variable_modifiers(mods.as_ref(), true, name, at);
                 let id = self.declare_local(
                     name,
                     declared.clone(),
@@ -2071,6 +2127,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             let name = Symbol::intern(name_tok.as_str());
             let name_pos = name_tok.range.start();
             let at = node_span(self.cx.file, name_pos, d.syntax());
+            if mods.is_some() {
+                let header = nth == 0 && decl.syntax().parent().is_some_and(|p| p.kind() != BLOCK);
+                self.check_variable_modifiers(mods.as_ref(), header, name, at);
+            }
             let init_node = d.initializer();
             let defers = self.defers_lints();
             if !defers {

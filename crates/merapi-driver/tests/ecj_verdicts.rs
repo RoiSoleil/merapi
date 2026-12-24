@@ -6386,3 +6386,157 @@ fn generic_functional_interfaces_are_ambiguous_like_ecj() {
         )],
     );
 }
+
+#[test]
+fn duplicate_enum_constants_like_ecj() {
+    exact(
+        "25",
+        r#"enum C { A, B, A; }
+enum X2 { A, B; int A; }
+enum X3 { A { }, B { }, A { } }
+enum X4 { A, A, A }
+enum X5 { A; static void A() { } class A { } }
+class X6 { int a; String a; static int b; int b; }
+enum X7 { A(1), B(2), B(3); X7(int i) { } static final X7 C = A; int C; }
+"#,
+        &[
+            (1, 10, r#"A"#, r#"Duplicate field C.A"#),
+            (1, 16, r#"A"#, r#"Duplicate field C.A"#),
+            (2, 11, r#"A"#, r#"Duplicate field X2.A"#),
+            (2, 21, r#"A"#, r#"Duplicate field X2.A"#),
+            (3, 11, r#"A"#, r#"Duplicate field X3.A"#),
+            (3, 25, r#"A"#, r#"Duplicate field X3.A"#),
+            (4, 11, r#"A"#, r#"Duplicate field X4.A"#),
+            (4, 14, r#"A"#, r#"Duplicate field X4.A"#),
+            (4, 17, r#"A"#, r#"Duplicate field X4.A"#),
+            (6, 16, r#"a"#, r#"Duplicate field X6.a"#),
+            (6, 26, r#"a"#, r#"Duplicate field X6.a"#),
+            (6, 40, r#"b"#, r#"Duplicate field X6.b"#),
+            (6, 47, r#"b"#, r#"Duplicate field X6.b"#),
+            (7, 17, r#"B"#, r#"Duplicate field X7.B"#),
+            (7, 23, r#"B"#, r#"Duplicate field X7.B"#),
+            (7, 59, r#"C"#, r#"Duplicate field X7.C"#),
+            (7, 70, r#"C"#, r#"Duplicate field X7.C"#),
+        ],
+    );
+    exact(
+        "25",
+        r#"class C { int a; String a; static int b; int b; }
+"#,
+        &[
+            (1, 15, r#"a"#, r#"Duplicate field C.a"#),
+            (1, 25, r#"a"#, r#"Duplicate field C.a"#),
+            (1, 39, r#"b"#, r#"Duplicate field C.b"#),
+            (1, 46, r#"b"#, r#"Duplicate field C.b"#),
+        ],
+    );
+}
+
+#[test]
+fn variable_modifiers_like_ecj() {
+    exact(
+        "25",
+        r#"class C { java.util.function.IntUnaryOperator f = (final static int i) -> 1; }
+"#,
+        &[(
+            1,
+            69,
+            r#"i"#,
+            r#"Illegal modifier for parameter i; only final is permitted"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class C { void m() { final static class A { } strictfp class B { } final private class C { } abstract static class D { } final strictfp class E { } final synchronized class F { } } }
+"#,
+        &[
+            (
+                1,
+                41,
+                r#"A"#,
+                r#"Illegal modifier for the local class A; only abstract or final is permitted"#,
+            ),
+            (
+                1,
+                88,
+                r#"C"#,
+                r#"The nested type C cannot hide an enclosing type"#,
+            ),
+            (
+                1,
+                88,
+                r#"C"#,
+                r#"Illegal modifier for the local class C; only abstract or final is permitted"#,
+            ),
+            (
+                1,
+                116,
+                r#"D"#,
+                r#"Illegal modifier for the local class D; only abstract or final is permitted"#,
+            ),
+            (
+                1,
+                174,
+                r#"F"#,
+                r#"Illegal modifier for the local class F; only abstract or final is permitted"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class C { void m() { for (final static int i = 0; ; ) { } } }
+"#,
+        &[(
+            1,
+            44,
+            r#"i"#,
+            r#"Illegal modifier for the variable i; only final is permitted"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class C { void m() { for (final private int i : new int[0]) { } } }
+"#,
+        &[(
+            1,
+            45,
+            r#"i"#,
+            r#"Illegal modifier for the variable i; only final is permitted"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class C { void m() throws Exception { try (final static java.io.StringReader r = null) { } } }
+"#,
+        &[(
+            1,
+            78,
+            r#"r"#,
+            r#"Illegal modifier for the variable r; only final is permitted"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class C { void m() { try { } catch (final static Exception e) { } } }
+"#,
+        &[(
+            1,
+            60,
+            r#"e"#,
+            r#"Illegal modifier for the variable e; only final is permitted"#,
+        )],
+    );
+}
+
+#[test]
+fn imports_after_types_like_ecj() {
+    let message = "Syntax error on token(s), misplaced construct(s)";
+    exact(
+        "25",
+        "class A { }\nimport java.util.*;\nclass B { }\nimport java.io.*;\nclass C { }\n",
+        &[
+            (1, 1, "class A { }", message),
+            (3, 1, "class B { }", message),
+        ],
+    );
+}

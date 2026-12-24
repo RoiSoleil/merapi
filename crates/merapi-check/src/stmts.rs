@@ -124,6 +124,7 @@ impl Attr<'_, '_> {
                             self.settle_lints(type_mark, Some(d.syntax()));
                         }
                         self.deprecated_no_effect(r.modifiers().as_ref(), at);
+                        self.check_variable_modifiers(r.modifiers().as_ref(), true, name, at);
                         let is_var_decl =
                             matches!(r.ty(), Some(ast::Type::ClassType(c)) if self.is_var_type(&c));
                         let (ty, init) = if is_var_decl {
@@ -476,6 +477,7 @@ impl Attr<'_, '_> {
                     let npos = tok.text_range().start();
                     let at = node_span(self.cx.file, npos, param.syntax());
                     self.deprecated_no_effect(param.modifiers().as_ref(), at);
+                    self.check_variable_modifiers(param.modifiers().as_ref(), true, name, at);
                     self.declare_local(
                         name,
                         param_ty,

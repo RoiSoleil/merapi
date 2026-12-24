@@ -899,6 +899,7 @@ impl<'a> Attr<'a, '_> {
             return StmtKind::Empty;
         }
         self.check_unique_local_class(node);
+        self.check_local_class_modifiers(node);
         let refs = self.attribute_nested(index, None);
         StmtKind::LocalClass {
             class: self.cx.sources.classes()[index].id,
