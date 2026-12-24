@@ -31,6 +31,25 @@ impl CallArgs<'_> {
         self.poly.iter().any(Option::is_some)
     }
 
+    pub fn standalone(exprs: Vec<Expr>) -> Self {
+        let types = exprs
+            .iter()
+            .map(|e| ArgType::Standalone(e.ty.clone()))
+            .collect();
+        CallArgs {
+            exprs,
+            types,
+            poly: Vec::new(),
+            list: None,
+        }
+    }
+
+    pub fn has_erroneous_type(&self) -> bool {
+        self.types
+            .iter()
+            .any(|t| matches!(t, ArgType::Standalone(Type::Error)))
+    }
+
     pub fn has_error(&self) -> bool {
         self.exprs
             .iter()
@@ -1157,7 +1176,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             return Outcome::Selected(cand, phase);
         }
-        if cargs.has_error() {
+        if cargs.has_error() || self.syms().ecj && cargs.has_erroneous_type() {
             self.finish_failed_call(None, false, cargs);
             return Outcome::Failed;
         }
@@ -1399,6 +1418,36 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         }
         let cand_of = |m| cands.iter().find(|c| c.method == Some(m)).cloned();
+        if self.syms().ecj
+            && let Selection::Ambiguous(v) = &res.selection
+        {
+            let found: Vec<Cand> = v.iter().filter_map(|&m| cand_of(m)).collect();
+            let missing = |c: &Cand| c.params.iter().any(|p| matches!(p, Type::Error));
+            let exact = found.iter().find(|c| {
+                c.params.len() == cargs.types.len()
+                    && c.params.iter().zip(&cargs.types).all(|(p, t)| {
+                        !matches!(p, Type::Error)
+                            && matches!(t, ArgType::Standalone(t) if self.types().is_same_type(p, t))
+                    })
+            });
+            if found.iter().any(missing) {
+                if let Some(m) = exact.and_then(|c| c.method) {
+                    res.selection = Selection::Found(m);
+                } else {
+                    let closest = cands
+                        .iter()
+                        .find(|c| missing(c) && found.iter().any(|f| f.method == c.method));
+                    if !cargs.has_erroneous_type()
+                        && let Some(c) = closest
+                    {
+                        let ctor = diamond.is_some() || name == "<init>";
+                        self.ecj_missing_parameter(c, cargs, name, ctor, at, ecj_decl_name);
+                    }
+                    self.finish_failed_call(None, false, cargs);
+                    return Outcome::Failed;
+                }
+            }
+        }
         match res.selection {
             Selection::Found(m) => {
                 let Some(base) = cands.iter().find(|c| c.method == Some(m)) else {
@@ -1933,6 +1982,35 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     fn ecj_infers_from_lambdas(&self, base: &Cand) -> bool {
         self.syms().ecj && base.infer && !self.speculative && !self.suppress_ctor_errors
+    }
+
+    pub(crate) fn ecj_missing_parameter(
+        &mut self,
+        cand: &Cand,
+        cargs: &CallArgs,
+        name: &str,
+        ctor: bool,
+        at: Span,
+        name_at: Option<Span>,
+    ) {
+        let count = cargs.types.len();
+        let Some((params, missing, _)) =
+            self.ecj_decl_missing_info(cand, count, ctor, false, false, false, true, false)
+        else {
+            return;
+        };
+        let owner = self.types().class_symbol(cand.owner);
+        if ctor {
+            let args = [owner, params, missing];
+            self.error(messages::MISSING_TYPE_IN_CONSTRUCTOR, at, &args);
+        } else {
+            let args = [owner, name.to_string(), params, missing];
+            self.error(
+                messages::MISSING_TYPE_IN_METHOD,
+                name_at.unwrap_or(at),
+                &args,
+            );
+        }
     }
 
     fn ecj_poly_state(&self, base: &Cand, cargs: &CallArgs<'c>) -> Option<PolyState<'c>> {

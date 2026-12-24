@@ -1868,6 +1868,35 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn ecj_missing_selection(
+        &self,
+        selection: &Selection,
+        cands: &[crate::resolve::Cand],
+        args: &[Expr],
+    ) -> Option<(usize, bool)> {
+        if !self.syms().ecj || !matches!(selection, Selection::Ambiguous(..)) {
+            return None;
+        }
+        let missing = |c: &crate::resolve::Cand| c.params.iter().any(|p| matches!(p, Type::Error));
+        let index = cands.iter().position(|c| {
+            missing(c)
+                && c.params.len() == args.len()
+                && args
+                    .iter()
+                    .zip(c.params.iter())
+                    .all(|(a, p)| self.compatible(a, p, true))
+        })?;
+        let exact = cands.iter().position(|c| {
+            !missing(c)
+                && c.params.len() == args.len()
+                && args
+                    .iter()
+                    .zip(c.params.iter())
+                    .all(|(a, p)| self.types().is_same_type(&a.ty, p))
+        });
+        Some(exact.map_or((index, false), |i| (i, true)))
+    }
+
     fn ecj_call_args_text(&self, cargs: &crate::infer::CallArgs) -> String {
         let nodes: Vec<ast::Expr> = cargs
             .list
@@ -3246,7 +3275,20 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.bad_arg_types.insert(pos, Type::class(class));
                 return Expr::error(pos);
             }
+            if self.syms().ecj && args.iter().any(|a| matches!(a.ty, Type::Error)) {
+                return Expr::error(pos);
+            }
             let selection = self.select(&cands, &args);
+            let selection = match self.ecj_missing_selection(&selection, &cands, &args) {
+                Some((i, true)) => Selection::Found(i, 1),
+                Some((i, false)) => {
+                    let cargs = crate::infer::CallArgs::standalone(args);
+                    let at = Span::new(self.cx.file, name_tok.text_range());
+                    self.ecj_missing_parameter(&cands[i], &cargs, &name, false, at, None);
+                    return Expr::error(pos);
+                }
+                None => selection,
+            };
             let selection = if matches!(selection, Selection::None)
                 && self.cx.sources.options.ecj.active
                 && let Some(ts) = &targs
@@ -7099,8 +7141,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.bad_arg_types.insert(pos, Type::class(class));
                 return (Expr::error(pos), Type::Error);
             }
-            match self.select(&cands, &cargs.exprs) {
+            let selection = self.select(&cands, &cargs.exprs);
+            let missing = self.ecj_missing_selection(&selection, &cands, &cargs.exprs);
+            match selection {
                 Selection::Found(i, phase) => Some((cands[i].clone(), phase)),
+                _ if self.syms().ecj && cargs.has_erroneous_type() => None,
+                _ if let Some((i, exact)) = missing => match exact {
+                    true => Some((cands[i].clone(), 1)),
+                    false => {
+                        self.ecj_missing_parameter(&cands[i], &cargs, "<init>", true, at, None);
+                        None
+                    }
+                },
                 Selection::Ambiguous(_, _) if cargs.has_error() => None,
                 Selection::Ambiguous(a, b) => {
                     let (a, b) = (cands[a].clone(), cands[b].clone());

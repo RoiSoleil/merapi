@@ -6719,6 +6719,28 @@ impl Sources {
         dup: usize,
         (member, name, params, varargs): (usize, Symbol, &[Type], bool),
     ) {
+        if params.iter().any(|p| matches!(p, Type::Error))
+            && let Some(MethodSource::Declared { member: first }) = method_sources.get(dup)
+        {
+            let texts = |m: usize| -> Vec<String> {
+                let list = match members.get(m) {
+                    Some(ast::Member::MethodDecl(m)) => m.parameters(),
+                    Some(ast::Member::ConstructorDecl(c)) => c.parameters(),
+                    _ => return Vec::new(),
+                };
+                list.into_iter()
+                    .flat_map(|l| l.params().collect::<Vec<_>>())
+                    .map(|p| {
+                        p.ty()
+                            .map(|t| t.syntax().text().to_string())
+                            .unwrap_or_default()
+                    })
+                    .collect()
+            };
+            if texts(member) != texts(*first) {
+                return;
+            }
+        }
         let class = self.classes()[index].id;
         let owner = self.ecj_short_readable(model, index, true);
         let earlier = &methods[dup];

@@ -27140,3 +27140,146 @@ Type mismatch: cannot convert from null to double
 "#,
     );
 }
+
+#[test]
+fn calls_with_missing_types_read_like_ecj() {
+    ecj_exact_release(
+        r#"import java.util.Date; import java.util.Locale;
+class T {
+ int f(Calendar c, String s) { return 1; }
+ int f(Date c, String s) { return 1; }
+ int h(Calendar c, String s, Locale l) { return h(c, s, null, l); }
+ int h(Date c, String s, Locale l) { return h(c, s, null, l); }
+ int h(Calendar c, String s, String t, Locale l) { return 1; }
+ int h(Date c, String s, String t, Locale l) { return 1; }
+ int g(Foo x) { return 1; }
+ int k(Date a) { return 1; } int k(Foo a) { return 1; } int k(Foo a, int b) { return 1; }
+ void t(Foo c, Bar b) {
+  f(c, "");
+  f(b, "");
+  f(new Date(), "");
+  f(null, "");
+  g(c);
+  g(b);
+  g(null);
+  g(1);
+  f(1, "");
+  k(null);
+  k(null, 1);
+  k(new Date());
+  k("a");
+  new Cam(c);
+  new Cam(1);
+  new Cam(null);
+  h(new Date(), "", null);
+ }
+}
+class Cam { Cam(Foo f) { } Cam(Date b) { } }
+"#,
+        "21",
+        &["-nowarn"],
+        r#"----------
+1. ERROR in T.java (at line 3)
+	int f(Calendar c, String s) { return 1; }
+	      ^^^^^^^^
+Calendar cannot be resolved to a type
+----------
+2. ERROR in T.java (at line 5)
+	int h(Calendar c, String s, Locale l) { return h(c, s, null, l); }
+	      ^^^^^^^^
+Calendar cannot be resolved to a type
+----------
+3. ERROR in T.java (at line 6)
+	int h(Date c, String s, Locale l) { return h(c, s, null, l); }
+	                                           ^
+The method h(Calendar, String, String, Locale) from the type T refers to the missing type Calendar
+----------
+4. ERROR in T.java (at line 7)
+	int h(Calendar c, String s, String t, Locale l) { return 1; }
+	      ^^^^^^^^
+Calendar cannot be resolved to a type
+----------
+5. ERROR in T.java (at line 9)
+	int g(Foo x) { return 1; }
+	      ^^^
+Foo cannot be resolved to a type
+----------
+6. ERROR in T.java (at line 10)
+	int k(Date a) { return 1; } int k(Foo a) { return 1; } int k(Foo a, int b) { return 1; }
+	                                  ^^^
+Foo cannot be resolved to a type
+----------
+7. ERROR in T.java (at line 10)
+	int k(Date a) { return 1; } int k(Foo a) { return 1; } int k(Foo a, int b) { return 1; }
+	                                                             ^^^
+Foo cannot be resolved to a type
+----------
+8. ERROR in T.java (at line 11)
+	void t(Foo c, Bar b) {
+	       ^^^
+Foo cannot be resolved to a type
+----------
+9. ERROR in T.java (at line 11)
+	void t(Foo c, Bar b) {
+	              ^^^
+Bar cannot be resolved to a type
+----------
+10. ERROR in T.java (at line 15)
+	f(null, "");
+	^
+The method f(Calendar, String) from the type T refers to the missing type Calendar
+----------
+11. ERROR in T.java (at line 18)
+	g(null);
+	^
+The method g(Foo) from the type T refers to the missing type Foo
+----------
+12. ERROR in T.java (at line 19)
+	g(1);
+	^
+The method g(Foo) from the type T refers to the missing type Foo
+----------
+13. ERROR in T.java (at line 20)
+	f(1, "");
+	^
+The method f(Calendar, String) from the type T refers to the missing type Calendar
+----------
+14. ERROR in T.java (at line 21)
+	k(null);
+	^
+The method k(Foo) from the type T refers to the missing type Foo
+----------
+15. ERROR in T.java (at line 22)
+	k(null, 1);
+	^
+The method k(Foo, int) from the type T refers to the missing type Foo
+----------
+16. ERROR in T.java (at line 24)
+	k("a");
+	^
+The method k(Foo) from the type T refers to the missing type Foo
+----------
+17. ERROR in T.java (at line 26)
+	new Cam(1);
+	^^^^^^^^^^
+The constructor Cam(Foo) refers to the missing type Foo
+----------
+18. ERROR in T.java (at line 27)
+	new Cam(null);
+	^^^^^^^^^^^^^
+The constructor Cam(Foo) refers to the missing type Foo
+----------
+19. ERROR in T.java (at line 28)
+	h(new Date(), "", null);
+	^
+The method h(Calendar, String, Locale) from the type T refers to the missing type Calendar
+----------
+20. ERROR in T.java (at line 31)
+	class Cam { Cam(Foo f) { } Cam(Date b) { } }
+	                ^^^
+Foo cannot be resolved to a type
+----------
+20 problems (20 errors)
+"#,
+    );
+}
