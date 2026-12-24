@@ -981,7 +981,7 @@ impl<'a, 't> Tp<'a, 't> {
         let syms = self.types.syms;
         let seltype = match &sw.selector.ty {
             Type::Null => syms.object_type(),
-            _ if self.major < 67 => syms.object_type(),
+            _ if self.major < 67 && self.javac >= REFERENCE_SELECTORS_SINCE => syms.object_type(),
             t => self.erase(t),
         };
         let enum_selector = seltype
@@ -1132,7 +1132,11 @@ impl<'a, 't> Tp<'a, 't> {
             .model
             .find("java/lang/runtime/SwitchBootstraps")
             .unwrap_or(syms.object);
-        let sel_desc = seltype
+        let sel_type = match self.javac < REFERENCE_SELECTORS_SINCE && !enum_selector {
+            true => syms.object_type(),
+            false => seltype.clone(),
+        };
+        let sel_desc = sel_type
             .erasure(self.types.model)
             .descriptor(self.types.model);
         let indy = Expr::new(
@@ -1690,6 +1694,8 @@ fn needs_pass(unit: &ClassUnit) -> bool {
         .iter()
         .any(|m| m.body.as_ref().is_some_and(|b| b.stmts.iter().any(stmt)))
 }
+
+const REFERENCE_SELECTORS_SINCE: u32 = 23;
 
 pub fn trans_patterns(types: &Types<'_>, unit: &mut ClassUnit, major: u16, javac: u32) {
     crate::types::clear_captures();
