@@ -852,6 +852,9 @@ pub fn modifier_flags(mods: Option<&ast::Modifiers>) -> Flags {
     Flags(flags)
 }
 
+const PERMITS_ACCESS_SINCE: u32 = 24;
+const PERMITS_ACCESS_SOURCE: u32 = 19;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ModTarget {
     AnnotationElement,
@@ -2724,10 +2727,17 @@ impl Sources {
         }
     }
 
+    pub(crate) fn permits_outside(&self) -> bool {
+        !self.options.ecj.active
+            && (self.options.javac < PERMITS_ACCESS_SINCE
+                || self.options.source < PERMITS_ACCESS_SOURCE)
+    }
+
     fn compute_permitted(&self, model: &Model, index: usize) -> (Vec<ClassId>, bool) {
         let class = &self.classes()[index];
         if let Some(clause) = self.permits_clause(index) {
-            let scope = self.type_scope(model, index);
+            let mut scope = self.type_scope(model, index);
+            scope.header = self.permits_outside();
             let out = clause
                 .types()
                 .filter_map(|t| scope.resolve_type(&t, &mut Vec::new()).class_id())
@@ -10229,7 +10239,16 @@ impl TypeScope<'_> {
             }
             x
         };
-        if top(here) == top(c) && !(via_type_var && !self.sources.options.ecj.active) {
+        let outside = self.header
+            && self
+                .sources
+                .class_index(here)
+                .is_some_and(|i| self.sources.classes()[i].kind == NestKind::Top)
+            && (self.sources.options.ecj.active || !self.sources.class_is_cyclic(here));
+        if top(here) == top(c) && !outside && !(via_type_var && !self.sources.options.ecj.active) {
+            return None;
+        }
+        if self.ecj_cycle_ref(ct) {
             return None;
         }
         if self.sources.options.ecj.active {

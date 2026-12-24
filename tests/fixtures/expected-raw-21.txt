@@ -976,6 +976,9 @@ errors/preview21-unnamed-class-disabled
 errors/preview21-unnamed-variables-disabled
 errors/private-access
 errors/private-member-type-display
+errors/private-member-type-in-cyclic-header
+errors/private-member-type-in-header
+errors/private-member-type-in-permits-release17
 errors/private-member-type-qualified-access
 errors/private-member-via-type-variable-javac
 errors/private-not-inherited

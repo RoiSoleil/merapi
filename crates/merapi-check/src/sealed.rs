@@ -759,9 +759,19 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
             );
         }
         if let Some(clause) = sources.permits_clause(index) {
-            let scope = sources.type_scope(model, index);
+            let mut scope = sources.type_scope(model, index);
+            scope.header = sources.permits_outside();
             let mut seen: Vec<ClassId> = Vec::new();
             for t in clause.types() {
+                if scope.header {
+                    let mut found = Vec::new();
+                    scope.resolve_type(&t, &mut found);
+                    found.retain(|d| d.key == messages::PRIVATE_ACCESS);
+                    if !found.is_empty() {
+                        out.extend(found);
+                        continue;
+                    }
+                }
                 let mut arity = false;
                 if ecj {
                     ecj_permitted_type_arguments(cx, &t, &mut out);
