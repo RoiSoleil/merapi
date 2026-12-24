@@ -344,6 +344,14 @@ pub const INVALID_METH_DECL_RET_TYPE_REQ: MessageKey = MessageKey {
     raw: "compiler.err.invalid.meth.decl.ret.type.req",
 };
 
+pub const RECORD_COMPONENT_AND_OLD_ARRAY_SYNTAX: MessageKey = MessageKey {
+    code: "M1189",
+    merapi: "old-style array dimensions are not allowed on a record component",
+    javac: "legacy array notation not allowed on record components",
+    ecj: "Extended dimensions are illegal for a record component",
+    raw: "compiler.err.record.component.and.old.array.syntax",
+};
+
 pub const REPEATED_MODIFIER: MessageKey = MessageKey {
     code: "M1121",
     merapi: "repeated modifier `{0}`",
@@ -932,6 +940,7 @@ pub const ALL: &[MessageKey] = &[
     INVALID_MODULE_DIRECTIVE,
     STATEMENT_NOT_EXPECTED,
     INVALID_METH_DECL_RET_TYPE_REQ,
+    RECORD_COMPONENT_AND_OLD_ARRAY_SYNTAX,
     REPEATED_MODIFIER,
     DOT_CLASS_EXPECTED,
     ARRAY_DIMENSION_MISSING,

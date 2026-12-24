@@ -140,7 +140,11 @@ pub(crate) fn parse_type_unchecked(p: &mut Parser<'_>) -> Option<CompletedMarker
 fn parse_type_inner(p: &mut Parser<'_>) -> Option<CompletedMarker> {
     let m = p.start();
     type_annotations(p);
+    let void = !p.ecj && p.at(VOID_KW);
     let ty = unannotated_type_in(p, m)?;
+    if void {
+        return Some(ty);
+    }
     Some(type_dims_opt(p, ty))
 }
 

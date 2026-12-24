@@ -980,6 +980,7 @@ errors/param-null-ctor-this-unresolved-array
 errors/param-null-ctor-this-unresolved-nested-list
 errors/param-null-method-unresolved-nested-list
 errors/param-null-method-unresolved-nested-map
+errors/parameter-modifiers
 errors/pattern-binding-clash
 errors/pattern-infer-bounds
 errors/pattern-modifiers
@@ -1024,6 +1025,7 @@ errors/record-equals-erasure-clash
 errors/record-equals-erasure-clash-position
 errors/record-generic-equals-erasure-clash
 errors/record-generic-members
+errors/record-header-syntax
 errors/record-illegal-component-names
 errors/record-missing-header
 errors/record-non-canonical-ctor
@@ -1060,7 +1062,9 @@ errors/restricted-resource-release9
 errors/restricted-type-names
 errors/same-erasure-methods
 errors/sealed-errors
+errors/sealed-member-modifiers
 errors/sealed-member-permits-order
+errors/sealed-modifier-before-type
 errors/signature-polymorphic-cast
 errors/source-15-local-enum-and-labels
 errors/source-24-early-assignment
@@ -1150,6 +1154,7 @@ errors/var-below-source-10
 errors/var-decl-not-allowed
 errors/var-top-level-pattern
 errors/var-upward-recursive-capture
+errors/void-array-parameter
 errors/void-value
 errors/where-clause-record-type-variable
 errors/where-clauses

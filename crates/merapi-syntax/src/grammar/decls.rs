@@ -229,6 +229,15 @@ fn sealed_type_follows(p: &Parser<'_>, mut lookahead: usize) -> bool {
 }
 
 fn allowed_after_sealed(p: &Parser<'_>, mut lookahead: usize) -> bool {
+    if !p.value_restricted {
+        return match p.nth(lookahead) {
+            AT => lookahead == 3 || !p.nth_at(lookahead + 1, INTERFACE_KW),
+            PUBLIC_KW | PROTECTED_KW | PRIVATE_KW | ABSTRACT_KW | STATIC_KW | FINAL_KW
+            | STRICTFP_KW | CLASS_KW | INTERFACE_KW | ENUM_KW => true,
+            IDENT => p.at_non_sealed(lookahead) || p.nth_at_ckw(lookahead, SEALED_KW),
+            _ => false,
+        };
+    }
     loop {
         match p.nth(lookahead) {
             AT => {
@@ -2819,6 +2828,16 @@ pub(crate) fn member_rest(
         return;
     }
     if is_record && p.at(IDENT) && p.nth_at(1, L_BRACE) {
+        if !ctx
+            .name
+            .is_some_and(|name| names_equal(p.nth_text(0), name))
+        {
+            p.push_error(
+                p.current_range(),
+                messages::INVALID_METH_DECL_RET_TYPE_REQ,
+                vec![],
+            );
+        }
         p.bump(IDENT);
         block_named(p, "MethodBody", "MethodBody");
         m.complete(p, COMPACT_CONSTRUCTOR_DECL);
@@ -2935,6 +2954,16 @@ pub(crate) fn member_rest(
             let abandon = method_declarator_rest(p, false, ctx.kind, member_prev, anonymous_body);
             m.complete(p, if abandon { ERROR } else { METHOD_DECL });
             return;
+        }
+        if !p.ecj
+            && let Some((name, release, range)) = decl_type.restricted
+            && !decl_type.annotated_dims
+        {
+            p.push_error(
+                range,
+                messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE,
+                vec![name.into(), release.into()],
+            );
         }
         p.error_expected(&[IDENT]);
         m.complete(p, ERROR);
@@ -4593,6 +4622,18 @@ fn formal_parameter(
     };
     let mods = modifiers(p);
     let has_mods = mods.is_some();
+    if !p.ecj
+        && ctx != ParamCtx::Record
+        && let Some(name) = mods
+            .as_ref()
+            .and_then(|mods| javac_lowest_modifier(mods.flags & !modifier_flag(FINAL_KW)))
+    {
+        p.push_error(
+            p.current_range(),
+            messages::PATTERN_MOD_NOT_ALLOWED_HERE,
+            vec![name.into()],
+        );
+    }
     let component_mods = ctx == ParamCtx::Record && mods.is_some_and(|m| m.flags != 0);
     if ctx == ParamCtx::Lambda
         && !has_mods
@@ -4827,6 +4868,9 @@ fn formal_parameter(
     } else if ctx == ParamCtx::Lambda && site.unnamed_lambda && !ident_like {
     } else {
         ident_or_error(p);
+    }
+    if !p.ecj && ctx == ParamCtx::Record && p.at(L_BRACK) {
+        p.error_here(messages::RECORD_COMPONENT_AND_OLD_ARRAY_SYNTAX);
     }
     declarator_dims(p);
     m.complete(p, node);

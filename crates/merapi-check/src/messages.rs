@@ -1619,6 +1619,30 @@ pub const SUPER_IN_INTERFACE: MessageKey = MessageKey {
     raw: "compiler.err.non-static.cant.be.ref: kindname.variable, {0}",
 };
 
+pub const ECJ_PARAMETER_MODIFIER: MessageKey = MessageKey {
+    code: "M3161",
+    merapi: "only `final` is allowed on parameter `{0}`",
+    javac: "modifier not allowed here",
+    ecj: "Illegal modifier for parameter {0}; only final is permitted",
+    raw: "compiler.err.mod.not.allowed.here: {0}",
+};
+
+pub const ECJ_VOID_PARAMETER: MessageKey = MessageKey {
+    code: "M3162",
+    merapi: "parameter `{0}` cannot have type `void`",
+    javac: "'void' type not allowed here",
+    ecj: "Cannot bind message for problem (id: 364) \"void is an invalid type for the parameter {1} of a method\" with arguments: {{0}}",
+    raw: "compiler.err.void.not.allowed.here",
+};
+
+pub const ECJ_COMPONENT_DIMENSIONS: MessageKey = MessageKey {
+    code: "M3163",
+    merapi: "old-style array dimensions are not allowed on a record component",
+    javac: "legacy array notation not allowed on record components",
+    ecj: "Extended dimensions are illegal for a record component",
+    raw: "compiler.err.record.component.and.old.array.syntax",
+};
+
 pub const ANON_CLASS_IMPL_INTF_NO_TYPEARGS: MessageKey = MessageKey {
     code: "M3164",
     merapi: "an anonymous class implementing an interface cannot have constructor type arguments",

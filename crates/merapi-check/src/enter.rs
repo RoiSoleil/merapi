@@ -985,6 +985,61 @@ const ECJ_TYPE_MODIFIERS: u32 = Flags::PUBLIC.0
     | Flags::ABSTRACT.0
     | Flags::STRICT.0;
 
+pub fn check_modifiers(
+    target: ModTarget,
+    flags: Flags,
+    mods: Option<&ast::Modifiers>,
+    at: Span,
+) -> Option<Diagnostic> {
+    let found = check_flags(target, flags, at);
+    let has = |kind| mods.is_some_and(|m| m.has(kind));
+    let (sealed, non_sealed) = (has(SEALED_KW), has(NON_SEALED_KW));
+    if !sealed && !non_sealed {
+        return found;
+    }
+    let allowed = matches!(
+        target,
+        ModTarget::TopClass {
+            enumeration: false,
+            record: false
+        } | ModTarget::MemberClass {
+            enumeration: false,
+            record: false,
+            ..
+        }
+    );
+    if !allowed {
+        let mut names: Vec<String> = found
+            .filter(|d| d.key == messages::MOD_NOT_ALLOWED_HERE)
+            .and_then(|d| d.args.first().cloned())
+            .into_iter()
+            .collect();
+        names.extend(sealed.then(|| "sealed".to_string()));
+        names.extend(non_sealed.then(|| "non-sealed".to_string()));
+        return Some(
+            Diagnostic::error(messages::MOD_NOT_ALLOWED_HERE)
+                .arg(names.join(","))
+                .at(at),
+        );
+    }
+    if found.is_some() {
+        return found;
+    }
+    let other = if non_sealed {
+        "non-sealed"
+    } else if flags.contains(Flags::ANNOTATION) {
+        "annotation"
+    } else {
+        return None;
+    };
+    sealed.then(|| {
+        Diagnostic::error(messages::ILLEGAL_COMBINATION_OF_MODIFIERS)
+            .arg("sealed")
+            .arg(other)
+            .at(at)
+    })
+}
+
 pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnostic> {
     let access = Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0;
     let f = flags.0;
@@ -1337,8 +1392,12 @@ impl Discover<'_> {
                 decl_span,
             ));
             if !self.ecj {
-                self.diagnostics
-                    .extend(check_flags(target, Flags(checked), decl_span));
+                self.diagnostics.extend(check_modifiers(
+                    target,
+                    Flags(checked),
+                    decl.as_ref().and_then(decl_modifiers).as_ref(),
+                    decl_span,
+                ));
             } else {
                 let explicit_static = flags.contains(Flags::STATIC);
                 let rest = checked & !ECJ_TYPE_MODIFIERS;
@@ -1919,9 +1978,12 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                 record: matches!(decl, ast::TypeDecl::RecordDecl(_)),
             };
             if !options.ecj.active {
-                discover
-                    .diagnostics
-                    .extend(check_flags(target, checked, decl_span));
+                discover.diagnostics.extend(check_modifiers(
+                    target,
+                    checked,
+                    decl_modifiers(&decl).as_ref(),
+                    decl_span,
+                ));
             } else {
                 discover.diagnostics.extend(check_flags(
                     target,
@@ -5146,6 +5208,24 @@ impl Sources {
                         Some(t) => scope.ecj_missing_type_names(&t),
                         None => (Box::default(), false),
                     });
+                    if self.options.ecj.active {
+                        if c.dims() > 0 {
+                            diagnostics.push(
+                                Diagnostic::error(messages::ECJ_COMPONENT_DIMENSIONS)
+                                    .at(token_span(file.file, &tok)),
+                            );
+                        }
+                        diagnostics.extend(ecj_void_type(
+                            file.file,
+                            c.ty(),
+                            Some(&tok),
+                            c.dims() + usize::from(c.is_varargs()),
+                            messages::VOID_VARIABLE_TYPE,
+                        ));
+                    }
+                    for _ in 0..c.dims() {
+                        ty = Type::array(ty);
+                    }
                     if c.is_varargs() {
                         ty = Type::array(ty);
                     }
@@ -5469,11 +5549,12 @@ impl Sources {
                             } else {
                                 0
                             };
-                            if let Some(d) = check_flags(
+                            if let Some(d) = check_modifiers(
                                 ModTarget::Field {
                                     iface: class.is_interface,
                                 },
                                 Flags(raw_fflags.0 | implicit_final),
+                                f.modifiers().as_ref(),
                                 token_span(file.file, &name_tok),
                             ) {
                                 diagnostics.push(d);
@@ -5553,7 +5634,7 @@ impl Sources {
                         let element = class.node.kind == ANNOTATION_TYPE_DECL;
                         if !(self.options.ecj.active
                             && ecj_method_replacement(class.is_interface, element, raw_mflags))
-                            && let Some(d) = check_flags(
+                            && let Some(d) = check_modifiers(
                                 if element {
                                     ModTarget::AnnotationElement
                                 } else {
@@ -5563,6 +5644,7 @@ impl Sources {
                                     }
                                 },
                                 raw_mflags,
+                                m.modifiers().as_ref(),
                                 token_span(file.file, &name_tok),
                             )
                         {
@@ -5809,9 +5891,10 @@ impl Sources {
                             && ctor_closed
                             && ecj_ctor_replacement(is_enum, raw_ctor);
                         if !ecj_ctor
-                            && let Some(d) = check_flags(
+                            && let Some(d) = check_modifiers(
                                 ModTarget::Ctor,
                                 raw_ctor,
+                                c.modifiers().as_ref(),
                                 token_span(file.file, &name_tok),
                             )
                         {
@@ -7059,6 +7142,9 @@ impl Sources {
                 } else {
                     0
                 };
+                if self.options.ecj.active {
+                    ecj_parameter_checks(scope.file_id(), &p, diagnostics);
+                }
                 infos.push(ParameterInfo {
                     name: green_name_tok(p.syntax()).map(|t| Symbol::intern(t.as_str())),
                     flags: Flags(flags),
@@ -7944,6 +8030,62 @@ impl NameTok {
             Some(text) => text,
             None => self.token.text(),
         }
+    }
+}
+
+pub(crate) fn ecj_void_type(
+    file: FileId,
+    ty: Option<ast::Type>,
+    name: Option<&SyntaxToken>,
+    dims: usize,
+    key: merapi_diag::MessageKey,
+) -> Option<Diagnostic> {
+    let ty = ty?;
+    let mut element = ty.clone();
+    while let ast::Type::ArrayType(a) = &element {
+        element = a.element()?;
+    }
+    if !matches!(element, ast::Type::VoidType(_)) {
+        return None;
+    }
+    if dims > 0 || matches!(ty, ast::Type::ArrayType(_)) {
+        let at = Span::new(file, crate::unused::trimmed_range(ty.syntax()));
+        return Some(Diagnostic::error(messages::VOID_ARRAY_TYPE).at(at));
+    }
+    let name = name?;
+    let shown = ast::token_name(name).to_string();
+    Some(Diagnostic::error(key).arg(shown).at(token_span(file, name)))
+}
+
+fn ecj_parameter_checks(file: FileId, p: &ast::Parameter, diagnostics: &mut Vec<Diagnostic>) {
+    let name = p.name();
+    if let Some(name) = &name
+        && modifier_flags(p.modifiers().as_ref()).0 & !Flags::FINAL.0 != 0
+    {
+        diagnostics.push(
+            Diagnostic::error(messages::ECJ_PARAMETER_MODIFIER)
+                .arg(ast::token_name(name).to_string())
+                .at(token_span(file, name)),
+        );
+    }
+    let dims = p.dims() + usize::from(p.is_varargs());
+    if let Some(mut d) = ecj_void_type(
+        file,
+        p.ty(),
+        name.as_ref(),
+        dims,
+        messages::ECJ_VOID_PARAMETER,
+    ) {
+        if d.key == messages::ECJ_VOID_PARAMETER {
+            d = d.arg("{1}");
+            let list = p.syntax().parent();
+            let method = list.as_ref().and_then(|l| l.parent());
+            if let (Some(list), Some(name)) = (list, method.and_then(|m| decl_name_of(&m))) {
+                let end = list.text_range().end();
+                d = d.at(span(file, name.text_range().start(), end));
+            }
+        }
+        diagnostics.push(d);
     }
 }
 

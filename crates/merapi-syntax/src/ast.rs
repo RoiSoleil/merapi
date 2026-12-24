@@ -955,6 +955,10 @@ impl RecordHeader {
 }
 
 impl RecordComponent {
+    pub fn dims(&self) -> usize {
+        dims_count(&self.syntax)
+    }
+
     pub fn modifiers(&self) -> Option<Modifiers> {
         child(&self.syntax)
     }
