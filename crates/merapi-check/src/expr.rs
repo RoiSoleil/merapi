@@ -1897,6 +1897,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         Some(exact.map_or((index, false), |i| (i, true)))
     }
 
+    fn ecj_declaring_symbol(&self, site: ClassId, owner: ClassId) -> String {
+        match self.syms().ecj && site != owner {
+            true => self.ecj_static_owner(&self.types().this_type(site), owner),
+            false => self.types().class_symbol(site),
+        }
+    }
+
     fn ecj_undefined_texts(
         &self,
         site: &Type,
@@ -3940,7 +3947,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                     && self.types().is_interface(site_class);
                 if explicit || (self.is_static && !ecj_iface_super && misplaced.is_none()) {
                     let params = self.types().display_list(&cand.params);
-                    let owner = self.types().class_symbol(site_class);
+                    let at = match site {
+                        Site::Type if self.syms().ecj => {
+                            Span::new(self.cx.file, crate::unused::trimmed_range(node))
+                        }
+                        _ => at,
+                    };
+                    let owner = self.ecj_declaring_symbol(site_class, cand.owner);
                     self.error(
                         messages::NON_STATIC_METHOD,
                         at,
@@ -3959,7 +3972,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         }
                     } else if !level.instance {
                         let params = self.types().display_list(&cand.params);
-                        let owner = self.types().class_symbol(site_class);
+                        let owner = self.ecj_declaring_symbol(site_class, cand.owner);
                         self.error(
                             messages::NON_STATIC_METHOD,
                             at,

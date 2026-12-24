@@ -27486,3 +27486,63 @@ The method nope(capture#10-of ? extends T, int) is undefined for the type T<T>
 "#,
     );
 }
+
+#[test]
+fn static_references_name_the_declaring_type_like_ecj() {
+    ecj_exact_release(
+        r#"class T { static int e(Object o) { return T.f(o); } static int f2(Object o) { return f(o) + hashCode(); } static int f(Object o, int i) { return 1; } int f(Object o) { return 1; }
+ static void g() { String.length(); Object.equals("a"); getClass(); toString(); } }
+enum En { A; static int h() { return ordinal() + hashCode(); } }
+"#,
+        "21",
+        &["-nowarn"],
+        r#"----------
+1. ERROR in T.java (at line 1)
+	class T { static int e(Object o) { return T.f(o); } static int f2(Object o) { return f(o) + hashCode(); } static int f(Object o, int i) { return 1; } int f(Object o) { return 1; }
+	                                          ^^^^^^
+Cannot make a static reference to the non-static method f(Object) from the type T
+----------
+2. ERROR in T.java (at line 1)
+	class T { static int e(Object o) { return T.f(o); } static int f2(Object o) { return f(o) + hashCode(); } static int f(Object o, int i) { return 1; } int f(Object o) { return 1; }
+	                                                                                     ^
+Cannot make a static reference to the non-static method f(Object) from the type T
+----------
+3. ERROR in T.java (at line 1)
+	class T { static int e(Object o) { return T.f(o); } static int f2(Object o) { return f(o) + hashCode(); } static int f(Object o, int i) { return 1; } int f(Object o) { return 1; }
+	                                                                                            ^^^^^^^^
+Cannot make a static reference to the non-static method hashCode() from the type Object
+----------
+4. ERROR in T.java (at line 2)
+	static void g() { String.length(); Object.equals("a"); getClass(); toString(); } }
+	                  ^^^^^^^^^^^^^^^
+Cannot make a static reference to the non-static method length() from the type String
+----------
+5. ERROR in T.java (at line 2)
+	static void g() { String.length(); Object.equals("a"); getClass(); toString(); } }
+	                                   ^^^^^^^^^^^^^^^^^^
+Cannot make a static reference to the non-static method equals(Object) from the type Object
+----------
+6. ERROR in T.java (at line 2)
+	static void g() { String.length(); Object.equals("a"); getClass(); toString(); } }
+	                                                       ^^^^^^^^
+Cannot make a static reference to the non-static method getClass() from the type Object
+----------
+7. ERROR in T.java (at line 2)
+	static void g() { String.length(); Object.equals("a"); getClass(); toString(); } }
+	                                                                   ^^^^^^^^
+Cannot make a static reference to the non-static method toString() from the type Object
+----------
+8. ERROR in T.java (at line 3)
+	enum En { A; static int h() { return ordinal() + hashCode(); } }
+	                                     ^^^^^^^
+Cannot make a static reference to the non-static method ordinal() from the type Enum<En>
+----------
+9. ERROR in T.java (at line 3)
+	enum En { A; static int h() { return ordinal() + hashCode(); } }
+	                                                 ^^^^^^^^
+Cannot make a static reference to the non-static method hashCode() from the type Enum<En>
+----------
+9 problems (9 errors)
+"#,
+    );
+}
