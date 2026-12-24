@@ -27546,3 +27546,42 @@ Cannot make a static reference to the non-static method hashCode() from the type
 "#,
     );
 }
+
+#[test]
+fn recursive_constructors_read_like_ecj() {
+    ecj_exact_release(
+        r#"class T { T() { this(1); } T(int a) { this("a", new int[0]); } T(String s, int... b) { this(); } T(long l) { this(l); } T(char c) { this(1); } T(double d) { } T(float f) { this(1.0); } }
+class Rd<T> { Rd(T t) { this(t); } }
+"#,
+        "21",
+        &["-nowarn"],
+        r#"----------
+1. ERROR in T.java (at line 1)
+	class T { T() { this(1); } T(int a) { this("a", new int[0]); } T(String s, int... b) { this(); } T(long l) { this(l); } T(char c) { this(1); } T(double d) { } T(float f) { this(1.0); } }
+	                ^^^^^^^^
+Recursive constructor invocation T(int)
+----------
+2. ERROR in T.java (at line 1)
+	class T { T() { this(1); } T(int a) { this("a", new int[0]); } T(String s, int... b) { this(); } T(long l) { this(l); } T(char c) { this(1); } T(double d) { } T(float f) { this(1.0); } }
+	                                      ^^^^^^^^^^^^^^^^^^^^^^
+Recursive constructor invocation T(String, int...)
+----------
+3. ERROR in T.java (at line 1)
+	class T { T() { this(1); } T(int a) { this("a", new int[0]); } T(String s, int... b) { this(); } T(long l) { this(l); } T(char c) { this(1); } T(double d) { } T(float f) { this(1.0); } }
+	                                                                                       ^^^^^^^
+Recursive constructor invocation T()
+----------
+4. ERROR in T.java (at line 1)
+	class T { T() { this(1); } T(int a) { this("a", new int[0]); } T(String s, int... b) { this(); } T(long l) { this(l); } T(char c) { this(1); } T(double d) { } T(float f) { this(1.0); } }
+	                                                                                                             ^^^^^^^^
+Recursive constructor invocation T(long)
+----------
+5. ERROR in T.java (at line 2)
+	class Rd<T> { Rd(T t) { this(t); } }
+	                        ^^^^^^^^
+Recursive constructor invocation Rd<T>(T)
+----------
+5 problems (5 errors)
+"#,
+    );
+}

@@ -1111,7 +1111,7 @@ pub const RECURSIVE_CTOR_INVOCATION: MessageKey = MessageKey {
     code: "M2137",
     merapi: "recursive constructor invocation",
     javac: "recursive constructor invocation",
-    ecj: "Recursive constructor invocation",
+    ecj: "Recursive constructor invocation {0}({1})",
     raw: "compiler.err.recursive.ctor.invocation",
 };
 

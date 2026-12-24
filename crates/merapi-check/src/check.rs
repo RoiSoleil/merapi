@@ -3857,7 +3857,42 @@ impl Cycles<'_> {
     }
 }
 
-pub fn cyclic_constructors(unit: &ClassUnit) -> Vec<Diagnostic> {
+pub fn ecj_cyclic_constructors(cx: &crate::attr::ClassCx<'_>, unit: &ClassUnit) -> Vec<Diagnostic> {
+    let (calls, _) = constructor_calls(unit);
+    let next = |d: Symbol| calls.iter().find(|(c, _, _)| *c == d).map(|(_, n, _)| *n);
+    let model = cx.model;
+    let short = crate::unused::Short(model);
+    let mut out = Vec::new();
+    for &(caller, callee, pos) in &calls {
+        let cycle = std::iter::successors(Some(callee), |c| next(*c))
+            .take(calls.len())
+            .any(|c| c == caller);
+        let Some(method) = cycle.then_some(()).and_then(|()| {
+            let info = model.complete(unit.class).ok()?;
+            let index = info
+                .methods
+                .iter()
+                .position(|m| m.is_constructor() && m.descriptor == callee)?;
+            Some(MethodId {
+                class: unit.class,
+                index: index as u32,
+            })
+        }) else {
+            continue;
+        };
+        out.push(
+            Diagnostic::error(messages::RECURSIVE_CTOR_INVOCATION)
+                .arg(short.short_type(&cx.this_type))
+                .arg(short.params(method))
+                .at(Span::new(unit.file, TextRange::empty(pos))),
+        );
+    }
+    out
+}
+
+type ConstructorCalls = Vec<(Symbol, Symbol, TextSize)>;
+
+fn constructor_calls(unit: &ClassUnit) -> (ConstructorCalls, FxHashSet<Symbol>) {
     let mut calls: Vec<(Symbol, Symbol, TextSize)> = Vec::new();
     let mut acyclic = FxHashSet::default();
     for m in &unit.methods {
@@ -3882,6 +3917,11 @@ pub fn cyclic_constructors(unit: &ClassUnit) -> Vec<Diagnostic> {
             }
         }
     }
+    (calls, acyclic)
+}
+
+pub fn cyclic_constructors(unit: &ClassUnit) -> Vec<Diagnostic> {
+    let (calls, acyclic) = constructor_calls(unit);
     let mut c = Cycles {
         calls: &calls,
         map: calls.iter().map(|(a, b, _)| (*a, *b)).collect(),

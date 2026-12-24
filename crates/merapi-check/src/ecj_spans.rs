@@ -194,6 +194,11 @@ fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> O
         let implicit = trimmed_range(&call).start() == name.start();
         return (implicit && range.contains_range(name)).then_some(name);
     }
+    if key == messages::RECURSIVE_CTOR_INVOCATION {
+        let token = root.token_at_offset(range.start()).right_biased()?;
+        let call = token.parent_ancestors().find(|n| n.kind() == EXPR_STMT)?;
+        return Some(trimmed_range(&call));
+    }
     if key == messages::CANT_ASSIGN_FINAL_FIELD {
         let dot = root
             .token_at_offset(range.start())

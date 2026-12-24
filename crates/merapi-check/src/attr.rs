@@ -4056,7 +4056,10 @@ pub fn attribute_with<'a>(
             .then_some(sources.options.source),
         ));
     }
-    diagnostics.extend(crate::check::cyclic_constructors(&unit));
+    diagnostics.extend(match sources.options.ecj.active {
+        true => crate::check::ecj_cyclic_constructors(&cx, &unit),
+        false => crate::check::cyclic_constructors(&unit),
+    });
     let mut units = vec![unit];
     units.extend(cx.nested.take());
     units.extend(member_units);
