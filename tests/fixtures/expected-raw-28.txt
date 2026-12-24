@@ -1082,6 +1082,7 @@ errors/qualified-new-of-static-class
 errors/qualified-super
 errors/qualified-super-errors
 errors/qualified-this-final-assign
+errors/raw-constructor-ref-type-arguments
 errors/raw-qualified-inner-type
 errors/raw-qualified-member-type
 errors/receiver-before-bodies

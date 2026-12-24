@@ -2295,6 +2295,36 @@ impl<'a, 'c> Attr<'a, 'c> {
         {
             return Expr::error(pos);
         }
+        if m.is_constructor_ref()
+            && let Some(written) = m.type_arguments()
+            && let Qual::Type(Type::Class(c)) = &q
+            && c.args.is_empty()
+            && !self.types().type_params(c.class).is_empty()
+            && let Some(qualifier) = m.qualifier()
+        {
+            let place = match (written.args().next(), written.args().last()) {
+                (Some(first), Some(last)) if self.syms().ecj => merapi_span::Span::new(
+                    self.cx.file,
+                    merapi_span::TextRange::new(
+                        start(first.syntax()),
+                        last.syntax().text_range().end(),
+                    ),
+                ),
+                _ => self.span_of(qualifier.syntax()),
+            };
+            self.error(
+                messages::INVALID_MREF,
+                place,
+                &[
+                    "constructor".to_string(),
+                    "cannot use raw constructor reference with explicit type parameters for constructor"
+                        .to_string(),
+                    "Explicit type arguments cannot be specified in raw constructor reference expression"
+                        .to_string(),
+                ],
+            );
+            return Expr::error(pos);
+        }
         let targs = self.mref_targs(m);
         let mut mref_annos: Vec<crate::annotate::TypeAnno> = Vec::new();
         {
