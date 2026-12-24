@@ -834,6 +834,9 @@ impl Scan {
                 {
                     self.report(Feature::RecordPatterns, t.text_range().start());
                 }
+                if self.lang.ecj {
+                    return;
+                }
                 let mods = n.children().find(|c| c.kind() == MODIFIERS);
                 if let Some(a) = mods
                     .as_ref()

@@ -1860,7 +1860,7 @@ impl Attr<'_, '_> {
         out
     }
 
-    fn type_use_list(
+    pub(crate) fn type_use_list(
         &mut self,
         list: Vec<ast::Annotation>,
         type_param: bool,

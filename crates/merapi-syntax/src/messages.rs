@@ -656,6 +656,14 @@ pub const PATTERN_MOD_NOT_ALLOWED_HERE: MessageKey = MessageKey {
     raw: "compiler.err.mod.not.allowed.here: {0}",
 };
 
+pub const ILLEGAL_MODIFIERS: MessageKey = MessageKey {
+    code: "M1190",
+    merapi: "modifiers are not allowed here",
+    javac: "modifiers not allowed here",
+    ecj: "Syntax error, modifiers are not allowed here",
+    raw: "",
+};
+
 pub const INSERT_SEMI_TO_COMPLETE_COMPILATION_UNIT: MessageKey = MessageKey {
     code: "M1160",
     merapi: "expected ';' to complete the compilation unit",
@@ -979,6 +987,7 @@ pub const ALL: &[MessageKey] = &[
     TEXT_BLOCK_TEMPLATE_NOT_WELL_FORMED,
     PROCESSOR_MISSING_FROM_STRING_TEMPLATE,
     PATTERN_MOD_NOT_ALLOWED_HERE,
+    ILLEGAL_MODIFIERS,
     RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED,
     INSERT_SEMI_TO_COMPLETE_COMPILATION_UNIT,
     INSERT_IDENT_TO_COMPLETE_METHOD_HEADER_NAME,

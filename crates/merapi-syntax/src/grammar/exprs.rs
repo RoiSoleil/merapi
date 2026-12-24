@@ -493,6 +493,13 @@ fn record_pattern_rest(
     mods: PatternMods,
     annotations: Vec<merapi_span::TextRange>,
 ) {
+    if p.ecj {
+        if mods.flags & FINAL_FLAG != 0 {
+            p.push_error(mods.start, messages::ILLEGAL_MODIFIERS, vec![]);
+        }
+        record_components(p, m);
+        return;
+    }
     if let Some(range) = mods.annotation {
         p.push_error(
             range,
@@ -514,6 +521,10 @@ fn record_pattern_rest(
             vec![],
         );
     }
+    record_components(p, m);
+}
+
+fn record_components(p: &mut Parser<'_>, m: Marker) {
     let list = p.start();
     p.bump(L_PAREN);
     if !p.at(R_PAREN) {

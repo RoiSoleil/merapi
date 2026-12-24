@@ -1238,10 +1238,29 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn ecj_record_pattern_annotations(&mut self, rp: &ast::RecordPattern) {
+        let mods = rp.syntax().children().find_map(ast::Modifiers::cast);
+        let list: Vec<ast::Annotation> = mods.iter().flat_map(|m| m.annotations()).collect();
+        if !list.is_empty() {
+            let mark = self.diags.len();
+            self.type_use_list(list, false, "");
+            self.defer_type_annotation_diags(mark);
+        }
+        self.body_annotations(
+            None,
+            rp.ty().as_ref(),
+            crate::annotate::DeclKind::Local { var: false },
+            "",
+        );
+    }
+
     fn record_pattern(&mut self, rp: &ast::RecordPattern, target: &Type, pos: TextSize) -> Pattern {
         let node = rp.syntax();
         let nested = rp.components();
         let at = self.span_at(pos, node);
+        if self.syms().ecj && !self.speculative {
+            self.ecj_record_pattern_annotations(rp);
+        }
         let ty = match rp.ty() {
             Some(ast::Type::ClassType(c)) if is_var(&c) => {
                 self.error(messages::DECONSTRUCTION_PATTERN_VAR_NOT_ALLOWED, at, &[]);

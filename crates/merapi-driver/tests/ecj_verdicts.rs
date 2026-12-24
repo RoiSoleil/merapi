@@ -440,3 +440,43 @@ fn anonymous_members_of_wildcard_types_like_ecj() {
         &[],
     );
 }
+
+#[test]
+fn annotations_on_record_patterns_like_ecj() {
+    exact(
+        "25",
+        r#"import java.lang.annotation.*;
+class P1 { @Target(ElementType.TYPE_USE) @interface A {} @interface B {} record R(Object o) {} record Q(R r) {}
+ void m(Object o) { if (o instanceof @A R(@A Object x)) {} switch (o) { case @A R(var y) -> {} default -> {} } }
+ void n(Object o) { if (o instanceof Q(@A R(var z))) {} if (o instanceof @B R(var z)) {} } }
+"#,
+        &[(
+            4,
+            73,
+            r#"@B"#,
+            r#"Annotation types that do not specify explicit target element types cannot be applied here"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class P { record R(Object o) {} void m(Object o) { if (o instanceof @Missing R(var x)) {} } }
+"#,
+        &[(
+            1,
+            70,
+            r#"Missing"#,
+            r#"Missing cannot be resolved to a type"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class P { record R(Object o) {} void m(Object o) { if (o instanceof final R(var x)) {} } }
+"#,
+        &[(
+            1,
+            69,
+            r#"final"#,
+            r#"Syntax error, modifiers are not allowed here"#,
+        )],
+    );
+}
