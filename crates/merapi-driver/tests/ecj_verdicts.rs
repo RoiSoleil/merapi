@@ -2431,3 +2431,25 @@ public static void main(String[] a){ int H=1; Function<String,H.W<String>> f=H.W
         &[],
     );
 }
+
+#[test]
+fn references_to_methods_of_intersections_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.function.*; interface I { static void o(int i) { } static int p() { return 1; } } interface J { void o(int i); int p(); } class C { <T extends I & J> void b(T t) { IntConsumer q = t::o; IntSupplier s = t::p; r(t::o); } static void r(IntConsumer c) { } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; interface I { static void o(int i) { } static int p() { return 1; } } interface J { void o(int i); int p(); } class C { <T extends J & I> void b(T t) { IntConsumer q = t::o; ToIntFunction<T> f = T::p; } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; interface I { static void o(int i) { } static int p() { return 1; } } interface J { void o(int i); int p(); } class C { <T extends I & J> void b(T t) { var x = (I & J) t; IntConsumer q = x::o; IntConsumer z = ((I & J) t)::o; } }
+"#,
+        &[],
+    );
+}

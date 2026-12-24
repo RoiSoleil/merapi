@@ -1358,6 +1358,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         r
     }
 
+    fn static_members_hidden(&self, site: &Type) -> bool {
+        bounded_site(site) && (self.syms().ecj || self.upper_intersection(site).is_some())
+    }
+
     fn site_class(&self, t: &Type) -> Option<ClassId> {
         match t {
             Type::Class(c) => Some(c.class),
@@ -1394,7 +1398,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let prev = std::mem::replace(&mut self.select_super, superref);
         let (mut cands, hidden, cap) =
             self.method_candidates_at_shared(pos, CAPTURE_SITE, site, class, name, targs);
-        let bounded = self.syms().ecj && bounded_site(site);
+        let bounded = self.static_members_hidden(site);
         if bounded {
             cands.retain(|c| !c.is_static() || !self.types().is_interface(c.owner));
         }
@@ -4093,6 +4097,20 @@ impl<'a, 'c> Attr<'a, 'c> {
         let (cands, _, _) =
             self.method_candidates_at_shared(pos, CAPTURE_SITE, &site, class, &name, targs);
         self.select_super = prev;
+        if self.static_members_hidden(&site) {
+            let member = |c: &Cand| !c.is_static() || !self.types().is_interface(c.owner);
+            let mut found: Vec<Cand> = cands.iter().filter(|c| member(c)).cloned().collect();
+            for b in self.receiver_components(&site) {
+                if !found.is_empty() {
+                    break;
+                }
+                if let Some(c) = self.site_class(&b) {
+                    let (cands, _) = self.method_candidates_shared(&b, c, &name, targs);
+                    found.extend(cands.iter().filter(|c| member(c)).cloned());
+                }
+            }
+            return single_exact(&found, mt);
+        }
         single_exact(&cands, mt)
     }
 }
@@ -4464,7 +4482,7 @@ impl<'d> DeferredArg<'d> for MethodRefArg<'_, '_> {
         let Some(class) = self.env.site_class(site) else {
             return Ok(());
         };
-        let bounded = self.env.syms().ecj && bounded_site(site);
+        let bounded = self.env.static_members_hidden(site);
         let member = |m: &MethodId| {
             !bounded
                 || !cx.types.is_interface(m.class)

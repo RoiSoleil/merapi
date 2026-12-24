@@ -212,6 +212,7 @@ basic/many-overloads-bridges
 basic/max-locals-parity
 basic/member-type-package-chain
 basic/member-type-via-type-variable
+basic/method-reference-static-interface-bound
 basic/methodref-converted-params
 basic/methodref-forms
 basic/methodref-protected-intersection
