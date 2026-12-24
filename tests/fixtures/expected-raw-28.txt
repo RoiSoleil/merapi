@@ -1243,6 +1243,7 @@ errors/var-lambda-parameter-release8
 errors/var-top-level-pattern
 errors/var-upward-recursive-capture
 errors/void-array-parameter
+errors/void-parameters
 errors/void-value
 errors/where-clause-record-type-variable
 errors/where-clauses

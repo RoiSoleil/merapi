@@ -418,6 +418,16 @@ pub fn method_with<'a>(
             };
             let name = Symbol::intern(tok.as_str());
             let at = node_span(cx.file, tok.range.start(), p.syntax());
+            if !attr.syms().ecj
+                && p.syntax()
+                    .green()
+                    .children()
+                    .any(|c| c.kind().0 == merapi_syntax::SyntaxKind::VOID_TYPE as u16)
+                && let Some(ast::Type::VoidType(v)) = p.ty()
+            {
+                let at = attr.span_at(start(v.syntax()), v.syntax());
+                attr.error(crate::messages::VOID_NOT_ALLOWED, at, &[]);
+            }
             let pmods = p.modifiers();
             if !defers {
                 attr.deprecated_no_effect(pmods.as_ref(), at);
