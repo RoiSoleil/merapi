@@ -2416,7 +2416,7 @@ pub fn lower_nest(
         };
         let mut names: FxHashSet<Symbol> = FxHashSet::default();
         let mut vars = Vec::new();
-        for f in frees {
+        for f in frees.into_iter().rev() {
             let mut i = 0;
             let name = loop {
                 let n = if i == 0 {
@@ -2443,6 +2443,7 @@ pub fn lower_nest(
                 ty,
             });
         }
+        vars.reverse();
         captured.push(vars);
     }
     let outer_this: Vec<Option<MemberRef>> = (0..units.len())
