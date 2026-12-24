@@ -1,7 +1,9 @@
 package org.merapi.bridge;
 
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.net.URI;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -17,12 +19,20 @@ final class RecordingFileManager {
     private final Set<String> seen = new LinkedHashSet<>();
     String error;
 
-    private static String path(FileObject file) {
+    static String path(FileObject file) {
         URI uri = file.toUri();
-        if ("file".equals(uri.getScheme())) {
-            return Path.of(uri).toString();
+        if (!"file".equals(uri.getScheme())) {
+            return uri.toString();
         }
-        return uri.toString();
+        Path path = Path.of(uri);
+        String name = file.getName();
+        try {
+            if (!path.toString().equals(name) && Files.isSameFile(path, Path.of(name))) {
+                return name;
+            }
+        } catch (IOException | RuntimeException e) {
+        }
+        return path.toString();
     }
 
     void scan(com.sun.tools.javac.util.Context context) {

@@ -3720,6 +3720,86 @@ fn raw_diagnostics_name_the_classes_of_jars_like_javac() {
 }
 
 #[test]
+fn generated_sources_keep_the_directory_given_by_the_user() {
+    let Some((dir, processors, jdk)) = setup() else {
+        return;
+    };
+    let root = dir.path();
+    std::fs::write(
+        root.join("G.java"),
+        r#"package keep;
+@javax.annotation.processing.SupportedAnnotationTypes("*")
+public class G extends javax.annotation.processing.AbstractProcessor {
+    private boolean done;
+    public javax.lang.model.SourceVersion getSupportedSourceVersion() {
+        return javax.lang.model.SourceVersion.latestSupported();
+    }
+    public boolean process(java.util.Set<? extends javax.lang.model.element.TypeElement> annotations,
+            javax.annotation.processing.RoundEnvironment env) {
+        for (var e : env.getRootElements()) {
+            if (e.getSimpleName().contentEquals("Made")) {
+                processingEnv.getMessager().printMessage(javax.tools.Diagnostic.Kind.WARNING, "seen", e);
+            }
+        }
+        if (!done) {
+            done = true;
+            try (var out = processingEnv.getFiler().createSourceFile("made.Made").openWriter()) {
+                out.write("package made; public class Made { int x = \"\"; }");
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        }
+        return false;
+    }
+}
+"#,
+    )
+    .unwrap();
+    let status = Command::new(jdk.javac())
+        .current_dir(root)
+        .args(["-proc:none", "-d", "keep", "G.java"])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::fs::write(root.join("B.java"), "class B { made.Made m; }\n").unwrap();
+    std::fs::create_dir_all(root.join("real")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("real", root.join("linked")).unwrap();
+    let linked = root.join("linked/out").display().to_string();
+    let mut cases = vec![vec!["-d", "real/out"], vec!["-d", "real", "-s", "real/src"]];
+    if cfg!(unix) {
+        cases.push(vec!["-d", "linked/out"]);
+        cases.push(vec!["-d", &linked]);
+        cases.push(vec!["-d", "real", "-s", &linked]);
+    }
+    let class_path = join_class_path(&[&root.join("keep"), &processors]);
+    for case in cases {
+        let mut results = Vec::new();
+        for tool in ["javac", "merapi"] {
+            std::fs::remove_dir_all(root.join("real")).unwrap();
+            std::fs::create_dir_all(root.join("real/out")).unwrap();
+            std::fs::create_dir_all(root.join("real/src")).unwrap();
+            let mut args = vec!["-proc:full", "-processor", "keep.G", "-cp", &class_path];
+            args.extend(&case);
+            args.push("B.java");
+            let output = if tool == "javac" {
+                Command::new(jdk.javac())
+                    .current_dir(root)
+                    .args(&args)
+                    .output()
+                    .unwrap()
+            } else {
+                args.insert(0, "--mode=javac");
+                merapi(root, &jdk, &args).output().unwrap()
+            };
+            results.push(without_jvm_warnings(&output.stderr));
+        }
+        assert_eq!(results[0].matches("Made.java:1: ").count(), 2);
+        assert_eq!(results[0], results[1], "{case:?}");
+    }
+}
+
+#[test]
 fn processor_loaders_are_reused_only_when_verified_and_reset() {
     let Some(jdk) = merapi_testkit::jdk::latest().filter(|j| j.feature >= 21) else {
         return;

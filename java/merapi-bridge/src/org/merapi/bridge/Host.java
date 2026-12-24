@@ -147,7 +147,7 @@ public final class Host {
             String path = "";
             if (source != null) {
                 java.net.URI uri = source.toUri();
-                path = "file".equals(uri.getScheme()) ? java.nio.file.Path.of(uri).toString() : source.getName();
+                path = "file".equals(uri.getScheme()) ? RecordingFileManager.path(source) : source.getName();
             }
             fields.add(d.getKind().name());
             fields.add(d.getCode() == null ? "" : d.getCode());
