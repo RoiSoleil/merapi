@@ -1504,6 +1504,17 @@ impl Attr<'_, '_> {
         self.diags.truncate(mark);
         restore_queues(queues);
         self.diags.append(&mut kept);
+        if matches!(
+            parent.kind(),
+            LOCAL_VAR_DECL | RESOURCE | CATCH_PARAMETER | TYPE_PATTERN | PARAMETER
+        ) {
+            let kind = match parent.kind() {
+                PARAMETER => DeclKind::Parameter,
+                CATCH_PARAMETER if !self.syms().ecj => DeclKind::Parameter,
+                _ => DeclKind::Local { var: false },
+            };
+            self.check_preceding_qualified(&preceding_nodes, ty, &stripped, kind);
+        }
         if parent.kind() != INSTANCEOF_EXPR {
             self.check_preceding_static(&preceding_nodes, ty, &stripped);
         }
@@ -1579,6 +1590,105 @@ impl Attr<'_, '_> {
             at,
             &[],
         );
+    }
+
+    fn check_preceding_qualified(
+        &mut self,
+        annos: &[SyntaxNode],
+        ty: &ast::Type,
+        resolved: &Type,
+        kind: DeclKind,
+    ) {
+        if annos.is_empty() || self.speculative {
+            return;
+        }
+        let mut resolved = resolved;
+        while let Type::Array(e) = resolved {
+            resolved = e;
+        }
+        let TypePath::Qualified(..) = type_path(self.cx, Some(ty), resolved, 0) else {
+            return;
+        };
+        let ecj = self.syms().ecj;
+        if ecj
+            && resolved.class_id().is_some_and(|leaf| {
+                self.static_chain(leaf)
+                    .iter()
+                    .any(|&c| self.is_static_member(c))
+            })
+        {
+            return;
+        }
+        let only: Vec<(SyntaxNode, ClassId)> = annos
+            .iter()
+            .filter_map(|n| {
+                let c = self.anno_class(&ast::Annotation::cast(n.clone())?)?;
+                let names = target_set(self.cx, c);
+                let applies =
+                    names.any(|t| t == "TYPE_USE") && !names.any(|t| decl_applicable(t, kind));
+                applies.then(|| (n.clone(), c))
+            })
+            .collect();
+        if only.is_empty() {
+            return;
+        }
+        let shown: Vec<String> = only
+            .iter()
+            .map(|(_, c)| format!("@{}", self.display(&Type::class(*c))))
+            .collect();
+        let what = match shown.len() {
+            1 => format!("type annotation {} is", shown[0]),
+            _ => format!("type annotations {} are", shown.join(",")),
+        };
+        let mut leaf = Some(ty.clone());
+        while let Some(ast::Type::ArrayType(a)) = &leaf {
+            leaf = a.element();
+        }
+        let dot = match &leaf {
+            Some(ast::Type::ClassType(ct)) if ct.type_arguments().is_some() => {
+                ct.type_arguments().map(|a| a.syntax().text_range().start())
+            }
+            Some(ast::Type::ClassType(ct)) => ct
+                .syntax()
+                .children_with_tokens()
+                .filter_map(|t| t.into_token())
+                .find(|t| t.kind() == DOT)
+                .map(|t| t.text_range().start()),
+            _ => None,
+        };
+        let qualifier = resolved
+            .class_id()
+            .map(|c| match self.cx.sources.outer_class(self.cx.model, c) {
+                Some(outer) => self.types().class_symbol(outer),
+                None => self
+                    .model()
+                    .package_name(self.model().class_package(c))
+                    .as_str()
+                    .replace('/', "."),
+            })
+            .unwrap_or_default();
+        let simple = self.display(resolved);
+        let args = [what, qualifier, format!("{} {}", shown.join(" "), simple)];
+        let key = messages::TYPE_ANNOTATION_INADMISSIBLE;
+        let first = self.span_at(start(&only[0].0), &only[0].0);
+        if ecj
+            && self
+                .diags
+                .iter()
+                .any(|d| d.key == key && d.primary.as_ref().is_some_and(|l| l.span == first))
+        {
+            return;
+        }
+        if ecj {
+            for (n, _) in &only {
+                let at = self.span_at(start(n), n);
+                self.error(messages::TYPE_ANNOTATION_INADMISSIBLE, at, &args);
+            }
+        } else {
+            let pos = dot.unwrap_or_else(|| start(ty.syntax()));
+            let at = self.span_at(pos, ty.syntax());
+            self.error(messages::TYPE_ANNOTATION_INADMISSIBLE, at, &args);
+        }
     }
 
     fn check_preceding_static(&mut self, annos: &[SyntaxNode], ty: &ast::Type, resolved: &Type) {

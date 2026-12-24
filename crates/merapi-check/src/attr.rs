@@ -1590,18 +1590,17 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
-    pub(crate) fn check_annotation_types(&mut self, node: &SyntaxNode) {
+    pub(crate) fn check_annotation_types(
+        &mut self,
+        node: &SyntaxNode,
+        kind: impl FnOnce(&Self) -> crate::annotate::DeclKind,
+    ) {
         if self.speculative || !crate::enter::has_annotated_modifiers(node) {
             return;
         }
         let mods = node.children().find_map(ast::Modifiers::cast);
-        let from = self.diags.len();
-        let kind = crate::annotate::DeclKind::Local { var: true };
+        let kind = kind(self);
         self.body_annotations(mods.as_ref(), None, kind, "");
-        let found = self.diags.split_off(from);
-        self.diags.extend(found.into_iter().filter(|d| {
-            d.key == messages::INCOMPATIBLE_TYPES || d.key == messages::NOT_ANNOTATION_TYPE
-        }));
     }
 
     fn foreach(&mut self, f: &ast::ForeachStmt, node: &SyntaxNode) -> StmtKind {
@@ -1664,7 +1663,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let decl = f.variable();
         if let Some(d) = &decl {
-            self.check_annotation_types(d.syntax());
+            self.check_annotation_types(d.syntax(), |a| {
+                let var = d.ty().is_some_and(|t| a.is_var_local(&t));
+                crate::annotate::DeclKind::Local { var }
+            });
         }
         let declarator = decl.as_ref().and_then(|d| d.declarators().next());
         let name_tok = declarator

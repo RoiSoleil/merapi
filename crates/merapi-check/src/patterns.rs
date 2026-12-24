@@ -1206,6 +1206,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 {
                     self.check_preview_primitive(node);
                 }
+                self.check_annotation_types(tp.syntax(), |a| crate::annotate::DeclKind::Local {
+                    var: tp.ty().is_some_and(|t| a.is_var_local(&t)),
+                });
                 let name = tp.name();
                 let var = match &name {
                     Some(tok) if tok.kind() == UNDERSCORE || tok.text() == "_" => None,

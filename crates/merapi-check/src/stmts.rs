@@ -101,7 +101,9 @@ impl Attr<'_, '_> {
                     .any(|r| r.declarator().is_some_and(|d| d.initializer().is_none()));
             for r in spec.resources() {
                 let rnode = r.syntax().clone();
-                self.check_annotation_types(&rnode);
+                self.check_annotation_types(&rnode, |a| crate::annotate::DeclKind::Local {
+                    var: r.ty().is_some_and(|t| a.is_var_local(&t)),
+                });
                 let find = self.find_begin();
                 let (var, init, declared, pos, ty, non_null) = match r.declarator() {
                     Some(d) => {
@@ -277,7 +279,11 @@ impl Attr<'_, '_> {
             let Some(param) = c.parameter() else {
                 continue;
             };
-            self.check_annotation_types(param.syntax());
+            let kind = match self.syms().ecj {
+                true => crate::annotate::DeclKind::Local { var: false },
+                false => crate::annotate::DeclKind::Parameter,
+            };
+            self.check_annotation_types(param.syntax(), |_| kind);
             let type_nodes = param.types();
             let multi = type_nodes.len() > 1;
             let mut alts: Vec<(Type, TextSize)> = Vec::new();
