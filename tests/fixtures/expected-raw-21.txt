@@ -929,6 +929,7 @@ errors/nested-class-location
 errors/nested-flow
 errors/nested-implicit-lambda-overload
 errors/new-with-wildcard-type-arguments
+errors/non-annotation-type-in-body
 errors/non-static
 errors/not-applicable
 errors/not-loop-label

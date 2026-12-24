@@ -947,6 +947,7 @@ errors/nested-flow
 errors/nested-implicit-lambda-overload
 errors/nested-static-anon
 errors/new-with-wildcard-type-arguments
+errors/non-annotation-type-in-body
 errors/non-static
 errors/not-applicable
 errors/not-loop-label

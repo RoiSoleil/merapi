@@ -101,6 +101,8 @@ impl Attr<'_, '_> {
                     .any(|r| r.declarator().is_some_and(|d| d.initializer().is_none()));
             for r in spec.resources() {
                 let rnode = r.syntax().clone();
+                let mods = rnode.children().find_map(ast::Modifiers::cast);
+                self.check_annotation_types(mods.as_ref());
                 let find = self.find_begin();
                 let (var, init, declared, pos, ty, non_null) = match r.declarator() {
                     Some(d) => {
@@ -276,6 +278,8 @@ impl Attr<'_, '_> {
             let Some(param) = c.parameter() else {
                 continue;
             };
+            let mods = param.syntax().children().find_map(ast::Modifiers::cast);
+            self.check_annotation_types(mods.as_ref());
             let type_nodes = param.types();
             let multi = type_nodes.len() > 1;
             let mut alts: Vec<(Type, TextSize)> = Vec::new();

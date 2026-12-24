@@ -1579,7 +1579,28 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    pub(crate) fn check_annotation_types(&mut self, mods: Option<&ast::Modifiers>) {
+        if self.speculative || mods.is_none() {
+            return;
+        }
+        let from = self.diags.len();
+        let kind = crate::annotate::DeclKind::Local { var: true };
+        self.body_annotations(mods, None, kind, "");
+        let found = self.diags.split_off(from);
+        self.diags.extend(found.into_iter().filter(|d| {
+            d.key == messages::INCOMPATIBLE_TYPES || d.key == messages::NOT_ANNOTATION_TYPE
+        }));
+    }
+
     fn foreach(&mut self, f: &ast::ForeachStmt, node: &SyntaxNode) -> StmtKind {
+        let mods = node
+            .children()
+            .take_while(|c| Some(c) != f.iterable().as_ref().map(|e| e.syntax()))
+            .find_map(|c| {
+                let nested = c.children().find_map(ast::Modifiers::cast);
+                ast::Modifiers::cast(c).or(nested)
+            });
+        self.check_annotation_types(mods.as_ref());
         self.scopes.push(Vec::new());
         let iterable = match f.iterable() {
             Some(e) => self.value(&e),

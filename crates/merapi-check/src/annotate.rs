@@ -573,7 +573,8 @@ impl Attr<'_, '_> {
                 if subtype {
                     self.error(messages::NOT_ANNOTATION_TYPE, name_at, &[shown]);
                 } else {
-                    let args = [shown, "Annotation".to_string()];
+                    let named = annotation.map(|a| self.display(&Type::class(a)));
+                    let args = [shown, named.unwrap_or_else(|| "Annotation".to_string())];
                     self.error(messages::INCOMPATIBLE_TYPES, name_at, &args);
                 }
             }
