@@ -25,16 +25,22 @@ import java.nio.CharBuffer;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
+import java.nio.file.FileVisitOption;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -145,6 +151,8 @@ final class CachingJavacFileManager extends JavacFileManager {
             }
         };
     }
+
+    private static final boolean LISTED_ATTRIBUTES = java.io.File.separatorChar == '\\';
 
     private static final Option[] DISABLED_OPTIONS = {
         Option.MODULE,
@@ -605,6 +613,42 @@ final class CachingJavacFileManager extends JavacFileManager {
         return j < 0;
     }
 
+    private static List<Path> files(Path directory) throws IOException {
+        List<Path> files = new ArrayList<>();
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(directory)) {
+            for (Path file : stream) {
+                files.add(file);
+            }
+        }
+        return files;
+    }
+
+    private static List<Path> files(Path directory, Set<Path> regular) throws IOException {
+        List<Path> files = new ArrayList<>();
+        Files.walkFileTree(directory, EnumSet.of(FileVisitOption.FOLLOW_LINKS), 1, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+                if (file != directory) {
+                    files.add(file);
+                    if (attributes.isRegularFile()) {
+                        regular.add(file);
+                    }
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFileFailed(Path file, IOException e) throws IOException {
+                if (file == directory) {
+                    throw e;
+                }
+                files.add(file);
+                return FileVisitResult.CONTINUE;
+            }
+        });
+        return files;
+    }
+
     private void listDirectory(Path root, String packageName, Set<JavaFileObject.Kind> kinds,
             List<JavaFileObject> out) throws IOException {
         String relative = packageName.isEmpty() ? "" : packageName.replace('.', '/');
@@ -623,11 +667,9 @@ final class CachingJavacFileManager extends JavacFileManager {
             return;
         }
         List<Path> files;
-        try (DirectoryStream<Path> stream = Files.newDirectoryStream(directory)) {
-            files = new ArrayList<>();
-            for (Path file : stream) {
-                files.add(file);
-            }
+        Set<Path> regular = Collections.newSetFromMap(new IdentityHashMap<>());
+        try {
+            files = LISTED_ATTRIBUTES ? files(directory, regular) : files(directory);
         } catch (IOException | RuntimeException e) {
             return;
         }
@@ -642,7 +684,7 @@ final class CachingJavacFileManager extends JavacFileManager {
             if (name.endsWith("/")) {
                 name = name.substring(0, name.length() - 1);
             }
-            if (!kinds.contains(kindOf(name)) || Files.isDirectory(file)) {
+            if (!kinds.contains(kindOf(name)) || !regular.contains(file) && Files.isDirectory(file)) {
                 continue;
             }
             String relativeFile = relative.isEmpty() ? name : relative + "/" + name;

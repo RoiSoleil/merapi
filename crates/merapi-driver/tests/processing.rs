@@ -3941,6 +3941,11 @@ fn packages_created_during_a_round_are_seen_like_javac() {
                     std::fs::create_dir_all(work.join(name)).unwrap();
                 }
                 std::fs::write(work.join("deps/dep/Old.class"), &old).unwrap();
+                #[cfg(unix)]
+                {
+                    std::fs::rename(work.join("deps/dep"), work.join("linked")).unwrap();
+                    std::os::unix::fs::symlink(work.join("linked"), work.join("deps/dep")).unwrap();
+                }
                 let mut args: Vec<String> = vec![
                     "-proc:full".into(),
                     "-processorpath".into(),
