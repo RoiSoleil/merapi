@@ -514,6 +514,27 @@ impl Rewriter<'_> {
     }
 
     #[inline(never)]
+    fn prepare_update(&self, ctx: &Ctx<'_>, e: &mut Expr) {
+        if matches!(e.kind, ExprKind::CompoundAssign { .. }) {
+            self.mark_dependent(ctx, e);
+        }
+        if let ExprKind::CompoundAssign {
+            operand: Operand::Prim(_),
+            target,
+            ..
+        }
+        | ExprKind::IncDec {
+            target,
+            prefix: true,
+            ..
+        } = &mut e.kind
+            && !target.ty.is_primitive()
+            && self.qualified_super_target(target).is_some()
+        {
+            target.ty = e.ty.clone();
+        }
+    }
+
     fn mark_dependent(&self, ctx: &Ctx<'_>, e: &mut Expr) {
         if let ExprKind::CompoundAssign {
             value, dependent, ..
@@ -1280,23 +1301,11 @@ impl Rewriter<'_> {
             e.ty = ty;
             return;
         }
-        if matches!(e.kind, ExprKind::CompoundAssign { .. }) {
-            self.mark_dependent(ctx, e);
-        }
-        if let ExprKind::CompoundAssign {
-            operand: Operand::Prim(_),
-            target,
-            ..
-        }
-        | ExprKind::IncDec {
-            target,
-            prefix: true,
-            ..
-        } = &mut e.kind
-            && !target.ty.is_primitive()
-            && self.qualified_super_target(target).is_some()
-        {
-            target.ty = e.ty.clone();
+        if matches!(
+            e.kind,
+            ExprKind::CompoundAssign { .. } | ExprKind::IncDec { .. }
+        ) {
+            self.prepare_update(ctx, e);
         }
         let boxed_write = match &e.kind {
             ExprKind::CompoundAssign {
