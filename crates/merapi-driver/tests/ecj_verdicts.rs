@@ -428,3 +428,15 @@ public static void main(String[] a) throws Exception { Runnable f = s(() -> id((
         &[],
     );
 }
+
+#[test]
+fn anonymous_members_of_wildcard_types_like_ecj() {
+    exact(
+        "25",
+        r#"class N1<X> { class Inner {} class G<Y> {}
+ void t(N1<?> o, N1<String> p, N1<? extends Number> q, N1 r) { o.new Inner() {}; p.new Inner() {}; id(o).new Inner() {}; q.new Inner() {}; r.new Inner() {}; o.new G<String>() {}; o.new Inner(); }
+ static <Z> Z id(Z z) { return z; } }
+"#,
+        &[],
+    );
+}

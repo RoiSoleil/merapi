@@ -1438,6 +1438,7 @@ impl<'a> Attr<'a, '_> {
             Some(mt.capture(&q.ty))
         });
         if let Some(outer @ Type::Class(_)) = &enclosing
+            && !self.syms().ecj
             && !self.denotable(outer)
             && let Some(q) = n.outer()
         {
