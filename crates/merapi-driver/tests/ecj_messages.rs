@@ -26963,3 +26963,75 @@ The method ff(String, Function<String,Integer>) in the type T is not applicable 
 "#,
     );
 }
+
+#[test]
+fn switches_over_unknown_patterns_read_like_ecj() {
+    ecj_exact_release(
+        r#"class T { enum E { A, B, C }
+ void r(Object o) { switch (o) { case Nope n -> { } } }
+ int s(Object o) { return switch (o) { case Nope n -> 1; }; }
+ int t(Object o) { return switch (o) { case Nope n -> 1; default -> 2; }; }
+}
+"#,
+        "21",
+        &["-nowarn"],
+        r#"----------
+1. ERROR in T.java (at line 2)
+	void r(Object o) { switch (o) { case Nope n -> { } } }
+	                           ^
+An enhanced switch statement should be exhaustive; a default label expected
+----------
+2. ERROR in T.java (at line 2)
+	void r(Object o) { switch (o) { case Nope n -> { } } }
+	                                     ^^^^
+Nope cannot be resolved to a type
+----------
+3. ERROR in T.java (at line 3)
+	int s(Object o) { return switch (o) { case Nope n -> 1; }; }
+	                                 ^
+A switch expression should have a default case
+----------
+4. ERROR in T.java (at line 3)
+	int s(Object o) { return switch (o) { case Nope n -> 1; }; }
+	                                           ^^^^
+Nope cannot be resolved to a type
+----------
+5. ERROR in T.java (at line 4)
+	int t(Object o) { return switch (o) { case Nope n -> 1; default -> 2; }; }
+	                                           ^^^^
+Nope cannot be resolved to a type
+----------
+5 problems (5 errors)
+"#,
+    );
+}
+
+#[test]
+fn missing_enum_constants_warn_like_ecj() {
+    ecj_exact_release(
+        r#"class T { enum E { A, B, C }
+ void a(E e) { switch (e) { case A: break; case C: } }
+ void b(E e) { switch (e) { case A: break; default: } }
+ void d(E e) { switch (e) { case A, B, C -> { } } }
+ void f(E e) { switch (e) { case A -> { } case B -> { } } }
+ @SuppressWarnings("incomplete-switch") void g(E e) { switch (e) { case A: break; } }
+ @SuppressWarnings("all") void h(E e) { switch (e) { case A: break; } }
+}
+"#,
+        "21",
+        &[],
+        r#"----------
+1. WARNING in T.java (at line 2)
+	void a(E e) { switch (e) { case A: break; case C: } }
+	                      ^
+The enum constant B needs a corresponding case label in this enum switch on T.E
+----------
+2. WARNING in T.java (at line 5)
+	void f(E e) { switch (e) { case A -> { } case B -> { } } }
+	                      ^
+The enum constant C needs a corresponding case label in this enum switch on T.E
+----------
+2 problems (2 warnings)
+"#,
+    );
+}

@@ -672,6 +672,10 @@ pub const STATIC_REFERENCE_TO_OUTER_LOCAL: MessageKey = ecj(
 );
 pub const CANNOT_INFER_INVOCATION_TYPE: MessageKey =
     ecj("M4594", "Cannot infer type argument(s) for <{0}> {1}");
+pub const MISSING_ENUM_CONSTANT_CASE: MessageKey = ecj(
+    "W4662",
+    "The enum constant {1} needs a corresponding case label in this enum switch on {0}",
+);
 pub const SWITCH_EXPRESSION_LACKS_DEFAULT: MessageKey =
     ecj("M4591", "A switch expression should have a default case");
 pub const SWITCH_EXPRESSION_LACKS_PATTERNS: MessageKey = ecj(

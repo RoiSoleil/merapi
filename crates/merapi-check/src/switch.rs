@@ -991,6 +991,30 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.check_dominance(&cases, &label_positions, &case_nodes, unconditional_label);
         }
         let unconditional = has_default || has_unconditional || last_pattern_erroneous;
+        if last_pattern_erroneous
+            && !has_default
+            && !has_unconditional
+            && (expression || pattern_switch)
+            && self.cx.sources.options.ecj.active
+            && let Some(selector) = &selector_node
+        {
+            self.ecj_not_exhaustive(
+                &seltype,
+                &cases,
+                &cases_ast,
+                enum_class,
+                expression,
+                &[],
+                selector.syntax(),
+            );
+        }
+        if let (SelKind::Enum(class), Some(selector)) = (kind, &selector_node)
+            && !expression
+            && !has_default
+            && self.cx.sources.options.ecj.active
+        {
+            self.ecj_missing_constants(&cases, &cases_ast, class, selector.syntax());
+        }
         let needs_exhaustive = pattern_switch;
         let mut exhaustive = false;
         let mut missing = Vec::new();
@@ -1077,6 +1101,57 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn ecj_label_constants(
+        cases: &[Case],
+        nodes: &[ast::SwitchCase],
+        names: &[Symbol],
+    ) -> Vec<Symbol> {
+        nodes
+            .iter()
+            .filter_map(case_label_of)
+            .flat_map(|l| l.labels())
+            .filter_map(|l| match l {
+                ast::CaseLabel::CaseConstant(c) => match strip_parens(&c.expr()?) {
+                    ast::Expr::NameExpr(n) => n.name(),
+                    ast::Expr::FieldAccess(f) => f.name().filter(|t| {
+                        let name = ast::token_name(t);
+                        cases.iter().flat_map(|c| &c.pats).any(|(l, _)| {
+                                matches!(l, CaseLabel::Enum { name: n, .. } if n.as_str() == &*name)
+                            })
+                    }),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .map(|t| Symbol::intern(&ast::token_name(&t)))
+            .filter(|n| names.contains(n))
+            .collect()
+    }
+
+    fn ecj_missing_constants(
+        &mut self,
+        cases: &[Case],
+        nodes: &[ast::SwitchCase],
+        class: ClassId,
+        selector: &SyntaxNode,
+    ) {
+        let names = self.enum_constant_names(class);
+        let constants = Self::ecj_label_constants(cases, nodes, &names);
+        if constants.len() < nodes.len() || constants.len() == names.len() {
+            return;
+        }
+        let at = Span::new(self.cx.file, crate::unused::trimmed_range(selector));
+        let shown = self.ecj_short_type(&Type::class(class));
+        for name in names.iter().filter(|n| !constants.contains(n)) {
+            self.diags.push(
+                merapi_diag::Diagnostic::warning(crate::ecj_messages::MISSING_ENUM_CONSTANT_CASE)
+                    .arg(shown.clone())
+                    .arg(name.as_str())
+                    .at(at),
+            );
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn ecj_not_exhaustive(
         &mut self,
@@ -1099,6 +1174,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             .collect();
         let failed = self.diags.iter().any(|d| {
             d.severity == merapi_diag::Severity::Error
+                && !d.key.ecj.ends_with("cannot be resolved to a type")
                 && d.primary.as_ref().is_some_and(|l| {
                     l.span.file == self.cx.file
                         && patterns.iter().any(|p| p.contains_range(l.span.range))
@@ -1115,26 +1191,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     .all(|(l, _)| matches!(l, CaseLabel::Enum { .. }))
             });
             let names = self.enum_constant_names(class);
-            let constants: Vec<Symbol> = nodes
-                .iter()
-                .filter_map(case_label_of)
-                .flat_map(|l| l.labels())
-                .filter_map(|l| match l {
-                    ast::CaseLabel::CaseConstant(c) => match strip_parens(&c.expr()?) {
-                        ast::Expr::NameExpr(n) => n.name(),
-                        ast::Expr::FieldAccess(f) => f.name().filter(|t| {
-                            let name = ast::token_name(t);
-                            cases.iter().flat_map(|c| &c.pats).any(|(l, _)| {
-                                matches!(l, CaseLabel::Enum { name: n, .. } if n.as_str() == &*name)
-                            })
-                        }),
-                        _ => None,
-                    },
-                    _ => None,
-                })
-                .map(|t| Symbol::intern(&ast::token_name(&t)))
-                .filter(|n| names.contains(n))
-                .collect();
+            let constants = Self::ecj_label_constants(cases, nodes, &names);
             if plain && (constants.len() < nodes.len() || constants.len() == names.len()) {
                 return;
             }
