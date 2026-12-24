@@ -1086,6 +1086,8 @@ errors/restricted-annotated-dims-release10
 errors/restricted-array-member-positions
 errors/restricted-lambda-array-params
 errors/restricted-lambda-array-params-release10
+errors/restricted-lambda-declarator-arrays
+errors/restricted-lambda-declarator-arrays-release10
 errors/restricted-lambda-varargs-params
 errors/restricted-lambda-varargs-params-release10
 errors/restricted-member-enum-release9

@@ -4875,7 +4875,16 @@ fn formal_parameter(
     if !p.ecj && ctx == ParamCtx::Record && p.at(L_BRACK) {
         p.error_here(messages::RECORD_COMPONENT_AND_OLD_ARRAY_SYNTAX);
     }
+    let before_dims = p.position();
     declarator_dims(p);
+    if let Some((name, release)) = restricted
+        && p.position() != before_dims
+        && !array
+        && varargs.is_none()
+        && ident_like
+    {
+        p.lambda_array_params.push((name, release, name_range));
+    }
     m.complete(p, node);
     let named = if ident_like { Some(name_range) } else { None };
     (
