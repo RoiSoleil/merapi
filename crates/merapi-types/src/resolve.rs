@@ -3969,6 +3969,22 @@ impl Types<'_> {
         };
         let mut note = Warner::new();
         if s2.tvars.is_empty() && crate::subst::align(s2.member_from(), &s2.to).0.is_empty() {
+            let count = actuals.len();
+            let ecj_varargs = self.ecj && phase.varargs() && s1.varargs && s2.varargs;
+            if ecj_varargs {
+                let others =
+                    self.adjust_args(s2.params.as_ref(), s2.varargs, count + 1, phase.varargs());
+                if let (Some(s), Some(t)) = (formals1.get(count), others.get(count))
+                    && !self.is_same_type(s, t)
+                    && self.is_subtype(t, s)
+                {
+                    return false;
+                }
+            }
+            let formals1 = match ecj_varargs && formals1.len() > count {
+                true => &formals1[..count],
+                false => formals1,
+            };
             let ic = InferenceContext::new(self);
             let mut nodes = Vec::new();
             return self

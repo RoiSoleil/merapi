@@ -2493,3 +2493,113 @@ fn annotated_type_parameters_before_14_like_ecj() {
         ],
     );
 }
+
+#[test]
+fn most_specific_varargs_like_ecj() {
+    exact(
+        "25",
+        r#"class C { void m(Object o, String... s) { } void m(Integer a, int... s) { } void x() { m(1); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class C { void m(Object o, String... s) { } void m(Integer a, int... s) { } void m(String a, String b) { } void x() { m(1); m("a"); m("a", "b", "c"); m(1, 2); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class C { void m(Object... s) { } void m(int... s) { } void x() { m(); m(1); } }
+"#,
+        &[
+            (
+                1,
+                67,
+                r#"m"#,
+                r#"The method m(Object[]) is ambiguous for the type C"#,
+            ),
+            (
+                1,
+                72,
+                r#"m"#,
+                r#"The method m(Object[]) is ambiguous for the type C"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class C { void m(String... s) { } void m(Integer... s) { } void x() { m(); } }
+"#,
+        &[(
+            1,
+            71,
+            r#"m"#,
+            r#"The method m(String[]) is ambiguous for the type C"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class C { void m(int a, String... s) { } void m(long a, int... s) { } void x() { m(1); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class C { void m(int a, Object... s) { } void m(int a, int... s) { } void x() { m(1); m(1, 2); } }
+"#,
+        &[
+            (
+                1,
+                81,
+                r#"m"#,
+                r#"The method m(int, Object[]) is ambiguous for the type C"#,
+            ),
+            (
+                1,
+                87,
+                r#"m"#,
+                r#"The method m(int, Object[]) is ambiguous for the type C"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class C { void m(int a, String... s) { } void m(int a, Integer... s) { } void x() { m(1); } }
+"#,
+        &[(
+            1,
+            85,
+            r#"m"#,
+            r#"The method m(int, String[]) is ambiguous for the type C"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class C { void m(Object a, Number... s) { } void m(String a, Object... s) { } void x() { m("a"); } }
+"#,
+        &[(
+            1,
+            90,
+            r#"m"#,
+            r#"The method m(Object, Number[]) is ambiguous for the type C"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class C { void m(Object a, String... s) { } void m(String a, Object... s) { } void m(String a, Integer... s) { } void x() { m("a"); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class C { void m(int a, byte... s) { } void m(int a, long... s) { } void m(char a, int... s) { } void x() { m(1); m('c'); } }
+"#,
+        &[(
+            1,
+            115,
+            r#"m"#,
+            r#"The method m(int, byte[]) is ambiguous for the type C"#,
+        )],
+    );
+}

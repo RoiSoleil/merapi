@@ -3571,6 +3571,13 @@ impl Attr<'_, '_> {
                     .all(|(a, b)| types.is_subtype(&lower(a, ecj), b));
         }
         let ok = (0..k).all(|i| subtype(m1, m2, i));
+        if ecj && !m2.infer {
+            return ok
+                && match (m1.vararg_param_ref(k), m2.vararg_param_ref(k)) {
+                    (Some(a), Some(b)) => types.is_same_type(a, b) || !types.is_subtype(b, a),
+                    _ => true,
+                };
+        }
         if m2.params.len() == k + 1 {
             ok && subtype(m1, m2, k)
         } else {
