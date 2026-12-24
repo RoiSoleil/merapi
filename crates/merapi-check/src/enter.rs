@@ -11387,6 +11387,9 @@ impl TypeScope<'_> {
     }
 
     pub(crate) fn cant_resolve_unqualified(&self, name: String, at: Span) -> Diagnostic {
+        if name == "var" && self.sources.options.ecj.active && self.sources.options.source >= 10 {
+            return Diagnostic::error(messages::VAR_NOT_ALLOWED_HERE).at(at);
+        }
         if self.header {
             let outer = self
                 .class
@@ -11916,8 +11919,9 @@ impl TypeScope<'_> {
             && !self.sources.options.ecj.active
             && resolved.0.class_id().is_some()
             && name == Some("yield");
+        let unresolved = |c| self.sources.options.ecj.active && self.is_unresolved_class(c);
         if (restricted || warn)
-            && resolved.0.class_id().is_some()
+            && resolved.0.class_id().is_some_and(|c| !unresolved(c))
             && let Some(tok) = token.as_ref()
         {
             let pos = match ct.qualifier() {

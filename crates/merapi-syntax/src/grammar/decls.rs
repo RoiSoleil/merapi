@@ -2961,6 +2961,7 @@ pub(crate) fn member_rest(
     {
         if let Some((name, release, range)) = decl_type.restricted
             && !decl_type.annotated_dims
+            && !(p.ecj && name == "var")
         {
             p.push_error(
                 range,
