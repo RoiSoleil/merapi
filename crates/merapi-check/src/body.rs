@@ -408,6 +408,7 @@ pub fn method_with<'a>(
         )),
         _ => None,
     };
+    attr.check_declared_method(minfo, name_pos, implicit_ctor_span, member.syntax());
     if params_node.is_some() {
         attr.method_params = true;
         for (i, p) in ast_params.iter().enumerate() {

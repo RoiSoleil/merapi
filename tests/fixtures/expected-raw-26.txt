@@ -768,6 +768,7 @@ errors/cyclic-type-var-owners
 errors/da-finals
 errors/da-locals
 errors/default-method-weaker-implementation
+errors/default-overrides-object-member
 errors/default-super-call-overridden
 errors/deprecated-annotation-element
 errors/deprecated-annotation-no-effect
@@ -1098,6 +1099,7 @@ errors/restricted-record-starts-release16
 errors/restricted-record-starts-release8
 errors/restricted-resource-release9
 errors/restricted-type-names
+errors/safe-varargs-placement
 errors/same-erasure-methods
 errors/sealed-errors
 errors/sealed-member-modifiers

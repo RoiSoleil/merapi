@@ -678,6 +678,14 @@ pub const CASE_DEFAULT_ONLY_AS_SECOND: MessageKey = ecj(
     "M3204",
     "A 'default' can occur after 'case' only as a second case label expression and that too only if 'null' precedes  in 'case null, default' ",
 );
+pub const SAFE_VARARGS_ON_FIXED_ARITY: MessageKey = ecj(
+    "M3205",
+    "@SafeVarargs annotation cannot be applied to fixed arity method {0}",
+);
+pub const SAFE_VARARGS_ON_NON_FINAL_INSTANCE: MessageKey = ecj(
+    "M3206",
+    "@SafeVarargs annotation cannot be applied to non-final instance method {0}",
+);
 pub const INCOMPATIBLE_CASE_TYPE: MessageKey = ecj(
     "M3199",
     "Case constant of type {0} is incompatible with switch selector type {1}",

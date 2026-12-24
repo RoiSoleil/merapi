@@ -2915,6 +2915,22 @@ pub const CANT_ASSIGN_VAL_TO_THIS: MessageKey = MessageKey {
     raw: "compiler.err.cant.assign.val.to.this",
 };
 
+pub const DEFAULT_OVERRIDES_OBJECT_MEMBER: MessageKey = MessageKey {
+    code: "M2719",
+    merapi: "default method `{0}` in interface `{1}` overrides a member of `java.lang.Object`",
+    javac: "default method {0} in interface {1} overrides a member of java.lang.Object",
+    ecj: "A default method cannot override a method from java.lang.Object ",
+    raw: "compiler.err.default.overrides.object.member: {0}, kindname.interface, {1}",
+};
+
+pub const VARARGS_INVALID_TRUSTME_ANNO: MessageKey = MessageKey {
+    code: "M2720",
+    merapi: "invalid `{0}` annotation: {1}",
+    javac: "Invalid {0} annotation. {1}",
+    ecj: "Invalid {0} annotation. {1}",
+    raw: "compiler.err.varargs.invalid.trustme.anno: {0}, {1:frag}",
+};
+
 pub const LOCAL_CANT_BE_INST_STATIC: MessageKey = MessageKey {
     code: "M2677",
     merapi: "local class `{0}` cannot be instantiated from a static context",

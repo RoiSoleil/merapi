@@ -575,6 +575,21 @@ pub(crate) const FRAGMENTS: &[(&str, &str, &str)] = &[
         "__",
     ),
     (
+        "compiler.misc.varargs.trustme.on.virtual.varargs",
+        "Instance method {0} is neither final nor private.",
+        "_",
+    ),
+    (
+        "compiler.misc.varargs.trustme.on.virtual.varargs.final.only",
+        "Instance method {0} is not final.",
+        "_",
+    ),
+    (
+        "compiler.misc.varargs.trustme.on.non.varargs.meth",
+        "Method {0} is not a varargs method.",
+        "_",
+    ),
+    (
         "compiler.misc.varargs.trustme.on.reifiable.varargs",
         "Varargs element type {0} is reifiable.",
         "_",

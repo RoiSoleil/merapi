@@ -532,6 +532,94 @@ impl Attr<'_, '_> {
         safe
     }
 
+    pub(crate) fn check_declared_method(
+        &mut self,
+        info: &merapi_model::MethodInfo,
+        name: Option<merapi_span::TextSize>,
+        header: Option<merapi_span::Span>,
+        node: &SyntaxNode,
+    ) {
+        let Some(pos) = name else {
+            return;
+        };
+        let at = match header {
+            Some(h) if self.syms().ecj => h,
+            _ => self.span_at(pos, node),
+        };
+        if info.flags.contains(merapi_model::Flags::SAFE_VARARGS) {
+            self.check_safe_varargs(info, at);
+        }
+        let plain = !info.flags.intersects(merapi_model::Flags(
+            merapi_model::Flags::STATIC.0
+                | merapi_model::Flags::PRIVATE.0
+                | merapi_model::Flags::ABSTRACT.0,
+        ));
+        if !plain || !self.types().is_interface(self.cx.class) {
+            return;
+        }
+        let object_member = match info.name.as_str() {
+            "toString" | "hashCode" => info.params.is_empty(),
+            "equals" => {
+                matches!(&*info.params, [p] if p.class_id() == Some(self.syms().object))
+            }
+            _ => false,
+        };
+        if object_member {
+            let shown = [
+                info.name.to_string(),
+                self.types().class_symbol(self.cx.class),
+            ];
+            self.error(messages::DEFAULT_OVERRIDES_OBJECT_MEMBER, at, &shown);
+        }
+    }
+
+    fn check_safe_varargs(&mut self, info: &merapi_model::MethodInfo, at: merapi_span::Span) {
+        let private_allowed = self.cx.sources.options.source >= 9;
+        let allowed = info.is_constructor()
+            || info.flags.intersects(merapi_model::Flags(
+                merapi_model::Flags::STATIC.0 | merapi_model::Flags::FINAL.0,
+            ))
+            || private_allowed && info.flags.contains(merapi_model::Flags::PRIVATE);
+        if info.is_varargs() && allowed {
+            return;
+        }
+        let simple = if info.is_constructor() {
+            let shown = self.types().class_symbol(self.cx.class);
+            shown.rsplit('.').next().unwrap_or(&shown).to_string()
+        } else {
+            info.name.to_string()
+        };
+        if self.syms().ecj {
+            let simple = match info.is_constructor() {
+                true => self.ecj_short_type(&crate::generics::TypeOps::this_type(
+                    self.types(),
+                    self.cx.class,
+                )),
+                false => simple,
+            };
+            let key = match info.is_varargs() {
+                true => crate::ecj_messages::SAFE_VARARGS_ON_NON_FINAL_INSTANCE,
+                false => crate::ecj_messages::SAFE_VARARGS_ON_FIXED_ARITY,
+            };
+            self.error(key, at, &[simple]);
+            return;
+        }
+        let mut params = self.types().display_list(&info.params);
+        if info.is_varargs() && params.ends_with("[]") {
+            params.truncate(params.len() - 2);
+            params.push_str("...");
+        }
+        let tvars = crate::check::type_params_prefix(self.types(), &info.type_params);
+        let shown = format!("{tvars}{simple}({params})");
+        let reason = match (info.is_varargs(), private_allowed) {
+            (false, _) => format!("Method {shown} is not a varargs method."),
+            (true, true) => format!("Instance method {shown} is neither final nor private."),
+            (true, false) => format!("Instance method {shown} is not final."),
+        };
+        let args = [self.safe_varargs_symbol(), reason];
+        self.error(messages::VARARGS_INVALID_TRUSTME_ANNO, at, &args);
+    }
+
     fn safe_varargs_symbol(&self) -> String {
         self.cx
             .model
