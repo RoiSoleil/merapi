@@ -56,6 +56,7 @@ impl Sources {
             constant_inits: Vec::new(),
             pruned_refs: true,
             label_refs: Vec::new(),
+            label_classes: Vec::new(),
             lower_accesses: Vec::new(),
             init_order: Vec::new(),
             uses_assert: true,

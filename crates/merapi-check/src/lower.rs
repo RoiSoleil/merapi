@@ -2483,7 +2483,10 @@ pub fn lower_nest(
         used: vec![false; units.len()],
         captured,
         ctor_extra: vec![Vec::new(); units.len()],
-        pruned: FxHashSet::default(),
+        pruned: units
+            .iter()
+            .flat_map(|u| u.label_classes.iter().copied())
+            .collect(),
         prune_dead: !ecj,
         reads_target_first: ecj,
         guard_dead_classes: javac >= 22,

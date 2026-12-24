@@ -24,6 +24,7 @@ struct Tp<'a, 't> {
     last_pos: TextSize,
     next_target: u32,
     lambdas: Vec<Vec<LocalId>>,
+    dropped: Vec<ClassId>,
 }
 
 fn bool_ty() -> Type {
@@ -989,6 +990,13 @@ impl<'a, 't> Tp<'a, 't> {
             .and_then(|c| self.types.model.complete(c).ok())
             .is_some_and(|i| i.flags.contains(Flags::ENUM));
         let cases = std::mem::take(&mut sw.cases);
+        let defs = crate::lower::ClassDefScan {
+            model: self.types.model,
+            scan_lambdas: true,
+        };
+        for e in cases.iter().flat_map(|c| &c.label_exprs) {
+            defs.class_defs_in(e, &mut self.dropped);
+        }
         let mut wcases: Vec<WCase> = Vec::with_capacity(cases.len());
         let n = cases.len();
         for (k, mut c) in cases.into_iter().enumerate() {
@@ -1717,8 +1725,10 @@ pub fn trans_patterns(types: &Types<'_>, unit: &mut ClassUnit, major: u16, javac
             last_pos: TextSize::from(0),
             next_target: 0,
             lambdas: Vec::new(),
+            dropped: Vec::new(),
         };
         tp.catch_owner(body, false);
+        unit.label_classes.append(&mut tp.dropped);
     }
     for init in unit.initializers.iter_mut() {
         match init {
@@ -1736,8 +1746,10 @@ pub fn trans_patterns(types: &Types<'_>, unit: &mut ClassUnit, major: u16, javac
                     last_pos: TextSize::from(0),
                     next_target: 0,
                     lambdas: Vec::new(),
+                    dropped: Vec::new(),
                 };
                 tp.expr(value);
+                unit.label_classes.append(&mut tp.dropped);
             }
             Initializer::Block { locals, body, .. } => {
                 let mut tp = Tp {
@@ -1751,8 +1763,10 @@ pub fn trans_patterns(types: &Types<'_>, unit: &mut ClassUnit, major: u16, javac
                     last_pos: TextSize::from(0),
                     next_target: 0,
                     lambdas: Vec::new(),
+                    dropped: Vec::new(),
                 };
                 tp.catch_owner(body, true);
+                unit.label_classes.append(&mut tp.dropped);
             }
         }
     }

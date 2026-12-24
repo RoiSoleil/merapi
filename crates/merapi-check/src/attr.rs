@@ -44,6 +44,7 @@ pub struct ClassCx<'a> {
     pub ids: std::cell::Cell<u32>,
     pub uses_assert: std::cell::Cell<bool>,
     pub(crate) label_refs: std::cell::RefCell<Vec<Expr>>,
+    pub(crate) label_classes: std::cell::RefCell<Vec<ClassId>>,
     pub this_type: Type,
     pub class_suppress: crate::lint::LintSet,
     pub outers: Vec<OuterLevel<'a>>,
@@ -2870,6 +2871,7 @@ impl<'a> ClassCx<'a> {
             ids: std::cell::Cell::new(0),
             uses_assert: std::cell::Cell::new(false),
             label_refs: Default::default(),
+            label_classes: Default::default(),
             this_type: sources.source_this_type(index),
             class_suppress: class_suppressions(sources, index)
                 | outers.iter().fold(0, |acc, o| acc | o.suppress),
@@ -3932,6 +3934,7 @@ pub fn attribute_with<'a>(
         constant_inits,
         pruned_refs: true,
         label_refs: cx.label_refs.take(),
+        label_classes: cx.label_classes.take(),
         lower_accesses: Vec::new(),
         init_order,
         uses_assert: cx.uses_assert.get(),

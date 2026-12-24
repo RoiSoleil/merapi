@@ -870,6 +870,7 @@ pub struct ClassUnit {
     pub constant_inits: Vec<(TextSize, Expr)>,
     pub pruned_refs: bool,
     pub label_refs: Vec<Expr>,
+    pub label_classes: Vec<ClassId>,
     pub lower_accesses: Vec<LowerAccess>,
     pub init_order: Vec<InitEntry>,
     pub uses_assert: bool,

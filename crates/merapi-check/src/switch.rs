@@ -1174,6 +1174,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         if v.is_error() {
             return;
         }
+        if !self.cx.sources.options.ecj.active {
+            crate::lower::ClassDefScan {
+                model: self.model(),
+                scan_lambdas: true,
+            }
+            .class_defs_in(&v, &mut self.cx.label_classes.borrow_mut());
+        }
         if self.cx.sources.options.ecj.active && self.ecj_not_enum_constant(e, &v, seltype) {
             return;
         }
