@@ -13073,6 +13073,7 @@ impl TypeScope<'_> {
                         } else if !access_denied
                             && !via_type_var
                             && (strip_args
+                                || self.sources.options.ecj.active
                                 || type_args.clone().is_none()
                                 || ct.annotations().next().is_none())
                             && !(self.sources.syms.ecj && q.type_arguments().is_none())

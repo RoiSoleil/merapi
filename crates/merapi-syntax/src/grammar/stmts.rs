@@ -915,6 +915,10 @@ fn resource(p: &mut Parser<'_>) {
         let simple_var =
             simple && (p.nth(1) == EOF || (p.nth_at(1, SEMICOLON) && p.nth_at(2, EOF)));
         exprs::expr(p, Ctx::default());
+        if p.ecj && p.prev_kind() == THIS_KW && p.position() > start_pos + 1 {
+            let range = p.prev_range();
+            super::decls::push_expected_on(p, range, "this", "Identifier");
+        }
         let consumed = (simple_assign && p.position() >= start_pos + 3)
             || (simple_var && p.position() == start_pos + 1);
         if consumed && !p.eof_done() && (p.at(EOF) || (p.at(SEMICOLON) && p.nth(1) == EOF)) {

@@ -32,7 +32,50 @@ fn check(source: &str, expected: &[(usize, &str)]) {
     for ((line, message), (expected_line, expected_message)) in found.iter().zip(expected) {
         assert_eq!(line, expected_line, "{text}");
         assert!(message.contains(expected_message), "{text}");
+        assert_eq!(
+            message.contains("resolved to a type"),
+            expected_message.contains("resolved to a type"),
+            "{text}"
+        );
     }
+}
+
+#[test]
+fn static_member_of_a_parameterized_type_like_ecj() {
+    check(
+        r#"import java.lang.annotation.*; import java.util.Map;
+class C { @Target(ElementType.TYPE_USE) @interface B {}
+ String m(Map<String, String>.@B Entry<String, String> e) { return e.getKey(); }
+}
+"#,
+        &[(
+            3,
+            r#"cannot be qualified with a parameterized type, since it is static. Remove arguments from qualifying type Map<String,String>"#,
+        )],
+    );
+}
+
+#[test]
+fn break_out_of_a_switch_expression_like_ecj() {
+    check(
+        r#"class C { static int m(int i, int j) { switch (i) { case 0:
+ int k = switch (j) { case 1: break; default: yield 1; };
+ } return 0; }
+}
+"#,
+        &[(2, r#"Breaking out of switch expressions not permitted"#)],
+    );
+}
+
+#[test]
+fn qualified_this_resource_like_ecj() {
+    check(
+        r#"class C implements AutoCloseable { public void close() {} class I { void m() {
+ try (C.this) { }
+ } } }
+"#,
+        &[(2, r#"Syntax error on token "this", Identifier expected"#)],
+    );
 }
 
 #[test]
@@ -121,5 +164,40 @@ class C { int a =
                 r#"The method os() from the type V refers to the missing type var"#,
             ),
         ],
+    );
+}
+
+#[test]
+fn private_member_in_a_cyclic_header_like_ecj() {
+    check(
+        "class C implements C.I { private interface I {} }\n",
+        &[(
+            1,
+            "Cycle detected: the type C cannot extend/implement itself",
+        )],
+    );
+}
+
+#[test]
+fn missing_qualifier_of_a_constructor_reference_like_ecj() {
+    check(
+        r#"import java.util.function.Supplier;
+class C {
+ Supplier<Object> a = Miss.In::new;
+ Supplier<Object> b = Miss::new;
+}
+"#,
+        &[
+            (3, "Miss cannot be resolved"),
+            (4, "Miss cannot be resolved to a type"),
+        ],
+    );
+}
+
+#[test]
+fn throws_of_a_compact_constructor_is_reported_once() {
+    check(
+        "record C() {\n public C throws Exception { }\n}\n",
+        &[(2, "")],
     );
 }

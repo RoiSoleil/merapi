@@ -1478,7 +1478,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                         pending = true;
                     }
                 }
-                let into_switch = is_break && found.is_some_and(|t| t.is_switch && !t.is_loop);
+                let into_switch = is_break
+                    && !self.syms().ecj
+                    && found.is_some_and(|t| t.is_switch && !t.is_loop);
                 match found {
                     _ if pending && !into_switch => {
                         self.error(crossing, at, &[]);
