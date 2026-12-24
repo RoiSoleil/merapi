@@ -2392,3 +2392,42 @@ fn members_of_hidden_intersections_like_ecj() {
         )],
     );
 }
+
+#[test]
+fn constructor_references_of_obscured_types_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.function.*; class C { static class S { S() { } } int S; Supplier<Object> a = S::new; static Supplier<Object> b = S::new; Supplier<Object> c = C.S::new; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; class C { static class S { static class T { } } String S; Supplier<Object> a = S.T::new; void m(int S) { Supplier<Object> c = S.T::new; } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*; class C { class I { } int I; Supplier<I> a = I::new; Supplier<Object> b = this.I::new; }
+"#,
+        &[(
+            1,
+            112,
+            r#"new"#,
+            r#"Syntax error on token "new", Identifier expected"#,
+        )],
+    );
+}
+
+#[test]
+fn constructor_references_of_types_obscured_by_captures_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.function.*;
+class T { static class H{ static class W<X>{ X x; W(X x){this.x=x;} } }
+public static void main(String[] a){ int H=1; Function<String,H.W<String>> f=H.W::new; System.out.println(f.apply("k").x); Supplier<Object> u; { int java=3; u=java.util.ArrayList::new; } System.out.println(u.get()); p(H.W::new); new Object(){ int q=H; Object m(){ Function<String,Object> g=H.W::new; return g.apply(""); } }.m(); } static void p(Function<String,Object> f){System.out.println(f.apply("4")!=null);} static void p(Runnable f){} }
+"#,
+        &[],
+    );
+}

@@ -287,8 +287,20 @@ impl<'a, 'c> Attr<'a, 'c> {
                         Some(Resolved::Type(_) | Resolved::TypeVar(_) | Resolved::Error)
                     ) =>
             {
+                let mark = self.diags.len();
                 self.missing_type_name(&q, true);
+                if self.diags.len() == mark {
+                    self.not_a_type_name(m, &q);
+                }
                 None
+            }
+            ast::Expr::FieldAccess(_)
+                if m.is_constructor_ref()
+                    && self.obscured_by_variable(&q)
+                    && let Some(Resolved::Type(c)) = self.type_named(&q) =>
+            {
+                let outer = self.raw_qualifier_outer(&q, c);
+                Some(Qual::Type(Type::parameterized(c, Vec::new(), outer)))
             }
             ast::Expr::NameExpr(_) | ast::Expr::FieldAccess(_) => {
                 let prev = self.ecj_mref_lhs;
@@ -312,6 +324,91 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let v = self.value(other);
                 (!v.is_error()).then_some(Qual::Expr(v))
             }
+        }
+    }
+
+    fn obscured_by_variable(&mut self, q: &ast::Expr) -> bool {
+        if let ast::Expr::FieldAccess(f) = q
+            && f.receiver().is_some_and(|r| self.obscured_by_variable(&r))
+        {
+            return true;
+        }
+        let field = |attr: &Self, class: ClassId, name: &str| {
+            !matches!(
+                attr.lookup_field(class, name, class),
+                merapi_model::FieldLookup::NotFound
+            )
+        };
+        match q {
+            ast::Expr::NameExpr(n) => {
+                let Some(name) = n.name().map(|t| ast::token_name(&t).to_string()) else {
+                    return false;
+                };
+                let sym = Symbol::intern(&name);
+                let imports = self
+                    .cx
+                    .sources
+                    .scope(self.model(), self.cx.scope.file_index);
+                self.lookup_local(sym).is_some()
+                    || field(self, self.cx.class, &name)
+                    || self.cx.outers.iter().any(|o| field(self, o.class, &name))
+                    || imports
+                        .static_single
+                        .iter()
+                        .any(|&(c, n)| n == sym && field(self, c, &name))
+                    || imports
+                        .static_on_demand
+                        .iter()
+                        .any(|&c| field(self, c, &name))
+                    || {
+                        let mark = self.diags.len();
+                        let found = crate::find::mark();
+                        let resolved = self.qualifier(q, true, false);
+                        self.diags.truncate(mark);
+                        crate::find::truncate(found);
+                        matches!(resolved, Resolved::Value(_))
+                    }
+            }
+            ast::Expr::FieldAccess(f) => {
+                let (Some(r), Some(name)) = (f.receiver(), f.name()) else {
+                    return false;
+                };
+                let name = ast::token_name(&name).to_string();
+                let mark = self.diags.len();
+                let found = crate::find::mark();
+                let named = self.type_named(&r);
+                self.diags.truncate(mark);
+                crate::find::truncate(found);
+                matches!(named, Some(Resolved::Type(c)) if field(self, c, &name))
+            }
+            _ => false,
+        }
+    }
+
+    fn not_a_type_name(&mut self, m: &ast::MethodRef, q: &ast::Expr) {
+        if self.syms().ecj {
+            if let Some(tok) =
+                crate::enter::first_token(m.syntax(), merapi_syntax::SyntaxKind::NEW_KW)
+            {
+                let at = merapi_span::Span::new(self.cx.file, tok.text_range());
+                let text = |s: &str| s.to_string();
+                let args = [
+                    text("Identifier"),
+                    text("`new`"),
+                    text("new"),
+                    text("Identifier"),
+                ];
+                self.error(merapi_syntax::messages::EXPECTED, at, &args);
+            }
+            return;
+        }
+        let ast::Expr::FieldAccess(f) = q else {
+            return;
+        };
+        if let Some(r) = f.receiver() {
+            let at = self.span_at(crate::attr::pref(q.syntax()), q.syntax());
+            let shown = r.syntax().text().to_string().trim().to_string();
+            self.error(messages::PACKAGE_DOES_NOT_EXIST, at, &[shown]);
         }
     }
 

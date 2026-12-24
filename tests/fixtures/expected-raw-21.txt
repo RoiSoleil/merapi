@@ -59,6 +59,7 @@ basic/conditional-switch-rounding
 basic/constant-field-receiver
 basic/constant-true-assert-dropped
 basic/constants
+basic/constructor-reference-obscured-type
 basic/control-flow
 basic/covariant-intersection-iterator
 basic/ctor-explicit-type-args
@@ -733,6 +734,7 @@ errors/conditional-branch-mismatch
 errors/conditional-poly-classification
 errors/constant-expression-super-qualified
 errors/constant-field-case-label
+errors/constructor-reference-not-a-type
 errors/cyclic
 errors/cyclic-check-member-of-cycle
 errors/cyclic-inheritance
