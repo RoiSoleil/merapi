@@ -6574,3 +6574,26 @@ class GR extends G implements GI { Object z() { return g("a"); } }
         &[],
     );
 }
+
+#[test]
+fn super_calls_find_object_methods_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*;
+abstract class C extends AbstractCollection<String> {
+    boolean a(Object x) { return super.equals(x); }
+    int b() { return super.hashCode(); }
+    String c() { return super.toString(); }
+}
+abstract class T2 implements Collection<String> { boolean a(Object x) { return super.equals(x); } int h() { return super.hashCode(); } }
+interface TI { boolean equals(Object o); String toString(); }
+class T3 implements TI { boolean a(Object x) { return super.equals(x); } String s() { return super.toString(); } }
+abstract class T4 extends AbstractSet<String> { boolean a(Object x) { return super.equals(x); } }
+class T5 extends T3 { boolean b(Object x) { return super.equals(x); } public String toString() { return super.toString() + "!"; } }
+class T6 implements Comparator<String> { public int compare(String a, String b) { return 0; } public boolean equals(Object o) { return super.equals(o); } }
+class T7 extends T6 { public boolean equals(Object o) { return super.equals(o) && super.hashCode() == 1; } }
+abstract class T8 { public abstract String toString(); }
+"#,
+        &[],
+    );
+}

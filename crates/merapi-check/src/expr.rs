@@ -2426,6 +2426,23 @@ impl<'a, 'c> Attr<'a, 'c> {
             .is_some_and(|a| a.kind() == ARG_LIST)
     }
 
+    fn ecj_concrete_object_method(
+        &self,
+        cand: &crate::resolve::Cand,
+        site: ClassId,
+    ) -> Option<crate::resolve::Cand> {
+        let object = self.syms().object;
+        if !self.types().is_interface(cand.owner) || self.types().is_interface(site) {
+            return None;
+        }
+        let ty = Type::class(object);
+        let (cands, _) = self.method_candidates(&ty, object, cand.name.as_str(), None);
+        cands
+            .iter()
+            .find(|c| c.params == cand.params && !c.flags.contains(Flags::ABSTRACT))
+            .cloned()
+    }
+
     fn call_inner(&mut self, mc: &ast::MethodCall) -> Expr {
         let node = mc.syntax();
         let pos = pref(node);
@@ -3668,6 +3685,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             && *params == *cand.params
         {
             self.ecj_super_invocation = true;
+        }
+        if super_call
+            && cand.flags.contains(Flags::ABSTRACT)
+            && self.syms().ecj
+            && let Some(inherited) = self.ecj_concrete_object_method(&cand, site_class)
+        {
+            *cand.to_mut() = inherited;
         }
         if super_call && cand.flags.contains(Flags::ABSTRACT) {
             let desc = format!("{}({})", name, self.types().display_list(&cand.params));
