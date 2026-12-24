@@ -4724,6 +4724,8 @@ impl<'d> DeferredArg<'d> for MethodRefArg<'_, '_> {
                 cx.types.find_descriptor_type(t),
             )
             && (first.is_generic() || second.is_generic())
+            && !cx.free(s)
+            && !cx.free(t)
         {
             let same = first.params.len() == second.params.len()
                 && first
