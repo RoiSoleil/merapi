@@ -2750,19 +2750,31 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
             }
         }
-        if bound_location.is_some() || intersection_members {
+        let bounded_site = self.syms().ecj
+            && match &site {
+                Site::Value(v) => {
+                    matches!(
+                        v.ty,
+                        Type::TypeVar(_) | Type::Captured(_) | Type::Intersection(_)
+                    )
+                }
+                _ => static_type_var.is_some(),
+            };
+        if bound_location.is_some() || intersection_members || bounded_site {
             let types = self.types();
             let member = |c: &crate::resolve::Cand| {
-                !c.flags.contains(Flags::PRIVATE) && !(c.is_static() && types.is_interface(c.owner))
+                (bounded_site || !c.flags.contains(Flags::PRIVATE))
+                    && !(c.is_static() && types.is_interface(c.owner))
             };
             if cands.iter().any(|c| !member(c)) {
                 cands.retain(member);
             }
             if let Some(h) = &mut hidden {
-                if h.cands.iter().any(|c| !member(c)) {
+                let filtered = h.cands.iter().any(|c| !member(c));
+                if filtered {
                     Rc::make_mut(h).cands.retain(member);
                 }
-                if h.cands.is_empty() {
+                if h.cands.is_empty() && (filtered || !bounded_site) {
                     hidden = None;
                 }
             }
@@ -2790,9 +2802,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                     targs.as_deref(),
                 );
                 for f in found.iter() {
-                    if intersection_members
-                        && (f.flags.contains(Flags::PRIVATE)
-                            || f.is_static() && self.types().is_interface(f.owner))
+                    if intersection_members && f.flags.contains(Flags::PRIVATE)
+                        || (intersection_members || bounded_site)
+                            && f.is_static()
+                            && self.types().is_interface(f.owner)
                     {
                         continue;
                     }

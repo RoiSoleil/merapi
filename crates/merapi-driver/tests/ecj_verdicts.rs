@@ -92,6 +92,21 @@ class C { interface B<E extends Enum<?>> {}
 }
 
 #[test]
+fn static_methods_of_interface_bounds_like_ecj() {
+    check(
+        r#"interface I { static void m() {} } interface J { void m(); }
+class C { static <T extends I & J> void a(T t) { t.m(); Runnable r = t::m; }
+ static void b() { var x = (I & J) null; x.m(); }
+ static <T extends I> void c(T t) {
+ t.m();
+ }
+}
+"#,
+        &[(5, r#"The method m() is undefined for the type T"#)],
+    );
+}
+
+#[test]
 fn var_as_a_return_type_like_ecj() {
     check(
         r#"class V { static var os() { return 1; } }

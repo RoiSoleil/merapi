@@ -1297,6 +1297,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         let prev = std::mem::replace(&mut self.select_super, superref);
         let (mut cands, hidden, cap) =
             self.method_candidates_at_shared(pos, CAPTURE_SITE, site, class, name, targs);
+        let bounded = self.syms().ecj && bounded_site(site);
+        if bounded {
+            cands.retain(|c| !c.is_static() || !self.types().is_interface(c.owner));
+        }
         if cands.is_empty() && hidden.is_some_and(|h| h.flags.contains(Flags::PRIVATE)) {
             out.private = self.private_member_named(class, name);
         } else if cands.is_empty() {
@@ -1319,6 +1323,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 );
                 if !self.cx.sources.options.ecj.active {
                     found.retain(|f| !f.flags.contains(Flags::PRIVATE));
+                }
+                if bounded {
+                    found.retain(|c| !c.is_static() || !self.types().is_interface(c.owner));
                 }
                 if !found.is_empty() {
                     cands = found;
@@ -4349,7 +4356,14 @@ impl<'d> DeferredArg<'d> for MethodRefArg<'_, '_> {
         let Some(class) = self.env.site_class(site) else {
             return Ok(());
         };
+        let bounded = self.env.syms().ecj && bounded_site(site);
+        let member = |m: &MethodId| {
+            !bounded
+                || !cx.types.is_interface(m.class)
+                || !cx.types.method_flags(*m).contains(Flags::STATIC)
+        };
         let mut ids = model.methods_named(class, &name).unwrap_or_default();
+        ids.retain(member);
         if ids.is_empty() {
             let bounds = match site {
                 Type::TypeVar(v) => self.env.flat_bounds(*v, 0),
@@ -4358,7 +4372,8 @@ impl<'d> DeferredArg<'d> for MethodRefArg<'_, '_> {
             };
             for b in &bounds {
                 if let Some(c) = self.env.site_class(b) {
-                    ids.extend(model.methods_named(c, &name).unwrap_or_default());
+                    let found = model.methods_named(c, &name).unwrap_or_default();
+                    ids.extend(found.into_iter().filter(member));
                 }
             }
         }
@@ -4543,4 +4558,11 @@ fn arity_ok(params: usize, varargs: bool, n: usize) -> bool {
     } else {
         params == n
     }
+}
+
+fn bounded_site(site: &Type) -> bool {
+    matches!(
+        site,
+        Type::TypeVar(_) | Type::Captured(_) | Type::Intersection(_)
+    )
 }
