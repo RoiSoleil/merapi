@@ -87,15 +87,20 @@ impl<'m> Captures<'m> {
         c
     }
 
+    fn local(&mut self, id: LocalId) {
+        if (id.0 < self.first || id.0 >= self.last)
+            && !self.extra.contains(&id)
+            && !self.locals.contains(&id)
+        {
+            self.locals.push(id);
+        }
+    }
+
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
             ExprKind::Local(id) => {
-                if e.constant.is_none()
-                    && (id.0 < self.first || id.0 >= self.last)
-                    && !self.extra.contains(id)
-                    && !self.locals.contains(id)
-                {
-                    self.locals.push(*id);
+                if e.constant.is_none() {
+                    self.local(*id);
                 }
             }
             ExprKind::This => self.this = true,
@@ -188,6 +193,16 @@ impl<'m> Captures<'m> {
                 self.stmt(otherwise);
             }
             return;
+        }
+        if self.before_lower
+            && let StmtKind::LocalClass {
+                outer_this, refs, ..
+            } = &s.kind
+        {
+            self.this |= *outer_this;
+            for r in refs {
+                self.local(r.local);
+            }
         }
         for part in s.parts() {
             match part {
@@ -282,6 +297,11 @@ impl Remap<'_> {
                 }
             }
             StmtKind::Synchronized { temp, .. } => self.id(temp),
+            StmtKind::LocalClass { refs, .. } => {
+                for r in refs.iter_mut() {
+                    self.id(&mut r.local);
+                }
+            }
             _ => {}
         }
         s.for_each_part_mut(&mut |e| self.expr(e), &mut |st| self.stmt(st));

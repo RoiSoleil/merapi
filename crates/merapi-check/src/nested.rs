@@ -791,6 +791,16 @@ impl<'a> Attr<'a, '_> {
         StmtKind::LocalClass {
             class: self.cx.sources.classes()[index].id,
             refs,
+            outer_this: self.cx.sources.classes()[index].has_outer_this
+                || !self.is_static
+                    && !self.in_prologue
+                    && self.cx.sources.is_enum(index)
+                    && self
+                        .cx
+                        .sources
+                        .enum_constants(index)
+                        .iter()
+                        .any(|c| !c.syntax().children().any(|n| n.kind() == CLASS_BODY)),
         }
     }
 

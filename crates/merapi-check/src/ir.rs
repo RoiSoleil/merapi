@@ -644,6 +644,7 @@ pub enum StmtKind {
     LocalClass {
         class: ClassId,
         refs: Vec<CaptureRef>,
+        outer_this: bool,
     },
     PatternCatch {
         body: Block,
