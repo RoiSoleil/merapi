@@ -658,6 +658,18 @@ pub const REDUNDANT_NULL_ANNOTATION: MessageKey = ecj(
     "W4647",
     "The nullness annotation is redundant with a default that applies to this location",
 );
+pub const ENUM_SWITCH_CANNOT_TARGET_FIELD: MessageKey = ecj(
+    "M3200",
+    "The field {0}.{1} cannot be referenced from an enum case label; only enum constants can be used in enum switch",
+);
+pub const ENUM_CONSTANT_IN_PARENTHESES: MessageKey = ecj(
+    "M3201",
+    "Enum constants cannot be surrounded by parenthesis",
+);
+pub const INCOMPATIBLE_CASE_TYPE: MessageKey = ecj(
+    "M3199",
+    "Case constant of type {0} is incompatible with switch selector type {1}",
+);
 pub const ILLEGAL_TYPE_ANNOTATION_FOR_VOID_METHOD: MessageKey = ecj(
     "M3147",
     "Type annotation is illegal for a method that returns void",

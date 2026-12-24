@@ -24475,3 +24475,216 @@ D cannot be resolved to a type
 "#
     );
 }
+
+#[test]
+fn switch_enum_labels_read_like_ecj() {
+    ecj_exact(
+        r#"import static java.util.concurrent.TimeUnit.*;
+import java.util.concurrent.TimeUnit;
+import java.util.List;
+interface C {}
+enum A implements C { X, Y; static final A ALIAS = X; }
+class T {
+  static final A F = A.X;
+  int a(C c, A p) { return switch (c) { case F -> 1; case p.Y -> 2; case (A.X) -> 3; default -> 4; }; }
+  int b(A c) { switch (c) { case ALIAS: return 1; case nope: return 2; case DAYS: return 3; case (Y): return 4; default: return 5; } }
+  int c(Object c) { return switch (c) { case DAYS -> 1; case TimeUnit.DAYS -> 2; case DAYS -> 3; default -> 4; }; }
+  int d(int c) { switch (c) { case 1L: return 1; case DAYS: return 2; default: return 3; } }
+  int e(String c) { switch (c) { case 1: return 1; case DAYS: return 2; default: return 3; } }
+  int f(Runnable c) { return switch (c) { case DAYS -> 1; case 1 -> 2; default -> 3; }; }
+  int g(Comparable<?> c) { return switch (c) { case DAYS -> 1; default -> 2; }; }
+  <U extends C> int h(U c) { return switch (c) { case A.X -> 1; default -> 2; }; }
+  int i(List<? extends A> c) { switch (c.get(0)) { case X: return 1; default: return 2; } }
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 8)
+	int a(C c, A p) { return switch (c) { case F -> 1; case p.Y -> 2; case (A.X) -> 3; default -> 4; }; }
+	                                           ^
+The field T.F cannot be referenced from an enum case label; only enum constants can be used in enum switch
+----------
+2. ERROR in T.java (at line 8)
+	int a(C c, A p) { return switch (c) { case F -> 1; case p.Y -> 2; case (A.X) -> 3; default -> 4; }; }
+	                                                        ^^^
+case expressions must be constant expressions
+----------
+3. WARNING in T.java (at line 8)
+	int a(C c, A p) { return switch (c) { case F -> 1; case p.Y -> 2; case (A.X) -> 3; default -> 4; }; }
+	                                                          ^
+The static field A.Y should be accessed in a static way
+----------
+4. ERROR in T.java (at line 8)
+	int a(C c, A p) { return switch (c) { case F -> 1; case p.Y -> 2; case (A.X) -> 3; default -> 4; }; }
+	                                                                       ^^^^^
+Enum constants cannot be surrounded by parenthesis
+----------
+5. ERROR in T.java (at line 9)
+	int b(A c) { switch (c) { case ALIAS: return 1; case nope: return 2; case DAYS: return 3; case (Y): return 4; default: return 5; } }
+	                               ^^^^^
+The field A.ALIAS cannot be referenced from an enum case label; only enum constants can be used in enum switch
+----------
+6. ERROR in T.java (at line 9)
+	int b(A c) { switch (c) { case ALIAS: return 1; case nope: return 2; case DAYS: return 3; case (Y): return 4; default: return 5; } }
+	                                                     ^^^^
+nope cannot be resolved or is not a field
+----------
+7. ERROR in T.java (at line 9)
+	int b(A c) { switch (c) { case ALIAS: return 1; case nope: return 2; case DAYS: return 3; case (Y): return 4; default: return 5; } }
+	                                                                          ^^^^
+DAYS cannot be resolved or is not a field
+----------
+8. ERROR in T.java (at line 9)
+	int b(A c) { switch (c) { case ALIAS: return 1; case nope: return 2; case DAYS: return 3; case (Y): return 4; default: return 5; } }
+	                                                                                               ^^^
+Enum constants cannot be surrounded by parenthesis
+----------
+9. ERROR in T.java (at line 10)
+	int c(Object c) { return switch (c) { case DAYS -> 1; case TimeUnit.DAYS -> 2; case DAYS -> 3; default -> 4; }; }
+	                                                                                    ^^^^
+Duplicate case
+----------
+10. ERROR in T.java (at line 11)
+	int d(int c) { switch (c) { case 1L: return 1; case DAYS: return 2; default: return 3; } }
+	                                 ^^
+Case constant of type long is incompatible with switch selector type int
+----------
+11. ERROR in T.java (at line 11)
+	int d(int c) { switch (c) { case 1L: return 1; case DAYS: return 2; default: return 3; } }
+	                                                    ^^^^
+Case constant of type TimeUnit is incompatible with switch selector type int
+----------
+12. ERROR in T.java (at line 12)
+	int e(String c) { switch (c) { case 1: return 1; case DAYS: return 2; default: return 3; } }
+	                                    ^
+Case constant of type int is incompatible with switch selector type String
+----------
+13. ERROR in T.java (at line 12)
+	int e(String c) { switch (c) { case 1: return 1; case DAYS: return 2; default: return 3; } }
+	                                                      ^^^^
+Case constant of type TimeUnit is incompatible with switch selector type String
+----------
+14. ERROR in T.java (at line 13)
+	int f(Runnable c) { return switch (c) { case DAYS -> 1; case 1 -> 2; default -> 3; }; }
+	                                             ^^^^
+Case constant of type TimeUnit is incompatible with switch selector type Runnable
+----------
+15. ERROR in T.java (at line 13)
+	int f(Runnable c) { return switch (c) { case DAYS -> 1; case 1 -> 2; default -> 3; }; }
+	                                                             ^
+Case constant of type int is incompatible with switch selector type Runnable
+----------
+16. ERROR in T.java (at line 14)
+	int g(Comparable<?> c) { return switch (c) { case DAYS -> 1; default -> 2; }; }
+	                                                  ^^^^
+Case constant of type TimeUnit is incompatible with switch selector type Comparable<capture#1-of ?>
+----------
+17. ERROR in T.java (at line 15)
+	<U extends C> int h(U c) { return switch (c) { case A.X -> 1; default -> 2; }; }
+	                                                    ^^^
+Case constant of type A is incompatible with switch selector type U
+----------
+18. ERROR in T.java (at line 16)
+	int i(List<? extends A> c) { switch (c.get(0)) { case X: return 1; default: return 2; } }
+	                                                      ^
+X cannot be resolved to a variable
+----------
+18 problems (17 errors, 1 warning)
+"#,
+    );
+    ecj_exact(
+        r#"import static java.util.concurrent.TimeUnit.*;
+import java.util.concurrent.TimeUnit;
+class T {
+    static final TimeUnit F = DAYS;
+    int a(TimeUnit c) { switch (c) { case (DAYS): return 1; case DAYS: return 2; default: return 0; } }
+    int b(TimeUnit c, TimeUnit p) { switch (c) { case p.DAYS: return 1; case DAYS: return 2; case (TimeUnit.DAYS): return 3; default: return 0; } }
+    int d(TimeUnit c, TimeUnit p) { return switch (c) { case p.DAYS -> 1; case null -> 2; case DAYS -> 3; default -> 0; }; }
+    int e(TimeUnit c, TimeUnit p) { return switch (c) { case p.DAYS -> 1; case HOURS -> 3; }; }
+    int f(TimeUnit c, TimeUnit p) { switch (c) { case p: return 1; case F: return 2; case (F): return 3; case 1: return 4; case "a": return 5; case Thread.State.NEW: return 6; default: return 0; } }
+}
+"#,
+        r#"----------
+1. ERROR in T.java (at line 5)
+	int a(TimeUnit c) { switch (c) { case (DAYS): return 1; case DAYS: return 2; default: return 0; } }
+	                                      ^^^^^^
+Enum constants cannot be surrounded by parenthesis
+----------
+2. ERROR in T.java (at line 5)
+	int a(TimeUnit c) { switch (c) { case (DAYS): return 1; case DAYS: return 2; default: return 0; } }
+	                                                             ^^^^
+Duplicate case
+----------
+3. ERROR in T.java (at line 6)
+	int b(TimeUnit c, TimeUnit p) { switch (c) { case p.DAYS: return 1; case DAYS: return 2; case (TimeUnit.DAYS): return 3; default: return 0; } }
+	                                                  ^^^^^^
+case expressions must be constant expressions
+----------
+4. WARNING in T.java (at line 6)
+	int b(TimeUnit c, TimeUnit p) { switch (c) { case p.DAYS: return 1; case DAYS: return 2; case (TimeUnit.DAYS): return 3; default: return 0; } }
+	                                                    ^^^^
+The static field TimeUnit.DAYS should be accessed in a static way
+----------
+5. ERROR in T.java (at line 6)
+	int b(TimeUnit c, TimeUnit p) { switch (c) { case p.DAYS: return 1; case DAYS: return 2; case (TimeUnit.DAYS): return 3; default: return 0; } }
+	                                                                                              ^^^^^^^^^^^^^^^
+Enum constants cannot be surrounded by parenthesis
+----------
+6. ERROR in T.java (at line 6)
+	int b(TimeUnit c, TimeUnit p) { switch (c) { case p.DAYS: return 1; case DAYS: return 2; case (TimeUnit.DAYS): return 3; default: return 0; } }
+	                                                                                              ^^^^^^^^^^^^^^^
+Duplicate case
+----------
+7. ERROR in T.java (at line 7)
+	int d(TimeUnit c, TimeUnit p) { return switch (c) { case p.DAYS -> 1; case null -> 2; case DAYS -> 3; default -> 0; }; }
+	                                                         ^^^^^^
+case expressions must be constant expressions
+----------
+8. WARNING in T.java (at line 7)
+	int d(TimeUnit c, TimeUnit p) { return switch (c) { case p.DAYS -> 1; case null -> 2; case DAYS -> 3; default -> 0; }; }
+	                                                           ^^^^
+The static field TimeUnit.DAYS should be accessed in a static way
+----------
+9. ERROR in T.java (at line 8)
+	int e(TimeUnit c, TimeUnit p) { return switch (c) { case p.DAYS -> 1; case HOURS -> 3; }; }
+	                                                         ^^^^^^
+case expressions must be constant expressions
+----------
+10. WARNING in T.java (at line 8)
+	int e(TimeUnit c, TimeUnit p) { return switch (c) { case p.DAYS -> 1; case HOURS -> 3; }; }
+	                                                           ^^^^
+The static field TimeUnit.DAYS should be accessed in a static way
+----------
+11. ERROR in T.java (at line 9)
+	int f(TimeUnit c, TimeUnit p) { switch (c) { case p: return 1; case F: return 2; case (F): return 3; case 1: return 4; case "a": return 5; case Thread.State.NEW: return 6; default: return 0; } }
+	                                                  ^
+p cannot be resolved or is not a field
+----------
+12. ERROR in T.java (at line 9)
+	int f(TimeUnit c, TimeUnit p) { switch (c) { case p: return 1; case F: return 2; case (F): return 3; case 1: return 4; case "a": return 5; case Thread.State.NEW: return 6; default: return 0; } }
+	                                                                    ^
+F cannot be resolved or is not a field
+----------
+13. ERROR in T.java (at line 9)
+	int f(TimeUnit c, TimeUnit p) { switch (c) { case p: return 1; case F: return 2; case (F): return 3; case 1: return 4; case "a": return 5; case Thread.State.NEW: return 6; default: return 0; } }
+	                                                                                      ^^^
+F cannot be resolved or is not a field
+----------
+14. ERROR in T.java (at line 9)
+	int f(TimeUnit c, TimeUnit p) { switch (c) { case p: return 1; case F: return 2; case (F): return 3; case 1: return 4; case "a": return 5; case Thread.State.NEW: return 6; default: return 0; } }
+	                                                                                                          ^
+Case constant of type int is incompatible with switch selector type TimeUnit
+----------
+15. ERROR in T.java (at line 9)
+	int f(TimeUnit c, TimeUnit p) { switch (c) { case p: return 1; case F: return 2; case (F): return 3; case 1: return 4; case "a": return 5; case Thread.State.NEW: return 6; default: return 0; } }
+	                                                                                                                            ^^^
+Case constant of type String is incompatible with switch selector type TimeUnit
+----------
+16. ERROR in T.java (at line 9)
+	int f(TimeUnit c, TimeUnit p) { switch (c) { case p: return 1; case F: return 2; case (F): return 3; case 1: return 4; case "a": return 5; case Thread.State.NEW: return 6; default: return 0; } }
+	                                                                                                                                                ^^^^^^^^^^^^^^^^
+Case constant of type Thread.State is incompatible with switch selector type TimeUnit
+----------
+16 problems (13 errors, 3 warnings)
+"#,
+    );
+}

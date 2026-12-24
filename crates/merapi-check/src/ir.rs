@@ -735,6 +735,7 @@ pub struct Case {
     pub guard: Option<Expr>,
     pub completes: bool,
     pub label_uses: Vec<(LocalId, TextSize)>,
+    pub label_exprs: Vec<Expr>,
     pub label_refs: Vec<Expr>,
 }
 

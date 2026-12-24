@@ -663,6 +663,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let cpos = start(&cnode);
             let label_uses_start = self.case_label_uses.len();
             let label_refs_start = self.case_label_refs.len();
+            let label_exprs_start = self.case_label_exprs.len();
             match case_kind {
                 None => case_kind = Some(rule),
                 Some(k) if k != rule && !mixing_error => {
@@ -893,6 +894,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             let label_uses = self.case_label_uses.split_off(label_uses_start);
             let label_refs = self.case_label_refs.split_off(label_refs_start);
+            let label_exprs = self.case_label_exprs.split_off(label_exprs_start);
             let mut stmts = Vec::new();
             let mut end = cnode.text_range().end();
             let scope = current.when_true.clone();
@@ -953,6 +955,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 guard: guard_expr,
                 completes,
                 label_uses,
+                label_exprs,
                 label_refs,
             });
         }
@@ -1076,7 +1079,15 @@ impl<'a, 'c> Attr<'a, 'c> {
         seen: &mut Vec<(ClassId, Symbol)>,
         label_at: Span,
     ) -> Option<Symbol> {
-        let name = match e {
+        if !matches!(e, ast::Expr::NameExpr(_))
+            && !crate::features::Feature::PatternSwitch.allowed_in(self.cx.sources.options.source)
+        {
+            let at = self.span_of(e.syntax());
+            self.error(messages::ENUM_LABEL_MUST_BE_UNQUALIFIED_ENUM, at, &[]);
+            return None;
+        }
+        let label = self.ecj_enum_label(e);
+        let name = match &label {
             ast::Expr::NameExpr(n) => n.name().map(|t| ast::token_name(&t).to_string()),
             ast::Expr::FieldAccess(f) => {
                 let ok = f.receiver().is_some_and(|r| {
@@ -1092,14 +1103,23 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let names = self.enum_constant_names(enum_class);
         let Some(name) = name.filter(|n| names.iter().any(|c| c.as_str() == n)) else {
+            if self.ecj_unknown_enum_label(e, enum_class) {
+                return None;
+            }
+            if !crate::features::Feature::PatternSwitch.allowed_in(self.cx.sources.options.source) {
+                let at = self.span_of(e.syntax());
+                self.error(messages::ENUM_LABEL_MUST_BE_UNQUALIFIED_ENUM, at, &[]);
+                return None;
+            }
             let (class, sym) = self.other_enum_label(e, enum_class)?;
             if seen.contains(&(class, sym)) {
                 self.error(messages::DUPLICATE_CASE_LABEL, label_at, &[]);
-            } else {
-                seen.push((class, sym));
+                return None;
             }
-            return None;
+            seen.push((class, sym));
+            return (class == enum_class).then_some(sym);
         };
+        self.ecj_check_parentheses(e);
         let sym = Symbol::intern(&name);
         if seen.contains(&(enum_class, sym)) {
             self.error(messages::DUPLICATE_CASE_LABEL, label_at, &[]);
@@ -1124,21 +1144,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         cpos: TextSize,
         cnode: &SyntaxNode,
     ) {
-        if let Some(c) = self.qualified_enum_constant(e) {
-            let (class, name) = c;
-            if seen_enums.contains(&(class, name)) {
-                self.error(messages::DUPLICATE_CASE_LABEL, lat, &[]);
-                return;
-            }
-            let cty = Type::class(class);
-            if !self.types().is_castable(seltype, &cty) {
-                let at = self.span_of(e.syntax());
-                let args = [self.display(&cty), self.display(seltype)];
-                self.error(messages::INCOMPATIBLE_TYPES, at, &args);
-                return;
-            }
-            seen_enums.push((class, name));
-            pats.push((CaseLabel::Enum { class, name }, lpos));
+        if let Some(constant) = self.qualified_enum_constant(e) {
+            self.enum_constant_label(e, seltype, constant, seen_enums, pats, lpos, lat);
             return;
         }
         if let ast::Expr::NameExpr(n) = strip_parens(e)
@@ -1156,6 +1163,17 @@ impl<'a, 'c> Attr<'a, 'c> {
         if v.is_error() {
             return;
         }
+        if self.cx.sources.options.ecj.active && self.ecj_not_enum_constant(e, &v, seltype) {
+            return;
+        }
+        if let Some(constant) = self.enum_constant_of(&v) {
+            self.record_label_receiver(&v);
+            self.enum_constant_label(e, seltype, constant, seen_enums, pats, lpos, lat);
+            return;
+        }
+        if !self.case_label_assignable(&v, seltype, e.syntax()) {
+            return;
+        }
         let v = if string_switch {
             self.assign_convert(v, seltype, e.syntax())
         } else if int_switch {
@@ -1167,22 +1185,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     .map(Type::Primitive)
                     .unwrap_or_else(|| t.clone()),
             };
-            if !seltype.is_primitive()
-                && self
-                    .assign_convert(v.clone(), seltype, e.syntax())
-                    .is_error()
-            {
-                return;
-            }
             self.assign_convert(v, &prim, e.syntax())
-        } else if self.primitive_patterns_removed() && self.syms().unboxed(seltype).is_some() {
-            if self
-                .assign_convert(v.clone(), seltype, e.syntax())
-                .is_error()
-            {
-                return;
-            }
-            v
         } else {
             v
         };
@@ -1212,14 +1215,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             )
         );
         let lfdb = lfdb && !self.primitive_patterns_removed();
-        if lfdb {
-            self.check_preview_primitive(e.syntax());
-        }
         let unboxed_sel = match seltype {
             Type::Primitive(p) => Some(*p),
             t => self.syms().unboxed(t),
         };
         let same = matches!(cty, Type::Primitive(p) if Some(p) == unboxed_sel);
+        if lfdb && (same || !self.cx.sources.options.ecj.active) {
+            self.check_preview_primitive(e.syntax());
+        }
         if !string_switch && !int_switch && !(lfdb && same) {
             let args = [self.display(&cty), self.display(seltype)];
             self.error(messages::CONSTANT_LABEL_NOT_COMPATIBLE, lat, &args);
@@ -1240,6 +1243,187 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         };
         pats.push((CaseLabel::Const(c, label_ty), lpos));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn enum_constant_label(
+        &mut self,
+        e: &ast::Expr,
+        seltype: &Type,
+        (class, name): (ClassId, Symbol),
+        seen_enums: &mut Vec<(ClassId, Symbol)>,
+        pats: &mut Vec<(CaseLabel, TextSize)>,
+        lpos: TextSize,
+        lat: Span,
+    ) {
+        if !self.enum_label_assignable(class, seltype, e) {
+            return;
+        }
+        let mut label = (class, name);
+        if self.cx.sources.options.ecj.active {
+            self.ecj_check_parentheses(e);
+            label.1 = Symbol::intern(&strip_parens(e).syntax().text().to_string());
+        }
+        if seen_enums.contains(&label) {
+            self.error(messages::DUPLICATE_CASE_LABEL, lat, &[]);
+            return;
+        }
+        seen_enums.push(label);
+        pats.push((CaseLabel::Enum { class, name }, lpos));
+    }
+
+    fn enum_label_assignable(&mut self, class: ClassId, seltype: &Type, e: &ast::Expr) -> bool {
+        let constant = Expr::new(ExprKind::Null, Type::class(class), start(e.syntax()));
+        self.case_label_assignable(&constant, seltype, e.syntax())
+    }
+
+    fn case_label_assignable(&mut self, v: &Expr, seltype: &Type, node: &SyntaxNode) -> bool {
+        let captured = self
+            .types()
+            .mt
+            .map_or_else(|| seltype.clone(), |mt| mt.capture(seltype));
+        if !self.cx.sources.options.ecj.active {
+            return !self.assign_convert(v.clone(), &captured, node).is_error();
+        }
+        if self.conversion_error(v, &captured).is_none() {
+            return true;
+        }
+        let at = self.span_of(node);
+        let anchor = node
+            .ancestors()
+            .find(|n| matches!(n.kind(), SWITCH_STMT | SWITCH_EXPR))
+            .and_then(|n| n.children().find(|c| c.kind() == PAREN_EXPR))
+            .and_then(ast::ParenExpr::cast)
+            .and_then(|p| p.expr())
+            .map_or_else(|| pref(node), |e| pref(e.syntax()));
+        let selector =
+            crate::ecj_spans::anchor_captures(&self.ecj_captured_type(&captured), anchor);
+        let args = [self.ecj_found_display(&v.ty, node), selector];
+        self.error(crate::ecj_messages::INCOMPATIBLE_CASE_TYPE, at, &args);
+        false
+    }
+
+    pub(crate) fn ecj_enum_label(&self, e: &ast::Expr) -> ast::Expr {
+        if self.cx.sources.options.ecj.active {
+            strip_parens(e)
+        } else {
+            e.clone()
+        }
+    }
+
+    pub(crate) fn ecj_check_parentheses(&mut self, e: &ast::Expr) {
+        if self.cx.sources.options.ecj.active && matches!(e, ast::Expr::ParenExpr(_)) {
+            let at = self.span_of(e.syntax());
+            self.error(crate::ecj_messages::ENUM_CONSTANT_IN_PARENTHESES, at, &[]);
+        }
+    }
+
+    fn ecj_not_enum_constant(&mut self, e: &ast::Expr, v: &Expr, seltype: &Type) -> bool {
+        let Some(class) = self.enum_class_of(&v.ty) else {
+            return false;
+        };
+        if v.constant.is_some() {
+            return false;
+        }
+        if !self.enum_label_assignable(class, seltype, e) {
+            return true;
+        }
+        let label = strip_parens(e);
+        let named = matches!(label, ast::Expr::NameExpr(_));
+        if named && self.enum_constant_of(v).is_some() {
+            return false;
+        }
+        let field_of = |v: &Expr| match &v.kind {
+            ExprKind::StaticField { field, .. } | ExprKind::Field { field, .. } => {
+                Some((field.owner, field.name))
+            }
+            _ => None,
+        };
+        let mut at = self.span_of(e.syntax());
+        let field = match &label {
+            ast::Expr::NameExpr(_) => field_of(v),
+            ast::Expr::FieldAccess(f) => match f.receiver() {
+                Some(r) if matches!(r, ast::Expr::NameExpr(_)) => {
+                    let mark = self.diags.len();
+                    let receiver = self.value(&r);
+                    self.diags.truncate(mark);
+                    let field = field_of(&receiver);
+                    if field.is_some() {
+                        at = self.span_of(r.syntax());
+                    }
+                    field
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        match field {
+            Some((owner, name)) => {
+                let args = [self.display(&Type::class(owner)), name.to_string()];
+                self.error(
+                    crate::ecj_messages::ENUM_SWITCH_CANNOT_TARGET_FIELD,
+                    at,
+                    &args,
+                );
+            }
+            None => self.error(messages::PATTERN_OR_ENUM_REQ, at, &[]),
+        }
+        true
+    }
+
+    pub(crate) fn ecj_unknown_enum_label(&mut self, e: &ast::Expr, enum_class: ClassId) -> bool {
+        if !self.cx.sources.options.ecj.active {
+            return false;
+        }
+        let ast::Expr::NameExpr(n) = strip_parens(e) else {
+            return false;
+        };
+        let Some(name) = n.name().map(|t| ast::token_name(&t).to_string()) else {
+            return false;
+        };
+        let field = self
+            .model()
+            .find_field(enum_class, &name)
+            .ok()
+            .and_then(|f| f.found())
+            .map(|f| f.class);
+        let at = self.span_of(e.syntax());
+        match field {
+            Some(owner) => {
+                let args = [self.display(&Type::class(owner)), name];
+                self.error(
+                    crate::ecj_messages::ENUM_SWITCH_CANNOT_TARGET_FIELD,
+                    at,
+                    &args,
+                );
+            }
+            None => self.error(messages::CANT_RESOLVE_VAR_NO_LOCATION, at, &[name]),
+        }
+        true
+    }
+
+    fn record_label_receiver(&mut self, v: &Expr) {
+        if let ExprKind::Seq { first, .. } = &v.kind {
+            self.case_label_exprs.push(Expr::clone(first));
+        }
+    }
+
+    fn enum_constant_of(&self, v: &Expr) -> Option<(ClassId, Symbol)> {
+        let field = match &v.kind {
+            ExprKind::StaticField { field, .. } => field,
+            ExprKind::Seq { then, .. } => return self.enum_constant_of(then),
+            _ => return None,
+        };
+        let class = self.enum_class_of(&Type::class(field.owner))?;
+        if class != field.owner {
+            let body = self.model().complete(field.owner).ok()?;
+            if body.fields.iter().any(|f| f.name == field.name) {
+                return None;
+            }
+        }
+        self.enum_constant_names(class)
+            .contains(&field.name)
+            .then_some((class, field.name))
     }
 
     fn qualified_enum_constant(&mut self, e: &ast::Expr) -> Option<(ClassId, Symbol)> {
@@ -1273,11 +1457,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let at = self.span_of(e.syntax());
         let seltype = Type::class(enum_class);
         if let Some((class, name)) = self.qualified_enum_constant(e) {
-            let cty = Type::class(class);
-            if !self.types().is_castable(&seltype, &cty) {
-                let args = [self.display(&cty), self.display(&seltype)];
-                self.error(messages::INCOMPATIBLE_TYPES, at, &args);
-            }
+            self.enum_label_assignable(class, &seltype, e);
             return Some((class, name));
         }
         if self.is_type_name(e) {
@@ -1285,9 +1465,21 @@ impl<'a, 'c> Attr<'a, 'c> {
             return None;
         }
         let v = self.value(e);
-        if !v.is_error() {
-            self.error(messages::ENUM_LABEL_MUST_BE_ENUM_CONSTANT, at, &[]);
+        if v.is_error() {
+            return None;
         }
+        if self.cx.sources.options.ecj.active && self.ecj_not_enum_constant(e, &v, &seltype) {
+            return None;
+        }
+        let assignable = self.case_label_assignable(&v, &seltype, e.syntax());
+        if let Some(constant) = self.enum_constant_of(&v) {
+            self.record_label_receiver(&v);
+            return Some(constant);
+        }
+        if !assignable {
+            return None;
+        }
+        self.error(messages::ENUM_LABEL_MUST_BE_ENUM_CONSTANT, at, &[]);
         None
     }
 
@@ -1562,6 +1754,11 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.cx.label_refs.borrow_mut().push(v.clone());
         }
         if v.is_error() || matches!(label_ty, Type::Error) {
+            return None;
+        }
+        if self.cx.sources.options.ecj.active
+            && !self.case_label_assignable(&v, seltype, e.syntax())
+        {
             return None;
         }
         let at = self.span_of(e.syntax());

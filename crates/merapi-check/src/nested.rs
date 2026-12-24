@@ -493,6 +493,9 @@ pub fn walk_expr(e: &Expr, write: bool, f: &mut dyn FnMut(&Expr, bool)) {
         ExprKind::Switch(sw) => {
             walk_expr(&sw.selector, false, f);
             for c in &sw.cases {
+                for e in &c.label_exprs {
+                    walk_expr(e, false, f);
+                }
                 if let Some(g) = &c.guard {
                     walk_expr(g, false, f);
                 }
@@ -636,6 +639,9 @@ pub fn walk_stmt(s: &Stmt, f: &mut dyn FnMut(&Expr, bool)) {
         StmtKind::Switch(sw) => {
             walk_expr(&sw.selector, false, f);
             for c in &sw.cases {
+                for e in &c.label_exprs {
+                    walk_expr(e, false, f);
+                }
                 if let Some(g) = &c.guard {
                     walk_expr(g, false, f);
                 }

@@ -74,6 +74,7 @@ impl Expr {
             ExprKind::Switch(sw) => {
                 f(&sw.selector);
                 for c in &sw.cases {
+                    c.label_exprs.iter().for_each(&mut *f);
                     if let Some(g) = &c.guard {
                         f(g);
                     }
@@ -164,6 +165,7 @@ impl Expr {
             ExprKind::Switch(sw) => {
                 f(&mut sw.selector);
                 for c in &mut sw.cases {
+                    c.label_exprs.iter_mut().for_each(&mut *f);
                     if let Some(g) = &mut c.guard {
                         f(g);
                     }
@@ -253,6 +255,7 @@ impl Stmt {
             StmtKind::Switch(sw) => {
                 on_expr(&sw.selector);
                 for c in &sw.cases {
+                    c.label_exprs.iter().for_each(&mut *on_expr);
                     if let Some(g) = &c.guard {
                         on_expr(g);
                     }
@@ -343,6 +346,7 @@ impl Stmt {
             StmtKind::Switch(sw) => {
                 on_expr(&mut sw.selector);
                 for c in &mut sw.cases {
+                    c.label_exprs.iter_mut().for_each(&mut *on_expr);
                     if let Some(g) = &mut c.guard {
                         on_expr(g);
                     }

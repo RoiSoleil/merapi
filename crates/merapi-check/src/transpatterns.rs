@@ -971,6 +971,7 @@ impl<'a, 't> Tp<'a, 't> {
                 guard: None,
                 completes: false,
                 label_uses: Vec::new(),
+                label_exprs: Vec::new(),
                 label_refs: Vec::new(),
             },
         );
@@ -1317,6 +1318,7 @@ impl<'a, 't> Tp<'a, 't> {
                 guard: None,
                 completes: c.completes,
                 label_uses: Vec::new(),
+                label_exprs: Vec::new(),
                 label_refs: Vec::new(),
             });
         }

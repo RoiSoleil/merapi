@@ -1344,6 +1344,9 @@ impl<'u> Assign<'u> {
             for &(local, pos) in &c.label_uses {
                 self.check_init(pos, VarRef::Local(local));
             }
+            for e in &c.label_exprs {
+                self.scan_expr(e);
+            }
             for (label, _) in &c.pats {
                 if let CaseLabel::Pattern(p) = label {
                     self.bind_pattern(p);

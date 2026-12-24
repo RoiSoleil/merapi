@@ -855,7 +855,7 @@ pub const CONSTANT_LABEL_NOT_COMPATIBLE: MessageKey = MessageKey {
     code: "M2124",
     merapi: "constant label of type `{0}` is not compatible with the selector type `{1}`",
     javac: "constant label of type {0} is not compatible with switch selector type {1}",
-    ecj: "Type mismatch: cannot convert from {0} to {1}",
+    ecj: "Case constant of type {0} is incompatible with switch selector type {1}",
     raw: "compiler.err.constant.label.not.compatible: {0}, {1}",
 };
 
@@ -2767,7 +2767,7 @@ pub const PATTERN_OR_ENUM_REQ: MessageKey = MessageKey {
     code: "M2330",
     merapi: "a pattern or enum constant is required",
     javac: "pattern or enum constant required",
-    ecj: "Cannot mix pattern with other case labels",
+    ecj: "case expressions must be constant expressions",
     raw: "compiler.err.pattern.or.enum.req",
 };
 

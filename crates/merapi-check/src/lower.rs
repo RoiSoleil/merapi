@@ -2070,6 +2070,12 @@ impl Rewriter<'_> {
     fn switch(&mut self, ctx: &Ctx<'_>, sw: &mut SwitchStmt) {
         self.expr(ctx, &mut sw.selector);
         for c in sw.cases.iter_mut() {
+            for e in c.label_exprs.iter_mut() {
+                self.expr(ctx, e);
+            }
+            if !self.lambdas_before_lower {
+                c.label_exprs.clear();
+            }
             if let Some(g) = &mut c.guard {
                 self.expr(ctx, g);
             }

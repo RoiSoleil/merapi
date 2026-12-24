@@ -147,6 +147,9 @@ impl<'m> Captures<'m> {
             ExprKind::Switch(sw) if self.prune_dead => {
                 self.expr(&sw.selector);
                 for c in &sw.cases {
+                    for e in &c.label_exprs {
+                        self.expr(e);
+                    }
                     if let Some(g) = &c.guard {
                         self.expr(g);
                     }
@@ -231,6 +234,9 @@ impl Remap<'_> {
                     }
                 }
                 for c in sw.cases.iter_mut() {
+                    for e in c.label_exprs.iter_mut() {
+                        self.expr(e);
+                    }
                     if let Some(g) = &mut c.guard {
                         self.expr(g);
                     }
@@ -437,6 +443,9 @@ impl<'t, 'a> Lowering<'t, 'a> {
             ExprKind::Switch(sw) => {
                 self.expr(&mut sw.selector, cx);
                 for c in sw.cases.iter_mut() {
+                    for e in c.label_exprs.iter_mut() {
+                        self.expr(e, cx);
+                    }
                     if let Some(g) = &mut c.guard {
                         self.expr(g, cx);
                     }

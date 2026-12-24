@@ -466,6 +466,12 @@ pub fn prepend_args(call: &mut Expr, name: Expr, ordinal: Expr) {
 
 impl Attr<'_, '_> {
     pub fn enum_class_of(&self, ty: &Type) -> Option<ClassId> {
+        if matches!(
+            ty,
+            Type::TypeVar(_) | Type::Captured(_) | Type::Intersection(_)
+        ) {
+            return None;
+        }
         let c = self.types().erasure(ty).class_id()?;
         let info = self.model().complete(c).ok()?;
         if !info.flags.contains(Flags::ENUM) {
@@ -538,7 +544,8 @@ impl Attr<'_, '_> {
             self.error(messages::ENUM_LABEL_MUST_BE_UNQUALIFIED_ENUM, at, &[]);
             return None;
         }
-        let name = match e {
+        let label = self.ecj_enum_label(e);
+        let name = match &label {
             ast::Expr::NameExpr(n) => n.name().map(|t| ast::token_name(&t).to_string()),
             ast::Expr::FieldAccess(f) => {
                 let ok = f.receiver().is_some_and(|r| {
@@ -553,16 +560,24 @@ impl Attr<'_, '_> {
             _ => None,
         };
         let names = self.enum_constant_names(enum_class);
-        let Some(name) = name.filter(|n| names.iter().any(|c| c.as_str() == n)) else {
+        let sym = if let Some(name) = name.filter(|n| names.iter().any(|c| c.as_str() == n)) {
+            self.ecj_check_parentheses(e);
+            Symbol::intern(&name)
+        } else {
+            if self.ecj_unknown_enum_label(e, enum_class) {
+                return None;
+            }
             if !crate::features::Feature::PatternSwitch.allowed_in(self.cx.sources.options.source) {
                 let at = self.span_of(e.syntax());
                 self.error(messages::ENUM_LABEL_MUST_BE_UNQUALIFIED_ENUM, at, &[]);
                 return None;
             }
-            self.other_enum_label(e, enum_class);
-            return None;
+            let (class, sym) = self.other_enum_label(e, enum_class)?;
+            if class != enum_class {
+                return None;
+            }
+            sym
         };
-        let sym = Symbol::intern(&name);
         let value = if self.local_enum(enum_class) {
             names.iter().position(|c| *c == sym).unwrap_or(0) as i32
         } else {
