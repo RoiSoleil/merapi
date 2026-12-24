@@ -184,6 +184,15 @@ struct Occurrence {
     is_decl: bool,
 }
 
+fn after_type_parameters(a: &ast::Annotation) -> bool {
+    let before = |n: &SyntaxNode| n.text_range().end() <= a.syntax().text_range().start();
+    a.syntax()
+        .ancestors()
+        .find(|n| n.kind() == METHOD_DECL)
+        .and_then(|m| m.children().find(|c| c.kind() == TYPE_PARAMETERS))
+        .is_some_and(|p| before(&p))
+}
+
 fn decl_applicable(target: &str, kind: DeclKind) -> bool {
     match target {
         "TYPE" => matches!(kind, DeclKind::Type { .. }),
@@ -1055,6 +1064,13 @@ impl Attr<'_, '_> {
             let Some(compound) = self.compound(&a, None) else {
                 continue;
             };
+            if self.syms().ecj
+                && matches!(kind, DeclKind::Method { .. })
+                && after_type_parameters(&a)
+                && self.type_use(&a, false).is_none()
+            {
+                continue;
+            }
             let names = target_set(self.cx, compound.ty);
             let mut is_decl = names.any(|t| decl_applicable(t, kind));
             let mut is_type =

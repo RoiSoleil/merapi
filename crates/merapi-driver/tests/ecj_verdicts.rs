@@ -6941,3 +6941,47 @@ fn qualified_diamonds_like_ecj() {
         ],
     );
 }
+
+#[test]
+fn annotations_after_type_parameters_like_ecj() {
+    exact(
+        "25",
+        r#"import java.lang.annotation.*;
+@Target(ElementType.TYPE_USE) @interface A { }
+@Target(ElementType.METHOD) @interface M { }
+@Target({ElementType.METHOD, ElementType.TYPE_USE}) @interface AM { }
+@interface Decl { int value() default 0; }
+abstract class C<U> {
+    <K> @Decl String a(K k) { return null; }
+    <K> @M String b(K k) { return null; }
+    <K> @A String b2(K k) { return null; }
+    <K> @AM String b3(K k) { return null; }
+    @Decl <K> String c(K k) { return null; }
+    @M <K> String c2(K k) { return null; }
+    abstract <K> @Decl(1) String[] d();
+    @Decl String e() { return null; }
+    @Override public String toString() { return null; }
+}
+"#,
+        &[
+            (
+                7,
+                5,
+                r#"@Decl"#,
+                r#"Annotation types that do not specify explicit target element types cannot be applied here"#,
+            ),
+            (
+                8,
+                5,
+                r#"@M"#,
+                r#"The annotation @M is disallowed for this location"#,
+            ),
+            (
+                13,
+                14,
+                r#"@Decl"#,
+                r#"Annotation types that do not specify explicit target element types cannot be applied here"#,
+            ),
+        ],
+    );
+}
