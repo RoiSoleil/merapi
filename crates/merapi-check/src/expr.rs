@@ -403,7 +403,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         if !keeps {
             self.bindings = Default::default();
         }
-        self.bad_class_use(v, e.syntax())
+        if self.bad_class_use(&v, e.syntax()) {
+            return Expr::error(v.pos);
+        }
+        v
     }
 
     pub(crate) fn bad_class_of(&self, t: &Type) -> Option<ClassId> {
@@ -952,11 +955,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         Some(class)
     }
 
-    pub(crate) fn bad_class_use(&mut self, v: Expr, node: &SyntaxNode) -> Expr {
+    pub(crate) fn bad_class_use(&mut self, v: &Expr, node: &SyntaxNode) -> bool {
         if v.is_error() {
-            return v;
+            return false;
         }
-        let mut eff = &v;
+        let mut eff = v;
         while let ExprKind::Seq { then, .. } = &eff.kind {
             eff = then;
         }
@@ -972,7 +975,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             } => (param_types, None, args),
             ExprKind::Field { .. } | ExprKind::StaticField { .. } => (&[], None, &[]),
             _ if matches!(node.kind(), METHOD_CALL | FIELD_ACCESS | NEW_EXPR) => (&[], None, &[]),
-            _ => return v,
+            _ => return false,
         };
         let mut bad_param = None;
         let mut null_only = true;
@@ -986,7 +989,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let bad_return = self.bad_class_of(&v.ty);
         if bad_param.is_none() && bad_return.is_none() {
-            return v;
+            return false;
         }
         if !self.cx.sources.options.ecj.active && null_only && bad_return.is_none() {
             let class = bad_param.expect("bad parameter");
@@ -996,10 +999,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 d.lower = true;
                 self.diags.push(d);
             }
-            return v;
+            return false;
         }
         let Some(class) = bad_param.or(bad_return) else {
-            return v;
+            return false;
         };
         let mut pos = pref(node);
         let mut at_node = node.clone();
@@ -1055,7 +1058,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if !self.cx.sources.options.ecj.active {
             self.bad_arg_types.insert(v.pos, v.ty.clone());
         }
-        Expr::error(v.pos)
+        true
     }
 
     fn ecj_ctor_call_ref(&self, node: &SyntaxNode) -> bool {

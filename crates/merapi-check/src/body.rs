@@ -524,7 +524,10 @@ pub fn method_with<'a>(
                 } else {
                     attr.analyze_stmt(es.syntax(), |a| a.ctor_invocation(&mc))
                 };
-                let call = attr.bad_class_use(call, mc.syntax());
+                let call = match attr.bad_class_use(&call, mc.syntax()) {
+                    true => Expr::error(call.pos),
+                    false => call,
+                };
                 calls_this = is_this;
                 prologue.push(Stmt {
                     kind: StmtKind::Expr(call),
