@@ -208,7 +208,6 @@ struct Scan {
     stack: Vec<(merapi_syntax::SyntaxKind, usize)>,
     reds: Vec<Option<SyntaxNode>>,
     want_text_block: bool,
-    want_underscore: bool,
     check_value_names: bool,
     check_switch_expr: bool,
     check_module_import: bool,
@@ -281,45 +280,87 @@ impl Scan {
     }
 
     fn ecj_underscore(&mut self, t: &SyntaxToken) {
-        if self.case_underscore_rejected() {
-            let top_level = t
-                .parent()
-                .filter(|p| p.kind() == MATCH_ALL_PATTERN)
-                .and_then(|p| p.parent())
-                .is_some_and(|p| p.kind() == CASE_PATTERN);
-            if top_level {
-                let at = Span::new(self.file, TextRange::empty(t.text_range().start()));
-                self.out.push(
-                    Diagnostic::error(messages::USE_OF_UNDERSCORE_NOT_ALLOWED_NON_VARIABLE).at(at),
-                );
+        let start = t.text_range().start();
+        let at = Span::new(self.file, TextRange::empty(start));
+        let Some(parent) = t.parent() else {
+            return;
+        };
+        let above = parent.parent();
+        if parent.kind() == MATCH_ALL_PATTERN {
+            if self.case_underscore_rejected() {
+                if above.is_some_and(|p| p.kind() == CASE_PATTERN) {
+                    self.out.push(
+                        Diagnostic::error(messages::USE_OF_UNDERSCORE_NOT_ALLOWED_NON_VARIABLE)
+                            .at(at),
+                    );
+                }
+            } else if self.source >= 9 {
+                let pos = std::iter::successors(t.next_token(), |x| x.next_token())
+                    .find(|x| !x.kind().is_trivia())
+                    .map_or(t.text_range().end(), |x| x.text_range().start());
+                self.report(Feature::UnnamedVariables, pos);
             }
             return;
         }
         if self.source < 9 {
+            self.out
+                .push(Diagnostic::warning(messages::UNDERSCORE_AS_IDENTIFIER_WARNING).at(at));
             return;
         }
-        let named = t.parent().is_some_and(|p| {
-            matches!(
-                p.kind(),
-                VARIABLE_DECLARATOR
-                    | TYPE_PATTERN
-                    | MATCH_ALL_PATTERN
-                    | PARAMETER
-                    | CATCH_PARAMETER
-                    | LAMBDA_PARAMETERS
-                    | LAMBDA_EXPR
-            )
-        });
-        if named {
-            let pos = if t.parent().is_some_and(|p| p.kind() == MATCH_ALL_PATTERN) {
-                std::iter::successors(t.next_token(), |x| x.next_token())
-                    .find(|x| !x.kind().is_trivia())
-                    .map_or(t.text_range().end(), |x| x.text_range().start())
-            } else {
-                t.text_range().start()
-            };
-            self.report(Feature::UnnamedVariables, pos);
+        if !Feature::UnnamedVariables.allowed_in(self.source) {
+            self.out
+                .push(Diagnostic::error(messages::UNDERSCORE_AS_IDENTIFIER).at(at));
+            return;
         }
+        let at = Span::new(self.file, t.text_range());
+        let above_kind = above.as_ref().map(|p| p.kind());
+        match parent.kind() {
+            CLASS_DECL | INTERFACE_DECL | ENUM_DECL | RECORD_DECL | ANNOTATION_TYPE_DECL
+            | TYPE_PARAMETER | PACKAGE_DECL => self.ecj_identifier_expected(at),
+            METHOD_DECL => {
+                self.ecj_identifier_expected(at);
+                let void = parent.children().any(|c| c.kind() == VOID_TYPE);
+                self.out.push(if void {
+                    Diagnostic::error(messages::VOID_VARIABLE_TYPE)
+                        .arg("_")
+                        .at(at)
+                } else {
+                    Diagnostic::error(messages::USE_OF_UNDERSCORE_NOT_ALLOWED_NON_VARIABLE).at(at)
+                });
+            }
+            NAME if above_kind == Some(PACKAGE_DECL) => self.ecj_identifier_expected(at),
+            ENUM_CONSTANT => self.out.push(
+                Diagnostic::error(messages::USE_OF_UNDERSCORE_NOT_ALLOWED_WITH_BRACKETS).at(at),
+            ),
+            VARIABLE_DECLARATOR if above_kind == Some(FIELD_DECL) => self.out.push(
+                Diagnostic::error(messages::USE_OF_UNDERSCORE_NOT_ALLOWED_NON_VARIABLE).at(at),
+            ),
+            RECORD_COMPONENT => self.out.push(
+                Diagnostic::error(messages::USE_OF_UNDERSCORE_NOT_ALLOWED_NON_VARIABLE).at(at),
+            ),
+            PARAMETER
+                if above_kind != Some(LAMBDA_PARAMETERS)
+                    && above
+                        .and_then(|l| l.parent())
+                        .is_none_or(|l| l.kind() != LAMBDA_EXPR) =>
+            {
+                self.out.push(
+                    Diagnostic::error(messages::USE_OF_UNDERSCORE_NOT_ALLOWED_NON_VARIABLE).at(at),
+                )
+            }
+            _ => {}
+        }
+    }
+
+    fn ecj_identifier_expected(&mut self, at: Span) {
+        self.out.push(
+            Diagnostic::error(merapi_syntax::messages::EXPECTED)
+                .arg("Identifier")
+                .arg("`_`")
+                .arg("_")
+                .arg("Identifier")
+                .at(at),
+        );
     }
 
     fn underscore(&mut self, t: &SyntaxToken) {
@@ -510,8 +551,7 @@ impl Scan {
     }
 
     fn token_wanted(&self, kind: u16) -> bool {
-        (kind == TEXT_BLOCK as u16 && self.want_text_block)
-            || (kind == UNDERSCORE as u16 && self.want_underscore)
+        (kind == TEXT_BLOCK as u16 && self.want_text_block) || kind == UNDERSCORE as u16
     }
 
     fn node_wanted(&self, g: &rowan::GreenNodeData, kind: merapi_syntax::SyntaxKind) -> bool {
@@ -1311,12 +1351,6 @@ fn first_token_pos(n: &SyntaxNode) -> TextSize {
 }
 
 pub fn source_diagnostics(file: FileId, root: &SyntaxNode, lang: Lang) -> Vec<Diagnostic> {
-    let want_underscore = if lang.ecj {
-        (lang.source >= 9 && lang.needs_check(Feature::UnnamedVariables))
-            || (lang.javac >= 28 && Feature::UnnamedVariables.allowed_in(lang.source))
-    } else {
-        true
-    };
     let mut scan = Scan {
         file,
         source: lang.source,
@@ -1325,7 +1359,6 @@ pub fn source_diagnostics(file: FileId, root: &SyntaxNode, lang: Lang) -> Vec<Di
         stack: vec![(root.kind(), 0)],
         reds: vec![Some(root.clone())],
         want_text_block: lang.needs_check(Feature::TextBlocks),
-        want_underscore,
         check_value_names: lang.javac >= 28 && !lang.value_classes() && !lang.ecj,
         check_switch_expr: lang.needs_check(Feature::SwitchExpressions),
         check_module_import: lang.needs_check(Feature::ModuleImports),

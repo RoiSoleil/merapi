@@ -346,7 +346,7 @@ pub(crate) fn annotation(p: &mut Parser<'_>) -> CompletedMarker {
 }
 
 pub(crate) fn is_record_keyword_start(p: &Parser<'_>) -> bool {
-    if !p.at_ckw(RECORD_KW) || !p.nth_at(1, IDENT) {
+    if !p.at_ckw(RECORD_KW) || !p.nth_at(1, IDENT) && !(p.ecj && p.nth_at(1, UNDERSCORE)) {
         return false;
     }
     if !p.ecj {

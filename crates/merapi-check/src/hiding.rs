@@ -261,6 +261,9 @@ fn check_params(
             continue;
         };
         let name = ast::token_name(&tok);
+        if name == "_" && cx.sources.options.source >= 22 {
+            continue;
+        }
         let hidden = match cx.scope.lookup_type_in_scope(&name, decl) {
             Lookup::Found(c) if implicit_class(cx.sources, c) => continue,
             Lookup::Found(c) => short.short_class(c),
@@ -715,7 +718,8 @@ pub(crate) fn check_local_type_hiding(cx: &ClassCx<'_>) {
         Symbol::intern(&name),
     );
     let at = Span::new(cx.file, name_tok.text_range());
-    let warn = cx.sources.options.ecj.type_hiding;
+    let unnamed = name == "_" && cx.sources.options.source >= 22;
+    let warn = cx.sources.options.ecj.type_hiding && !unnamed;
     let short = Short(cx.model);
     let enclosing = |cx: &ClassCx<'_>| {
         cx.sources.ecj_warn(

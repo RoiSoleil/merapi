@@ -480,3 +480,290 @@ class P1 { @Target(ElementType.TYPE_USE) @interface A {} @interface B {} record 
         )],
     );
 }
+
+#[test]
+fn underscore_as_a_name_like_ecj() {
+    exact(
+        "25",
+        r#"class _ { }
+"#,
+        &[(
+            1,
+            7,
+            r#"_"#,
+            r#"Syntax error on token "_", Identifier expected"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"interface _ { }
+"#,
+        &[(
+            1,
+            11,
+            r#"_"#,
+            r#"Syntax error on token "_", Identifier expected"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"enum _ { A }
+"#,
+        &[(
+            1,
+            6,
+            r#"_"#,
+            r#"Syntax error on token "_", Identifier expected"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"record _(int a) { }
+"#,
+        &[(
+            1,
+            8,
+            r#"_"#,
+            r#"Syntax error on token "_", Identifier expected"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"@interface _ { }
+"#,
+        &[(
+            1,
+            12,
+            r#"_"#,
+            r#"Syntax error on token "_", Identifier expected"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class U6 { class _ { } void m() { class _ { } } }
+"#,
+        &[
+            (
+                1,
+                18,
+                r#"_"#,
+                r#"Syntax error on token "_", Identifier expected"#,
+            ),
+            (
+                1,
+                41,
+                r#"_"#,
+                r#"Syntax error on token "_", Identifier expected"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class U7<_> { <_> void m() { } }
+"#,
+        &[
+            (
+                1,
+                10,
+                r#"_"#,
+                r#"Syntax error on token "_", Identifier expected"#,
+            ),
+            (
+                1,
+                16,
+                r#"_"#,
+                r#"Syntax error on token "_", Identifier expected"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"package a._; class UB { }
+"#,
+        &[(
+            1,
+            11,
+            r#"_"#,
+            r#"Syntax error on token "_", Identifier expected"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"enum UD { _ }
+"#,
+        &[(
+            1,
+            11,
+            r#"_"#,
+            r#"Syntax error on token "_", delete this token"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"record V2(int _) { }
+"#,
+        &[(
+            1,
+            15,
+            r#"_"#,
+            r#"As of release 22, '_' is only allowed to declare unnamed patterns, local variables, exception parameters or lambda parameters"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class V6 { void _() { } }
+"#,
+        &[
+            (
+                1,
+                17,
+                r#"_"#,
+                r#"Syntax error on token "_", Identifier expected"#,
+            ),
+            (
+                1,
+                17,
+                r#"_"#,
+                r#"void is an invalid type for the variable _"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"interface V8 { int _(); }
+"#,
+        &[
+            (
+                1,
+                20,
+                r#"_"#,
+                r#"Syntax error on token "_", Identifier expected"#,
+            ),
+            (
+                1,
+                20,
+                r#"_"#,
+                r#"As of release 22, '_' is only allowed to declare unnamed patterns, local variables, exception parameters or lambda parameters"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"@interface V9 { int _(); }
+"#,
+        &[
+            (
+                1,
+                21,
+                r#"_"#,
+                r#"Syntax error on token "_", Identifier expected"#,
+            ),
+            (
+                1,
+                21,
+                r#"_"#,
+                r#"As of release 22, '_' is only allowed to declare unnamed patterns, local variables, exception parameters or lambda parameters"#,
+            ),
+        ],
+    );
+    exact(
+        "21",
+        r#"class _ { }
+"#,
+        &[(
+            1,
+            7,
+            r#"_"#,
+            r#"'_' is a keyword from source level 9 onwards, cannot be used as identifier"#,
+        )],
+    );
+    exact(
+        "21",
+        r#"class U7<_> { <_> void m() { } }
+"#,
+        &[
+            (
+                1,
+                10,
+                r#"_"#,
+                r#"'_' is a keyword from source level 9 onwards, cannot be used as identifier"#,
+            ),
+            (
+                1,
+                16,
+                r#"_"#,
+                r#"'_' is a keyword from source level 9 onwards, cannot be used as identifier"#,
+            ),
+        ],
+    );
+    exact(
+        "21",
+        r#"record V2(int _) { }
+"#,
+        &[(
+            1,
+            15,
+            r#"_"#,
+            r#"'_' is a keyword from source level 9 onwards, cannot be used as identifier"#,
+        )],
+    );
+    exact(
+        "21",
+        r#"class V6 { void _() { } }
+"#,
+        &[(
+            1,
+            17,
+            r#"_"#,
+            r#"'_' is a keyword from source level 9 onwards, cannot be used as identifier"#,
+        )],
+    );
+    exact(
+        "21",
+        r#"interface V8 { int _(); }
+"#,
+        &[(
+            1,
+            20,
+            r#"_"#,
+            r#"'_' is a keyword from source level 9 onwards, cannot be used as identifier"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class V { int _; V(int _) { } void m(String _, int... _) { } interface I { int _ = 1; } }
+"#,
+        &[
+            (
+                1,
+                15,
+                r#"_"#,
+                r#"As of release 22, '_' is only allowed to declare unnamed patterns, local variables, exception parameters or lambda parameters"#,
+            ),
+            (
+                1,
+                24,
+                r#"_"#,
+                r#"As of release 22, '_' is only allowed to declare unnamed patterns, local variables, exception parameters or lambda parameters"#,
+            ),
+            (
+                1,
+                45,
+                r#"_"#,
+                r#"As of release 22, '_' is only allowed to declare unnamed patterns, local variables, exception parameters or lambda parameters"#,
+            ),
+            (
+                1,
+                55,
+                r#"_"#,
+                r#"As of release 22, '_' is only allowed to declare unnamed patterns, local variables, exception parameters or lambda parameters"#,
+            ),
+            (
+                1,
+                80,
+                r#"_"#,
+                r#"As of release 22, '_' is only allowed to declare unnamed patterns, local variables, exception parameters or lambda parameters"#,
+            ),
+        ],
+    );
+}
