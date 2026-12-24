@@ -1610,6 +1610,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let pos = start(node);
         let mut iterable_mode = false;
+        let iterable = match self.syms().ecj {
+            true => crate::resolve::array_bounded_site(iterable),
+            false => iterable,
+        };
         let component = match &iterable.ty {
             Type::Array(c) => Some((**c).clone()),
             Type::Error => None,
@@ -4029,6 +4033,16 @@ fn mentions_captured(t: &Type) -> bool {
 
 impl Attr<'_, '_> {
     pub fn upward(&self, t: &Type) -> Type {
+        if self.syms().ecj
+            && let Type::Captured(c) = t
+            && matches!(c.upper(), Type::Array(_))
+        {
+            return self.syms().object_type();
+        }
+        self.upward_type(t)
+    }
+
+    pub(crate) fn upward_type(&self, t: &Type) -> Type {
         self.upward_depth(t, &mut Vec::new())
     }
 

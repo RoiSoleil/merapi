@@ -2635,6 +2635,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                             ) =>
                             {
                                 if name == "clone"
+                                    && !self.syms().ecj
                                     && args_node.as_ref().is_none_or(|a| a.args().next().is_none())
                                 {
                                     let array = crate::resolve::array_bounded_site(v);
@@ -3043,6 +3044,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                         _ => Some(site_ty.clone()),
                     };
                     self.ecj_method_not_visible(cand, receiver.as_ref(), &name, &name_tok);
+                    if let Some(Type::Captured(c)) = &receiver
+                        && matches!(c.upper(), Type::Array(_))
+                    {
+                        return Expr::new(ExprKind::Error, self.syms().object_type(), pos);
+                    }
                     return Expr::error(pos);
                 }
                 if key == messages::NOT_DEF_ACCESS_CLASS_INTF

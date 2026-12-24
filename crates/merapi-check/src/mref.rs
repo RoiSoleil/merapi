@@ -1370,7 +1370,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         while matches!(array_site, Type::TypeVar(_) | Type::Captured(_)) {
             array_site = mt.upper_bound(&array_site);
         }
+        let site = match (&array_site, &site) {
+            (Type::Array(_), Type::Captured(_)) if self.syms().ecj => self.syms().object_type(),
+            _ => site,
+        };
         if name == "clone"
+            && !(self.syms().ecj && !matches!(site, Type::Array(_)))
             && let Type::Array(_) = array_site
         {
             let site = array_site;
@@ -2934,11 +2939,14 @@ impl<'a, 'c> Attr<'a, 'c> {
     fn ecj_dangling_text(&self, q: &Qual, name: &str, desc: &MethodType) -> String {
         let ty = q.ty();
         let short = crate::unused::Short(self.model());
-        let site = self
-            .types()
-            .erasure(ty)
-            .class_id()
-            .map_or_else(|| short.short_type(ty), |c| self.ecj_site_name(ty, c));
+        let site = match ty {
+            Type::Captured(c) if matches!(c.upper(), Type::Array(_)) => self.ecj_captured_type(ty),
+            _ => self
+                .types()
+                .erasure(ty)
+                .class_id()
+                .map_or_else(|| short.short_type(ty), |c| self.ecj_site_name(ty, c)),
+        };
         let params = self
             .ecj_decl_descriptor_params(desc)
             .unwrap_or_else(|| desc.params.to_vec());

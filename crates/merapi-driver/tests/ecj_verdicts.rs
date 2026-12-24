@@ -1874,3 +1874,144 @@ fn compound_assignments_like_ecj() {
         )],
     );
 }
+
+#[test]
+fn members_of_captured_arrays_like_ecj() {
+    exact(
+        "25",
+        r#"class X { interface B<T extends int[]> { T get(); } void m(java.util.List<? extends int[]> l) throws Throwable { Object o = l.get(0).clone(); } }
+"#,
+        &[
+            (
+                1,
+                33,
+                r#"int[]"#,
+                r#"The array type int[] cannot be used as a type parameter bound"#,
+            ),
+            (
+                1,
+                134,
+                r#"clone"#,
+                r#"The method clone() from the type Object is not visible"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class X { interface B<T extends int[]> { T get(); } void m(java.util.List<? extends int[]> l) throws Throwable { Object o = l.get(0).length; } }
+"#,
+        &[(
+            1,
+            33,
+            r#"int[]"#,
+            r#"The array type int[] cannot be used as a type parameter bound"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class X { interface B<T extends int[]> { T get(); } void m(java.util.List<? extends int[]> l) throws Throwable { Object o = l.get(0).hashCode(); } }
+"#,
+        &[(
+            1,
+            33,
+            r#"int[]"#,
+            r#"The array type int[] cannot be used as a type parameter bound"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class X { interface B<T extends String[]> { T get(); } void m(B<?> l) throws Throwable { Object o = l.get().clone(); } }
+"#,
+        &[
+            (
+                1,
+                33,
+                r#"String[]"#,
+                r#"The array type String[] cannot be used as a type parameter bound"#,
+            ),
+            (
+                1,
+                109,
+                r#"clone"#,
+                r#"The method clone() from the type Object is not visible"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class X { interface B<T extends int[]> { T get(); } void m(java.util.List<? extends int[]> l) throws Throwable { for (var v : l) { Object o = v.length; } } }
+"#,
+        &[
+            (
+                1,
+                33,
+                r#"int[]"#,
+                r#"The array type int[] cannot be used as a type parameter bound"#,
+            ),
+            (
+                1,
+                145,
+                r#"length"#,
+                r#"length cannot be resolved or is not a field"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class X { interface B<T extends String[]> { T get(); } void m(java.util.List<? extends String[]> l) throws Throwable { var v = l.get(0); Object o = v.clone(); } }
+"#,
+        &[
+            (
+                1,
+                33,
+                r#"String[]"#,
+                r#"The array type String[] cannot be used as a type parameter bound"#,
+            ),
+            (
+                1,
+                151,
+                r#"clone"#,
+                r#"The method clone() from the type Object is not visible"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class X { void m(java.util.List<? extends int[]> l) { java.util.function.Supplier<Object> s = l.get(0)::clone; java.util.function.Supplier<Object> t = l.get(0)::hashCode; } }
+"#,
+        &[(
+            1,
+            95,
+            r#"l.get(0)::clone"#,
+            r#"The type capture#1-of ? extends int[] does not define clone() that is applicable here"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class X { void m(java.util.List<? extends int[]> l) { for (int e : l.get(0)) { } int[] a = l.get(0); a.clone(); l.stream().map(int[]::clone).count(); } }
+"#,
+        &[],
+    );
+}
+
+#[test]
+fn record_patterns_of_captured_arrays_are_accepted() {
+    exact(
+        "25",
+        r#"class T { record G<X>(X x){} static int m(G<? extends int[]> g){ if(g instanceof G(var y)) { for(int i:y) return i; } return 0; } public static void main(String[] a){ System.out.println(m(new G<>(new int[]{7}))); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class T { record G<X>(X x){} static int m(G<? extends int[]> g){ return switch(g){ case G(var y)->y.length; }; } public static void main(String[] a){ System.out.println(m(new G<>(new int[]{7}))); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class T { record G<X>(X x){} static <Q> int m(G<? extends Q[]> g){ return switch(g){ case G(var y)->y.length; }; } public static void main(String[] a){ System.out.println(m(new G<>(new String[]{"7"}))); } }
+"#,
+        &[],
+    );
+}

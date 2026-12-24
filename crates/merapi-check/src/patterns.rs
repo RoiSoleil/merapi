@@ -1304,7 +1304,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         .iter()
                         .map(|rc| {
                             let mty = self.types().member_type(&site, r, &rc.ty);
-                            (rc.name, rc.descriptor, self.upward(&mty))
+                            (rc.name, rc.descriptor, self.upward_type(&mty))
                         })
                         .collect()
                 })
