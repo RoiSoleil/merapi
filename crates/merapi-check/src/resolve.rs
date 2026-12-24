@@ -1230,6 +1230,7 @@ impl Attr<'_, '_> {
             } else {
                 (None, constant)
             };
+            let start = receiver.start();
             let mut e = Expr::new(
                 ExprKind::Field {
                     receiver: Box::new(receiver),
@@ -1240,6 +1241,7 @@ impl Attr<'_, '_> {
                 ty,
                 pos,
             );
+            e.set_start(start);
             e.constant = constant;
             e
         }

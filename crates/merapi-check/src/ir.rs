@@ -500,6 +500,10 @@ impl Expr {
         }
     }
 
+    pub fn is_parenthesized(&self) -> bool {
+        self.literal && self.is_retyped()
+    }
+
     fn start_before_casts(&self) -> Option<TextSize> {
         let mut e = self;
         loop {
@@ -507,7 +511,7 @@ impl Expr {
                 ExprKind::CheckCast(inner) if inner.start() <= e.start() => inner,
                 _ => match e.leading() {
                     Some(inner) if inner.start() == e.start() => inner,
-                    _ => return (!(e.literal && e.is_retyped())).then(|| e.start()),
+                    _ => return (!e.is_parenthesized()).then(|| e.start()),
                 },
             };
             e = inner;

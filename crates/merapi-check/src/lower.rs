@@ -128,6 +128,7 @@ struct Ctx<'c> {
     frame: u32,
     outer_param: Option<LocalId>,
     captured_params: &'c [(u32, LocalId, LocalId)],
+    locals: &'c [LocalVar],
     units: &'c [ClassUnit],
 }
 
@@ -258,6 +259,7 @@ struct Alias {
 
 struct Rewriter<'a> {
     in_lambda: u32,
+    lambda_locals: (u32, u32),
     lambda_extras: Vec<Vec<LocalId>>,
     alias_base: u32,
     aliases: Vec<Alias>,
@@ -742,6 +744,217 @@ impl Rewriter<'_> {
             .map(|(class, owner, target)| (class, owner, target, true))
     }
 
+    fn temporary(&mut self, ctx: &Ctx<'_>, ty: Type, pos: TextSize) -> LocalId {
+        let tmp = LocalId(self.alias_base + self.aliases.len() as u32);
+        self.aliases.push(Alias {
+            frame: ctx.frame,
+            local: LocalId(u32::MAX),
+            name: Symbol::intern("tmp"),
+            ty: ty.clone(),
+            proxy: Expr::new(ExprKind::Local(tmp), ty, pos),
+        });
+        for extra in &mut self.lambda_extras {
+            extra.push(tmp);
+        }
+        tmp
+    }
+
+    fn is_final_local(&self, ctx: &Ctx<'_>, e: &Expr) -> bool {
+        let captured_param = self.lambdas_before_lower && self.in_lambda > 0;
+        match &e.kind {
+            ExprKind::Local(id) => {
+                let (first, last) = self.lambda_locals;
+                id.0 >= self.alias_base
+                    || ctx.locals[id.index()].is_final
+                    || captured_param && !(first..last).contains(&id.0)
+            }
+            ExprKind::Captured { frame, local, .. } => {
+                captured_param
+                    || ctx.units.iter().any(|u| {
+                        u.methods
+                            .iter()
+                            .map(|m| (m.frame, &m.locals))
+                            .chain(u.initializers.iter().map(|i| match i {
+                                Initializer::Field { frame, locals, .. }
+                                | Initializer::Block { frame, locals, .. } => (*frame, locals),
+                            }))
+                            .any(|(f, locals)| {
+                                f == *frame && locals.get(local.index()).is_some_and(|v| v.is_final)
+                            })
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    fn abstract_rvalue(
+        &mut self,
+        ctx: &Ctx<'_>,
+        e: &mut Expr,
+        pos: TextSize,
+        stmts: &mut Vec<Stmt>,
+    ) {
+        let literal = match &e.kind {
+            ExprKind::Convert { expr, .. } => expr,
+            _ => &*e,
+        };
+        if matches!(literal.kind, ExprKind::Const)
+            || matches!(e.kind, ExprKind::This | ExprKind::OuterThis { .. })
+            || self.is_final_local(ctx, e)
+        {
+            return;
+        }
+        let ty = e.ty.clone();
+        let tmp = self.temporary(ctx, ty.clone(), pos);
+        let value = std::mem::replace(e, Expr::new(ExprKind::Local(tmp), ty, pos));
+        stmts.push(Stmt {
+            kind: StmtKind::Local {
+                local: tmp,
+                init: Some(value),
+            },
+            pos,
+        });
+    }
+
+    fn abstract_boxed_update(&mut self, ctx: &Ctx<'_>, e: &mut Expr) -> bool {
+        let (ExprKind::CompoundAssign { target, .. } | ExprKind::IncDec { target, .. }) = &e.kind
+        else {
+            return false;
+        };
+        if e.ty.is_primitive()
+            || matches!(
+                e.kind,
+                ExprKind::CompoundAssign {
+                    operand: Operand::String,
+                    ..
+                }
+            )
+            || target.ty.is_primitive()
+            || self.qualified_super_target(target).is_some()
+        {
+            return false;
+        }
+        let Some(field_prim) = unboxed_prim(self.model, &e.ty) else {
+            return false;
+        };
+        let cast = erase(self.model, &target.ty) != erase(self.model, &e.ty);
+        let pos = if cast && matches!(e.kind, ExprKind::IncDec { .. }) && !target.is_parenthesized()
+        {
+            target.pos
+        } else {
+            target.start()
+        };
+        let operator = e.pos;
+        let boxed = e.ty.clone();
+        let int = Type::Primitive(PrimitiveType::Int);
+        let (mut target, op, promoted, value, postfix) =
+            match std::mem::replace(&mut e.kind, ExprKind::Null) {
+                ExprKind::CompoundAssign {
+                    op,
+                    operand: Operand::Prim(p),
+                    target,
+                    value,
+                    ..
+                } => (*target, op, p, *value, false),
+                ExprKind::IncDec {
+                    target,
+                    increment,
+                    prefix,
+                    operand,
+                } => {
+                    let promoted = crate::types::binary_promote(operand, PrimitiveType::Int);
+                    let one = crate::attr::convert_prim(
+                        Expr::constant(Const::Int(1), int, pos),
+                        PrimitiveType::Int,
+                        promoted,
+                    );
+                    let op = if increment {
+                        BinaryOp::Add
+                    } else {
+                        BinaryOp::Sub
+                    };
+                    (*target, op, promoted, one, !prefix)
+                }
+                _ => unreachable!(),
+            };
+        let mut stmts = Vec::new();
+        match &mut target.kind {
+            ExprKind::Field { receiver, .. }
+            | ExprKind::Seq {
+                first: receiver, ..
+            } => self.abstract_rvalue(ctx, receiver, pos, &mut stmts),
+            ExprKind::ArrayElement { array, index } => {
+                self.abstract_rvalue(ctx, array, pos, &mut stmts);
+                self.abstract_rvalue(ctx, index, pos, &mut stmts);
+            }
+            _ => {}
+        }
+        let at = |mut target: Expr, order: u32| {
+            let at = operator + TextSize::from(order);
+            match &mut target.kind {
+                ExprKind::Field { .. } | ExprKind::StaticField { .. } => target.pos = at,
+                ExprKind::Seq { then, .. } => {
+                    then.pos = at;
+                    target.pos = pos;
+                }
+                _ => target.pos = pos,
+            }
+            target.set_start(pos);
+            target
+        };
+        let first = u32::from(postfix);
+        let old_read = at(target.clone(), 0);
+        let mut read = at(target.clone(), first + 1);
+        let target = at(target, first);
+        if cast {
+            read = Expr::new(ExprKind::CheckCast(Box::new(read)), boxed.clone(), pos);
+        }
+        let old = postfix.then(|| {
+            let tmp = self.temporary(ctx, boxed.clone(), pos);
+            stmts.push(Stmt {
+                kind: StmtKind::Local {
+                    local: tmp,
+                    init: Some(if cast {
+                        Expr::new(ExprKind::CheckCast(Box::new(old_read)), boxed.clone(), pos)
+                    } else {
+                        old_read
+                    }),
+                },
+                pos,
+            });
+            tmp
+        });
+        let mut result = self.boxed_assign(
+            boxed.clone(),
+            target,
+            read,
+            op,
+            promoted,
+            field_prim,
+            value,
+            pos,
+        );
+        result.pos = operator + TextSize::from(first);
+        if let Some(tmp) = old {
+            stmts.push(Stmt {
+                kind: StmtKind::Expr(result),
+                pos,
+            });
+            result = Expr::new(ExprKind::Local(tmp), boxed, pos);
+        }
+        e.pos = if stmts.is_empty() { result.pos } else { pos };
+        e.kind = if stmts.is_empty() {
+            result.kind
+        } else {
+            ExprKind::Let {
+                stmts,
+                expr: Box::new(result),
+            }
+        };
+        e.set_start(pos);
+        true
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn boxed_qualified_assign(
         &self,
@@ -754,6 +967,21 @@ impl Rewriter<'_> {
         pos: TextSize,
     ) -> Expr {
         let read = target.clone();
+        self.boxed_assign(boxed_ty, target, read, op, promoted, field_prim, value, pos)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn boxed_assign(
+        &self,
+        boxed_ty: Type,
+        target: Expr,
+        read: Expr,
+        op: BinaryOp,
+        promoted: PrimitiveType,
+        field_prim: PrimitiveType,
+        value: Expr,
+        pos: TextSize,
+    ) -> Expr {
         let unboxed = Expr::new(
             ExprKind::Unbox {
                 expr: Box::new(read),
@@ -1306,6 +1534,10 @@ impl Rewriter<'_> {
             ExprKind::CompoundAssign { .. } | ExprKind::IncDec { .. }
         ) {
             self.prepare_update(ctx, e);
+            if self.abstract_boxed_update(ctx, e) {
+                self.expr(ctx, e);
+                return;
+            }
         }
         let boxed_write = match &e.kind {
             ExprKind::CompoundAssign {
@@ -1805,7 +2037,9 @@ impl Rewriter<'_> {
             ExprKind::Lambda(l) => {
                 self.in_lambda += 1;
                 self.lambda_extras.push(Vec::new());
+                let enclosing = std::mem::replace(&mut self.lambda_locals, l.locals);
                 self.stmts(ctx, &mut l.body.stmts);
+                self.lambda_locals = enclosing;
                 if let Some(extra) = self.lambda_extras.pop()
                     && !extra.is_empty()
                 {
@@ -2221,6 +2455,7 @@ pub fn lower_nest(
         .collect();
     let mut rw = Rewriter {
         in_lambda: 0,
+        lambda_locals: (0, 0),
         lambda_extras: Vec::new(),
         alias_base: 0,
         aliases: Vec::new(),
@@ -2310,13 +2545,14 @@ pub fn lower_nest(
         for (ii, init) in initializers.iter_mut().enumerate() {
             let (frame, locals) = match init {
                 Initializer::Field { frame, locals, .. }
-                | Initializer::Block { frame, locals, .. } => (*frame, locals),
+                | Initializer::Block { frame, locals, .. } => (*frame, std::mem::take(locals)),
             };
             let ctx = Ctx {
                 class: c,
                 frame,
                 outer_param: None,
                 captured_params: &[],
+                locals: &locals,
                 units,
             };
             rw.alias_base = locals.len() as u32;
@@ -2325,9 +2561,11 @@ pub fn lower_nest(
                 Initializer::Field { value, .. } => rw.expr(&ctx, value),
                 Initializer::Block { body, .. } => rw.stmts(&ctx, &mut body.stmts),
             }
+            let kept = locals;
             let locals = match init {
                 Initializer::Field { locals, .. } | Initializer::Block { locals, .. } => locals,
             };
+            *locals = kept;
             for a in std::mem::take(&mut rw.aliases) {
                 let id = LocalId(locals.len() as u32);
                 locals.push(LocalVar {
@@ -2335,7 +2573,7 @@ pub fn lower_nest(
                     ty: a.ty,
                     pos: decl_pos,
                     synthetic: true,
-                    is_final: true,
+                    is_final: a.local != LocalId(u32::MAX),
                     kind: VarKind::Local,
                     annos: Vec::new(),
                     decl_annos: Vec::new(),
@@ -2354,6 +2592,7 @@ pub fn lower_nest(
                 frame: m.frame,
                 outer_param,
                 captured_params: cps,
+                locals: &m.locals,
                 units,
             };
             rw.alias_base = m.locals.len() as u32;
@@ -2378,7 +2617,7 @@ pub fn lower_nest(
                     ty: a.ty,
                     pos: m.pos,
                     synthetic: true,
-                    is_final: true,
+                    is_final: a.local != LocalId(u32::MAX),
                     kind: VarKind::Local,
                     annos: Vec::new(),
                     decl_annos: Vec::new(),
