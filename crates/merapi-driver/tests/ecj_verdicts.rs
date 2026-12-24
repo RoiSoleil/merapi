@@ -2453,3 +2453,43 @@ fn references_to_methods_of_intersections_like_ecj() {
         &[],
     );
 }
+
+#[test]
+fn annotated_type_parameters_before_14_like_ecj() {
+    exact(
+        "8",
+        r#"import java.lang.annotation.*; @interface A { } class C<@A T> { <@A U> void m() { } }
+"#,
+        &[],
+    );
+    exact(
+        "8",
+        r#"import java.lang.annotation.*; @Target(ElementType.TYPE) @interface A { } class C<@A T> { }
+"#,
+        &[(
+            1,
+            83,
+            r#"@A"#,
+            r#"The annotation @A is disallowed for this location"#,
+        )],
+    );
+    exact(
+        "8",
+        r#"import java.lang.annotation.*; @interface A { } class C<T> { C<@A String> c; <U> void m() { Object o = (@A String) null; } }
+"#,
+        &[
+            (
+                1,
+                64,
+                r#"@A"#,
+                r#"Annotation types that do not specify explicit target element types cannot be applied here"#,
+            ),
+            (
+                1,
+                105,
+                r#"@A"#,
+                r#"Annotation types that do not specify explicit target element types cannot be applied here"#,
+            ),
+        ],
+    );
+}

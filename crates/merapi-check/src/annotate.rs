@@ -1756,7 +1756,7 @@ impl Attr<'_, '_> {
             Some(t) => t.iter().any(|n| {
                 n.as_str() == "TYPE_USE" || (type_param && n.as_str() == "TYPE_PARAMETER")
             }),
-            None => type_param && self.cx.sources.options.source >= 14,
+            None => type_param && (self.syms().ecj || self.cx.sources.options.source >= 14),
         };
         if !ok {
             let suppressed = a.syntax().parent().is_some_and(|p| {
