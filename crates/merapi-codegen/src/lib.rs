@@ -433,6 +433,7 @@ fn generate_class(
                     std::mem::take(&mut bsms),
                     &mut synth_refs,
                 );
+                g.erased_params = m.flags.contains(Flags::SYNTHETIC);
                 g.enter_table(&m.locals);
                 for &p in &m.params {
                     g.param(p);

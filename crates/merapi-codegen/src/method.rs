@@ -234,6 +234,7 @@ pub struct MethodGen<'a, 'u> {
     cache: &'a mut ResolveCache,
     refs: crate::classrefs::ClassRefs<'a, 'u>,
     pub uses_indy: bool,
+    pub erased_params: bool,
     pub member_refs: FxHashMap<(MemberRef, bool), u16>,
     pub const_refs: crate::classrefs::ConstRefs,
     code: CodeBuilder,
@@ -930,6 +931,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             cache,
             refs: crate::classrefs::ClassRefs::new(model, unit, opts),
             uses_indy: false,
+            erased_params: false,
             member_refs,
             const_refs,
             code: {
@@ -1241,8 +1243,14 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.code.new_label()
             };
             let descriptor = var.ty.descriptor(model);
-            let signature = merapi_check::needs_signature(&var.ty).then(|| var.ty.signature(model));
             let name = var.name;
+            let erased = var.kind == VarKind::Param
+                && (self.erased_params
+                    || name.as_str().starts_with("this$")
+                    || name.as_str().starts_with("val$"));
+            let signature = (merapi_check::needs_signature(&var.ty)
+                || !erased && model.has_generic_local(&var.ty))
+            .then(|| var.ty.signature(model));
             if let Some(scope) = self.scopes.last_mut() {
                 scope.push(OpenVar {
                     slot,

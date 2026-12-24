@@ -5318,6 +5318,13 @@ impl Sources {
         } else {
             0
         };
+        let in_local = class.kind != NestKind::Top
+            && (class.kind != NestKind::Member || self.inside_local(index));
+        if in_local && self.generic_local(index) {
+            class_flags |= Flags::GENERIC_LOCAL.0;
+            flags = Flags(class_flags);
+        }
+        let needs = |t: &Type| needs_signature(t) || in_local && self.generic_local_type(t);
         if is_record {
             class_flags |= Flags::FINAL.0 | Flags::RECORD.0;
             flags = Flags(class_flags);
@@ -5392,7 +5399,7 @@ impl Sources {
                             | strict_fields
                             | component_deprecation.get(i).copied().unwrap_or(0),
                     ),
-                    generic_signature: needs_signature(ty),
+                    generic_signature: needs(ty),
                     ty: ty.clone(),
                     constant: None,
                     annotation_types: Box::new([]),
@@ -5466,7 +5473,7 @@ impl Sources {
                 ret: Type::Void,
                 throws: Box::new([]),
                 parameters: parameters.into_boxed_slice(),
-                generic_signature: component_types.iter().any(needs_signature),
+                generic_signature: component_types.iter().any(needs),
                 signature_throws: false,
                 identity_params: 0,
                 annotation_types: Box::new([]),
@@ -5715,7 +5722,7 @@ impl Sources {
                                 name,
                                 descriptor: Symbol::intern(&ty.descriptor(&lcx)),
                                 flags: Flags(fflags),
-                                generic_signature: needs_signature(&ty),
+                                generic_signature: needs(&ty),
                                 ty,
                                 constant: None,
                                 annotation_types: Box::new([]),
@@ -5871,8 +5878,8 @@ impl Sources {
                         let signature_throws_pre = throws.iter().any(has_type_var);
                         let generic_signature_pre = !mtype_params.is_empty()
                             || signature_throws_pre
-                            || needs_signature(&ret)
-                            || params.iter().any(needs_signature);
+                            || needs(&ret)
+                            || params.iter().any(needs);
                         let mut duplicate = None;
                         if let Some(dup) =
                             self.duplicate_method(&lcx, &methods, name, &params, &mtype_params)
@@ -6139,7 +6146,7 @@ impl Sources {
                         let signature_throws = throws.iter().any(has_type_var);
                         let generic_signature = !ctype_params.is_empty()
                             || signature_throws
-                            || params.iter().any(needs_signature);
+                            || params.iter().any(needs);
                         let info = MethodInfo {
                             name,
                             descriptor: Symbol::intern(&descriptor),
@@ -6247,7 +6254,7 @@ impl Sources {
                                     | if record_varargs { Flags::VARARGS.0 } else { 0 },
                             ),
                             generic_signature: !ctype_params.is_empty()
-                                || component_types.iter().any(needs_signature),
+                                || component_types.iter().any(needs),
                             type_params: ctype_params.into_boxed_slice(),
                             params: component_types.clone().into_boxed_slice(),
                             ret: Type::Void,
@@ -6415,7 +6422,7 @@ impl Sources {
                     ret: ty.clone(),
                     throws: Box::new([]),
                     parameters: Box::new([]),
-                    generic_signature: needs_signature(ty),
+                    generic_signature: needs(ty),
                     signature_throws: false,
                     identity_params: 0,
                     annotation_types: Box::new([]),
@@ -6541,26 +6548,9 @@ impl Sources {
                 }
             }
         }
-        let local_generic = |t: &Type| {
-            t.class_id()
-                .and_then(|c| self.class_index(c))
-                .is_some_and(|i| {
-                    let c = &self.classes()[i];
-                    matches!(c.kind, NestKind::Local | NestKind::Anonymous)
-                        && c.has_outer_this
-                        && c.outer
-                            .is_some_and(|o| needs_signature(&self.source_this_type(o)))
-                })
-        };
         let class_generic = !class_params.is_empty()
-            || supers
-                .superclass
-                .as_ref()
-                .is_some_and(|t| needs_signature(t) || local_generic(t))
-            || supers
-                .interfaces
-                .iter()
-                .any(|t| needs_signature(t) || local_generic(t));
+            || supers.superclass.as_ref().is_some_and(needs)
+            || supers.interfaces.iter().any(needs);
         let record_components: Vec<RecordComponentInfo> = record
             .as_ref()
             .map(|r| {
@@ -6575,7 +6565,7 @@ impl Sources {
                         name: *n,
                         descriptor: Symbol::intern(&t.erasure(&lcx).descriptor(&lcx)),
                         ty: t.clone(),
-                        generic_signature: needs_signature(t),
+                        generic_signature: needs(t),
                     })
                     .collect()
             })
@@ -8795,6 +8785,38 @@ impl Sources {
                 .outer
                 .is_some_and(|o| self.classes()[o].node.kind == ENUM_DECL)
             && matches!(class_node_parent_kind(self, index), Some(ENUM_CONSTANT))
+    }
+
+    fn generic_local(&self, index: usize) -> bool {
+        let class = &self.classes()[index];
+        class.has_outer_this
+            && class.outer.is_some_and(|o| match class.kind {
+                NestKind::Local | NestKind::Anonymous => {
+                    self.generic_local(o) || needs_signature(&self.source_this_type(o))
+                }
+                _ => self.generic_local(o),
+            })
+    }
+
+    fn generic_local_type(&self, t: &Type) -> bool {
+        match t {
+            Type::Class(c) => self.class_index(c.class).is_some_and(|i| {
+                self.generic_local(i)
+                    && (!c.args.is_empty() || self.class_vars(i).is_empty())
+                    && (self.classes()[i].kind != NestKind::Member
+                        || match (&c.outer, self.classes()[i].outer) {
+                            (Some(outer), _) => {
+                                needs_signature(outer) || self.generic_local_type(outer)
+                            }
+                            (None, Some(o)) => {
+                                self.generic_local_type(&Type::class(self.classes()[o].id))
+                            }
+                            (None, None) => false,
+                        })
+            }),
+            Type::Array(e) => self.generic_local_type(e),
+            _ => false,
+        }
     }
 
     pub fn has_outer_instance(&self, model: &Model, class: ClassId) -> bool {

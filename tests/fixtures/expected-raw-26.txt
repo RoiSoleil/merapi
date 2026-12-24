@@ -218,6 +218,7 @@ basic/local-class-member-type-scope
 basic/local-class-names-skip-earlier-files
 basic/local-class-names-skip-later-files
 basic/local-class-names-skip-same-file
+basic/local-type-generic-signatures
 basic/logic
 basic/lvti-nested-super-wildcard
 basic/lvti-nested-super-wildcard-object

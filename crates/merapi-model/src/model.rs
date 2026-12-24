@@ -17,7 +17,7 @@ use crate::ids::{ClassId, FieldId, MethodId, ModuleId, PackageId, TypeVarId};
 use crate::modules::{self, Found, ModuleOptions};
 use crate::reader;
 use crate::symbols::{ClassInfo, FieldInfo, MethodInfo, ModuleInfo, Nesting};
-use crate::types::{PrimitiveType, Type, TypeContext, TypeVarInfo};
+use crate::types::{ClassType, PrimitiveType, Type, TypeContext, TypeVarInfo};
 
 pub trait SourceCompleter: Send + Sync {
     fn complete(&self, model: &Model, class: ClassId) -> Result<ClassInfo>;
@@ -4268,6 +4268,41 @@ impl TypeContext for Model {
 
     fn object_class(&self) -> ClassId {
         Model::object_class(self)
+    }
+
+    fn generic_local(&self, ty: &ClassType) -> Option<Option<ClassId>> {
+        if !self.class_name(ty.class).as_str().contains('$') {
+            return None;
+        }
+        let info = self.complete(ty.class).ok()?;
+        if !info.flags.contains(Flags::GENERIC_LOCAL)
+            || ty.args.is_empty() && !info.type_params.is_empty()
+        {
+            return None;
+        }
+        let Nesting::Member { outer } = info.nesting else {
+            return Some(None);
+        };
+        let outer_type = match &ty.outer {
+            Some(t) => t.clone(),
+            None => Type::class(outer),
+        };
+        if !crate::types::any_params(&outer_type)
+            && let Type::Class(outer_type) = &outer_type
+        {
+            self.generic_local(outer_type)?;
+        }
+        Some(Some(outer))
+    }
+}
+
+impl Model {
+    pub fn has_generic_local(&self, t: &Type) -> bool {
+        match t {
+            Type::Class(c) => self.generic_local(c).is_some(),
+            Type::Array(e) => self.has_generic_local(e),
+            _ => false,
+        }
     }
 }
 

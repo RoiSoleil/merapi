@@ -283,6 +283,10 @@ pub trait TypeContext {
     fn class_name(&self, class: ClassId) -> Symbol;
     fn type_var(&self, var: TypeVarId) -> Option<&TypeVarInfo>;
     fn object_class(&self) -> ClassId;
+
+    fn generic_local(&self, _ty: &ClassType) -> Option<Option<ClassId>> {
+        None
+    }
 }
 
 impl Type {
@@ -691,12 +695,26 @@ fn write_object_descriptor(cx: &dyn TypeContext, out: &mut String) {
     out.push(';');
 }
 
-fn any_params(t: &Type) -> bool {
+pub(crate) fn any_params(t: &Type) -> bool {
     matches!(t, Type::Class(c) if !c.args.is_empty() || c.outer.as_ref().is_some_and(any_params))
 }
 
 fn write_class_body(c: &ClassType, cx: &dyn TypeContext, out: &mut String) {
+    let local = cx.generic_local(c);
+    if let Some(Some(member_of)) = local {
+        let outer_type = match &c.outer {
+            Some(outer) => outer.clone(),
+            None => Type::class(member_of),
+        };
+        if let Type::Class(outer) = &outer_type {
+            write_class_body(outer, cx, out);
+        }
+        out.push('.');
+        out.push_str(simple_suffix(cx, c.class, &outer_type));
+        return write_type_args(c, cx, out);
+    }
     match &c.outer {
+        _ if local.is_some() => out.push_str(cx.class_name(c.class).as_str()),
         Some(outer_type @ Type::Class(outer)) if any_params(outer_type) => {
             write_class_body(outer, cx, out);
             out.push('.');
@@ -704,6 +722,10 @@ fn write_class_body(c: &ClassType, cx: &dyn TypeContext, out: &mut String) {
         }
         _ => out.push_str(cx.class_name(c.class).as_str()),
     }
+    write_type_args(c, cx, out);
+}
+
+fn write_type_args(c: &ClassType, cx: &dyn TypeContext, out: &mut String) {
     if !c.args.is_empty() {
         out.push('<');
         for arg in c.args.iter() {

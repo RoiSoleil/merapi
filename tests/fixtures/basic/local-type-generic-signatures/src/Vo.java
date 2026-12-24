@@ -1,0 +1,1 @@
+class Vo<A> { class I { A a; } void m(I i) { class T { int own; class U {} } T f = null; class L<B> { T t; T.U u; L<B> l; Vo<A>.I i2; T[] ts; void k(T a, T.U b) {} } record R(T t) {} new Object() { T x; class W {} W w; }; } static void s() { class T {} class L { T t; } } class M { void z() { class T {} class L { T t; } } } }

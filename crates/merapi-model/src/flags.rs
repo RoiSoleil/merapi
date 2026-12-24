@@ -41,6 +41,7 @@ impl Flags {
     pub const REQUIRES_IDENTITY: Flags = Flags(1 << 28);
     pub const VALUE_CLASS: Flags = Flags(1 << 29);
     pub const CLASH: Flags = Flags(1 << 30);
+    pub const GENERIC_LOCAL: Flags = Flags(1 << 31);
 
     pub const ACCESS_MASK: u32 = 0xFFFF;
 
