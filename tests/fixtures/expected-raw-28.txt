@@ -168,6 +168,7 @@ basic/inherited-member-type-outer
 basic/inherited-member-type-owner
 basic/inherited-static-member-of-outer-class
 basic/inner-class-outer-while-entering
+basic/inner-classes-of-second-type-parameter
 basic/inner-outer-ctor-only
 basic/interface-constant-named-like-private-superclass-field
 basic/interfaces

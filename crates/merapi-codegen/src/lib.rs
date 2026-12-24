@@ -1023,21 +1023,16 @@ impl SigScan<'_, '_> {
                 return;
             }
             while let Some(c) = self.peek() {
-                self.i += 1;
                 if c == b':' {
                     break;
                 }
+                self.i += 1;
             }
-            loop {
-                if self.peek() == Some(b':') {
-                    self.i += 1;
-                    continue;
-                }
+            while self.peek() == Some(b':') {
+                self.i += 1;
                 if matches!(self.peek(), Some(b'L' | b'T' | b'[')) {
                     self.ty();
-                    continue;
                 }
-                break;
             }
         }
     }
