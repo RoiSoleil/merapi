@@ -488,6 +488,7 @@ impl Attr<'_, '_> {
         sources
             .class_index(enum_class)
             .is_some_and(|i| sources.outermost(i) == sources.outermost(self.cx.index))
+            && !sources.enum_constant_body(self.cx.index)
     }
 
     pub(crate) fn enum_constant_names(&self, enum_class: ClassId) -> Vec<Symbol> {

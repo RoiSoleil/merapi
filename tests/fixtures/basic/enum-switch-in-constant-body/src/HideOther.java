@@ -1,0 +1,1 @@
+public enum HideOther { A, B { static final O A = O.Z; int q(O o){ return switch(o){ case A -> 1; default -> 3; }; } }; enum O { Z, A } int q(O o){ return 0; } public static void main(String[] a){ System.out.println(B.q(O.A)); } }

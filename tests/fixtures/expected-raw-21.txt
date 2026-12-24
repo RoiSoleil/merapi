@@ -89,6 +89,7 @@ basic/eager-capture-lambda-return
 basic/enum-basic
 basic/enum-features
 basic/enum-switch
+basic/enum-switch-in-constant-body
 basic/erasure-cast-protected-from-inner
 basic/explicit-type-arg-class-bound
 basic/expression-lambda-return-line

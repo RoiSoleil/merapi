@@ -5286,12 +5286,7 @@ impl Sources {
             }
             flags = Flags(class_flags);
         }
-        if class.kind == NestKind::Anonymous
-            && class
-                .outer
-                .is_some_and(|o| self.classes()[o].node.kind == ENUM_DECL)
-            && matches!(class_node_parent_kind(self, index), Some(ENUM_CONSTANT))
-        {
+        if self.enum_constant_body(index) {
             class_flags |= Flags::ENUM.0 | Flags::FINAL.0;
             flags = Flags(class_flags);
         }
@@ -8793,6 +8788,15 @@ fn has_type_var(ty: &Type) -> bool {
 }
 
 impl Sources {
+    pub fn enum_constant_body(&self, index: usize) -> bool {
+        let class = &self.classes()[index];
+        class.kind == NestKind::Anonymous
+            && class
+                .outer
+                .is_some_and(|o| self.classes()[o].node.kind == ENUM_DECL)
+            && matches!(class_node_parent_kind(self, index), Some(ENUM_CONSTANT))
+    }
+
     pub fn has_outer_instance(&self, model: &Model, class: ClassId) -> bool {
         match self.class_index(class) {
             Some(i) => self.classes()[i].has_outer_this,

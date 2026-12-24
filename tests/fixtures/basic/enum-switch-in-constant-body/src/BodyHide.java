@@ -1,0 +1,1 @@
+public enum BodyHide { A, B { static final BodyHide A = null; int q(BodyHide o){ return switch(o){ case A -> 1; default -> 3; }; } }; int q(BodyHide o){ return 0; } public static void main(String[] a){ System.out.println(B.q(BodyHide.A)); } }
