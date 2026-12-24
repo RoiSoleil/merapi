@@ -816,20 +816,28 @@ impl Rewriter<'_> {
         });
     }
 
+    #[cold]
+    #[inline(never)]
+    fn lower_boxed_update(&mut self, ctx: &Ctx<'_>, e: &mut Expr) -> bool {
+        let abstracted = self.abstract_boxed_update(ctx, e);
+        if abstracted {
+            self.expr(ctx, e);
+        }
+        abstracted
+    }
+
     fn abstract_boxed_update(&mut self, ctx: &Ctx<'_>, e: &mut Expr) -> bool {
         let (ExprKind::CompoundAssign { target, .. } | ExprKind::IncDec { target, .. }) = &e.kind
         else {
             return false;
         };
-        if e.ty.is_primitive()
-            || matches!(
-                e.kind,
-                ExprKind::CompoundAssign {
-                    operand: Operand::String,
-                    ..
-                }
-            )
-            || target.ty.is_primitive()
+        if matches!(
+            e.kind,
+            ExprKind::CompoundAssign {
+                operand: Operand::String,
+                ..
+            }
+        ) || target.ty.is_primitive()
             || self.qualified_super_target(target).is_some()
         {
             return false;
@@ -1534,8 +1542,7 @@ impl Rewriter<'_> {
             ExprKind::CompoundAssign { .. } | ExprKind::IncDec { .. }
         ) {
             self.prepare_update(ctx, e);
-            if self.abstract_boxed_update(ctx, e) {
-                self.expr(ctx, e);
+            if !e.ty.is_primitive() && self.lower_boxed_update(ctx, e) {
                 return;
             }
         }
