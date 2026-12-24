@@ -1255,13 +1255,70 @@ impl<'a> Attr<'a, '_> {
         ctx: crate::infer::CallContext,
     ) -> Expr {
         let saved = self.missing_lookup.take();
+        let outer = self.anon_created.take();
         let out = self.anonymous_new_inner(n, body, qualifier, ctx);
+        let created = std::mem::replace(&mut self.anon_created, outer);
+        if out.is_error() {
+            let diamond = n
+                .ty()
+                .and_then(|t| t.type_arguments())
+                .is_some_and(|a| a.is_diamond());
+            self.recover_anonymous(body, created.as_ref(), diamond);
+        }
         if self.missing_lookup.is_some() {
             self.finish_missing_lookup(saved, None, false, None);
         } else {
             self.missing_lookup = saved;
         }
         out
+    }
+
+    pub(crate) fn recover_anonymous(
+        &mut self,
+        body: &ast::ClassBody,
+        created: Option<&Type>,
+        diamond: bool,
+    ) {
+        if self.syms().ecj || self.speculative || self.constant_only || crate::find::active() {
+            return;
+        }
+        let file = self.cx.scope.file_index;
+        let Some(index) = self.cx.sources.class_at(file, body.syntax()) else {
+            return;
+        };
+        if self.cx.sources.classes()[index].anon_info().is_some() {
+            return;
+        }
+        let object = self.syms().object_type();
+        let created = created.filter(|t| matches!(t, Type::Class(_)));
+        let interface = created
+            .and_then(|t| self.model().complete(t.class_id()?).ok())
+            .is_some_and(|i| i.is_interface());
+        let sup = created.filter(|_| interface || !diamond);
+        let (superclass, interfaces) = match sup {
+            Some(t) if interface => (object, vec![t.clone()]),
+            Some(t) => (t.clone(), Vec::new()),
+            None => (object, Vec::new()),
+        };
+        let info = AnonInfo {
+            superclass: Some(superclass),
+            interfaces,
+            ctor_params: Vec::new(),
+            ctor_throws: Vec::new(),
+            varargs: false,
+            super_outer: None,
+            super_ctor: Some(MemberRef {
+                owner: self.syms().object,
+                name: Symbol::intern("<init>"),
+                descriptor: Symbol::intern("()V"),
+                owner_is_interface: false,
+            }),
+            super_has_outer: false,
+            diamond: diamond && !interface && created.is_some(),
+        };
+        if self.cx.sources.classes()[index].set_anon(info) {
+            let _ = self.attribute_nested(index, None);
+        }
     }
 
     fn anonymous_new_inner(
@@ -1358,6 +1415,7 @@ impl<'a> Attr<'a, '_> {
         });
         set_anon_mode(prev_mode);
         self.diags.extend(diags);
+        self.anon_created = Some(created.clone());
         let inaccessible = self.syms().ecj && self.inaccessible_member_class(&created).is_some();
         if inaccessible && ct.type_arguments().is_some() {
             let _ = self.call_args(n.args());
@@ -1413,6 +1471,12 @@ impl<'a> Attr<'a, '_> {
             self.validate_type(&ast::Type::ClassType(ct.clone()), &created, true);
         }
         let Some(sup) = created.class_id() else {
+            if let Type::TypeVar(_) = created
+                && !self.syms().ecj
+            {
+                let req = self.scope.type_found_req(&created, "class", ct.syntax());
+                self.diags.push(req);
+            }
             let _ = self.call_args(n.args());
             return Expr::error(pos);
         };

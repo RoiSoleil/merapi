@@ -5576,6 +5576,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             name: info.name,
             params: params.into(),
             unerased_params: None,
+            member_params: None,
             varargs,
             flags: info.flags,
             ret: ret.clone(),
@@ -7077,6 +7078,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         (call, created)
     }
 
+    fn erroneous_new(&mut self, n: &ast::NewExpr, pos: TextSize) -> Expr {
+        let _ = self.call_args(n.args());
+        if let Some(body) = n.body() {
+            self.recover_anonymous(&body, None, false);
+        }
+        Expr::error(pos)
+    }
+
     fn new_expr(&mut self, n: &ast::NewExpr) -> Expr {
         let node = n.syntax();
         let pos = start(node);
@@ -7085,8 +7094,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             Some(o) => {
                 let v = self.value(&o);
                 if v.is_error() {
-                    let _ = self.call_args(n.args());
-                    return Expr::error(pos);
+                    return self.erroneous_new(n, pos);
                 }
                 let ecj = self.syms().ecj;
                 if !v.ty.is_reference()
@@ -7104,8 +7112,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         (self.span_of(o.syntax()), self.display(&v.ty))
                     };
                     self.error(messages::ENCLOSING_INSTANCE_NOT_REFERENCE, at, &[shown]);
-                    let _ = self.call_args(n.args());
-                    return Expr::error(pos);
+                    return self.erroneous_new(n, pos);
                 }
                 Some(v)
             }
