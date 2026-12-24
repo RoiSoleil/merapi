@@ -239,6 +239,39 @@ impl<'a, 'c> Attr<'a, 'c> {
         MethodCheckDetail::about_type(pos, message, shown, undetermined)
     }
 
+    pub(crate) fn declared_target(
+        &self,
+        pos: u32,
+        info: TargetInfo,
+        formal: &Type,
+        explicit: Option<&[Type]>,
+    ) -> Result<TargetInfo, MethodCheckDetail> {
+        if let Some(mt) = self.types().mt
+            && !self.syms().ecj
+            && &info.target != formal
+        {
+            let declared = mt.origin_type(&info.target);
+            if declared != info.target
+                && matches!(
+                    mt.find_descriptor_type(&declared),
+                    Err(FunctionalError::NoSuitableInstance(_))
+                )
+            {
+                let written = mt.origin_type(formal);
+                let ill_formed = explicit
+                    .and_then(|ex| mt.instantiate_functional_interface(&written, ex).ok())
+                    .is_some_and(|t| mt.first_incompatible_type_arg(&t).is_some());
+                let site = if ill_formed { written } else { declared };
+                let message = format!(
+                    "cannot infer functional interface descriptor for {}",
+                    self.display_target(&site)
+                );
+                return Err(MethodCheckDetail::about_type(pos, message, site, false));
+            }
+        }
+        Ok(info)
+    }
+
     pub(crate) fn target_failure(
         &self,
         pos: u32,
@@ -2821,7 +2854,11 @@ impl<'a, 'c> DeferredArg<'c> for LambdaArg<'a, 'c> {
         let info = self
             .env
             .target_info(formal, self.explicit.as_deref(), true)
-            .map_err(|f| self.env.target_failure(pos, formal, f))?;
+            .map_err(|f| self.env.target_failure(pos, formal, f))
+            .and_then(|info| {
+                self.env
+                    .declared_target(pos, info, formal, self.explicit.as_deref())
+            })?;
         if self.explicit.is_some() && &info.target != formal {
             let _ = cx.compatible(&info.target, formal);
         }

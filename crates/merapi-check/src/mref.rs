@@ -4574,11 +4574,12 @@ impl<'d> DeferredArg<'d> for MethodRefArg<'_, '_> {
         let info = self
             .env
             .target_info(formal, None, false)
-            .map_err(|f| self.env.target_failure(self.pos(), formal, f))?;
+            .map_err(|f| self.env.target_failure(self.pos(), formal, f))
+            .and_then(|info| self.env.declared_target(self.pos(), info, formal, None))?;
         if !self.env.syms().ecj && &info.target != formal && !cx.compatible(&info.target, formal) {
             return Err(MethodCheckDetail::InconvertibleTypes {
-                found: info.target,
-                req: formal.clone(),
+                found: cx.types.origin_type(&info.target),
+                req: cx.types.origin_type(formal),
             });
         }
         let desc = info.desc;

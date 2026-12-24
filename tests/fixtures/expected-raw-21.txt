@@ -825,6 +825,7 @@ errors/foreach-typevar-wildcard-unsubstituted-bound
 errors/functional-class-weaker-access
 errors/functional-descriptor-checks
 errors/functional-target-inaccessible-type
+errors/functional-target-out-of-bounds
 errors/functional-thrown-nested-generic
 errors/generic-array-initializer
 errors/generic-call-argument-mismatch
