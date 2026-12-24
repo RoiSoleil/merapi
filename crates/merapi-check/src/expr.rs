@@ -3745,7 +3745,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                 site = Site::Value(cast);
             }
         }
-        let (kind, mut member) = self.invoke_kind(&cand, site_class, super_call);
+        let object = self.syms().object;
+        let object_member = cand.owner == object
+            && self.types().is_interface(site_class)
+            && matches!(&site, Site::Value(v) if self.intersection_site(&v.ty));
+        let owner = if object_member { object } else { site_class };
+        let (kind, mut member) = self.invoke_kind(&cand, owner, super_call);
         if outer_level.is_some()
             && cand.is_static()
             && !self.cx.sources.options.ecj.active
