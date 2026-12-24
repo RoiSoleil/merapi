@@ -99,6 +99,11 @@ public final class MerapiCompiler implements JavaCompiler {
 
     static Result compile(List<String> args, boolean listener, boolean task) {
         MerapiNative.load();
+        String processing = System.getProperty("merapi.processing");
+        if (processing != null) {
+            args = new ArrayList<>(args);
+            args.add(0, "-XDmerapi.processing=" + processing);
+        }
         Object[] raw = MerapiNative.compile(args.toArray(new String[0]), System.getProperty("java.home"),
                 listener, !"false".equals(System.getProperty("merapi.attach")), task);
         Result result = new Result();

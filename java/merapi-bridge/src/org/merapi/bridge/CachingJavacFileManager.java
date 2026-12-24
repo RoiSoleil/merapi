@@ -142,7 +142,7 @@ final class CachingJavacFileManager extends JavacFileManager {
         ByteArrayOutputStream written = INTERCEPTED.get();
         if (written == null) {
             directories.changed();
-            return super.getJavaFileForOutput(location, className, kind, sibling);
+            return track(super.getJavaFileForOutput(location, className, kind, sibling));
         }
         return new SimpleJavaFileObject(URI.create("mem:///" + className.replace('.', '/') + kind.extension), kind) {
             @Override
@@ -402,6 +402,15 @@ final class CachingJavacFileManager extends JavacFileManager {
                 shareable ? loaderMode : ProcessorLoaders.Mode.OFF);
         compilationLoaders.add(loader);
         return loader;
+    }
+
+    java.util.function.Consumer<Path> outputs;
+
+    private <T extends FileObject> T track(T file) {
+        if (outputs != null && file instanceof PathFileObject path) {
+            outputs.accept(path.getPath());
+        }
+        return file;
     }
 
     void settle(boolean quiet) {
@@ -735,7 +744,7 @@ final class CachingJavacFileManager extends JavacFileManager {
     public FileObject getFileForOutput(JavaFileManager.Location location, String packageName, String relativeName,
             FileObject sibling) throws IOException {
         directories.changed();
-        return super.getFileForOutput(location, packageName, relativeName, sibling);
+        return track(super.getFileForOutput(location, packageName, relativeName, sibling));
     }
 
     @Override

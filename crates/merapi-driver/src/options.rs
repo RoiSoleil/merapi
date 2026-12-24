@@ -122,6 +122,7 @@ pub struct Options {
     pub fail_complete: Vec<String>,
     pub string_concat_inline: bool,
     pub expect_keys: Option<Vec<String>>,
+    pub annotated: bool,
     pub args: Vec<String>,
     pub search_paths: Vec<(SearchPathKind, String)>,
     pub ecj: Option<std::sync::Arc<crate::ecj::Config>>,
@@ -254,6 +255,8 @@ const JAVAC_FLAGS: &[&str] = &[
     "-O",
     "-Xjcov",
 ];
+
+pub(crate) const PROCESSING_OPTION: &str = "-XDmerapi.processing=";
 
 pub fn is_raw_diagnostics(arg: &str) -> bool {
     arg.strip_prefix("-XDrawDiagnostics")
@@ -600,6 +603,7 @@ impl Options {
                 "-J",
                 "-proc:",
                 "-implicit:",
+                PROCESSING_OPTION,
             ]
             .iter()
             .any(|p| arg.starts_with(p))
@@ -706,6 +710,7 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
         fail_complete: Vec::new(),
         string_concat_inline: false,
         expect_keys: None,
+        annotated: false,
         args: args.clone(),
         search_paths: Vec::new(),
         ecj: None,
@@ -905,6 +910,8 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
                 options.fail_complete.push(name.to_string());
             } else if let Some(mode) = arg.strip_prefix("-XDstringConcat=") {
                 options.string_concat_inline = mode == "inline";
+            } else if let Some(value) = arg.strip_prefix(PROCESSING_OPTION) {
+                options.annotated = value == "annotated";
             } else if let Some(keys) = arg.strip_prefix("-XDexpectKeys=") {
                 let mut wanted: Vec<String> = Vec::new();
                 for key in keys.split(',').map(str::trim).filter(|k| !k.is_empty()) {

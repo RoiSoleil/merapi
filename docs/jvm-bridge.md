@@ -260,6 +260,62 @@ standard error, or the standard output of the current call.
 
 `--times` shows `probe` for this step, and `processing` when the host runs.
 
+### Only the annotated units (`-XDmerapi.processing=annotated`)
+
+By default the host enters every unit, as javac does. With `-XDmerapi.processing=annotated` it only
+enters the units that carry an annotation supported by a processor, and javac reads the source of
+another unit when a processor or a declaration needs its types. It is for large modules with few
+annotated files. The results are those of the full round, or the full round runs.
+
+- **Roots.** After parsing, Merapi sends the types, superclasses and annotation names of each unit.
+  `AnnotatedRoots.select` keeps, in the order of the command line, the units that mention a
+  supported annotation, the subclasses (by simple name) of the types that carry one that may be
+  `@Inherited`, `package-info` and `module-info`, and the first unit that uses each annotation
+  type, so that the set of annotations present is javac's, in its order. It also keeps the units
+  for which javac warns before the processors run, since the host reports these warnings: those
+  with a warning of the parser, `strictfp` or an import of `sun` or `com.sun`, and, with
+  `-Xlint:auxiliaryclass`, those that use or declare an auxiliary class used in another file.
+- **Other units.** Before the roots are entered, the top level types of all the units are
+  registered in their packages in the order `Enter.visitClassDef` would give them. The types of the
+  other units get their source as `classfile` and the completer of `ClassFinder`, so
+  `JavaCompiler.readSourceFile` reads them on demand: `PackageElement.getEnclosedElements`,
+  auxiliary classes, doc comments and source annotations are those of the full round.
+  They are also initial inputs of `JavacFiler`, which refuses to generate a type they declare.
+- **Check.** Merapi attributes the whole program anyway. It then computes the annotations present
+  (`ComputeAnnotationSet`) for all the units and for the roots: both must be the same list, and no
+  other unit may have a supported annotation, inherited ones included. The processors' messages
+  and output are held until then.
+- **Files.** Before the `Filer` opens an output file, read or written, `Backup` keeps its bytes and
+  date, or notes that it and its directories did not exist. They are put back before the full
+  round, or if Merapi panics before the check. An output that cannot be read is not opened: the
+  full round runs. A processor that ends the JVM leaves its files, as with javac.
+- **Back to the full round.** The files are put back and every unit is processed when the
+  check fails; when a unit that was not entered has another warning that javac may report before
+  the processors run; when a processor calls `RoundEnvironment.getRootElements`, or asks for the elements of
+  an annotation it does not support; when there is an error, in the round or in the
+  declarations and bodies of any unit (a flow error does not matter); when a processor changed
+  trees or replaced the file manager. The processors then run twice, and what they do outside the
+  `Filer`, the `Messager` and the standard streams is done twice. In a caller's JVM, what they
+  printed is also printed twice if it is the last check that fails. When a processor throws, the
+  stack trace has one more frame of `Host.process`.
+- **Never tried**, the full round runs at once: when the probe above is not possible (a processor
+  that supports `*`, as Lombok, or overrides `getSupportedAnnotationTypes`, a plug-in, `-proc:only`,
+  other `-XD` options), when processing is only implicit (JDK 21 and 22 without a processing option),
+  with `--module-source-path`, `--patch-module` or `-m`, with a syntax error or a type declared
+  twice, and when more than 70 % of the units would be roots.
+- **Cost of a referenced unit.** Javac completes all that a source imports or names in its
+  declarations, and so on. In a module whose types all refer to one another, a few annotated units
+  can bring in most of the sources, and little is saved. Compiled declarations would stop there,
+  but would hide source annotations, doc comments and trees from the processors.
+- **Not covered.** The order in which a processor iterates over a `HashSet<Name>` can change with
+  `-XDuseUnsharedTable` (which Maven adds), where a name hashes to its index in the table; a
+  processor that reaches the other units through `Trees` or javac's internals sees them unread.
+
+`--times` shows `annotated.units`, `annotated.roots` and `annotated.read` (sources javac parsed), or
+`full.<reason>` when the full round ran after all. In a JVM, `-Dmerapi.processing=annotated` sets the
+option for each compilation that does not set it. `-XDmerapi.processing=all` is the default, and
+javac ignores the option.
+
 ## 5. Lombok and other tree-editing processors
 
 Lombok edits javac's trees in place during processing (new members, changed bodies for

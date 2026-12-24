@@ -58,6 +58,8 @@ public final class Host {
         CachingJavacFileManager files;
         int listeners = 1;
         private boolean entered;
+        AnnotatedRoots roots;
+        int units;
 
         private boolean alone() {
             return com.sun.tools.javac.api.MultiTaskListener.instance(context).getTaskListeners().size() == listeners;
@@ -123,6 +125,14 @@ public final class Host {
 
         @Override
         public void started(TaskEvent e) {
+            if (e.getKind() == TaskEvent.Kind.PARSE) {
+                units++;
+            }
+            if (roots != null && e.getKind() == TaskEvent.Kind.ENTER) {
+                AnnotatedRoots pending = roots;
+                roots = null;
+                pending.enter(context, ((com.sun.tools.javac.tree.JCTree.JCCompilationUnit) e.getCompilationUnit()).modle);
+            }
             if (files != null) {
                 if (e.getKind() == TaskEvent.Kind.ENTER && !entered) {
                     entered = true;
@@ -177,6 +187,8 @@ public final class Host {
         private final long[] nanos = new long[PHASES.length];
         private final java.util.TreeMap<String, Long> counts = new java.util.TreeMap<>();
         private long last = System.nanoTime();
+        AnnotatedRoots roots;
+        String[] annotated;
 
         synchronized void mark(int phase) {
             long now = System.nanoTime();
@@ -185,8 +197,12 @@ public final class Host {
         }
 
         synchronized void count(String name) {
+            count(name, 1);
+        }
+
+        synchronized void count(String name, int more) {
             Long known = counts.get(name);
-            counts.put(name, known == null ? 1L : known + 1);
+            counts.put(name, known == null ? more : known + more);
         }
 
         synchronized String[] phases() {
@@ -303,7 +319,8 @@ public final class Host {
             trace == null ? new String[0] : trace.phases(),
             trace == null ? new String[0] : trace.counts(),
             origins.toArray(new int[0][]),
-            outputs
+            outputs,
+            trace == null || trace.annotated == null ? new String[0] : trace.annotated
         };
     }
 
@@ -352,6 +369,12 @@ public final class Host {
     }
 
     private static native void verdict(boolean host);
+
+    private static native long backup();
+
+    private static native boolean keep(long backup, String path);
+
+    private static native void restore(long backup);
 
     static native String stamp(String path);
 
@@ -574,8 +597,22 @@ public final class Host {
         if (mentions == null) {
             return DROPPED;
         }
+        AnnotatedRoots roots = null;
+        if (mentions.length > 0 && mentions[0].equals(AnnotatedRoots.MARK)) {
+            roots = new AnnotatedRoots(mentions);
+            mentions = roots.mentions();
+        }
         try {
             if (mentioned(types, mentions, fm)) {
+                if (roots != null) {
+                    int count = roots.select(types, fm instanceof CachingJavacFileManager cached
+                            ? cached.probeClassLoader(javax.tools.StandardLocation.CLASS_PATH) : null);
+                    if (count * 10L <= roots.size() * 7L) {
+                        trace.roots = roots;
+                    } else {
+                        trace.count("full.most-units");
+                    }
+                }
                 trace.mark(Trace.DISCOVER);
                 trace.count("host.mentioned");
                 return null;
@@ -1515,6 +1552,9 @@ public final class Host {
         String status = "abnormal";
         boolean skipping = false;
         Routed[] routed = null;
+        AnnotatedRoots roots = null;
+        long backup = 0;
+        boolean changed = true;
         boolean[] sent = {false};
         int[] marks = new int[3];
         List<String> rewritten = new ArrayList<>();
@@ -1622,8 +1662,33 @@ public final class Host {
                 if (probe) {
                     verdict(true);
                 }
-                Main.Result outcome = task instanceof JavacTaskImpl impl ? impl.doCall()
-                        : task.call() ? Main.Result.OK : Main.Result.ERROR;
+                if (trace != null && trace.roots != null && task instanceof JavacTaskImpl impl
+                        && standard instanceof CachingJavacFileManager cached) {
+                    AnnotatedRoots chosen = trace.roots;
+                    trace.roots = null;
+                    long id = backup();
+                    cached.outputs = path -> {
+                        if (path.getFileSystem() != java.nio.file.FileSystems.getDefault()
+                                || !keep(id, path.toAbsolutePath().toString())) {
+                            throw chosen.refuse("output");
+                        }
+                    };
+                    backup = id;
+                    roots = chosen;
+                    roots.restrict(impl);
+                    collector.roots = roots;
+                    routed = new Routed[] {new Routed(true, capture ? savedOut : null), new Routed(false, null)};
+                }
+                Main.Result outcome;
+                try {
+                    outcome = task instanceof JavacTaskImpl impl ? impl.doCall()
+                            : task.call() ? Main.Result.OK : Main.Result.ERROR;
+                } finally {
+                    if (roots != null) {
+                        routed[1].restore();
+                        routed[0].restore();
+                    }
+                }
                 boolean success = outcome.isOK();
                 if (fileManager.error != null) {
                     throw new IllegalStateException("Merapi cannot read the files written by the Filer: "
@@ -1645,6 +1710,7 @@ public final class Host {
                     origins.addAll(reemitter.origins);
                     pairs(reemitter.failures, failures);
                     outputs = outputs(initial, context, collector);
+                    changed = reemitter.changed();
                 }
             }
         } catch (IllegalArgumentException e) {
@@ -1699,6 +1765,33 @@ public final class Host {
             }
             if (skipping) {
                 trace.mark(Trace.CLOSE);
+            }
+        }
+        if (roots != null) {
+            String reason = roots.doubt();
+            if (reason == null) {
+                reason = !status.equals("ok") || errors(collector) ? "errors"
+                        : changed || outputs != null ? "changed-trees"
+                        : collector.fields.stream().anyMatch(field -> field != null
+                                && field.contains(AnnotatedRoots.class.getName())) ? "messages" : null;
+            }
+            if (reason != null) {
+                trace.count("full." + reason);
+                restore(backup);
+                return process(options, files, classNames, capture, forwardErr, false, trace);
+            }
+            rewritten.clear();
+            origins.clear();
+            trace.annotated = roots.description();
+            trace.count("annotated.units", roots.size());
+            trace.count("annotated.roots", trace.annotated.length - roots.supported() - 1);
+            trace.count("annotated.read", collector.units);
+            if (capture) {
+                stdout.writeBytes(routed[0].buffer.toByteArray());
+                out.write(routed[1].buffer.toString(routed[1].original.charset()));
+            } else {
+                routed[1].replay();
+                routed[0].replay();
             }
         }
         if (status.equals("skip") && (errors(collector) || out.getBuffer().length() > 0

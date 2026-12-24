@@ -229,6 +229,76 @@ pub(crate) fn compute(
     Some(out)
 }
 
+pub(crate) fn same_as_full(
+    model: &Model,
+    sources: &Sources,
+    units: &HashMap<ClassId, &ClassUnit>,
+    files: &[FileId],
+    round: &merapi_jvm::AnnotatedRound,
+) -> bool {
+    let supported = |name: &str| {
+        round.supported.iter().any(|pattern| {
+            let pattern = pattern.rsplit_once('/').map_or(pattern.as_str(), |p| p.1);
+            match pattern.strip_suffix('*') {
+                Some(prefix) => name.starts_with(prefix),
+                None => name == pattern,
+            }
+        })
+    };
+    let by_file: HashMap<FileId, _> = sources.files.iter().map(|f| (f.file, f)).collect();
+    let chosen: HashSet<usize> = round.roots.iter().copied().collect();
+    let scan = |keep: &dyn Fn(usize) -> bool| -> Option<Vec<ClassId>> {
+        let mut scan = Scan {
+            model,
+            sources,
+            units,
+            found: Vec::new(),
+            seen: HashSet::new(),
+            binary: HashMap::new(),
+        };
+        let mut packages = Vec::new();
+        for (index, file) in files.iter().enumerate() {
+            if !keep(index) {
+                continue;
+            }
+            let data = by_file.get(file)?;
+            let mut tops: Vec<usize> = data
+                .classes
+                .iter()
+                .copied()
+                .filter(|&i| sources.classes()[i].kind == NestKind::Top)
+                .collect();
+            tops.sort_by_key(|&i| sources.classes()[i].node.range.start());
+            for index in tops {
+                let class = &sources.classes()[index];
+                match class.node.kind {
+                    SyntaxKind::PACKAGE_DECL => packages.push(class.id),
+                    SyntaxKind::MODULE_DECL => {}
+                    _ if !class.supported => return None,
+                    _ => scan.class(index)?,
+                }
+            }
+        }
+        for package in packages {
+            for annotation in &units.get(&package)?.annotations.class {
+                scan.add(annotation.ty);
+            }
+        }
+        Some(scan.found)
+    };
+    let (Some(all), Some(own), Some(others)) = (
+        scan(&|_| true),
+        scan(&|i| chosen.contains(&i)),
+        scan(&|i| !chosen.contains(&i)),
+    ) else {
+        return false;
+    };
+    all == own
+        && others
+            .iter()
+            .all(|&annotation| !supported(&sources.canonical_name(model, annotation)))
+}
+
 const DECLARATIONS: &[SyntaxKind] = &[
     SyntaxKind::PACKAGE_DECL,
     SyntaxKind::MODIFIERS,
@@ -350,6 +420,245 @@ fn file_mentions(unit: &merapi_check::ParsedFile) -> Vec<String> {
         }
     }
     out
+}
+
+struct Shape {
+    package: String,
+    types: Vec<String>,
+    declared: Vec<String>,
+    supers: Vec<String>,
+    keys: Vec<String>,
+    mentions: Vec<String>,
+    always: bool,
+    warns: bool,
+}
+
+fn shape(unit: &merapi_check::ParsedFile) -> Option<Shape> {
+    use merapi_syntax::ast::AstNode;
+    let root = merapi_syntax::SyntaxNode::new_root(unit.green.clone());
+    let tree = merapi_syntax::ast::CompilationUnit::cast_root(root.clone());
+    let package = tree
+        .package()
+        .and_then(|p| p.name())
+        .map(|n| n.text())
+        .unwrap_or_default();
+    let mut shape = Shape {
+        package,
+        types: Vec::new(),
+        declared: Vec::new(),
+        supers: Vec::new(),
+        keys: Vec::new(),
+        mentions: file_mentions(unit),
+        always: unit
+            .path
+            .file_name()
+            .is_some_and(|n| n == "package-info.java" || n == "module-info.java"),
+        warns: false,
+    };
+    let mut imports: Vec<String> = tree
+        .imports()
+        .filter(|i| !i.is_static())
+        .filter_map(|i| {
+            let name = i.name()?.text();
+            Some(if i.is_on_demand() || i.is_module() {
+                format!("{name}.*")
+            } else {
+                name
+            })
+        })
+        .collect();
+    imports.sort();
+    shape.warns = imports
+        .iter()
+        .any(|import| import.starts_with("sun.") || import.starts_with("com.sun."));
+    let mut stack = vec![(root, true)];
+    while let Some((node, top)) = stack.pop() {
+        for child in node.children() {
+            let kind = child.kind();
+            match kind {
+                SyntaxKind::ANNOTATION => {
+                    let name = merapi_syntax::ast::Annotation::cast(child)?.name()?.text();
+                    shape.keys.push(name);
+                    continue;
+                }
+                SyntaxKind::CLASS_DECL
+                | SyntaxKind::INTERFACE_DECL
+                | SyntaxKind::ENUM_DECL
+                | SyntaxKind::RECORD_DECL
+                | SyntaxKind::ANNOTATION_TYPE_DECL => {
+                    let name = child
+                        .children_with_tokens()
+                        .filter_map(|e| e.into_token())
+                        .find(|t| t.kind() == SyntaxKind::IDENT)?
+                        .text()
+                        .to_string();
+                    let name = merapi_syntax::literals::identifier_text(&name).to_string();
+                    if top {
+                        shape.types.push(name.clone());
+                    }
+                    shape.declared.push(name);
+                    stack.push((child, false));
+                }
+                SyntaxKind::EXTENDS_CLAUSE => {
+                    let text = child.text().to_string();
+                    let plain = text.split('<').next().unwrap_or_default();
+                    if let Some(name) = plain
+                        .rsplit(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+                        .find(|word| !word.is_empty())
+                    {
+                        shape.supers.push(name.to_string());
+                    }
+                }
+                _ if DECLARATIONS.contains(&kind) => {
+                    shape.warns |= kind == SyntaxKind::MODIFIERS
+                        && child
+                            .children_with_tokens()
+                            .any(|e| e.kind() == SyntaxKind::STRICTFP_KW);
+                    stack.push((child, top && kind != SyntaxKind::CLASS_BODY))
+                }
+                _ => {}
+            }
+        }
+    }
+    let resolved = |name: &String| {
+        let first = name.split('.').next().unwrap_or_default();
+        imports
+            .iter()
+            .find(|import| {
+                import
+                    .strip_suffix(first)
+                    .is_some_and(|prefix| prefix.ends_with('.'))
+            })
+            .cloned()
+    };
+    shape.keys = shape
+        .keys
+        .iter()
+        .map(|name| match resolved(name) {
+            Some(import) => format!("{import} {name}"),
+            None => {
+                let demand: Vec<&str> = imports
+                    .iter()
+                    .filter(|i| i.ends_with(".*"))
+                    .map(String::as_str)
+                    .collect();
+                format!("{name} {}", demand.join(" "))
+            }
+        })
+        .collect();
+    Some(shape)
+}
+
+fn foreign<'a>(
+    unit: &merapi_check::ParsedFile,
+    names: &HashSet<&'a str>,
+    own: &[String],
+) -> Vec<&'a str> {
+    merapi_syntax::SyntaxNode::new_root(unit.green.clone())
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .filter(|t| t.kind() == SyntaxKind::IDENT)
+        .filter_map(|t| {
+            let name = merapi_syntax::literals::identifier_text(t.text());
+            names.get(&*name).copied()
+        })
+        .filter(|name| !own.iter().any(|o| o == name))
+        .collect()
+}
+
+pub(crate) fn shapes(
+    units: &[merapi_check::ParsedFile],
+    warned: impl Fn(FileId) -> bool,
+    auxiliary: bool,
+) -> Option<Vec<String>> {
+    use rayon::prelude::*;
+    let mut shapes: Vec<Shape> = units.par_iter().map(shape).collect::<Option<_>>()?;
+    let mut warnings: Vec<bool> = units.iter().map(|unit| warned(unit.file)).collect();
+    if auxiliary {
+        let mut names: HashMap<&str, HashSet<&str>> = HashMap::new();
+        for (unit, shape) in units.iter().zip(&shapes) {
+            for name in &shape.types {
+                if unit
+                    .path
+                    .file_stem()
+                    .is_none_or(|stem| stem != name.as_str())
+                {
+                    names
+                        .entry(&shape.package)
+                        .or_default()
+                        .insert(name.as_str());
+                }
+            }
+        }
+        let mut used = HashSet::new();
+        for ((unit, shape), warning) in units.iter().zip(&shapes).zip(&mut warnings) {
+            if let Some(names) = names.get(shape.package.as_str()) {
+                let found = foreign(unit, names, &shape.types);
+                *warning |= !found.is_empty();
+                used.extend(found.into_iter().map(|name| (shape.package.as_str(), name)));
+            }
+        }
+        for (shape, warning) in shapes.iter().zip(&mut warnings) {
+            *warning |= shape
+                .types
+                .iter()
+                .any(|name| used.contains(&(shape.package.as_str(), name.as_str())));
+        }
+    }
+    for (shape, warning) in shapes.iter_mut().zip(warnings) {
+        shape.warns |= warning;
+    }
+    let mut declared = HashSet::new();
+    for shape in &shapes {
+        for name in &shape.types {
+            if !declared.insert((shape.package.as_str(), name.as_str())) {
+                return None;
+            }
+        }
+        if shape.types.is_empty() && !shape.always {
+            return None;
+        }
+    }
+    let mut table = Vec::new();
+    let mut indices: HashMap<&str, usize> = HashMap::new();
+    let mut seen = HashSet::new();
+    let mut lines = Vec::with_capacity(shapes.len());
+    for shape in &shapes {
+        let mut kept = shape.always || shape.warns;
+        for key in shape.keys.iter().filter(|_| !shape.always) {
+            let first = key.split([' ', '.']).next().unwrap_or_default();
+            let own = declared.contains(&(shape.package.as_str(), first))
+                || shape.declared.iter().any(|name| name == first);
+            kept |= seen.insert((own.then_some(shape.package.as_str()), key.as_str()));
+        }
+        let mut own: Vec<usize> = shape
+            .mentions
+            .iter()
+            .map(|mention| {
+                *indices.entry(mention.as_str()).or_insert_with(|| {
+                    table.push(mention.as_str());
+                    table.len() - 1
+                })
+            })
+            .collect();
+        own.sort_unstable();
+        own.dedup();
+        let own: Vec<String> = own.iter().map(usize::to_string).collect();
+        lines.push(
+            [
+                if kept { "1" } else { "0" }.to_string(),
+                shape.package.clone(),
+                shape.types.join(" "),
+                shape.declared.join(" "),
+                shape.supers.join(" "),
+                own.join(" "),
+            ]
+            .join("\n"),
+        );
+    }
+    let mut out = vec!["\u{1}annotated".to_string(), table.join("\n")];
+    out.append(&mut lines);
+    Some(out)
 }
 
 pub(crate) fn mentions(units: &[merapi_check::ParsedFile]) -> Vec<String> {

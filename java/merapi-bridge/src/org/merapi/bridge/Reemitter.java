@@ -465,6 +465,17 @@ final class Reemitter implements TaskListener {
         return out;
     }
 
+    boolean changed() {
+        Map<String, String> texts = results();
+        for (Unit unit : units.values()) {
+            String text = texts.get(unit.path);
+            if (text != null && !text.equals(unit.text)) {
+                return true;
+            }
+        }
+        return !failures.isEmpty();
+    }
+
     private void visit(CompilationUnitTree cu, Unit unit, ClassTree c, List<Edit> edits)
             throws IOException {
         Entry header = unit.entries.get(c);

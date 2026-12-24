@@ -4094,3 +4094,413 @@ fn packages_created_during_a_round_are_seen_like_javac() {
         }
     }
 }
+
+const ANNOTATED_PROCESSOR: &str = r##"package pr;
+import java.io.*; import java.util.*; import javax.annotation.processing.*; import javax.lang.model.SourceVersion; import javax.lang.model.element.*; import javax.lang.model.type.*; import javax.tools.*;
+@SupportedAnnotationTypes({"t.Reg", "t.Regs", "t.Inh"}) @SupportedOptions({"mode"})
+public class P extends AbstractProcessor {
+  StringBuilder all = new StringBuilder(); int round;
+  public SourceVersion getSupportedSourceVersion() { return SourceVersion.latestSupported(); }
+  void walk(TypeElement t, String in) {
+    var E = processingEnv.getElementUtils(); all.append(in).append(t.getKind()).append(' ').append(t).append(' ').append(t.getModifiers()).append(" ext ").append(t.getSuperclass()).append(' ').append(t.getInterfaces()).append(" ann ").append(E.getAllAnnotationMirrors(t)).append(" doc ").append(E.getDocComment(t)).append('\n');
+    for (Element m : t.getEnclosedElements()) { all.append(in).append("  ").append(m.getKind()).append(' ').append(m).append(':').append(m.asType()).append(' ').append(m.getAnnotationMirrors()); if (m instanceof ExecutableElement x) all.append(x.getParameters()).append(x.getThrownTypes()); if (m instanceof VariableElement v) all.append(v.getConstantValue()); all.append('\n'); }
+    if (in.length() < 4 && t.getSuperclass() instanceof DeclaredType d && !d.toString().startsWith("java.")) walk((TypeElement) d.asElement(), in + "  ");
+  }
+  public boolean process(Set<? extends TypeElement> as, RoundEnvironment r) {
+    round++; String mode = processingEnv.getOptions().getOrDefault("mode", ""); all.append("round ").append(round).append(' ').append(as).append(' ').append(r.processingOver()).append('\n');
+    if (mode.equals("roots") && !r.processingOver()) all.append(r.getRootElements()).append('\n');
+    if (mode.equals("other")) all.append(r.getElementsAnnotatedWith(processingEnv.getElementUtils().getTypeElement("t.Other"))).append('\n');
+    if (mode.equals("print")) System.out.println("printed " + round);
+    var E = processingEnv.getElementUtils(); Set<Element> es = new LinkedHashSet<>(); for (String n : new String[] {"t.Reg", "t.Regs", "t.Inh"}) { TypeElement a = E.getTypeElement(n); if (a != null) es.addAll(r.getElementsAnnotatedWith(a)); }
+    for (Element e : es) { all.append(e.getKind()).append(' ').append(e).append(" in ").append(e.getEnclosingElement()).append(' ').append(e.getAnnotationMirrors()).append('\n'); processingEnv.getMessager().printMessage(Diagnostic.Kind.NOTE, "seen " + e, e);
+      if (e instanceof TypeElement t) { walk(t, "  "); PackageElement p = E.getPackageOf(t); all.append("  pkg ").append(p.getEnclosedElements()).append(p.getAnnotationMirrors()).append('\n');
+        if (round == 1 && t.getNestingKind() == NestingKind.TOP_LEVEL) try (Writer w = processingEnv.getFiler().createSourceFile(p + "." + t.getSimpleName() + "Gen", t).openWriter()) { w.write("package " + p + "; @t.Inh public class " + t.getSimpleName() + "Gen { public " + t.getSimpleName() + " x; }"); } catch (IOException x) { throw new UncheckedIOException(x); } } }
+    if (mode.equals("dup") && round == 1) try { processingEnv.getFiler().createSourceFile("a.Plain").openWriter().close(); } catch (IOException x) { processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING, x.toString()); }
+    for (String n : new String[] {"a.Plain", "a.Aux", "a.Outer.In", "b.Far", "a.UsesGen", "no.Such"}) { TypeElement t = E.getTypeElement(n); all.append(n).append(' ').append(t).append(t == null ? "" : " " + t.getEnclosedElements()).append('\n'); if (t != null && round < 3) walk(t, "    "); }
+    if (mode.equals("merge") && r.processingOver()) try { var F = processingEnv.getFiler(); all.append(F.getResource(StandardLocation.CLASS_OUTPUT, "", "read.txt").getCharContent(true));
+      for (String n : new String[] {"META-INF/services/x.Svc", "same.txt", "kept/new.txt", "fresh/deep/new.txt"}) { String old = ""; try { old = F.getResource(StandardLocation.CLASS_OUTPUT, "", n).getCharContent(true).toString(); } catch (IOException x) { }
+        try (Writer w = F.createResource(StandardLocation.CLASS_OUTPUT, "", n).openWriter()) { w.write(n.equals("same.txt") ? old : old + "a.One\n"); } } } catch (IOException x) { throw new UncheckedIOException(x); }
+    if (r.processingOver()) try (Writer w = processingEnv.getFiler().createResource(StandardLocation.CLASS_OUTPUT, "", "all.txt").openWriter()) { w.write(all.toString()); } catch (IOException x) { throw new UncheckedIOException(x); }
+    return false;
+  }
+}
+"##;
+
+const LINTS: &str = r##"package c; import dep.Old; import java.util.*;
+/** first */ /** second */
+public class Lints extends ArrayList implements java.io.Serializable { Old o; List l; Object p; Integer i = new Integer(3);
+  public Lints() { m(); } /** @deprecated x */ public void m() { synchronized (i) { } int /** y */ z = 1 / 0; }
+  void v(List<String>... p) { } Old old(dep.Gone g) { return null; } @Override public boolean equals(Object o) { return true; } }
+"##;
+
+const OTHER_PROCESSOR: &str = r##"package pr;
+import java.io.*; import java.util.*; import javax.annotation.processing.*; import javax.lang.model.SourceVersion; import javax.lang.model.element.*; import javax.tools.*;
+@SupportedAnnotationTypes("t.Other") @SupportedOptions("other")
+public class Q extends AbstractProcessor {
+  public SourceVersion getSupportedSourceVersion() { return SourceVersion.latestSupported(); }
+  public boolean process(Set<? extends TypeElement> as, RoundEnvironment r) {
+    if (processingEnv.getOptions().containsKey("other")) processingEnv.getMessager().printMessage(Diagnostic.Kind.NOTE, "roots " + r.getRootElements());
+    for (TypeElement a : as) for (Element e : r.getElementsAnnotatedWith(a)) { processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING, "other " + e, e);
+      try (Writer w = processingEnv.getFiler().createSourceFile("c." + e.getSimpleName() + "Q", e).openWriter()) { w.write("package c; @t.Reg class " + e.getSimpleName() + "Q { }"); } catch (IOException x) { throw new UncheckedIOException(x); } }
+    return true;
+  }
+}
+"##;
+
+const ANNOTATED_FILES: &[(&str, &str)] = &[
+    (
+        "ann/t/BinaryBase.java",
+        r##"package t; @Inh public class BinaryBase { }"##,
+    ),
+    (
+        "ann/t/Inh.java",
+        r##"package t; @java.lang.annotation.Inherited public @interface Inh { }"##,
+    ),
+    (
+        "ann/t/Other.java",
+        r##"package t; public @interface Other { }"##,
+    ),
+    (
+        "ann/t/Reg.java",
+        r##"package t;
+import java.lang.annotation.*;
+@Retention(RetentionPolicy.SOURCE) @Repeatable(Regs.class) public @interface Reg { String value() default ""; Class<?> type() default Object.class; }"##,
+    ),
+    (
+        "ann/t/Regs.java",
+        r##"package t; public @interface Regs { Reg[] value(); }"##,
+    ),
+    (
+        "main/a/Base.java",
+        r##"package a; @t.Inh class Base { protected Other2 o; }"##,
+    ),
+    (
+        "main/a/Middle.java",
+        r##"package a; class Middle<T> extends Base { T t; }"##,
+    ),
+    (
+        "main/a/One.java",
+        r##"package a;
+import t.*;
+/** Doc of One. */
+@Reg(value = "one", type = Plain.class) public class One extends Middle<String> implements b.Face { Plain p; OneGen g; @Override public void face(b.Far f) { } static final int K = Plain.C + 1; }"##,
+    ),
+    ("main/a/Other2.java", r##"package a; class Other2 { }"##),
+    (
+        "main/a/Outer.java",
+        r##"package a; public class Outer { class In extends Base { } static class Q { @t.Reg("field") @t.Reg("twice") int f; } }"##,
+    ),
+    (
+        "main/a/Plain.java",
+        r##"package a;
+import b.*;
+/** Plain doc. */
+public class Plain { public static final int C = 41; Far far; TwoGen gen; Aux aux; void m() { @t.Reg("local") int x = 1; } }
+class Aux { @Deprecated int z; }
+class AuxOfPlain { }"##,
+    ),
+    (
+        "main/a/SubSub.java",
+        r##"package a; class SubSub extends Middle<Integer> { }"##,
+    ),
+    (
+        "main/a/Two.java",
+        r##"package a; @t.Reg("two") public class Two { }"##,
+    ),
+    (
+        "main/a/UsesGen.java",
+        r##"package a; class UsesGen { TwoGen t; OneGen u; int v = new TwoGen().x.hashCode(); }"##,
+    ),
+    (
+        "main/b/Face.java",
+        r##"package b; public interface Face { void face(Far f); }"##,
+    ),
+    (
+        "main/b/Far.java",
+        r##"package b; public class Far { public Far next; a.Plain back; }"##,
+    ),
+    (
+        "main/b/Members.java",
+        r##"package b; import t.Reg; public class Members { void m(@Reg("param") int a) { } <@Reg("tp") T> void g() { } enum E { @Reg("const") A } record R(@Reg("comp") int c) { } }"##,
+    ),
+    (
+        "main/b/Two2.java",
+        r##"package b; import t.*; @Reg("two") public class Two2 { }"##,
+    ),
+    (
+        "main/dep/Gone.java",
+        r##"package dep; @Deprecated(forRemoval = true) public class Gone { }"##,
+    ),
+    (
+        "main/dep/Old.java",
+        r##"package dep; @Deprecated public class Old { }"##,
+    ),
+    (
+        "main/c/Plain3.java",
+        r##"package c; @Deprecated @t.Other class Plain3 { @Override public String toString() { return ""; } }"##,
+    ),
+    (
+        "main/c/package-info.java",
+        r##"@t.Reg("package") package c; "##,
+    ),
+];
+
+#[test]
+fn annotated_units_give_the_results_of_the_full_round() {
+    let Some((dir, _, jdk)) = setup() else {
+        return;
+    };
+    let root = dir.path();
+    let write = |path: &str, text: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("proc/pr/P.java", ANNOTATED_PROCESSOR);
+    write("proc/pr/Q.java", OTHER_PROCESSOR);
+    let mut annotations = Vec::new();
+    let mut sources = Vec::new();
+    for (path, text) in ANNOTATED_FILES {
+        write(path, text);
+        if path.starts_with("ann/") {
+            annotations.push(root.join(path));
+        } else {
+            sources.push(root.join(path));
+        }
+    }
+    for i in 0..40 {
+        let path = format!("main/c/F{i}.java");
+        write(
+            &path,
+            &format!(
+                "package c; public class F{i} {{ F{} f; @Deprecated void m() {{ }} }}",
+                (i + 1) % 40
+            ),
+        );
+        sources.push(root.join(path));
+    }
+    let compile = |to: &str, files: &[PathBuf]| {
+        let output = Command::new(jdk.javac())
+            .args(["-proc:none", "-d"])
+            .arg(root.join(to))
+            .args(files)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+    };
+    compile("ann-classes", &annotations);
+    let services = "META-INF/services/javax.annotation.processing.Processor";
+    for (to, name) in [("proc-classes", "P"), ("other-classes", "Q")] {
+        compile(to, &[root.join(format!("proc/pr/{name}.java"))]);
+        write(&format!("{to}/{services}"), &format!("pr.{name}"));
+    }
+    let jar = jar_test_classes(root, &jdk, "ann", &root.join("ann-classes"));
+    let class_path = root.join("ann-classes").display().to_string();
+    let processors = root.join("proc-classes").display().to_string();
+    let both = std::env::join_paths([root.join("proc-classes"), root.join("other-classes")])
+        .unwrap()
+        .into_string()
+        .unwrap();
+    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    let run = |sources: &[PathBuf], options: &[&str], annotated: bool| {
+        let out = root.join("out");
+        let _ = std::fs::remove_dir_all(&out);
+        std::fs::create_dir_all(out.join("kept/empty")).unwrap();
+        for name in ["META-INF/services/x.Svc", "same.txt", "read.txt"] {
+            write(&format!("out/{name}"), "user.Manual\n");
+            std::fs::File::options()
+                .write(true)
+                .open(out.join(name))
+                .and_then(|file| file.set_modified(old))
+                .unwrap();
+        }
+        let mut command = merapi(root, &jdk, &["-proc:full"]);
+        if !options.contains(&"-processorpath") {
+            command.args(["-processorpath", &processors]);
+        }
+        if !options.contains(&"--module-path") {
+            command.args(["-cp", &class_path]);
+        }
+        command.args(options).arg("--times").arg("-d").arg(&out);
+        if annotated {
+            command.arg("-XDmerapi.processing=annotated");
+        }
+        let output = command.args(sources).output().unwrap();
+        let (times, stderr) = split_times(&output.stderr);
+        let mut files = Vec::new();
+        let mut directories = vec![out.clone()];
+        while let Some(directory) = directories.pop() {
+            for entry in std::fs::read_dir(&directory).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    files.push((path.clone(), None, false));
+                    directories.push(path);
+                } else {
+                    let untouched = path.metadata().unwrap().modified().unwrap() == old;
+                    files.push((path.clone(), Some(std::fs::read(&path).unwrap()), untouched));
+                }
+            }
+        }
+        files.sort();
+        let result = (
+            output.status.code(),
+            text(&output.stdout),
+            without_jvm_warnings(stderr.as_bytes()),
+            files,
+        );
+        (result, times.join(" "))
+    };
+    write(
+        "implicit/s/Implicit.java",
+        "package s; public class Implicit { sun.misc.Unsafe u; String s = \"\"\"\n  a \n\t b\n  \"\"\"; }",
+    );
+    let implicit = root.join("implicit").display().to_string();
+    let jar = jar.display().to_string();
+    let cases: &[(&str, &str, &[&str], &str)] = &[
+        ("", "", &[], "annotated.roots"),
+        (
+            "main/a/package-info.java",
+            "@t.Other @Deprecated package a;",
+            &[],
+            "annotated.roots",
+        ),
+        ("", "", &["-Xlint:all", "-parameters"], "annotated.roots"),
+        ("", "", &["-Amode=dup"], "annotated.roots"),
+        ("", "", &["-Amode=print"], "annotated.roots"),
+        ("", "", &["-proc:only"], ""),
+        ("", "", &["-Amode=roots"], "full.root-elements"),
+        ("", "", &["-Amode=other"], "full.other-annotation"),
+        (
+            "main/b/FromBinary.java",
+            "package b; class FromBinary extends t.BinaryBase { }",
+            &[],
+            "full.annotations",
+        ),
+        (
+            "main/module-info.java",
+            "module m { requires ann; exports a; }",
+            &["--module-path", &jar],
+            "annotated.roots",
+        ),
+        (
+            "main/c/Syntax.java",
+            "package c; class Syntax { int f( { }",
+            &[],
+            "",
+        ),
+        (
+            "main/c/Body.java",
+            "package c; class Body { int f() { return \"s\"; } }",
+            &[],
+            "full.errors",
+        ),
+        (
+            "main/c/Header.java",
+            "package c; class Header extends Nope { Gone g; }",
+            &[],
+            "full.errors",
+        ),
+        (
+            "main/c/Cycle.java",
+            "package c; class Cycle extends Cycle2 { } class Cycle2 extends Cycle { }",
+            &[],
+            "full.errors",
+        ),
+        ("", "", &["-Amode=merge"], "annotated.roots"),
+        (
+            "main/b/FromBinary.java",
+            "package b; class FromBinary extends t.BinaryBase { }",
+            &["-Amode=merge"],
+            "full.annotations",
+        ),
+        (
+            "main/c/Body.java",
+            "package c; class Body { int f() { return \"s\"; } }",
+            &["-Amode=merge"],
+            "full.errors",
+        ),
+        ("", "", &["-processorpath", &both], "annotated.roots"),
+        (
+            "",
+            "",
+            &["-processorpath", &both, "-Aother", "-Amode=merge"],
+            "full.root-elements",
+        ),
+        (
+            "main/c/Text.java",
+            "package c; class Text { String s = \"\"\"\n  a \n\t b\n  \"\"\"; }",
+            &["-Xlint:text-blocks"],
+            "annotated.roots",
+        ),
+        (
+            "main/a/UsesAux.java",
+            "package a; class UsesAux { AuxOfPlain a; }",
+            &["-Xlint:auxiliaryclass"],
+            "annotated.roots",
+        ),
+        (
+            "main/a/UsesAux.java",
+            "package a; class UsesAux { void m() { new AuxOfPlain(); } }",
+            &["-Xlint:all", "-Werror"],
+            "annotated.roots",
+        ),
+        (
+            "main/c/Strict.java",
+            "package c; class Strict { strictfp void m() { } }",
+            &[],
+            "annotated.roots",
+        ),
+        (
+            "main/c/Internal.java",
+            "package c; class Internal { sun.misc.Unsafe a; sun.misc.Unsafe b; }",
+            &["-Amode=merge"],
+            "full.warnings",
+        ),
+        (
+            "main/c/Lints.java",
+            LINTS,
+            &["-Xlint:all"],
+            "annotated.roots",
+        ),
+        (
+            "main/c/Lints.java",
+            LINTS,
+            &["-Xlint:all", "-Xmaxwarns", "2", "-Werror"],
+            "annotated.roots",
+        ),
+        (
+            "main/module-info.java",
+            "/** @deprecated x */ module m { requires transitive ann; exports a; exports c to no.such; }",
+            &["--module-path", &jar, "-Xlint:all", "-Amode=merge"],
+            "annotated.roots",
+        ),
+        (
+            "main/c/UsesImplicit.java",
+            "package c; class UsesImplicit { s.Implicit i; }",
+            &["-Xlint:text-blocks", "-sourcepath", &implicit],
+            "full.warnings",
+        ),
+        ("main/c/Twice.java", "package c; class F1 { }", &[], ""),
+        (
+            "main/c/Flow.java",
+            "package c; class Flow { int f() { } }",
+            &[],
+            "annotated.roots",
+        ),
+    ];
+    for (path, source, options, expected) in cases {
+        let mut sources = sources.clone();
+        if !path.is_empty() {
+            write(path, source);
+            sources.insert(0, root.join(path));
+        }
+        let (full, times) = run(&sources, options, false);
+        assert!(!times.contains("annotated"), "{times}");
+        let (own, times) = run(&sources, options, true);
+        assert!(times.contains(expected), "{path} {options:?}: {times}");
+        assert_eq!(own.0, full.0, "{path} {options:?}");
+        assert_eq!(own.1, full.1, "{path} {options:?}");
+        assert_eq!(own.2, full.2, "{path} {options:?}");
+        assert!(own.3 == full.3, "{path} {options:?}: other files");
+    }
+}

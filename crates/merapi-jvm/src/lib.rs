@@ -8,6 +8,10 @@ use jni::objects::{
 };
 use jni::{JNIEnv, JavaVM, sys};
 
+mod backup;
+
+pub use backup::Backup;
+
 mod bridge {
     include!(concat!(env!("OUT_DIR"), "/bridge_classes.rs"));
 }
@@ -237,6 +241,13 @@ pub struct HostResult {
     pub failures: Vec<(PathBuf, String)>,
     pub phases: Vec<(String, u64)>,
     pub counts: Vec<(String, u64)>,
+    pub annotated: Option<AnnotatedRound>,
+}
+
+#[derive(Clone, Debug)]
+pub struct AnnotatedRound {
+    pub supported: Vec<String>,
+    pub roots: Vec<usize>,
 }
 
 pub fn bridge_available() -> bool {
@@ -721,7 +732,7 @@ fn run_process(
 
 fn decode(env: &mut JNIEnv, result: JObjectArray) -> jni::errors::Result<HostResult> {
     let mut parts = Vec::new();
-    for i in 0..env.get_array_length(&result)?.clamp(9, 13) {
+    for i in 0..env.get_array_length(&result)?.clamp(9, 14) {
         parts.push(env.get_object_array_element(&result, i)?);
     }
     let mut parts = parts.into_iter();
@@ -754,6 +765,20 @@ fn decode(env: &mut JNIEnv, result: JObjectArray) -> jni::errors::Result<HostRes
     let counts = read_numbers(env, parts.next().unwrap_or_else(|| JObject::null()))?;
     let origins = read_origins(env, parts.next().unwrap_or_else(|| JObject::null()))?;
     let outputs = read_outputs(env, parts.next().unwrap_or_else(|| JObject::null()))?;
+    let annotated = match parts.next() {
+        Some(array) => read_strings(env, array)?,
+        None => Vec::new(),
+    };
+    let annotated = annotated
+        .iter()
+        .position(String::is_empty)
+        .map(|end| AnnotatedRound {
+            supported: annotated[..end].to_vec(),
+            roots: annotated[end + 1..]
+                .iter()
+                .filter_map(|index| index.parse().ok())
+                .collect(),
+        });
     let rewritten = rewritten
         .as_chunks::<2>()
         .0
@@ -778,6 +803,7 @@ fn decode(env: &mut JNIEnv, result: JObjectArray) -> jni::errors::Result<HostRes
         failures,
         phases,
         counts,
+        annotated,
     })
 }
 
@@ -948,6 +974,21 @@ fn register_callbacks(env: &mut JNIEnv, loader: &GlobalRef) -> jni::errors::Resu
                 fn_ptr: err_callback as *mut c_void,
             },
             jni::NativeMethod {
+                name: "backup".into(),
+                sig: "()J".into(),
+                fn_ptr: backup_callback as *mut c_void,
+            },
+            jni::NativeMethod {
+                name: "keep".into(),
+                sig: "(JLjava/lang/String;)Z".into(),
+                fn_ptr: keep_callback as *mut c_void,
+            },
+            jni::NativeMethod {
+                name: "restore".into(),
+                sig: "(J)V".into(),
+                fn_ptr: restore_callback as *mut c_void,
+            },
+            jni::NativeMethod {
                 name: "verdict".into(),
                 sig: "(Z)V".into(),
                 fn_ptr: verdict_callback as *mut c_void,
@@ -976,6 +1017,27 @@ fn register_callbacks(env: &mut JNIEnv, loader: &GlobalRef) -> jni::errors::Resu
 thread_local! {
     static PRESENT: std::cell::RefCell<Option<std::sync::mpsc::Receiver<Vec<String>>>> = const { std::cell::RefCell::new(None) };
     static VERDICT: std::cell::RefCell<Option<Sender<bool>>> = const { std::cell::RefCell::new(None) };
+    static BACKUP: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+extern "system" fn backup_callback<'l>(_env: JNIEnv<'l>, _class: JClass<'l>) -> sys::jlong {
+    BACKUP.with(|slot| slot.get()) as sys::jlong
+}
+
+extern "system" fn keep_callback<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    id: sys::jlong,
+    path: JString<'l>,
+) -> sys::jboolean {
+    let kept = env
+        .get_string(&path)
+        .is_ok_and(|path| backup::keep(id as u64, Path::new(&String::from(path))));
+    sys::jboolean::from(kept)
+}
+
+extern "system" fn restore_callback<'l>(_env: JNIEnv<'l>, _class: JClass<'l>, id: sys::jlong) {
+    backup::restore(id as u64);
 }
 
 extern "system" fn present_callback<'l>(
@@ -1105,10 +1167,14 @@ impl Drop for Probe {
     }
 }
 
-pub fn spawn_probe(config: &VmConfig, request: HostRequest) -> Probe {
+pub fn spawn_probe(config: &VmConfig, request: HostRequest, backup: Option<&Backup>) -> Probe {
     let (answer, present) = channel::<Vec<String>>();
     let (verdict, verdicts) = channel::<bool>();
-    let pending = spawn(config, request, Some((present, verdict)));
+    let pending = spawn(
+        config,
+        request,
+        Some((present, verdict, backup.map_or(0, Backup::id))),
+    );
     Probe {
         answer: Some(answer),
         verdict: verdicts,
@@ -1248,7 +1314,7 @@ pub fn spawn_process(config: &VmConfig, request: HostRequest) -> Pending {
     spawn(config, request, None)
 }
 
-type ProbeChannels = (std::sync::mpsc::Receiver<Vec<String>>, Sender<bool>);
+type ProbeChannels = (std::sync::mpsc::Receiver<Vec<String>>, Sender<bool>, u64);
 
 fn spawn(config: &VmConfig, request: HostRequest, probe: Option<ProbeChannels>) -> Pending {
     let (reply, receiver) = channel();
@@ -1256,7 +1322,8 @@ fn spawn(config: &VmConfig, request: HostRequest, probe: Option<ProbeChannels>) 
     let job: Job = Box::new(move |state| {
         EARLY.with(|slot| *slot.borrow_mut() = Some(reply.clone()));
         let probing = probe.is_some();
-        if let Some((present, verdict)) = probe {
+        if let Some((present, verdict, backup)) = probe {
+            BACKUP.with(|slot| slot.set(backup));
             PRESENT.with(|slot| *slot.borrow_mut() = Some(present));
             VERDICT.with(|slot| *slot.borrow_mut() = Some(verdict));
         }
@@ -1269,6 +1336,7 @@ fn spawn(config: &VmConfig, request: HostRequest, probe: Option<ProbeChannels>) 
         });
         PRESENT.with(|slot| *slot.borrow_mut() = None);
         VERDICT.with(|slot| *slot.borrow_mut() = None);
+        BACKUP.with(|slot| slot.set(0));
         EARLY.with(|slot| *slot.borrow_mut() = None);
         let _ = reply.send(Message::Done(result));
     });

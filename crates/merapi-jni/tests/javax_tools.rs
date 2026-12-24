@@ -627,3 +627,46 @@ fn lombok_is_reused_beside_other_processors() {
     );
     dir.close().unwrap();
 }
+
+#[test]
+fn annotated_rounds_do_not_leak_between_compilations() {
+    let Some(jdk) = merapi_testkit::jdk::latest().filter(|j| j.feature >= 21) else {
+        return;
+    };
+    let library = library().unwrap_or_else(build_library);
+    let dir = tempfile::tempdir().unwrap();
+    let work = if cfg!(windows) {
+        dir.path().to_path_buf()
+    } else {
+        dir.path().canonicalize().unwrap()
+    };
+    let check = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/AnnotatedCheck.java");
+    let status = Command::new(jdk.javac())
+        .args(["-proc:none", "-d"])
+        .arg(work.join("check"))
+        .arg(check)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let separator = if cfg!(windows) { ";" } else { ":" };
+    let output = Command::new(jdk.java())
+        .arg("-cp")
+        .arg(format!(
+            "{}{separator}{}",
+            merapi_jni::API_JAR,
+            work.join("check").display()
+        ))
+        .arg(format!("-Dmerapi.library={}", library.display()))
+        .env("MERAPI_CACHE_DIR", work.join("cache"))
+        .arg("AnnotatedCheck")
+        .arg(&work)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
+    assert!(
+        output.status.success() && stdout.ends_with("[true, true, false, true, true]\ndone\n"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    dir.close().unwrap();
+}

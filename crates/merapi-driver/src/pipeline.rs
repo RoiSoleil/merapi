@@ -1006,7 +1006,50 @@ pub fn compile(
     out: &mut Output<'_>,
     charset: crate::encoding::Charset,
 ) -> ExitCode {
+    if !crate::processing::annotated_eligible(options) {
+        return attempt(options, files, sources, emitter, out, charset, None);
+    }
+    let trial = crate::processing::Trial::new();
+    let mut tried = emitter.clone();
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let mut held = Output {
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        stderr_is_terminal: out.stderr_is_terminal,
+    };
+    let code = attempt(
+        options,
+        files,
+        sources,
+        &mut tried,
+        &mut held,
+        charset,
+        Some(&trial),
+    );
+    if trial.failed() {
+        trial.undo();
+        return attempt(options, files, sources, emitter, out, charset, Some(&trial));
+    }
+    *emitter = tried;
+    let _ = out.stdout.write_all(&stdout);
+    let _ = out.stderr.write_all(&stderr);
+    code
+}
+
+fn attempt(
+    options: &Options,
+    files: &[FileId],
+    sources: &SourceMap,
+    emitter: &mut Emitter,
+    out: &mut Output<'_>,
+    charset: crate::encoding::Charset,
+    trial: Option<&crate::processing::Trial>,
+) -> ExitCode {
     let mut reporter = crate::report::Reporter::new(options, emitter, out, sources);
+    reporter.trial = trial;
+    if let Some(reason) = trial.and_then(|trial| trial.reason()) {
+        reporter.times.host(&[], &[(format!("full.{reason}"), 1)]);
+    }
     let java_home = find_java_home();
     let jdk = java_home
         .as_deref()
@@ -1110,7 +1153,12 @@ pub fn compile(
             .iter()
             .map(|&f| sources.get(f).path().to_path_buf())
             .collect();
-        probe = Some(crate::processing::start_probe(options, home, &paths));
+        probe = Some(crate::processing::start_probe(
+            options,
+            home,
+            &paths,
+            trial.and_then(|trial| trial.backup()),
+        ));
     }
     let mut run_host = host && probe.is_none();
     let mut host_pending: Option<merapi_jvm::Pending> = None;
@@ -1133,6 +1181,7 @@ pub fn compile(
             .lint
             .is_enabled(merapi_check::lint::category_bit("dangling-doc-comments"));
     let defers_lints = options.ecj.is_none() && jdk < 26;
+    let mut entered: Option<FxHashSet<FileId>> = None;
     type ParsedLints = (Vec<Diagnostic>, Vec<(merapi_span::TextSize, Diagnostic)>);
     let mut lint_cache: FxHashMap<FileId, ParsedLints> = FxHashMap::default();
     macro_rules! restart_with_host {
@@ -1202,6 +1251,7 @@ pub fn compile(
                     report,
                     late,
                     warnings,
+                    annotated,
                 } => {
                     generated_classes = classes;
                     intercepted = outputs;
@@ -1244,7 +1294,17 @@ pub fn compile(
                             }
                         }
                     }
-                    crate::processing::emit_report(report, &mut reporter);
+                    match (trial, annotated) {
+                        (Some(trial), Some(annotated)) => {
+                            let chosen = annotated.roots.iter().map(|&index| files[index]);
+                            entered = Some(chosen.chain(files[roots..].iter().copied()).collect());
+                            trial.hold(crate::processing::Held {
+                                report,
+                                round: *annotated,
+                            });
+                        }
+                        _ => crate::processing::emit_report(report, &mut reporter),
+                    }
                     reporter.times.mark("processing");
                     if let Some(pending) = late {
                         let files = known.clone();
@@ -1373,10 +1433,25 @@ pub fn compile(
             });
         }
         reporter.times.mark("parse");
-        if let Some(pending) = probe
-            .as_mut()
-            .and_then(|p| p.mentions(|| crate::present::mentions(&units[..roots])))
-        {
+        if let Some(pending) = probe.as_mut().and_then(|p| {
+            p.mentions(|| {
+                trial
+                    .filter(|trial| trial.active() && !syntax_errors)
+                    .and_then(|_| {
+                        let warned = |file: FileId| match lint_cache.get(&file) {
+                            Some((all, deferred)) => {
+                                !all.is_empty() || defers_lints && !deferred.is_empty()
+                            }
+                            None => !parsed_cache[&file].1.is_empty(),
+                        };
+                        let auxiliary = reporter
+                            .lint
+                            .is_enabled(merapi_check::lint::category_bit("auxiliaryclass"));
+                        crate::present::shapes(&units[..roots], warned, auxiliary)
+                    })
+                    .unwrap_or_else(|| crate::present::mentions(&units[..roots]))
+            })
+        }) {
             probe = None;
             host_pending = Some(pending);
             restart_with_host!();
@@ -1667,6 +1742,12 @@ pub fn compile(
                 structure.retain(|d| !is_root(d));
             }
         }
+        let host_warning = |d: &Diagnostic| {
+            entered
+                .as_ref()
+                .is_some_and(|entered| crate::processing::host_warning(d, entered))
+        };
+        let structure_warned = structure.iter().any(host_warning);
         structure.retain(|d| !crate::processing::reported_by_host(d, &mut host_warnings));
         if defers_lints {
             let (held, now): (Vec<Diagnostic>, Vec<Diagnostic>) = structure
@@ -2152,6 +2233,83 @@ pub fn compile(
                     restart_with_host!()
                 }
             }
+        }
+        if let Some(trial) = trial
+            && let Some(crate::processing::Held { report, round }) = trial.take()
+        {
+            let error = |d: &Diagnostic| d.severity == merapi_diag::Severity::Error;
+            let clean = !reporter
+                .buffer
+                .as_ref()
+                .is_some_and(|b| b.iter().any(error))
+                && !implicit_diagnostics.iter().any(error)
+                && recovered_clashes.is_empty()
+                && bad_source_errors.is_empty()
+                && attributed.iter().flatten().all(|(_, a)| {
+                    !a.diagnostics
+                        .iter()
+                        .chain(&a.annotate_diagnostics)
+                        .chain(&a.validate_diagnostics)
+                        .chain(&a.signature_diagnostics)
+                        .chain(&a.receiver_diagnostics)
+                        .chain(&a.find)
+                        .any(error)
+                });
+            let silent = !structure_warned
+                && !reporter
+                    .buffer
+                    .as_ref()
+                    .is_some_and(|b| b.iter().any(host_warning))
+                && !implicit_diagnostics.iter().any(host_warning)
+                && attributed.iter().flatten().all(|(_, a)| {
+                    !a.diagnostics
+                        .iter()
+                        .chain(&a.annotate_diagnostics)
+                        .chain(&a.validate_diagnostics)
+                        .chain(&a.signature_diagnostics)
+                        .chain(&a.receiver_diagnostics)
+                        .chain(&a.find)
+                        .any(host_warning)
+                })
+                && (!classfile_notes
+                    || model
+                        .classfile_findings(
+                            merapi_model::ClassfileLintOptions {
+                                javac: lint_javac,
+                                lint: classfile_lint,
+                                save_parameter_names: true,
+                            },
+                            &mut Default::default(),
+                        )
+                        .is_empty());
+            let same = clean && silent && {
+                let units: std::collections::HashMap<
+                    merapi_model::ClassId,
+                    &merapi_check::ir::ClassUnit,
+                > = attributed
+                    .iter()
+                    .flatten()
+                    .flat_map(|(_, a)| a.units.iter().map(|u| (u.class, u)))
+                    .collect();
+                crate::present::same_as_full(&model, &sources_db, &units, &files[..roots], &round)
+            };
+            if !same {
+                trial.fail(match (clean, silent) {
+                    (false, _) => "errors",
+                    (_, false) => "warnings",
+                    _ => "annotations",
+                });
+                return ExitCode::Error;
+            }
+            trial.settle();
+            let buffer = reporter.buffer.take();
+            crate::processing::emit_report(report, &mut reporter);
+            if reporter.error_count() > 0
+                && options.should_stop.should_stop(CompileState::Attr, true)
+            {
+                return reporter.finish();
+            }
+            reporter.buffer = buffer;
         }
         reporter.emit(&implicit_diagnostics[emitted_implicit..]);
         if let Some(buffer) = &mut reporter.buffer {

@@ -107,6 +107,7 @@ fn collected(diagnostic: &Diagnostic, message: &str, sources: &SourceMap) -> Col
     out
 }
 
+#[derive(Clone)]
 pub struct Emitter {
     collected: Option<Vec<Collected>>,
     listener: bool,

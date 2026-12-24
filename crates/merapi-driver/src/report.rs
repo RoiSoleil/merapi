@@ -331,6 +331,7 @@ pub struct Reporter<'e, 'o, 'w> {
     ecj: Option<crate::ecj::report::EcjReport>,
     expect_keys: Option<Vec<String>>,
     seen_keys: FxHashSet<String>,
+    pub(crate) trial: Option<&'e crate::processing::Trial>,
 }
 
 impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
@@ -380,6 +381,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             ecj: options.ecj.clone().map(crate::ecj::report::EcjReport::new),
             expect_keys: options.expect_keys.clone(),
             seen_keys: FxHashSet::default(),
+            trial: None,
         }
     }
 
@@ -960,6 +962,9 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
     }
 
     pub fn finish(&mut self) -> ExitCode {
+        if self.trial.is_some_and(|trial| trial.unsettled()) {
+            return ExitCode::Error;
+        }
         self.drain_late();
         if let Some(exit) = self.late_exit {
             self.flush();

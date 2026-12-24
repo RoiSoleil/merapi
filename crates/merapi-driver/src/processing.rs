@@ -26,6 +26,7 @@ pub(crate) enum Outcome {
         outputs: Option<Box<merapi_jvm::Outputs>>,
         report: Report,
         late: Option<merapi_jvm::Pending>,
+        annotated: Option<Box<merapi_jvm::AnnotatedRound>>,
         warnings: Vec<(String, String)>,
     },
     Fallback(PathBuf, String),
@@ -833,6 +834,83 @@ pub(crate) fn probe_eligible(options: &Options) -> bool {
         && !options.host_options().iter().any(|f| probe_flag(f))
 }
 
+pub(crate) fn annotated_eligible(options: &Options) -> bool {
+    let modules = &options.modules;
+    options.annotated
+        && probe_eligible(options)
+        && options.processing_enabled()
+        && modules.module.is_none()
+        && modules.module_source_path.is_empty()
+        && modules.patch_module.is_empty()
+}
+
+pub(crate) struct Trial {
+    failed: std::cell::Cell<Option<&'static str>>,
+    over: std::cell::Cell<bool>,
+    pending: std::cell::RefCell<Option<Held>>,
+    backup: merapi_jvm::Backup,
+}
+
+pub(crate) struct Held {
+    pub report: Report,
+    pub round: merapi_jvm::AnnotatedRound,
+}
+
+impl Trial {
+    pub(crate) fn new() -> Trial {
+        Trial {
+            failed: std::cell::Cell::new(None),
+            over: std::cell::Cell::new(false),
+            pending: std::cell::RefCell::new(None),
+            backup: merapi_jvm::Backup::new(),
+        }
+    }
+
+    pub(crate) fn hold(&self, held: Held) {
+        *self.pending.borrow_mut() = Some(held);
+    }
+
+    pub(crate) fn backup(&self) -> Option<&merapi_jvm::Backup> {
+        self.active().then_some(&self.backup)
+    }
+
+    pub(crate) fn take(&self) -> Option<Held> {
+        self.pending.borrow_mut().take()
+    }
+
+    pub(crate) fn unsettled(&self) -> bool {
+        self.pending.borrow().is_some()
+    }
+
+    pub(crate) fn fail(&self, reason: &'static str) {
+        self.failed.set(Some(reason));
+    }
+
+    pub(crate) fn failed(&self) -> bool {
+        self.failed.get().is_some() || self.unsettled() || self.backup.holds()
+    }
+
+    pub(crate) fn active(&self) -> bool {
+        !self.over.get()
+    }
+
+    pub(crate) fn reason(&self) -> Option<&'static str> {
+        self.over
+            .get()
+            .then(|| self.failed.get().unwrap_or("errors"))
+    }
+
+    pub(crate) fn undo(&self) {
+        self.over.set(true);
+        self.take();
+        self.backup.restore();
+    }
+
+    pub(crate) fn settle(&self) {
+        self.backup.settle();
+    }
+}
+
 fn vm_config(options: &Options, java_home: &Path, sources: usize) -> VmConfig {
     VmConfig {
         java_home: java_home.to_path_buf(),
@@ -845,9 +923,10 @@ pub(crate) fn start_probe(
     options: &Options,
     java_home: &Path,
     paths: &[PathBuf],
+    backup: Option<&merapi_jvm::Backup>,
 ) -> merapi_jvm::Probe {
     let config = vm_config(options, java_home, paths.len());
-    merapi_jvm::spawn_probe(&config, request(options, paths))
+    merapi_jvm::spawn_probe(&config, request(options, paths), backup)
 }
 
 const AFTER_PROCESSING_LINTS: &[&str] = &[
@@ -870,6 +949,15 @@ const AFTER_PROCESSING_LINTS: &[&str] = &[
     "unchecked",
     "varargs",
 ];
+
+pub(crate) fn host_warning(d: &Diagnostic, entered: &FxHashSet<FileId>) -> bool {
+    d.severity == Severity::Warning
+        && !after_processing(d)
+        && !matches!(d.lint, Some("missing-explicit-ctor" | "synchronization"))
+        && d.primary
+            .as_ref()
+            .is_none_or(|l| !entered.contains(&l.span.file))
+}
 
 pub(crate) fn after_processing(d: &Diagnostic) -> bool {
     d.severity == Severity::Warning && d.lint.is_some_and(|l| AFTER_PROCESSING_LINTS.contains(&l))
@@ -1005,6 +1093,7 @@ pub(crate) fn finish(
         );
     }
     Outcome::Continue {
+        annotated: result.annotated.map(Box::new),
         sources: result.sources,
         classes: !result.classes.is_empty(),
         rewritten: result.rewritten,
