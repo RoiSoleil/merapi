@@ -183,6 +183,7 @@ impl Attr<'_, '_> {
                             },
                         );
                         if let Some(tnode) = r.ty() {
+                            self.declared_type_annotations(&tnode);
                             let (mut annos, preceding_len) = if is_var_decl {
                                 let collected = self.collect_type_annos(r.syntax(), &tnode, &ty);
                                 let len = collected.len();
@@ -327,6 +328,7 @@ impl Attr<'_, '_> {
                 if ecj {
                     self.validate_ecj_clause_type(tn, &ty);
                 }
+                self.declared_type_annotations(tn);
                 let annos = self.collect_type_annos(param.syntax(), tn, &ty);
                 let tpos = start(tn.syntax());
                 let at = node_span(self.cx.file, tpos, tn.syntax());

@@ -1646,7 +1646,9 @@ impl<'a> Attr<'a, '_> {
             return Expr::error(pos);
         }
         if !self.syms().ecj && self.cx.sources.options.javac >= 26 {
-            self.expr_type_annotations(ct.syntax());
+            self.created_type_annotations(&ct);
+        } else {
+            self.declared_type_annotations(&ast::Type::ClassType(ct.clone()));
         }
         let inner_annos: Vec<_> = self
             .collect_type_annos(node, &ast::Type::ClassType(ct.clone()), &created)

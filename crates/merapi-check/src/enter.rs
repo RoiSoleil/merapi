@@ -13855,6 +13855,16 @@ impl TypeScope<'_> {
         format!("{kind} {shown}")
     }
 
+    fn annotated_as_type(&self, ct: &ast::ClassType) -> bool {
+        let options = &self.sources.options;
+        options.javac < 27
+            && !options.ecj.active
+            && (crate::annotate::annotated(ct.syntax())
+                || crate::annotate::tested_type_annotations(ct.syntax())
+                    .next()
+                    .is_some())
+    }
+
     fn type_or_package(
         &self,
         ct: &ast::ClassType,
@@ -13914,7 +13924,9 @@ impl TypeScope<'_> {
                     diagnostics.extend(self.rejected_import(name, name_span));
                     TypeOrPackage::Missing
                 }
-                Lookup::NotFound if allow_package => TypeOrPackage::Package(name.to_string()),
+                Lookup::NotFound if allow_package && !self.annotated_as_type(ct) => {
+                    TypeOrPackage::Package(name.to_string())
+                }
                 Lookup::Ambiguous(a, b) => {
                     diagnostics.push(
                         self.sources

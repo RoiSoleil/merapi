@@ -7341,7 +7341,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Some(ct) = n.ty() else {
             return Expr::error(pos);
         };
-        self.expr_type_annotations(ct.syntax());
+        self.created_type_annotations(&ct);
         let mut diags = Vec::new();
         let (created, diamond) = crate::enter::with_lenient_type_args(|| match &qualifier {
             Some(q) => self.qualified_member_type(q, &ct, &mut diags),
@@ -7641,7 +7641,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let elem = self.resolve_type_node(&elem_node);
         let check_raw = !self.cx.sources.options.ecj.active;
         self.validate_type(&elem_node, &elem, check_raw);
-        let creation_annos = self.array_creation_annotations(node, elem_node.syntax());
+        let creation_annos = self.array_creation_annotations(node, &elem_node);
         let elem_annos: Vec<_> = self
             .collect_type_annos(node, &elem_node, &elem)
             .into_iter()
@@ -7921,6 +7921,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 (t, Vec::new())
             }
         };
+        if crate::annotate::green_has_annotation(&ty.syntax().green()) {
+            self.validate_annotated_type(&ty);
+        }
         let cast_annos: Vec<_> = match &ty {
             ast::Type::IntersectionType(it) => it
                 .types()
@@ -8178,6 +8181,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if v.is_error() && target.is_primitive() && self.primitive_patterns_removed() {
             self.class_or_array_required(ty.syntax(), &target);
+        }
+        if crate::annotate::green_has_annotation(&ty.syntax().green())
+            || crate::enter::has_annotated_modifiers(node)
+        {
+            self.validate_annotated_type(&ty);
         }
         let mut inst_annos: Vec<_> = self
             .expr_type_annotations(ty.syntax())

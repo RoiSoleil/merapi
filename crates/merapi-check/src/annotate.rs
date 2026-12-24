@@ -1343,6 +1343,25 @@ pub(crate) enum TypePath {
     None,
 }
 
+fn qualified_type_position(ty: &ast::Type) -> Option<TextSize> {
+    let mut leaf = Some(ty.clone());
+    while let Some(ast::Type::ArrayType(a)) = &leaf {
+        leaf = a.element();
+    }
+    match &leaf {
+        Some(ast::Type::ClassType(ct)) if ct.type_arguments().is_some() => {
+            ct.type_arguments().map(|a| a.syntax().text_range().start())
+        }
+        Some(ast::Type::ClassType(ct)) => ct
+            .syntax()
+            .children_with_tokens()
+            .filter_map(|t| t.into_token())
+            .find(|t| t.kind() == DOT)
+            .map(|t| t.text_range().start()),
+        _ => None,
+    }
+}
+
 pub(crate) fn type_path(
     cx: &ClassCx<'_>,
     syntax: Option<&ast::Type>,
@@ -1417,6 +1436,7 @@ impl Attr<'_, '_> {
             let mark = self.diags.len();
             let saved = self.no_static_fallback;
             self.no_static_fallback = true;
+            self.validate_annotated_type(t);
             self.inner_type_annotations(t, &Type::Error, Vec::new(), &mut out);
             self.no_static_fallback = saved;
             self.defer_type_annotation_diags(mark);
@@ -1658,22 +1678,7 @@ impl Attr<'_, '_> {
             1 => format!("type annotation {} is", shown[0]),
             _ => format!("type annotations {} are", shown.join(",")),
         };
-        let mut leaf = Some(ty.clone());
-        while let Some(ast::Type::ArrayType(a)) = &leaf {
-            leaf = a.element();
-        }
-        let dot = match &leaf {
-            Some(ast::Type::ClassType(ct)) if ct.type_arguments().is_some() => {
-                ct.type_arguments().map(|a| a.syntax().text_range().start())
-            }
-            Some(ast::Type::ClassType(ct)) => ct
-                .syntax()
-                .children_with_tokens()
-                .filter_map(|t| t.into_token())
-                .find(|t| t.kind() == DOT)
-                .map(|t| t.text_range().start()),
-            _ => None,
-        };
+        let dot = qualified_type_position(ty);
         let qualifier = resolved
             .class_id()
             .map(|c| match self.cx.sources.outer_class(self.cx.model, c) {
@@ -2096,10 +2101,25 @@ impl Attr<'_, '_> {
         out
     }
 
+    pub(crate) fn declared_type_annotations(&mut self, ty: &ast::Type) {
+        if green_has_annotation(&ty.syntax().green()) {
+            let mark = self.diags.len();
+            self.validate_annotated_type(ty);
+            self.defer_type_annotation_diags(mark);
+        }
+    }
+
+    pub(crate) fn created_type_annotations(&mut self, ct: &ast::ClassType) {
+        if green_has_annotation(&ct.syntax().green()) {
+            self.validate_annotated_type(&ast::Type::ClassType(ct.clone()));
+            self.expr_type_annotations(ct.syntax());
+        }
+    }
+
     pub(crate) fn array_creation_annotations(
         &mut self,
         node: &SyntaxNode,
-        element: &SyntaxNode,
+        element: &ast::Type,
     ) -> Vec<PathAnno> {
         if !green_has_annotation(&node.green()) {
             return Vec::new();
@@ -2107,9 +2127,129 @@ impl Attr<'_, '_> {
         let start = LATE.with(|d| d.borrow().len());
         let out = self.expr_type_annotations(node);
         let middle = LATE.with(|d| d.borrow().len());
-        self.expr_type_annotations(element);
+        if green_has_annotation(&element.syntax().green()) {
+            self.validate_annotated_type(element);
+        }
+        self.expr_type_annotations(element.syntax());
         LATE.with(|d| d.borrow_mut()[start..].rotate_left(middle - start));
         out
+    }
+
+    pub(crate) fn validate_annotated_type(&mut self, syntax: &ast::Type) {
+        if self.speculative || self.syms().ecj {
+            return;
+        }
+        match syntax {
+            ast::Type::ArrayType(a) => {
+                if let Some(e) = a.element() {
+                    self.validate_annotated_type(&e);
+                }
+            }
+            ast::Type::WildcardType(w) => {
+                if let Some(b) = w.bound() {
+                    self.validate_annotated_type(&b);
+                }
+            }
+            ast::Type::IntersectionType(i) => {
+                for t in i.types() {
+                    self.validate_annotated_type(&t);
+                }
+            }
+            ast::Type::UnionType(u) => {
+                for t in u.types() {
+                    self.validate_annotated_type(&t);
+                }
+            }
+            ast::Type::ClassType(ct) => self.validate_annotated_class(ct),
+            _ => {}
+        }
+    }
+
+    fn validate_annotated_class(&mut self, ct: &ast::ClassType) {
+        if ct.qualifier().is_none() {
+            for a in ct.type_arguments().iter().flat_map(|args| args.args()) {
+                self.validate_annotated_type(&a);
+            }
+            return;
+        }
+        let ty = self.scope.resolve_generic_class(ct, &mut Vec::new()).0;
+        let mut enclosing = ty.class_id();
+        let mut segment = Some(ct.clone());
+        let mut selected = false;
+        while let Some(seg) = segment {
+            if let Some(args) = seg.type_arguments() {
+                for a in args.args() {
+                    self.validate_annotated_type(&a);
+                }
+            }
+            segment = seg.qualifier();
+            if selected && enclosing.is_none() && !matches!(ty, Type::Error) {
+                let mut annos: Vec<ast::Annotation> = green_annotation_nodes(seg.syntax())
+                    .into_iter()
+                    .filter_map(ast::Annotation::cast)
+                    .collect();
+                if segment.is_none() {
+                    annos.extend(tested_type_annotations(seg.syntax()));
+                }
+                let used: Vec<ClassId> = annos
+                    .iter()
+                    .filter_map(|a| self.anno_class(a))
+                    .filter(|&c| target_set(self.cx, c).any(|t| t == "TYPE_USE"))
+                    .collect();
+                if !used.is_empty()
+                    && let Some(name) = crate::enter::green_name_tok(seg.syntax())
+                {
+                    let pos = segment
+                        .as_ref()
+                        .and_then(|_| crate::enter::green_token_range(seg.syntax(), |k| k == DOT))
+                        .unwrap_or(name.range);
+                    let at = merapi_span::Span::new(self.cx.file, pos);
+                    let args = self.inadmissible_arguments(&used, &ty);
+                    self.validation_error(messages::TYPE_ANNOTATION_INADMISSIBLE, at, &args);
+                    return;
+                }
+            }
+            selected = true;
+            enclosing = enclosing
+                .filter(|&c| self.cx.sources.has_outer_instance(self.cx.model, c))
+                .and_then(|c| self.cx.sources.outer_class(self.cx.model, c));
+        }
+    }
+
+    fn inadmissible_arguments(&self, annos: &[ClassId], ty: &Type) -> [String; 3] {
+        let shown: Vec<String> = annos
+            .iter()
+            .map(|c| format!("@{}", self.display(&Type::class(*c))))
+            .collect();
+        let what = match shown.len() {
+            1 => format!("type annotation {} is", shown[0]),
+            _ => format!("type annotations {} are", shown.join(",")),
+        };
+        let outer = ty
+            .class_id()
+            .and_then(|c| self.cx.sources.outer_class(self.cx.model, c));
+        let qualifier = match (outer, ty.class_id()) {
+            (Some(outer), _) => self.types().class_symbol(outer),
+            (None, Some(c)) => self
+                .model()
+                .package_name(self.model().class_package(c))
+                .as_str()
+                .replace('/', "."),
+            _ => String::new(),
+        };
+        let named = self.display(ty);
+        let shown = shown.join(" ");
+        let annotated = match ty.class_id() {
+            Some(c) if self.cx.sources.has_outer_instance(self.cx.model, c) => {
+                let at = named.find('<').unwrap_or(named.len());
+                match named[..at].rfind('.') {
+                    Some(dot) => format!("{}.{shown} {}", &named[..dot], &named[dot + 1..]),
+                    None => format!("{shown} {named}"),
+                }
+            }
+            _ => format!("{shown} {named}"),
+        };
+        [what, qualifier, annotated]
     }
 
     fn hide_body_names(&mut self, node: &SyntaxNode) {
@@ -2324,6 +2464,12 @@ impl ClassCx<'_> {
         if !green_has_annotation(&syntax.syntax().green()) {
             return Vec::new();
         }
+        if matches!(
+            target,
+            TypeTarget::Field | TypeTarget::Return | TypeTarget::Parameter(_)
+        ) {
+            attr.validate_annotated_type(syntax);
+        }
         let mut out = Vec::new();
         let base = vec![(0u8, 0u8); dims];
         attr.inner_type_annotations(syntax, &strip_arrays(ty, dims), base, &mut out);
@@ -2345,6 +2491,7 @@ impl ClassCx<'_> {
         if !green_has_annotation(&syntax.syntax().green()) {
             return Vec::new();
         }
+        attr.validate_annotated_type(syntax);
         let depth = type_array_depth(Some(syntax));
         let mut out = Vec::new();
         let base = vec![(0u8, 0u8); dims];
@@ -2468,10 +2615,21 @@ impl ClassCx<'_> {
                     } else {
                         format!("type annotations {} are", shown.join(","))
                     };
-                    let simple = ty
-                        .class_id()
-                        .map(|c| self.types.class_symbol(c))
-                        .unwrap_or_default();
+                    let mut leaf = ty;
+                    while let Type::Array(e) = leaf {
+                        leaf = e;
+                    }
+                    let simple = if attr.syms().ecj {
+                        ty.class_id()
+                            .map(|c| self.types.class_symbol(c))
+                            .unwrap_or_default()
+                    } else {
+                        attr.display(leaf)
+                    };
+                    let at = syntax
+                        .filter(|_| !attr.syms().ecj)
+                        .and_then(qualified_type_position)
+                        .unwrap_or(at);
                     let span = node_span(self.file, at, node);
                     let mut suppress = false;
                     if attr.ecj_static_access_open()
@@ -3639,7 +3797,25 @@ fn child_node_at(parent: &SyntaxNode, range: TextRange) -> Option<SyntaxNode> {
     }
 }
 
-fn green_has_annotation(g: &rowan::GreenNodeData) -> bool {
+pub(crate) fn annotated(node: &SyntaxNode) -> bool {
+    node.green()
+        .children()
+        .any(|c| c.as_node().is_some_and(|n| n.kind().0 == ANNOTATION as u16))
+}
+
+pub(crate) fn tested_type_annotations(
+    leftmost: &SyntaxNode,
+) -> impl Iterator<Item = ast::Annotation> + use<> {
+    leftmost
+        .ancestors()
+        .find(|a| !ast::Type::can_cast(a.kind()))
+        .filter(|a| a.kind() == INSTANCEOF_EXPR)
+        .and_then(|a| a.children().find(|c| c.kind() == MODIFIERS))
+        .into_iter()
+        .flat_map(|m| m.children().filter_map(ast::Annotation::cast))
+}
+
+pub(crate) fn green_has_annotation(g: &rowan::GreenNodeData) -> bool {
     fn go(g: &rowan::GreenNodeData, depth: u32) -> bool {
         if depth != 0 && depth & 0xff == 0 {
             return stacker::maybe_grow(128 * 1024, 8 * 1024 * 1024, || go_inner(g, depth));

@@ -1854,6 +1854,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     && !matches!(&t, ast::Type::ClassType(c) if self.is_var_type(c))
                 {
                     let dims = declarator.as_ref().map_or(0, |dd| dd.dims());
+                    self.declared_type_annotations(&t);
                     let (mut annos, preceding_len) = self.collect_type_annos_parts(
                         d.syntax(),
                         &t,

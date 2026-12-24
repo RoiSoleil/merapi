@@ -429,6 +429,7 @@ basic/type-annotations-invocations
 basic/type-annotations-lambda-params
 basic/type-annotations-locals
 basic/type-annotations-mref-intersection
+basic/type-annotations-on-type-variables
 basic/type-annotations-patterns
 basic/type-annotations-references
 basic/type-annotations-resource-foreach
@@ -1186,6 +1187,8 @@ errors/top-level-enum-record-modifiers
 errors/twr-effectively-final
 errors/type-annotation-values-hide-locals
 errors/type-annotations-in-expressions
+errors/type-annotations-on-outer-classes
+errors/type-annotations-on-package-names
 errors/type-import-on-demand-skips-inherited-types
 errors/type-qualified-this-of-variable
 errors/type-var-member-locations
