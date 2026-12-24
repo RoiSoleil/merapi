@@ -382,6 +382,9 @@ basic/stuck-lambda-pick-order
 basic/super-call-concrete
 basic/super-call-concrete-over-raw-override
 basic/switch-arg-strict-phase
+basic/switch-enum-body-hides-constant
+basic/switch-enum-constant-expressions
+basic/switch-enum-label-captures
 basic/switch-expr-basic
 basic/switch-expr-stack
 basic/switch-expression-arg
@@ -389,6 +392,7 @@ basic/switch-expression-end-line
 basic/switch-expression-poly-arg
 basic/switch-expression-poly-args
 basic/switch-int
+basic/switch-interface-enum-constants
 basic/switch-map-name
 basic/switch-result-constant-type
 basic/switch-string
@@ -1092,6 +1096,12 @@ errors/supertype-kind-positions
 errors/supertype-name-clashes-and-bounds
 errors/supertype-with-wildcard
 errors/switch-arg-ambiguous
+errors/switch-enum-body-field-label
+errors/switch-enum-constant-labels
+errors/switch-enum-duplicate-expressions
+errors/switch-enum-label-effectively-final
+errors/switch-enum-label-flow
+errors/switch-enum-type-variable
 errors/switch-expr-attr
 errors/switch-expr-flow
 errors/switch-expression-jumps
