@@ -3495,8 +3495,9 @@ impl Attr<'_, '_> {
 
     fn more_specific(&self, m1: &Cand, m2: &Cand, phase: u8, k: usize) -> bool {
         let types = self.types();
-        fn lower(t: &Type) -> std::borrow::Cow<'_, Type> {
-            if !matches!(t, Type::Captured(_)) {
+        let ecj = self.syms().ecj;
+        fn lower(t: &Type, ecj: bool) -> std::borrow::Cow<'_, Type> {
+            if ecj || !matches!(t, Type::Captured(_)) {
                 return std::borrow::Cow::Borrowed(t);
             }
             let mut t = t.clone();
@@ -3507,7 +3508,7 @@ impl Attr<'_, '_> {
         }
         let subtype =
             |a: &Cand, b: &Cand, i: usize| match (a.vararg_param_ref(i), b.vararg_param_ref(i)) {
-                (Some(a), Some(b)) => types.is_subtype(&lower(a), b),
+                (Some(a), Some(b)) => types.is_subtype(&lower(a, ecj), b),
                 _ => true,
             };
         if phase < 3 {
@@ -3516,7 +3517,7 @@ impl Attr<'_, '_> {
                     .params
                     .iter()
                     .zip(m2.params.iter())
-                    .all(|(a, b)| types.is_subtype(&lower(a), b));
+                    .all(|(a, b)| types.is_subtype(&lower(a, ecj), b));
         }
         let ok = (0..k).all(|i| subtype(m1, m2, i));
         if m2.params.len() == k + 1 {

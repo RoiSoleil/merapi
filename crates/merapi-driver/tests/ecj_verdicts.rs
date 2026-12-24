@@ -36,6 +36,42 @@ fn check(source: &str, expected: &[(usize, &str)]) {
 }
 
 #[test]
+fn array_access_in_a_lambda_like_ecj() {
+    check(
+        r#"import java.util.function.Supplier;
+class C<E> { void one(E e) {} static <E> C<E> of(Supplier<E> s) { return null; } static Class<?>[] a;
+ static void m() {
+ of(() -> a[0]).one(String.class);
+ } }
+"#,
+        &[(
+            4,
+            r#"The method one(Class<capture#1-of ?>) in the type C<Class<capture#1-of ?>> is not applicable for the arguments (Class<String>)"#,
+        )],
+    );
+}
+
+#[test]
+fn captured_parameters_like_ecj() {
+    check(
+        r#"class C<T> { void m(T t) {} void m(Number n) {}
+ static void a(C<? super Integer> c) {
+ c.m(1);
+ }
+ static void b(C<?> c) {
+ c.m(null);
+ }
+ static void c(C<? extends Integer> c, C<Integer> d) { c.m(null); d.m(1); }
+}
+"#,
+        &[
+            (3, r#"is ambiguous for the type C<"#),
+            (6, r#"is ambiguous for the type C<"#),
+        ],
+    );
+}
+
+#[test]
 fn var_as_a_return_type_like_ecj() {
     check(
         r#"class V { static var os() { return 1; } }

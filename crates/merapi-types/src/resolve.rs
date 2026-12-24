@@ -3929,7 +3929,10 @@ impl Types<'_> {
         } else {
             let p1 = self.subst_all(s1.params.as_ref(), s1.member_from(), &s1.to);
             let max_len = s1.params.len().max(actuals.len()).max(s2.params.len());
-            let lowered: Vec<Type> = p1.iter().map(|t| self.cvar_lower_bounds_in(t)).collect();
+            let lowered: Vec<Type> = match self.ecj {
+                true => p1.to_vec(),
+                false => p1.iter().map(|t| self.cvar_lower_bounds_in(t)).collect(),
+            };
             let lowered = self.subst_member_tvars(s1, &lowered);
             owned_args = self.adjust_args(&lowered, s1.varargs, max_len, phase.varargs());
             &owned_args
