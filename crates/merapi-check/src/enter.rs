@@ -5308,6 +5308,28 @@ impl Sources {
         };
         let mut fields: Vec<FieldInfo> = Vec::new();
         let mut field_sources = Vec::new();
+        let mut field_spans: Vec<Option<Span>> = Vec::new();
+        let duplicate_field = |name: Symbol,
+                               at: Span,
+                               first: usize,
+                               spans: &mut Vec<Option<Span>>,
+                               diagnostics: &mut Vec<Diagnostic>| {
+            let kind = match class.node.kind {
+                _ if class.is_interface => "interface",
+                ENUM_DECL => "enum",
+                _ => "class",
+            };
+            let earlier = spans.get_mut(first).and_then(Option::take);
+            for at in earlier.into_iter().chain([at]) {
+                diagnostics.push(
+                    Diagnostic::error(messages::ALREADY_DEFINED_FIELD)
+                        .arg(name.as_str())
+                        .arg(kind)
+                        .arg(class.simple_name.as_str())
+                        .at(at),
+                );
+            }
+        };
         let mut methods: Vec<MethodInfo> = Vec::new();
         let mut method_sources = Vec::new();
         let members = self.members(index);
@@ -5541,11 +5563,20 @@ impl Sources {
                 class: id,
                 vars: &type_vars,
             };
-            for constant in self.enum_constants(index) {
+            for (ordinal, constant) in self.enum_constants(index).into_iter().enumerate() {
                 let Some(tok) = constant.name() else {
                     continue;
                 };
                 let name = Symbol::intern(&ast::token_name(&tok));
+                let at = token_span(file.file, &tok);
+                if let Some(i) = fields.iter().position(|x| x.name == name) {
+                    duplicate_field(name, at, i, &mut field_spans, &mut diagnostics);
+                    continue;
+                }
+                if self.options.ecj.active {
+                    field_spans.resize(fields.len(), None);
+                    field_spans.push(Some(at));
+                }
                 fields.push(FieldInfo {
                     name,
                     descriptor: Symbol::intern(&this_ty.descriptor(&lcx)),
@@ -5565,7 +5596,7 @@ impl Sources {
                 });
                 field_sources.push(FieldSource {
                     member: usize::MAX,
-                    declarator: field_sources.len(),
+                    declarator: ordinal,
                 });
             }
             methods.push(MethodInfo {
@@ -5746,19 +5777,14 @@ impl Sources {
                             ) {
                                 diagnostics.push(d);
                             }
-                            if fields.iter().any(|x| x.name == name) {
-                                diagnostics.push(
-                                    Diagnostic::error(messages::ALREADY_DEFINED_FIELD)
-                                        .arg(name.as_str())
-                                        .arg(if class.is_interface {
-                                            "interface"
-                                        } else {
-                                            "class"
-                                        })
-                                        .arg(class.simple_name.as_str())
-                                        .at(token_span(file.file, &name_tok)),
-                                );
+                            let at = token_span(file.file, &name_tok);
+                            if let Some(i) = fields.iter().position(|x| x.name == name) {
+                                duplicate_field(name, at, i, &mut field_spans, &mut diagnostics);
                                 continue;
+                            }
+                            if self.options.ecj.active {
+                                field_spans.resize(fields.len(), None);
+                                field_spans.push(Some(at));
                             }
                             let lcx = LocalCx {
                                 model,
