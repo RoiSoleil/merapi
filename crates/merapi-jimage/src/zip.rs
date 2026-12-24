@@ -56,7 +56,26 @@ pub struct FileIdentity {
 
 #[cfg(windows)]
 impl FileIdentity {
-    pub fn of(file: &File) -> Option<FileIdentity> {
+    fn settled(file: &File) -> Option<FileIdentity> {
+        const LIMIT: i64 = 1_000_000;
+        let start = coarse_time();
+        let mut now = start;
+        loop {
+            let identity = FileIdentity::of(file)?;
+            if identity.change_time < now {
+                return Some(identity);
+            }
+            while now <= identity.change_time {
+                if identity.change_time - start > LIMIT || now - start > LIMIT || now < start {
+                    return None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                now = coarse_time();
+            }
+        }
+    }
+
+    fn of(file: &File) -> Option<FileIdentity> {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::Storage::FileSystem::{
             FILE_BASIC_INFO, FILE_ID_INFO, FileBasicInfo, FileIdInfo, GetFileInformationByHandleEx,
@@ -87,6 +106,15 @@ impl FileIdentity {
             change_time: basic.ChangeTime,
         })
     }
+}
+
+#[cfg(windows)]
+fn coarse_time() -> i64 {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
+    let mut time = FILETIME::default();
+    unsafe { GetSystemTimeAsFileTime(&mut time) };
+    (i64::from(time.dwHighDateTime) << 32) | i64::from(time.dwLowDateTime)
 }
 
 pub fn exact_path(path: &str) -> Option<String> {
@@ -125,6 +153,24 @@ pub fn exact_path(path: &str) -> Option<String> {
 fn same_file_name(path: &str, name: &str) -> Option<String> {
     let drive = matches!(name.as_bytes(), [b'A'..=b'Z', b':', b'\\', ..]);
     (drive && name.eq_ignore_ascii_case(path)).then(|| name.to_string())
+}
+
+pub fn file_id(file: &File) -> Option<(u64, [u8; 16])> {
+    #[cfg(unix)]
+    {
+        let metadata = file.metadata().ok()?;
+        Fingerprint::of_metadata(&metadata)
+            .map(|fingerprint| (fingerprint.dev, u128::from(fingerprint.ino).to_ne_bytes()))
+    }
+    #[cfg(windows)]
+    {
+        FileIdentity::of(file).map(|identity| (identity.volume, identity.id))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = file;
+        None
+    }
 }
 
 pub fn file_stamp(path: &Path) -> Option<String> {
@@ -172,21 +218,6 @@ impl Fingerprint {
         })
     }
 
-    pub fn file_id(&self) -> (u64, [u8; 16]) {
-        #[cfg(unix)]
-        {
-            (self.dev, u128::from(self.ino).to_ne_bytes())
-        }
-        #[cfg(windows)]
-        {
-            (self.identity.volume, self.identity.id)
-        }
-        #[cfg(not(any(unix, windows)))]
-        {
-            (0, [0; 16])
-        }
-    }
-
     pub fn of_file(file: &File, metadata: &std::fs::Metadata) -> Option<Fingerprint> {
         #[cfg(unix)]
         {
@@ -195,7 +226,7 @@ impl Fingerprint {
         }
         #[cfg(windows)]
         {
-            let identity = FileIdentity::of(file)?;
+            let identity = FileIdentity::settled(file)?;
             Some(Fingerprint {
                 len: metadata.len(),
                 modified: metadata.modified().ok(),
@@ -781,6 +812,24 @@ mod tests {
         assert_eq!(same(r"C:\a\.\b.jar", r"C:\a\b.jar"), None);
         assert_eq!(same(r"\\host\share\b.jar", r"UNC\host\share\b.jar"), None);
         assert_eq!(same("C:\\\u{e9}.jar", "C:\\\u{c9}.jar"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn each_rewrite_has_its_own_stamp() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("same.jar");
+        let modified = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        let mut stamps = std::collections::HashSet::new();
+        for i in 0..200 {
+            std::fs::write(&path, format!("{i:08}")).unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(modified).unwrap();
+            drop(file);
+            let stamp = super::file_stamp(&path).unwrap();
+            assert_eq!(super::file_stamp(&path).as_ref(), Some(&stamp));
+            assert!(stamps.insert(stamp), "rewrite {i} kept the stamp");
+        }
     }
 
     #[cfg(windows)]

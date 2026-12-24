@@ -12,7 +12,7 @@ memmap2 = "0.9.12"
 rustc-hash = "2.1.1"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_SystemInformation"] }
 
 [dev-dependencies]
 merapi-testkit = { path = "../merapi-testkit" }

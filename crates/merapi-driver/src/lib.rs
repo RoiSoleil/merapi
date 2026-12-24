@@ -752,11 +752,7 @@ fn read_identified(path: &std::path::Path) -> (Option<std::io::Result<Vec<u8>>>,
         Ok(file) => file,
         Err(error) => return (Some(Err(error)), None),
     };
-    let id = file
-        .metadata()
-        .ok()
-        .and_then(|metadata| merapi_jimage::Fingerprint::of_file(&file, &metadata))
-        .map(|fingerprint| fingerprint.file_id());
+    let id = merapi_jimage::file_id(&file);
     let mut bytes = Vec::new();
     let read = std::io::Read::read_to_end(&mut file, &mut bytes).map(|_| bytes);
     (Some(read), id)
