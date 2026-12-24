@@ -1368,7 +1368,10 @@ impl Rewriter<'_> {
             .or(null_value);
         self.branch_expr(ctx, rhs, value == Some(short), false);
         let value = value.filter(|_| self.prune_dead)?;
-        if null_value.is_some() && !(self.lambdas_before_lower && self.in_lambda > 0) {
+        let this_field = matches!(&lhs.kind, ExprKind::Field { receiver, .. }
+            if matches!(receiver.kind, ExprKind::This));
+        let plain = value != short && null_value.is_none() && !this_field;
+        if plain || !(self.lambdas_before_lower && self.in_lambda > 0) {
             let live = if value == short { lhs } else { rhs };
             return Some(std::mem::replace(
                 live,
