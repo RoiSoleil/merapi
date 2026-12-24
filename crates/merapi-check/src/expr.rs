@@ -2598,7 +2598,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                 }
             }
-            Some(r) => match self.call_receiver_qualifier(r) {
+            Some(r) => match self.visible_receiver(r, |attr| attr.call_receiver_qualifier(r)) {
                 Resolved::Type(c) => (c, Type::class(c), Site::Type),
                 Resolved::TypeVar(v) => {
                     via_type_var = true;

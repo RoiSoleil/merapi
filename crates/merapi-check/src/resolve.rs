@@ -699,6 +699,11 @@ impl Attr<'_, '_> {
                     self.ecj_descriptor_visibility(a, at);
                 }
             }
+            Type::Intersection(i) => {
+                for component in i.components.iter() {
+                    self.ecj_descriptor_visibility(component, at);
+                }
+            }
             _ => {}
         }
     }
@@ -852,6 +857,47 @@ impl Attr<'_, '_> {
             };
         }
         true
+    }
+
+    pub(crate) fn visible_receiver(
+        &mut self,
+        node: &ast::Expr,
+        resolve: impl FnOnce(&mut Self) -> Resolved,
+    ) -> Resolved {
+        let resolved = resolve(self);
+        let Resolved::Value(e) = &resolved else {
+            return resolved;
+        };
+        let Some(shown) = self.ecj_hidden_intersection(&e.ty) else {
+            return resolved;
+        };
+        let at = Span::new(self.cx.file, crate::unused::trimmed_range(node.syntax()));
+        self.error(messages::ECJ_TYPE_NOT_VISIBLE, at, &[shown]);
+        Resolved::Value(Expr::error(e.pos))
+    }
+
+    pub(crate) fn ecj_hidden_intersection(&self, mut ty: &Type) -> Option<String> {
+        if !self.syms().ecj {
+            return None;
+        }
+        while let Type::Array(element) = ty {
+            ty = element;
+        }
+        let Type::Intersection(i) = ty else {
+            return None;
+        };
+        i.components
+            .iter()
+            .filter_map(Type::class_id)
+            .any(|c| !self.site_class_accessible(c))
+            .then(|| {
+                let shown: Vec<String> = i
+                    .components
+                    .iter()
+                    .map(|c| self.ecj_short_type(c))
+                    .collect();
+                shown.join(" & ")
+            })
     }
 
     pub fn receiver_type_accessible(&self, ty: &Type) -> bool {
@@ -2008,6 +2054,11 @@ impl Attr<'_, '_> {
             }
             Resolved::Value(e) => {
                 if e.is_error() {
+                    return Resolved::Error;
+                }
+                if let Some(shown) = self.ecj_hidden_intersection(&e.ty) {
+                    let at = Span::new(self.cx.file, crate::unused::trimmed_range(site_node));
+                    self.error(messages::ECJ_TYPE_NOT_VISIBLE, at, &[shown]);
                     return Resolved::Error;
                 }
                 let e = array_bounded_site(e);

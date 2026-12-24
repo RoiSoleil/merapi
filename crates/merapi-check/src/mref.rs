@@ -2313,11 +2313,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                 && let Some(info) = lookup.method.and_then(|id| self.model().method(id))
             {
                 let short = crate::unused::Short(self.model());
-                let site = self
-                    .types()
-                    .erasure(&e.ty)
-                    .class_id()
-                    .map_or_else(|| short.short_type(&e.ty), |c| self.ecj_site_name(&e.ty, c));
+                let site = self.ecj_hidden_intersection(&e.ty).unwrap_or_else(|| {
+                    self.types()
+                        .erasure(&e.ty)
+                        .class_id()
+                        .map_or_else(|| short.short_type(&e.ty), |c| self.ecj_site_name(&e.ty, c))
+                });
                 let params: Vec<String> = info.params.iter().map(|t| short.short_type(t)).collect();
                 let text = format!(
                     "The type {site} does not define {}({}) that is applicable here",
@@ -3496,7 +3497,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         let method = lookup.method?;
         let model = self.model();
         let info = model.method(method)?;
-        if info.flags.contains(Flags::PRIVATE) || self.site_type_accessible(&e.ty) {
+        if info.flags.contains(Flags::PRIVATE)
+            || self.site_type_accessible(&e.ty) && self.ecj_hidden_intersection(&e.ty).is_none()
+        {
             return None;
         }
         Some(format!(

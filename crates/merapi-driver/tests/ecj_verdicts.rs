@@ -41,6 +41,15 @@ fn check(source: &str, expected: &[(usize, &str)]) {
 }
 
 fn exact(release: &str, source: &str, expected: &[(usize, usize, &str, &str)]) {
+    exact_in(&[], release, source, expected);
+}
+
+fn exact_in(
+    types: &[(&str, &str)],
+    release: &str,
+    source: &str,
+    expected: &[(usize, usize, &str, &str)],
+) {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
         return;
@@ -48,10 +57,17 @@ fn exact(release: &str, source: &str, expected: &[(usize, usize, &str, &str)]) {
     let work = tempfile::tempdir().unwrap();
     let path = work.path().join("C.java");
     fs::write(&path, source).unwrap();
+    for (name, text) in types {
+        let path = work.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
     let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
         .arg("--mode=ecj")
         .arg(format!("-{release}"))
-        .args(["-nowarn", "-proc:none", "-d"])
+        .args(["-nowarn", "-proc:none", "-sourcepath"])
+        .arg(work.path())
+        .arg("-d")
         .arg(work.path())
         .arg(&path)
         .env("JAVA_HOME", &jdk.home)
@@ -2237,5 +2253,142 @@ fn most_specific_lambda_results_like_ecj() {
         r#"import java.util.function.*; class X { static <T> T id(T t) { return t; } static long pl(Object o) { return 1; } <T extends Object> void r(Supplier<T> s) { } void r(LongSupplier s) { } void m() { r(() -> 4L); } }
 "#,
         &[],
+    );
+}
+
+#[test]
+fn members_of_hidden_intersections_like_ecj() {
+    let types = [
+        (
+            "p/H.java",
+            r#"package p; class H { public String hi() { return ""; } public int f; public void one() { } }
+"#,
+        ),
+        (
+            "p/I.java",
+            r#"package p; public interface I { default void i() { } int K = 1; }
+"#,
+        ),
+        (
+            "p/A.java",
+            r#"package p; public class A extends H implements I { }
+"#,
+        ),
+        (
+            "p/B.java",
+            r#"package p; public class B extends H implements I { }
+"#,
+        ),
+    ];
+    exact_in(
+        &types,
+        "25",
+        r#"class X { static <T> T pick(T a, T b) { return a; } void g(p.I i) { } void m(boolean f) { var x = f ? new p.A() : new p.B(); x.hi(); } }
+"#,
+        &[(1, 126, r#"x"#, r#"The type H & I is not visible"#)],
+    );
+    exact_in(
+        &types,
+        "25",
+        r#"class X { static <T> T pick(T a, T b) { return a; } void g(p.I i) { } void m(boolean f) { var x = f ? new p.A() : new p.B(); x.i(); } }
+"#,
+        &[(1, 126, r#"x"#, r#"The type H & I is not visible"#)],
+    );
+    exact_in(
+        &types,
+        "25",
+        r#"class X { static <T> T pick(T a, T b) { return a; } void g(p.I i) { } void m(boolean f) { var x = f ? new p.A() : new p.B(); int k = x.f; } }
+"#,
+        &[(1, 134, r#"x"#, r#"The type H & I is not visible"#)],
+    );
+    exact_in(
+        &types,
+        "25",
+        r#"class X { static <T> T pick(T a, T b) { return a; } void g(p.I i) { } void m(boolean f) { var x = f ? new p.A() : new p.B(); (x).hi(); } }
+"#,
+        &[(1, 126, r#"(x)"#, r#"The type H & I is not visible"#)],
+    );
+    exact_in(
+        &types,
+        "25",
+        r#"class X { static <T> T pick(T a, T b) { return a; } void g(p.I i) { } void m(boolean f) { var x = f ? new p.A() : new p.B(); ((p.A) x).hi(); } }
+"#,
+        &[],
+    );
+    exact_in(
+        &types,
+        "25",
+        r#"class X { static <T> T pick(T a, T b) { return a; } void g(p.I i) { } void m(boolean f) { var x = f ? new p.A() : new p.B(); p.I i = x; Object o = x; } }
+"#,
+        &[],
+    );
+    exact_in(
+        &types,
+        "25",
+        r#"class X { static <T> T pick(T a, T b) { return a; } void g(p.I i) { } void m(boolean f) { var x = f ? new p.A() : new p.B(); var y = x; Object o = y; } }
+"#,
+        &[],
+    );
+    exact_in(
+        &types,
+        "25",
+        r#"class X { static <T> T pick(T a, T b) { return a; }  void m(boolean f) { var a = f ? new p.A[0] : new p.B[0]; int n = a.length;  } }
+"#,
+        &[(1, 119, r#"a"#, r#"The type H & I is not visible"#)],
+    );
+    exact_in(
+        &types,
+        "25",
+        r#"class X { static <T> T pick(T a, T b) { return a; }  void m(boolean f) { var a = f ? new p.A[0] : new p.B[0]; a[0].hi(); } }
+"#,
+        &[(1, 111, r#"a[0]"#, r#"The type H & I is not visible"#)],
+    );
+    exact_in(
+        &types,
+        "25",
+        r#"class X { static <T> T pick(T a, T b) { return a; }  void m(boolean f) { (f ? new p.A() : new p.B()).hi(); } }
+"#,
+        &[(
+            1,
+            74,
+            r#"(f ? new p.A() : new p.B())"#,
+            r#"The type H & I is not visible"#,
+        )],
+    );
+    exact_in(
+        &types,
+        "25",
+        r#"class X { static <T> T pick(T a, T b) { return a; }  void m(boolean f) { pick(new p.A(), new p.B()).hi(); } }
+"#,
+        &[(
+            1,
+            74,
+            r#"pick(new p.A(), new p.B())"#,
+            r#"The type H & I is not visible"#,
+        )],
+    );
+    exact_in(
+        &types,
+        "25",
+        r#"class X { static <T> T pick(T a, T b) { return a; }  void m(boolean f) { java.util.List.of(new p.A(), new p.B()).get(0).i(); } }
+"#,
+        &[(
+            1,
+            74,
+            r#"java.util.List.of(new p.A(), new p.B()).get(0)"#,
+            r#"The type H & I is not visible"#,
+        )],
+    );
+    exact_in(
+        &types,
+        "25",
+        r#"class X { static <T> T pick(T a, T b) { return a; } void g(p.I i) { } void m(boolean f) { var x = f ? new p.A() : new p.B(); Runnable r = x::one; } }
+"#,
+        &[(
+            1,
+            139,
+            r#"x::one"#,
+            r#"The type H & I does not define one() that is applicable here"#,
+        )],
     );
 }
