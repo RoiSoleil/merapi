@@ -2082,6 +2082,7 @@ impl<'a> Attr<'a, '_> {
                 expected: None,
                 poly: false,
                 forced: None,
+                plain: false,
             };
             let prev = std::mem::replace(&mut self.select_super, true);
             self.identity_new = self.identity_on().then(|| ct.syntax().clone());

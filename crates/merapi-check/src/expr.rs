@@ -4018,6 +4018,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             expected: None,
             poly: false,
             forced: None,
+            plain: false,
         };
         if self.enum_params.is_some() && !is_this {
             self.select_super = prev;
@@ -6851,6 +6852,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             expected: None,
             poly: false,
             forced: None,
+            plain: false,
         };
         let mut call = self
             .resolve_ctor_call_typed_with(site, &site_ty, cargs, ctx, false, None, pos, at, false)

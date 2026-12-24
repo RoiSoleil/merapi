@@ -2776,6 +2776,15 @@ impl<'a, 'c> DeferredArg<'c> for LambdaArg<'a, 'c> {
         self.explicit.as_deref()
     }
 
+    fn ecj_failed_result(&self) -> bool {
+        self.explicit.as_ref().is_some_and(|explicit| {
+            self.explicit_body(explicit)
+                .returns
+                .iter()
+                .any(|r| matches!(r.arg, Some(ArgType::Standalone(Type::Error))))
+        })
+    }
+
     fn stuck(&self, cx: &ArgCheck<'_, '_>, formal: &Type) -> Stuck {
         let mut vars = Vec::new();
         let mut deps = Vec::new();

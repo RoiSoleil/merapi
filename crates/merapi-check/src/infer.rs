@@ -4,8 +4,8 @@ use std::sync::Arc;
 use merapi_model::{ClassId, MethodId, Type};
 use merapi_span::Span;
 use merapi_syntax::SyntaxKind::{
-    CONDITIONAL_EXPR, EXPR_STMT, FIELD_ACCESS, FOREACH_STMT, LAMBDA_EXPR, METHOD_CALL, PAREN_EXPR,
-    SWITCH_EXPR,
+    ARG_LIST, CONDITIONAL_EXPR, EXPR_STMT, FIELD_ACCESS, FOREACH_STMT, LAMBDA_EXPR, METHOD_CALL,
+    PAREN_EXPR, SWITCH_EXPR,
 };
 use merapi_syntax::ast::{self, AstNode};
 use merapi_types::{
@@ -39,10 +39,13 @@ impl CallArgs<'_> {
     }
 }
 
+type PolyState<'c> = (Vec<Option<ast::Expr>>, Vec<ArgType<'c>>, usize);
+
 pub struct CallContext {
     pub expected: Option<Type>,
     pub poly: bool,
     pub forced: Option<Box<merapi_types::Instantiated>>,
+    pub plain: bool,
 }
 
 pub enum Outcome {
@@ -680,6 +683,15 @@ impl<'a, 'c> Attr<'a, 'c> {
             let owned = matches!(a, ast::Expr::ParenExpr(_)).then(|| strip(a));
             let inner = owned.as_ref().unwrap_or(a);
             let mut poly_call = false;
+            if self
+                .ecj_provisional
+                .is_some_and(|r| r.contains_range(a.syntax().text_range()))
+                && implicit_lambda(inner)
+            {
+                let pos = crate::attr::start(a.syntax());
+                let e = Expr::new(ExprKind::Null, Type::Null, pos);
+                return (e, ArgType::Standalone(Type::Null), None);
+            }
             match inner {
                 ast::Expr::LambdaExpr(l) if self.ecj_mixed_var_param(l).is_none() => {
                     let pos = crate::attr::start(a.syntax());
@@ -964,6 +976,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             expected: self.expected.take(),
             poly: std::mem::replace(&mut self.poly_mode, false),
             forced: self.forced.take(),
+            plain: std::mem::take(&mut self.ecj_plain_call),
         }
     }
 
@@ -1073,6 +1086,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             expected,
             poly,
             forced,
+            plain,
         } = ctx;
         let expected_missing = self.cx.sources.options.ecj.active
             && expected.as_ref().is_some_and(|t| {
@@ -1109,6 +1123,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     to.clone(),
                 );
             }
+            let ecj_polys = self.ecj_poly_state(base, cargs);
             let cand = cand_from_method_type(base, &i.method_type, i.unchecked);
             self.reattribute_poly(
                 &cand,
@@ -1121,6 +1136,18 @@ impl<'a, 'c> Attr<'a, 'c> {
             if self.explicit_lambda_failed(
                 base, phase, cargs, diamond, name, site_class, call_at, diamond_at,
             ) {
+                return Outcome::Failed;
+            }
+            if let Some(state) = ecj_polys
+                && self.ecj_failed_inference(
+                    base,
+                    cargs,
+                    state,
+                    name,
+                    None,
+                    plain.then_some((site_ty, i.phase)),
+                )
+            {
                 return Outcome::Failed;
             }
             if !poly && let Some(log) = self.resolved.as_mut() {
@@ -1378,6 +1405,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.finish_failed_call(None, false, cargs);
                     return Outcome::Failed;
                 };
+                if diamond.is_none() && self.ecj_failed_lambda_result(base, cargs, name, at) {
+                    return Outcome::Failed;
+                }
                 let target = if poly {
                     Target::AnyPoly
                 } else {
@@ -1400,9 +1430,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 match inst {
                     Ok(Instantiation::Done(i)) => {
                         let phase = phase_number(res.phase);
-                        let ecj_polys = self
-                            .ecj_infers_from_lambdas(base)
-                            .then(|| (cargs.poly.clone(), self.diags.len()));
+                        let ecj_polys = self.ecj_poly_state(base, cargs);
                         let cand = if !poly && self.resolved.is_some() {
                             let cand = cand_from_method_type(base, &i.method_type, i.unchecked);
                             self.reattribute_poly(
@@ -1448,8 +1476,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                             }
                             cand
                         };
-                        if let Some((polys, mark)) = ecj_polys
-                            && self.ecj_failed_lambda_returns(base, cargs, polys, mark, name, at)
+                        if let Some(state) = ecj_polys
+                            && self.ecj_failed_inference(
+                                base,
+                                cargs,
+                                state,
+                                name,
+                                expected.as_ref(),
+                                plain.then_some((site, res.phase)),
+                            )
                         {
                             return Outcome::Failed;
                         }
@@ -1467,25 +1502,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                             && diamond.is_none()
                             && matches!(e, MethodCheckError::Inference(_))
                             && let Some(target) = &expected
-                            && !cargs.poly.iter().flatten().any(implicit_lambda)
                             && let Some(call) =
                                 cargs.list.as_ref().and_then(|l| l.syntax().parent())
-                            && let Ok(Instantiation::Done(i)) = mt.check_method(
-                                site,
-                                m,
-                                &cargs.types,
-                                targs,
-                                res.phase,
-                                Target::None,
-                            )
+                            && self.ecj_provisional_mismatch(&call, target)
                         {
-                            let found = self.display(&i.method_type.ret);
-                            let req = self.display(target);
-                            self.error(
-                                messages::INCOMPATIBLE_TYPES,
-                                Span::new(self.cx.file, crate::unused::trimmed_range(&call)),
-                                &[found, req],
-                            );
                             self.finish_failed_call(Some(base), true, cargs);
                             return Outcome::Failed;
                         }
@@ -1915,97 +1935,209 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.syms().ecj && base.infer && !self.speculative && !self.suppress_ctor_errors
     }
 
-    fn ecj_failed_lambda_returns(
+    fn ecj_poly_state(&self, base: &Cand, cargs: &CallArgs<'c>) -> Option<PolyState<'c>> {
+        (self.ecj_infers_from_lambdas(base) && !cargs.poly.is_empty())
+            .then(|| (cargs.poly.clone(), cargs.types.clone(), self.diags.len()))
+    }
+
+    fn ecj_provisional_type(&mut self, call: &merapi_syntax::SyntaxNode) -> Option<Type> {
+        let node = ast::Expr::cast(call.clone())?;
+        let args = call.children().find(|n| n.kind() == ARG_LIST)?;
+        let mark = self.diags.len();
+        let found_mark = crate::find::mark();
+        let nested_mark = self.cx.nested.borrow().len();
+        let cache = std::mem::take(&mut self.poly_args);
+        let provisional = self.ecj_provisional.replace(args.text_range());
+        let e = self.value(&node);
+        self.ecj_provisional = provisional;
+        self.poly_args = cache;
+        self.diags.truncate(mark);
+        crate::find::truncate(found_mark);
+        self.cx.nested.borrow_mut().truncate(nested_mark);
+        (!e.is_error() && !matches!(e.ty, Type::Error)).then_some(e.ty)
+    }
+
+    fn ecj_provisional_mismatch(
+        &mut self,
+        call: &merapi_syntax::SyntaxNode,
+        target: &Type,
+    ) -> bool {
+        if self.ecj_provisional.is_some() || target.is_primitive() {
+            return false;
+        }
+        let Some(found) = self.ecj_provisional_type(call) else {
+            return false;
+        };
+        let args = [self.display(&found), self.display(target)];
+        if args[0] == args[1] {
+            return false;
+        }
+        let at = Span::new(self.cx.file, crate::unused::trimmed_range(call));
+        self.error(messages::INCOMPATIBLE_TYPES, at, &args);
+        true
+    }
+
+    fn ecj_failed_lambda_result(
         &mut self,
         base: &Cand,
         cargs: &mut CallArgs,
-        polys: Vec<Option<ast::Expr>>,
-        mark: usize,
         name: &str,
         at: Span,
+    ) -> bool {
+        if !self.syms().ecj || !base.infer || self.suppress_ctor_errors || name == "<init>" {
+            return false;
+        }
+        let failed = cargs
+            .types
+            .iter()
+            .zip(&cargs.poly)
+            .enumerate()
+            .any(|(i, (t, n))| {
+                let (ArgType::Deferred(d), Some(ast::Expr::LambdaExpr(l))) =
+                    (t, n.as_ref().map(strip))
+                else {
+                    return false;
+                };
+                d.ecj_failed_result()
+                    && self
+                        .ecj_inferred_result(base, i)
+                        .is_some_and(|(_, returned)| returned.contains(&true))
+                    && !self.ecj_typed_return(&l)
+            });
+        if !failed {
+            return false;
+        }
+        if self.speculative {
+            return true;
+        }
+        let mark = self.diags.len();
+        let resolved = self.ecj_resolve_functional_args(base, cargs);
+        let secondary = self.diags.split_off(mark);
+        let shown = base.unerased_params.as_deref().unwrap_or(&base.params);
+        for (i, done) in resolved.into_iter().enumerate() {
+            if done
+                && let Some(formal) = Self::arg_formal(shown, if base.varargs { 3 } else { 1 }, i)
+            {
+                cargs.poly[i] = None;
+                cargs.exprs[i].ty = formal;
+            }
+        }
+        let error = MethodCheckError::ArityMismatch { infer_vars: None };
+        self.report_inferred_inapplicable(
+            &[(base.clone(), error)],
+            cargs,
+            name,
+            base.owner,
+            at,
+            false,
+            false,
+            None,
+            true,
+        );
+        self.diags.extend(secondary);
+        self.finish_failed_call(None, false, cargs);
+        true
+    }
+
+    fn ecj_inferred_result(&self, base: &Cand, i: usize) -> Option<(MethodType, Vec<bool>)> {
+        let info = base.method.and_then(|m| self.model().method(m))?;
+        let formal = Self::arg_formal(&info.params, if base.varargs { 3 } else { 1 }, i)?;
+        let desc = self.types().mt?.find_descriptor_type(&formal).ok()?;
+        let returned = self
+            .method_tvars(base.method)
+            .iter()
+            .map(|v| crate::types::mentions_type(&desc.ret, v))
+            .collect();
+        Some((desc, returned))
+    }
+
+    fn ecj_failed_inference(
+        &mut self,
+        base: &Cand,
+        cargs: &mut CallArgs<'c>,
+        (polys, types, mark): PolyState<'c>,
+        name: &str,
+        target: Option<&Type>,
+        plain: Option<(&Type, Phase)>,
     ) -> bool {
         let Some(info) = base.method.and_then(|m| self.model().method(m).cloned()) else {
             return false;
         };
-        if !self.has_errors_since(mark) || name == "<init>" {
+        if !self.has_errors_since(mark) || name == "<init>" || self.ecj_provisional.is_some() {
             return false;
         }
         let tvars = self.method_tvars(base.method);
-        let mentions = |t: &Type| -> Vec<bool> {
-            tvars
-                .iter()
-                .map(|v| crate::types::mentions_type(t, v))
-                .collect()
-        };
-        let mut explicit = false;
-        let mut implicit = false;
+        let mentions = |t: &Type| tvars.iter().any(|v| crate::types::mentions_type(t, v));
+        let mut failed = false;
+        let mut nested = false;
         for (i, node) in polys.iter().enumerate() {
-            let Some(ast::Expr::LambdaExpr(l)) = node.as_ref().map(strip) else {
+            let (Some(node), Some(e)) = (node.as_ref().map(strip), cargs.exprs.get(i)) else {
                 continue;
             };
-            let Some(e) = cargs.exprs.get(i) else {
-                continue;
-            };
-            let Some(desc) = Self::arg_formal(&info.params, if base.varargs { 3 } else { 1 }, i)
-                .and_then(|f| self.types().mt?.find_descriptor_type(&f).ok())
-            else {
-                continue;
-            };
-            let returned = mentions(&desc.ret);
-            if !returned.contains(&true) || !failed_lambda_return(e) || self.ecj_typed_return(&l) {
-                continue;
-            }
-            if l.parameters().is_empty() || l.has_explicit_types() {
-                explicit = true;
-            } else {
-                let taken = desc.params.iter().flat_map(|p| {
-                    let found = mentions(p);
-                    returned
-                        .iter()
-                        .zip(found)
-                        .map(|(a, b)| *a && b)
-                        .collect::<Vec<_>>()
-                });
-                implicit |= !taken.into_iter().any(|b| b);
+            match node {
+                ast::Expr::LambdaExpr(l) if implicit_lambda(&ast::Expr::LambdaExpr(l.clone())) => {
+                    let Some((desc, returned)) = self.ecj_inferred_result(base, i) else {
+                        continue;
+                    };
+                    failed |= returned.contains(&true)
+                        && failed_lambda_return(e)
+                        && !self.ecj_typed_return(&l)
+                        && !tvars.iter().zip(&returned).any(|(v, r)| {
+                            *r && desc
+                                .params
+                                .iter()
+                                .any(|p| crate::types::mentions_type(p, v))
+                        });
+                }
+                ast::Expr::MethodCall(_) => {
+                    nested |= (e.is_error() || matches!(e.ty, Type::Error))
+                        && Self::arg_formal(&info.params, if base.varargs { 3 } else { 1 }, i)
+                            .is_some_and(|f| mentions(&f));
+                }
+                _ => {}
             }
         }
-        if !explicit && !implicit {
+        if !failed && !nested {
             return false;
         }
         let secondary = self.diags.split_off(mark);
-        if explicit {
-            cargs.poly = polys;
-            for (i, e) in cargs.exprs.iter().enumerate() {
-                if !failed_lambda_return(e) && !e.is_error() {
-                    cargs.poly[i] = None;
-                }
-            }
-            let error = MethodCheckError::ArityMismatch { infer_vars: None };
-            self.report_inferred_inapplicable(
-                &[(base.clone(), error)],
-                cargs,
-                name,
-                base.owner,
-                at,
-                false,
-                false,
-                None,
-                true,
-            );
-        } else {
-            let call = cargs.list.as_ref().and_then(|l| l.syntax().parent());
-            let poly = mentions(&info.ret).contains(&true);
-            if let Some(call) = call
-                && (!poly || vanilla_context(&call))
+        let Some(call) = cargs.list.as_ref().and_then(|l| l.syntax().parent()) else {
+            self.diags.extend(secondary);
+            return true;
+        };
+        if failed
+            && let Some((site, phase)) = plain
+            && let Some(m) = base.method
+            && let Some(mt) = self.types().mt
+        {
+            let types: Vec<ArgType> = types
+                .into_iter()
+                .zip(&polys)
+                .map(|(t, n)| match n {
+                    Some(n) if implicit_lambda(n) => ArgType::Standalone(Type::Null),
+                    _ => t,
+                })
+                .collect();
+            if let Ok(Instantiation::Done(i)) =
+                mt.check_method(site, m, &types, None, phase, Target::None)
             {
-                let shown: Vec<String> = tvars.iter().map(|v| self.display(v)).collect();
-                let params: Vec<String> = info.params.iter().map(|p| self.display(p)).collect();
-                self.error(
-                    crate::ecj_messages::CANNOT_INFER_INVOCATION_TYPE,
-                    Span::new(self.cx.file, crate::unused::trimmed_range(&call)),
-                    &[shown.join(", "), format!("{name}({})", params.join(", "))],
-                );
+                let mut cand = cand_from_method_type(base, &i.method_type, i.unchecked);
+                cand.unerased_params = None;
+                cargs.poly = polys;
+                self.ecj_resolve_functional_args(&cand, cargs);
+                return true;
             }
+        }
+        if !mentions(&info.ret) || vanilla_context(&call) {
+            let shown: Vec<String> = tvars.iter().map(|v| self.display(v)).collect();
+            let params: Vec<String> = info.params.iter().map(|p| self.display(p)).collect();
+            self.error(
+                crate::ecj_messages::CANNOT_INFER_INVOCATION_TYPE,
+                Span::new(self.cx.file, crate::unused::trimmed_range(&call)),
+                &[shown.join(", "), format!("{name}({})", params.join(", "))],
+            );
+        } else if nested && let Some(target) = target {
+            self.ecj_provisional_mismatch(&call, target);
         }
         self.diags.extend(secondary);
         true
@@ -2035,7 +2167,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.expected = Some(formal.clone());
             let e = self.value(node);
             self.expected = None;
-            resolved[i] = self.diags.len() == mark
+            resolved[i] = !self.has_errors_since(mark)
                 && !e.is_error()
                 && match (cargs.types.get(i), self.types().mt) {
                     (Some(ArgType::Deferred(d)), Some(mt)) => {
@@ -2125,10 +2257,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
             if let Some(Some(p)) = polys.get(i) {
                 self.forced = Some(p.instantiated.clone());
+                self.ecj_plain_call = self.syms().ecj && self.method_tvars(cand.method).is_empty();
                 let prev_suppress = std::mem::replace(&mut self.suppress_ctor_errors, false);
                 let e = self.value(&node);
                 self.suppress_ctor_errors = prev_suppress;
                 self.forced = None;
+                self.ecj_plain_call = false;
                 cargs.types[i] = ArgType::Standalone(e.ty.clone());
                 cargs.exprs[i] = e;
                 continue;
@@ -2175,8 +2309,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.expr_targeted(&node, &formal)
             } else {
                 self.expected = Some(formal);
+                self.ecj_plain_call = self.syms().ecj && self.method_tvars(cand.method).is_empty();
                 let e = self.value(&node);
                 self.expected = None;
+                self.ecj_plain_call = false;
                 e
             };
             self.suppress_ctor_errors = prev_suppress;

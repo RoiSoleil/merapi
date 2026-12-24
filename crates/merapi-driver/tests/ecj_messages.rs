@@ -26244,3 +26244,500 @@ undefined cannot be resolved to a variable
 "#,
     );
 }
+
+#[test]
+fn failed_nested_inference_reads_like_ecj() {
+    ecj_exact_release(
+        r#"import java.util.*; import java.util.function.*; import java.util.stream.*;
+class T {
+  <R> R sup2(Supplier<R> f) { return null; } static <R> List<R> st(Supplier<R> f) { return null; } void take(Object o) { } void takeS(String o) { } void takeL(List<String> o) { } <T> T id(T t) { return t; } <T> void lst(List<T> t) { }
+  void t(List<String> l, Map<String, Integer> m) {
+    l.sort(Comparator.comparing(x -> x.foo()));
+    l.sort(Comparator.comparing(x -> x.length()));
+    l.sort(Comparator.comparing(x -> foo(x)));
+    l.sort(Comparator.comparing((String x) -> x.foo()));
+    l.sort(Comparator.comparing(String::foo));
+    l.sort(Comparator.comparing(x -> x.foo()).reversed());
+    l.sort(Comparator.comparingInt(x -> x.foo()));
+    l.stream().sorted(Comparator.comparing(x -> x.foo())).toList();
+    Collections.sort(l, Comparator.comparing(x -> x.foo()));
+    l.stream().collect(Collectors.toMap(x -> x.foo(), x -> x));
+    l.stream().collect(Collectors.toMap(x -> x, x -> x.foo()));
+    l.stream().collect(Collectors.toMap(x -> foo(x), x -> x));
+    l.stream().collect(Collectors.groupingBy(x -> x.foo()));
+    l.stream().collect(Collectors.groupingBy(x -> x.foo(), Collectors.counting()));
+    l.stream().collect(Collectors.groupingBy(x -> x, Collectors.mapping(x -> x.foo(), Collectors.toList())));
+    l.stream().collect(Collectors.partitioningBy(x -> x.foo()));
+    l.stream().collect(Collectors.groupingBy(String::foo));
+    l.stream().collect(Collectors.joining(1));
+    Map<String, String> a = l.stream().collect(Collectors.toMap(x -> x.foo(), x -> x));
+    Map<String, Integer> b = l.stream().collect(Collectors.toMap(x -> x, x -> x));
+    Map<String, List<String>> c = l.stream().collect(Collectors.groupingBy(x -> x.length()));
+    Map<String, List<String>> d = l.stream().collect(Collectors.groupingBy(x -> x.foo()));
+    List<String> e = l.stream().map(x -> x.foo()).collect(Collectors.toList());
+    List<String> f = l.stream().map(x -> x.foo()).toList();
+    Stream<String> g = l.stream().map(x -> x.foo());
+  }
+  void u(List<String> l, Map<String, Integer> m) {
+    take(sup2(() -> foo()));
+    takeS(sup2(() -> foo()));
+    takeL(st(() -> foo()));
+    takeS(l.stream().map(x -> x.foo()).findFirst().get());
+    take(l.stream().map(x -> x.foo()).toList());
+    takeL(l.stream().map(x -> x.foo()).toList());
+    take(l.stream().map(x -> x.foo()));
+    id(l.stream().map(x -> x.foo()));
+    lst(l.stream().map(x -> x.foo()).toList());
+    System.out.println(sup2(() -> foo()));
+    System.out.println(l.stream().map(x -> x.foo()).toList());
+    l.add(sup2(() -> foo()));
+    sup2(() -> sup2(() -> foo()));
+    l.addAll(l.stream().map(x -> x.foo()).collect(Collectors.toList()));
+    new ArrayList<>(l.stream().map(x -> x.foo()).toList());
+    new ArrayList<String>(l.stream().map(x -> x.foo()).toList());
+    Optional.of(l.stream().map(x -> x.foo()));
+    takeS(Optional.of("a").map(x -> x.foo()).orElse("b"));
+    takeS(id(foo()));
+    id(id(foo()));
+    takeL(List.of(1));
+    takeL(Arrays.asList(1, 2));
+    lst(1);
+    lst(List.of(foo()));
+  }
+  String v(List<String> l) { return l.stream().map(x -> x.foo()).collect(Collectors.joining()); }
+  List<Integer> w(List<String> l) { return l.stream().map(x -> x.trim()).collect(Collectors.toList()); }
+  Stream<Integer> x(List<String> l) { return l.stream().map(x -> x.trim()); }
+}
+"#,
+        "21",
+        &["-nowarn"],
+        r#"----------
+1. ERROR in T.java (at line 5)
+	l.sort(Comparator.comparing(x -> x.foo()));
+	                                   ^^^
+The method foo() is undefined for the type Object
+----------
+2. ERROR in T.java (at line 7)
+	l.sort(Comparator.comparing(x -> foo(x)));
+	                                 ^^^
+The method foo(Object) is undefined for the type T
+----------
+3. ERROR in T.java (at line 8)
+	l.sort(Comparator.comparing((String x) -> x.foo()));
+	                  ^^^^^^^^^
+The method comparing(Function<? super T,? extends U>) in the type Comparator is not applicable for the arguments ((String x) -> {})
+----------
+4. ERROR in T.java (at line 8)
+	l.sort(Comparator.comparing((String x) -> x.foo()));
+	                            ^^^^^^^^^^^^^^^^^^^^^
+Type mismatch: cannot convert from Function<String,U> to Function<? super T,? extends U>
+----------
+5. ERROR in T.java (at line 9)
+	l.sort(Comparator.comparing(String::foo));
+	                  ^^^^^^^^^
+The method comparing(Function<? super T,? extends U>) in the type Comparator is not applicable for the arguments (String::foo)
+----------
+6. ERROR in T.java (at line 9)
+	l.sort(Comparator.comparing(String::foo));
+	                            ^^^^^^^^^^^
+The type String does not define foo(T) that is applicable here
+----------
+7. ERROR in T.java (at line 10)
+	l.sort(Comparator.comparing(x -> x.foo()).reversed());
+	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot infer type argument(s) for <T, U> comparing(Function<? super T,? extends U>)
+----------
+8. ERROR in T.java (at line 10)
+	l.sort(Comparator.comparing(x -> x.foo()).reversed());
+	                                   ^^^
+The method foo() is undefined for the type Object
+----------
+9. ERROR in T.java (at line 11)
+	l.sort(Comparator.comparingInt(x -> x.foo()));
+	                                      ^^^
+The method foo() is undefined for the type String
+----------
+10. ERROR in T.java (at line 12)
+	l.stream().sorted(Comparator.comparing(x -> x.foo())).toList();
+	                                              ^^^
+The method foo() is undefined for the type Object
+----------
+11. ERROR in T.java (at line 13)
+	Collections.sort(l, Comparator.comparing(x -> x.foo()));
+	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot infer type argument(s) for <T> sort(List<T>, Comparator<? super T>)
+----------
+12. ERROR in T.java (at line 13)
+	Collections.sort(l, Comparator.comparing(x -> x.foo()));
+	                                                ^^^
+The method foo() is undefined for the type String
+----------
+13. ERROR in T.java (at line 14)
+	l.stream().collect(Collectors.toMap(x -> x.foo(), x -> x));
+	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot infer type argument(s) for <R, A> collect(Collector<? super T,A,R>)
+----------
+14. ERROR in T.java (at line 14)
+	l.stream().collect(Collectors.toMap(x -> x.foo(), x -> x));
+	                                           ^^^
+The method foo() is undefined for the type String
+----------
+15. ERROR in T.java (at line 15)
+	l.stream().collect(Collectors.toMap(x -> x, x -> x.foo()));
+	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot infer type argument(s) for <R, A> collect(Collector<? super T,A,R>)
+----------
+16. ERROR in T.java (at line 15)
+	l.stream().collect(Collectors.toMap(x -> x, x -> x.foo()));
+	                                                   ^^^
+The method foo() is undefined for the type String
+----------
+17. ERROR in T.java (at line 16)
+	l.stream().collect(Collectors.toMap(x -> foo(x), x -> x));
+	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot infer type argument(s) for <R, A> collect(Collector<? super T,A,R>)
+----------
+18. ERROR in T.java (at line 16)
+	l.stream().collect(Collectors.toMap(x -> foo(x), x -> x));
+	                                         ^^^
+The method foo(String) is undefined for the type T
+----------
+19. ERROR in T.java (at line 17)
+	l.stream().collect(Collectors.groupingBy(x -> x.foo()));
+	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot infer type argument(s) for <R, A> collect(Collector<? super T,A,R>)
+----------
+20. ERROR in T.java (at line 17)
+	l.stream().collect(Collectors.groupingBy(x -> x.foo()));
+	                                                ^^^
+The method foo() is undefined for the type String
+----------
+21. ERROR in T.java (at line 18)
+	l.stream().collect(Collectors.groupingBy(x -> x.foo(), Collectors.counting()));
+	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot infer type argument(s) for <R, A> collect(Collector<? super T,A,R>)
+----------
+22. ERROR in T.java (at line 18)
+	l.stream().collect(Collectors.groupingBy(x -> x.foo(), Collectors.counting()));
+	                                                ^^^
+The method foo() is undefined for the type String
+----------
+23. ERROR in T.java (at line 19)
+	l.stream().collect(Collectors.groupingBy(x -> x, Collectors.mapping(x -> x.foo(), Collectors.toList())));
+	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot infer type argument(s) for <R, A> collect(Collector<? super T,A,R>)
+----------
+24. ERROR in T.java (at line 19)
+	l.stream().collect(Collectors.groupingBy(x -> x, Collectors.mapping(x -> x.foo(), Collectors.toList())));
+	                                                                           ^^^
+The method foo() is undefined for the type String
+----------
+25. ERROR in T.java (at line 20)
+	l.stream().collect(Collectors.partitioningBy(x -> x.foo()));
+	                                                    ^^^
+The method foo() is undefined for the type String
+----------
+26. ERROR in T.java (at line 21)
+	l.stream().collect(Collectors.groupingBy(String::foo));
+	                              ^^^^^^^^^^
+The method groupingBy(Function<? super T,? extends K>) in the type Collectors is not applicable for the arguments (String::foo)
+----------
+27. ERROR in T.java (at line 21)
+	l.stream().collect(Collectors.groupingBy(String::foo));
+	                                         ^^^^^^^^^^^
+The type String does not define foo(T) that is applicable here
+----------
+28. ERROR in T.java (at line 22)
+	l.stream().collect(Collectors.joining(1));
+	                              ^^^^^^^
+The method joining(CharSequence) in the type Collectors is not applicable for the arguments (int)
+----------
+29. ERROR in T.java (at line 23)
+	Map<String, String> a = l.stream().collect(Collectors.toMap(x -> x.foo(), x -> x));
+	                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Type mismatch: cannot convert from Map<Object,Object> to Map<String,String>
+----------
+30. ERROR in T.java (at line 23)
+	Map<String, String> a = l.stream().collect(Collectors.toMap(x -> x.foo(), x -> x));
+	                                                                   ^^^
+The method foo() is undefined for the type String
+----------
+31. ERROR in T.java (at line 24)
+	Map<String, Integer> b = l.stream().collect(Collectors.toMap(x -> x, x -> x));
+	                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Type mismatch: cannot convert from Map<Object,Object> to Map<String,Integer>
+----------
+32. ERROR in T.java (at line 25)
+	Map<String, List<String>> c = l.stream().collect(Collectors.groupingBy(x -> x.length()));
+	                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Type mismatch: cannot convert from Map<Object,List<String>> to Map<String,List<String>>
+----------
+33. ERROR in T.java (at line 26)
+	Map<String, List<String>> d = l.stream().collect(Collectors.groupingBy(x -> x.foo()));
+	                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Type mismatch: cannot convert from Map<Object,List<String>> to Map<String,List<String>>
+----------
+34. ERROR in T.java (at line 26)
+	Map<String, List<String>> d = l.stream().collect(Collectors.groupingBy(x -> x.foo()));
+	                                                                              ^^^
+The method foo() is undefined for the type String
+----------
+35. ERROR in T.java (at line 27)
+	List<String> e = l.stream().map(x -> x.foo()).collect(Collectors.toList());
+	                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot infer type argument(s) for <R> map(Function<? super T,? extends R>)
+----------
+36. ERROR in T.java (at line 27)
+	List<String> e = l.stream().map(x -> x.foo()).collect(Collectors.toList());
+	                                       ^^^
+The method foo() is undefined for the type String
+----------
+37. ERROR in T.java (at line 28)
+	List<String> f = l.stream().map(x -> x.foo()).toList();
+	                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot infer type argument(s) for <R> map(Function<? super T,? extends R>)
+----------
+38. ERROR in T.java (at line 28)
+	List<String> f = l.stream().map(x -> x.foo()).toList();
+	                                       ^^^
+The method foo() is undefined for the type String
+----------
+39. ERROR in T.java (at line 29)
+	Stream<String> g = l.stream().map(x -> x.foo());
+	                                         ^^^
+The method foo() is undefined for the type String
+----------
+40. ERROR in T.java (at line 32)
+	take(sup2(() -> foo()));
+	     ^^^^
+The method sup2(Supplier<R>) in the type T is not applicable for the arguments (() -> {})
+----------
+41. ERROR in T.java (at line 32)
+	take(sup2(() -> foo()));
+	                ^^^
+The method foo() is undefined for the type T
+----------
+42. ERROR in T.java (at line 33)
+	takeS(sup2(() -> foo()));
+	      ^^^^
+The method sup2(Supplier<R>) in the type T is not applicable for the arguments (() -> {})
+----------
+43. ERROR in T.java (at line 33)
+	takeS(sup2(() -> foo()));
+	                 ^^^
+The method foo() is undefined for the type T
+----------
+44. ERROR in T.java (at line 34)
+	takeL(st(() -> foo()));
+	      ^^
+The method st(Supplier<R>) in the type T is not applicable for the arguments (() -> {})
+----------
+45. ERROR in T.java (at line 34)
+	takeL(st(() -> foo()));
+	               ^^^
+The method foo() is undefined for the type T
+----------
+46. ERROR in T.java (at line 35)
+	takeS(l.stream().map(x -> x.foo()).findFirst().get());
+	      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot infer type argument(s) for <R> map(Function<? super T,? extends R>)
+----------
+47. ERROR in T.java (at line 35)
+	takeS(l.stream().map(x -> x.foo()).findFirst().get());
+	                            ^^^
+The method foo() is undefined for the type String
+----------
+48. ERROR in T.java (at line 36)
+	take(l.stream().map(x -> x.foo()).toList());
+	     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot infer type argument(s) for <R> map(Function<? super T,? extends R>)
+----------
+49. ERROR in T.java (at line 36)
+	take(l.stream().map(x -> x.foo()).toList());
+	                           ^^^
+The method foo() is undefined for the type String
+----------
+50. ERROR in T.java (at line 37)
+	takeL(l.stream().map(x -> x.foo()).toList());
+	      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot infer type argument(s) for <R> map(Function<? super T,? extends R>)
+----------
+51. ERROR in T.java (at line 37)
+	takeL(l.stream().map(x -> x.foo()).toList());
+	                            ^^^
+The method foo() is undefined for the type String
+----------
+52. ERROR in T.java (at line 38)
+	take(l.stream().map(x -> x.foo()));
+	                           ^^^
+The method foo() is undefined for the type String
+----------
+53. ERROR in T.java (at line 39)
+	id(l.stream().map(x -> x.foo()));
+	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot infer type argument(s) for <T> id(T)
+----------
+54. ERROR in T.java (at line 39)
+	id(l.stream().map(x -> x.foo()));
+	                         ^^^
+The method foo() is undefined for the type String
+----------
+55. ERROR in T.java (at line 40)
+	lst(l.stream().map(x -> x.foo()).toList());
+	    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot infer type argument(s) for <R> map(Function<? super T,? extends R>)
+----------
+56. ERROR in T.java (at line 40)
+	lst(l.stream().map(x -> x.foo()).toList());
+	                          ^^^
+The method foo() is undefined for the type String
+----------
+57. ERROR in T.java (at line 41)
+	System.out.println(sup2(() -> foo()));
+	                   ^^^^
+The method sup2(Supplier<R>) in the type T is not applicable for the arguments (() -> {})
+----------
+58. ERROR in T.java (at line 41)
+	System.out.println(sup2(() -> foo()));
+	                              ^^^
+The method foo() is undefined for the type T
+----------
+59. ERROR in T.java (at line 42)
+	System.out.println(l.stream().map(x -> x.foo()).toList());
+	                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot infer type argument(s) for <R> map(Function<? super T,? extends R>)
+----------
+60. ERROR in T.java (at line 42)
+	System.out.println(l.stream().map(x -> x.foo()).toList());
+	                                         ^^^
+The method foo() is undefined for the type String
+----------
+61. ERROR in T.java (at line 43)
+	l.add(sup2(() -> foo()));
+	      ^^^^
+The method sup2(Supplier<R>) in the type T is not applicable for the arguments (() -> {})
+----------
+62. ERROR in T.java (at line 43)
+	l.add(sup2(() -> foo()));
+	                 ^^^
+The method foo() is undefined for the type T
+----------
+63. ERROR in T.java (at line 44)
+	sup2(() -> sup2(() -> foo()));
+	^^^^
+The method sup2(Supplier<R>) in the type T is not applicable for the arguments (() -> {})
+----------
+64. ERROR in T.java (at line 44)
+	sup2(() -> sup2(() -> foo()));
+	           ^^^^
+The method sup2(Supplier<R>) in the type T is not applicable for the arguments (() -> {})
+----------
+65. ERROR in T.java (at line 44)
+	sup2(() -> sup2(() -> foo()));
+	                      ^^^
+The method foo() is undefined for the type T
+----------
+66. ERROR in T.java (at line 45)
+	l.addAll(l.stream().map(x -> x.foo()).collect(Collectors.toList()));
+	         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot infer type argument(s) for <R> map(Function<? super T,? extends R>)
+----------
+67. ERROR in T.java (at line 45)
+	l.addAll(l.stream().map(x -> x.foo()).collect(Collectors.toList()));
+	                               ^^^
+The method foo() is undefined for the type String
+----------
+68. ERROR in T.java (at line 46)
+	new ArrayList<>(l.stream().map(x -> x.foo()).toList());
+	                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot infer type argument(s) for <R> map(Function<? super T,? extends R>)
+----------
+69. ERROR in T.java (at line 46)
+	new ArrayList<>(l.stream().map(x -> x.foo()).toList());
+	                                      ^^^
+The method foo() is undefined for the type String
+----------
+70. ERROR in T.java (at line 47)
+	new ArrayList<String>(l.stream().map(x -> x.foo()).toList());
+	                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot infer type argument(s) for <R> map(Function<? super T,? extends R>)
+----------
+71. ERROR in T.java (at line 47)
+	new ArrayList<String>(l.stream().map(x -> x.foo()).toList());
+	                                            ^^^
+The method foo() is undefined for the type String
+----------
+72. ERROR in T.java (at line 48)
+	Optional.of(l.stream().map(x -> x.foo()));
+	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot infer type argument(s) for <T> of(T)
+----------
+73. ERROR in T.java (at line 48)
+	Optional.of(l.stream().map(x -> x.foo()));
+	                                  ^^^
+The method foo() is undefined for the type String
+----------
+74. ERROR in T.java (at line 49)
+	takeS(Optional.of("a").map(x -> x.foo()).orElse("b"));
+	      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot infer type argument(s) for <U> map(Function<? super T,? extends U>)
+----------
+75. ERROR in T.java (at line 49)
+	takeS(Optional.of("a").map(x -> x.foo()).orElse("b"));
+	                                  ^^^
+The method foo() is undefined for the type String
+----------
+76. ERROR in T.java (at line 50)
+	takeS(id(foo()));
+	         ^^^
+The method foo() is undefined for the type T
+----------
+77. ERROR in T.java (at line 51)
+	id(id(foo()));
+	      ^^^
+The method foo() is undefined for the type T
+----------
+78. ERROR in T.java (at line 52)
+	takeL(List.of(1));
+	^^^^^
+The method takeL(List<String>) in the type T is not applicable for the arguments (List<Integer>)
+----------
+79. ERROR in T.java (at line 53)
+	takeL(Arrays.asList(1, 2));
+	^^^^^
+The method takeL(List<String>) in the type T is not applicable for the arguments (List<Integer>)
+----------
+80. ERROR in T.java (at line 54)
+	lst(1);
+	^^^
+The method lst(List<T>) in the type T is not applicable for the arguments (int)
+----------
+81. ERROR in T.java (at line 55)
+	lst(List.of(foo()));
+	            ^^^
+The method foo() is undefined for the type T
+----------
+82. ERROR in T.java (at line 57)
+	String v(List<String> l) { return l.stream().map(x -> x.foo()).collect(Collectors.joining()); }
+	                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot infer type argument(s) for <R> map(Function<? super T,? extends R>)
+----------
+83. ERROR in T.java (at line 57)
+	String v(List<String> l) { return l.stream().map(x -> x.foo()).collect(Collectors.joining()); }
+	                                                        ^^^
+The method foo() is undefined for the type String
+----------
+84. ERROR in T.java (at line 58)
+	List<Integer> w(List<String> l) { return l.stream().map(x -> x.trim()).collect(Collectors.toList()); }
+	                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Type mismatch: cannot convert from List<String> to List<Integer>
+----------
+85. ERROR in T.java (at line 59)
+	Stream<Integer> x(List<String> l) { return l.stream().map(x -> x.trim()); }
+	                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Type mismatch: cannot convert from Stream<Object> to Stream<Integer>
+----------
+85 problems (85 errors)
+"#,
+    );
+}

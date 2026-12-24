@@ -165,6 +165,10 @@ pub trait DeferredArg<'d> {
         false
     }
 
+    fn ecj_failed_result(&self) -> bool {
+        false
+    }
+
     fn ecj_resolved_type(&self, _types: &crate::Types<'_>) -> Option<Type> {
         None
     }

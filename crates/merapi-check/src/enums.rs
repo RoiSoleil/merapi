@@ -351,6 +351,7 @@ impl Attr<'_, '_> {
             expected: None,
             poly: false,
             forced: None,
+            plain: false,
         };
         let (call, _) =
             self.resolve_ctor_call_typed(class, &this_ty, cargs, ctx, false, None, pos, at);
