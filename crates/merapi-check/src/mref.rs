@@ -4718,6 +4718,27 @@ impl<'d> DeferredArg<'d> for MethodRefArg<'_, '_> {
             let info = cx.types.model().method(self.exact?)?;
             !info.is_constructor() && info.ret.is_primitive()
         };
+        if self.env.syms().ecj
+            && let (Ok(first), Ok(second)) = (
+                cx.types.find_descriptor_type(&cx.types.capture(s)),
+                cx.types.find_descriptor_type(t),
+            )
+            && (first.is_generic() || second.is_generic())
+        {
+            let same = first.params.len() == second.params.len()
+                && first
+                    .params
+                    .iter()
+                    .zip(second.params.iter())
+                    .all(|(a, b)| cx.types.is_same_type(a, b));
+            let boxed = first.ret.is_primitive() != second.ret.is_primitive()
+                && first.ret.is_primitive() == primitive;
+            return Some(
+                same && (matches!(second.ret, Type::Void)
+                    || !matches!(first.ret, Type::Void)
+                        && (cx.compatible_by_subtyping(&first.ret, &second.ret) || boxed)),
+            );
+        }
         Some(
             cx.functional_interface_most_specific(s, t, &|t_ret, s_ret| {
                 if matches!(s_ret, Type::Void) {

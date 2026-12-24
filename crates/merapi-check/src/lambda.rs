@@ -337,7 +337,27 @@ impl<'a, 'c> Attr<'a, 'c> {
             ));
         };
         let target = match pt {
+            Type::Intersection(i)
+                if self.syms().ecj
+                    && i.explicit_components()
+                        .iter()
+                        .any(|c| c.class_id().is_none_or(|c| !self.types().is_interface(c))) =>
+            {
+                return Err(
+                    self.not_functional(pt, &FunctionalError::NoSuitableInstance(pt.clone()))
+                );
+            }
             Type::Intersection(i) => {
+                let object = self.syms().object;
+                if let Some(class) = i.explicit_components().iter().find(|c| {
+                    c.class_id()
+                        .is_some_and(|c| c != object && !self.types().is_interface(c))
+                }) {
+                    return Err(format!(
+                        "bad intersection type target for lambda or method reference\n  component type {} is not an interface or java.lang.Object",
+                        self.display_target(class)
+                    ));
+                }
                 let mut comps = Vec::new();
                 for c in i.explicit_components() {
                     let mut b = c.clone();

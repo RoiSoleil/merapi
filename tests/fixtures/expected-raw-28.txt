@@ -923,6 +923,7 @@ errors/intersection-bound-weaker-access
 errors/intersection-class-checks
 errors/intersection-invalid-components
 errors/intersection-receiver-inaccessible
+errors/intersection-target-class-component
 errors/jumps
 errors/lambda-constant-return-ambiguity
 errors/lambda-diamond-captured-arg
