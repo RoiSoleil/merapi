@@ -88,6 +88,7 @@ basic/deprecation-note
 basic/deprecation-signature-order
 basic/diamond-anonymous
 basic/diamond-anonymous-ctor-signature
+basic/diamond-anonymous-generic-constructor
 basic/diamond-binary-class-throws-var
 basic/diamond-type-parameter-bound-valid
 basic/eager-capture-lambda-return

@@ -2026,7 +2026,7 @@ impl<'a> Attr<'a, '_> {
                 });
             } else {
                 info.superclass = Some(inferred.clone());
-                info.ctor_params = param_types.to_vec();
+                info.ctor_params = self.generic_ctor_params(&inferred, sup, &method, &param_types);
                 info.ctor_throws = thrown.to_vec();
                 info.varargs = sup_info.methods.iter().any(|m| {
                     m.name == method.name
@@ -2110,18 +2110,7 @@ impl<'a> Attr<'a, '_> {
                 return Expr::error(pos);
             };
             info.superclass = Some(created.clone());
-            info.ctor_params = match sup_info.methods.iter().find(|m| {
-                m.name == method.name
-                    && m.descriptor == method.descriptor
-                    && !m.type_params.is_empty()
-            }) {
-                Some(m) => m
-                    .params
-                    .iter()
-                    .map(|p| crate::generics::TypeOps::member_type(self.types(), &created, sup, p))
-                    .collect(),
-                None => param_types.to_vec(),
-            };
+            info.ctor_params = self.generic_ctor_params(&created, sup, &method, &param_types);
             info.ctor_throws = thrown.to_vec();
             info.varargs = sup_info.methods.iter().any(|m| {
                 m.name == method.name
@@ -2556,6 +2545,24 @@ impl<'a> Attr<'a, '_> {
             outer: Some(site.clone()),
         }));
         self.ecj_parameterized_allocation_of(ct, &shown, true);
+    }
+
+    fn generic_ctor_params(
+        &self,
+        site: &Type,
+        sup: ClassId,
+        ctor: &MemberRef,
+        inferred: &[Type],
+    ) -> Vec<Type> {
+        let model = self.model();
+        let declared = model.complete(sup).ok().and_then(|info| {
+            let found = info.methods.iter().find(|m| {
+                m.name == ctor.name && m.descriptor == ctor.descriptor && !m.type_params.is_empty()
+            })?;
+            let of = |p| crate::generics::TypeOps::member_type(self.types(), site, sup, p);
+            Some(found.params.iter().map(of).collect())
+        });
+        declared.unwrap_or_else(|| inferred.to_vec())
     }
 
     pub fn check_diamond_generic(&mut self, ct: &ast::ClassType, created: &Type) -> bool {
