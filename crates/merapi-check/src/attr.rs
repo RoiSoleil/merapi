@@ -551,6 +551,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         node_span(self.cx.file, pref(node), node)
     }
 
+    pub(crate) fn has_errors_since(&self, mark: usize) -> bool {
+        self.diags[mark..]
+            .iter()
+            .any(|d| d.severity == merapi_diag::Severity::Error)
+    }
+
     pub fn error(&mut self, key: MessageKey, at: Span, args: &[String]) {
         self.error_where(key, at, args, "");
     }

@@ -1666,7 +1666,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.syms().ecj && !base.infer && !self.suppress_ctor_errors {
             let mark = self.diags.len();
             self.ecj_resolve_functional_args(base, cargs);
-            if self.diags.len() > mark {
+            if self.has_errors_since(mark) {
                 self.finish_failed_call(None, true, cargs);
                 return;
             }
@@ -1927,7 +1927,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Some(info) = base.method.and_then(|m| self.model().method(m).cloned()) else {
             return false;
         };
-        if self.diags.len() == mark || name == "<init>" {
+        if !self.has_errors_since(mark) || name == "<init>" {
             return false;
         }
         let tvars = self.method_tvars(base.method);

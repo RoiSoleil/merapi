@@ -2683,28 +2683,33 @@ impl<'a, 'c> Attr<'a, 'c> {
                         }
                         (self.syms().object, v.ty.clone(), Site::Value(v))
                     }
-                    Type::Primitive(p) => {
+                    Type::Primitive(p) if !self.cx.sources.options.ecj.active => {
                         let args = [p.keyword().to_string(), format!("{name}()")];
                         self.error(messages::CANT_DEREF, at, &args);
                         return Expr::error(pos);
                     }
-                    Type::Null if self.cx.sources.options.ecj.active => {
+                    Type::Null | Type::Primitive(_) if self.cx.sources.options.ecj.active => {
+                        let receiver = match &v.ty {
+                            Type::Null => "null".to_string(),
+                            ty => self.display(ty),
+                        };
                         let from = self.diags.len();
                         let args = self.args(args_node.clone());
-                        if self.diags.len() > from && args.iter().any(Expr::is_error) {
+                        if self.has_errors_since(from) && args.iter().any(Expr::is_error) {
                             return Expr::error(pos);
                         }
                         let nodes = args_node.iter().flat_map(|a| a.args());
                         let shown: Vec<String> = nodes
                             .zip(&args)
                             .map(|(e, a)| match a.is_error() {
-                                true => self.deferred_display(&e),
+                                true => Self::ecj_poly_text(&e, &a.ty)
+                                    .unwrap_or_else(|| self.deferred_display(&e)),
                                 false => self.ecj_captured_types(std::slice::from_ref(&a.ty)),
                             })
                             .collect();
                         let at = Span::new(self.cx.file, crate::unused::trimmed_range(node));
                         let shown = format!("{name}({})", shown.join(", "));
-                        self.error(messages::CANT_DEREF, at, &["null".to_string(), shown]);
+                        self.error(messages::CANT_DEREF, at, &[receiver, shown]);
                         return Expr::error(pos);
                     }
                     Type::Null => {

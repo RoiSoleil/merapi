@@ -26058,3 +26058,189 @@ The method foo() is undefined for the type String
 "#,
     );
 }
+
+#[test]
+fn calls_on_primitive_receivers_read_like_ecj() {
+    ecj_exact_release(
+        r#"import java.util.*;
+class T { int f; int g() { return 1; }
+ void t(int i, String s, int[] a, List<String> l) {
+  i.foo();
+  s.length().foo();
+  s.length().foo(1, s);
+  (i).foo();
+  a[0].bar();
+  f.equals(1);
+  this.f.equals(1);
+  g().toString();
+  this.g().toString().length();
+  1.5.foo();
+  boolean b = s.isEmpty().equals(true);
+  foo(s.length().bar());
+  s.length() .foo();
+  l.size().compareTo(1);
+  l.forEach(x -> x.length().foo());
+  s.length().foo(undefined);
+  s.length().foo(x -> 1, () -> 2);
+  s.length().foo(null, l);
+  int j = i.length();
+  if (i.equals(null)) { }
+ }
+}
+"#,
+        "21",
+        &["-nowarn"],
+        r#"----------
+1. ERROR in T.java (at line 4)
+	i.foo();
+	^^^^^^^
+Cannot invoke foo() on the primitive type int
+----------
+2. ERROR in T.java (at line 5)
+	s.length().foo();
+	^^^^^^^^^^^^^^^^
+Cannot invoke foo() on the primitive type int
+----------
+3. ERROR in T.java (at line 6)
+	s.length().foo(1, s);
+	^^^^^^^^^^^^^^^^^^^^
+Cannot invoke foo(int, String) on the primitive type int
+----------
+4. ERROR in T.java (at line 7)
+	(i).foo();
+	^^^^^^^^^
+Cannot invoke foo() on the primitive type int
+----------
+5. ERROR in T.java (at line 8)
+	a[0].bar();
+	^^^^^^^^^^
+Cannot invoke bar() on the primitive type int
+----------
+6. ERROR in T.java (at line 9)
+	f.equals(1);
+	^^^^^^^^^^^
+Cannot invoke equals(int) on the primitive type int
+----------
+7. ERROR in T.java (at line 10)
+	this.f.equals(1);
+	^^^^^^^^^^^^^^^^
+Cannot invoke equals(int) on the primitive type int
+----------
+8. ERROR in T.java (at line 11)
+	g().toString();
+	^^^^^^^^^^^^^^
+Cannot invoke toString() on the primitive type int
+----------
+9. ERROR in T.java (at line 12)
+	this.g().toString().length();
+	^^^^^^^^^^^^^^^^^^^
+Cannot invoke toString() on the primitive type int
+----------
+10. ERROR in T.java (at line 13)
+	1.5.foo();
+	^^^^^^^^^
+Cannot invoke foo() on the primitive type double
+----------
+11. ERROR in T.java (at line 14)
+	boolean b = s.isEmpty().equals(true);
+	            ^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot invoke equals(boolean) on the primitive type boolean
+----------
+12. ERROR in T.java (at line 15)
+	foo(s.length().bar());
+	    ^^^^^^^^^^^^^^^^
+Cannot invoke bar() on the primitive type int
+----------
+13. ERROR in T.java (at line 16)
+	s.length() .foo();
+	^^^^^^^^^^^^^^^^^
+Cannot invoke foo() on the primitive type int
+----------
+14. ERROR in T.java (at line 17)
+	l.size().compareTo(1);
+	^^^^^^^^^^^^^^^^^^^^^
+Cannot invoke compareTo(int) on the primitive type int
+----------
+15. ERROR in T.java (at line 18)
+	l.forEach(x -> x.length().foo());
+	               ^^^^^^^^^^^^^^^^
+Cannot invoke foo() on the primitive type int
+----------
+16. ERROR in T.java (at line 19)
+	s.length().foo(undefined);
+	               ^^^^^^^^^
+undefined cannot be resolved to a variable
+----------
+17. ERROR in T.java (at line 20)
+	s.length().foo(x -> 1, () -> 2);
+	^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot invoke foo((<no type> x) -> {}, () -> {}) on the primitive type int
+----------
+18. ERROR in T.java (at line 21)
+	s.length().foo(null, l);
+	^^^^^^^^^^^^^^^^^^^^^^^
+Cannot invoke foo(null, List<String>) on the primitive type int
+----------
+19. ERROR in T.java (at line 22)
+	int j = i.length();
+	        ^^^^^^^^^^
+Cannot invoke length() on the primitive type int
+----------
+20. ERROR in T.java (at line 23)
+	if (i.equals(null)) { }
+	    ^^^^^^^^^^^^^^
+Cannot invoke equals(null) on the primitive type int
+----------
+20 problems (20 errors)
+"#,
+    );
+}
+
+#[test]
+fn raw_arguments_of_calls_on_primitive_receivers_read_like_ecj() {
+    ecj_exact_release(
+        r#"import java.util.*;
+class T {
+    void a(int i) { i.foo(new ArrayList(), p -> p); }
+    void b() { null.foo(new ArrayList(), p -> p); }
+    void c(int i) { i.foo(new ArrayList(), undefined); }
+}
+class Other { }
+"#,
+        "21",
+        &[],
+        r#"----------
+1. ERROR in T.java (at line 3)
+	void a(int i) { i.foo(new ArrayList(), p -> p); }
+	                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot invoke foo(ArrayList, (<no type> p) -> {}) on the primitive type int
+----------
+2. WARNING in T.java (at line 3)
+	void a(int i) { i.foo(new ArrayList(), p -> p); }
+	                          ^^^^^^^^^
+ArrayList is a raw type. References to generic type ArrayList<E> should be parameterized
+----------
+3. ERROR in T.java (at line 4)
+	void b() { null.foo(new ArrayList(), p -> p); }
+	           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot invoke foo(ArrayList, (<no type> p) -> {}) on the primitive type null
+----------
+4. WARNING in T.java (at line 4)
+	void b() { null.foo(new ArrayList(), p -> p); }
+	                        ^^^^^^^^^
+ArrayList is a raw type. References to generic type ArrayList<E> should be parameterized
+----------
+5. WARNING in T.java (at line 5)
+	void c(int i) { i.foo(new ArrayList(), undefined); }
+	                          ^^^^^^^^^
+ArrayList is a raw type. References to generic type ArrayList<E> should be parameterized
+----------
+6. ERROR in T.java (at line 5)
+	void c(int i) { i.foo(new ArrayList(), undefined); }
+	                                       ^^^^^^^^^
+undefined cannot be resolved to a variable
+----------
+6 problems (3 errors, 3 warnings)
+"#,
+    );
+}
