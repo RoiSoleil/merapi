@@ -622,7 +622,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         at: Option<Span>,
         info: LocalInfo,
     ) -> LocalId {
-        let unnamed = name.as_str() == "_";
+        let options = &self.cx.sources.options;
+        let unnamed =
+            name.as_str() == "_" && options.source >= if options.ecj.active { 22 } else { 9 };
         if at.is_some() && !unnamed {
             self.check_local_hiding(name, info.kind, pos);
         }

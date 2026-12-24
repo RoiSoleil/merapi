@@ -303,8 +303,25 @@ impl Scan {
             return;
         }
         if self.source < 9 {
-            self.out
-                .push(Diagnostic::warning(messages::UNDERSCORE_AS_IDENTIFIER_WARNING).at(at));
+            let lambda = std::iter::successors(Some(parent), |n| n.parent())
+                .take_while(|n| {
+                    matches!(
+                        n.kind(),
+                        PARAMETER | PARAMETER_LIST | LAMBDA_PARAMETERS | LAMBDA_EXPR
+                    )
+                })
+                .find(|n| n.kind() == LAMBDA_EXPR);
+            let listed = lambda
+                .as_ref()
+                .is_some_and(|l| l.first_token().is_some_and(|first| first.kind() == L_PAREN));
+            if !listed {
+                self.out
+                    .push(Diagnostic::warning(messages::UNDERSCORE_AS_IDENTIFIER_WARNING).at(at));
+            }
+            if lambda.is_some() {
+                self.out
+                    .push(Diagnostic::error(messages::UNDERSCORE_AS_IDENTIFIER).at(at));
+            }
             return;
         }
         if !Feature::UnnamedVariables.allowed_in(self.source) {

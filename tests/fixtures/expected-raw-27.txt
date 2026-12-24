@@ -421,6 +421,7 @@ basic/type-annotations-references
 basic/type-annotations-resource-foreach
 basic/type-import-on-demand-skips-inherited-types
 basic/unchecked-call-poly-arg
+basic/underscore-variable-release8
 basic/uninferred-var-argument
 basic/unnamed-vars
 basic/var-locals
@@ -1167,6 +1168,7 @@ errors/unchecked-thrown-override
 errors/underscore-identifiers
 errors/underscore-identifiers-release17
 errors/underscore-identifiers-release8
+errors/underscore-variables-release8
 errors/unobserved-parent-release8
 errors/unobserved-parent-release9
 errors/unreachable

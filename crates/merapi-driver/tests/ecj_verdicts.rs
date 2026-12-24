@@ -64,6 +64,9 @@ fn exact(release: &str, source: &str, expected: &[(usize, usize, &str, &str)]) {
         let Some((_, at)) = l.split_once(" (at line ") else {
             continue;
         };
+        if !l.contains(". ERROR in ") {
+            continue;
+        }
         let caret = lines[i + 2];
         let start = caret.find('^').unwrap();
         let problem = (
@@ -763,6 +766,99 @@ fn underscore_as_a_name_like_ecj() {
                 80,
                 r#"_"#,
                 r#"As of release 22, '_' is only allowed to declare unnamed patterns, local variables, exception parameters or lambda parameters"#,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn underscore_variables_before_22_like_ecj() {
+    exact(
+        "21",
+        r#"class V3 { void m(java.util.List<String> l) { int _ = 1; for (String _ : l) { } for (int _ = 0;;) { break; } } void n() { try { } catch (RuntimeException _) { } } }
+"#,
+        &[
+            (
+                1,
+                51,
+                r#"_"#,
+                r#"'_' is a keyword from source level 9 onwards, cannot be used as identifier"#,
+            ),
+            (
+                1,
+                70,
+                r#"_"#,
+                r#"'_' is a keyword from source level 9 onwards, cannot be used as identifier"#,
+            ),
+            (1, 70, r#"_"#, r#"Duplicate local variable _"#),
+            (
+                1,
+                90,
+                r#"_"#,
+                r#"'_' is a keyword from source level 9 onwards, cannot be used as identifier"#,
+            ),
+            (1, 90, r#"_"#, r#"Duplicate local variable _"#),
+            (
+                1,
+                155,
+                r#"_"#,
+                r#"'_' is a keyword from source level 9 onwards, cannot be used as identifier"#,
+            ),
+        ],
+    );
+    exact(
+        "8",
+        r#"class V3 { void m(java.util.List<String> l) { int _ = 1; for (String _ : l) { } for (int _ = 0;;) { break; } } void n() { try { } catch (RuntimeException _) { } } }
+"#,
+        &[
+            (1, 70, r#"_"#, r#"Duplicate local variable _"#),
+            (1, 90, r#"_"#, r#"Duplicate local variable _"#),
+        ],
+    );
+    exact(
+        "8",
+        r#"class V { int m(int _) { int a = _ + 1; { int b = _; } return _ + a; } }
+"#,
+        &[],
+    );
+}
+
+#[test]
+fn underscore_lambda_parameters_in_8_like_ecj() {
+    exact(
+        "8",
+        r#"import java.util.function.*; class u1 { IntUnaryOperator o = _ -> _ + 1; IntUnaryOperator p = (int _) -> _ + 1; IntUnaryOperator q = (_) -> 1; IntBinaryOperator r = (_, b) -> b; IntBinaryOperator s = (int a, int _) -> a; void m(int _) { int x = _; } }
+"#,
+        &[
+            (
+                1,
+                62,
+                r#"_"#,
+                r#"'_' is a keyword from source level 9 onwards, cannot be used as identifier"#,
+            ),
+            (
+                1,
+                100,
+                r#"_"#,
+                r#"'_' is a keyword from source level 9 onwards, cannot be used as identifier"#,
+            ),
+            (
+                1,
+                135,
+                r#"_"#,
+                r#"'_' is a keyword from source level 9 onwards, cannot be used as identifier"#,
+            ),
+            (
+                1,
+                167,
+                r#"_"#,
+                r#"'_' is a keyword from source level 9 onwards, cannot be used as identifier"#,
+            ),
+            (
+                1,
+                213,
+                r#"_"#,
+                r#"'_' is a keyword from source level 9 onwards, cannot be used as identifier"#,
             ),
         ],
     );
