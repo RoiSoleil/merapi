@@ -836,6 +836,14 @@ impl<'a> Attr<'a, '_> {
         let Some(previous) = previous else {
             return;
         };
+        if self.syms().ecj
+            && current
+                .parent()
+                .and_then(|body| crate::enter::method_declaring_var(&body, &name))
+                .is_some()
+        {
+            return;
+        }
         let pos = ast::TypeDecl::cast(node.clone())
             .map(|d| crate::enter::decl_keyword_pos(&d))
             .unwrap_or(begin);

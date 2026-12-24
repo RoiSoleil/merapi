@@ -5479,3 +5479,87 @@ class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @T
         &[(2, 460, r#"Zork"#, r#"Zork cannot be resolved to a type"#)],
     );
 }
+
+#[test]
+fn method_type_variables_and_local_classes_like_ecj() {
+    for (members, accepted) in [
+        (
+            "static <T> void m(T p) { Supplier<Object> s = () -> { class L { T t; } return new L(); }; }",
+            false,
+        ),
+        (
+            "<T> void m(T p) { Supplier<Object> s = () -> { class L { T t; } return new L(); }; }",
+            true,
+        ),
+        ("static <T> void m(T p) { class L { T t; } }", true),
+        (
+            "static <T> void m(T p) { Supplier<Object> s = () -> new Object() { T t; }; }",
+            true,
+        ),
+        (
+            "<T> void m(T p) { class T { int own; } record R(T t) { } }",
+            false,
+        ),
+        (
+            "static <T> void m(T p) { class T { int own; } record R(T t) { } }",
+            false,
+        ),
+        (
+            "<T> void m() { class T { int loc; } class L extends T { } }",
+            false,
+        ),
+        (
+            "<T> void m() { class T { int loc; } { class L extends T { } } }",
+            false,
+        ),
+        (
+            "<T> void m() { { class T { int loc; } class L extends T { } } }",
+            true,
+        ),
+        (
+            "<T> void m() { class T { int loc; } record L<X extends T>(X x) { } }",
+            true,
+        ),
+        (
+            "<T> void m() { class T { int loc; } interface L extends Supplier<T> { } }",
+            true,
+        ),
+        (
+            "<T> void m() { class T { int loc; } class L implements Supplier<T> { public T get() { return null; } } }",
+            true,
+        ),
+        (
+            "<T> void m() { class T { int loc; } class T extends ArrayList<T> { T t; } }",
+            true,
+        ),
+        (
+            "<T> void m() { class T { int loc; } { class T extends ArrayList<T> { T t; } } }",
+            true,
+        ),
+        (
+            "<T> void m() { class T { int loc; } class T<X extends T<X>> { X x; } }",
+            true,
+        ),
+        (
+            "<T> void m() { { class T { int loc; } class T { } } }",
+            false,
+        ),
+        ("void m() { class T { int loc; } class T { } }", false),
+        (
+            "void m() { class T { int loc; } class L extends T { } }",
+            true,
+        ),
+        (
+            "<T> void m() { class T { int loc; } T t = new T(); }",
+            false,
+        ),
+        (
+            "class In<T> { void m() { class T { int loc; } class L extends T { } } }",
+            true,
+        ),
+    ] {
+        let source =
+            format!("import java.util.*; import java.util.function.*;\nclass C {{ {members} }}\n");
+        verdict("25", &source, accepted);
+    }
+}

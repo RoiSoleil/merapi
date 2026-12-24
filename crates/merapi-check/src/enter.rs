@@ -9647,6 +9647,33 @@ impl TypeScope<'_> {
         false
     }
 
+    fn ecj_method_scope_var(
+        &self,
+        node: &SyntaxNode,
+        body: &SyntaxNode,
+        name: &str,
+        sym: Symbol,
+        crossed: bool,
+    ) -> Option<Lookup> {
+        let method = method_declaring_var(body, name)?;
+        if !crossed {
+            let var = self.vars.iter().rev().find(|(n, _, c)| !*c && *n == sym);
+            return var.map(|(_, v, _)| Lookup::TypeVar(*v, false));
+        }
+        let owner = method
+            .ancestors()
+            .skip(1)
+            .find(is_class_level)
+            .and_then(|c| self.sources.class_at(self.file_index, &c))?;
+        let var = self
+            .sources
+            .method_type_var(self.model, owner, &method, name)?;
+        Some(Lookup::TypeVar(
+            var,
+            self.method_var_hidden(node, &method).0,
+        ))
+    }
+
     fn method_var_hidden(&self, node: &SyntaxNode, method: &SyntaxNode) -> (bool, bool) {
         let mut hidden = false;
         let mut left_class = false;
@@ -9666,6 +9693,19 @@ impl TypeScope<'_> {
                 }
                 INITIALIZER => {
                     hidden |= ast::Initializer::cast(anc.clone()).is_some_and(|i| i.is_static())
+                }
+                LAMBDA_EXPR if self.sources.options.ecj.active => {
+                    hidden |= anc
+                        .ancestors()
+                        .find(|a| {
+                            matches!(a.kind(), METHOD_DECL | FIELD_DECL | INITIALIZER)
+                                || is_class_level(a)
+                        })
+                        .is_some_and(|a| match a.kind() {
+                            METHOD_DECL | FIELD_DECL => ast::has_modifier(&a, STATIC_KW),
+                            INITIALIZER => ast::Initializer::cast(a).is_some_and(|i| i.is_static()),
+                            _ => false,
+                        })
                 }
                 _ if is_class_level(&anc) => {
                     let in_base = !matches!(prev.kind(), CLASS_BODY | ENUM_BODY | RECORD_HEADER)
@@ -9715,6 +9755,13 @@ impl TypeScope<'_> {
                     if self
                         .hidden_body
                         .is_some_and(|b| b.contains_range(anc.text_range())) => {}
+                BLOCK
+                    if sources.options.ecj.active
+                        && let Some(found) =
+                            self.ecj_method_scope_var(node, &anc, name, sym, crossed) =>
+                {
+                    return found;
+                }
                 BLOCK | SWITCH_GROUP | SWITCH_RULE => {
                     let before = prev.text_range();
                     let mut offset = anc.text_range().start();
@@ -9845,6 +9892,12 @@ impl TypeScope<'_> {
                             STATIC_TYPE_ERROR.with(|e| e.set(Some(c)));
                         }
                         return Lookup::Found(c);
+                    }
+                    if sources.options.ecj.active
+                        && class.kind == NestKind::Local
+                        && class.simple_name == sym
+                    {
+                        return Lookup::Found(class.id);
                     }
                     base_of_local = !crossed
                         && in_base
@@ -14103,6 +14156,15 @@ impl TypeScope<'_> {
             }
         }
     }
+}
+
+pub(crate) fn method_declaring_var(body: &SyntaxNode, name: &str) -> Option<SyntaxNode> {
+    body.parent().filter(|m| {
+        matches!(
+            m.kind(),
+            METHOD_DECL | CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL
+        ) && type_param_named(m, name)
+    })
 }
 
 fn ecj_member_order(node: &SyntaxNode) -> Option<(TextSize, u8, String)> {
