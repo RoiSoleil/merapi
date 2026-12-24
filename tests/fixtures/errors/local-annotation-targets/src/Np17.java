@@ -1,0 +1,2 @@
+import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class Np17 { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { if (z instanceof R(@L String q)) {} } }

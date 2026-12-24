@@ -1,0 +1,1 @@
+class Vb { static int m(int p) { class A { int a() { return p; } static class B { int b() { return p; } } class C { int c() { return p; } } record D(int d) { class E { int e() { return p; } } } } return 1; } }

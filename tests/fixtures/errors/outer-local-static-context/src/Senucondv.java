@@ -1,0 +1,1 @@
+class Senucondv { static int m() { int p = 1; enum R { X; int z(int d) { switch (d) { case (p): return 1; default: return 2; } } } return 1; } }

@@ -103,6 +103,27 @@ fn exact_in(
     );
 }
 
+fn verdict(release: &str, source: &str, accepted: bool) {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let path = work.path().join("C.java");
+    fs::write(&path, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .arg("--mode=ecj")
+        .arg(format!("-{release}"))
+        .args(["-nowarn", "-proc:none", "-d"])
+        .arg(work.path())
+        .arg(&path)
+        .env("JAVA_HOME", &jdk.home)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.success(), accepted, "{source}{text}");
+}
+
 #[test]
 fn static_member_of_a_parameterized_type_like_ecj() {
     check(
@@ -3060,5 +3081,2401 @@ fn most_specific_varargs_like_ecj() {
             r#"m"#,
             r#"The method m(int, byte[]) is ambiguous for the type C"#,
         )],
+    );
+}
+
+#[test]
+fn outer_locals_from_static_contexts_like_ecj() {
+    exact(
+        "25",
+        r#"class T { static int m() { final int p = 1; record R(int k) { int z() { return p; } } return 1; } }
+"#,
+        &[(
+            1,
+            80,
+            r#"p"#,
+            r#"Cannot make a static reference to the non-static variable p"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class T { static int m() { final int p; p = 1; record R(int k) { java.util.function.IntSupplier z() { return () -> p; } } return 1; } }
+"#,
+        &[(
+            1,
+            116,
+            r#"p"#,
+            r#"Cannot make a static reference to the non-static variable p"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class T { static int m() { int p = 1; record R(int k) { class I { int y() { return p; } } } return 1; } }
+"#,
+        &[(
+            1,
+            84,
+            r#"p"#,
+            r#"Cannot make a static reference to the non-static variable p"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class T { static int m() { final int p = 1; record R(int k) { int z(int d) { return switch (d) { case p -> 1; default -> 2; }; } } return 1; } }
+"#,
+        &[(
+            1,
+            103,
+            r#"p"#,
+            r#"Cannot make a static reference to the non-static variable p"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class T { static int m() { final int p = 1; enum R { X; int z() { return p; } } return 1; } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class T { static int m() { final int p; p = 1; enum R { X; int z() { return p; } } return 1; } }
+"#,
+        &[(
+            1,
+            77,
+            r#"p"#,
+            r#"Cannot make a static reference to the non-static variable p"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class T { static int m() { int p = 1; enum R { X; Object z() { return new Object() { int y() { return p; } }; } } return 1; } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class T { static int m() { int p = 1; enum R { X; int z(int d) { return switch (d) { case p -> 1; default -> 2; }; } } return 1; } }
+"#,
+        &[
+            (
+                1,
+                91,
+                r#"p"#,
+                r#"Cannot make a static reference to the non-static variable p"#,
+            ),
+            (
+                1,
+                91,
+                r#"p"#,
+                r#"case expressions must be constant expressions"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class T { static int m() { int p = 1; interface R { default int z() { return p; } } return 1; } }
+"#,
+        &[(
+            1,
+            78,
+            r#"p"#,
+            r#"Cannot make a static reference to the non-static variable p"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class T { static int m() { int p = 1; interface R { class I { int y() { return p; } } } return 1; } }
+"#,
+        &[(
+            1,
+            80,
+            r#"p"#,
+            r#"Cannot make a static reference to the non-static variable p"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class T { static int m() { int p = 1; class R { static int z() { return p; } } return 1; } }
+"#,
+        &[(
+            1,
+            73,
+            r#"p"#,
+            r#"Cannot make a static reference to the non-static variable p"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class T { static int m() { final int p = 1; class R { static int F = p; } return 1; } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class T { static int m() { final int p; p = 1; class R { static int F = p; } return 1; } }
+"#,
+        &[(
+            1,
+            73,
+            r#"p"#,
+            r#"Cannot make a static reference to the non-static variable p"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class T { static int m() { int p = 1; class R { java.util.function.IntSupplier z() { return () -> p; } } return 1; } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class T { static int m() { int p = 1; class R { static void z() { p = 3; } } return 1; } }
+"#,
+        &[(
+            1,
+            67,
+            r#"p"#,
+            r#"Cannot make a static reference to the non-static variable p"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class T { static int m() { int p = 1; class R { static Object z() { return new Object() { int y() { return p; } }; } } return 1; } }
+"#,
+        &[(
+            1,
+            76,
+            r#"new Object() { int y() { return p; } }"#,
+            r#"Cannot make a static reference to the non-static variable p"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class T { static int m(int p) { record R(int k) { int z() { return p; } } return 1; } }
+"#,
+        &[(
+            1,
+            68,
+            r#"p"#,
+            r#"Cannot make a static reference to the non-static variable p"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class T { int m() { int p = 1; record R(int k) { R { int q = p; } R() { this(p); } } return 1; } }
+"#,
+        &[
+            (
+                1,
+                62,
+                r#"p"#,
+                r#"Cannot make a static reference to the non-static variable p"#,
+            ),
+            (
+                1,
+                78,
+                r#"p"#,
+                r#"Cannot make a static reference to the non-static variable p"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class T { int m() { for (int p = 0; ; ) { enum E { A(p); E(int i) { } } } } void n(Object o) { if (o instanceof String s) { record R(int k) { int l() { return s.length(); } } } } }
+"#,
+        &[
+            (
+                1,
+                54,
+                r#"p"#,
+                r#"Cannot make a static reference to the non-static variable p"#,
+            ),
+            (
+                1,
+                160,
+                r#"s"#,
+                r#"Cannot make a static reference to the non-static variable s"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class T { int m() { int p = 1; Runnable r = () -> { record R(int k) { int z() { return p; } } }; return 1; } }
+"#,
+        &[(
+            1,
+            88,
+            r#"p"#,
+            r#"Cannot make a static reference to the non-static variable p"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class T { int m() { record R(int k) { int z() { int p = 1; class I { int y() { return p + k; } } return new I().y(); } } return 1; } }
+"#,
+        &[],
+    );
+    verdict(
+        "25",
+        r#"class T { int m() { int p = 1; record R(int k) { int z() { return p.x + q; } } return 1; } }
+"#,
+        false,
+    );
+    exact(
+        "25",
+        r#"class T { int m() { int p = 1; record R(int k) { @SuppressWarnings("" + p) int z() { return 1; } } return 1; } }
+"#,
+        &[(
+            1,
+            73,
+            r#"p"#,
+            r#"Cannot make a static reference to the non-static variable p"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class T { int m() { final String p = "a"; record R(int k) { boolean z(String s) { switch (s) { case p: return true; } return s.equals(p); } } return 1; } }
+"#,
+        &[
+            (
+                1,
+                101,
+                r#"p"#,
+                r#"Cannot make a static reference to the non-static variable p"#,
+            ),
+            (
+                1,
+                135,
+                r#"p"#,
+                r#"Cannot make a static reference to the non-static variable p"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class T { <X> int m(int p) { Object o = new Object() { static int z() { return p; } static class Q { int k() { return p; } } int y = p; }; return 1; } }
+"#,
+        &[
+            (
+                1,
+                80,
+                r#"p"#,
+                r#"Cannot make a static reference to the non-static variable p"#,
+            ),
+            (
+                1,
+                119,
+                r#"p"#,
+                r#"Cannot make a static reference to the non-static variable p"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class T { static int m(int p) { class A { int a() { return p; } static class B { int b() { return p; } } class C { int c() { return p; } } record D(int d) { class E { int e() { return p; } } } } return 1; } }
+"#,
+        &[
+            (
+                1,
+                99,
+                r#"p"#,
+                r#"Cannot make a static reference to the non-static variable p"#,
+            ),
+            (
+                1,
+                185,
+                r#"p"#,
+                r#"Cannot make a static reference to the non-static variable p"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class T { static <X> void m(X x) { enum E { A { Object z() { X q; return x; } } } } }
+"#,
+        &[
+            (
+                1,
+                62,
+                r#"X"#,
+                r#"Cannot make a static reference to the non-static type X"#,
+            ),
+            (
+                1,
+                74,
+                r#"x"#,
+                r#"Cannot make a static reference to the non-static variable x"#,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn type_variables_from_static_contexts_like_ecj() {
+    exact(
+        "25",
+        r#"class T { static <X> int m() { record R(int k) { X z() { return null; } } return 1; } }
+"#,
+        &[(
+            1,
+            50,
+            r#"X"#,
+            r#"Cannot make a static reference to the non-static type X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class T { static <X> int m() { enum R { A; X z() { return null; } } return 1; } }
+"#,
+        &[(
+            1,
+            44,
+            r#"X"#,
+            r#"Cannot make a static reference to the non-static type X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class T { static <X> int m() { interface R { X z(); } return 1; } }
+"#,
+        &[(
+            1,
+            46,
+            r#"X"#,
+            r#"Cannot make a static reference to the non-static type X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class T { static <X> int m() { class R { static X z() { return null; } X y; static X f; static { X q = null; } } return 1; } }
+"#,
+        &[
+            (
+                1,
+                49,
+                r#"X"#,
+                r#"Cannot make a static reference to the non-static type X"#,
+            ),
+            (
+                1,
+                84,
+                r#"X"#,
+                r#"Cannot make a static reference to the non-static type X"#,
+            ),
+            (
+                1,
+                98,
+                r#"X"#,
+                r#"Cannot make a static reference to the non-static type X"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class T { static <X> int m(X p) { class R { X y = p; Object z() { return new Object() { X k = p; }; } } return 1; } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class T { static <X> int m() { record R(X x) { } return 1; } }
+"#,
+        &[(
+            1,
+            41,
+            r#"X"#,
+            r#"Cannot make a static reference to the non-static type X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class T { <X> int m() { record R(int x) { Object z() { return new Object() { X k; }; } } return 1; } }
+"#,
+        &[(
+            1,
+            78,
+            r#"X"#,
+            r#"Cannot make a static reference to the non-static type X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class T { <X> int m() { interface I<Y> { } record R(int x) implements I<X> { } return 1; } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class T { <X> int m() { class A { static class B { X x; } } return 1; } }
+"#,
+        &[(
+            1,
+            52,
+            r#"X"#,
+            r#"Cannot make a static reference to the non-static type X"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class T { <X> int m() { Object o = new Object() { static X z() { return null; } X y; }; return 1; } }
+"#,
+        &[],
+    );
+}
+
+#[test]
+fn switch_labels_and_intersections_like_ecj() {
+    verdict(
+        "25",
+        r#"class C { sealed interface S permits A, B {} enum A implements S { P, Q } enum B implements S { R } sealed interface U permits C, D {} record C() implements S1, U {} record D() implements S1, U {} interface S1 {} static <T> T pick(T a, T b) { return a; }  <T extends Enum<?> & S, V extends S1 & U> int u(A a, B b, C c, D d, T t, V u) { return switch(pick(a,b)) { case A.P -> 1; case A.Q -> 2; case B.R -> 3; }; } }
+"#,
+        false,
+    );
+    verdict(
+        "25",
+        r#"class C { sealed interface S permits A, B {} enum A implements S { P, Q } enum B implements S { R } sealed interface U permits C, D {} record C() implements S1, U {} record D() implements S1, U {} interface S1 {} static <T> T pick(T a, T b) { return a; }  <T extends Enum<?> & S, V extends S1 & U> int u(A a, B b, C c, D d, T t, V u) { return switch(pick(a,b)) { case A x -> 1; case B x -> 2; }; } }
+"#,
+        false,
+    );
+    verdict(
+        "25",
+        r#"class C { sealed interface S permits A, B {} enum A implements S { P, Q } enum B implements S { R } sealed interface U permits C, D {} record C() implements S1, U {} record D() implements S1, U {} interface S1 {} static <T> T pick(T a, T b) { return a; }  <T extends Enum<?> & S, V extends S1 & U> int u(A a, B b, C c, D d, T t, V u) { return switch(pick(a,b)) { case A.P, A.Q -> 1; case B x -> 2; }; } }
+"#,
+        false,
+    );
+    verdict(
+        "25",
+        r#"class C { sealed interface S permits A, B {} enum A implements S { P, Q } enum B implements S { R } sealed interface U permits C, D {} record C() implements S1, U {} record D() implements S1, U {} interface S1 {} static <T> T pick(T a, T b) { return a; }  <T extends Enum<?> & S, V extends S1 & U> int u(A a, B b, C c, D d, T t, V u) { return switch(pick(c,d)) { case C x -> 1; case D x -> 2; }; } }
+"#,
+        false,
+    );
+    verdict(
+        "25",
+        r#"class C { sealed interface S permits A, B {} enum A implements S { P, Q } enum B implements S { R } sealed interface U permits C, D {} record C() implements S1, U {} record D() implements S1, U {} interface S1 {} static <T> T pick(T a, T b) { return a; }  <T extends Enum<?> & S, V extends S1 & U> int u(A a, B b, C c, D d, T t, V u) { var v=pick(c,d); return switch(v) { case C() -> 1; case D() -> 2; }; } }
+"#,
+        false,
+    );
+    verdict(
+        "25",
+        r#"class C { sealed interface S permits A, B {} enum A implements S { P, Q } enum B implements S { R } sealed interface U permits C, D {} record C() implements S1, U {} record D() implements S1, U {} interface S1 {} static <T> T pick(T a, T b) { return a; }  <T extends Enum<?> & S, V extends S1 & U> int u(A a, B b, C c, D d, T t, V u) { S s=a; return switch(s) { case A.P -> 1; case A.Q -> 2; case B.R -> 3; }; } }
+"#,
+        false,
+    );
+    verdict(
+        "25",
+        r#"class C { sealed interface S permits A, B {} enum A implements S { P, Q } enum B implements S { R } sealed interface U permits C, D {} record C() implements S1, U {} record D() implements S1, U {} interface S1 {} static <T> T pick(T a, T b) { return a; }  <T extends Enum<?> & S, V extends S1 & U> int u(A a, B b, C c, D d, T t, V u) { switch(pick(a,b)) { case A.P: return 1; case A.Q: return 2; case B.R: return 3; } } }
+"#,
+        false,
+    );
+    verdict(
+        "25",
+        r#"class C { sealed interface S permits A, B {} enum A implements S { P, Q } enum B implements S { R } sealed interface U permits C, D {} record C() implements S1, U {} record D() implements S1, U {} interface S1 {} static <T> T pick(T a, T b) { return a; }  <T extends Enum<?> & S, V extends S1 & U> int u(A a, B b, C c, D d, T t, V u) { switch(pick(a,b)) { case A x: return 1; case B x: return 2; } } }
+"#,
+        false,
+    );
+    verdict(
+        "25",
+        r#"class C { sealed interface S permits A, B {} enum A implements S { P, Q } enum B implements S { R } sealed interface U permits C, D {} record C() implements S1, U {} record D() implements S1, U {} interface S1 {} static <T> T pick(T a, T b) { return a; }  <T extends Enum<?> & S, V extends S1 & U> int u(A a, B b, C c, D d, T t, V u) { return switch(pick(a,b)) { case S x -> 1; }; } }
+"#,
+        false,
+    );
+    verdict(
+        "25",
+        r#"class C { sealed interface S permits A, B {} enum A implements S { P, Q } enum B implements S { R } sealed interface U permits C, D {} record C() implements S1, U {} record D() implements S1, U {} interface S1 {} static <T> T pick(T a, T b) { return a; }  <T extends Enum<?> & S, V extends S1 & U> int u(A a, B b, C c, D d, T t, V u) { return switch(pick(a,b)) { case Enum<?> x -> 1; }; } }
+"#,
+        false,
+    );
+    verdict(
+        "25",
+        r#"class C { sealed interface S permits A, B {} enum A implements S { P, Q } enum B implements S { R } sealed interface U permits C, D {} record C() implements S1, U {} record D() implements S1, U {} interface S1 {} static <T> T pick(T a, T b) { return a; }  <T extends Enum<?> & S, V extends S1 & U> int u(A a, B b, C c, D d, T t, V u) { return switch(t) { case A x -> 1; case B x -> 2; }; } }
+"#,
+        false,
+    );
+    verdict(
+        "25",
+        r#"class C { sealed interface S permits A, B {} enum A implements S { P, Q } enum B implements S { R } sealed interface U permits C, D {} record C() implements S1, U {} record D() implements S1, U {} interface S1 {} static <T> T pick(T a, T b) { return a; }  <T extends Enum<?> & S, V extends S1 & U> int u(A a, B b, C c, D d, T t, V u) { return switch(t) { case A.P -> 1; case A.Q -> 2; case B.R -> 3; }; } }
+"#,
+        false,
+    );
+    verdict(
+        "25",
+        r#"class C { sealed interface S permits A, B {} enum A implements S { P, Q } enum B implements S { R } sealed interface U permits C, D {} record C() implements S1, U {} record D() implements S1, U {} interface S1 {} static <T> T pick(T a, T b) { return a; }  <T extends Enum<?> & S, V extends S1 & U> int u(A a, B b, C c, D d, T t, V u) { return switch(u) { case C x -> 1; case D x -> 2; }; } }
+"#,
+        false,
+    );
+    verdict(
+        "25",
+        r#"class C { sealed interface S permits A, B {} enum A implements S { P, Q } enum B implements S { R } sealed interface U permits C, D {} record C() implements S1, U {} record D() implements S1, U {} interface S1 {} static <T> T pick(T a, T b) { return a; }  <T extends Enum<?> & S, V extends S1 & U> int u(A a, B b, C c, D d, T t, V u) { return switch(pick(a,b)) { case A.P -> 1; case A.Q -> 2; case B x -> 3; }; } }
+"#,
+        false,
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { List<? super String> l=null; switch(l.get(0)) { case CS -> {} default -> {} } } }
+"#,
+        &[],
+    );
+    verdict(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { List<? super String> l=null; switch(l.get(0)) { case "a" -> {} default -> {} } } }
+"#,
+        false,
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { Object o=1; switch(o) { case CS -> {} default -> {} } } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { List<? super String> l=null; switch(l.get(0)) { case String s -> {} default -> {} } } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { String o=""; switch(o) { case null, default -> {} case Loc.LA -> {} } } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { String o=""; switch(o) { case null, default -> {} case CS -> {} } } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { String o=""; switch(o) { case null, default -> {} case "a" -> {} } } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { String o=""; switch(o) { case null, default: break; case Loc.LA: } } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { Integer o=1; switch(o) { case null, default -> {} case Loc.LI -> {} } } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { Integer o=1; switch(o) { case null, default -> {} case 1 -> {} } } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { E o=E.LB; switch(o) { case null, default -> {} case LB -> {} } } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { E o=E.LB; switch(o) { case null, default -> {} case E.LB -> {} } } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { CharSequence o=""; switch(o) { case null, default -> {} case CS -> {} } } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { Object o=""; switch(o) { case null, default -> {} case E.LB -> {} } } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { String o=""; switch(o) { default -> {} case Loc.LA -> {} } } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { String o=""; switch(o) { case Loc.LA -> {} case null, default -> {} } } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { String o=""; int k=switch(o) { case null, default -> 1; case Loc.LA -> 2; }; } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { String o=""; switch(o) { case null, default -> {} case zz.LA -> {} } } }
+"#,
+        &[(2, 196, r#"zz"#, r#"zz cannot be resolved to a variable"#)],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { String o=""; switch(o) { case null, default -> {} case (Loc.LA) -> {} } } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { String o=""; switch(o) { case null, default -> {} case Loc.LA+"b" -> {} } } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { String o=""; switch(o) { case null -> {} default -> {} case Loc.LA -> {} } } }
+"#,
+        &[],
+    );
+    verdict(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { List<? super Integer> l=null; switch(l.get(0)) { case 1 -> {} default -> {} } } }
+"#,
+        false,
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { List<? super E> l=null; switch(l.get(0)) { case E.LB -> {} default -> {} } } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { List<? super CharSequence> l=null; switch(l.get(0)) { case CS -> {} default -> {} } } }
+"#,
+        &[],
+    );
+    verdict(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { List<? extends CharSequence> l=null; switch(l.get(0)) { case CS -> {} default -> {} } } }
+"#,
+        false,
+    );
+    verdict(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { static final String CS="a"; static class Loc { static final String LA="a"; static final int LI=1; } enum E { LB, LC }  void u() { List<? extends String> l=null; switch(l.get(0)) { case CS -> {} default -> {} } } }
+"#,
+        false,
+    );
+}
+
+#[test]
+fn varargs_of_generic_methods_like_ecj() {
+    exact(
+        "25",
+        r#"class C { static <X> void f(X... x) {} static void f(Number n, int... i) {} static <X> void g(X... x) {} static void g(Number n, Object... i) {} static <X> void h(X x, X... y) {} static void h(Number n, int... i) {}  void u() { f(2L); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class C { static <X> void f(X... x) {} static void f(Number n, int... i) {} static <X> void g(X... x) {} static void g(Number n, Object... i) {} static <X> void h(X x, X... y) {} static void h(Number n, int... i) {}  void u() { f(2); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class C { static <X> void f(X... x) {} static void f(Number n, int... i) {} static <X> void g(X... x) {} static void g(Number n, Object... i) {} static <X> void h(X x, X... y) {} static void h(Number n, int... i) {}  void u() { f(2,3); } }
+"#,
+        &[(
+            1,
+            229,
+            r#"f"#,
+            r#"The method f(Integer[]) is ambiguous for the type C"#,
+        )],
+    );
+    verdict(
+        "25",
+        r#"class C { static <X> void f(X... x) {} static void f(Number n, int... i) {} static <X> void g(X... x) {} static void g(Number n, Object... i) {} static <X> void h(X x, X... y) {} static void h(Number n, int... i) {}  void u() { f(2L,3); } }
+"#,
+        false,
+    );
+    exact(
+        "25",
+        r#"class C { static <X> void f(X... x) {} static void f(Number n, int... i) {} static <X> void g(X... x) {} static void g(Number n, Object... i) {} static <X> void h(X x, X... y) {} static void h(Number n, int... i) {}  void u() { g(2L); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class C { static <X> void f(X... x) {} static void f(Number n, int... i) {} static <X> void g(X... x) {} static void g(Number n, Object... i) {} static <X> void h(X x, X... y) {} static void h(Number n, int... i) {}  void u() { g(2L,""); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class C { static <X> void f(X... x) {} static void f(Number n, int... i) {} static <X> void g(X... x) {} static void g(Number n, Object... i) {} static <X> void h(X x, X... y) {} static void h(Number n, int... i) {}  void u() { h(2L); } }
+"#,
+        &[(
+            1,
+            229,
+            r#"h"#,
+            r#"The method h(Long, Long[]) is ambiguous for the type C"#,
+        )],
+    );
+    verdict(
+        "25",
+        r#"class C { static <X> void f(X... x) {} static void f(Number n, int... i) {} static <X> void g(X... x) {} static void g(Number n, Object... i) {} static <X> void h(X x, X... y) {} static void h(Number n, int... i) {}  void u() { h(2L,1); } }
+"#,
+        false,
+    );
+    exact(
+        "25",
+        r#"class C { static <X> void f(X... x) {} static void f(Number n, int... i) {} static <X> void g(X... x) {} static void g(Number n, Object... i) {} static <X> void h(X x, X... y) {} static void h(Number n, int... i) {}  void u() { f(""); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class C { static <X> void f(X... x) {} static void f(Number n, int... i) {} static <X> void g(X... x) {} static void g(Number n, Object... i) {} static <X> void h(X x, X... y) {} static void h(Number n, int... i) {}  void u() { f(); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class C { static <X> void f(X... x) {} static void f(Number n, int... i) {} static <X> void g(X... x) {} static void g(Number n, Object... i) {} static <X> void h(X x, X... y) {} static void h(Number n, int... i) {}  void u() { f(new Integer[0]); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class C { static <X> void f(X... x) {} static void f(Number n, int... i) {} static <X> void g(X... x) {} static void g(Number n, Object... i) {} static <X> void h(X x, X... y) {} static void h(Number n, int... i) {}  void u() { f((Number)null); } }
+"#,
+        &[],
+    );
+}
+
+#[test]
+fn underscore_labels_and_var_types_like_ecj() {
+    exact(
+        "8",
+        r#"class C { void m(){ _:for(;;){ break _; } } }
+"#,
+        &[],
+    );
+    exact(
+        "8",
+        r#"class C { void m(){ _:for(;;){ continue _; } } }
+"#,
+        &[],
+    );
+    exact(
+        "8",
+        r#"class C { void m(){ _:{ break _; } } }
+"#,
+        &[],
+    );
+    exact(
+        "8",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C {  void m(List<? extends int[]> l, List<? extends int[]> q) throws Exception { BiFunction<Integer, Integer, Integer> a = (var x, var y) -> x + y; } }
+"#,
+        &[
+            (2, 131, r#"var"#, r#"var cannot be resolved to a type"#),
+            (2, 138, r#"var"#, r#"var cannot be resolved to a type"#),
+        ],
+    );
+    exact(
+        "8",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C {  void m(List<? extends int[]> l, List<? extends int[]> q) throws Exception { Function<Integer, Integer> d = (var x) -> x; } }
+"#,
+        &[(2, 120, r#"var"#, r#"var cannot be resolved to a type"#)],
+    );
+    exact(
+        "8",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C {  void m(List<? extends int[]> l, List<? extends int[]> q) throws Exception { Function<Integer[], Integer> d = (var x[]) -> 1; } }
+"#,
+        &[(2, 122, r#"var"#, r#"var cannot be resolved to a type"#)],
+    );
+    exact(
+        "8",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C {  void m(List<? extends int[]> l, List<? extends int[]> q) throws Exception { Function<Integer[], Integer> d = (var... x) -> 1; } }
+"#,
+        &[(2, 122, r#"var"#, r#"var cannot be resolved to a type"#)],
+    );
+    exact(
+        "8",
+        r#"import java.util.function.*;
+class C { static class L { int z; } static class var {} Function<L,Integer> f = (var x) -> x.z; }
+"#,
+        &[],
+    );
+    exact(
+        "8",
+        r#"import java.util.function.*;
+class C { static class L { int z; } static class var {} BiFunction<L,L,Integer> f = (var x, L y) -> x.z; }
+"#,
+        &[(
+            2,
+            90,
+            r#"x"#,
+            r#"'var' cannot be mixed with non-var parameters"#,
+        )],
+    );
+    exact(
+        "8",
+        r#"import java.util.function.*;
+class C { static class L { int z; } static class var {} BiFunction<L,L,Integer> f = (var x, var y) -> x.z + y.z; }
+"#,
+        &[],
+    );
+    exact(
+        "8",
+        r#"import java.util.function.*;
+class C { static class L { int z; } static class var {} BiFunction<L,L,Integer> f = (L x, var y) -> x.z; }
+"#,
+        &[(
+            2,
+            95,
+            r#"y"#,
+            r#"'var' cannot be mixed with non-var parameters"#,
+        )],
+    );
+    exact(
+        "8",
+        r#"import java.util.function.*;
+class C { static class L { int z; } BiFunction<L,L,Integer> f = (var x, L y) -> x.z; }
+"#,
+        &[
+            (2, 66, r#"var"#, r#"var cannot be resolved to a type"#),
+            (
+                2,
+                70,
+                r#"x"#,
+                r#"'var' cannot be mixed with non-var parameters"#,
+            ),
+        ],
+    );
+    exact(
+        "8",
+        r#"import java.util.function.*;
+class C { static class L { int z; } Function<L,Integer> f = (var x) -> x.z; }
+"#,
+        &[(2, 62, r#"var"#, r#"var cannot be resolved to a type"#)],
+    );
+    exact(
+        "8",
+        r#"import java.util.function.*;
+class C { static class L { int z; } static class var { int k; } Function<var,Integer> f = (var x) -> x.k; }
+"#,
+        &[],
+    );
+    exact(
+        "8",
+        r#"import java.util.function.*;
+class C { static class L { int z; } static class var {} Function<L[],Integer> f = (var... x) -> 1; }
+"#,
+        &[],
+    );
+    exact(
+        "8",
+        r#"import java.util.function.*;
+class C { static class L { int z; } static class var {} Function<L[],Integer> f = (var x[]) -> 1; }
+"#,
+        &[],
+    );
+    exact(
+        "8",
+        r#"import java.util.function.*;
+class C { static class L { int z; } static class var {} Function<L,Integer> f = (final var x) -> x.z; }
+"#,
+        &[],
+    );
+    exact(
+        "8",
+        r#"import java.util.function.*;
+class C { static class L { int z; } static class var {} static <A> void g(A a, Function<A,Integer> f) {} void m() { g(new L(), (var x) -> x.z); } }
+"#,
+        &[],
+    );
+    exact(
+        "8",
+        r#"import java.util.function.*;
+class C { static class L { int z; } static class var {} Runnable r = () -> { var v = new var(); }; }
+"#,
+        &[],
+    );
+    exact(
+        "8",
+        r#"import java.util.function.*;
+class C { static class L { int z; } static class var {} static void g(Function<L,Integer> f) {} static void g(Runnable r) {} void m() { g((var x) -> x.z); } }
+"#,
+        &[],
+    );
+    exact(
+        "8",
+        r#"import java.util.function.*;
+class C { static class L { int z; } static class var {} Function<L,Integer> f = (var x) -> x.q; }
+"#,
+        &[(2, 94, r#"q"#, r#"q cannot be resolved or is not a field"#)],
+    );
+    exact(
+        "8",
+        r#"import java.util.function.*;
+class C { static class L { int z; } void m() { Function<L,Integer> f = (var x) -> x.z; Function<L,Integer> g = (var x) -> { return x.z; }; } }
+"#,
+        &[
+            (2, 73, r#"var"#, r#"var cannot be resolved to a type"#),
+            (2, 113, r#"var"#, r#"var cannot be resolved to a type"#),
+        ],
+    );
+    exact(
+        "8",
+        r#"import java.util.function.*;
+class C { static class L { int z; } <var> Function<L,Integer> m() { return (var x) -> x.z; } }
+"#,
+        &[],
+    );
+    exact(
+        "8",
+        r#"import java.util.function.*;
+class C { static class L { int z; } static class var {} Object o = (Function<L,Integer>) (var x) -> x.z; }
+"#,
+        &[],
+    );
+    exact(
+        "8",
+        r#"import java.util.function.*;
+class C { static class L { int z; } static class var {} static <A,B> B g(Function<A,B> f, A a) { return null; } void m() { int i = g((var x) -> x.z, new L()); } }
+"#,
+        &[],
+    );
+    exact(
+        "9",
+        r#"class C { void m(){ _:for(;;){ break _; } } }
+"#,
+        &[
+            (
+                1,
+                21,
+                r#"_"#,
+                r#"'_' is a keyword from source level 9 onwards, cannot be used as identifier"#,
+            ),
+            (
+                1,
+                38,
+                r#"_"#,
+                r#"'_' is a keyword from source level 9 onwards, cannot be used as identifier"#,
+            ),
+        ],
+    );
+    exact(
+        "9",
+        r#"class C { static class var{ int k=2;} void m(){ var[] x=null; } }
+"#,
+        &[],
+    );
+    exact(
+        "9",
+        r#"class C { static class var{ int k=2;} void m(){ var[] x=new var[]{new var()}; } }
+"#,
+        &[],
+    );
+    exact(
+        "9",
+        r#"class C { static class var{} void m(){ var y[]={new var()}; } }
+"#,
+        &[],
+    );
+    exact(
+        "9",
+        r#"class C { static class var{} void m(var[] z){ for(var[] q:new var[][]{z}) {} } }
+"#,
+        &[],
+    );
+    exact(
+        "9",
+        r#"class C { static class var{} var[] m(var... q){return q;} }
+"#,
+        &[],
+    );
+    exact(
+        "9",
+        r#"class C { static class var{} var f; var[] g; }
+"#,
+        &[],
+    );
+    exact(
+        "9",
+        r#"class C { static class var{} void m(){ for(var[] q=null;;) {} } }
+"#,
+        &[],
+    );
+    exact(
+        "9",
+        r#"class C { static class var{} void m(){ var x[][]=null; var[] y[]=null; } }
+"#,
+        &[],
+    );
+    exact(
+        "9",
+        r#"import java.util.function.*;
+class C { static class L { int z; } static class var {} Function<L,Integer> f = (var x) -> x.z; }
+"#,
+        &[],
+    );
+    exact(
+        "9",
+        r#"import java.util.function.*;
+class C { static class L { int z; } static class var {} BiFunction<L,L,Integer> f = (var x, L y) -> x.z; }
+"#,
+        &[(
+            2,
+            90,
+            r#"x"#,
+            r#"'var' cannot be mixed with non-var parameters"#,
+        )],
+    );
+    exact(
+        "9",
+        r#"import java.util.function.*;
+class C { static class L { int z; } Function<L,Integer> f = (var x) -> x.z; }
+"#,
+        &[(2, 62, r#"var"#, r#"var cannot be resolved to a type"#)],
+    );
+    verdict(
+        "25",
+        r#"class C { void m(){ _:for(;;){ break _; } } }
+"#,
+        false,
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*;
+class C { static class L { int z; } static class var {} Function<L,Integer> f = (var x) -> x.z; }
+"#,
+        &[(2, 50, r#"var"#, r#"'var' is not a valid type name"#)],
+    );
+    exact(
+        "25",
+        r#"import java.util.function.*;
+class C { static class L { int z; } static class var {} BiFunction<L,L,Integer> f = (var x, L y) -> x.z; }
+"#,
+        &[
+            (2, 50, r#"var"#, r#"'var' is not a valid type name"#),
+            (
+                2,
+                90,
+                r#"x"#,
+                r#"'var' cannot be mixed with non-var parameters"#,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn ill_formed_lambda_targets_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ F<?, ?> f = (Number n, List<Number> l) -> {}; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ F<? extends Integer, ?> f2 = (Integer n, List<Integer> l) -> {}; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ G<?> g = (String s) -> {}; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ G<? super String> g2 = (String s) -> {}; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ H<?, ?> h = (Object o) -> null; }
+"#,
+        &[(
+            3,
+            13,
+            r#"(Object o) -> null"#,
+            r#"The target type of this expression is not a well formed parameterized type due to bound(s) mismatch"#,
+        )],
+    );
+    verdict(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ H<? super String, ? extends String> h2 = (String s) -> s; }
+"#,
+        false,
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ K<?> k = (Object[] t, List<? super Object> l) -> {}; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ K<? extends String> k2 = (String[] t, List<? super String> l) -> {}; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ N<?> n = (String s) -> {}; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ N<? extends Number> n2 = (String s) -> {}; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ N<? super Integer> n3 = (String s) -> {}; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ Q<?> q = (Number n) -> {}; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ Q<?> q2 = (Integer n) -> {}; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ Q<?> q3 = (String n) -> {}; }
+"#,
+        &[(
+            3,
+            11,
+            r#"(String n) ->"#,
+            r#"The target type of this expression is not a well formed parameterized type due to bound(s) mismatch"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ Q<?> q4 = (Object n) -> {}; }
+"#,
+        &[(
+            3,
+            11,
+            r#"(Object n) ->"#,
+            r#"The target type of this expression is not a well formed parameterized type due to bound(s) mismatch"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ Q<? extends Integer> q5 = (Number n) -> {}; }
+"#,
+        &[(
+            3,
+            27,
+            r#"(Number n) -> {}"#,
+            r#"Type mismatch: cannot convert from C.Q<Number> to C.Q<? extends Integer>"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ Q<? super Integer> q6 = (Number n) -> {}; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ Q<? extends Comparable<?>> q7 = (Integer n) -> {}; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ S<?> s = () -> {}; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ G<?> g3 = (Integer s) -> {}; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ G<? extends Integer> g4 = (Integer s) -> {}; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ G<?> g5 = (Object s) -> {}; }
+"#,
+        &[(
+            3,
+            11,
+            r#"(Object s) ->"#,
+            r#"The target type of this expression is not a well formed parameterized type due to bound(s) mismatch"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ G<?> g6 = s -> {}; }
+"#,
+        &[(
+            3,
+            11,
+            r#"s ->"#,
+            r#"The target type of this expression is not a well formed parameterized type due to bound(s) mismatch"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ F<?, ?> f3 = (a, b) -> {}; }
+"#,
+        &[(
+            3,
+            14,
+            r#"(a, b) ->"#,
+            r#"The target type of this expression is not a well formed parameterized type due to bound(s) mismatch"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ F<? extends Integer, ?> f4 = (Integer n, List<? extends Integer> l) -> {}; }
+"#,
+        &[(
+            3,
+            30,
+            r#"(Integer n, List<? extends Integer> l) ->"#,
+            r#"The target type of this expression is not a well formed parameterized type due to bound(s) mismatch"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ F<Integer, ?> f5 = (Integer n, List<Integer> l) -> {}; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ F<Integer, ? extends ArrayList<Integer>> f6 = (Integer n, ArrayList<Integer> l) -> {}; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ F<?, ? extends ArrayList<Integer>> f7 = (Integer n, ArrayList<Integer> l) -> {}; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ F<?, ? extends ArrayList<Integer>> f8 = (Number n, ArrayList<Integer> l) -> {}; }
+"#,
+        &[(
+            3,
+            41,
+            r#"(Number n, ArrayList<Integer> l) ->"#,
+            r#"The target type of this expression is not a well formed parameterized type due to bound(s) mismatch"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ H<? extends Number, ?> h3 = (Number o) -> null; }
+"#,
+        &[(
+            3,
+            29,
+            r#"(Number o) -> null"#,
+            r#"The target type of this expression is not a well formed parameterized type due to bound(s) mismatch"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ H<?, ? extends Integer> h4 = (Integer o) -> null; }
+"#,
+        &[
+            (
+                3,
+                6,
+                r#"? extends Integer"#,
+                r#"Bound mismatch: The type ? extends Integer is not a valid substitute for the bounded parameter <B extends A> of the type C.H<A,B>"#,
+            ),
+            (
+                3,
+                30,
+                r#"(Integer o) -> null"#,
+                r#"The target type of this expression is not a well formed parameterized type due to bound(s) mismatch"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { interface F<A extends Number, B extends List<A>> { void m(A a, B b); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface K<T> { void m(T[] t, List<? super T> l); } interface N<T> { void m(String s); } interface Q<A extends Number> { void m(A a); } interface S<A extends Number> { void m(); }
+ H<?, ? extends Integer> h5 = (Object o) -> null; }
+"#,
+        &[
+            (
+                3,
+                6,
+                r#"? extends Integer"#,
+                r#"Bound mismatch: The type ? extends Integer is not a valid substitute for the bounded parameter <B extends A> of the type C.H<A,B>"#,
+            ),
+            (
+                3,
+                30,
+                r#"(Object o) -> null"#,
+                r#"The target type of this expression is not a well formed parameterized type due to bound(s) mismatch"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { interface A1<A extends Number & Comparable<?>> { void m(A a); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface P<A extends List<?>> { void m(A a); } interface Q<A extends Number> { void m(A a); } interface E<T extends Enum<T>> { T m(); } interface W<X, T extends Collection<X>> { T m(); } static void t(Object o) {} static <T extends Comparable<T>> void u(G<? super T> g, T t) {} static <T> void v(H<? super T, ? extends T> g, T t) {}
+ G<?> g = C::t; }
+"#,
+        &[(
+            3,
+            10,
+            r#"C::t"#,
+            r#"The target type of this expression is not a well formed parameterized type due to bound(s) mismatch"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { interface A1<A extends Number & Comparable<?>> { void m(A a); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface P<A extends List<?>> { void m(A a); } interface Q<A extends Number> { void m(A a); } interface E<T extends Enum<T>> { T m(); } interface W<X, T extends Collection<X>> { T m(); } static void t(Object o) {} static <T extends Comparable<T>> void u(G<? super T> g, T t) {} static <T> void v(H<? super T, ? extends T> g, T t) {}
+ G<? extends Integer> g = C::t; }
+"#,
+        &[(
+            3,
+            26,
+            r#"C::t"#,
+            r#"The target type of this expression is not a well formed parameterized type due to bound(s) mismatch"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { interface A1<A extends Number & Comparable<?>> { void m(A a); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface P<A extends List<?>> { void m(A a); } interface Q<A extends Number> { void m(A a); } interface E<T extends Enum<T>> { T m(); } interface W<X, T extends Collection<X>> { T m(); } static void t(Object o) {} static <T extends Comparable<T>> void u(G<? super T> g, T t) {} static <T> void v(H<? super T, ? extends T> g, T t) {}
+ G<? extends Integer> g = x -> {}; }
+"#,
+        &[(
+            3,
+            26,
+            r#"x ->"#,
+            r#"The target type of this expression is not a well formed parameterized type due to bound(s) mismatch"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { interface A1<A extends Number & Comparable<?>> { void m(A a); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface P<A extends List<?>> { void m(A a); } interface Q<A extends Number> { void m(A a); } interface E<T extends Enum<T>> { T m(); } interface W<X, T extends Collection<X>> { T m(); } static void t(Object o) {} static <T extends Comparable<T>> void u(G<? super T> g, T t) {} static <T> void v(H<? super T, ? extends T> g, T t) {}
+ G<? super String> g = x -> {}; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { interface A1<A extends Number & Comparable<?>> { void m(A a); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface P<A extends List<?>> { void m(A a); } interface Q<A extends Number> { void m(A a); } interface E<T extends Enum<T>> { T m(); } interface W<X, T extends Collection<X>> { T m(); } static void t(Object o) {} static <T extends Comparable<T>> void u(G<? super T> g, T t) {} static <T> void v(H<? super T, ? extends T> g, T t) {}
+ A1<?> a = x -> {}; }
+"#,
+        &[(
+            3,
+            11,
+            r#"x ->"#,
+            r#"The target type of this expression is not a well formed parameterized type due to bound(s) mismatch"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { interface A1<A extends Number & Comparable<?>> { void m(A a); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface P<A extends List<?>> { void m(A a); } interface Q<A extends Number> { void m(A a); } interface E<T extends Enum<T>> { T m(); } interface W<X, T extends Collection<X>> { T m(); } static void t(Object o) {} static <T extends Comparable<T>> void u(G<? super T> g, T t) {} static <T> void v(H<? super T, ? extends T> g, T t) {}
+ A1<?> a = (Integer x) -> {}; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { interface A1<A extends Number & Comparable<?>> { void m(A a); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface P<A extends List<?>> { void m(A a); } interface Q<A extends Number> { void m(A a); } interface E<T extends Enum<T>> { T m(); } interface W<X, T extends Collection<X>> { T m(); } static void t(Object o) {} static <T extends Comparable<T>> void u(G<? super T> g, T t) {} static <T> void v(H<? super T, ? extends T> g, T t) {}
+ P<? extends ArrayList<String>> p = x -> {}; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { interface A1<A extends Number & Comparable<?>> { void m(A a); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface P<A extends List<?>> { void m(A a); } interface Q<A extends Number> { void m(A a); } interface E<T extends Enum<T>> { T m(); } interface W<X, T extends Collection<X>> { T m(); } static void t(Object o) {} static <T extends Comparable<T>> void u(G<? super T> g, T t) {} static <T> void v(H<? super T, ? extends T> g, T t) {}
+ W<String, ? extends List<String>> w = () -> null; }
+"#,
+        &[(
+            3,
+            39,
+            r#"() -> null"#,
+            r#"The target type of this expression is not a well formed parameterized type due to bound(s) mismatch"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { interface A1<A extends Number & Comparable<?>> { void m(A a); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface P<A extends List<?>> { void m(A a); } interface Q<A extends Number> { void m(A a); } interface E<T extends Enum<T>> { T m(); } interface W<X, T extends Collection<X>> { T m(); } static void t(Object o) {} static <T extends Comparable<T>> void u(G<? super T> g, T t) {} static <T> void v(H<? super T, ? extends T> g, T t) {}
+ Object o = (Runnable & java.io.Serializable) () -> {}; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { interface A1<A extends Number & Comparable<?>> { void m(A a); } interface G<A extends Comparable<A>> { void m(A a); } interface H<A, B extends A> { B m(A a); } interface P<A extends List<?>> { void m(A a); } interface Q<A extends Number> { void m(A a); } interface E<T extends Enum<T>> { T m(); } interface W<X, T extends Collection<X>> { T m(); } static void t(Object o) {} static <T extends Comparable<T>> void u(G<? super T> g, T t) {} static <T> void v(H<? super T, ? extends T> g, T t) {}
+ Function<?, ? extends Number> f = x -> 1; Supplier<? extends List<?>> s = ArrayList::new; Comparator<? super String> c = Comparator.naturalOrder(); Comparator<? super String> d = String::compareTo; }
+"#,
+        &[],
+    );
+}
+
+#[test]
+fn explicit_lambdas_sharing_a_wildcard_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T, K> K g1(List<T> l, Function<? super T, ? extends K> k) { return null; } static <T, K> K g2(T l, Function<? super T, ? extends K> k) { return null; } static <T> void g3(T l, Consumer<? super T> k) { } static <T> void g4(List<T> l, Consumer<? super T> k) { } static <T,K> void g5(T l, Function<? super T, K> k) { } static <T> void g6(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T, K, V> void g7(T l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { } static <T, K, V> Map<K, V> g8(List<T> l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { return null; } List<String> ls; void u() { Integer x = g1(List.of("a"), (Object s) -> 1); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T, K> K g1(List<T> l, Function<? super T, ? extends K> k) { return null; } static <T, K> K g2(T l, Function<? super T, ? extends K> k) { return null; } static <T> void g3(T l, Consumer<? super T> k) { } static <T> void g4(List<T> l, Consumer<? super T> k) { } static <T,K> void g5(T l, Function<? super T, K> k) { } static <T> void g6(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T, K, V> void g7(T l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { } static <T, K, V> Map<K, V> g8(List<T> l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { return null; } List<String> ls; void u() { g1(List.of("a"), (Object s) -> 1); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T, K> K g1(List<T> l, Function<? super T, ? extends K> k) { return null; } static <T, K> K g2(T l, Function<? super T, ? extends K> k) { return null; } static <T> void g3(T l, Consumer<? super T> k) { } static <T> void g4(List<T> l, Consumer<? super T> k) { } static <T,K> void g5(T l, Function<? super T, K> k) { } static <T> void g6(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T, K, V> void g7(T l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { } static <T, K, V> Map<K, V> g8(List<T> l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { return null; } List<String> ls; void u() { Integer x = g1(ls, (Object s) -> 1); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T, K> K g1(List<T> l, Function<? super T, ? extends K> k) { return null; } static <T, K> K g2(T l, Function<? super T, ? extends K> k) { return null; } static <T> void g3(T l, Consumer<? super T> k) { } static <T> void g4(List<T> l, Consumer<? super T> k) { } static <T,K> void g5(T l, Function<? super T, K> k) { } static <T> void g6(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T, K, V> void g7(T l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { } static <T, K, V> Map<K, V> g8(List<T> l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { return null; } List<String> ls; void u() { Integer x = g2("a", (Object s) -> 1); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T, K> K g1(List<T> l, Function<? super T, ? extends K> k) { return null; } static <T, K> K g2(T l, Function<? super T, ? extends K> k) { return null; } static <T> void g3(T l, Consumer<? super T> k) { } static <T> void g4(List<T> l, Consumer<? super T> k) { } static <T,K> void g5(T l, Function<? super T, K> k) { } static <T> void g6(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T, K, V> void g7(T l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { } static <T, K, V> Map<K, V> g8(List<T> l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { return null; } List<String> ls; void u() { g2("a", (Object s) -> 1); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T, K> K g1(List<T> l, Function<? super T, ? extends K> k) { return null; } static <T, K> K g2(T l, Function<? super T, ? extends K> k) { return null; } static <T> void g3(T l, Consumer<? super T> k) { } static <T> void g4(List<T> l, Consumer<? super T> k) { } static <T,K> void g5(T l, Function<? super T, K> k) { } static <T> void g6(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T, K, V> void g7(T l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { } static <T, K, V> Map<K, V> g8(List<T> l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { return null; } List<String> ls; void u() { g3("a", (Object s) -> {}); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T, K> K g1(List<T> l, Function<? super T, ? extends K> k) { return null; } static <T, K> K g2(T l, Function<? super T, ? extends K> k) { return null; } static <T> void g3(T l, Consumer<? super T> k) { } static <T> void g4(List<T> l, Consumer<? super T> k) { } static <T,K> void g5(T l, Function<? super T, K> k) { } static <T> void g6(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T, K, V> void g7(T l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { } static <T, K, V> Map<K, V> g8(List<T> l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { return null; } List<String> ls; void u() { g4(List.of("a"), (Object s) -> {}); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T, K> K g1(List<T> l, Function<? super T, ? extends K> k) { return null; } static <T, K> K g2(T l, Function<? super T, ? extends K> k) { return null; } static <T> void g3(T l, Consumer<? super T> k) { } static <T> void g4(List<T> l, Consumer<? super T> k) { } static <T,K> void g5(T l, Function<? super T, K> k) { } static <T> void g6(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T, K, V> void g7(T l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { } static <T, K, V> Map<K, V> g8(List<T> l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { return null; } List<String> ls; void u() { g5("a", (Object s) -> 1); } }
+"#,
+        &[],
+    );
+    verdict(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T, K> K g1(List<T> l, Function<? super T, ? extends K> k) { return null; } static <T, K> K g2(T l, Function<? super T, ? extends K> k) { return null; } static <T> void g3(T l, Consumer<? super T> k) { } static <T> void g4(List<T> l, Consumer<? super T> k) { } static <T,K> void g5(T l, Function<? super T, K> k) { } static <T> void g6(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T, K, V> void g7(T l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { } static <T, K, V> Map<K, V> g8(List<T> l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { return null; } List<String> ls; void u() { g6("a", (String s) -> true, (Object s) -> true); } }
+"#,
+        false,
+    );
+    verdict(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T, K> K g1(List<T> l, Function<? super T, ? extends K> k) { return null; } static <T, K> K g2(T l, Function<? super T, ? extends K> k) { return null; } static <T> void g3(T l, Consumer<? super T> k) { } static <T> void g4(List<T> l, Consumer<? super T> k) { } static <T,K> void g5(T l, Function<? super T, K> k) { } static <T> void g6(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T, K, V> void g7(T l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { } static <T, K, V> Map<K, V> g8(List<T> l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { return null; } List<String> ls; void u() { g7("a", (String s) -> 1, (Object s) -> 1); } }
+"#,
+        false,
+    );
+    verdict(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T, K> K g1(List<T> l, Function<? super T, ? extends K> k) { return null; } static <T, K> K g2(T l, Function<? super T, ? extends K> k) { return null; } static <T> void g3(T l, Consumer<? super T> k) { } static <T> void g4(List<T> l, Consumer<? super T> k) { } static <T,K> void g5(T l, Function<? super T, K> k) { } static <T> void g6(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T, K, V> void g7(T l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { } static <T, K, V> Map<K, V> g8(List<T> l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { return null; } List<String> ls; void u() { g8(ls, (String s) -> 1, (Object s) -> 1); } }
+"#,
+        false,
+    );
+    verdict(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T, K> K g1(List<T> l, Function<? super T, ? extends K> k) { return null; } static <T, K> K g2(T l, Function<? super T, ? extends K> k) { return null; } static <T> void g3(T l, Consumer<? super T> k) { } static <T> void g4(List<T> l, Consumer<? super T> k) { } static <T,K> void g5(T l, Function<? super T, K> k) { } static <T> void g6(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T, K, V> void g7(T l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { } static <T, K, V> Map<K, V> g8(List<T> l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { return null; } List<String> ls; void u() { Map<Integer, Integer> m = g8(ls, (String s) -> 1, (Object s) -> 1); } }
+"#,
+        false,
+    );
+    verdict(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T, K> K g1(List<T> l, Function<? super T, ? extends K> k) { return null; } static <T, K> K g2(T l, Function<? super T, ? extends K> k) { return null; } static <T> void g3(T l, Consumer<? super T> k) { } static <T> void g4(List<T> l, Consumer<? super T> k) { } static <T,K> void g5(T l, Function<? super T, K> k) { } static <T> void g6(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T, K, V> void g7(T l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { } static <T, K, V> Map<K, V> g8(List<T> l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { return null; } List<String> ls; void u() { Map<Integer, Integer> m = g8(List.of("a"), (String s) -> 1, (Object s) -> 1); } }
+"#,
+        false,
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T, K> K g1(List<T> l, Function<? super T, ? extends K> k) { return null; } static <T, K> K g2(T l, Function<? super T, ? extends K> k) { return null; } static <T> void g3(T l, Consumer<? super T> k) { } static <T> void g4(List<T> l, Consumer<? super T> k) { } static <T,K> void g5(T l, Function<? super T, K> k) { } static <T> void g6(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T, K, V> void g7(T l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { } static <T, K, V> Map<K, V> g8(List<T> l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { return null; } List<String> ls; void u() { Map<Integer, Integer> m = g8(List.of("a"), (String s) -> 1, (String s) -> 1); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T, K> K g1(List<T> l, Function<? super T, ? extends K> k) { return null; } static <T, K> K g2(T l, Function<? super T, ? extends K> k) { return null; } static <T> void g3(T l, Consumer<? super T> k) { } static <T> void g4(List<T> l, Consumer<? super T> k) { } static <T,K> void g5(T l, Function<? super T, K> k) { } static <T> void g6(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T, K, V> void g7(T l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { } static <T, K, V> Map<K, V> g8(List<T> l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { return null; } List<String> ls; void u() { Map<Integer, Integer> m = g8(List.of("a"), (Object s) -> 1, (Object s) -> 1); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T, K> K g1(List<T> l, Function<? super T, ? extends K> k) { return null; } static <T, K> K g2(T l, Function<? super T, ? extends K> k) { return null; } static <T> void g3(T l, Consumer<? super T> k) { } static <T> void g4(List<T> l, Consumer<? super T> k) { } static <T,K> void g5(T l, Function<? super T, K> k) { } static <T> void g6(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T, K, V> void g7(T l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { } static <T, K, V> Map<K, V> g8(List<T> l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { return null; } List<String> ls; void u() { Integer x = g1(List.of("a"), (String s) -> 1); } }
+"#,
+        &[],
+    );
+    verdict(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T, K> K g1(List<T> l, Function<? super T, ? extends K> k) { return null; } static <T, K> K g2(T l, Function<? super T, ? extends K> k) { return null; } static <T> void g3(T l, Consumer<? super T> k) { } static <T> void g4(List<T> l, Consumer<? super T> k) { } static <T,K> void g5(T l, Function<? super T, K> k) { } static <T> void g6(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T, K, V> void g7(T l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { } static <T, K, V> Map<K, V> g8(List<T> l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { return null; } List<String> ls; void u() { g8(List.of("a"), (String s) -> 1, (Object s) -> 1); } }
+"#,
+        false,
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T, K> K g1(List<T> l, Function<? super T, ? extends K> k) { return null; } static <T, K> K g2(T l, Function<? super T, ? extends K> k) { return null; } static <T> void g3(T l, Consumer<? super T> k) { } static <T> void g4(List<T> l, Consumer<? super T> k) { } static <T,K> void g5(T l, Function<? super T, K> k) { } static <T> void g6(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T, K, V> void g7(T l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { } static <T, K, V> Map<K, V> g8(List<T> l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { return null; } List<String> ls; void u() { g6("a", (Object s) -> true, (Object s) -> true); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T, K> K g1(List<T> l, Function<? super T, ? extends K> k) { return null; } static <T, K> K g2(T l, Function<? super T, ? extends K> k) { return null; } static <T> void g3(T l, Consumer<? super T> k) { } static <T> void g4(List<T> l, Consumer<? super T> k) { } static <T,K> void g5(T l, Function<? super T, K> k) { } static <T> void g6(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T, K, V> void g7(T l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { } static <T, K, V> Map<K, V> g8(List<T> l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { return null; } List<String> ls; void u() { Map<Integer, Integer> m = g8(List.of("a"), s -> 1, (Object s) -> 1); } }
+"#,
+        &[],
+    );
+    verdict(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T, K> K g1(List<T> l, Function<? super T, ? extends K> k) { return null; } static <T, K> K g2(T l, Function<? super T, ? extends K> k) { return null; } static <T> void g3(T l, Consumer<? super T> k) { } static <T> void g4(List<T> l, Consumer<? super T> k) { } static <T,K> void g5(T l, Function<? super T, K> k) { } static <T> void g6(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T, K, V> void g7(T l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { } static <T, K, V> Map<K, V> g8(List<T> l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { return null; } List<String> ls; void u() { Map<Integer, Integer> m = g8(new ArrayList<>(ls), (String s) -> 1, (Object s) -> 1); } }
+"#,
+        false,
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T, K> K g1(List<T> l, Function<? super T, ? extends K> k) { return null; } static <T, K> K g2(T l, Function<? super T, ? extends K> k) { return null; } static <T> void g3(T l, Consumer<? super T> k) { } static <T> void g4(List<T> l, Consumer<? super T> k) { } static <T,K> void g5(T l, Function<? super T, K> k) { } static <T> void g6(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T, K, V> void g7(T l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { } static <T, K, V> Map<K, V> g8(List<T> l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { return null; } List<String> ls; void u() { ls.stream().filter((Object o) -> true).map((CharSequence o) -> 1).sorted(Comparator.comparing((Object o) -> 1)); } }
+"#,
+        &[],
+    );
+    verdict(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T, K> K g1(List<T> l, Function<? super T, ? extends K> k) { return null; } static <T, K> K g2(T l, Function<? super T, ? extends K> k) { return null; } static <T> void g3(T l, Consumer<? super T> k) { } static <T> void g4(List<T> l, Consumer<? super T> k) { } static <T,K> void g5(T l, Function<? super T, K> k) { } static <T> void g6(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T, K, V> void g7(T l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { } static <T, K, V> Map<K, V> g8(List<T> l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { return null; } List<String> ls; void u() { Object m = ls.stream().collect(java.util.stream.Collectors.toMap((String s) -> 1, (Object s) -> 2)); } }
+"#,
+        false,
+    );
+    verdict(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T, K> K g1(List<T> l, Function<? super T, ? extends K> k) { return null; } static <T, K> K g2(T l, Function<? super T, ? extends K> k) { return null; } static <T> void g3(T l, Consumer<? super T> k) { } static <T> void g4(List<T> l, Consumer<? super T> k) { } static <T,K> void g5(T l, Function<? super T, K> k) { } static <T> void g6(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T, K, V> void g7(T l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { } static <T, K, V> Map<K, V> g8(List<T> l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { return null; } List<String> ls; void u() { Map<Integer,Integer> m = ls.stream().collect(java.util.stream.Collectors.toMap((String s) -> 1, (Object s) -> 2)); } }
+"#,
+        false,
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T, K> K g1(List<T> l, Function<? super T, ? extends K> k) { return null; } static <T, K> K g2(T l, Function<? super T, ? extends K> k) { return null; } static <T> void g3(T l, Consumer<? super T> k) { } static <T> void g4(List<T> l, Consumer<? super T> k) { } static <T,K> void g5(T l, Function<? super T, K> k) { } static <T> void g6(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T, K, V> void g7(T l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { } static <T, K, V> Map<K, V> g8(List<T> l, Function<? super T, ? extends K> k, Function<? super T, ? extends V> v) { return null; } List<String> ls; void u() { Map<Integer,List<String>> m = ls.stream().collect(java.util.stream.Collectors.groupingBy((Object s) -> 1)); } }
+"#,
+        &[],
+    );
+    verdict(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T> void a(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T> void c(T t, Predicate<? super T> a, Function<? super T, ?> b) {} static <T> void d(T t, U<? super T> a, Predicate<? super T> b) {} static <T,V> void e(Predicate<? super T> a, Predicate<? super V> b) {} static <T,V> void f(Predicate<T> a, Predicate<V> b) {} static <T> void g(Predicate<? super T> a, int i, Predicate<? super T> b, T t) {} static <T> void h(T t, Predicate<? super T>... p) {} static <T> void k(T t, Predicate<? super T> a, Predicate<T> b) {} static <T> Predicate<T> n(Predicate<? super T> p) { return null; } static <T> void o(T t, UnaryOperator<T> a, Function<? super T, ? extends T> b) {} interface U<T> { boolean t(T t); } static <T> void q(T t, Predicate<? super String> a, Predicate<? super T> b) {} static <T> void r(T t, Function<? super T, ? extends Predicate<? super T>> a) {} static <T, X, Y> void s(T t, BiFunction<? super T, ? super X, ? extends Y> a, BiFunction<? super T, ? super X, ? extends Y> b, X x) {} void u() { a("a", (Object s) -> true, (String s) -> true); } }
+"#,
+        false,
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T> void a(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T> void c(T t, Predicate<? super T> a, Function<? super T, ?> b) {} static <T> void d(T t, U<? super T> a, Predicate<? super T> b) {} static <T,V> void e(Predicate<? super T> a, Predicate<? super V> b) {} static <T,V> void f(Predicate<T> a, Predicate<V> b) {} static <T> void g(Predicate<? super T> a, int i, Predicate<? super T> b, T t) {} static <T> void h(T t, Predicate<? super T>... p) {} static <T> void k(T t, Predicate<? super T> a, Predicate<T> b) {} static <T> Predicate<T> n(Predicate<? super T> p) { return null; } static <T> void o(T t, UnaryOperator<T> a, Function<? super T, ? extends T> b) {} interface U<T> { boolean t(T t); } static <T> void q(T t, Predicate<? super String> a, Predicate<? super T> b) {} static <T> void r(T t, Function<? super T, ? extends Predicate<? super T>> a) {} static <T, X, Y> void s(T t, BiFunction<? super T, ? super X, ? extends Y> a, BiFunction<? super T, ? super X, ? extends Y> b, X x) {} void u() { c("a", (String s) -> true, (Object s) -> 1); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T> void a(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T> void c(T t, Predicate<? super T> a, Function<? super T, ?> b) {} static <T> void d(T t, U<? super T> a, Predicate<? super T> b) {} static <T,V> void e(Predicate<? super T> a, Predicate<? super V> b) {} static <T,V> void f(Predicate<T> a, Predicate<V> b) {} static <T> void g(Predicate<? super T> a, int i, Predicate<? super T> b, T t) {} static <T> void h(T t, Predicate<? super T>... p) {} static <T> void k(T t, Predicate<? super T> a, Predicate<T> b) {} static <T> Predicate<T> n(Predicate<? super T> p) { return null; } static <T> void o(T t, UnaryOperator<T> a, Function<? super T, ? extends T> b) {} interface U<T> { boolean t(T t); } static <T> void q(T t, Predicate<? super String> a, Predicate<? super T> b) {} static <T> void r(T t, Function<? super T, ? extends Predicate<? super T>> a) {} static <T, X, Y> void s(T t, BiFunction<? super T, ? super X, ? extends Y> a, BiFunction<? super T, ? super X, ? extends Y> b, X x) {} void u() { d("a", (String s) -> true, (Object s) -> true); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T> void a(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T> void c(T t, Predicate<? super T> a, Function<? super T, ?> b) {} static <T> void d(T t, U<? super T> a, Predicate<? super T> b) {} static <T,V> void e(Predicate<? super T> a, Predicate<? super V> b) {} static <T,V> void f(Predicate<T> a, Predicate<V> b) {} static <T> void g(Predicate<? super T> a, int i, Predicate<? super T> b, T t) {} static <T> void h(T t, Predicate<? super T>... p) {} static <T> void k(T t, Predicate<? super T> a, Predicate<T> b) {} static <T> Predicate<T> n(Predicate<? super T> p) { return null; } static <T> void o(T t, UnaryOperator<T> a, Function<? super T, ? extends T> b) {} interface U<T> { boolean t(T t); } static <T> void q(T t, Predicate<? super String> a, Predicate<? super T> b) {} static <T> void r(T t, Function<? super T, ? extends Predicate<? super T>> a) {} static <T, X, Y> void s(T t, BiFunction<? super T, ? super X, ? extends Y> a, BiFunction<? super T, ? super X, ? extends Y> b, X x) {} void u() { e((String s) -> true, (Object s) -> true); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T> void a(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T> void c(T t, Predicate<? super T> a, Function<? super T, ?> b) {} static <T> void d(T t, U<? super T> a, Predicate<? super T> b) {} static <T,V> void e(Predicate<? super T> a, Predicate<? super V> b) {} static <T,V> void f(Predicate<T> a, Predicate<V> b) {} static <T> void g(Predicate<? super T> a, int i, Predicate<? super T> b, T t) {} static <T> void h(T t, Predicate<? super T>... p) {} static <T> void k(T t, Predicate<? super T> a, Predicate<T> b) {} static <T> Predicate<T> n(Predicate<? super T> p) { return null; } static <T> void o(T t, UnaryOperator<T> a, Function<? super T, ? extends T> b) {} interface U<T> { boolean t(T t); } static <T> void q(T t, Predicate<? super String> a, Predicate<? super T> b) {} static <T> void r(T t, Function<? super T, ? extends Predicate<? super T>> a) {} static <T, X, Y> void s(T t, BiFunction<? super T, ? super X, ? extends Y> a, BiFunction<? super T, ? super X, ? extends Y> b, X x) {} void u() { f((String s) -> true, (Object s) -> true); } }
+"#,
+        &[],
+    );
+    verdict(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T> void a(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T> void c(T t, Predicate<? super T> a, Function<? super T, ?> b) {} static <T> void d(T t, U<? super T> a, Predicate<? super T> b) {} static <T,V> void e(Predicate<? super T> a, Predicate<? super V> b) {} static <T,V> void f(Predicate<T> a, Predicate<V> b) {} static <T> void g(Predicate<? super T> a, int i, Predicate<? super T> b, T t) {} static <T> void h(T t, Predicate<? super T>... p) {} static <T> void k(T t, Predicate<? super T> a, Predicate<T> b) {} static <T> Predicate<T> n(Predicate<? super T> p) { return null; } static <T> void o(T t, UnaryOperator<T> a, Function<? super T, ? extends T> b) {} interface U<T> { boolean t(T t); } static <T> void q(T t, Predicate<? super String> a, Predicate<? super T> b) {} static <T> void r(T t, Function<? super T, ? extends Predicate<? super T>> a) {} static <T, X, Y> void s(T t, BiFunction<? super T, ? super X, ? extends Y> a, BiFunction<? super T, ? super X, ? extends Y> b, X x) {} void u() { g((String s) -> true, 1, (Object s) -> true, "a"); } }
+"#,
+        false,
+    );
+    verdict(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T> void a(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T> void c(T t, Predicate<? super T> a, Function<? super T, ?> b) {} static <T> void d(T t, U<? super T> a, Predicate<? super T> b) {} static <T,V> void e(Predicate<? super T> a, Predicate<? super V> b) {} static <T,V> void f(Predicate<T> a, Predicate<V> b) {} static <T> void g(Predicate<? super T> a, int i, Predicate<? super T> b, T t) {} static <T> void h(T t, Predicate<? super T>... p) {} static <T> void k(T t, Predicate<? super T> a, Predicate<T> b) {} static <T> Predicate<T> n(Predicate<? super T> p) { return null; } static <T> void o(T t, UnaryOperator<T> a, Function<? super T, ? extends T> b) {} interface U<T> { boolean t(T t); } static <T> void q(T t, Predicate<? super String> a, Predicate<? super T> b) {} static <T> void r(T t, Function<? super T, ? extends Predicate<? super T>> a) {} static <T, X, Y> void s(T t, BiFunction<? super T, ? super X, ? extends Y> a, BiFunction<? super T, ? super X, ? extends Y> b, X x) {} void u() { h("a", (String s) -> true, (Object s) -> true); } }
+"#,
+        false,
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T> void a(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T> void c(T t, Predicate<? super T> a, Function<? super T, ?> b) {} static <T> void d(T t, U<? super T> a, Predicate<? super T> b) {} static <T,V> void e(Predicate<? super T> a, Predicate<? super V> b) {} static <T,V> void f(Predicate<T> a, Predicate<V> b) {} static <T> void g(Predicate<? super T> a, int i, Predicate<? super T> b, T t) {} static <T> void h(T t, Predicate<? super T>... p) {} static <T> void k(T t, Predicate<? super T> a, Predicate<T> b) {} static <T> Predicate<T> n(Predicate<? super T> p) { return null; } static <T> void o(T t, UnaryOperator<T> a, Function<? super T, ? extends T> b) {} interface U<T> { boolean t(T t); } static <T> void q(T t, Predicate<? super String> a, Predicate<? super T> b) {} static <T> void r(T t, Function<? super T, ? extends Predicate<? super T>> a) {} static <T, X, Y> void s(T t, BiFunction<? super T, ? super X, ? extends Y> a, BiFunction<? super T, ? super X, ? extends Y> b, X x) {} void u() { k("a", (Object s) -> true, (String s) -> true); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T> void a(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T> void c(T t, Predicate<? super T> a, Function<? super T, ?> b) {} static <T> void d(T t, U<? super T> a, Predicate<? super T> b) {} static <T,V> void e(Predicate<? super T> a, Predicate<? super V> b) {} static <T,V> void f(Predicate<T> a, Predicate<V> b) {} static <T> void g(Predicate<? super T> a, int i, Predicate<? super T> b, T t) {} static <T> void h(T t, Predicate<? super T>... p) {} static <T> void k(T t, Predicate<? super T> a, Predicate<T> b) {} static <T> Predicate<T> n(Predicate<? super T> p) { return null; } static <T> void o(T t, UnaryOperator<T> a, Function<? super T, ? extends T> b) {} interface U<T> { boolean t(T t); } static <T> void q(T t, Predicate<? super String> a, Predicate<? super T> b) {} static <T> void r(T t, Function<? super T, ? extends Predicate<? super T>> a) {} static <T, X, Y> void s(T t, BiFunction<? super T, ? super X, ? extends Y> a, BiFunction<? super T, ? super X, ? extends Y> b, X x) {} void u() { a("a", (Object s) -> true, n((String s) -> true)); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T> void a(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T> void c(T t, Predicate<? super T> a, Function<? super T, ?> b) {} static <T> void d(T t, U<? super T> a, Predicate<? super T> b) {} static <T,V> void e(Predicate<? super T> a, Predicate<? super V> b) {} static <T,V> void f(Predicate<T> a, Predicate<V> b) {} static <T> void g(Predicate<? super T> a, int i, Predicate<? super T> b, T t) {} static <T> void h(T t, Predicate<? super T>... p) {} static <T> void k(T t, Predicate<? super T> a, Predicate<T> b) {} static <T> Predicate<T> n(Predicate<? super T> p) { return null; } static <T> void o(T t, UnaryOperator<T> a, Function<? super T, ? extends T> b) {} interface U<T> { boolean t(T t); } static <T> void q(T t, Predicate<? super String> a, Predicate<? super T> b) {} static <T> void r(T t, Function<? super T, ? extends Predicate<? super T>> a) {} static <T, X, Y> void s(T t, BiFunction<? super T, ? super X, ? extends Y> a, BiFunction<? super T, ? super X, ? extends Y> b, X x) {} void u() { o("a", (String s) -> s, (Object s) -> "b"); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T> void a(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T> void c(T t, Predicate<? super T> a, Function<? super T, ?> b) {} static <T> void d(T t, U<? super T> a, Predicate<? super T> b) {} static <T,V> void e(Predicate<? super T> a, Predicate<? super V> b) {} static <T,V> void f(Predicate<T> a, Predicate<V> b) {} static <T> void g(Predicate<? super T> a, int i, Predicate<? super T> b, T t) {} static <T> void h(T t, Predicate<? super T>... p) {} static <T> void k(T t, Predicate<? super T> a, Predicate<T> b) {} static <T> Predicate<T> n(Predicate<? super T> p) { return null; } static <T> void o(T t, UnaryOperator<T> a, Function<? super T, ? extends T> b) {} interface U<T> { boolean t(T t); } static <T> void q(T t, Predicate<? super String> a, Predicate<? super T> b) {} static <T> void r(T t, Function<? super T, ? extends Predicate<? super T>> a) {} static <T, X, Y> void s(T t, BiFunction<? super T, ? super X, ? extends Y> a, BiFunction<? super T, ? super X, ? extends Y> b, X x) {} void u() { q("a", (String s) -> true, (Object s) -> true); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T> void a(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T> void c(T t, Predicate<? super T> a, Function<? super T, ?> b) {} static <T> void d(T t, U<? super T> a, Predicate<? super T> b) {} static <T,V> void e(Predicate<? super T> a, Predicate<? super V> b) {} static <T,V> void f(Predicate<T> a, Predicate<V> b) {} static <T> void g(Predicate<? super T> a, int i, Predicate<? super T> b, T t) {} static <T> void h(T t, Predicate<? super T>... p) {} static <T> void k(T t, Predicate<? super T> a, Predicate<T> b) {} static <T> Predicate<T> n(Predicate<? super T> p) { return null; } static <T> void o(T t, UnaryOperator<T> a, Function<? super T, ? extends T> b) {} interface U<T> { boolean t(T t); } static <T> void q(T t, Predicate<? super String> a, Predicate<? super T> b) {} static <T> void r(T t, Function<? super T, ? extends Predicate<? super T>> a) {} static <T, X, Y> void s(T t, BiFunction<? super T, ? super X, ? extends Y> a, BiFunction<? super T, ? super X, ? extends Y> b, X x) {} void u() { r("a", (String s) -> (Object z) -> true); } }
+"#,
+        &[],
+    );
+    verdict(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T> void a(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T> void c(T t, Predicate<? super T> a, Function<? super T, ?> b) {} static <T> void d(T t, U<? super T> a, Predicate<? super T> b) {} static <T,V> void e(Predicate<? super T> a, Predicate<? super V> b) {} static <T,V> void f(Predicate<T> a, Predicate<V> b) {} static <T> void g(Predicate<? super T> a, int i, Predicate<? super T> b, T t) {} static <T> void h(T t, Predicate<? super T>... p) {} static <T> void k(T t, Predicate<? super T> a, Predicate<T> b) {} static <T> Predicate<T> n(Predicate<? super T> p) { return null; } static <T> void o(T t, UnaryOperator<T> a, Function<? super T, ? extends T> b) {} interface U<T> { boolean t(T t); } static <T> void q(T t, Predicate<? super String> a, Predicate<? super T> b) {} static <T> void r(T t, Function<? super T, ? extends Predicate<? super T>> a) {} static <T, X, Y> void s(T t, BiFunction<? super T, ? super X, ? extends Y> a, BiFunction<? super T, ? super X, ? extends Y> b, X x) {} void u() { s("a", (String s, Object x) -> 1, (Object s, Integer x) -> 2, 3); } }
+"#,
+        false,
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T> void a(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T> void c(T t, Predicate<? super T> a, Function<? super T, ?> b) {} static <T> void d(T t, U<? super T> a, Predicate<? super T> b) {} static <T,V> void e(Predicate<? super T> a, Predicate<? super V> b) {} static <T,V> void f(Predicate<T> a, Predicate<V> b) {} static <T> void g(Predicate<? super T> a, int i, Predicate<? super T> b, T t) {} static <T> void h(T t, Predicate<? super T>... p) {} static <T> void k(T t, Predicate<? super T> a, Predicate<T> b) {} static <T> Predicate<T> n(Predicate<? super T> p) { return null; } static <T> void o(T t, UnaryOperator<T> a, Function<? super T, ? extends T> b) {} interface U<T> { boolean t(T t); } static <T> void q(T t, Predicate<? super String> a, Predicate<? super T> b) {} static <T> void r(T t, Function<? super T, ? extends Predicate<? super T>> a) {} static <T, X, Y> void s(T t, BiFunction<? super T, ? super X, ? extends Y> a, BiFunction<? super T, ? super X, ? extends Y> b, X x) {} void u() { s("a", (Object s, Object x) -> 1, (Object s, Object x) -> 2, 3); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T> void a(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T> void c(T t, Predicate<? super T> a, Function<? super T, ?> b) {} static <T> void d(T t, U<? super T> a, Predicate<? super T> b) {} static <T,V> void e(Predicate<? super T> a, Predicate<? super V> b) {} static <T,V> void f(Predicate<T> a, Predicate<V> b) {} static <T> void g(Predicate<? super T> a, int i, Predicate<? super T> b, T t) {} static <T> void h(T t, Predicate<? super T>... p) {} static <T> void k(T t, Predicate<? super T> a, Predicate<T> b) {} static <T> Predicate<T> n(Predicate<? super T> p) { return null; } static <T> void o(T t, UnaryOperator<T> a, Function<? super T, ? extends T> b) {} interface U<T> { boolean t(T t); } static <T> void q(T t, Predicate<? super String> a, Predicate<? super T> b) {} static <T> void r(T t, Function<? super T, ? extends Predicate<? super T>> a) {} static <T, X, Y> void s(T t, BiFunction<? super T, ? super X, ? extends Y> a, BiFunction<? super T, ? super X, ? extends Y> b, X x) {} void u() { a("a", s -> true, (Object s) -> true); } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T> void a(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T> void c(T t, Predicate<? super T> a, Function<? super T, ?> b) {} static <T> void d(T t, U<? super T> a, Predicate<? super T> b) {} static <T,V> void e(Predicate<? super T> a, Predicate<? super V> b) {} static <T,V> void f(Predicate<T> a, Predicate<V> b) {} static <T> void g(Predicate<? super T> a, int i, Predicate<? super T> b, T t) {} static <T> void h(T t, Predicate<? super T>... p) {} static <T> void k(T t, Predicate<? super T> a, Predicate<T> b) {} static <T> Predicate<T> n(Predicate<? super T> p) { return null; } static <T> void o(T t, UnaryOperator<T> a, Function<? super T, ? extends T> b) {} interface U<T> { boolean t(T t); } static <T> void q(T t, Predicate<? super String> a, Predicate<? super T> b) {} static <T> void r(T t, Function<? super T, ? extends Predicate<? super T>> a) {} static <T, X, Y> void s(T t, BiFunction<? super T, ? super X, ? extends Y> a, BiFunction<? super T, ? super X, ? extends Y> b, X x) {} void u() { a("a", (Object s) -> true, String::isEmpty); } }
+"#,
+        &[],
+    );
+    verdict(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T> void a(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T> void c(T t, Predicate<? super T> a, Function<? super T, ?> b) {} static <T> void d(T t, U<? super T> a, Predicate<? super T> b) {} static <T,V> void e(Predicate<? super T> a, Predicate<? super V> b) {} static <T,V> void f(Predicate<T> a, Predicate<V> b) {} static <T> void g(Predicate<? super T> a, int i, Predicate<? super T> b, T t) {} static <T> void h(T t, Predicate<? super T>... p) {} static <T> void k(T t, Predicate<? super T> a, Predicate<T> b) {} static <T> Predicate<T> n(Predicate<? super T> p) { return null; } static <T> void o(T t, UnaryOperator<T> a, Function<? super T, ? extends T> b) {} interface U<T> { boolean t(T t); } static <T> void q(T t, Predicate<? super String> a, Predicate<? super T> b) {} static <T> void r(T t, Function<? super T, ? extends Predicate<? super T>> a) {} static <T, X, Y> void s(T t, BiFunction<? super T, ? super X, ? extends Y> a, BiFunction<? super T, ? super X, ? extends Y> b, X x) {} void u() { s("a", (String s, Object x) -> 1, (Object s, Object x) -> 2, 3); } }
+"#,
+        false,
+    );
+    verdict(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <T> void a(T t, Predicate<? super T> a, Predicate<? super T> b) {} static <T> void c(T t, Predicate<? super T> a, Function<? super T, ?> b) {} static <T> void d(T t, U<? super T> a, Predicate<? super T> b) {} static <T,V> void e(Predicate<? super T> a, Predicate<? super V> b) {} static <T,V> void f(Predicate<T> a, Predicate<V> b) {} static <T> void g(Predicate<? super T> a, int i, Predicate<? super T> b, T t) {} static <T> void h(T t, Predicate<? super T>... p) {} static <T> void k(T t, Predicate<? super T> a, Predicate<T> b) {} static <T> Predicate<T> n(Predicate<? super T> p) { return null; } static <T> void o(T t, UnaryOperator<T> a, Function<? super T, ? extends T> b) {} interface U<T> { boolean t(T t); } static <T> void q(T t, Predicate<? super String> a, Predicate<? super T> b) {} static <T> void r(T t, Function<? super T, ? extends Predicate<? super T>> a) {} static <T, X, Y> void s(T t, BiFunction<? super T, ? super X, ? extends Y> a, BiFunction<? super T, ? super X, ? extends Y> b, X x) {} void u() { a(List.of("a"), (Collection<String> s) -> true, (List<String> s) -> true); } }
+"#,
+        false,
+    );
+}
+
+#[test]
+fn annotations_of_local_variables_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.PARAMETER) @interface P {}  void m(List<? extends int[]> l, List<? extends int[]> q) throws Exception { for (@T var s : List.of(1)) {} } }
+"#,
+        &[(
+            2,
+            254,
+            r#"@T"#,
+            r#"The annotation @C.T is disallowed for this location"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.PARAMETER) @interface P {}  void m(List<? extends int[]> l, List<? extends int[]> q) throws Exception { if (new Object() instanceof @T @L ArrayList<?> a) {} } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.PARAMETER) @interface P {}  void m(List<? extends int[]> l, List<? extends int[]> q) throws Exception { @T var x=1; } }
+"#,
+        &[(
+            2,
+            249,
+            r#"@T"#,
+            r#"The annotation @C.T is disallowed for this location"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.PARAMETER) @interface P {}  void m(List<? extends int[]> l, List<? extends int[]> q) throws Exception { try (@T var i = new java.io.StringReader("")) {} } }
+"#,
+        &[(
+            2,
+            254,
+            r#"@T"#,
+            r#"The annotation @C.T is disallowed for this location"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.PARAMETER) @interface P {}  void m(List<? extends int[]> l, List<? extends int[]> q) throws Exception { Consumer<String> c=(@T var s)->{}; } }
+"#,
+        &[(
+            2,
+            269,
+            r#"@T"#,
+            r#"The annotation @C.T is disallowed for this location"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.PARAMETER) @interface P {}  void m(List<? extends int[]> l, List<? extends int[]> q) throws Exception { if (new Object() instanceof @L String a) {} } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.PARAMETER) @interface P {}  void m(List<? extends int[]> l, List<? extends int[]> q) throws Exception { if (new Object() instanceof @P String a) {} } }
+"#,
+        &[(
+            2,
+            277,
+            r#"@P"#,
+            r#"The annotation @C.P is disallowed for this location"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.PARAMETER) @interface P {}  void m(List<? extends int[]> l, List<? extends int[]> q) throws Exception { for (@T String s : List.of("")) {} } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.PARAMETER) @interface P {}  void m(List<? extends int[]> l, List<? extends int[]> q) throws Exception { if (new Object() instanceof @A String a) {} } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.PARAMETER) @interface P {}  void m(List<? extends int[]> l, List<? extends int[]> q) throws Exception { for (@T var i=0;;) {} } }
+"#,
+        &[(
+            2,
+            254,
+            r#"@T"#,
+            r#"The annotation @C.T is disallowed for this location"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.PARAMETER) @interface P {}  void m(List<? extends int[]> l, List<? extends int[]> q) throws Exception { record R(Object o){} if (new Object() instanceof R(@T var q)) {} } }
+"#,
+        &[
+            (
+                2,
+                300,
+                r#"@T"#,
+                r#"The annotation @C.T is disallowed for this location"#,
+            ),
+            (2, 307, r#"q"#, r#"Duplicate local variable q"#),
+        ],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.PARAMETER) @interface P {}  void m(List<? extends int[]> l, List<? extends int[]> q) throws Exception { record R(Object o){} if (new Object() instanceof R(@P var q)) {} } }
+"#,
+        &[
+            (
+                2,
+                300,
+                r#"@P"#,
+                r#"The annotation @C.P is disallowed for this location"#,
+            ),
+            (2, 307, r#"q"#, r#"Duplicate local variable q"#),
+        ],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.PARAMETER) @interface P {}  void m(List<? extends int[]> l, List<? extends int[]> q) throws Exception { if (new Object() instanceof @T String a) {} } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.PARAMETER) @interface P {}  void m(List<? extends int[]> l, List<? extends int[]> q) throws Exception { @T java.lang.String s; } }
+"#,
+        &[(
+            2,
+            249,
+            r#"@T"#,
+            r#"Illegally placed annotation: type annotations must directly precede the simple name of the type they are meant to affect (or the [] for arrays)"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.PARAMETER) @interface P {}  void m(List<? extends int[]> l, List<? extends int[]> q) throws Exception { @T int[] s; @T List<String> t; } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.PARAMETER) @interface P {}  void m(List<? extends int[]> l, List<? extends int[]> q) throws Exception { @P String s; } }
+"#,
+        &[(
+            2,
+            249,
+            r#"@P"#,
+            r#"The annotation @C.P is disallowed for this location"#,
+        )],
+    );
+    verdict(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.PARAMETER) @interface P {}  void m(List<? extends int[]> l, List<? extends int[]> q) throws Exception { final @T var x=1, y; } }
+"#,
+        false,
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.PARAMETER) @interface P {}  void m(List<? extends int[]> l, List<? extends int[]> q) throws Exception { try {} catch (@L RuntimeException e) {} } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.PARAMETER) @interface P {}  void m(List<? extends int[]> l, List<? extends int[]> q) throws Exception { try {} catch (@P RuntimeException e) {} } }
+"#,
+        &[(
+            2,
+            263,
+            r#"@P"#,
+            r#"The annotation @C.P is disallowed for this location"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.PARAMETER) @interface P {}  void m(List<? extends int[]> l, List<? extends int[]> q) throws Exception { for (@P String s : List.of("")) {} } }
+"#,
+        &[(
+            2,
+            254,
+            r#"@P"#,
+            r#"The annotation @C.P is disallowed for this location"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { @T java.lang.String a, b; } }
+"#,
+        &[(
+            2,
+            454,
+            r#"@T"#,
+            r#"Illegally placed annotation: type annotations must directly precede the simple name of the type they are meant to affect (or the [] for arrays)"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { @T @T2 java.lang.String a; } }
+"#,
+        &[
+            (
+                2,
+                454,
+                r#"@T"#,
+                r#"Illegally placed annotation: type annotations must directly precede the simple name of the type they are meant to affect (or the [] for arrays)"#,
+            ),
+            (
+                2,
+                457,
+                r#"@T2"#,
+                r#"Illegally placed annotation: type annotations must directly precede the simple name of the type they are meant to affect (or the [] for arrays)"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { @TL java.lang.String a; } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { @TP java.lang.String a; } }
+"#,
+        &[(
+            2,
+            454,
+            r#"@TP"#,
+            r#"Illegally placed annotation: type annotations must directly precede the simple name of the type they are meant to affect (or the [] for arrays)"#,
+        )],
+    );
+    verdict(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { @T java.util.Map.Entry<?, ?> a; } }
+"#,
+        false,
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { @T Map.Entry<?, ?> a; } }
+"#,
+        &[(
+            2,
+            454,
+            r#"@T"#,
+            r#"Type annotations are not allowed on type names used to access static members"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { @T java.lang.String[] a; } }
+"#,
+        &[(
+            2,
+            454,
+            r#"@T"#,
+            r#"Illegally placed annotation: type annotations must directly precede the simple name of the type they are meant to affect (or the [] for arrays)"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { java.lang.@T String a; int @T [] b; } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { for (@T java.lang.String s : List.of("")) {} } }
+"#,
+        &[(
+            2,
+            459,
+            r#"@T"#,
+            r#"Illegally placed annotation: type annotations must directly precede the simple name of the type they are meant to affect (or the [] for arrays)"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { try (@T java.io.StringReader r = null) {} } }
+"#,
+        &[(
+            2,
+            459,
+            r#"@T"#,
+            r#"Illegally placed annotation: type annotations must directly precede the simple name of the type they are meant to affect (or the [] for arrays)"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { try {} catch (@T java.lang.RuntimeException e) {} } }
+"#,
+        &[(
+            2,
+            468,
+            r#"@T"#,
+            r#"Illegally placed annotation: type annotations must directly precede the simple name of the type they are meant to affect (or the [] for arrays)"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { if (z instanceof @T java.lang.String s) {} } }
+"#,
+        &[(
+            2,
+            471,
+            r#"@T"#,
+            r#"Illegally placed annotation: type annotations must directly precede the simple name of the type they are meant to affect (or the [] for arrays)"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { if (z instanceof R(@T java.lang.String s)) {} } }
+"#,
+        &[(
+            2,
+            473,
+            r#"@T"#,
+            r#"Illegally placed annotation: type annotations must directly precede the simple name of the type they are meant to affect (or the [] for arrays)"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { Consumer<String> c = (@T java.lang.String s) -> {}; } }
+"#,
+        &[(
+            2,
+            476,
+            r#"@T"#,
+            r#"Illegally placed annotation: type annotations must directly precede the simple name of the type they are meant to affect (or the [] for arrays)"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { for (@T java.lang.String s = ""; ; ) {} } }
+"#,
+        &[(
+            2,
+            459,
+            r#"@T"#,
+            r#"Illegally placed annotation: type annotations must directly precede the simple name of the type they are meant to affect (or the [] for arrays)"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { if (z instanceof R(@T var q)) {} } }
+"#,
+        &[(
+            2,
+            473,
+            r#"@T"#,
+            r#"The annotation @C.T is disallowed for this location"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { if (z instanceof R(@P var q)) {} } }
+"#,
+        &[(
+            2,
+            473,
+            r#"@P"#,
+            r#"The annotation @C.P is disallowed for this location"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { if (z instanceof R(@L String q)) {} } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { if (z instanceof R(@A var q)) {} } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { switch (z) { case @P String s -> {} case @T Integer i -> {} case @L Long i -> {} default -> {} } } }
+"#,
+        &[(
+            2,
+            472,
+            r#"@P"#,
+            r#"The annotation @C.P is disallowed for this location"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { try {} catch (@TL IllegalStateException | IllegalArgumentException e) {} } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { try {} catch (@N IllegalStateException e) {} } }
+"#,
+        &[(
+            2,
+            468,
+            r#"@N"#,
+            r#"The annotation @C.N is disallowed for this location"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { for (@N String s : List.of("")) {} } }
+"#,
+        &[(
+            2,
+            459,
+            r#"@N"#,
+            r#"The annotation @C.N is disallowed for this location"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { try (@P var i = new java.io.StringReader("")) {} } }
+"#,
+        &[(
+            2,
+            459,
+            r#"@P"#,
+            r#"The annotation @C.P is disallowed for this location"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { try (@TP var i = new java.io.StringReader("")) {} } }
+"#,
+        &[(
+            2,
+            459,
+            r#"@TP"#,
+            r#"The annotation @C.TP is disallowed for this location"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { for (@TP var s : List.of("")) {} } }
+"#,
+        &[(
+            2,
+            459,
+            r#"@TP"#,
+            r#"The annotation @C.TP is disallowed for this location"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { for (@A @TL var s : List.of("")) {} } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { for (@SuppressWarnings("x") @Deprecated var s : List.of("")) {} } }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { if (z instanceof @Override String s) {} } }
+"#,
+        &[(
+            2,
+            471,
+            r#"@Override"#,
+            r#"The annotation @Override is disallowed for this location"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { if (z instanceof @Zork String s) {} } }
+"#,
+        &[(2, 472, r#"Zork"#, r#"Zork cannot be resolved to a type"#)],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+class C { @interface A {} @Target(ElementType.LOCAL_VARIABLE) @interface L {} @Target(ElementType.TYPE_USE) @interface T {} @Target(ElementType.TYPE_USE) @interface T2 {} @Target(ElementType.PARAMETER) @interface P {} @Target({ElementType.TYPE_USE, ElementType.LOCAL_VARIABLE}) @interface TL {} @Target({}) @interface N {} @Target({ElementType.TYPE_USE, ElementType.PARAMETER}) @interface TP {} record R(Object o){}  void u(Object z) throws Exception { for (@Zork String s : List.of("")) {} } }
+"#,
+        &[(2, 460, r#"Zork"#, r#"Zork cannot be resolved to a type"#)],
     );
 }

@@ -366,6 +366,7 @@ basic/release8-run
 basic/review-intersection-qualified-this
 basic/sealed-classes
 basic/sealed-implicit-nested
+basic/sealed-switch-type-variable-intersection
 basic/serializable-access-warnings
 basic/serializable-lambda-collisions
 basic/serializable-lambda-many
@@ -435,6 +436,7 @@ basic/type-annotations-references
 basic/type-annotations-resource-foreach
 basic/type-import-on-demand-skips-inherited-types
 basic/unchecked-call-poly-arg
+basic/underscore-label-release8
 basic/underscore-variable-release8
 basic/uninferred-var-argument
 basic/unnamed-vars
@@ -726,6 +728,7 @@ errors/capture-erroneous-bounds-positions
 errors/capture-where-after-message
 errors/case-label-definite-assignment
 errors/case-underscore-guard
+errors/cast-inaccessible-class
 errors/casts
 errors/class-file-version-newer
 errors/class-file-version-newer-header-order
@@ -880,6 +883,7 @@ errors/incompatible-types
 errors/inexact-varargs-call
 errors/inference-errors
 errors/inference-variables-in-mismatches
+errors/inferred-variable-inaccessible-class
 errors/inherit-diff-arg-erased-supertypes
 errors/inherit-different-type-arguments
 errors/inherit-final-keeps-supertype
@@ -922,6 +926,8 @@ errors/lambda-review-flow
 errors/lambda-review-functional
 errors/lambda-switch-pending-thrown
 errors/late-super-paren-this
+errors/local-annotation-targets
+errors/local-annotation-targets-var
 errors/local-class-annotation-scope
 errors/local-class-member-type-scope
 errors/local-class-names-skip-explicit-classes
@@ -990,6 +996,8 @@ errors/observable-qualified-shadow-release8
 errors/ondemand-ambiguous-annotation
 errors/ondemand-ambiguous-expression
 errors/ondemand-import-ambiguous
+errors/outer-local-static-context
+errors/outer-type-variable-static-context
 errors/overridden-method-newest-first
 errors/override-annotation
 errors/override-generic-methods
@@ -1212,6 +1220,7 @@ errors/value-modifier-without-preview
 errors/value-restricted-name-warning
 errors/var-below-source-10
 errors/var-decl-not-allowed
+errors/var-lambda-parameter-release8
 errors/var-top-level-pattern
 errors/var-upward-recursive-capture
 errors/void-array-parameter
