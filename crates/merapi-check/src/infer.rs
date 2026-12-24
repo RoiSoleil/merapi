@@ -1554,7 +1554,17 @@ impl<'a, 'c> Attr<'a, 'c> {
                             && let Some(target) = &expected
                             && let Some(call) =
                                 cargs.list.as_ref().and_then(|l| l.syntax().parent())
-                            && self.ecj_provisional_mismatch(&call, target)
+                            && match self.ecj_inferred_type(
+                                &call,
+                                site,
+                                m,
+                                &cargs.types,
+                                targs,
+                                res.phase,
+                            ) {
+                                Some(found) => self.ecj_found_mismatch(&call, &found, target),
+                                None => self.ecj_provisional_mismatch(&call, target),
+                            }
                         {
                             self.finish_failed_call(Some(base), true, cargs);
                             return Outcome::Failed;
@@ -2098,7 +2108,43 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Some(found) = self.ecj_provisional_type(call) else {
             return false;
         };
-        let args = [self.display(&found), self.display(target)];
+        self.ecj_found_mismatch(call, &found, target)
+    }
+
+    fn ecj_inferred_type(
+        &self,
+        call: &merapi_syntax::SyntaxNode,
+        site: &Type,
+        method: MethodId,
+        args: &[ArgType],
+        targs: Option<&[Type]>,
+        phase: Phase,
+    ) -> Option<Type> {
+        let mt = self.types().mt?;
+        let deferred = call
+            .descendants()
+            .filter_map(ast::Expr::cast)
+            .any(|e| matches!(e, ast::Expr::MethodRef(_)) || implicit_lambda(&e));
+        if deferred {
+            return None;
+        }
+        match mt.check_method(site, method, args, targs, phase, Target::None) {
+            Ok(Instantiation::Done(i)) => Some(i.method_type.ret.clone())
+                .filter(|t| !crate::resolve::mentions_inference_state(t)),
+            _ => None,
+        }
+    }
+
+    fn ecj_found_mismatch(
+        &mut self,
+        call: &merapi_syntax::SyntaxNode,
+        found: &Type,
+        target: &Type,
+    ) -> bool {
+        if self.ecj_provisional.is_some() || target.is_primitive() {
+            return false;
+        }
+        let args = [self.display(found), self.display(target)];
         if args[0] == args[1] {
             return false;
         }
@@ -2241,7 +2287,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             && let Some(mt) = self.types().mt
         {
             let types: Vec<ArgType> = types
-                .into_iter()
+                .iter()
+                .cloned()
                 .zip(&polys)
                 .map(|(t, n)| match n {
                     Some(n) if implicit_lambda(n) => ArgType::Standalone(Type::Null),
@@ -2267,7 +2314,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                 &[shown.join(", "), format!("{name}({})", params.join(", "))],
             );
         } else if nested && let Some(target) = target {
-            self.ecj_provisional_mismatch(&call, target);
+            let inferred = plain.zip(base.method).and_then(|((site, phase), m)| {
+                self.ecj_inferred_type(&call, site, m, &types, None, phase)
+            });
+            match inferred {
+                Some(found) => self.ecj_found_mismatch(&call, &found, target),
+                None => self.ecj_provisional_mismatch(&call, target),
+            };
         }
         self.diags.extend(secondary);
         true

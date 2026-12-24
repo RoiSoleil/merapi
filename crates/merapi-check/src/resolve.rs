@@ -99,7 +99,7 @@ fn captured_pairs(from: &Type, to: &Type, out_from: &mut Vec<Type>, out_to: &mut
     }
 }
 
-fn mentions_inference_state(t: &Type) -> bool {
+pub(crate) fn mentions_inference_state(t: &Type) -> bool {
     match t {
         Type::Infer(_) | Type::Captured(_) => true,
         Type::Class(c) => {

@@ -7487,3 +7487,20 @@ class C<K> extends Kbo { static class X<K> extends M.N { X(Kbo.M q) { q.super();
         )],
     );
 }
+
+#[test]
+fn nested_call_mismatch_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <X> X s(Supplier<X> s) { return s.get(); } static <X> X id(X x) { return x; }
+ void u(List<String> l) { String r = s(() -> l == null ? null : id(s(() -> l == null ? null : id(s(() -> l == null ? null : id(l)))))); } }
+"#,
+        &[(
+            3,
+            37,
+            r#"s(() -> l == null ? null : id(s(() -> l == null ? null : id(s(() -> l == null ? null : id(l))))))"#,
+            r#"Type mismatch: cannot convert from List<String> to String"#,
+        )],
+    );
+}
