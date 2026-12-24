@@ -1305,7 +1305,9 @@ impl<'u> Assign<'u> {
         match &p.kind {
             PatternKind::Binding(Some(id)) => {
                 let adr = match self.adr_of(VarRef::Local(*id)) {
-                    Some(adr) if adr < self.nextadr => adr,
+                    Some(adr) if adr < self.nextadr && self.vars[adr].of == VarRef::Local(*id) => {
+                        adr
+                    }
                     _ => self.new_local(*id),
                 };
                 self.init_param(adr);

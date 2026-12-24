@@ -25,6 +25,7 @@ basic/arrays
 basic/assert-classlit
 basic/assert-interface
 basic/assertion-flag-field-order
+basic/binding-in-loop-condition
 basic/boolean-condition-target
 basic/boxing
 basic/break-out-of-scope-frame
