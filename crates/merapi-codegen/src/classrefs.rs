@@ -73,6 +73,17 @@ impl<'a, 'm> ClassRefs<'a, 'm> {
         !self.nestmates && flags.contains(Flags::PRIVATE) && owner != self.class
     }
 
+    fn prunes_label(&self, e: &Expr) -> bool {
+        let inline = matches!(
+            e.kind,
+            ExprKind::Field {
+                inline: Some(_),
+                ..
+            }
+        );
+        inline || Self::field_ref(e).is_none() || self.replaced(e)
+    }
+
     fn member_of(&self, owner: ClassId, flags: Flags) -> bool {
         if owner == self.class {
             return true;
@@ -244,7 +255,7 @@ pub(crate) struct Pruned<'u, 'a> {
 }
 
 impl<'u, 'a> Pruned<'u, 'a> {
-    pub fn collect(refs: ClassRefs<'a, 'u>, unit: &'u ClassUnit) -> Vec<&'u Expr> {
+    pub fn collect(refs: ClassRefs<'a, 'u>, unit: &'u ClassUnit, all: bool) -> Vec<&'u Expr> {
         let mut p = Pruned {
             refs,
             unit,
@@ -269,6 +280,22 @@ impl<'u, 'a> Pruned<'u, 'a> {
             members.push((*pos, Member::Expr(value)));
         }
         members.sort_by_key(|m| m.0);
+        if !all {
+            let mut held: Vec<merapi_span::TextSize> = unit
+                .label_refs
+                .iter()
+                .filter(|label| p.refs.prunes_label(label))
+                .filter_map(|label| {
+                    let next = members.partition_point(|m| m.0 <= label.pos);
+                    members[..next].last().map(|m| m.0)
+                })
+                .collect();
+            if held.is_empty() {
+                return p.events;
+            }
+            held.sort_unstable();
+            members.retain(|m| held.binary_search(&m.0).is_ok());
+        }
         for (_, part) in members {
             match part {
                 Member::Expr(e) => p.expr(e),

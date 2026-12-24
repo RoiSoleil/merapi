@@ -394,13 +394,12 @@ fn generate_class(
         refs.visit(&mut cb.pool, value, &mut const_refs);
     }
     let prunes = unit.pruned_refs
-        || unit.label_refs
         || unit
             .constant_inits
             .iter()
             .any(|(_, v)| merapi_check::lower::may_prune_in(v, unit.class, None, refs.nestmates));
-    if prunes {
-        for e in classrefs::Pruned::collect(refs, unit) {
+    if prunes || !unit.label_refs.is_empty() {
+        for e in classrefs::Pruned::collect(refs, unit, prunes) {
             if refs.replaced(e) {
                 refs.reference(&mut cb.pool, e);
             } else {

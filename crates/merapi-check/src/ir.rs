@@ -798,7 +798,7 @@ pub struct ClassUnit {
     pub initializers: Vec<Initializer>,
     pub constant_inits: Vec<(TextSize, Expr)>,
     pub pruned_refs: bool,
-    pub label_refs: bool,
+    pub label_refs: Vec<Expr>,
     pub lower_accesses: Vec<LowerAccess>,
     pub init_order: Vec<InitEntry>,
     pub uses_assert: bool,

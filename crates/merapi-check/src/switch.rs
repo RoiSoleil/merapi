@@ -1555,9 +1555,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         let v = self.value(e);
         if let crate::ir::ExprKind::Local(id) = v.kind {
             self.case_label_uses.push((id, v.pos));
-        } else if !matches!(v.kind, crate::ir::ExprKind::Const) {
+        } else if crate::lower::may_prune_in(&v, self.cx.class, None, false) {
             self.case_label_refs.push(v.clone());
-            self.cx.label_refs.set(true);
+            self.cx.label_refs.borrow_mut().push(v.clone());
         }
         if v.is_error() || matches!(label_ty, Type::Error) {
             return None;
