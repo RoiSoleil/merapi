@@ -4083,6 +4083,17 @@ impl<'a, 'c> Attr<'a, 'c> {
         let qualifier = match mc.receiver() {
             Some(r) if !is_this => {
                 let v = self.value(&r);
+                if matches!(v.ty, Type::Null)
+                    && !self.syms().ecj
+                    && self.cx.sources.has_outer_instance(self.model(), site)
+                {
+                    let shown = self.display(&v.ty);
+                    self.error(
+                        messages::TYPE_FOUND_REQ_REFERENCE,
+                        self.span_of(r.syntax()),
+                        &[shown],
+                    );
+                }
                 if self.qualifier_needs_null_check(&r, &v) {
                     let ty = v.ty.clone();
                     Some(Expr::new(ExprKind::NullCheck(Box::new(v)), ty, pos))
