@@ -8566,7 +8566,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if info.is_final && info.has_init {
                     let tok_range = std::iter::successors(node.first_token(), |t| t.next_token())
                         .find(|t| !t.kind().is_trivia())
-                        .map_or_else(|| at.range, |t| t.text_range());
+                        .map_or(at.range, |t| t.text_range());
                     self.cx.final_assigns.borrow_mut().push((
                         *id,
                         tok_range.start(),

@@ -518,7 +518,7 @@ impl Types<'_> {
                     no_first_bound: false,
                     missing_first_bound: None,
                 });
-            let class_bound = info.class_bound.as_ref().map(&rename);
+            let class_bound = info.class_bound.as_ref().map(rename);
             let interface_bounds = info
                 .interface_bounds
                 .iter()
