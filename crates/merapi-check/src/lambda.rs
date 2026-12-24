@@ -2713,6 +2713,10 @@ pub(crate) fn is_implicit(l: &ast::LambdaExpr, source: u32) -> bool {
 }
 
 impl<'a, 'c> DeferredArg<'c> for LambdaArg<'a, 'c> {
+    fn explicit_params(&self) -> Option<&[Type]> {
+        self.explicit.as_deref()
+    }
+
     fn stuck(&self, cx: &ArgCheck<'_, '_>, formal: &Type) -> Stuck {
         let mut vars = Vec::new();
         let mut deps = Vec::new();

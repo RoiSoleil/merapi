@@ -137,6 +137,10 @@ pub trait DeferredArg<'d> {
         false
     }
 
+    fn explicit_params(&self) -> Option<&[Type]> {
+        None
+    }
+
     fn more_specific(&self, _cx: &SpecificCx<'_, '_>, _s: &Type, _t: &Type) -> Option<bool> {
         None
     }
@@ -1655,7 +1659,76 @@ impl Types<'_> {
             };
             ic.add_var(self, ivars[i], Type::TypeVar(tv), bounds, None, kind, false);
         }
+        if self.ecj
+            && let Args::Actual(actuals) = args
+            && let Some((arg, found, req)) =
+                self.ecj_shared_wildcard_clash(&mt.params, sig.varargs, actuals, phase)
+        {
+            return Err(MethodCheckError::ArgMismatch {
+                infer_vars: Some(sig.tvars.iter().map(|&v| Type::TypeVar(v)).collect()),
+                detail: MethodCheckDetail::InconvertibleTypes { found, req },
+                arg: Some(arg),
+            });
+        }
         self.instantiate_method(sig, mt, ivars, ic, args, phase, ri, warn)
+    }
+
+    fn ecj_shared_wildcard_clash(
+        &self,
+        params: &[Type],
+        varargs: bool,
+        actuals: &[ArgType<'_>],
+        phase: Phase,
+    ) -> Option<(usize, Type, Type)> {
+        let explicit = |a: &ArgType<'_>| match a {
+            ArgType::Deferred(d) => d.explicit_params().is_some_and(|p| !p.is_empty()),
+            _ => false,
+        };
+        if actuals.iter().filter(|a| explicit(a)).count() < 2 {
+            return None;
+        }
+        let formals = self.adjust_args(params, varargs, actuals.len(), phase.varargs());
+        let mut grounds: Vec<(&Type, Type)> = Vec::new();
+        for (i, (formal, actual)) in formals.iter().zip(actuals).enumerate() {
+            let ArgType::Deferred(d) = actual else {
+                continue;
+            };
+            let Type::Class(target) = formal else {
+                continue;
+            };
+            let Some(params) = d.explicit_params().filter(|p| !p.is_empty()) else {
+                continue;
+            };
+            if !crate::types::mentions(formal, &mut |t| matches!(t, Type::Infer(_))) {
+                continue;
+            }
+            let Ok(ground) = self.instantiate_functional_interface(formal, params) else {
+                continue;
+            };
+            let Type::Class(own) = &ground else {
+                continue;
+            };
+            for (other, solved) in &grounds {
+                let (Type::Class(o), Type::Class(s)) = (other, solved) else {
+                    continue;
+                };
+                if o.class != target.class {
+                    continue;
+                }
+                let clash = (0..own.args.len()).any(|r| {
+                    matches!(target.args[r], Type::Wildcard(_))
+                        && o.args[r] == target.args[r]
+                        && !matches!(own.args[r], Type::Wildcard(_))
+                        && !matches!(s.args[r], Type::Wildcard(_))
+                        && !self.is_same_type(&own.args[r], &s.args[r])
+                });
+                if clash {
+                    return Some((i, ground.clone(), formal.clone()));
+                }
+            }
+            grounds.push((formal, ground));
+        }
+        None
     }
 
     #[allow(clippy::too_many_arguments)]
