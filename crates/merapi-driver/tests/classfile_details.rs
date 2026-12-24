@@ -416,6 +416,59 @@ public class Main {
 }
 
 #[test]
+fn folded_final_variables_match_javac_without_debug_variables() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/folded_locals");
+    for jdk in jdk::discover().into_iter().filter(|jdk| jdk.feature >= 21) {
+        for debug in [None, Some("-g:none")] {
+            let work = tempfile::tempdir().unwrap();
+            let javac = work.path().join("javac");
+            let merapi = work.path().join("merapi");
+            let mut compilers = [
+                (Command::new(jdk.javac()), &javac),
+                (Command::new(env!("CARGO_BIN_EXE_merapi")), &merapi),
+            ];
+            compilers[1].0.arg("--mode=javac");
+            for (command, out) in &mut compilers {
+                let status = command
+                    .current_dir(&fixture)
+                    .env("JAVA_HOME", &jdk.home)
+                    .args(debug)
+                    .arg("-d")
+                    .arg(out)
+                    .args(["FoldedOperands.java", "FoldedBranches.java"])
+                    .status()
+                    .unwrap();
+                assert!(status.success());
+            }
+            let mut classes = Vec::new();
+            collect(&javac, &javac, "class", &mut classes);
+            for class in &classes {
+                assert!(
+                    std::fs::read(javac.join(class)).unwrap()
+                        == std::fs::read(merapi.join(class)).unwrap(),
+                    "JDK {} {debug:?} {}",
+                    jdk.feature,
+                    class.display()
+                );
+            }
+            for main in ["FoldedOperands", "FoldedBranches"] {
+                let [expected, actual] = [&javac, &merapi].map(|dir| {
+                    let run = Command::new(jdk.java())
+                        .arg("-cp")
+                        .arg(dir)
+                        .arg(main)
+                        .output()
+                        .unwrap();
+                    assert!(run.status.success());
+                    stdout_text(&run.stdout)
+                });
+                assert_eq!(actual, expected);
+            }
+        }
+    }
+}
+
+#[test]
 fn release8_details_match_javac() {
     let Some(jdk) = jdk::latest() else {
         assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");

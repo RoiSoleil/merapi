@@ -677,6 +677,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             pos,
             synthetic: false,
             is_final: info.is_final,
+            constant: info.constant.is_some(),
             kind: info.kind,
             annos: Vec::new(),
             decl_annos: Vec::new(),
@@ -696,6 +697,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             pos,
             synthetic: true,
             is_final: false,
+            constant: false,
             kind: VarKind::Local,
             annos: Vec::new(),
             decl_annos: Vec::new(),
@@ -2192,8 +2194,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let init = init_node.as_ref().map(|e| self.initializer(e, &ty));
                 self.finish_local_lints(lints, mods.as_ref(), at);
                 if is_final && (ty.is_primitive() || self.syms().is_string(&ty)) {
-                    self.info[local.index()].constant =
-                        init.as_ref().and_then(|e| e.constant.clone());
+                    let constant = init.as_ref().and_then(|e| e.constant.clone());
+                    self.locals[local.index()].constant = constant.is_some();
+                    self.info[local.index()].constant = constant;
                 }
                 if let Some(t) = &ty_node
                     && crate::identity::candidate(&ty)

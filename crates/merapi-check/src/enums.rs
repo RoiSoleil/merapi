@@ -124,6 +124,7 @@ pub fn value_of_method(cx: &ClassCx<'_>, pos: TextSize) -> MethodUnit {
         pos,
         synthetic: false,
         is_final: false,
+        constant: false,
         kind: VarKind::Param,
         annos: Vec::new(),
         decl_annos: Vec::new(),

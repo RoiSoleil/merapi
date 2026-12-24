@@ -220,6 +220,7 @@ fn access_body(
             pos,
             synthetic: false,
             is_final: false,
+            constant: false,
             kind: VarKind::Param,
             annos: Vec::new(),
             decl_annos: Vec::new(),

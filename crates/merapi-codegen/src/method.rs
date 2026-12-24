@@ -1333,18 +1333,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.tables
             .last()
             .and_then(|t| t.vars.get(id.index()))
-            .is_some_and(|v| {
-                v.is_final
-                    && v.kind == VarKind::Local
-                    && match &v.ty {
-                        Type::Primitive(_) => true,
-                        Type::Class(c) => {
-                            c.args.is_empty()
-                                && self.model.class_name(c.class).as_str() == "java/lang/String"
-                        }
-                        _ => false,
-                    }
-            })
+            .is_some_and(|v| v.constant)
     }
 
     #[inline]
@@ -2042,7 +2031,6 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     && let Some(init) = init
                     && init.constant.is_some()
                     && self.constant_variable(*local)
-                    && !folded_by_lower(init)
                 {
                     return;
                 }
@@ -4273,17 +4261,6 @@ fn inner_signature(types: &Types<'_>, ty: &Type) -> String {
         out = format!("{prefix}.{}{rest}", info.simple_name);
     }
     out
-}
-
-fn folded_by_lower(e: &Expr) -> bool {
-    let mut folded = match &e.kind {
-        ExprKind::CondAnd(lhs, rhs)
-        | ExprKind::CondOr(lhs, rhs)
-        | ExprKind::RefCompare { lhs, rhs, .. } => lhs.constant.is_none() || rhs.constant.is_none(),
-        _ => false,
-    };
-    e.for_each_child(&mut |child| folded = folded || folded_by_lower(child));
-    folded
 }
 
 fn kept_branch(e: &Expr) -> Option<&Expr> {

@@ -33,6 +33,7 @@ pub struct LocalVar {
     pub pos: TextSize,
     pub synthetic: bool,
     pub is_final: bool,
+    pub constant: bool,
     pub kind: VarKind,
     pub annos: Vec<crate::annotate::PathAnno>,
     pub decl_annos: Vec<crate::annotate::Compound>,

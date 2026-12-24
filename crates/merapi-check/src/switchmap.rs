@@ -275,6 +275,7 @@ impl Sources {
                     pos,
                     synthetic: false,
                     is_final: false,
+                    constant: false,
                     kind: VarKind::CatchParam,
                     annos: Vec::new(),
                     decl_annos: Vec::new(),

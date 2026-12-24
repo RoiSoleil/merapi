@@ -1092,6 +1092,7 @@ pub fn bridges(
                     pos,
                     synthetic: true,
                     is_final: false,
+                    constant: false,
                     kind: VarKind::Param,
                     annos: Vec::new(),
                     decl_annos: Vec::new(),

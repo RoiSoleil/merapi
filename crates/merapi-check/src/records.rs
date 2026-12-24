@@ -246,6 +246,7 @@ pub fn generated_method(cx: &ClassCx<'_>, index: usize, pos: TextSize) -> Option
                 pos,
                 synthetic: false,
                 is_final: false,
+                constant: false,
                 kind: VarKind::Param,
                 annos: Vec::new(),
                 decl_annos: Vec::new(),

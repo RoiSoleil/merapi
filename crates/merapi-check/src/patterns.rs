@@ -911,6 +911,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             pos,
             synthetic: false,
             is_final,
+            constant: false,
             kind: VarKind::Binding,
             annos: Vec::new(),
             decl_annos: Vec::new(),

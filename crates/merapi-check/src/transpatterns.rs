@@ -240,6 +240,7 @@ impl<'a, 't> Tp<'a, 't> {
             pos,
             synthetic: true,
             is_final: false,
+            constant: false,
             kind,
             annos: Vec::new(),
             decl_annos: Vec::new(),
