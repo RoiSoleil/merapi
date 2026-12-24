@@ -449,6 +449,7 @@ errors/anon-init-exceptions
 errors/anon-init-lambda-inference
 errors/anon-init-twr-close
 errors/anon-inner-without-enclosing
+errors/anonymous-class-of-enum-or-interface
 errors/anonymous-class-of-erroneous-type
 errors/anonymous-no-location
 errors/anonymous-reads-blank-final-before-init
@@ -1002,6 +1003,7 @@ errors/public-class-name
 errors/qualified-name-inaccessible-field-and-member-type
 errors/qualified-name-inaccessible-member-type
 errors/qualified-new-inaccessible-member
+errors/qualified-new-of-static-class
 errors/qualified-super
 errors/qualified-super-errors
 errors/qualified-this-final-assign

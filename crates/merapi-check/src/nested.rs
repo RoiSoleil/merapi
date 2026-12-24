@@ -1340,7 +1340,7 @@ impl<'a> Attr<'a, '_> {
         let Some(ct) = n.ty() else {
             return Expr::error(pos);
         };
-        let at = self.span_at(pos, node);
+        let at = self.new_expr_span(node);
         let anon_at = {
             let end = n
                 .args()
@@ -1487,7 +1487,15 @@ impl<'a> Attr<'a, '_> {
             }
             return Expr::error(pos);
         };
+        let static_qualified = qualifier
+            .as_ref()
+            .is_some_and(|q| self.qualified_new_checks(n, &ct, q, sup));
+        if self.syms().ecj && qualifier.is_none() {
+            self.ecj_parameterized_allocation(&ct, &created);
+        }
         let cargs = self.call_args(n.args());
+        let args_failed = cargs.has_error();
+        let arg_types: Vec<Type> = cargs.exprs.iter().map(|a| a.ty.clone()).collect();
         let Ok((targs, _targ_annos)) = self.ctor_type_args(node) else {
             return Expr::error(pos);
         };
@@ -1556,15 +1564,53 @@ impl<'a> Attr<'a, '_> {
             self.error(messages::ENUM_CANT_BE_INSTANTIATED, at, &[shown]);
             return Expr::error(pos);
         }
+        if !self.syms().ecj && sup_info.flags.contains(Flags::ENUM) {
+            self.error(messages::ENUM_CANT_BE_INSTANTIATED, at, &[]);
+            if !static_qualified && sup_info.flags.contains(Flags::FINAL) {
+                let shown = self.display(&created);
+                let at = self.span_of(ct.syntax());
+                self.error(messages::CANT_INHERIT_FINAL, at, &[shown, String::new()]);
+            }
+            let at = self.span_of(body.syntax());
+            if sup_info.flags.contains(Flags::FINAL) || static_qualified {
+                self.error(messages::ENUM_TYPES_NOT_EXTENSIBLE, at, &[]);
+            } else {
+                self.error(messages::ANONYMOUS_EXTENDS_SEALED, at, &[]);
+            }
+            return Expr::error(pos);
+        }
         if sup_info.is_interface()
             && let Some(first) = n.args().and_then(|l| l.args().next())
         {
+            if self.syms().ecj {
+                if !args_failed {
+                    let types: Vec<String> = arg_types.iter().map(|t| self.display(t)).collect();
+                    let shown = ["Object".to_string(), types.join(", ")];
+                    let at = Span::new(self.cx.file, crate::unused::trimmed_range(node));
+                    self.error(messages::ECJ_INTERFACE_ARGUMENTS, at, &shown);
+                }
+            } else {
+                let at = self.span_of(first.syntax());
+                self.error(messages::ANON_CLASS_IMPL_INTF_NO_ARGS, at, &[]);
+            }
+            return Expr::error(pos);
+        }
+        if sup_info.is_interface()
+            && !self.syms().ecj
+            && let Some(first) = node
+                .children()
+                .find_map(ast::TypeArguments::cast)
+                .and_then(|a| a.args().next())
+        {
             let at = self.span_of(first.syntax());
-            self.error(messages::ANON_CLASS_IMPL_INTF_NO_ARGS, at, &[]);
+            self.error(messages::ANON_CLASS_IMPL_INTF_NO_TYPEARGS, at, &[]);
             return Expr::error(pos);
         }
         if diamond {
-            if !sup_info.is_interface() && sup_info.flags.contains(Flags::FINAL) {
+            if !sup_info.is_interface()
+                && sup_info.flags.contains(Flags::FINAL)
+                && !(static_qualified && !self.syms().ecj)
+            {
                 if self.syms().ecj {
                     let shown = crate::unused::Short(self.model()).short_type(&created);
                     self.error(
@@ -1716,7 +1762,7 @@ impl<'a> Attr<'a, '_> {
                 owner_is_interface: false,
             });
         } else {
-            if sup_info.flags.contains(Flags::FINAL) {
+            if sup_info.flags.contains(Flags::FINAL) && !(static_qualified && !self.syms().ecj) {
                 if self.syms().ecj {
                     let shown = crate::unused::Short(self.model()).short_type(&created);
                     self.error(
@@ -1806,6 +1852,11 @@ impl<'a> Attr<'a, '_> {
                 m.name == c.name && m.descriptor == c.descriptor && !m.type_params.is_empty()
             })
         });
+        let shown_type = info
+            .interfaces
+            .first()
+            .or(info.superclass.as_ref())
+            .cloned();
         if !crate::find::active() && !self.cx.sources.classes()[index].set_anon(info) {
             self.unsupported(
                 node,
@@ -1882,6 +1933,17 @@ impl<'a> Attr<'a, '_> {
         }
         if generic_ctor && let Some(body) = n.body() {
             self.find_anon_ctor(body.syntax());
+        }
+        if static_qualified {
+            if self.syms().ecj {
+                self.unnecessary_enclosing_instance(n, shown_type.as_ref().unwrap_or(&created));
+            } else if !sup_info.is_interface() {
+                let at = self.span_of(body.syntax());
+                let shown = self.types().class_symbol(sup);
+                self.error(messages::ILLEGAL_QUALIFIER_NOT_INNER, at, &[shown]);
+            }
+            let _ = self.attribute_nested(index, None);
+            return Expr::error(pos);
         }
         let Some(ctor) = self.cx.sources.anon_ctor(model, index) else {
             return Expr::error(pos);
@@ -2215,7 +2277,9 @@ impl<'a> Attr<'a, '_> {
             }
             _ => q.clone(),
         };
-        Some(site).filter(crate::enter::needs_signature)
+        Some(site)
+            .filter(crate::enter::needs_signature)
+            .filter(|_| self.cx.sources.has_outer_instance(self.model(), class))
     }
 
     fn enclosed_type_span(&self, ct: &ast::ClassType) -> Span {
@@ -2226,6 +2290,53 @@ impl<'a> Attr<'a, '_> {
             Some(tok) => Span::new(self.cx.file, tok.text_range()),
             None => self.span_of(ct.syntax()),
         }
+    }
+
+    pub(crate) fn unnecessary_enclosing_instance(&mut self, n: &ast::NewExpr, created: &Type) {
+        let Some(outer) = n.outer() else {
+            return;
+        };
+        let shown = crate::unused::Short(self.model()).short_type(created);
+        let at = Span::new(self.cx.file, crate::unused::trimmed_range(outer.syntax()));
+        self.error(messages::QUALIFIED_NEW_OF_STATIC_CLASS, at, &[shown]);
+    }
+
+    pub(crate) fn qualified_new_checks(
+        &mut self,
+        n: &ast::NewExpr,
+        ct: &ast::ClassType,
+        q: &Expr,
+        class: ClassId,
+    ) -> bool {
+        let inner = self.cx.sources.has_outer_instance(self.model(), class);
+        if self.syms().ecj {
+            return !inner;
+        }
+        let parameterized = matches!(&q.ty, Type::Class(c) if !c.args.is_empty());
+        if parameterized {
+            let at = self.enclosed_type_span(ct);
+            if !inner {
+                self.error(messages::CANT_SELECT_STATIC_CLASS_FROM_PARAM_TYPE, at, &[]);
+            } else if ct.type_arguments().is_none()
+                && !crate::generics::TypeOps::type_params(self.types(), class).is_empty()
+            {
+                self.error(messages::IMPROPERLY_FORMED_TYPE_PARAM_MISSING, at, &[]);
+            }
+        }
+        let interface = self.model().complete(class).is_ok_and(|i| i.is_interface());
+        if !inner && !(interface && n.body().is_some()) {
+            let qpos = match n.outer() {
+                Some(o) if o.syntax().kind() == PAREN_EXPR => o.syntax().text_range().start(),
+                _ => q.pos,
+            };
+            let at = Span::new(
+                self.cx.file,
+                merapi_span::TextRange::new(qpos, qpos + TextSize::from(1)),
+            );
+            let shown = self.types().class_symbol(class);
+            self.error(messages::QUALIFIED_NEW_OF_STATIC_CLASS, at, &[shown]);
+        }
+        !inner
     }
 
     pub fn qualified_member_type(
@@ -2262,6 +2373,16 @@ impl<'a> Attr<'a, '_> {
         };
         let Some(class) = found else {
             let location = self.types().location(owner);
+            let location = match (&q.ty, location.split_once(' ')) {
+                (Type::Class(c), Some((kind, _))) if !c.args.is_empty() => {
+                    format!("{kind} {}", self.display(&q.ty))
+                }
+                _ => location,
+            };
+            let name = match self.syms().ecj {
+                true => format!("{}.{name}", self.display(&q.ty)),
+                false => name,
+            };
             self.error(
                 messages::CANT_RESOLVE_TYPE,
                 self.enclosed_type_span(ct),

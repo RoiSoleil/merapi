@@ -3893,7 +3893,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             _ => None,
         };
         if !call.is_error() {
-            self.add_ctor_outer(&mut call, site, qualifier, at, pos);
+            let qualifier_at = mc
+                .receiver()
+                .map(|r| Span::new(self.cx.file, crate::unused::trimmed_range(r.syntax())));
+            self.add_ctor_outer(&mut call, site, qualifier, qualifier_at, at, pos);
         }
         self.in_prologue = prologue;
         (call, is_this)
@@ -6556,13 +6559,24 @@ impl<'a, 'c> Attr<'a, 'c> {
         call: &mut Expr,
         site: ClassId,
         qualifier: Option<Expr>,
+        qualifier_at: Option<Span>,
         at: Span,
         pos: TextSize,
     ) {
         let sources = self.cx.sources;
         if !sources.has_outer_instance(self.model(), site) {
             if qualifier.is_some() {
-                self.error(messages::QUALIFIED_NEW_OF_STATIC_CLASS, at, &[]);
+                let (at, shown) = if self.syms().ecj {
+                    let shown = crate::unused::Short(self.model()).raw_short(site);
+                    (qualifier_at.unwrap_or(at), shown)
+                } else {
+                    let shown = self.types().class_symbol(site);
+                    let from = qualifier_at.map_or(at, |s| {
+                        Span::new(self.cx.file, TextRange::empty(s.range.end()))
+                    });
+                    (from, shown)
+                };
+                self.error(messages::ILLEGAL_QUALIFIER_NOT_INNER, at, &[shown]);
             }
             return;
         }
@@ -6609,7 +6623,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             .resolve_ctor_call_typed_with(site, &site_ty, cargs, ctx, false, None, pos, at, false)
             .0;
         if !call.is_error() {
-            self.add_ctor_outer(&mut call, site, None, at, pos);
+            self.add_ctor_outer(&mut call, site, None, None, at, pos);
         }
         call
     }
@@ -7092,6 +7106,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.diags.push(d);
     }
 
+    pub(crate) fn new_expr_span(&self, node: &SyntaxNode) -> Span {
+        let new = token_of(node, |k| k == NEW_KW).filter(|_| !self.syms().ecj);
+        let pos = new.map_or_else(|| start(node), |t| t.text_range().start());
+        self.span_at(pos, node)
+    }
+
     fn new_expr(&mut self, n: &ast::NewExpr) -> Expr {
         let node = n.syntax();
         let pos = start(node);
@@ -7173,12 +7193,16 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.syms().ecj && qualifier.is_none() {
             self.ecj_parameterized_allocation(&ct, &created);
         }
+        if let (Some(q), Some(class)) = (&qualifier, created.class_id()) {
+            self.qualified_new_checks(n, &ct, q, class);
+        }
         let variable = matches!(created, Type::TypeVar(_));
         if variable && !self.syms().ecj {
             self.type_found_req(&created, "class", ct.syntax());
         }
         let cargs = self.call_args(n.args());
-        let at = self.span_at(pos, node);
+        let args_failed = cargs.has_error();
+        let at = self.new_expr_span(node);
         if variable {
             if self.syms().ecj && !cargs.has_error() {
                 let shown = self.display(&created);
@@ -7339,15 +7363,17 @@ impl<'a, 'c> Attr<'a, 'c> {
                 None => return Expr::error(pos),
             }
         } else if qualifier.is_some() {
-            self.error(messages::QUALIFIED_NEW_OF_STATIC_CLASS, at, &[]);
-            return Expr::error(pos);
+            if self.syms().ecj && !args_failed {
+                self.unnecessary_enclosing_instance(n, &e.ty);
+            }
+            return Expr::new(ExprKind::Error, e.ty, pos);
         }
         e.annos = new_annos;
         e.annos.extend(targ_annos);
         e
     }
 
-    fn ecj_parameterized_allocation(&mut self, ct: &ast::ClassType, created: &Type) {
+    pub(crate) fn ecj_parameterized_allocation(&mut self, ct: &ast::ClassType, created: &Type) {
         let mut q = ct.qualifier();
         let mut qualified_args = false;
         while let Some(c) = q {

@@ -1600,7 +1600,39 @@ pub const QUALIFIED_NEW_OF_STATIC_CLASS: MessageKey = MessageKey {
     merapi: "qualified `new` of a static class",
     javac: "qualified new of static class",
     ecj: "Illegal enclosing instance specification for type {0}",
-    raw: "compiler.err.qualified.new.of.static.class",
+    raw: "compiler.err.qualified.new.of.static.class: {0}",
+};
+
+pub const ILLEGAL_QUALIFIER_NOT_INNER: MessageKey = MessageKey {
+    code: "M3158",
+    merapi: "illegal qualifier; `{0}` is not an inner class",
+    javac: "illegal qualifier; {0} is not an inner class",
+    ecj: "Illegal enclosing instance specification for type {0}",
+    raw: "compiler.err.illegal.qual.not.icls: {0}",
+};
+
+pub const ANON_CLASS_IMPL_INTF_NO_TYPEARGS: MessageKey = MessageKey {
+    code: "M3164",
+    merapi: "an anonymous class implementing an interface cannot have constructor type arguments",
+    javac: "anonymous class implements interface; cannot have type arguments",
+    ecj: "Anonymous class implements an interface; it cannot have type arguments",
+    raw: "compiler.err.anon.class.impl.intf.no.typeargs",
+};
+
+pub const ECJ_INTERFACE_ARGUMENTS: MessageKey = MessageKey {
+    code: "M3165",
+    merapi: "an anonymous class implementing an interface cannot have constructor arguments",
+    javac: "anonymous class implements interface; cannot have arguments",
+    ecj: "The constructor {0}({1}) is undefined",
+    raw: "compiler.err.anon.class.impl.intf.no.args",
+};
+
+pub const ANONYMOUS_EXTENDS_SEALED: MessageKey = MessageKey {
+    code: "M3166",
+    merapi: "an anonymous class cannot extend a sealed class",
+    javac: "anonymous classes must not extend sealed classes",
+    ecj: "An anonymous class cannot extend a sealed class",
+    raw: "compiler.err.local.classes.cant.extend.sealed: (compiler.misc.anonymous)",
 };
 
 pub const TYPE_VARIABLE_AS_SUPERTYPE: MessageKey = MessageKey {
