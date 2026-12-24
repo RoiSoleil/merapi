@@ -1244,6 +1244,7 @@ struct Discover<'a> {
     args_first: bool,
     ecj: bool,
     defers_lints: bool,
+    raw: bool,
 }
 
 pub(crate) fn type_kind_name(kind: merapi_syntax::SyntaxKind) -> &'static str {
@@ -1307,6 +1308,18 @@ impl Discover<'_> {
                 }
             }
             NestKind::Top => self.pending[k].internal.replace('/', "."),
+        }
+    }
+
+    fn javac_inner_name(&self, k: usize) -> String {
+        if self.raw {
+            return self.javac_symbol_name(k);
+        }
+        let class = &self.classes[k];
+        let outer = class.outer.and_then(|o| o.checked_sub(self.base));
+        match outer.filter(|_| class.has_outer_this) {
+            Some(o) => format!("{}.{}", self.javac_inner_name(o), class.simple_name),
+            None => class.simple_name.to_string(),
         }
     }
 
@@ -1548,6 +1561,46 @@ impl Discover<'_> {
                     .arg(internal.replace(['/', '$'], "."))
                     .at(name_span),
             );
+        }
+        if !self.ecj && !duplicate && kind == NestKind::Member {
+            let current = self.classes.len() - 1;
+            let name = self.classes[current].simple_name;
+            let mut enclosing = outer.and_then(|o| o.checked_sub(self.base));
+            let mut clash = None;
+            while let Some(o) = enclosing {
+                let c = &self.classes[o];
+                if matches!(c.kind, NestKind::Local | NestKind::Anonymous) {
+                    clash = None;
+                    break;
+                }
+                if clash.is_none() && c.simple_name == name && c.node.kind != COMPILATION_UNIT {
+                    clash = Some(o);
+                }
+                enclosing = c.outer.and_then(|o| o.checked_sub(self.base));
+            }
+            if let Some(o) = clash {
+                let owner = self.classes[o].outer.and_then(|o| o.checked_sub(self.base));
+                let (kind, location) = match owner {
+                    Some(k) => (
+                        type_kind_name(self.classes[k].node.kind),
+                        self.javac_symbol_name(k),
+                    ),
+                    None => {
+                        let full = self.javac_symbol_name(o);
+                        let package = full.rsplit_once('.').map(|(p, _)| p.to_string());
+                        let unnamed = || "unnamed package".to_string();
+                        ("package", package.unwrap_or_else(unnamed))
+                    }
+                };
+                self.diagnostics.push(
+                    Diagnostic::error(messages::DUPLICATE_NESTED_TYPE)
+                        .arg(type_kind_name(self.classes[o].node.kind))
+                        .arg(self.javac_inner_name(o))
+                        .arg(kind)
+                        .arg(location)
+                        .at(name_span),
+                );
+            }
         }
         let body = if matches!(node.kind(), CLASS_BODY | COMPILATION_UNIT) {
             Some(node.clone())
@@ -1840,6 +1893,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             args_first: !options.ecj.active,
             ecj: options.ecj.active,
             defers_lints: options.defers_lints(),
+            raw: options.raw_diags,
         };
         let is_package_info = unit
             .path
@@ -5014,6 +5068,22 @@ impl Sources {
             (NestKind::Anonymous, Some(enclosing)) => Nesting::Anonymous { enclosing },
             _ => Nesting::TopLevel,
         }
+    }
+
+    pub(crate) fn enclosing_method_info(
+        &self,
+        model: &Model,
+        index: usize,
+    ) -> Option<merapi_model::MethodInfo> {
+        let class = &self.classes()[index];
+        let (outer, member) = (class.outer?, class.enclosing_member?);
+        let header = self.header(model, outer)?;
+        let mi = header
+            .methods
+            .iter()
+            .position(|m| *m == MethodSource::Declared { member })?;
+        let info = model.complete(self.classes()[outer].id).ok()?;
+        info.methods.get(mi).cloned()
     }
 
     pub fn enclosing_method(&self, model: &Model, index: usize) -> Option<EnclosingMethodInfo> {

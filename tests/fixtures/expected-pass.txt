@@ -997,6 +997,7 @@ errors/nested-call-stuck-lambda
 errors/nested-capture-in-arg
 errors/nested-capture-lambda
 errors/nested-class-location
+errors/nested-class-named-like-enclosing
 errors/nested-flow
 errors/nested-implicit-lambda-overload
 errors/nested-static-anon

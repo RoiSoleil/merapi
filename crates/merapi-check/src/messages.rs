@@ -1667,6 +1667,14 @@ pub const ANONYMOUS_EXTENDS_SEALED: MessageKey = MessageKey {
     raw: "compiler.err.local.classes.cant.extend.sealed: (compiler.misc.anonymous)",
 };
 
+pub const ALREADY_DEFINED_IN_INITIALIZER: MessageKey = MessageKey {
+    code: "M3167",
+    merapi: "{0} `{1}` is already defined in {2} of {3} `{4}`",
+    javac: "{0} {1} is already defined in {2} of {3} {4}",
+    ecj: "The nested type {1} cannot hide an enclosing type",
+    raw: "compiler.err.already.defined.in.clinit: {0:kind}, {1}, kindname.{5}.init, {3:kind}, {4}",
+};
+
 pub const ECJ_PRIMITIVE_BOUND: MessageKey = MessageKey {
     code: "M3168",
     merapi: "a type variable bound cannot be a primitive type",

@@ -3087,6 +3087,9 @@ pub fn attribute_with<'a>(
     } else if sources.classes()[index].kind == crate::enter::NestKind::Member {
         crate::hiding::check_member_enclosing_collision(&cx);
     }
+    if !sources.options.ecj.active {
+        diagnostics.extend(enclosing_name_clash(&cx, &class_node));
+    }
     let mut unit_flags = info.flags;
     if crate::enter::decl_deprecation(&class_node, decl_mods.as_ref()) != 0 {
         unit_flags = Flags(unit_flags.0 | Flags::DEPRECATED.0);
@@ -4408,4 +4411,90 @@ fn receiver_checks(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
         diags.extend(attr.diags);
     }
     diags
+}
+
+fn enclosing_name_clash(cx: &ClassCx<'_>, node: &SyntaxNode) -> Option<Diagnostic> {
+    use crate::enter::{NestKind, type_kind_name};
+    let classes = cx.sources.classes();
+    let class = &classes[cx.index];
+    if class.kind == NestKind::Anonymous {
+        return None;
+    }
+    let mut local = class.kind == NestKind::Local;
+    let mut clash = None;
+    let mut outer = class.outer;
+    while let Some(o) = outer {
+        let c = &classes[o];
+        local |= matches!(c.kind, NestKind::Local | NestKind::Anonymous);
+        if clash.is_none()
+            && c.kind != NestKind::Anonymous
+            && c.simple_name == class.simple_name
+            && c.node.kind != COMPILATION_UNIT
+        {
+            clash = Some(o);
+        }
+        outer = c.outer;
+    }
+    let o = clash.filter(|_| local)?;
+    let found = &classes[o];
+    let kind = type_kind_name(found.node.kind);
+    let shown = cx.types.class_display(found.id);
+    let at = node_span(cx.file, cx.sources.class_pos(cx.index), node);
+    let clash = |key, args: &[&str]| {
+        let d = Diagnostic::error(key).arg(kind).arg(shown.as_str());
+        args.iter().fold(d, |d, a| d.arg(*a)).at(at)
+    };
+    let key = messages::DUPLICATE_NESTED_TYPE;
+    let owner = match found.outer {
+        Some(owner) => owner,
+        None => {
+            let package = cx.model.package_name(cx.model.class_package(found.id));
+            let package = package.as_str().replace('/', ".");
+            let shown = match package.as_str() {
+                "" => "unnamed package",
+                name => name,
+            };
+            return Some(clash(key, &["package", shown]));
+        }
+    };
+    let owner_kind = type_kind_name(classes[owner].node.kind);
+    let owner_name = cx.types.class_symbol(classes[owner].id);
+    if found.kind != NestKind::Local {
+        return Some(clash(key, &[owner_kind, &owner_name]));
+    }
+    let Some(m) = cx.sources.enclosing_method_info(cx.model, o) else {
+        let initializer = cx.sources.class_node(o).and_then(|n| {
+            n.ancestors()
+                .find(|a| matches!(a.kind(), INITIALIZER | FIELD_DECL | CLASS_BODY))
+        });
+        let is_static = initializer.is_some_and(|i| {
+            i.children()
+                .find_map(ast::Modifiers::cast)
+                .is_some_and(|m| m.has(STATIC_KW))
+        });
+        let (init, raw) = match is_static {
+            true => ("static initializer", "static"),
+            false => ("instance initializer", "instance"),
+        };
+        return Some(clash(
+            messages::ALREADY_DEFINED_IN_INITIALIZER,
+            &[init, owner_kind, &owner_name, raw],
+        ));
+    };
+    let vars: Vec<Type> = m.type_params.iter().map(|v| Type::TypeVar(*v)).collect();
+    let params = cx.types.display_list(&m.params);
+    let params = crate::types::method_args(params, m.is_varargs());
+    let (kind, name) = match m.is_constructor() {
+        true => ("constructor", owner_name),
+        false => ("method", m.name.to_string()),
+    };
+    let prefix = match vars.is_empty() {
+        true => String::new(),
+        false => format!("<{}>", cx.types.display_list(&vars)),
+    };
+    let mut d = clash(key, &[kind, &format!("{prefix}{name}({params})")]);
+    let mut shown_types = vars;
+    shown_types.extend(m.params.iter().cloned());
+    d.where_clause = cx.types.where_clause(&shown_types);
+    Some(d)
 }
