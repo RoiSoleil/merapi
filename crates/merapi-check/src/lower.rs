@@ -501,13 +501,49 @@ impl Rewriter<'_> {
         Expr::new(ExprKind::Local(local), ty.clone(), pos)
     }
 
+    fn lambda_alias(
+        &mut self,
+        ctx: &Ctx<'_>,
+        frame: u32,
+        local: LocalId,
+        name: Symbol,
+        ty: &Type,
+        pos: TextSize,
+    ) -> Expr {
+        let found = self
+            .aliases
+            .iter()
+            .position(|a| a.frame == frame && a.local == local);
+        let k = found.unwrap_or_else(|| {
+            let saved = std::mem::replace(&mut self.in_lambda, 0);
+            let proxy = self.captured(ctx, frame, local, ty, pos);
+            self.in_lambda = saved;
+            self.aliases.push(Alias {
+                frame,
+                local,
+                name,
+                ty: ty.clone(),
+                proxy,
+            });
+            self.aliases.len() - 1
+        });
+        let id = LocalId(self.alias_base + k as u32);
+        Expr::new(ExprKind::Local(id), ty.clone(), pos)
+    }
+
     fn captured_args(&mut self, ctx: &Ctx<'_>, class: ClassId, pos: TextSize) -> Vec<Expr> {
         let Some(&d) = self.index.get(&class) else {
             return Vec::new();
         };
         let vars = self.captured[d].clone();
         vars.iter()
-            .map(|v| self.captured(ctx, v.frame, v.local, &v.ty, pos))
+            .map(|v| {
+                if self.in_lambda > 0 && v.frame != ctx.frame {
+                    self.lambda_alias(ctx, v.frame, v.local, v.var, &v.ty, pos)
+                } else {
+                    self.captured(ctx, v.frame, v.local, &v.ty, pos)
+                }
+            })
             .collect()
     }
 
@@ -1874,32 +1910,7 @@ impl Rewriter<'_> {
                 }
                 let (frame, local, name) = (*frame, *local, *name);
                 if self.in_lambda > 0 && frame != ctx.frame {
-                    let k = match self
-                        .aliases
-                        .iter()
-                        .position(|a| a.frame == frame && a.local == local)
-                    {
-                        Some(k) => k,
-                        None => {
-                            let saved = self.in_lambda;
-                            self.in_lambda = 0;
-                            let proxy = self.captured(ctx, frame, local, &e.ty, e.pos);
-                            self.in_lambda = saved;
-                            self.aliases.push(Alias {
-                                frame,
-                                local,
-                                name,
-                                ty: e.ty.clone(),
-                                proxy,
-                            });
-                            self.aliases.len() - 1
-                        }
-                    };
-                    *e = Expr::new(
-                        ExprKind::Local(LocalId(self.alias_base + k as u32)),
-                        e.ty.clone(),
-                        e.pos,
-                    );
+                    *e = self.lambda_alias(ctx, frame, local, name, &e.ty, e.pos);
                     return;
                 }
                 let constant = e.constant.take();
@@ -2433,6 +2444,7 @@ pub fn lower_nest(
             vars.push(CapturedVar {
                 frame: f.frame,
                 local: f.local,
+                var: f.name,
                 name,
                 field: MemberRef {
                     owner: units[c].class,

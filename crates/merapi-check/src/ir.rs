@@ -940,6 +940,7 @@ pub struct Nest {
 pub struct CapturedVar {
     pub frame: u32,
     pub local: LocalId,
+    pub var: Symbol,
     pub name: Symbol,
     pub ty: Type,
     pub field: MemberRef,
