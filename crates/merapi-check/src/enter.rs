@@ -9991,8 +9991,13 @@ impl TypeScope<'_> {
                             && !member_base
                             && (!annotation_static || sources.options.ecj.active)
                             && sources.has_outer_instance(self.model, c)
-                            && sources.generic_with_outers(idx)
-                            && self.enclosing_parameterized(c)
+                            && match sources.options.ecj.active {
+                                true => !sources.class_vars(idx).is_empty(),
+                                false => {
+                                    sources.generic_with_outers(idx)
+                                        && self.enclosing_parameterized(c)
+                                }
+                            }
                         {
                             STATIC_TYPE_ERROR.with(|e| e.set(Some(c)));
                         }

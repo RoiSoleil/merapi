@@ -7457,3 +7457,33 @@ class C<A, B extends Number, ZC extends Comparable<ZC>, D extends Enum<D>> { int
         )],
     );
 }
+
+#[test]
+fn inherited_inner_classes_in_static_context_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*;
+class Kao { class M { class N {} } class G<Z> { class H {} } static class St<Z> { class SI {} } }
+class C<K> extends Kao { static class X<K> extends G { X(Kao q) { q.super(); } X(Kao q, int i) { (i > 0 ? q : q).super(); } }  }
+"#,
+        &[(
+            3,
+            52,
+            r#"G"#,
+            r#"Cannot make a static reference to the non-static type G"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class Kbo { class M { class N {} } class G<Z> { class H {} } static class St<Z> { class SI {} } }
+class C<K> extends Kbo { static class X<K> extends M.N { X(Kbo.M q) { q.super(); } X(Kbo.M q, int i) { (i > 0 ? q : q).super(); } }  }
+"#,
+        &[(
+            3,
+            52,
+            r#"M"#,
+            r#"Cannot make a static reference to the non-static type M"#,
+        )],
+    );
+}
