@@ -10,6 +10,8 @@ enum Ctx {
     Basic { declared: Vec<LocalId> },
 }
 
+const TYPE_TEST_LINES_SINCE: u32 = 28;
+
 struct Tp<'a, 't> {
     types: &'a Types<'t>,
     locals: &'a mut Vec<LocalVar>,
@@ -260,8 +262,16 @@ impl<'a, 't> Tp<'a, 't> {
     }
 
     fn decorate_expr(&mut self, mut e: Expr, vars: Vec<LocalId>) -> Expr {
+        if vars.is_empty() {
+            return e;
+        }
+        let pos = if self.javac >= TYPE_TEST_LINES_SINCE {
+            e.start()
+        } else {
+            e.pos
+        };
+        self.last_pos = pos;
         for v in vars {
-            let pos = e.pos;
             let ty = e.ty.clone();
             let constant = e.constant.take();
             let mut l = Expr::new(
@@ -280,6 +290,9 @@ impl<'a, 't> Tp<'a, 't> {
 
     fn decorate_stmt(&mut self, s: Stmt, vars: Vec<LocalId>) -> Stmt {
         let mut decls = Vec::new();
+        if !vars.is_empty() {
+            self.last_pos = s.pos;
+        }
         for v in vars {
             let preserved = self.locals[v.index()].kind == VarKind::PreservedBinding;
             if preserved && let Some(Ctx::Fence { prepend }) = self.ctx.last_mut() {
@@ -414,6 +427,14 @@ impl<'a, 't> Tp<'a, 't> {
 
     fn expr(&mut self, e: &mut Expr) {
         match &mut e.kind {
+            ExprKind::Local(id)
+                if matches!(
+                    self.locals[id.index()].kind,
+                    VarKind::Binding | VarKind::PreservedBinding
+                ) =>
+            {
+                self.last_pos = e.pos;
+            }
             ExprKind::PatternTest { .. } => {
                 let pos = e.pos;
                 let ExprKind::PatternTest { expr, pattern } =
@@ -656,11 +677,16 @@ impl<'a, 't> Tp<'a, 't> {
             result = and(result, x);
         }
         let stmts = if fresh {
-            vec![decl(current, Some(value), pos)]
+            let decl_pos = if self.javac >= TYPE_TEST_LINES_SINCE {
+                self.last_pos
+            } else {
+                pos
+            };
+            vec![decl(current, Some(value), decl_pos)]
         } else {
             Vec::new()
         };
-        let let_expr = Expr::new(
+        let mut let_expr = Expr::new(
             ExprKind::Let {
                 stmts,
                 expr: Box::new(result),
@@ -668,6 +694,7 @@ impl<'a, 't> Tp<'a, 't> {
             bool_ty(),
             pos,
         );
+        let_expr.literal = self.javac >= TYPE_TEST_LINES_SINCE;
         self.last_pos = pos;
         let vars = self.pop_basic();
         self.decorate_expr(let_expr, vars)
@@ -681,6 +708,7 @@ impl<'a, 't> Tp<'a, 't> {
         if !self.already_declared(var) {
             self.declare_binding(var);
         }
+        self.last_pos = pos;
         let target = self.erase(&pattern.ty);
         let mut value = local(current, current_ty.clone(), pos);
         if let Type::Primitive(tp) = &target {
@@ -937,7 +965,8 @@ impl<'a, 't> Tp<'a, 't> {
             .is_some_and(|i| i.flags.contains(Flags::ENUM));
         let cases = std::mem::take(&mut sw.cases);
         let mut wcases: Vec<WCase> = Vec::with_capacity(cases.len());
-        for c in cases {
+        let n = cases.len();
+        for (k, mut c) in cases.into_iter().enumerate() {
             let mut labels = Vec::new();
             for (l, lpos) in c.pats {
                 let w = match l {
@@ -957,19 +986,6 @@ impl<'a, 't> Tp<'a, 't> {
             if c.is_default {
                 labels.push((WLabel::Default, c.pos));
             }
-            wcases.push(WCase {
-                labels,
-                guard: c.guard,
-                stmts: c.stmts,
-                rule: c.rule,
-                completes: c.completes,
-                pos: c.pos,
-                end: c.end,
-                nested: None,
-            });
-        }
-        let n = wcases.len();
-        for (k, c) in wcases.iter_mut().enumerate() {
             if c.rule || (k + 1 == n && c.completes) {
                 let bpos = match c.stmts.last() {
                     Some(Stmt {
@@ -983,7 +999,18 @@ impl<'a, 't> Tp<'a, 't> {
                     kind: StmtKind::Break(sw.target),
                     pos: bpos,
                 });
+                self.last_pos = bpos;
             }
+            wcases.push(WCase {
+                labels,
+                guard: c.guard,
+                stmts: c.stmts,
+                rule: c.rule,
+                completes: c.completes,
+                pos: c.pos,
+                end: c.end,
+                nested: None,
+            });
         }
         let _ = expression;
         self.lower_pattern(sw, wcases, seltype, enum_selector)
@@ -1224,6 +1251,7 @@ impl<'a, 't> Tp<'a, 't> {
                 };
                 let mut stmts = Vec::new();
                 for v in self.pop_basic() {
+                    self.last_pos = c.pos;
                     stmts.push(decl(v, None, c.pos));
                 }
                 stmts.push(iff);
@@ -1232,7 +1260,7 @@ impl<'a, 't> Tp<'a, 't> {
             } else {
                 self.case_stmts(&mut c);
             }
-            fixup_continue(&mut c.stmts, target, index, i + 1);
+            fixup_continue(&mut c.stmts, target, index, i + 1, self.last_pos);
             let mut labels = Vec::new();
             let mut is_default = false;
             for (l, lpos) in &c.labels {
@@ -1391,7 +1419,7 @@ impl<'a, 't> Tp<'a, 't> {
         let mut has_unconditional = false;
         let mut leading: Option<(Pattern, TextSize)> = None;
         let mut selector: Option<Expr> = None;
-        let mut pos = TextSize::from(0);
+        let pos = self.last_pos;
         for (k, mut a) in acc.into_iter().enumerate() {
             let Some((b, _, _)) = self.case_nesting(&a) else {
                 continue;
@@ -1405,7 +1433,6 @@ impl<'a, 't> Tp<'a, 't> {
             };
             if leading.is_none() {
                 leading = Some(((*p).clone(), lpos));
-                pos = a.pos;
             }
             let (first, rest) = match *g {
                 Guard::And(x, y) => (x, Some(*y)),
@@ -1431,9 +1458,9 @@ impl<'a, 't> Tp<'a, 't> {
             has_guard = rest.is_some() || a.guard.is_some();
             let label = WLabel::Pat(pattern, rest.map(Box::new));
             let labels = if has_unconditional {
-                vec![(WLabel::Null, lpos), (label, lpos)]
+                vec![(WLabel::Null, pos), (label, pos)]
             } else {
-                vec![(label, lpos)]
+                vec![(label, pos)]
             };
             nested.push(WCase {
                 labels,
@@ -1441,8 +1468,8 @@ impl<'a, 't> Tp<'a, 't> {
                 stmts: a.stmts,
                 rule: false,
                 completes: a.completes,
-                pos: a.pos,
-                end: a.end,
+                pos,
+                end: pos,
                 nested: None,
             });
         }
@@ -1699,14 +1726,13 @@ pub fn trans_patterns(types: &Types<'_>, unit: &mut ClassUnit, major: u16, javac
     }
 }
 
-fn fixup_continue(stmts: &mut [Stmt], target: TargetId, index: LocalId, value: i32) {
+fn fixup_continue(stmts: &mut [Stmt], target: TargetId, index: LocalId, value: i32, pos: TextSize) {
     for s in stmts.iter_mut() {
         if let StmtKind::Switch(sw) = &mut s.kind {
             for c in sw.cases.iter_mut() {
                 if c.stmts.len() == 1
                     && matches!(c.stmts[0].kind, StmtKind::Continue(t) if t == target)
                 {
-                    let pos = c.stmts[0].pos;
                     let assign = Expr::new(
                         ExprKind::Assign {
                             target: Box::new(local(index, int_ty(), pos)),
@@ -1723,13 +1749,13 @@ fn fixup_continue(stmts: &mut [Stmt], target: TargetId, index: LocalId, value: i
                         },
                     );
                 }
-                fixup_continue(&mut c.stmts, target, index, value);
+                fixup_continue(&mut c.stmts, target, index, value, pos);
             }
             continue;
         }
         for part in s.parts_mut() {
             if let PartMut::Stmt(st) = part {
-                fixup_continue(std::slice::from_mut(st), target, index, value);
+                fixup_continue(std::slice::from_mut(st), target, index, value, pos);
             }
         }
     }

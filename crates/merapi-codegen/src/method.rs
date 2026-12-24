@@ -1545,6 +1545,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.local_annos.sort_by_key(|e| (rank(e.4), e.7));
             }
         }
+        let lvt_present =
+            self.lvt_present && (self.opts.javac < NO_EMPTY_TABLES_SINCE || !self.lvt.is_empty());
         (
             PendingCode {
                 code: self.code,
@@ -1553,7 +1555,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 lvt: self.lvt,
                 lvtt: self.lvtt,
                 lvt_strings: self.lvt_strings,
-                lvt_present: self.lvt_present,
+                lvt_present,
                 vars: self.opts.vars,
                 local_annos: self.local_annos,
                 code_annos: self.code_annos,
@@ -2171,7 +2173,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 cond,
                 detail,
                 error_ctor,
-            } => self.gen_assert(cond, detail.as_ref(), error_ctor),
+            } => self.gen_assert(cond, detail.as_ref(), error_ctor, s.pos),
         }
     }
 
@@ -2488,6 +2490,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     return Cond::new(CondOp::Op(Opcode::Ifne));
                 }
                 self.resolve_pending();
+                if e.literal {
+                    self.stat_begin(e.pos);
+                }
                 let limit = self.open_scope();
                 for st in stmts {
                     self.gen_stmt(st);
@@ -3401,6 +3406,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             }
             ExprKind::Let { stmts, expr } => {
                 self.resolve_pending();
+                if e.literal {
+                    self.stat_begin(e.pos);
+                }
                 let limit = self.open_scope();
                 for st in stmts {
                     self.gen_stmt(st);
@@ -4230,6 +4238,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 }
 
+const NO_EMPTY_TABLES_SINCE: u32 = 28;
 const JOINED_BRANCH_TYPES_SINCE: u32 = 25;
 const MAX_INDY_CONCAT_ARG_SLOTS: usize = 200;
 const TAG_ARG: u16 = 1;

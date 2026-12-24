@@ -514,6 +514,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         cond: &'u Expr,
         detail: Option<&'u Expr>,
         ctor: &MemberRef,
+        pos: TextSize,
     ) {
         if cond.constant.as_ref().and_then(Const::as_bool) == Some(true) {
             return;
@@ -537,6 +538,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         let else_chain = self.jump_false(&c);
         if !c.is_false() {
             self.resolve(c.true_jumps);
+            self.stat_begin(pos);
             let label = self.here();
             let name = self.model.class_name(ctor.owner);
             let class = self.class_index(name);
@@ -545,7 +547,6 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             if let Some(d) = detail {
                 self.gen_expr(d);
             }
-            self.stat_begin(cond.pos);
             let i = self.member_ref(ctor, false);
             self.op_const(Opcode::Invokespecial, i, detail.iter().count() + 1, None);
             let vt = self.vt(&Type::class(ctor.owner));
