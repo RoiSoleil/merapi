@@ -1786,9 +1786,23 @@ impl Attr<'_, '_> {
                 .is_ok_and(|info| match info.nesting {
                     merapi_model::Nesting::Member { outer } => {
                         !self.types().type_params(outer).is_empty()
+                            && !self.parameterized_through(ct, outer)
                     }
                     _ => false,
                 })
+    }
+
+    fn parameterized_through(&self, ct: &ast::ClassType, outer: ClassId) -> bool {
+        let Some(q) = ct.qualifier() else {
+            return false;
+        };
+        let site = self
+            .scope
+            .resolve_type(&ast::Type::ClassType(q), &mut Vec::new());
+        let (Some(mt), Some(c)) = (self.types().mt, site.class_id()) else {
+            return false;
+        };
+        c != outer && !mt.is_raw(&site) && mt.as_super(&site, outer).is_some_and(|t| !mt.is_raw(&t))
     }
 
     fn qualified_by_type_var(&self, ct: &ast::ClassType) -> bool {
@@ -1965,7 +1979,8 @@ impl Attr<'_, '_> {
                         && (matches!(&c.outer, Some(Type::Class(o))
                             if o.args.is_empty()
                                 && !self.types().type_params(o.class).is_empty())
-                            || self.raw_qualified_inner(ct, c.class))
+                            || self.raw_qualified_inner(ct, c.class)
+                            || c.outer.is_none() && self.raw_simple_inner(ct, c.class))
                 });
                 if let Some(args) = ct.type_arguments() {
                     let args_raw = !(is_outer
@@ -2140,6 +2155,40 @@ impl Attr<'_, '_> {
             },
             _ => crate::enter::is_erroneous_type(self.model(), t),
         }
+    }
+
+    fn raw_simple_inner(&self, ct: &ast::ClassType, class: ClassId) -> bool {
+        use merapi_model::Nesting;
+        let model = self.model();
+        if self.syms().ecj
+            || ct.qualifier().is_some()
+            || !self.cx.sources.has_outer_instance(model, class)
+        {
+            return false;
+        }
+        let Ok(Nesting::Member { outer }) = model.complete(class).map(|i| i.nesting) else {
+            return false;
+        };
+        let Some(mt) = self
+            .types()
+            .mt
+            .filter(|_| !self.types().type_params(outer).is_empty())
+        else {
+            return false;
+        };
+        let mut current = self.cx.class;
+        for _ in 0..64 {
+            let this = crate::generics::TypeOps::this_type(self.types(), current);
+            if let Some(found) = mt.as_super(&this, outer) {
+                return mt.is_raw(&found);
+            }
+            current = match model.complete(current).map(|i| i.nesting) {
+                Ok(Nesting::Member { outer }) => outer,
+                Ok(Nesting::Local { enclosing } | Nesting::Anonymous { enclosing }) => enclosing,
+                _ => return true,
+            };
+        }
+        false
     }
 
     fn within_bounds(

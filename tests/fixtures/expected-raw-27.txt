@@ -172,6 +172,7 @@ basic/inherited-member-type-outer
 basic/inherited-member-type-owner
 basic/inherited-static-member-of-outer-class
 basic/inner-class-outer-while-entering
+basic/inner-classes-of-parameterized-supertypes
 basic/inner-classes-of-second-type-parameter
 basic/inner-outer-ctor-only
 basic/interface-constant-named-like-private-superclass-field
@@ -901,6 +902,7 @@ errors/import-on-demand-from-nested-class-binary
 errors/import-on-demand-from-nested-class-release8
 errors/import-unnamed-package-class
 errors/import-unqualified-name
+errors/imported-inner-class-arguments
 errors/improperly-formed-deep-param-missing
 errors/improperly-formed-types
 errors/inaccessible-inherited-field
