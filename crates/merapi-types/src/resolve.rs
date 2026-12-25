@@ -2799,9 +2799,8 @@ impl Types<'_> {
                         Some(b) => b,
                         None => {
                             self.ecj
-                                && k < actuals.len()
                                 && (self.ecj_primitive_lower_bound(ic, f1, f2, formals1, formals2)
-                                    || matches!(actuals[k], ArgType::Call(_))
+                                    || matches!(actuals.get(k), Some(ArgType::Call(_)))
                                         && f1.is_reference()
                                         && f2.is_primitive())
                                 || self.is_subtype_in(f1, f2, false, &ics)
@@ -3635,6 +3634,22 @@ impl Types<'_> {
                     self.most_specific(args, m, &best, site, sigs, candidates, phase)
                 };
             }
+            if self.ecj && phase.varargs() && applicable.len() > 2 {
+                let sig = |m| sigs[candidates.iter().position(|c| *c == m)?].as_ref();
+                let beats = |m, k| {
+                    let (Some(s1), Some(s2)) = (sig(m), sig(k)) else {
+                        return false;
+                    };
+                    m == k || self.signature_more_specific(args, s1, s2, phase)
+                };
+                let mut winners = applicable.iter().copied();
+                let mut next = || winners.find(|&m| applicable.iter().all(|&k| beats(m, k)));
+                match (next(), next()) {
+                    (Some(m), None) => best = Best::Found(m),
+                    (None, _) => best = Best::Ambiguous(applicable.clone()),
+                    _ => {}
+                }
+            }
             let merged = if phase.varargs() {
                 if !best.is_error() {
                     best
@@ -4049,15 +4064,17 @@ impl Types<'_> {
         if s2.tvars.is_empty() && crate::subst::align(s2.member_from(), &s2.to).0.is_empty() {
             let count = actuals.len();
             let ecj_varargs = self.ecj && phase.varargs() && s1.varargs && s2.varargs;
+            let others;
+            let mut formals2: &[Type] = s2.params.as_ref();
             if ecj_varargs {
-                let others =
-                    self.adjust_args(s2.params.as_ref(), s2.varargs, count + 1, phase.varargs());
+                others = self.adjust_args(formals2, true, count + 1, true);
                 if let (Some(s), Some(t)) = (formals1.get(count), others.get(count))
                     && !self.is_same_type(s, t)
                     && self.is_subtype(t, s)
                 {
                     return false;
                 }
+                formals2 = &others[..count.min(others.len())];
             }
             let formals1 = match ecj_varargs && formals1.len() > count {
                 true => &formals1[..count],
@@ -4069,8 +4086,8 @@ impl Types<'_> {
                 .arguments_acceptable(
                     &ic,
                     Args::MostSpecific(formals1, actuals),
-                    s2.params.as_ref(),
-                    s2.varargs,
+                    formals2,
+                    s2.varargs && !ecj_varargs,
                     phase,
                     DeferredMode::Speculative,
                     &mut nodes,

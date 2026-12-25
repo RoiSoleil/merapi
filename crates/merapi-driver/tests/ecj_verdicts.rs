@@ -12011,3 +12011,72 @@ interface Top<T> { } class Ct implements Top<String> { } class Cu extends Ct imp
         ],
     );
 }
+
+#[test]
+fn varargs_methods_without_variable_arguments_are_compared_like_ecj() {
+    check(
+        r#"import java.util.List;
+class C {
+ interface Run { void run() throws Throwable; }
+ static Object cut(Object a, int... i) { return null; }
+ static int[] cut(int[] a, int... i) { return null; }
+ static <T> T[] cut(T[] a, int... i) { return null; }
+ static <T> T cut(List<T> a, int... i) { return null; }
+ static byte max(byte... a) { return 0; }
+ static byte max(byte a, byte b, byte c) { return 0; }
+ static double max(double... a) { return 0; }
+ static short max(short... a) { return 0; }
+ static void call(Run r) { }
+ static void two(int... a) { }
+ static void two(String... a) { }
+ static <T> void two(T a, T b) { }
+ void m(int[] a, String[] s) {
+  int[] x = cut(a);
+  int[] y = cut(a, 1);
+  String[] z = cut(s);
+  call(C::max);
+  byte b = max();
+  two();
+ }
+}
+"#,
+        &[(22, "The method two(int[]) is ambiguous for the type C")],
+    );
+}
+
+#[test]
+fn varargs_methods_without_arguments_beat_all_the_others_like_ecj() {
+    check(
+        r#"import java.util.List;
+class C {
+ static <T extends Number> void f(T... p) { }
+ static void f(Integer... p) { }
+ static <T> void f(Comparable<T>... p) { }
+ static void g(int... p) { }
+ static <T> void g(T... p) { }
+ static void h(String a, long... p) { }
+ static <T> void h(String a, T... p) { }
+ static <T> void k(List<T>... p) { }
+ static void k(int... p) { }
+ static <T> void k(double... p) { }
+ void m() {
+  f();
+  g();
+  h("a");
+  k();
+ }
+}
+"#,
+        &[
+            (15, "The method g(int[]) is ambiguous for the type C"),
+            (
+                16,
+                "The method h(String, long[]) is ambiguous for the type C",
+            ),
+            (
+                17,
+                "The method k(List<Object>[]) is ambiguous for the type C",
+            ),
+        ],
+    );
+}
