@@ -1192,6 +1192,7 @@ fn attempt(
     let mut known: Option<FxHashMap<PathBuf, Option<FileId>>> = None;
     let mut implicit_diagnostics: Vec<Diagnostic> = Vec::new();
     let mut requested_classes: Vec<(merapi_span::Symbol, FileId, PathBuf)> = Vec::new();
+    let mut requested_keys: FxHashSet<(merapi_span::Symbol, FileId)> = FxHashSet::default();
     let mut bad_sources: FxHashMap<(merapi_model::ModuleId, merapi_span::Symbol), PathBuf> =
         FxHashMap::default();
     let mut discovery: Option<FxHashSet<FileId>> = None;
@@ -1217,6 +1218,7 @@ fn attempt(
             known = None;
             implicit_diagnostics.clear();
             requested_classes.clear();
+            requested_keys.clear();
             discovery = None;
             run_host = true;
             continue;
@@ -2067,9 +2069,7 @@ fn attempt(
             let key = canonical(&path);
             if let Some(entry) = known.get(&key) {
                 if let Some(file) = *entry
-                    && !requested_classes
-                        .iter()
-                        .any(|(n, f, _)| *n == name && *f == file)
+                    && requested_keys.insert((name, file))
                 {
                     requested_classes.push((name, file, path.clone()));
                 }
@@ -2092,6 +2092,7 @@ fn attempt(
             };
             files.push(file);
             known.insert(key.clone(), Some(file));
+            requested_keys.insert((name, file));
             requested_classes.push((name, file, path.clone()));
             if header_requests.contains(&key) && last_all_enter {
                 enter_phase.insert(file);

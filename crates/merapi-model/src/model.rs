@@ -262,7 +262,7 @@ pub struct Model {
     source_dirs: Vec<Arc<Directory>>,
     prefer_source: bool,
     known_file_names: FxHashSet<String>,
-    requested_sources: parking_lot::Mutex<Vec<(Symbol, PathBuf)>>,
+    requested_sources: RwLock<FxHashMap<Symbol, Vec<PathBuf>>>,
     owner_sources: parking_lot::Mutex<Vec<(Symbol, PathBuf)>>,
     unresolvable_sources: FxHashSet<Symbol>,
     bad_sources: parking_lot::RwLock<FxHashMap<(ModuleId, Symbol), PathBuf>>,
@@ -565,7 +565,7 @@ impl Model {
             source_dirs: Vec::new(),
             prefer_source: false,
             known_file_names: FxHashSet::default(),
-            requested_sources: parking_lot::Mutex::new(Vec::new()),
+            requested_sources: RwLock::new(FxHashMap::default()),
             owner_sources: parking_lot::Mutex::new(Vec::new()),
             unresolvable_sources: FxHashSet::default(),
             bad_sources: parking_lot::RwLock::new(FxHashMap::default()),
@@ -684,7 +684,12 @@ impl Model {
     }
 
     pub fn requested_sources(&self) -> Vec<(Symbol, PathBuf)> {
-        let mut out = self.requested_sources.lock().clone();
+        let mut out: Vec<(Symbol, PathBuf)> = self
+            .requested_sources
+            .read()
+            .iter()
+            .flat_map(|(name, paths)| paths.iter().map(|path| (*name, path.clone())))
+            .collect();
         out.extend(self.owner_sources.lock().iter().cloned());
         out.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.as_str().cmp(b.0.as_str())));
         out.dedup();
@@ -743,17 +748,12 @@ impl Model {
     }
 
     pub fn source_requested(&self, internal_name: &str) -> bool {
-        if !self.unresolvable_sources.is_empty()
-            && self
-                .unresolvable_sources
-                .contains(&Symbol::intern(internal_name))
-        {
+        let requested = self.requested_sources.read();
+        if requested.is_empty() {
             return false;
         }
-        self.requested_sources
-            .lock()
-            .iter()
-            .any(|(n, _)| n.as_str() == internal_name)
+        let name = Symbol::intern(internal_name);
+        !self.unresolvable_sources.contains(&name) && requested.contains_key(&name)
     }
 
     pub fn set_bad_sources(&self, bad: FxHashMap<(ModuleId, Symbol), PathBuf>) {
@@ -795,9 +795,10 @@ impl Model {
     }
 
     pub fn request_source(&self, name: Symbol, path: PathBuf) {
-        let mut requested = self.requested_sources.lock();
-        if !requested.iter().any(|(n, p)| *n == name && *p == path) {
-            requested.push((name, path));
+        let mut requested = self.requested_sources.write();
+        let paths = requested.entry(name).or_default();
+        if !paths.contains(&path) {
+            paths.push(path);
         }
     }
 
