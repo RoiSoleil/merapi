@@ -1,11 +1,11 @@
 use super::decls::{BodyCtx, BodyKind, ParamCtx, annotation, class_body, formal_parameters};
-use super::ident_or_error;
 use super::stmts::{block_named, par_expr, switch_block};
 use super::types::{
     EcjUnnamedLambda, ParensResult, analyze_parens, at_dims, class_type_rest, dims_opt,
     ecj_unnamed_lambda_scan, is_parameterized_type_prefix, parse_type, type_annotations,
     type_arguments,
 };
+use super::{ident_or_error, is_lax_ident};
 use crate::SyntaxKind::{self, *};
 use crate::literals::{self, FloatLiteralError, IntLiteralError};
 use crate::messages;
@@ -400,7 +400,10 @@ fn binary_op(p: &Parser<'_>) -> Option<(SyntaxKind, u8, u8)> {
 }
 
 fn binary(p: &mut Parser<'_>, min_prec: u8, ctx: Ctx) -> Option<CompletedMarker> {
-    let mut lhs = unary(p, ctx)?;
+    let mut lhs = match unary(p, ctx) {
+        None if !p.ecj => p.start().complete(p, ERROR),
+        operand => operand?,
+    };
     while let Some((kind, n, prec)) = binary_op(p) {
         if prec < min_prec {
             break;
@@ -712,7 +715,11 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
                 }
                 _ => {
                     p.error_here(messages::ILLEGAL_START_OF_EXPR);
-                    m.complete(p, ERROR)
+                    let cm = m.complete(p, ERROR);
+                    if !p.ecj {
+                        return Some(cm);
+                    }
+                    cm
                 }
             }
         }
@@ -806,9 +813,15 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
                 p.bump(VOID_KW);
                 let ty = m.complete(p, VOID_TYPE);
                 brackets_suffix(p, ty, type_allowed)
-            } else {
+            } else if p.ecj {
                 p.error_here(messages::ILLEGAL_START_OF_EXPR);
                 return None;
+            } else {
+                let range = p.current_range();
+                let m = p.start();
+                p.bump(VOID_KW);
+                p.push_error(range, messages::ILLEGAL_START_OF_EXPR, vec![]);
+                return Some(m.complete(p, ERROR));
             }
         }
         SWITCH_KW => {
@@ -826,6 +839,9 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
             return None;
         }
     };
+    if !p.ecj && cm.kind() == ERROR {
+        return Some(cm);
+    }
     let cm = term3_rest(p, cm);
     Some(postfix(p, cm))
 }
@@ -845,7 +861,9 @@ fn brackets_suffix(p: &mut Parser<'_>, ty: CompletedMarker, type_allowed: bool) 
         let m = ty.precede(p);
         let op = p.position();
         p.bump(DOT);
-        p.expect(CLASS_KW);
+        if !p.expect(CLASS_KW) && !p.ecj && is_lax_ident(p.current()) {
+            p.bump_any();
+        }
         return m.complete_op(p, CLASS_LITERAL, op);
     }
     if !p.at(COLON2) && !type_allowed {
@@ -999,6 +1017,10 @@ fn name_chain(p: &mut Parser<'_>, type_allowed: bool) -> CompletedMarker {
                         p.push_error(range, messages::ILLEGAL_START_OF_EXPR, vec![]);
                         return m.complete(p, FIELD_ACCESS);
                     }
+                    if !p.ecj && !p.at(L_PAREN) {
+                        p.error_here(messages::ILLEGAL_START_OF_EXPR);
+                        return m.complete(p, FIELD_ACCESS);
+                    }
                     if arg_list(p) {
                         return m.complete(p, METHOD_CALL);
                     }
@@ -1008,6 +1030,12 @@ fn name_chain(p: &mut Parser<'_>, type_allowed: bool) -> CompletedMarker {
                     let m = cm.precede(p);
                     p.bump(DOT);
                     return string_template(p, m);
+                }
+                AT if !p.ecj && !type_allowed => {
+                    let m = cm.precede(p);
+                    p.bump(DOT);
+                    ident_or_error(p);
+                    return m.complete(p, ERROR);
                 }
                 AT | IDENT | UNDERSCORE | ASSERT_KW | ENUM_KW => {
                     let m = cm.precede(p);
@@ -1023,7 +1051,11 @@ fn name_chain(p: &mut Parser<'_>, type_allowed: bool) -> CompletedMarker {
                     let op = p.position();
                     p.bump(DOT);
                     ident_or_error(p);
-                    return m.complete_op(p, FIELD_ACCESS, op);
+                    cm = m.complete_op(p, FIELD_ACCESS, op);
+                    if p.ecj {
+                        return cm;
+                    }
+                    chain.push(cm);
                 }
             },
             LT => {
@@ -1100,6 +1132,10 @@ fn ecj_diamond_reference(
 }
 
 fn type_continuation(p: &mut Parser<'_>, mut cm: CompletedMarker) -> CompletedMarker {
+    let key = match p.at(DOT) && !p.ecj {
+        true => messages::ILLEGAL_START_OF_TYPE,
+        false => messages::ILLEGAL_START_OF_EXPR,
+    };
     while p.at(DOT) {
         let m = cm.precede(p);
         p.bump(DOT);
@@ -1113,7 +1149,7 @@ fn type_continuation(p: &mut Parser<'_>, mut cm: CompletedMarker) -> CompletedMa
     let ty = dims_opt(p, cm);
     if !p.at(COLON2) {
         let range = p.current_range();
-        p.push_error(range, messages::ILLEGAL_START_OF_EXPR, vec![]);
+        p.push_error(range, key, vec![]);
     }
     ty
 }
@@ -1193,8 +1229,14 @@ fn term3_rest(p: &mut Parser<'_>, mut cm: CompletedMarker) -> CompletedMarker {
                     let m = cm.precede(p);
                     let op = p.position();
                     p.bump(DOT);
-                    ident_or_error(p);
+                    let named = ident_or_error(p);
+                    if !named && !p.ecj {
+                        p.eat(CLASS_KW);
+                    }
                     cm = m.complete_op(p, FIELD_ACCESS, op);
+                    if !named && !p.ecj && p.at(AT) {
+                        return cm;
+                    }
                     if p.at(L_PAREN) {
                         cm = call_from(p, cm);
                     }
@@ -1212,6 +1254,16 @@ fn term3_rest(p: &mut Parser<'_>, mut cm: CompletedMarker) -> CompletedMarker {
                     ident_or_error(p);
                 }
                 cm = m.complete(p, METHOD_REF);
+            }
+            AT if !p.ecj => {
+                let range = p.current_range();
+                let m = cm.precede(p);
+                super::types::type_annotations(p);
+                cm = m.complete(p, ERROR);
+                if !matches!(p.current(), L_BRACK | DOT | COLON2) {
+                    p.push_error(range, messages::ILLEGAL_START_OF_EXPR, vec![]);
+                    return cm;
+                }
             }
             _ => return cm,
         }
@@ -1467,7 +1519,7 @@ fn creator(p: &mut Parser<'_>) -> CompletedMarker {
         t.complete(p, PRIMITIVE_TYPE);
         return array_creator_rest(p, m);
     }
-    if !matches!(kind, IDENT | UNDERSCORE) {
+    if !matches!(kind, IDENT | UNDERSCORE) && p.ecj {
         p.error_expected(&[IDENT]);
         t.abandon(p);
         return m.complete(p, NEW_EXPR);
@@ -1515,6 +1567,13 @@ fn inner_creator(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
 }
 
 fn array_creator_rest(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
+    if !p.ecj && !p.at(L_BRACK) && !p.at(AT) {
+        p.expect(L_BRACK);
+        if !p.eat(R_BRACK) {
+            expr(p, Ctx::default());
+            p.expect(R_BRACK);
+        }
+    }
     if at_dims(p) {
         creation_dims(p);
         if p.at(L_BRACE) {
@@ -1562,6 +1621,11 @@ fn at_dim_expr_after_annotations(p: &Parser<'_>) -> bool {
 
 pub(crate) fn arg_list(p: &mut Parser<'_>) -> bool {
     let m = p.start();
+    if !p.ecj && !p.at(L_PAREN) {
+        p.error_expected_here(&[L_PAREN]);
+        m.complete(p, ARG_LIST);
+        return true;
+    }
     if !p.expect(L_PAREN) {
         m.complete(p, ARG_LIST);
         return true;
@@ -1615,7 +1679,7 @@ pub(crate) fn arg_list(p: &mut Parser<'_>) -> bool {
                 break;
             }
             comma_range = Some(p.prev_range());
-            if p.position() == start + 1 && p.at(R_PAREN) {
+            if p.ecj && p.position() == start + 1 && p.at(R_PAREN) {
                 break;
             }
         }
@@ -1674,11 +1738,7 @@ pub(crate) fn array_initializer(p: &mut Parser<'_>) {
             if p.at(R_BRACE) {
                 break;
             }
-            let start = p.position();
             variable_initializer(p);
-            if p.position() == start {
-                break;
-            }
         }
     }
     p.expect(R_BRACE);
@@ -1927,7 +1987,7 @@ pub(crate) fn element_value(p: &mut Parser<'_>) {
                     }
                     let start = p.position();
                     element_value(p);
-                    if p.position() == start {
+                    if p.ecj && p.position() == start {
                         break;
                     }
                 }

@@ -165,6 +165,7 @@ fn unannotated_type_in(p: &mut Parser<'_>, m: Marker) -> Option<CompletedMarker>
             p.bump_any();
             Some(m.complete(p, VOID_TYPE))
         }
+        ASSERT_KW | ENUM_KW if !p.ecj => Some(class_type_rest(p, m, false)),
         ASSERT_KW | ENUM_KW => {
             p.error_expected(&[IDENT]);
             p.bump_any();
@@ -179,7 +180,11 @@ fn unannotated_type_in(p: &mut Parser<'_>, m: Marker) -> Option<CompletedMarker>
 }
 
 pub(crate) fn class_type_rest(p: &mut Parser<'_>, m: Marker, diamond: bool) -> CompletedMarker {
-    p.bump_any();
+    if p.at(IDENT) || p.ecj {
+        p.bump_any();
+    } else {
+        ident_or_error(p);
+    }
     let mut fused = false;
     if p.at(LT) {
         fused = type_arguments_impl(p, false, diamond).kind() == ERROR;
@@ -188,7 +193,7 @@ pub(crate) fn class_type_rest(p: &mut Parser<'_>, m: Marker, diamond: bool) -> C
     if fused {
         cm.change_kind(p, ERROR);
     }
-    while p.at(DOT) && matches!(p.nth(1), IDENT | UNDERSCORE | AT) {
+    while p.at(DOT) && (!p.ecj || matches!(p.nth(1), IDENT | UNDERSCORE | AT)) {
         let m = cm.precede(p);
         p.bump(DOT);
         type_annotations(p);
@@ -346,6 +351,14 @@ fn type_argument(p: &mut Parser<'_>, allow_void: bool) {
         if p.at(EXTENDS_KW) || p.at(SUPER_KW) {
             p.bump_any();
             parse_type(p);
+        } else if !p.ecj && super::is_lax_ident(p.current()) {
+            let range = p.prev_range();
+            ident_or_error(p);
+            p.push_error(
+                range,
+                messages::EXPECTED3,
+                vec![">".into(), "extends".into(), "super".into()],
+            );
         }
         m.complete(p, WILDCARD_TYPE);
         return;
@@ -356,7 +369,10 @@ fn type_argument(p: &mut Parser<'_>, allow_void: bool) {
         return;
     }
     if let Some(ty) = unannotated_type_in(p, m) {
-        let ty = dims_opt(p, ty);
+        let ty = match p.ecj {
+            true => dims_opt(p, ty),
+            false => type_dims_opt(p, ty),
+        };
         let restricted = match (restricted, &ty) {
             (Some((name, release, range)), ty) if p.ecj && ty.kind() == ARRAY_TYPE => Some((
                 name,
@@ -379,7 +395,11 @@ pub(crate) fn type_parameters(p: &mut Parser<'_>) {
         }
     }
     if !p.eat(GT) {
-        p.error_expected(&[GT, COMMA]);
+        if p.ecj {
+            p.error_expected(&[GT, COMMA]);
+        } else {
+            p.error_expected(&[GT]);
+        }
     }
     m.complete(p, TYPE_PARAMETERS);
 }
