@@ -674,12 +674,30 @@ impl Attr<'_, '_> {
             .is_ok_and(|i| i.flags.contains(Flags::ANNOTATION))
     }
 
+    #[cold]
+    fn values_of_missing_annotation(&mut self, a: &ast::Annotation) {
+        for arg in a.args().iter().flat_map(|args| args.syntax().children()) {
+            let value = match arg.kind() {
+                ANNOTATION_PAIR => arg.children().last(),
+                _ => Some(arg),
+            };
+            if let Some(value) = value {
+                let _ = self.element_value(&Type::Error, &value);
+            }
+        }
+    }
+
     pub(crate) fn compound(
         &mut self,
         a: &ast::Annotation,
         expected: Option<ClassId>,
     ) -> Option<Compound> {
-        let ty = self.resolve_annotation_type(a)?;
+        let Some(ty) = self.resolve_annotation_type(a) else {
+            if !self.syms().ecj {
+                self.values_of_missing_annotation(a);
+            }
+            return None;
+        };
         let name_node = a.name().map(|n| n.syntax().clone());
         let name_at = match &name_node {
             Some(n) => self.span_at(start(n), n),
@@ -746,9 +764,15 @@ impl Attr<'_, '_> {
                 ok = false;
                 continue;
             };
-            let name_at = self.span_at(name_pos, arg);
+            let name_at = match elided && !self.syms().ecj {
+                true => self.attribute_span(arg),
+                false => self.span_at(name_pos, arg),
+            };
             let Some((element_ty, deprecated)) = self.annotation_element(ty, name, name_at) else {
                 ok = false;
+                if !self.syms().ecj {
+                    let _ = self.element_value(&Type::Error, &value);
+                }
                 continue;
             };
             if deprecated.intersects(Flags(Flags::DEPRECATED.0 | Flags::DEPRECATED_REMOVAL.0)) {
