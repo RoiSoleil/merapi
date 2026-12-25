@@ -8412,3 +8412,105 @@ class C<Q> { @Q int w; @Q static int y; <T> void m() { @T int d; } @String int s
         ],
     );
 }
+
+#[test]
+fn abstract_methods_chosen_with_the_target_type_like_ecj() {
+    exact(
+        "25",
+        r#"class C {
+ static class P { <Q extends Number> Q g(String s) { return null; } String g(Object s) { return "o"; } }
+ interface I { <Q extends Number> Q g(String s); String g(Object s); }
+ interface A { String h(String s); } interface B { <Q extends Number> Q h(String s); }
+ static abstract class ZC implements A, B { }
+ static <X> X id(X x) { return x; } static void st(String s) { }
+ void a(P p) { String s = p.g("a"); }
+ void b(I p) { String s = p.g("a"); }
+ void c(ZC p) { String s = id(p.h("a")); }
+ void d(ZC p) { st(p.h("a")); }
+ String e(ZC p) { return p.h("a"); }
+ void f(ZC p) { String s = true ? p.h("a") : ""; }
+ void g(ZC p) { String s = (p.h("a")); }
+ void h(ZC p) { String s; s = p.h("a"); }
+ void i(ZC p) { java.util.function.Supplier<String> s = () -> p.h("a"); }
+ void k(ZC p) { String s = "" + p.h("a"); }
+ void l(ZC p) { String s = (String) p.h("a"); }
+ void m(ZC p) { String[] s = { p.h("a") }; }
+ <Z extends A & B> void n(Z p) { String s = p.h("a"); }
+ void o(ZC p) { int s = p.h("a"); }
+ void q(ZC p) { CharSequence s = p.h("a"); }
+ void r(ZC p) { Thread s = p.h("a"); }
+ <Z extends B & A> String t(Z p) { return switch (1) { default -> p.h("a"); }; }
+}
+"#,
+        &[
+            (
+                7,
+                26,
+                r#"p.g("a")"#,
+                r#"Type mismatch: cannot convert from Number to String"#,
+            ),
+            (
+                8,
+                26,
+                r#"p.g("a")"#,
+                r#"Type mismatch: cannot convert from Number to String"#,
+            ),
+            (
+                9,
+                32,
+                r#"h"#,
+                r#"The method h(String) is ambiguous for the type C.ZC"#,
+            ),
+            (
+                10,
+                21,
+                r#"h"#,
+                r#"The method h(String) is ambiguous for the type C.ZC"#,
+            ),
+            (
+                16,
+                34,
+                r#"h"#,
+                r#"The method h(String) is ambiguous for the type C.ZC"#,
+            ),
+            (
+                17,
+                38,
+                r#"h"#,
+                r#"The method h(String) is ambiguous for the type C.ZC"#,
+            ),
+            (
+                20,
+                26,
+                r#"h"#,
+                r#"The method h(String) is ambiguous for the type C.ZC"#,
+            ),
+            (
+                21,
+                35,
+                r#"h"#,
+                r#"The method h(String) is ambiguous for the type C.ZC"#,
+            ),
+            (
+                22,
+                27,
+                r#"p.h("a")"#,
+                r#"Type mismatch: cannot convert from String to Thread"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class C { interface I0 { <Q> List<Q> g(String s); } interface I1<X> { X g(String s); } interface I2 { <Q> List<Q> g(String s); }
+static <Z extends I0&I1<List<String>>&I2> void u(Z c){ c.g("a").size(); }
+}
+"#,
+        &[(
+            3,
+            58,
+            r#"g"#,
+            r#"The method g(String) is ambiguous for the type Z"#,
+        )],
+    );
+}
