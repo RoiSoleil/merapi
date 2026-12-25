@@ -1454,7 +1454,7 @@ impl Attr<'_, '_> {
             }
         }
         if enum_static
-            && in_ctor
+            && (in_ctor && !self.syms().ecj || self.in_ctor)
             && !self.is_static
             && (f.class == self.cx.class || self.types().is_subclass(self.cx.class, f.class))
         {

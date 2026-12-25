@@ -1,0 +1,63 @@
+false
+----------
+1. ERROR in En.java (at line 2)
+	enum En { A, B { int q = s; { s = 3; int z = s; } int f() { return s; } }, C(2);
+	                         ^
+Cannot refer to the static enum field En.s within an initializer
+----------
+2. ERROR in En.java (at line 2)
+	enum En { A, B { int q = s; { s = 3; int z = s; } int f() { return s; } }, C(2);
+	                              ^
+Cannot refer to the static enum field En.s within an initializer
+----------
+3. ERROR in En.java (at line 2)
+	enum En { A, B { int q = s; { s = 3; int z = s; } int f() { return s; } }, C(2);
+	                                             ^
+Cannot refer to the static enum field En.s within an initializer
+----------
+4. ERROR in En.java (at line 4)
+	Supplier<Integer> f = () -> s; int g = s; int h = K; int i = L; int j = En.s;
+	                                       ^
+Cannot refer to the static enum field En.s within an initializer
+----------
+5. ERROR in En.java (at line 4)
+	Supplier<Integer> f = () -> s; int g = s; int h = K; int i = L; int j = En.s;
+	                                                             ^
+Cannot refer to the static enum field En.L within an initializer
+----------
+6. ERROR in En.java (at line 4)
+	Supplier<Integer> f = () -> s; int g = s; int h = K; int i = L; int j = En.s;
+	                                                                           ^
+Cannot refer to the static enum field En.s within an initializer
+----------
+7. ERROR in En.java (at line 5)
+	En() { this(1); } En(int x) { int y = s; s = 2; Runnable r = () -> s++; Object o = new Object() { int x = s; }; class Q { int w = s; } int u = En.t; }
+	                                      ^
+Cannot refer to the static enum field En.s within an initializer
+----------
+8. ERROR in En.java (at line 5)
+	En() { this(1); } En(int x) { int y = s; s = 2; Runnable r = () -> s++; Object o = new Object() { int x = s; }; class Q { int w = s; } int u = En.t; }
+	                                         ^
+Cannot refer to the static enum field En.s within an initializer
+----------
+9. ERROR in En.java (at line 5)
+	En() { this(1); } En(int x) { int y = s; s = 2; Runnable r = () -> s++; Object o = new Object() { int x = s; }; class Q { int w = s; } int u = En.t; }
+	                                                                                                                                                  ^
+Cannot refer to the static enum field En.t within an initializer
+----------
+10. ERROR in En.java (at line 6)
+	{ int y = s; Runnable r = () -> { int e = s; class W { { int u = s; } } }; } static { int o = s; } En a = A; En aa = En.B; int f() { return s; } }
+	          ^
+Cannot refer to the static enum field En.s within an initializer
+----------
+11. ERROR in En.java (at line 6)
+	{ int y = s; Runnable r = () -> { int e = s; class W { { int u = s; } } }; } static { int o = s; } En a = A; En aa = En.B; int f() { return s; } }
+	                                                                                                          ^
+Cannot refer to the static enum field En.A within an initializer
+----------
+12. ERROR in En.java (at line 6)
+	{ int y = s; Runnable r = () -> { int e = s; class W { { int u = s; } } }; } static { int o = s; } En a = A; En aa = En.B; int f() { return s; } }
+	                                                                                                                        ^
+Cannot refer to the static enum field En.B within an initializer
+----------
+12 problems (12 errors)
