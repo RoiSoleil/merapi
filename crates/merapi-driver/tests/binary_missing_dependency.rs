@@ -537,3 +537,36 @@ fn missing_enums_of_annotations_are_not_required() {
         }
     }
 }
+
+#[test]
+fn lambda_bodies_complete_missing_classes() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    write(root, "old/lib/Dep.java", "package lib; public class Dep {}");
+    write(
+        root,
+        "old/lib/W.java",
+        "package lib; public class W { public Dep d; public void w(Dep[] a) {} public void w(Dep a) {} public void x(Dep[] a) {} public void x(Object a) {} }",
+    );
+    let sources = ["old/lib/W.java", "old/lib/Dep.java"];
+    let library = run(javac(&jdk).args(["-d", "lib"]).args(sources), root);
+    assert!(library.status.success(), "{}", stderr(&library));
+    std::fs::remove_file(root.join("lib/lib/Dep.class")).unwrap();
+    for (i, body) in ["Runnable r = () -> (w.d);", "Runnable r = () -> w.d;"]
+        .into_iter()
+        .enumerate()
+    {
+        let name = format!("Q{i}.java");
+        let text = format!("class Q{i} {{ void m(lib.W w, byte[] b, String[] s) {{ {body} }} }}");
+        write(root, &name, &text);
+        let options = ["-cp", "lib", "-d", "out", &name];
+        let expected = run(javac(&jdk).args(options), root);
+        let actual = run(merapi(&jdk).args(options), root);
+        assert_eq!(stderr(&actual), stderr(&expected), "{body}");
+        assert_eq!(actual.status.success(), expected.status.success(), "{body}");
+    }
+}

@@ -1172,8 +1172,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                     StmtKind::Return(Some(v))
                 }
             } else if matches!(ret, Type::Void) {
+                let from = self.diags.len();
                 let v = self.expr(&e);
-                if !expr_stmt {
+                let missing = self
+                    .diags
+                    .iter()
+                    .skip(from)
+                    .any(|d| !self.syms().ecj && d.key == messages::CANT_ACCESS_MISSING_OUTER);
+                if !expr_stmt && !missing {
                     let at = self.span_of(e.syntax());
                     self.functional_error(
                         at,
