@@ -1620,7 +1620,7 @@ impl<'a, 't> Tp<'a, 't> {
                     Type::Primitive(pr) if self.major < 67 => self.types.syms.boxed(*pr),
                     t => t.clone(),
                 };
-                let t = if self.subtype(seltype, &principal) {
+                let t = if !principal.is_primitive() && self.subtype(seltype, &principal) {
                     seltype.clone()
                 } else {
                     principal
