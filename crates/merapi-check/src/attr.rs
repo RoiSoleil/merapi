@@ -657,6 +657,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             return;
         }
         let mut caps = self.types().take_capture_where();
+        if !args.iter().any(|a| a.contains("CAP#")) && !where_.contains("CAP#") {
+            caps.clear();
+        }
         caps.insert_str(0, where_);
         if self.constant_only {
             return;
@@ -1688,7 +1691,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let broken = self.cx.sources.options.ecj.active
                     && r.syntax().children().any(|c| c.kind() == ERROR);
                 if !broken {
-                    self.error(messages::MISSING_RETURN_VALUE, at, &[self.display(&ty)]);
+                    let args = [self.display(&ty)];
+                    let hidden = self.where_clause(std::slice::from_ref(&ty));
+                    self.error_where(messages::MISSING_RETURN_VALUE, at, &args, &hidden);
                 }
                 StmtKind::Return(None)
             }

@@ -102,6 +102,14 @@ impl Attr<'_, '_> {
             .unwrap_or_else(|| (Vec::new(), cand.params.to_vec()))
     }
 
+    fn hidden_return(&self, cand: &Cand) -> String {
+        let method = cand.method.and_then(|m| self.model().method(m));
+        match method.filter(|m| !m.is_constructor()) {
+            Some(m) => self.types().hidden(std::slice::from_ref(&m.ret)),
+            None => String::new(),
+        }
+    }
+
     pub fn method_desc(&self, cand: &Cand) -> (String, Vec<Type>) {
         let (tvars, params) = self.declared_signature(cand);
         let declared = self.types().display_list(&params);
@@ -115,7 +123,18 @@ impl Attr<'_, '_> {
         } else {
             format!("<{}>", self.types().display_list(&tvars))
         };
-        (format!("{prefix}{name}({declared})"), params)
+        let ret = self.hidden_return(cand);
+        (format!("{prefix}{name}({declared}){ret}"), params)
+    }
+
+    pub(crate) fn member_params(&self, cand: &Cand) -> Vec<Type> {
+        let explicit = self.cx.explicit_params.borrow();
+        let generic = explicit
+            .iter()
+            .find(|(params, _)| std::sync::Arc::ptr_eq(params, &cand.params))
+            .map(|(_, member)| member)
+            .or(cand.unerased_params.as_ref().filter(|_| cand.infer));
+        generic.unwrap_or(&cand.params).to_vec()
     }
 
     pub(crate) fn member_desc(&self, cand: &Cand) -> (String, Vec<Type>) {
@@ -143,7 +162,11 @@ impl Attr<'_, '_> {
             self.types().display_list(&params)
         };
         let shown = crate::types::method_args(shown, cand.varargs);
-        (format!("{prefix}{name}({shown})"), params)
+        let ret = match cand.name.as_str() {
+            "<init>" => String::new(),
+            _ => self.types().hidden(std::slice::from_ref(&cand.ret)),
+        };
+        (format!("{prefix}{name}({shown}){ret}"), params)
     }
 
     pub fn numbered<R>(&self, tys: &[Type], f: impl FnOnce() -> R) -> R {
@@ -240,6 +263,7 @@ impl Attr<'_, '_> {
             } else {
                 self.span_at(crate::attr::pref(node), node)
             };
+            let before = self.diags.len();
             self.warn_unchecked_call(cand, &raw, at);
         }
     }
@@ -1225,6 +1249,13 @@ impl Attr<'_, '_> {
             )
         });
         self.warn("rawtypes", messages::RAW_CLASS_USE, at, &[shown, generic]);
+    }
+
+    pub(crate) fn shown_where_clause(&self, tys: &[Type]) -> String {
+        if self.syms().names {
+            return String::new();
+        }
+        self.where_clause(tys)
     }
 
     pub fn where_clause(&self, tys: &[Type]) -> String {

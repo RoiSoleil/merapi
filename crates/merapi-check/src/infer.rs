@@ -540,7 +540,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             format!(
                 "{}{}",
                 self.diamond_wrapped_detail(detail, class, 4),
-                self.where_clause(&tvars)
+                self.shown_where_clause(&tvars)
             )
         });
         let at = self.diamond_span(&ct);
@@ -870,7 +870,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         {
             return false;
         }
-        let (_, params) = self.member_desc(c);
+        let params = self.member_params(c);
         if self.compressed_diamond(cargs, detail, &params, c.varargs) {
             return true;
         }
@@ -1944,7 +1944,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 ),
                 None => reason,
             };
-            format!("{reason}{}", self.where_clause(&tvars))
+            format!("{reason}{}", self.shown_where_clause(&tvars))
         });
         let at = diamond_at.unwrap_or(call_at);
         self.error(messages::PROB_FOUND_REQ, at, &[msg]);
@@ -2724,7 +2724,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         format!(
                             "{}{}",
                             self.check_error_message_diamond(cargs, e),
-                            self.where_clause(&tvars)
+                            self.shown_where_clause(&tvars)
                         )
                     });
                     self.error(messages::CANT_APPLY_DIAMOND_1, at, &[shown, reason]);
@@ -2838,7 +2838,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let (_, declared) = self.method_desc(c);
                 if ctor { c.params.to_vec() } else { declared }
             } else {
-                self.member_desc(c).1
+                self.member_params(c)
             };
             if let Some(detail) = Self::arg_detail(e)
                 && self.compressed_diamond(cargs, detail, &params, c.varargs)

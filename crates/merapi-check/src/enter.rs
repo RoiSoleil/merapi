@@ -12161,6 +12161,23 @@ impl TypeScope<'_> {
     pub fn type_found_req(&self, found: &Type, required: &str, node: &SyntaxNode) -> Diagnostic {
         let types = Types::new(self.model, &self.sources.syms);
         let shown = match found {
+            Type::TypeVar(v) if self.sources.syms.names => {
+                let of_class = self.sources.class_index(v.class).is_some_and(|i| {
+                    self.sources
+                        .class_vars(i)
+                        .iter()
+                        .any(|(_, declared)| declared == v)
+                });
+                let attributed = match of_class {
+                    true => !self.header,
+                    false => self.model.is_completed(v.class),
+                };
+                let shown = match attributed {
+                    true => types.display(found),
+                    false => types.unattributed_type_var(*v),
+                };
+                format!("type parameter {shown}")
+            }
             Type::TypeVar(v) => match self.vars.iter().find(|(_, id, _)| id == v) {
                 Some((name, _, _)) => format!("type parameter {name}"),
                 None => format!("type parameter {}", types.display(found)),

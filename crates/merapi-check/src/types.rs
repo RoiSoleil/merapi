@@ -618,13 +618,13 @@ impl<'a> Types<'a> {
             },
             Type::Captured(c) if c.is_fresh() => out.push_str(&ty.display(self.model)),
             Type::Captured(c) => {
-                let n = CAPTURES.with(|caps| {
+                let (n, seen) = CAPTURES.with(|caps| {
                     let mut caps = caps.borrow_mut();
                     match caps.iter().position(|x| x.id() == c.id()) {
-                        Some(i) => i + 1,
+                        Some(i) => (i + 1, true),
                         None => {
                             caps.push(c.clone());
-                            caps.len()
+                            (caps.len(), false)
                         }
                     }
                 });
@@ -636,6 +636,11 @@ impl<'a> Types<'a> {
                     );
                 } else {
                     out.push_str(&format!("CAP#{n}"));
+                    if !seen {
+                        let wildcard = Type::Wildcard(std::sync::Arc::new(c.wildcard.clone()));
+                        let parts = [wildcard, c.lower.clone(), c.upper().clone()];
+                        out.push_str(&self.hidden(&parts));
+                    }
                 }
             }
             Type::Intersection(i) if self.syms.names => {
@@ -663,6 +668,38 @@ impl<'a> Types<'a> {
             },
             _ => out.push_str(&ty.display(self.model)),
         }
+    }
+
+    fn declared_type_var(&self, v: merapi_model::TypeVarId) -> Option<(usize, u32)> {
+        let info = self.model.type_var_info(v)?;
+        let declared: &[merapi_model::TypeVarId] = match info.owner {
+            merapi_model::TypeVarOwner::Class(c) => {
+                self.model.complete(c).map_or(&[], |i| &i.type_params)
+            }
+            merapi_model::TypeVarOwner::Method(m) => {
+                self.model.method(m).map_or(&[], |i| &i.type_params)
+            }
+        };
+        if declared.contains(&v) {
+            return None;
+        }
+        let same = |d: &&merapi_model::TypeVarId| {
+            self.model
+                .type_var_info(**d)
+                .is_some_and(|i| i.name == info.name)
+        };
+        let origin = declared.iter().find(same)?;
+        Some((origin.class.index(), origin.index))
+    }
+
+    pub fn unattributed_type_var(&self, v: merapi_model::TypeVarId) -> String {
+        let mut out = String::new();
+        if self.syms.names {
+            merapi_diag::names::mark_unattributed_type_var(&mut out, v.class.index(), v.index);
+        } else {
+            out.push_str(&self.display(&Type::TypeVar(v)));
+        }
+        out
     }
 
     pub fn hidden(&self, tys: &[Type]) -> String {
@@ -1101,6 +1138,7 @@ impl merapi_diag::names::Resolve for Types<'_> {
             return merapi_diag::names::TypeVar {
                 name: String::new(),
                 clause: None,
+                origin: None,
             };
         }
         let v = merapi_model::TypeVarId {
@@ -1144,14 +1182,25 @@ impl merapi_diag::names::Resolve for Types<'_> {
                     }
                 }
                 let bounds: Vec<Type> = info.bounds().cloned().collect();
-                let bounds = if bounds.is_empty() {
+                let erroneous = bounds.first().is_some_and(|b| match b {
+                    Type::Error => true,
+                    Type::Class(c) => crate::enter::is_unresolved_class(self.model, c.class),
+                    _ => false,
+                });
+                let bounds = if erroneous {
+                    String::new()
+                } else if bounds.is_empty() {
                     self.display(&self.syms.object_type())
                 } else {
                     self.display_list(&bounds)
                 };
                 [owner, hidden, bounds]
             });
-        merapi_diag::names::TypeVar { name, clause }
+        merapi_diag::names::TypeVar {
+            name,
+            clause,
+            origin: self.declared_type_var(v),
+        }
     }
 }
 

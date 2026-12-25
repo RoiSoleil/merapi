@@ -33,6 +33,7 @@ impl Form {
 pub struct TypeVar {
     pub name: String,
     pub clause: Option<[String; 3]>,
+    pub origin: Option<(usize, u32)>,
 }
 
 pub trait Resolve {
@@ -54,6 +55,12 @@ pub fn mark_type_var(out: &mut String, class: usize, index: u32) {
     out.push('.');
     out.push_str(&index.to_string());
     out.push(CLOSE);
+}
+
+pub fn mark_unattributed_type_var(out: &mut String, class: usize, index: u32) {
+    let at = out.len() + OPEN.len_utf8();
+    mark_type_var(out, class, index);
+    out.replace_range(at..=at, "E");
 }
 
 pub fn open_hidden(out: &mut String) {
@@ -96,6 +103,8 @@ enum Node {
     Var {
         id: (usize, u32),
         name: String,
+        source: (usize, u32),
+        attributed: bool,
     },
     Intersection {
         raw: String,
@@ -171,13 +180,16 @@ impl Parser<'_, '_> {
         }
         self.at += end;
         self.close();
-        if tag == 'V' {
+        if tag == 'V' || tag == 'E' {
             let (class, index) = id.split_once('.')?;
-            let id = (class.parse().ok()?, index.parse().ok()?);
-            let name = self
-                .resolve
-                .map_or_else(|| "?".to_string(), |r| r.type_var(id.0, id.1, false).name);
-            return Some(Node::Var { id, name });
+            let source = (class.parse().ok()?, index.parse().ok()?);
+            let var = self.resolve.map(|r| r.type_var(source.0, source.1, false));
+            return Some(Node::Var {
+                id: var.as_ref().and_then(|v| v.origin).unwrap_or(source),
+                name: var.map_or_else(|| "?".to_string(), |v| v.name),
+                source,
+                attributed: tag == 'V',
+            });
         }
         let form = Form::of(tag)?;
         let (qualified, simple) = match self.resolve {
@@ -215,6 +227,20 @@ fn key(simple: &str) -> &str {
     simple.rsplit('.').next().unwrap_or(simple)
 }
 
+fn unattributed([owner, hidden, bounds]: &mut [String; 3]) {
+    let method = owner.split_once(" <").and_then(|(kind, rest)| {
+        let name = rest.split_once('(')?.0.rsplit_once('>')?.1;
+        Some(format!("{kind} {name}"))
+    });
+    match method {
+        Some(method) => {
+            *owner = method;
+            hidden.clear();
+        }
+        None => bounds.clear(),
+    }
+}
+
 type VarEntry = ((usize, u32), String, [Vec<Node>; 3]);
 
 struct Clauses<'r> {
@@ -249,17 +275,26 @@ impl Clauses<'_> {
                 Node::Class {
                     qualified, simple, ..
                 } => self.usage(simple, qualified),
-                Node::Var { id, name } => {
+                Node::Var {
+                    id,
+                    name,
+                    source,
+                    attributed,
+                } => {
                     if self.vars.iter().any(|(i, ..)| i == id) {
                         continue;
                     }
                     self.usage(name, "");
-                    let Some(info) = self.resolve.map(|r| r.type_var(id.0, id.1, true)) else {
+                    let Some(info) = self.resolve.map(|r| r.type_var(source.0, source.1, true))
+                    else {
                         continue;
                     };
-                    let Some(clause) = info.clause else {
+                    let Some(mut clause) = info.clause else {
                         continue;
                     };
+                    if !attributed {
+                        unattributed(&mut clause);
+                    }
                     let parts = clause.map(|c| parse(&c, self.resolve));
                     let index = self.vars.len();
                     self.vars.push((*id, info.name, parts));
@@ -311,7 +346,7 @@ impl Clauses<'_> {
                 }
                 Node::Class { .. } | Node::Hidden(_) => {}
                 Node::Seq(nodes) => self.render(nodes, out),
-                Node::Var { id, name } => self.var_name(*id, name, out),
+                Node::Var { id, name, .. } => self.var_name(*id, name, out),
                 Node::Intersection { raw, .. } => {
                     let index = self
                         .intersections
@@ -348,8 +383,10 @@ impl Clauses<'_> {
         for ((_, _, [owner, _, bounds]), name) in self.vars.iter().zip(&names) {
             out.push_str("\n    ");
             out.push_str(name);
-            out.push_str(" extends ");
-            self.render(bounds, out);
+            if !bounds.is_empty() {
+                out.push_str(" extends ");
+                self.render(bounds, out);
+            }
             out.push_str(" declared in ");
             self.render(owner, out);
         }
@@ -414,7 +451,7 @@ pub fn render(
     tail: &str,
     resolve: Option<&dyn Resolve>,
 ) -> Option<String> {
-    if !message.contains(OPEN) && !tail.contains(OPEN) {
+    if !message.contains(OPEN) && !tail.contains(OPEN) && !args.iter().any(|a| a.contains(OPEN)) {
         return None;
     }
     let body = parse(message, resolve);
@@ -521,6 +558,7 @@ mod tests {
             TypeVar {
                 name: "T".to_string(),
                 clause: Some([owner, String::new(), bounds]),
+                origin: None,
             }
         }
     }

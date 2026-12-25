@@ -400,7 +400,7 @@ pub const MISSING_RETURN_VALUE: MessageKey = MessageKey {
     merapi: "missing return value in a method returning `{0}`",
     javac: "incompatible types: missing return value",
     ecj: "This method must return a result of type {0}",
-    raw: "compiler.err.prob.found.req: (compiler.misc.missing.ret.val)",
+    raw: "compiler.err.prob.found.req: (compiler.misc.missing.ret.val: {0})",
 };
 
 pub const VOID_NOT_ALLOWED: MessageKey = MessageKey {

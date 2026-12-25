@@ -4766,7 +4766,7 @@ impl Attr<'_, '_> {
             let owner_ty = self.types().this_type(owner);
             let params = match ecj {
                 true => c.params.to_vec(),
-                false => self.member_desc(c).1,
+                false => self.member_params(c),
             };
             let mut numbered_tys = params.clone();
             numbered_tys.push(owner_ty.clone());
@@ -5022,7 +5022,8 @@ impl Attr<'_, '_> {
                 params.push_str("...");
             }
             let tvars = crate::check::type_params_prefix(types, &m.type_params);
-            format!("{kind} {tvars}{shown}({params})")
+            let ret = types.hidden(std::slice::from_ref(&m.ret));
+            format!("{kind} {tvars}{shown}({params}){ret}")
         };
         let first = describe(a);
         let second = describe(b);
