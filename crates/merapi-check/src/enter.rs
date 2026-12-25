@@ -327,6 +327,7 @@ pub struct FileScope {
     pub diagnostics: Vec<Diagnostic>,
     pub unobservable_packages: Vec<Diagnostic>,
     pub uses_preview: bool,
+    found: parking_lot::RwLock<FxHashMap<Symbol, (u32, ClassId)>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10090,6 +10091,14 @@ impl TypeScope<'_> {
             }
             return Lookup::Found(c);
         }
+        let definitions = self.model.definitions();
+        let tracked = self.model.completion_reads_tracked();
+        if !tracked
+            && let Some(&(at, c)) = scope.found.read().get(&sym)
+            && at == definitions
+        {
+            return Lookup::Found(c);
+        }
         if self.sources.options.javac >= 27 && scope.erroneous.contains(&sym)
             || scope.rejected.iter().any(|(n, _)| *n == sym)
         {
@@ -10118,6 +10127,16 @@ impl TypeScope<'_> {
                 _ => {}
             }
         }
+        let stable = !self.sources.options.record_uses
+            && !name.contains('$')
+            && !scope.static_by_name.contains_key(&sym)
+            && !tracked;
+        let remember = |c: ClassId| {
+            if stable {
+                scope.found.write().insert(sym, (definitions, c));
+            }
+            Lookup::Found(c)
+        };
         let package = self.sources.files[self.file_index].package;
         let mut internal = LookupBuf::take();
         internal.clear();
@@ -10133,7 +10152,7 @@ impl TypeScope<'_> {
         internal.push_str(name);
         let find = |internal: &str| self.sources.find(self.model, self.file_index, internal);
         if let Some(c) = find(&internal).filter(|&c| !self.javac_flat_name_rejected(c, name)) {
-            return Lookup::Found(c);
+            return remember(c);
         }
         let module = self.sources.files[self.file_index].module;
         if self.model.source_requested(&internal) {
@@ -10151,8 +10170,10 @@ impl TypeScope<'_> {
                 .import_accessible(self.model, *c, package, module)
         };
         let mut found: Option<ClassId> = None;
+        let mut packages_only = true;
         for &(is_static, i) in &scope.star_order {
             let candidate = if is_static {
+                packages_only = false;
                 match self.static_imported_type(scope.static_on_demand[i], sym) {
                     MemberType::Ambiguous(a, b) => return Self::ambiguous_import(a, b, node),
                     MemberType::Found(c) if self.sources.static_member_type(self.model, c) => {
@@ -10163,17 +10184,19 @@ impl TypeScope<'_> {
             } else {
                 let p = &scope.on_demand[i];
                 match find(p.as_str()) {
-                    Some(owner) => self
-                        .sources
-                        .find_member_type(self.model, owner, name)
-                        .filter(|&c| {
-                            self.model
-                                .class_name(c)
-                                .as_str()
-                                .strip_prefix(self.model.class_name(owner).as_str())
-                                .and_then(|rest| rest.strip_prefix('$'))
-                                == Some(name)
-                        }),
+                    Some(owner) => {
+                        packages_only = false;
+                        self.sources
+                            .find_member_type(self.model, owner, name)
+                            .filter(|&c| {
+                                self.model
+                                    .class_name(c)
+                                    .as_str()
+                                    .strip_prefix(self.model.class_name(owner).as_str())
+                                    .and_then(|rest| rest.strip_prefix('$'))
+                                    == Some(name)
+                            })
+                    }
                     None => find_in_package(p.as_str()),
                 }
             };
@@ -10215,6 +10238,7 @@ impl TypeScope<'_> {
             }
         }
         match found {
+            Some(c) if packages_only => remember(c),
             Some(c) => Lookup::Found(c),
             None => Lookup::NotFound,
         }

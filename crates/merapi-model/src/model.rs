@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use merapi_jimage::Platform;
@@ -250,6 +250,7 @@ pub struct Model {
     synthetic_type_vars: AppendVec<OnceLock<TypeVarInfo>>,
     class_ids: RwLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
     class_refs: RwLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
+    definitions: AtomicU32,
     object: OnceLock<ClassId>,
     source_dirs: Vec<Arc<Directory>>,
     prefer_source: bool,
@@ -551,6 +552,7 @@ impl Model {
             synthetic_type_vars: AppendVec::new(),
             class_ids: RwLock::new(FxHashMap::default()),
             class_refs: RwLock::new(FxHashMap::default()),
+            definitions: AtomicU32::new(0),
             object: OnceLock::new(),
             source_dirs: Vec::new(),
             prefer_source: false,
@@ -3387,6 +3389,7 @@ impl Model {
         {
             return Err(already());
         }
+        self.definitions.fetch_add(1, Ordering::Release);
         if !entry.located_info.get().is_some_and(Result::is_ok) {
             entry.defined.set(source).map_err(|_| already())?;
             return Ok(id);
@@ -3399,6 +3402,10 @@ impl Model {
             .map_err(|_| already())?;
         self.class_refs.write().retain(|_, found| *found != id);
         Ok(fresh)
+    }
+
+    pub fn definitions(&self) -> u32 {
+        self.definitions.load(Ordering::Acquire)
     }
 
     pub fn find_class(&self, from: ModuleId, internal_name: &str) -> Option<ClassId> {
