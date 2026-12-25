@@ -197,6 +197,7 @@ fn merge_guard(left: Guard, right: Guard) -> Guard {
 }
 
 enum WLabel {
+    Boolean(bool),
     Const(Const),
     Enum { class: ClassId, name: Symbol },
     Null,
@@ -1001,6 +1002,9 @@ impl<'a, 't> Tp<'a, 't> {
             let mut labels = Vec::new();
             for (l, lpos) in c.pats {
                 let w = match l {
+                    CaseLabel::Const(Const::Int(v), Type::Primitive(PrimitiveType::Boolean)) => {
+                        WLabel::Boolean(v != 0)
+                    }
                     CaseLabel::Const(k, _) => WLabel::Const(k),
                     CaseLabel::Enum { class, name } => WLabel::Enum { class, name },
                     CaseLabel::Null => WLabel::Null,
@@ -1661,6 +1665,7 @@ impl<'a, 't> Tp<'a, 't> {
                     BootstrapArg::String(Symbol::intern(&String::from_utf16_lossy(s)))
                 }
             }),
+            WLabel::Boolean(value) => Some(BootstrapArg::Boolean(*value)),
             WLabel::Null | WLabel::Default => None,
         }
     }

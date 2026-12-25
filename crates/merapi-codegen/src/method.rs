@@ -3157,6 +3157,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                             crate::bsm::enum_desc(*class, *name)
                         }
                         BootstrapArg::PrimitiveClass(c) => crate::bsm::primitive_class(*c),
+                        BootstrapArg::Boolean(value) => crate::bsm::boolean_constant(*value),
                     };
                     bsm_args.push(i);
                 }

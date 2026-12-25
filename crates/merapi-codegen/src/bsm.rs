@@ -165,6 +165,22 @@ pub(crate) fn primitive_class(c: char) -> Loadable {
     )
 }
 
+pub(crate) fn boolean_constant(value: bool) -> Loadable {
+    Loadable::Dynamic(
+        Box::new(Bsm {
+            handle: Member::Fixed {
+                owner: "java/lang/invoke/ConstantBootstraps",
+                name: "getStaticFinal",
+                descriptor: "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/Object;",
+                interface: false,
+            },
+            args: Vec::new(),
+        }),
+        Symbol::intern(if value { "TRUE" } else { "FALSE" }),
+        "Ljava/lang/Boolean;",
+    )
+}
+
 pub(crate) fn enum_desc(class: Symbol, name: Symbol) -> Loadable {
     let class_desc = condy_invoke(
         Member::Fixed {

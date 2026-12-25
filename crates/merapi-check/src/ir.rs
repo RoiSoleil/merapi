@@ -696,6 +696,7 @@ pub enum BootstrapArg {
     Double(u64),
     EnumDesc { class: Symbol, name: Symbol },
     PrimitiveClass(char),
+    Boolean(bool),
 }
 
 #[derive(Clone, Debug)]
