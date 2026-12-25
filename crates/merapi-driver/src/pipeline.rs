@@ -2658,6 +2658,10 @@ fn attempt(
         }
         if let Some((_, tainted)) = &mut use_index {
             tainted.add_dead_code(dead_code.iter().flat_map(|(_, d)| d.iter().copied()));
+            let all = attributed.iter().flat_map(|(_, a)| &a.diagnostics);
+            tainted.add_dead_code(
+                all.flat_map(|d| merapi_check::unused::abandoned_lambdas(&sources_db, d)),
+            );
             tainted.add_flow_errors(
                 &sources_db,
                 flows
@@ -2964,6 +2968,7 @@ fn attempt(
                         .filter(|d| {
                             (!ecj_flow_error(d) || d.primary.as_ref().is_none_or(|l| {
                                 !tainted.covers_at(&sources_db, l.span.file, l.span.range.start())
+                                    && !tainted.dead(l.span.file, l.span.range.start())
                                     && (d.key
                                         != merapi_check::ecj_messages::MISSING_ENCLOSING_INSTANCE
                                         || !tainted.covers_flow_at(

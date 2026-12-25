@@ -407,7 +407,7 @@ impl Tainted {
         }
     }
 
-    fn dead(&self, file: FileId, pos: TextSize) -> bool {
+    pub fn dead(&self, file: FileId, pos: TextSize) -> bool {
         let ranges = self.dead_ranges.get(&file);
         ranges.is_some_and(|r| r.iter().any(|r| r.contains(pos)))
     }
@@ -1068,6 +1068,36 @@ fn doc_comment_references(text: &str, out: &mut FxHashSet<String>) {
     }
 }
 
+pub fn abandoned_lambdas(sources: &Sources, d: &Diagnostic) -> Vec<(FileId, TextRange)> {
+    use merapi_syntax::SyntaxKind::LAMBDA_EXPR;
+    let label = d
+        .primary
+        .as_ref()
+        .filter(|_| d.key == em::MISSING_ENCLOSING_INSTANCE);
+    let Some(at) = label.map(|l| l.span) else {
+        return Vec::new();
+    };
+    let Some(data) = sources.files.iter().find(|f| f.file == at.file) else {
+        return Vec::new();
+    };
+    let root = SyntaxNode::new_root(data.green.clone());
+    let token = root.token_at_offset(at.range.start()).right_biased();
+    let body = |n: &SyntaxNode| n.kind() == merapi_syntax::SyntaxKind::CLASS_BODY;
+    let mut around = token.iter().flat_map(|t| t.parent_ancestors());
+    let lambda = around.find(|n| n.kind() == LAMBDA_EXPR || body(n));
+    let Some(lambda) = lambda.filter(|n| n.kind() == LAMBDA_EXPR) else {
+        return Vec::new();
+    };
+    let class = lambda.ancestors().find(|n| body(n));
+    let start = lambda.text_range().start();
+    let later = class.iter().flat_map(|c| c.descendants()).filter(|n| {
+        n.kind() == LAMBDA_EXPR
+            && n.text_range().start() > start
+            && n.ancestors().find(|a| body(a)) == class
+    });
+    later.map(|n| (at.file, n.text_range())).collect()
+}
+
 fn declares_lambda_parameter(node: &SyntaxNode) -> bool {
     let mut around = node.ancestors();
     around
@@ -1157,27 +1187,28 @@ impl Unused<'_> {
             return;
         };
         let root = SyntaxNode::new_root(self.sources.files[file_index].green.clone());
-        let mut groups: Vec<&[crate::ir::LocalVar]> = Vec::new();
+        let mut groups: Vec<(&[crate::ir::LocalVar], TextSize)> = Vec::new();
         for m in &unit.methods {
             if m.body.is_some() {
-                groups.push(&m.locals);
+                groups.push((&m.locals, m.body_pos));
             }
         }
         for init in &unit.initializers {
             match init {
                 Initializer::Field { locals, .. } | Initializer::Block { locals, .. } => {
-                    groups.push(locals)
+                    groups.push((locals, TextSize::default()))
                 }
             }
         }
         let unnamed_vars = self.sources.options.source >= 22
             || (self.sources.options.source == 21 && self.sources.options.preview);
         let mut lambda_parameters = FxHashSet::default();
-        for locals in groups {
+        for (locals, start) in groups {
             for var in locals {
                 let checked = match var.kind {
                     VarKind::Local => true,
-                    VarKind::Resource | VarKind::Param => unnamed_vars,
+                    VarKind::Resource => unnamed_vars,
+                    VarKind::Param => unnamed_vars && var.pos > start,
                     VarKind::Binding | VarKind::PreservedBinding => true,
                     _ => false,
                 };

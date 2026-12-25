@@ -1,0 +1,38 @@
+false
+----------
+1. WARNING in A.java (at line 3)
+	public static void main(String[] args) { a("", s -> new V(1)); a("", s -> null); int unused = 1; }
+	                                               ^
+The value of the lambda parameter s is not used
+----------
+2. ERROR in A.java (at line 3)
+	public static void main(String[] args) { a("", s -> new V(1)); a("", s -> null); int unused = 1; }
+	                                                    ^^^^^^^^
+No enclosing instance of type A is accessible. Must qualify the allocation with an enclosing instance of type A (e.g. x.new A() where x is an instance of A).
+----------
+3. WARNING in A.java (at line 3)
+	public static void main(String[] args) { a("", s -> new V(1)); a("", s -> null); int unused = 1; }
+	                                                                                     ^^^^^^
+The value of the local variable unused is not used
+----------
+4. WARNING in A.java (at line 4)
+	static void two() { V v = new V(2); int unused = 1; a("", s -> null); }
+	                      ^
+The value of the local variable v is not used
+----------
+5. ERROR in A.java (at line 4)
+	static void two() { V v = new V(2); int unused = 1; a("", s -> null); }
+	                          ^^^^^^^^
+No enclosing instance of type A is accessible. Must qualify the allocation with an enclosing instance of type A (e.g. x.new A() where x is an instance of A).
+----------
+6. WARNING in A.java (at line 4)
+	static void two() { V v = new V(2); int unused = 1; a("", s -> null); }
+	                                        ^^^^^^
+The value of the local variable unused is not used
+----------
+7. WARNING in A.java (at line 5)
+	static void three() { a("", s -> null); a("", s -> new V(1)); int unused = 1; } }
+	                                                                  ^^^^^^
+The value of the local variable unused is not used
+----------
+7 problems (2 errors, 5 warnings)
