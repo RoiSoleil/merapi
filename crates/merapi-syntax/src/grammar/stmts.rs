@@ -430,15 +430,7 @@ fn block_statement_inner(p: &mut Parser<'_>) -> Option<SyntaxKind> {
             }
             return Some(m.complete(p, ERROR).kind());
         }
-        Some(end)
-            if !p.ecj
-                && !matches!(p.nth(end), DOT | COLON2 | L_BRACK)
-                && (p.nth(0).is_primitive_type() || p.nth_at(end - 1, R_BRACK)) =>
-        {
-            let m = p.start();
-            return Some(generic_type_statement(p, m));
-        }
-        _ if !p.ecj && starts_with_generic_name(p) => {
+        scanned if !p.ecj && starts_with_bare_type(p, scanned) => {
             let m = p.start();
             return Some(generic_type_statement(p, m));
         }
@@ -935,11 +927,30 @@ fn for_statement(p: &mut Parser<'_>) -> SyntaxKind {
     FOR_STMT
 }
 
+fn starts_with_bare_type(p: &Parser<'_>, scanned: Option<usize>) -> bool {
+    starts_with_generic_name(p)
+        || scanned.is_some_and(|end| {
+            !matches!(p.nth(end), DOT | COLON2 | L_BRACK)
+                && (p.nth(0).is_primitive_type() || p.nth_at(end - 1, R_BRACK))
+        })
+}
+
 fn expression_list(p: &mut Parser<'_>, for_init: bool) {
     loop {
         let m = p.start();
         let first = p.current();
-        p.type_allowed_head = for_init && !p.ecj;
+        let first_of_init = for_init && !p.ecj && p.prev_kind() != COMMA;
+        if first_of_init && starts_with_bare_type(p, scan_type(p, 0)) {
+            if let Some(ty) = super::types::parse_type_unchecked(p) {
+                p.push_error_force(p.node_range(&ty), messages::NOT_STMT);
+            }
+            m.complete(p, ERROR);
+            if !p.eat(COMMA) {
+                break;
+            }
+            continue;
+        }
+        p.type_allowed_head = first_of_init;
         if let Some(e) = exprs::expr(
             p,
             Ctx {

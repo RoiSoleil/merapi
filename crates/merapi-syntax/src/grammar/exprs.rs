@@ -1379,7 +1379,9 @@ fn lambda(p: &mut Parser<'_>, has_parens: bool, explicit: bool) -> CompletedMark
             if !p.at(R_PAREN) {
                 loop {
                     let param = p.start();
-                    ident_or_error(p);
+                    if p.ecj || is_lax_ident(p.current()) {
+                        ident_or_error(p);
+                    }
                     param.complete(p, PARAMETER);
                     if !p.eat(COMMA) {
                         break;
@@ -2044,6 +2046,7 @@ pub(crate) fn element_value(p: &mut Parser<'_>) {
             m.complete(p, ELEMENT_VALUE_ARRAY);
         }
         _ => {
+            p.annotation_value_seen = true;
             conditional(p, Ctx::default());
         }
     }

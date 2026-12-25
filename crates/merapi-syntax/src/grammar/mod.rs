@@ -106,7 +106,7 @@ pub(crate) fn compilation_unit(p: &mut Parser<'_>) {
                 }
                 continue;
             }
-            if p.at_ckw(MODULE_KW) && matches!(p.nth(1), IDENT) {
+            if p.at_ckw(MODULE_KW) && (!p.ecj || p.nth_at(1, IDENT)) {
                 module_decl(p, decl);
                 first = false;
                 if !p.ecj {
@@ -1030,6 +1030,7 @@ fn module_decl(p: &mut Parser<'_>, m: Marker) {
         p.bump_remap(OPEN_KW);
     }
     p.bump_remap(MODULE_KW);
+    let named = p.ecj || p.at(IDENT);
     qualified_name(p);
     let body = p.start();
     if !p.ecj {
@@ -1047,7 +1048,7 @@ fn module_decl(p: &mut Parser<'_>, m: Marker) {
         p.expect(R_BRACE);
     }
     body.complete(p, MODULE_BODY);
-    m.complete(p, MODULE_DECL);
+    m.complete(p, if named { MODULE_DECL } else { ERROR });
 }
 
 fn module_directive(p: &mut Parser<'_>) -> bool {

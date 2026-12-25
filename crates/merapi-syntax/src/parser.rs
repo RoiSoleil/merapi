@@ -214,6 +214,7 @@ pub(crate) struct Parser<'t> {
     pub(crate) trials: u32,
     pub(crate) trial_tokens: usize,
     pub(crate) term_done: bool,
+    pub(crate) annotation_value_seen: bool,
     pub(crate) implicit_class: Option<TextSize>,
     pub(crate) package_seen: bool,
     logged: Vec<usize>,
@@ -524,6 +525,7 @@ impl<'t> Parser<'t> {
             trials: 0,
             trial_tokens: 0,
             term_done: false,
+            annotation_value_seen: false,
             implicit_class: None,
             package_seen: false,
             logged: Vec::new(),
@@ -1367,7 +1369,7 @@ impl<'t> Parser<'t> {
         let mut first = Vec::new();
         let mut then = Vec::new();
         for (i, mut entry) in self.errors.drain(start..).enumerate() {
-            if moved.contains(&(start + i)) {
+            if moved.binary_search(&(start + i)).is_ok() {
                 entry.0 = order as u32;
                 first.push(entry);
             } else {

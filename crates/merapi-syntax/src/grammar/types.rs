@@ -5,6 +5,16 @@ use crate::messages;
 use crate::parser::{CompletedMarker, Marker, Parser};
 
 pub(crate) fn type_annotations(p: &mut Parser<'_>) -> bool {
+    if !p.at(AT) {
+        return false;
+    }
+    let seen = p.annotation_value_seen;
+    let any = type_annotations_inner(p);
+    p.annotation_value_seen = seen;
+    any
+}
+
+fn type_annotations_inner(p: &mut Parser<'_>) -> bool {
     let mut any = false;
     if p.collect_type_annotations > 0 && p.at(AT) && !p.nth_at(1, INTERFACE_KW) {
         let range = p.current_range();
@@ -157,6 +167,15 @@ fn unannotated_type_in(p: &mut Parser<'_>, m: Marker) -> Option<CompletedMarker>
     let kind = p.current();
     if kind.is_primitive_type() {
         p.bump_any();
+        if p.at(DOT) && !p.ecj {
+            while p.eat(DOT) {
+                type_annotations(p);
+                if !ident_or_error(p) {
+                    p.eat(CLASS_KW);
+                }
+            }
+            return Some(m.complete(p, ERROR));
+        }
         return Some(m.complete(p, PRIMITIVE_TYPE));
     }
     match kind {
@@ -240,15 +259,17 @@ pub(crate) fn at_dims(p: &Parser<'_>) -> bool {
 }
 
 pub(crate) fn dims_opt(p: &mut Parser<'_>, mut ty: CompletedMarker) -> CompletedMarker {
+    let mut first = None;
     while at_dims(p) {
         if ty.kind() == VOID_TYPE && !p.ecj {
             break;
         }
         let m = ty.precede(p);
         type_annotations(p);
+        let bracket = *first.get_or_insert(p.position());
         p.bump(L_BRACK);
         p.bump(R_BRACK);
-        ty = m.complete(p, ARRAY_TYPE);
+        ty = m.complete_op(p, ARRAY_TYPE, bracket);
     }
     ty
 }
@@ -266,14 +287,30 @@ pub(crate) fn type_dims_opt(p: &mut Parser<'_>, ty: CompletedMarker) -> Complete
         }
     } else if p.at(L_BRACK) && !p.nth_at(1, R_BRACK) && (ty.kind() != VOID_TYPE || p.ecj) {
         let m = ty.precede(p);
+        let bracket = p.position();
         p.bump(L_BRACK);
         p.expect(R_BRACK);
-        ty = m.complete(p, ARRAY_TYPE);
+        ty = m.complete_op(p, ARRAY_TYPE, bracket);
         if !p.ecj {
             return type_dims_opt(p, ty);
         }
     }
     ty
+}
+
+pub(crate) fn variable_dims(p: &mut Parser<'_>) {
+    declarator_dims(p);
+    if p.at(AT) && !p.ecj {
+        let range = p.current_range();
+        let m = p.start();
+        let key = match p.annotation_value_seen {
+            true => messages::ILLEGAL_START_OF_EXPR,
+            false => messages::ILLEGAL_START_OF_TYPE,
+        };
+        type_annotations(p);
+        m.complete(p, ERROR);
+        p.push_error(range, key, vec![]);
+    }
 }
 
 pub(crate) fn declarator_dims(p: &mut Parser<'_>) {

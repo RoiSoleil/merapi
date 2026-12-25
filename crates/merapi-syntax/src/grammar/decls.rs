@@ -3,7 +3,7 @@ use super::stmts::{block, block_named, block_statement, is_definite_statement_st
 use super::types::{
     EcjUnnamedLambda, at_dims, declarator_dims, ecj_unnamed_lambda_scan, parse_type,
     parse_type_or_void, parse_type_unchecked, scan_type, skip_annotation, skip_annotations,
-    type_annotations, type_list, type_parameters,
+    type_annotations, type_list, type_parameters, variable_dims,
 };
 use super::{
     MODIFIER_KEYWORDS, can_start_class_member, ident_or_error, is_lax_ident, qualified_name,
@@ -4950,7 +4950,7 @@ fn formal_parameter(
         p.error_here(messages::RECORD_COMPONENT_AND_OLD_ARRAY_SYNTAX);
     }
     let before_dims = p.position();
-    declarator_dims(p);
+    variable_dims(p);
     if let Some((name, release)) = restricted
         && p.position() != before_dims
         && !array
@@ -6245,7 +6245,7 @@ pub(crate) fn variable_declarator_head(p: &mut Parser<'_>, ctx: DeclaratorCtx) -
         ident_or_error(p);
     }
     let dims = at_dims(p);
-    declarator_dims(p);
+    variable_dims(p);
     DeclaratorHead {
         unnamed,
         dims,
