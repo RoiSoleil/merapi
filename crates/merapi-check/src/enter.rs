@@ -4715,7 +4715,10 @@ impl Sources {
                             self.canonical_name(model, *class),
                             name.as_str()
                         ))
-                        .at(*at),
+                        .at(match self.options.ecj.active {
+                            true => crate::ecj_spans::imported_name(&data.green, *at),
+                            false => *at,
+                        }),
                 );
             }
         }

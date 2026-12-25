@@ -99,6 +99,14 @@ pub fn repeated_modifier(d: &mut Diagnostic, tree: Option<&rowan::GreenNode>) {
     d.args = outer.into_iter().chain([name]).collect();
 }
 
+pub(crate) fn imported_name(tree: &crate::Green, at: Span) -> Span {
+    let root = SyntaxNode::new_root(tree.clone());
+    let token = root.token_at_offset(at.range.start()).right_biased();
+    let import = token.and_then(|t| t.parent_ancestors().find(|n| n.kind() == IMPORT_DECL));
+    let name = import.and_then(|n| n.children().find(|n| n.kind() == NAME));
+    name.map_or(at, |n| Span::new(at.file, trimmed_range(&n)))
+}
+
 pub fn module_reference(d: &mut Diagnostic, tree: Option<&rowan::GreenNode>) {
     let keys = [
         messages::REQUIRED_MODULE_NOT_FOUND,
@@ -182,6 +190,32 @@ fn whole_expression(root: &SyntaxNode, range: TextRange) -> Option<TextRange> {
         }
     }
     best
+}
+
+fn selected_expression(root: &SyntaxNode, range: TextRange) -> Option<TextRange> {
+    let token = root.token_at_offset(range.start()).right_biased()?;
+    if !matches!(token.kind(), DOT | L_PAREN) {
+        return None;
+    }
+    let mut nodes = token.parent_ancestors();
+    let node = nodes.find(|n| ast::Expr::can_cast(n.kind()))?;
+    let whole = trimmed_range(&node);
+    (whole.end() == range.end()).then_some(whole)
+}
+
+fn missing_qualifier(root: &SyntaxNode, range: TextRange, name: &str) -> Option<TextRange> {
+    let token = root.token_at_offset(range.start()).right_biased()?;
+    if token.kind() != DOT {
+        return None;
+    }
+    let node = token.parent()?;
+    let whole = trimmed_range(&node);
+    let first = root.token_at_offset(whole.start()).right_biased()?;
+    let names = std::iter::successors(Some(first), |t| t.next_token());
+    let names = names.filter(|t| t.kind() == IDENT);
+    let last = names.take(name.split('.').count()).last()?;
+    let found = TextRange::new(whole.start(), last.text_range().end());
+    (found.end() <= range.start()).then_some(found)
 }
 
 fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> Option<TextRange> {
@@ -270,6 +304,18 @@ fn widen(root: &SyntaxNode, range: TextRange, key: merapi_diag::MessageKey) -> O
             .find(|n| n.kind() == METHOD_CALL && n.text_range().contains_range(range))?;
         let name = method_name(&call)?;
         return range.contains_range(name).then_some(name);
+    }
+    if [
+        messages::NOT_A_VARIABLE,
+        messages::INC_NOT_VARIABLE,
+        messages::CONST_EXPR_REQ,
+        messages::STRING_CONST_REQ,
+        messages::NO_ENCL_INSTANCE_IN_SCOPE,
+        messages::NOT_ENCL_CLASS,
+    ]
+    .contains(&key)
+    {
+        return selected_expression(root, range);
     }
     if key == messages::NON_STATIC_METHOD {
         let token = root.token_at_offset(range.start()).right_biased()?;
@@ -582,6 +628,13 @@ pub fn adjust(sources: &Sources, diagnostics: &[Diagnostic]) -> Vec<Diagnostic> 
             let root = SyntaxNode::new_root(file.green.clone());
             let pos = label.span.range.start();
             if pos >= root.text_range().end() {
+                return d;
+            }
+            if [messages::UNDEFINED_NAME, messages::PACKAGE_DOES_NOT_EXIST].contains(&d.key)
+                && let Some(name) = d.args.first()
+                && let Some(range) = missing_qualifier(&root, label.span.range, name)
+            {
+                label.span.range = range;
                 return d;
             }
             if let Some(range) = widen(&root, label.span.range, d.key) {

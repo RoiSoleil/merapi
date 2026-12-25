@@ -1,0 +1,148 @@
+false
+----------
+1. ERROR in Sp.java (at line 2)
+	import static java.util.List.nope; import java.util.Nope; import static java.nope.X.y; import java.util.List.Zz;
+	              ^^^^^^^^^^^^^^^^^^^
+The import java.util.List.nope cannot be resolved
+----------
+2. ERROR in Sp.java (at line 2)
+	import static java.util.List.nope; import java.util.Nope; import static java.nope.X.y; import java.util.List.Zz;
+	                                          ^^^^^^^^^^^^^^
+The import java.util.Nope cannot be resolved
+----------
+3. ERROR in Sp.java (at line 2)
+	import static java.util.List.nope; import java.util.Nope; import static java.nope.X.y; import java.util.List.Zz;
+	                                                                        ^^^^^^^^^
+The import java.nope cannot be resolved
+----------
+4. ERROR in Sp.java (at line 2)
+	import static java.util.List.nope; import java.util.Nope; import static java.nope.X.y; import java.util.List.Zz;
+	                                                                                              ^^^^^^^^^^^^^^^^^
+The import java.util.List.Zz cannot be resolved
+----------
+5. ERROR in Sp.java (at line 4)
+	switch (i) { case 1: case 1: break; case 2, 2: break; case (2): break; case 3 + 1, 4: default: }
+	                          ^
+Duplicate case
+----------
+6. ERROR in Sp.java (at line 4)
+	switch (i) { case 1: case 1: break; case 2, 2: break; case (2): break; case 3 + 1, 4: default: }
+	                                            ^
+Duplicate case
+----------
+7. ERROR in Sp.java (at line 4)
+	switch (i) { case 1: case 1: break; case 2, 2: break; case (2): break; case 3 + 1, 4: default: }
+	                                                           ^^^
+Duplicate case
+----------
+8. ERROR in Sp.java (at line 4)
+	switch (i) { case 1: case 1: break; case 2, 2: break; case (2): break; case 3 + 1, 4: default: }
+	                                                                                   ^
+Duplicate case
+----------
+9. ERROR in Sp.java (at line 5)
+	switch (s) { case "a" -> { } case "a" -> { } case "b", "b" -> { } default -> { } }
+	                                  ^^^
+Duplicate case
+----------
+10. ERROR in Sp.java (at line 5)
+	switch (s) { case "a" -> { } case "a" -> { } case "b", "b" -> { } default -> { } }
+	                                                       ^^^
+Duplicate case
+----------
+11. ERROR in Sp.java (at line 6)
+	switch (e) { case A: case A: break; case B, B: break; default: }
+	                          ^
+Duplicate case
+----------
+12. ERROR in Sp.java (at line 6)
+	switch (e) { case A: case A: break; case B, B: break; default: }
+	                                            ^
+Duplicate case
+----------
+13. ERROR in Sp.java (at line 7)
+	int r = switch (i) { case 1 -> 10; case 1 -> 11; default -> 0; };
+	                                        ^
+Duplicate case
+----------
+14. ERROR in Sp.java (at line 8)
+	switch (i) { case this.v: default: }
+	                  ^^^^^^
+case expressions must be constant expressions
+----------
+15. ERROR in Sp.java (at line 9)
+	f() = 1; f()++; Sp.f() = 3; (f()) = 2;
+	^^^
+The left-hand side of an assignment must be a variable
+----------
+16. ERROR in Sp.java (at line 9)
+	f() = 1; f()++; Sp.f() = 3; (f()) = 2;
+	         ^^^
+Invalid argument to operation ++/--
+----------
+17. ERROR in Sp.java (at line 9)
+	f() = 1; f()++; Sp.f() = 3; (f()) = 2;
+	                ^^^^^^
+The left-hand side of an assignment must be a variable
+----------
+18. ERROR in Sp.java (at line 9)
+	f() = 1; f()++; Sp.f() = 3; (f()) = 2;
+	                            ^^^^^
+The left-hand side of an assignment must be a variable
+----------
+19. ERROR in Sp.java (at line 10)
+	Zed.out.println(); Zed.out = 1; Sp.Zed.a(); String t = String.this.toString(); return r; }
+	^^^
+Zed cannot be resolved
+----------
+20. ERROR in Sp.java (at line 10)
+	Zed.out.println(); Zed.out = 1; Sp.Zed.a(); String t = String.this.toString(); return r; }
+	                   ^^^
+Zed cannot be resolved to a variable
+----------
+21. ERROR in Sp.java (at line 10)
+	Zed.out.println(); Zed.out = 1; Sp.Zed.a(); String t = String.this.toString(); return r; }
+	                                   ^^^
+Zed cannot be resolved or is not a field
+----------
+22. ERROR in Sp.java (at line 10)
+	Zed.out.println(); Zed.out = 1; Sp.Zed.a(); String t = String.this.toString(); return r; }
+	                                                       ^^^^^^^^^^^
+No enclosing instance of the type String is accessible in scope
+----------
+23. ERROR in Sp.java (at line 11)
+	static void st() { Object o = Sp.this; Object p = this; Sp.this.g(1, "", null); }
+	                              ^^^^^^^
+Cannot use this in a static context
+----------
+24. ERROR in Sp.java (at line 11)
+	static void st() { Object o = Sp.this; Object p = this; Sp.this.g(1, "", null); }
+	                                                  ^^^^
+Cannot use this in a static context
+----------
+25. ERROR in Sp.java (at line 11)
+	static void st() { Object o = Sp.this; Object p = this; Sp.this.g(1, "", null); }
+	                                                        ^^^^^^^
+Cannot use this in a static context
+----------
+26. ERROR in Sp.java (at line 12)
+	@A(Sp.w) void h() { } @A(new Sp().v) void h2() { } @A(value = this.v) void h3() { } static int w; }
+	   ^^^^
+The value for annotation attribute A.value must be a constant expression
+----------
+27. ERROR in Sp.java (at line 12)
+	@A(Sp.w) void h() { } @A(new Sp().v) void h2() { } @A(value = this.v) void h3() { } static int w; }
+	                         ^^^^^^^^^^
+The value for annotation attribute A.value must be a constant expression
+----------
+28. ERROR in Sp.java (at line 12)
+	@A(Sp.w) void h() { } @A(new Sp().v) void h2() { } @A(value = this.v) void h3() { } static int w; }
+	                                                              ^^^^^^
+The value for annotation attribute A.value must be a constant expression
+----------
+29. ERROR in Sp.java (at line 13)
+	enum E { A, B } @interface A { int value() default Sp.w; }
+	                                                   ^^^^
+The value for annotation attribute A.value must be a constant expression
+----------
+29 problems (29 errors)

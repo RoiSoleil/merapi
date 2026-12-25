@@ -810,7 +810,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                                         if let (false, Some(k)) = (c.is_error(), value) {
                                             if seen.iter().any(|known| known.same_value(&k)) {
                                                 let at = self.span_at(cpos, &cnode);
-                                                self.error(messages::DUPLICATE_CASE_LABEL, at, &[]);
+                                                self.duplicate_case(&e, at);
                                             } else {
                                                 seen.push(k.clone());
                                             }
@@ -1366,7 +1366,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             let (class, sym) = self.other_enum_label(e, enum_class)?;
             if seen.contains(&(class, sym)) {
-                self.error(messages::DUPLICATE_CASE_LABEL, label_at, &[]);
+                self.duplicate_case(e, label_at);
                 return None;
             }
             seen.push((class, sym));
@@ -1375,7 +1375,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.ecj_check_parentheses(e);
         let sym = Symbol::intern(&name);
         if seen.contains(&(enum_class, sym)) {
-            self.error(messages::DUPLICATE_CASE_LABEL, label_at, &[]);
+            self.duplicate_case(e, label_at);
             return None;
         }
         seen.push((enum_class, sym));
@@ -1522,6 +1522,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         pats.push((CaseLabel::Const(c, label_ty), lpos));
     }
 
+    fn duplicate_case(&mut self, constant: &ast::Expr, label: Span) {
+        let at = match self.syms().ecj {
+            true => self.span_of(constant.syntax()),
+            false => label,
+        };
+        self.error(messages::DUPLICATE_CASE_LABEL, at, &[]);
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn enum_constant_label(
         &mut self,
@@ -1542,7 +1550,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             label.1 = Symbol::intern(&strip_parens(e).syntax().text().to_string());
         }
         if seen_enums.contains(&label) {
-            self.error(messages::DUPLICATE_CASE_LABEL, lat, &[]);
+            self.duplicate_case(e, lat);
             if self.syms().ecj {
                 return;
             }
@@ -2133,7 +2141,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         if seen.contains(&c) {
             let label_at = self.span_at(case_pos, case_node);
-            self.error(messages::DUPLICATE_CASE_LABEL, label_at, &[]);
+            self.duplicate_case(e, label_at);
             return None;
         }
         seen.push(c.clone());

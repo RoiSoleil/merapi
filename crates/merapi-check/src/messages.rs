@@ -2159,7 +2159,7 @@ pub const ANNOTATION_VALUE_NOT_ALLOWABLE_TYPE: MessageKey = MessageKey {
     code: "M2604",
     merapi: "annotation value not of an allowable type",
     javac: "annotation value not of an allowable type",
-    ecj: "The value for annotation attribute must be a constant expression",
+    ecj: "The value for annotation attribute {0} must be a constant expression",
     raw: "compiler.err.annotation.value.not.allowable.type",
 };
 
@@ -2167,7 +2167,7 @@ pub const NEW_NOT_ALLOWED_IN_ANNOTATION: MessageKey = MessageKey {
     code: "M2605",
     merapi: "`new` not allowed in an annotation",
     javac: "'new' not allowed in an annotation",
-    ecj: "The value for annotation attribute must be a constant expression",
+    ecj: "The value for annotation attribute {0} must be a constant expression",
     raw: "compiler.err.new.not.allowed.in.annotation",
 };
 
@@ -2175,7 +2175,7 @@ pub const ANNOTATION_VALUE_MUST_BE_ANNOTATION: MessageKey = MessageKey {
     code: "M2606",
     merapi: "annotation value must be an annotation",
     javac: "annotation value must be an annotation",
-    ecj: "The value for annotation attribute must be an annotation",
+    ecj: "The value for annotation attribute {0} must be an annotation",
     raw: "compiler.err.annotation.value.must.be.annotation",
 };
 
@@ -2191,7 +2191,7 @@ pub const EXPRESSION_NOT_ALLOWABLE_AS_ANNOTATION_VALUE: MessageKey = MessageKey 
     code: "M2608",
     merapi: "expression not allowed as annotation value",
     javac: "expression not allowed as annotation value",
-    ecj: "The value for annotation attribute must be a constant expression",
+    ecj: "The value for annotation attribute {0} must be a constant expression",
     raw: "compiler.err.expression.not.allowable.as.annotation.value",
 };
 
@@ -2199,7 +2199,7 @@ pub const ATTRIBUTE_VALUE_MUST_BE_CONSTANT: MessageKey = MessageKey {
     code: "M2609",
     merapi: "element value must be a constant expression",
     javac: "element value must be a constant expression",
-    ecj: "The value for annotation attribute must be a constant expression",
+    ecj: "The value for annotation attribute {0} must be a constant expression",
     raw: "compiler.err.attribute.value.must.be.constant",
 };
 
@@ -2207,7 +2207,7 @@ pub const ANNOTATION_VALUE_MUST_BE_CLASS_LITERAL: MessageKey = MessageKey {
     code: "M2610",
     merapi: "annotation value must be a class literal",
     javac: "annotation value must be a class literal",
-    ecj: "The value for annotation attribute must be a class literal",
+    ecj: "The value for annotation attribute {0} must be a class literal",
     raw: "compiler.err.annotation.value.must.be.class.literal",
 };
 
@@ -2215,7 +2215,7 @@ pub const ENUM_ANNOTATION_MUST_BE_ENUM_CONSTANT: MessageKey = MessageKey {
     code: "M2611",
     merapi: "an enum annotation value must be an enum constant",
     javac: "an enum annotation value must be an enum constant",
-    ecj: "The value for annotation attribute must be an enum constant expression",
+    ecj: "The value for annotation attribute {0} must be an enum constant expression",
     raw: "compiler.err.enum.annotation.must.be.enum.constant",
 };
 

@@ -767,7 +767,12 @@ impl Attr<'_, '_> {
                 ok = false;
             }
             assigned.push((name, value.clone()));
-            match self.element_value(&element_ty, &value) {
+            let mark = self.diags.len();
+            let found = self.element_value(&element_ty, &value);
+            if self.syms().ecj {
+                self.name_attribute(mark, ty, name);
+            }
+            match found {
                 Some(v) => values.push((name, v)),
                 None => ok = false,
             }
@@ -1027,7 +1032,7 @@ impl Attr<'_, '_> {
         }
         let expr = ast::Expr::cast(node.clone())?;
         if !Self::allowed_value_tree(&expr) {
-            let at = self.span_of(node);
+            let at = self.attribute_span(node);
             self.error(
                 messages::EXPRESSION_NOT_ALLOWABLE_AS_ANNOTATION_VALUE,
                 at,
@@ -1109,6 +1114,31 @@ impl Attr<'_, '_> {
         None
     }
 
+    fn attribute_span(&self, node: &SyntaxNode) -> merapi_span::Span {
+        match self.syms().ecj {
+            true => merapi_span::Span::new(self.cx.file, crate::unused::trimmed_range(node)),
+            false => self.span_of(node),
+        }
+    }
+
+    fn name_attribute(&mut self, mark: usize, annotation: ClassId, name: Symbol) {
+        let keys = [
+            messages::ANNOTATION_VALUE_NOT_ALLOWABLE_TYPE,
+            messages::NEW_NOT_ALLOWED_IN_ANNOTATION,
+            messages::ANNOTATION_VALUE_MUST_BE_ANNOTATION,
+            messages::EXPRESSION_NOT_ALLOWABLE_AS_ANNOTATION_VALUE,
+            messages::ATTRIBUTE_VALUE_MUST_BE_CONSTANT,
+            messages::ANNOTATION_VALUE_MUST_BE_CLASS_LITERAL,
+            messages::ENUM_ANNOTATION_MUST_BE_ENUM_CONSTANT,
+        ];
+        let owner = self.ecj_short_type(&Type::class(annotation));
+        for d in self.diags.iter_mut().skip(mark) {
+            if keys.contains(&d.key) && d.args.is_empty() {
+                d.args = vec![format!("{owner}.{name}")];
+            }
+        }
+    }
+
     fn constant_value(
         &mut self,
         expr: &ast::Expr,
@@ -1120,7 +1150,7 @@ impl Attr<'_, '_> {
             return None;
         }
         let Some(c) = v.constant.clone() else {
-            let at = self.span_of(expr.syntax());
+            let at = self.attribute_span(expr.syntax());
             self.error(messages::ATTRIBUTE_VALUE_MUST_BE_CONSTANT, at, &[]);
             return None;
         };
@@ -3363,7 +3393,12 @@ fn collect_annotations(
                     decl_diags.extend(attr.diags.drain(mark..));
                     return None;
                 }
-                attr.element_value(&minfo.ret, &value)
+                let mark = attr.diags.len();
+                let found = attr.element_value(&minfo.ret, &value);
+                if attr.syms().ecj {
+                    attr.name_attribute(mark, cx.class, minfo.name);
+                }
+                found
             }),
             _ => None,
         };
