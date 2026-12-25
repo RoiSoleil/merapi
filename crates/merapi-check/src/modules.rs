@@ -407,6 +407,17 @@ pub fn invisible_package(
     Some(d.at(at))
 }
 
+fn declared_packages(node: &SyntaxNode) -> Vec<String> {
+    let module = node.ancestors().find_map(ast::ModuleDecl::cast);
+    let directives = module.iter().flat_map(|m| m.directives());
+    let first = directives.filter_map(|d| match d {
+        ast::ModuleDirective::ExportsDirective(e) => e.names().next(),
+        ast::ModuleDirective::OpensDirective(o) => o.names().next(),
+        _ => None,
+    });
+    first.map(|n| name_text(&n).replace('.', "/")).collect()
+}
+
 fn resolve_name(
     cx: &ClassCx<'_>,
     module: ModuleId,
@@ -455,6 +466,32 @@ fn resolve_name(
     });
     if let Some(d) = invisible_package(model, module, &prefix, at, true, ecj_site) {
         diagnostics.push(d);
+    } else if cx.sources.options.ecj.active {
+        let known = |package: &str| {
+            let below = |p: &str| {
+                let rest = p.strip_prefix(package);
+                rest.is_some_and(|r| r.is_empty() || r.starts_with('/'))
+            };
+            let mut files = cx.sources.files.iter().filter(|f| f.module == module);
+            files.any(|f| below(f.package.as_str()))
+                || declared_packages(node).iter().any(|p| below(p))
+                || model.package_exists(model.lookup_package(module, package))
+        };
+        let unknown = (1..segments.len()).find(|&n| !known(&segments[..n].join("/")));
+        let count = unknown.unwrap_or(segments.len());
+        let tokens: Vec<_> = name.segments().collect();
+        let end = tokens
+            .get(count - 1)
+            .map_or(at.range.end(), |t| t.text_range().end());
+        let start = tokens
+            .first()
+            .map_or(at.range.start(), |t| t.text_range().start());
+        diagnostics.push(
+            Diagnostic::error(messages::CANT_RESOLVE_TYPE)
+                .arg(segments[..count].join("."))
+                .arg(String::new())
+                .at(Span::new(cx.file, TextRange::new(start, end))),
+        );
     } else if has_sources || model.package_exists(model.lookup_package(module, &prefix)) {
         diagnostics.push(
             Diagnostic::error(messages::CANT_RESOLVE_TYPE)
@@ -689,6 +726,9 @@ pub fn directives(
                     continue;
                 };
                 let service = resolve_name(cx, module, service_name, p.syntax(), diagnostics);
+                if service.is_none() && cx.sources.options.ecj.active {
+                    continue;
+                }
                 let mut resolved = Vec::new();
                 for n in impls {
                     let Some(c) = resolve_name(cx, module, n, p.syntax(), diagnostics) else {

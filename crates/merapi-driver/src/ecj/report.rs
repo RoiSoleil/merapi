@@ -351,6 +351,7 @@ impl EcjReport {
     pub fn collect(&mut self, d: &Diagnostic, tree: Option<&merapi_check::Green>) {
         let mut d = d.clone();
         merapi_check::ecj_spans::restricted_type_name(&mut d, self.config.compliance_level(), tree);
+        merapi_check::ecj_spans::module_reference(&mut d, tree);
         if d.key == merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED
             && let Some(label) = &d.primary
         {
@@ -518,7 +519,14 @@ impl EcjReport {
                     3u8
                 },
                 u8::from(d.key == merapi_check::messages::IMPLICIT_CLASS_NO_MAIN),
-                if d.key == merapi_check::messages::INDIRECTLY_REFERENCED_MISSING_TYPE
+                if [
+                    merapi_check::ecj_messages::DEPRECATED_TYPE,
+                    merapi_check::ecj_messages::DEPRECATED_TYPE_SINCE,
+                    merapi_check::ecj_messages::REMOVED_TYPE,
+                    merapi_check::ecj_messages::REMOVED_TYPE_SINCE,
+                ]
+                .contains(&d.key)
+                    || d.key == merapi_check::messages::INDIRECTLY_REFERENCED_MISSING_TYPE
                     || d.key == merapi_check::messages::ECJ_INDIRECT_CLASS_FILES
                     || d.key == merapi_check::messages::ECJ_TYPE_NOT_VISIBLE
                 {
@@ -533,6 +541,21 @@ impl EcjReport {
         }
         };
         let max = self.config.max_problems.unwrap_or(100);
+        let file = |d: &Diagnostic| d.primary.as_ref().map(|l| l.span.file);
+        let modules = [
+            merapi_check::messages::REQUIRED_MODULE_NOT_FOUND,
+            merapi_check::messages::DUPLICATE_REQUIRES,
+            merapi_check::messages::CYCLIC_REQUIRES,
+        ];
+        let incomplete: Vec<Option<FileId>> = all
+            .iter()
+            .filter(|d| modules.contains(&d.key))
+            .map(file)
+            .collect();
+        all.retain(|d| {
+            d.key != merapi_check::messages::PACKAGE_EMPTY_OR_NOT_FOUND
+                || !incomplete.contains(&file(d))
+        });
         drop_low_priorities(&mut all, max, tree);
         all.sort_by_key(|d| rank(d));
         let mut out: Vec<Diagnostic> = Vec::with_capacity(all.len());

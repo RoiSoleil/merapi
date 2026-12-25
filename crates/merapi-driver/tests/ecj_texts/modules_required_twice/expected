@@ -1,0 +1,33 @@
+false
+----------
+1. ERROR in module-info.java (at line 2)
+	exports a.b; requires java.sql; requires java.sql;
+	                                         ^^^^^^^^
+Duplicate requires entry: java.sql
+----------
+2. ERROR in module-info.java (at line 4)
+	uses p.q.Service; uses other.z.Service;
+	     ^^^^^^^^^^^
+p.q.Service cannot be resolved to a type
+----------
+3. ERROR in module-info.java (at line 4)
+	uses p.q.Service; uses other.z.Service;
+	                       ^^^^^
+other cannot be resolved to a type
+----------
+4. ERROR in module-info.java (at line 5)
+	provides p.q.Service with p.q.impl.Impl; provides java.lang.Runnable with p.q.Run, z.Zed;
+	         ^^^^^^^^^^^
+p.q.Service cannot be resolved to a type
+----------
+5. ERROR in module-info.java (at line 5)
+	provides p.q.Service with p.q.impl.Impl; provides java.lang.Runnable with p.q.Run, z.Zed;
+	                                                                          ^^^^^^^
+p.q.Run cannot be resolved to a type
+----------
+6. ERROR in module-info.java (at line 5)
+	provides p.q.Service with p.q.impl.Impl; provides java.lang.Runnable with p.q.Run, z.Zed;
+	                                                                                   ^
+z cannot be resolved to a type
+----------
+6 problems (6 errors)

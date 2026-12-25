@@ -36,6 +36,29 @@ fn exception_site(root: &SyntaxNode, pos: TextSize) -> Option<TextRange> {
     })
 }
 
+pub fn module_reference(d: &mut Diagnostic, tree: Option<&rowan::GreenNode>) {
+    let keys = [
+        messages::REQUIRED_MODULE_NOT_FOUND,
+        messages::PACKAGE_EMPTY_OR_NOT_FOUND,
+        messages::DUPLICATE_REQUIRES,
+        messages::CYCLIC_REQUIRES,
+    ];
+    let (Some(label), Some(tree)) = (&mut d.primary, tree) else {
+        return;
+    };
+    if !keys.contains(&d.key) {
+        return;
+    }
+    let root = SyntaxNode::new_root(tree.clone());
+    let token = root
+        .token_at_offset(label.span.range.start())
+        .right_biased();
+    let name = token.and_then(|t| t.parent_ancestors().find(|n| n.kind() == NAME));
+    if let Some(name) = name {
+        label.span.range = trimmed_range(&name);
+    }
+}
+
 fn class_name(root: &SyntaxNode, pos: TextSize) -> Option<TextRange> {
     let token = root.token_at_offset(pos).right_biased()?;
     let decl = token
