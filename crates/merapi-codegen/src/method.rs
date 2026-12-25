@@ -2976,6 +2976,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             ExprKind::Assign { .. } | ExprKind::CompoundAssign { .. } | ExprKind::IncDec { .. } => {
                 self.gen_assign(e, false)
             }
+            ExprKind::Local(_) => {}
             _ => {
                 self.gen_expr(e);
                 self.pop_value(&e.ty);

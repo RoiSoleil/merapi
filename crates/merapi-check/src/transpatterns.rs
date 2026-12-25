@@ -478,12 +478,16 @@ impl<'a, 't> Tp<'a, 't> {
             }
             ExprKind::PatternTest { .. } => {
                 let pos = e.pos;
+                let start = (e.before != [0; 3]).then(|| e.start());
                 let ExprKind::PatternTest { expr, pattern } =
                     std::mem::replace(&mut e.kind, ExprKind::Error)
                 else {
                     return;
                 };
                 *e = self.type_test(*expr, *pattern, false, pos);
+                if let Some(start) = start {
+                    e.set_start(start);
+                }
             }
             ExprKind::Switch(sw) => {
                 if sw.info.pattern {
@@ -592,14 +596,20 @@ impl<'a, 't> Tp<'a, 't> {
             !allow_null || !self.subtype(&current_ty, &principal)
         };
         if needs_test {
+            let pos = if self.javac >= TYPE_TEST_LINES_SINCE {
+                pos
+            } else {
+                self.last_pos
+            };
             let test = match (&principal, &current_ty) {
                 (Type::Primitive(p), Type::Primitive(s)) => {
                     let dollar = (23..=25).contains(&self.javac).then(|| {
                         self.synthetic("tmp$".to_string(), current_ty.clone(), pos, VarKind::Local)
                     });
                     let check = dollar.unwrap_or(current);
-                    let mut test = if self.types.is_unconditionally_exact(&current_ty, &principal) {
-                        exact_true(pos)
+                    let exact = self.types.is_unconditionally_exact(&current_ty, &principal);
+                    let mut test = if exact {
+                        self.exact_test(current, &current_ty, pos)
                     } else {
                         exact_conversion_invoke(
                             exact_conversions_owner(self.types.model, self.types.syms.string),
@@ -698,7 +708,7 @@ impl<'a, 't> Tp<'a, 't> {
                     test
                 }
                 (_, Type::Primitive(_)) => {
-                    let mut test = exact_true(pos);
+                    let mut test = self.exact_test(current, &current_ty, pos);
                     if (23..=25).contains(&self.javac) {
                         let dollar = self.synthetic(
                             "tmp$".to_string(),
@@ -769,9 +779,27 @@ impl<'a, 't> Tp<'a, 't> {
             pos,
         );
         let_expr.literal = self.javac >= TYPE_TEST_LINES_SINCE;
-        self.last_pos = pos;
+        if fresh || self.javac >= TYPE_TEST_LINES_SINCE {
+            self.last_pos = pos;
+        } else {
+            let_expr.pos = self.last_pos;
+        }
         let vars = self.pop_basic();
         self.decorate_expr(let_expr, vars)
+    }
+
+    fn exact_test(&self, value: LocalId, ty: &Type, pos: TextSize) -> Expr {
+        let test = exact_true(pos);
+        if self.javac <= 25 {
+            return test;
+        }
+        let read = StmtKind::Expr(local(value, ty.clone(), pos));
+        let read = Stmt { kind: read, pos };
+        let test = ExprKind::Let {
+            stmts: vec![read],
+            expr: Box::new(test),
+        };
+        Expr::new(test, bool_ty(), pos)
     }
 
     fn binding(&mut self, pattern: &Pattern, current: LocalId, current_ty: &Type) -> Expr {
@@ -1796,65 +1824,53 @@ pub fn trans_patterns(types: &Types<'_>, unit: &mut ClassUnit, major: u16, javac
     if !needs_pass(unit) {
         return;
     }
-    for m in unit.methods.iter_mut() {
-        let Some(body) = &mut m.body else {
-            continue;
+    let mut last_pos = TextSize::from(0);
+    let mut order: Vec<(TextSize, bool, usize)> = Vec::new();
+    for (i, m) in unit.methods.iter().enumerate() {
+        order.push((m.pos, true, i));
+    }
+    for (i, init) in unit.initializers.iter().enumerate() {
+        let (Initializer::Field { pos, .. } | Initializer::Block { pos, .. }) = init;
+        order.push((*pos, false, i));
+    }
+    order.sort();
+    for (_, method, i) in order {
+        let (locals, body, value) = if method {
+            let m = &mut unit.methods[i];
+            (&mut m.locals, m.body.as_mut(), None)
+        } else {
+            match &mut unit.initializers[i] {
+                Initializer::Field { value, locals, .. } => (locals, None, Some(value)),
+                Initializer::Block { locals, body, .. } => (locals, Some(body), None),
+            }
         };
+        let mut ctx = Vec::new();
+        if value.is_some() {
+            ctx.push(Ctx::Fence {
+                prepend: Vec::new(),
+            });
+        }
         let mut tp = Tp {
             types,
-            locals: &mut m.locals,
-            ctx: Vec::new(),
+            locals,
+            ctx,
             index: 0,
             deconstructors: false,
             major,
             javac,
-            last_pos: TextSize::from(0),
+            last_pos,
             next_target: 0,
             lambdas: Vec::new(),
             dropped: Vec::new(),
         };
-        tp.catch_owner(body, false);
-        unit.label_classes.append(&mut tp.dropped);
-    }
-    for init in unit.initializers.iter_mut() {
-        match init {
-            Initializer::Field { value, locals, .. } => {
-                let mut tp = Tp {
-                    types,
-                    locals,
-                    ctx: vec![Ctx::Fence {
-                        prepend: Vec::new(),
-                    }],
-                    index: 0,
-                    deconstructors: false,
-                    major,
-                    javac,
-                    last_pos: TextSize::from(0),
-                    next_target: 0,
-                    lambdas: Vec::new(),
-                    dropped: Vec::new(),
-                };
-                tp.expr(value);
-                unit.label_classes.append(&mut tp.dropped);
-            }
-            Initializer::Block { locals, body, .. } => {
-                let mut tp = Tp {
-                    types,
-                    locals,
-                    ctx: Vec::new(),
-                    index: 0,
-                    deconstructors: false,
-                    major,
-                    javac,
-                    last_pos: TextSize::from(0),
-                    next_target: 0,
-                    lambdas: Vec::new(),
-                    dropped: Vec::new(),
-                };
-                tp.catch_owner(body, true);
-                unit.label_classes.append(&mut tp.dropped);
-            }
+        if let Some(body) = body {
+            tp.catch_owner(body, !method);
         }
+        if let Some(value) = value {
+            tp.expr(value);
+        }
+        last_pos = tp.last_pos;
+        unit.label_classes.append(&mut tp.dropped);
     }
 }
 

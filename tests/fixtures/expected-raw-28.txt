@@ -327,6 +327,7 @@ basic/parameters
 basic/pattern-catch-ctor
 basic/patterns-basic
 basic/patterns-lambda
+basic/patterns-on-several-lines
 basic/patterns-records
 basic/patterns-switch-kinds
 basic/poly-arg-eager-capture
