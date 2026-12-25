@@ -8514,3 +8514,1640 @@ static <Z extends I0&I1<List<String>>&I2> void u(Z c){ c.g("a").size(); }
         )],
     );
 }
+
+#[test]
+fn nested_wildcards_in_bounds_like_ecj() {
+    exact(
+        "25",
+        r#"class C { static class G<X extends Comparable<? super X>> {} G<? extends Integer> a; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class C { interface Range<ZC extends Comparable<? super ZC>> { ZC lo(); } static int w(Range<? extends String> r){ return r.lo().length(); } static Map<String, Range<? extends java.time.LocalDate>> m; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class C { static class G<X extends Object & Comparable<? super X>> {} G<? extends Thread.State> a; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"class C { static class G<X extends Comparable<? super X>> {} G<? extends java.sql.Timestamp> a; G<? extends java.util.Date> b; }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class C<N extends Number, M extends N, V extends Runnable, ZC extends Comparable<ZC>, E extends Enum<E>> {
+  static class G<Y extends Comparable<Y>, X extends Comparable<? super Y>> { } static class H<X extends List<?>> { } static class I<X extends List<String>> { } static class J<Y, X extends Y> { } static class K<X extends Comparable<Y>, Y> { } static class L<X extends Y, Y extends Enum<Y>> { }
+  G<? extends V, ? extends ZC> g1; G<? extends N, ? extends ZC> g2; H<? super List> h1; H<? super M> h2; I<? super List> i1; I<? extends List<N>> i2; I<? super M> i3; J<Thread.State, ? extends M> j1; L<? extends ZC, Thread.State> l1; K<? extends E, Integer> k1; K<? extends E, ? extends Thread.State> k2; K<? super M, ?> k3;
+}
+"#,
+        &[
+            (
+                4,
+                89,
+                r#"? super M"#,
+                r#"Bound mismatch: The type ? super M is not a valid substitute for the bounded parameter <X extends List<?>> of the type C.H<X>"#,
+            ),
+            (
+                4,
+                106,
+                r#"? super List"#,
+                r#"Bound mismatch: The type ? super List is not a valid substitute for the bounded parameter <X extends List<String>> of the type C.I<X>"#,
+            ),
+            (
+                4,
+                126,
+                r#"? extends List"#,
+                r#"Bound mismatch: The type ? extends List<N> is not a valid substitute for the bounded parameter <X extends List<String>> of the type C.I<X>"#,
+            ),
+            (
+                4,
+                151,
+                r#"? super M"#,
+                r#"Bound mismatch: The type ? super M is not a valid substitute for the bounded parameter <X extends List<String>> of the type C.I<X>"#,
+            ),
+            (
+                4,
+                235,
+                r#"? extends E"#,
+                r#"Bound mismatch: The type ? extends E is not a valid substitute for the bounded parameter <X extends Comparable<Y>> of the type C.K<X,Y>"#,
+            ),
+            (
+                4,
+                306,
+                r#"? super M"#,
+                r#"Bound mismatch: The type ? super M is not a valid substitute for the bounded parameter <X extends Comparable<Y>> of the type C.K<X,Y>"#,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn wildcards_against_wildcard_bounds_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*;
+class C<ZC extends Comparable<ZC>, V extends Number> {
+ static class Base { } interface Itf { } static final class Fin { } interface E<X extends Y, Y> { }
+ E<? extends Number, ?> f0;
+ E<? extends Number, ? super Integer> f1;
+ E<? extends Number, ? extends Number> f2;
+ E<? extends Number, ? extends Itf> f3;
+ E<? extends Number, ? extends Base> f4;
+ E<? extends Number, ? super Fin> f5;
+ E<? extends Number, ? extends ZC> f6;
+ E<? extends Number, ? super List<String>> f7;
+ E<? extends Number, ? super Object> f8;
+ E<? extends Integer, ?> f9;
+ E<? extends Integer, ? super Integer> f10;
+ E<? extends Integer, ? extends Number> f11;
+ E<? extends Integer, ? extends Itf> f12;
+ E<? extends Integer, ? extends Base> f13;
+ E<? extends Integer, ? super Fin> f14;
+ E<? extends Integer, ? extends ZC> f15;
+ E<? extends Integer, ? super List<String>> f16;
+ E<? extends Integer, ? super Object> f17;
+ E<? extends Itf, ?> f18;
+ E<? extends Itf, ? super Integer> f19;
+ E<? extends Itf, ? extends Number> f20;
+ E<? extends Itf, ? extends Itf> f21;
+ E<? extends Itf, ? extends Base> f22;
+ E<? extends Itf, ? super Fin> f23;
+ E<? extends Itf, ? extends ZC> f24;
+ E<? extends Itf, ? super List<String>> f25;
+ E<? extends Itf, ? super Object> f26;
+ E<? extends Base, ?> f27;
+ E<? extends Base, ? super Integer> f28;
+ E<? extends Base, ? extends Number> f29;
+ E<? extends Base, ? extends Itf> f30;
+ E<? extends Base, ? extends Base> f31;
+ E<? extends Base, ? super Fin> f32;
+ E<? extends Base, ? extends ZC> f33;
+ E<? extends Base, ? super List<String>> f34;
+ E<? extends Base, ? super Object> f35;
+ E<? extends Fin, ?> f36;
+ E<? extends Fin, ? super Integer> f37;
+ E<? extends Fin, ? extends Number> f38;
+ E<? extends Fin, ? extends Itf> f39;
+ E<? extends Fin, ? extends Base> f40;
+ E<? extends Fin, ? super Fin> f41;
+ E<? extends Fin, ? extends ZC> f42;
+ E<? extends Fin, ? super List<String>> f43;
+ E<? extends Fin, ? super Object> f44;
+ E<? extends ZC, ?> f45;
+ E<? extends ZC, ? super Integer> f46;
+ E<? extends ZC, ? extends Number> f47;
+ E<? extends ZC, ? extends Itf> f48;
+ E<? extends ZC, ? extends Base> f49;
+ E<? extends ZC, ? super Fin> f50;
+ E<? extends ZC, ? extends ZC> f51;
+ E<? extends ZC, ? super List<String>> f52;
+ E<? extends ZC, ? super Object> f53;
+ E<? extends V, ?> f54;
+ E<? extends V, ? super Integer> f55;
+ E<? extends V, ? extends Number> f56;
+ E<? extends V, ? extends Itf> f57;
+ E<? extends V, ? extends Base> f58;
+ E<? extends V, ? super Fin> f59;
+ E<? extends V, ? extends ZC> f60;
+ E<? extends V, ? super List<String>> f61;
+ E<? extends V, ? super Object> f62;
+ E<? extends List<String>, ?> f63;
+ E<? extends List<String>, ? super Integer> f64;
+ E<? extends List<String>, ? extends Number> f65;
+ E<? extends List<String>, ? extends Itf> f66;
+ E<? extends List<String>, ? extends Base> f67;
+ E<? extends List<String>, ? super Fin> f68;
+ E<? extends List<String>, ? extends ZC> f69;
+ E<? extends List<String>, ? super List<String>> f70;
+ E<? extends List<String>, ? super Object> f71;
+ E<? extends Object, ?> f72;
+ E<? extends Object, ? super Integer> f73;
+ E<? extends Object, ? extends Number> f74;
+ E<? extends Object, ? extends Itf> f75;
+ E<? extends Object, ? extends Base> f76;
+ E<? extends Object, ? super Fin> f77;
+ E<? extends Object, ? extends ZC> f78;
+ E<? extends Object, ? super List<String>> f79;
+ E<? extends Object, ? super Object> f80;
+}
+"#,
+        &[
+            (
+                4,
+                3,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                5,
+                3,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                7,
+                3,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                8,
+                3,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                9,
+                3,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                10,
+                3,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                11,
+                3,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                12,
+                3,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                13,
+                3,
+                r#"? extends Integer"#,
+                r#"Bound mismatch: The type ? extends Integer is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                14,
+                3,
+                r#"? extends Integer"#,
+                r#"Bound mismatch: The type ? extends Integer is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                15,
+                3,
+                r#"? extends Integer"#,
+                r#"Bound mismatch: The type ? extends Integer is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                16,
+                3,
+                r#"? extends Integer"#,
+                r#"Bound mismatch: The type ? extends Integer is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                17,
+                3,
+                r#"? extends Integer"#,
+                r#"Bound mismatch: The type ? extends Integer is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                18,
+                3,
+                r#"? extends Integer"#,
+                r#"Bound mismatch: The type ? extends Integer is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                19,
+                3,
+                r#"? extends Integer"#,
+                r#"Bound mismatch: The type ? extends Integer is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                20,
+                3,
+                r#"? extends Integer"#,
+                r#"Bound mismatch: The type ? extends Integer is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                21,
+                3,
+                r#"? extends Integer"#,
+                r#"Bound mismatch: The type ? extends Integer is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                31,
+                3,
+                r#"? extends Base"#,
+                r#"Bound mismatch: The type ? extends C.Base is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                32,
+                3,
+                r#"? extends Base"#,
+                r#"Bound mismatch: The type ? extends C.Base is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                33,
+                3,
+                r#"? extends Base"#,
+                r#"Bound mismatch: The type ? extends C.Base is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                34,
+                3,
+                r#"? extends Base"#,
+                r#"Bound mismatch: The type ? extends C.Base is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                36,
+                3,
+                r#"? extends Base"#,
+                r#"Bound mismatch: The type ? extends C.Base is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                37,
+                3,
+                r#"? extends Base"#,
+                r#"Bound mismatch: The type ? extends C.Base is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                38,
+                3,
+                r#"? extends Base"#,
+                r#"Bound mismatch: The type ? extends C.Base is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                39,
+                3,
+                r#"? extends Base"#,
+                r#"Bound mismatch: The type ? extends C.Base is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                40,
+                3,
+                r#"? extends Fin"#,
+                r#"Bound mismatch: The type ? extends C.Fin is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                41,
+                3,
+                r#"? extends Fin"#,
+                r#"Bound mismatch: The type ? extends C.Fin is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                42,
+                3,
+                r#"? extends Fin"#,
+                r#"Bound mismatch: The type ? extends C.Fin is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                43,
+                3,
+                r#"? extends Fin"#,
+                r#"Bound mismatch: The type ? extends C.Fin is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                44,
+                3,
+                r#"? extends Fin"#,
+                r#"Bound mismatch: The type ? extends C.Fin is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                45,
+                3,
+                r#"? extends Fin"#,
+                r#"Bound mismatch: The type ? extends C.Fin is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                46,
+                3,
+                r#"? extends Fin"#,
+                r#"Bound mismatch: The type ? extends C.Fin is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                47,
+                3,
+                r#"? extends Fin"#,
+                r#"Bound mismatch: The type ? extends C.Fin is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                48,
+                3,
+                r#"? extends Fin"#,
+                r#"Bound mismatch: The type ? extends C.Fin is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                51,
+                3,
+                r#"? extends ZC"#,
+                r#"Bound mismatch: The type ? extends ZC is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                52,
+                3,
+                r#"? extends ZC"#,
+                r#"Bound mismatch: The type ? extends ZC is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                53,
+                3,
+                r#"? extends ZC"#,
+                r#"Bound mismatch: The type ? extends ZC is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                58,
+                3,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                59,
+                3,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                60,
+                3,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                61,
+                3,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                62,
+                3,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                63,
+                3,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                64,
+                3,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                65,
+                3,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                66,
+                3,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class C<ZC extends Comparable<ZC>, V extends Number> {
+ static class Base { } interface Itf { } static final class Fin { } interface E<Y, X extends Y> { }
+ E<?, ? extends Number> f0;
+ E<? super Integer, ? extends Number> f1;
+ E<? extends Number, ? extends Number> f2;
+ E<? extends Itf, ? extends Number> f3;
+ E<? extends Base, ? extends Number> f4;
+ E<? super Fin, ? extends Number> f5;
+ E<? extends ZC, ? extends Number> f6;
+ E<? super List<String>, ? extends Number> f7;
+ E<? super Object, ? extends Number> f8;
+ E<?, ? extends Integer> f9;
+ E<? super Integer, ? extends Integer> f10;
+ E<? extends Number, ? extends Integer> f11;
+ E<? extends Itf, ? extends Integer> f12;
+ E<? extends Base, ? extends Integer> f13;
+ E<? super Fin, ? extends Integer> f14;
+ E<? extends ZC, ? extends Integer> f15;
+ E<? super List<String>, ? extends Integer> f16;
+ E<? super Object, ? extends Integer> f17;
+ E<?, ? extends Itf> f18;
+ E<? super Integer, ? extends Itf> f19;
+ E<? extends Number, ? extends Itf> f20;
+ E<? extends Itf, ? extends Itf> f21;
+ E<? extends Base, ? extends Itf> f22;
+ E<? super Fin, ? extends Itf> f23;
+ E<? extends ZC, ? extends Itf> f24;
+ E<? super List<String>, ? extends Itf> f25;
+ E<? super Object, ? extends Itf> f26;
+ E<?, ? extends Base> f27;
+ E<? super Integer, ? extends Base> f28;
+ E<? extends Number, ? extends Base> f29;
+ E<? extends Itf, ? extends Base> f30;
+ E<? extends Base, ? extends Base> f31;
+ E<? super Fin, ? extends Base> f32;
+ E<? extends ZC, ? extends Base> f33;
+ E<? super List<String>, ? extends Base> f34;
+ E<? super Object, ? extends Base> f35;
+ E<?, ? extends Fin> f36;
+ E<? super Integer, ? extends Fin> f37;
+ E<? extends Number, ? extends Fin> f38;
+ E<? extends Itf, ? extends Fin> f39;
+ E<? extends Base, ? extends Fin> f40;
+ E<? super Fin, ? extends Fin> f41;
+ E<? extends ZC, ? extends Fin> f42;
+ E<? super List<String>, ? extends Fin> f43;
+ E<? super Object, ? extends Fin> f44;
+ E<?, ? extends ZC> f45;
+ E<? super Integer, ? extends ZC> f46;
+ E<? extends Number, ? extends ZC> f47;
+ E<? extends Itf, ? extends ZC> f48;
+ E<? extends Base, ? extends ZC> f49;
+ E<? super Fin, ? extends ZC> f50;
+ E<? extends ZC, ? extends ZC> f51;
+ E<? super List<String>, ? extends ZC> f52;
+ E<? super Object, ? extends ZC> f53;
+ E<?, ? extends V> f54;
+ E<? super Integer, ? extends V> f55;
+ E<? extends Number, ? extends V> f56;
+ E<? extends Itf, ? extends V> f57;
+ E<? extends Base, ? extends V> f58;
+ E<? super Fin, ? extends V> f59;
+ E<? extends ZC, ? extends V> f60;
+ E<? super List<String>, ? extends V> f61;
+ E<? super Object, ? extends V> f62;
+ E<?, ? extends List<String>> f63;
+ E<? super Integer, ? extends List<String>> f64;
+ E<? extends Number, ? extends List<String>> f65;
+ E<? extends Itf, ? extends List<String>> f66;
+ E<? extends Base, ? extends List<String>> f67;
+ E<? super Fin, ? extends List<String>> f68;
+ E<? extends ZC, ? extends List<String>> f69;
+ E<? super List<String>, ? extends List<String>> f70;
+ E<? super Object, ? extends List<String>> f71;
+ E<?, ? extends Object> f72;
+ E<? super Integer, ? extends Object> f73;
+ E<? extends Number, ? extends Object> f74;
+ E<? extends Itf, ? extends Object> f75;
+ E<? extends Base, ? extends Object> f76;
+ E<? super Fin, ? extends Object> f77;
+ E<? extends ZC, ? extends Object> f78;
+ E<? super List<String>, ? extends Object> f79;
+ E<? super Object, ? extends Object> f80;
+}
+"#,
+        &[
+            (
+                4,
+                6,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                5,
+                20,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                7,
+                18,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                8,
+                19,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                9,
+                16,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                10,
+                17,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                11,
+                25,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                12,
+                19,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                13,
+                6,
+                r#"? extends Integer"#,
+                r#"Bound mismatch: The type ? extends Integer is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                14,
+                20,
+                r#"? extends Integer"#,
+                r#"Bound mismatch: The type ? extends Integer is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                15,
+                21,
+                r#"? extends Integer"#,
+                r#"Bound mismatch: The type ? extends Integer is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                16,
+                18,
+                r#"? extends Integer"#,
+                r#"Bound mismatch: The type ? extends Integer is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                17,
+                19,
+                r#"? extends Integer"#,
+                r#"Bound mismatch: The type ? extends Integer is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                18,
+                16,
+                r#"? extends Integer"#,
+                r#"Bound mismatch: The type ? extends Integer is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                19,
+                17,
+                r#"? extends Integer"#,
+                r#"Bound mismatch: The type ? extends Integer is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                20,
+                25,
+                r#"? extends Integer"#,
+                r#"Bound mismatch: The type ? extends Integer is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                21,
+                19,
+                r#"? extends Integer"#,
+                r#"Bound mismatch: The type ? extends Integer is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                31,
+                6,
+                r#"? extends Base"#,
+                r#"Bound mismatch: The type ? extends C.Base is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                32,
+                20,
+                r#"? extends Base"#,
+                r#"Bound mismatch: The type ? extends C.Base is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                33,
+                21,
+                r#"? extends Base"#,
+                r#"Bound mismatch: The type ? extends C.Base is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                34,
+                18,
+                r#"? extends Base"#,
+                r#"Bound mismatch: The type ? extends C.Base is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                36,
+                16,
+                r#"? extends Base"#,
+                r#"Bound mismatch: The type ? extends C.Base is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                37,
+                17,
+                r#"? extends Base"#,
+                r#"Bound mismatch: The type ? extends C.Base is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                38,
+                25,
+                r#"? extends Base"#,
+                r#"Bound mismatch: The type ? extends C.Base is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                39,
+                19,
+                r#"? extends Base"#,
+                r#"Bound mismatch: The type ? extends C.Base is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                40,
+                6,
+                r#"? extends Fin"#,
+                r#"Bound mismatch: The type ? extends C.Fin is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                41,
+                20,
+                r#"? extends Fin"#,
+                r#"Bound mismatch: The type ? extends C.Fin is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                42,
+                21,
+                r#"? extends Fin"#,
+                r#"Bound mismatch: The type ? extends C.Fin is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                43,
+                18,
+                r#"? extends Fin"#,
+                r#"Bound mismatch: The type ? extends C.Fin is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                44,
+                19,
+                r#"? extends Fin"#,
+                r#"Bound mismatch: The type ? extends C.Fin is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                45,
+                16,
+                r#"? extends Fin"#,
+                r#"Bound mismatch: The type ? extends C.Fin is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                46,
+                17,
+                r#"? extends Fin"#,
+                r#"Bound mismatch: The type ? extends C.Fin is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                47,
+                25,
+                r#"? extends Fin"#,
+                r#"Bound mismatch: The type ? extends C.Fin is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                48,
+                19,
+                r#"? extends Fin"#,
+                r#"Bound mismatch: The type ? extends C.Fin is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                51,
+                21,
+                r#"? extends ZC"#,
+                r#"Bound mismatch: The type ? extends ZC is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                52,
+                18,
+                r#"? extends ZC"#,
+                r#"Bound mismatch: The type ? extends ZC is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                53,
+                19,
+                r#"? extends ZC"#,
+                r#"Bound mismatch: The type ? extends ZC is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                58,
+                6,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                59,
+                20,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                60,
+                21,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                61,
+                18,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                62,
+                19,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                63,
+                16,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                64,
+                17,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                65,
+                25,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                66,
+                19,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class C<T, ZC extends Comparable<ZC>, V extends Number, W extends V> {
+ interface Itf { } interface E<Y, X extends Y> { }
+ E<? super T, ? extends T> f0;
+ E<? super ZC, ? extends T> f1;
+ E<? super V, ? extends T> f2;
+ E<? super W, ? extends T> f3;
+ E<? super Number, ? extends T> f4;
+ E<? super List<T>, ? extends T> f5;
+ E<? super Itf, ? extends T> f6;
+ E<? super T[], ? extends T> f7;
+ E<? super Integer[], ? extends T> f8;
+ E<? super T, ? extends ZC> f9;
+ E<? super ZC, ? extends ZC> f10;
+ E<? super V, ? extends ZC> f11;
+ E<? super W, ? extends ZC> f12;
+ E<? super Number, ? extends ZC> f13;
+ E<? super List<T>, ? extends ZC> f14;
+ E<? super Itf, ? extends ZC> f15;
+ E<? super T[], ? extends ZC> f16;
+ E<? super Integer[], ? extends ZC> f17;
+ E<? super T, ? extends V> f18;
+ E<? super ZC, ? extends V> f19;
+ E<? super V, ? extends V> f20;
+ E<? super W, ? extends V> f21;
+ E<? super Number, ? extends V> f22;
+ E<? super List<T>, ? extends V> f23;
+ E<? super Itf, ? extends V> f24;
+ E<? super T[], ? extends V> f25;
+ E<? super Integer[], ? extends V> f26;
+ E<? super T, ? extends W> f27;
+ E<? super ZC, ? extends W> f28;
+ E<? super V, ? extends W> f29;
+ E<? super W, ? extends W> f30;
+ E<? super Number, ? extends W> f31;
+ E<? super List<T>, ? extends W> f32;
+ E<? super Itf, ? extends W> f33;
+ E<? super T[], ? extends W> f34;
+ E<? super Integer[], ? extends W> f35;
+ E<? super T, ? extends Number> f36;
+ E<? super ZC, ? extends Number> f37;
+ E<? super V, ? extends Number> f38;
+ E<? super W, ? extends Number> f39;
+ E<? super Number, ? extends Number> f40;
+ E<? super List<T>, ? extends Number> f41;
+ E<? super Itf, ? extends Number> f42;
+ E<? super T[], ? extends Number> f43;
+ E<? super Integer[], ? extends Number> f44;
+ E<? super T, ? extends List<T>> f45;
+ E<? super ZC, ? extends List<T>> f46;
+ E<? super V, ? extends List<T>> f47;
+ E<? super W, ? extends List<T>> f48;
+ E<? super Number, ? extends List<T>> f49;
+ E<? super List<T>, ? extends List<T>> f50;
+ E<? super Itf, ? extends List<T>> f51;
+ E<? super T[], ? extends List<T>> f52;
+ E<? super Integer[], ? extends List<T>> f53;
+ E<? super T, ? extends Itf> f54;
+ E<? super ZC, ? extends Itf> f55;
+ E<? super V, ? extends Itf> f56;
+ E<? super W, ? extends Itf> f57;
+ E<? super Number, ? extends Itf> f58;
+ E<? super List<T>, ? extends Itf> f59;
+ E<? super Itf, ? extends Itf> f60;
+ E<? super T[], ? extends Itf> f61;
+ E<? super Integer[], ? extends Itf> f62;
+ E<? super T, ? extends T[]> f63;
+ E<? super ZC, ? extends T[]> f64;
+ E<? super V, ? extends T[]> f65;
+ E<? super W, ? extends T[]> f66;
+ E<? super Number, ? extends T[]> f67;
+ E<? super List<T>, ? extends T[]> f68;
+ E<? super Itf, ? extends T[]> f69;
+ E<? super T[], ? extends T[]> f70;
+ E<? super Integer[], ? extends T[]> f71;
+ E<? super T, ? extends Integer[]> f72;
+ E<? super ZC, ? extends Integer[]> f73;
+ E<? super V, ? extends Integer[]> f74;
+ E<? super W, ? extends Integer[]> f75;
+ E<? super Number, ? extends Integer[]> f76;
+ E<? super List<T>, ? extends Integer[]> f77;
+ E<? super Itf, ? extends Integer[]> f78;
+ E<? super T[], ? extends Integer[]> f79;
+ E<? super Integer[], ? extends Integer[]> f80;
+}
+"#,
+        &[
+            (
+                22,
+                14,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                23,
+                15,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                24,
+                14,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                25,
+                14,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                26,
+                19,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                27,
+                20,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                28,
+                16,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                29,
+                16,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                30,
+                22,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                40,
+                14,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                41,
+                15,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                42,
+                14,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                43,
+                14,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                44,
+                19,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                45,
+                20,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                46,
+                16,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                47,
+                16,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                48,
+                22,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                67,
+                14,
+                r#"? extends T[]"#,
+                r#"Bound mismatch: The type ? extends T[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                68,
+                15,
+                r#"? extends T[]"#,
+                r#"Bound mismatch: The type ? extends T[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                69,
+                14,
+                r#"? extends T[]"#,
+                r#"Bound mismatch: The type ? extends T[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                70,
+                14,
+                r#"? extends T[]"#,
+                r#"Bound mismatch: The type ? extends T[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                71,
+                19,
+                r#"? extends T[]"#,
+                r#"Bound mismatch: The type ? extends T[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                72,
+                20,
+                r#"? extends T[]"#,
+                r#"Bound mismatch: The type ? extends T[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                73,
+                16,
+                r#"? extends T[]"#,
+                r#"Bound mismatch: The type ? extends T[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                75,
+                22,
+                r#"? extends T[]"#,
+                r#"Bound mismatch: The type ? extends T[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                76,
+                14,
+                r#"? extends Integer[]"#,
+                r#"Bound mismatch: The type ? extends Integer[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                77,
+                15,
+                r#"? extends Integer[]"#,
+                r#"Bound mismatch: The type ? extends Integer[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                78,
+                14,
+                r#"? extends Integer[]"#,
+                r#"Bound mismatch: The type ? extends Integer[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                79,
+                14,
+                r#"? extends Integer[]"#,
+                r#"Bound mismatch: The type ? extends Integer[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                80,
+                19,
+                r#"? extends Integer[]"#,
+                r#"Bound mismatch: The type ? extends Integer[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                81,
+                20,
+                r#"? extends Integer[]"#,
+                r#"Bound mismatch: The type ? extends Integer[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                82,
+                16,
+                r#"? extends Integer[]"#,
+                r#"Bound mismatch: The type ? extends Integer[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+            (
+                83,
+                16,
+                r#"? extends Integer[]"#,
+                r#"Bound mismatch: The type ? extends Integer[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<Y,X>"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class C<T, ZC extends Comparable<ZC>, V extends Number, W extends V> {
+ interface Itf { } interface E<X extends Y, Y> { }
+ E<? extends T, ? super T> f0;
+ E<? extends T, ? super ZC> f1;
+ E<? extends T, ? super V> f2;
+ E<? extends T, ? super W> f3;
+ E<? extends T, ? super Number> f4;
+ E<? extends T, ? super List<T>> f5;
+ E<? extends T, ? super Itf> f6;
+ E<? extends T, ? super T[]> f7;
+ E<? extends T, ? super Integer[]> f8;
+ E<? extends ZC, ? super T> f9;
+ E<? extends ZC, ? super ZC> f10;
+ E<? extends ZC, ? super V> f11;
+ E<? extends ZC, ? super W> f12;
+ E<? extends ZC, ? super Number> f13;
+ E<? extends ZC, ? super List<T>> f14;
+ E<? extends ZC, ? super Itf> f15;
+ E<? extends ZC, ? super T[]> f16;
+ E<? extends ZC, ? super Integer[]> f17;
+ E<? extends V, ? super T> f18;
+ E<? extends V, ? super ZC> f19;
+ E<? extends V, ? super V> f20;
+ E<? extends V, ? super W> f21;
+ E<? extends V, ? super Number> f22;
+ E<? extends V, ? super List<T>> f23;
+ E<? extends V, ? super Itf> f24;
+ E<? extends V, ? super T[]> f25;
+ E<? extends V, ? super Integer[]> f26;
+ E<? extends W, ? super T> f27;
+ E<? extends W, ? super ZC> f28;
+ E<? extends W, ? super V> f29;
+ E<? extends W, ? super W> f30;
+ E<? extends W, ? super Number> f31;
+ E<? extends W, ? super List<T>> f32;
+ E<? extends W, ? super Itf> f33;
+ E<? extends W, ? super T[]> f34;
+ E<? extends W, ? super Integer[]> f35;
+ E<? extends Number, ? super T> f36;
+ E<? extends Number, ? super ZC> f37;
+ E<? extends Number, ? super V> f38;
+ E<? extends Number, ? super W> f39;
+ E<? extends Number, ? super Number> f40;
+ E<? extends Number, ? super List<T>> f41;
+ E<? extends Number, ? super Itf> f42;
+ E<? extends Number, ? super T[]> f43;
+ E<? extends Number, ? super Integer[]> f44;
+ E<? extends List<T>, ? super T> f45;
+ E<? extends List<T>, ? super ZC> f46;
+ E<? extends List<T>, ? super V> f47;
+ E<? extends List<T>, ? super W> f48;
+ E<? extends List<T>, ? super Number> f49;
+ E<? extends List<T>, ? super List<T>> f50;
+ E<? extends List<T>, ? super Itf> f51;
+ E<? extends List<T>, ? super T[]> f52;
+ E<? extends List<T>, ? super Integer[]> f53;
+ E<? extends Itf, ? super T> f54;
+ E<? extends Itf, ? super ZC> f55;
+ E<? extends Itf, ? super V> f56;
+ E<? extends Itf, ? super W> f57;
+ E<? extends Itf, ? super Number> f58;
+ E<? extends Itf, ? super List<T>> f59;
+ E<? extends Itf, ? super Itf> f60;
+ E<? extends Itf, ? super T[]> f61;
+ E<? extends Itf, ? super Integer[]> f62;
+ E<? extends T[], ? super T> f63;
+ E<? extends T[], ? super ZC> f64;
+ E<? extends T[], ? super V> f65;
+ E<? extends T[], ? super W> f66;
+ E<? extends T[], ? super Number> f67;
+ E<? extends T[], ? super List<T>> f68;
+ E<? extends T[], ? super Itf> f69;
+ E<? extends T[], ? super T[]> f70;
+ E<? extends T[], ? super Integer[]> f71;
+ E<? extends Integer[], ? super T> f72;
+ E<? extends Integer[], ? super ZC> f73;
+ E<? extends Integer[], ? super V> f74;
+ E<? extends Integer[], ? super W> f75;
+ E<? extends Integer[], ? super Number> f76;
+ E<? extends Integer[], ? super List<T>> f77;
+ E<? extends Integer[], ? super Itf> f78;
+ E<? extends Integer[], ? super T[]> f79;
+ E<? extends Integer[], ? super Integer[]> f80;
+}
+"#,
+        &[
+            (
+                22,
+                3,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                23,
+                3,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                24,
+                3,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                25,
+                3,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                26,
+                3,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                27,
+                3,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                28,
+                3,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                29,
+                3,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                30,
+                3,
+                r#"? extends V"#,
+                r#"Bound mismatch: The type ? extends V is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                40,
+                3,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                41,
+                3,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                42,
+                3,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                43,
+                3,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                44,
+                3,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                45,
+                3,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                46,
+                3,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                47,
+                3,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                48,
+                3,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                67,
+                3,
+                r#"? extends T[]"#,
+                r#"Bound mismatch: The type ? extends T[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                68,
+                3,
+                r#"? extends T[]"#,
+                r#"Bound mismatch: The type ? extends T[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                69,
+                3,
+                r#"? extends T[]"#,
+                r#"Bound mismatch: The type ? extends T[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                70,
+                3,
+                r#"? extends T[]"#,
+                r#"Bound mismatch: The type ? extends T[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                71,
+                3,
+                r#"? extends T[]"#,
+                r#"Bound mismatch: The type ? extends T[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                72,
+                3,
+                r#"? extends T[]"#,
+                r#"Bound mismatch: The type ? extends T[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                73,
+                3,
+                r#"? extends T[]"#,
+                r#"Bound mismatch: The type ? extends T[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                75,
+                3,
+                r#"? extends T[]"#,
+                r#"Bound mismatch: The type ? extends T[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                76,
+                3,
+                r#"? extends Integer[]"#,
+                r#"Bound mismatch: The type ? extends Integer[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                77,
+                3,
+                r#"? extends Integer[]"#,
+                r#"Bound mismatch: The type ? extends Integer[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                78,
+                3,
+                r#"? extends Integer[]"#,
+                r#"Bound mismatch: The type ? extends Integer[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                79,
+                3,
+                r#"? extends Integer[]"#,
+                r#"Bound mismatch: The type ? extends Integer[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                80,
+                3,
+                r#"? extends Integer[]"#,
+                r#"Bound mismatch: The type ? extends Integer[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                81,
+                3,
+                r#"? extends Integer[]"#,
+                r#"Bound mismatch: The type ? extends Integer[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                82,
+                3,
+                r#"? extends Integer[]"#,
+                r#"Bound mismatch: The type ? extends Integer[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                83,
+                3,
+                r#"? extends Integer[]"#,
+                r#"Bound mismatch: The type ? extends Integer[] is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.io.Serializable;
+class C<T, N extends Number, ZC extends Comparable<ZC>> {
+    static class Base { } interface Itf { } static class Sub extends Base implements Itf { } static final class Fin { }
+    interface A<R extends Number> { } interface B<R extends Comparable<R>> { } interface D<R extends Base & Itf> { } interface E<X extends Y, Y> { } interface F<S extends F<S>> { } interface H<K extends Enum<K>, L extends Collection<? super K>> { }
+    A<? super Integer> a1; A<? super Number> a2; A<? super N> a3; B<? super String> b1; B<? super ZC> b2; D<? super Sub> d1; D<? extends Itf> d2; D<? extends Base> d3; E<? super Integer, Number> e1; E<? super Integer, ?> e2; E<? extends Number, ? super Integer> e3; F<?> f1; H<? super Thread.State, ?> h1; A<? extends Comparable<?>> a4; A<? extends Serializable> a5; B<? extends Number> b3; EnumMap<? super Thread.State, T> m1; A<? super T> t1;
+}
+"#,
+        &[(
+            5,
+            224,
+            r#"? extends Number"#,
+            r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class C<N extends Number, S extends Runnable, ZC extends Comparable<ZC>, L extends List<String>, M extends HashMap<String, ZC>> {
+  static class A<X extends Number, Y extends X> { } static class B<X extends Number & Comparable<X>> { } static class D<X extends List<String>> { } static class F<X extends HashMap<String, ?>> { } static class G<X extends Comparable<X>> { } static class H<X extends Enum<X>> { } static class I<X, Y extends List<X>> { } static class J<X extends HashMap<String, Integer>> { }
+  A<?, ? extends Number> a1; A<?, Number> a2; A<?, N> a3; A<? super Integer, Number> a4; A<? extends Integer, Number> a5; A<?, ?> a6;
+  B<? extends ZC> b1; B<? extends N> b2; B<? extends Integer> b3; B<? super Integer> b4; B<?> b5;
+  G<? extends ZC> g1; G<? extends N> g2; G<? super ZC> g3; H<? extends Thread.State> h1; H<? extends ZC> h2; H<?> h3; H<? extends Enum<?>> h4; H<? extends Enum<Thread.State>> h5;
+}
+"#,
+        &[
+            (
+                4,
+                76,
+                r#"Number"#,
+                r#"Bound mismatch: The type Number is not a valid substitute for the bounded parameter <Y extends X> of the type C.A<X,Y>"#,
+            ),
+            (
+                4,
+                109,
+                r#"Number"#,
+                r#"Bound mismatch: The type Number is not a valid substitute for the bounded parameter <Y extends X> of the type C.A<X,Y>"#,
+            ),
+            (
+                5,
+                3,
+                r#"? extends ZC"#,
+                r#"Bound mismatch: The type ? extends ZC is not a valid substitute for the bounded parameter <X extends Number & Comparable<X>> of the type C.B<X>"#,
+            ),
+            (
+                6,
+                90,
+                r#"? extends ZC"#,
+                r#"Bound mismatch: The type ? extends ZC is not a valid substitute for the bounded parameter <X extends Enum<X>> of the type C.H<X>"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"class C<N extends Number, S extends Runnable, P> {
+  static class G<X extends Number, Y extends X> { } static class A<X, Y extends X> { }
+  G<?, ? extends Number> a; G<?, Number> b; G<?, N> c; G<? extends Integer, Number> d; A<N, ? extends S> e; A<N, ? extends P> f; A<?, ? extends S> g; A<? super Integer, ? extends Number> h;
+}
+"#,
+        &[
+            (
+                3,
+                75,
+                r#"Number"#,
+                r#"Bound mismatch: The type Number is not a valid substitute for the bounded parameter <Y extends X> of the type C.G<X,Y>"#,
+            ),
+            (
+                3,
+                91,
+                r#"? extends S"#,
+                r#"Bound mismatch: The type ? extends S is not a valid substitute for the bounded parameter <Y extends X> of the type C.A<X,Y>"#,
+            ),
+            (
+                3,
+                112,
+                r#"? extends P"#,
+                r#"Bound mismatch: The type ? extends P is not a valid substitute for the bounded parameter <Y extends X> of the type C.A<X,Y>"#,
+            ),
+            (
+                3,
+                168,
+                r#"? extends Number"#,
+                r#"Bound mismatch: The type ? extends Number is not a valid substitute for the bounded parameter <Y extends X> of the type C.A<X,Y>"#,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn wildcard_arguments_and_malformed_bounds_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*; class Bs {} interface Itf {} class Sub extends Bs implements Itf {} final class Fin {} class Node<S extends Node<S>> {} class SNode extends Node<SNode> {}
+class G<X extends Number & Comparable<X>> {}
+class C<T, N extends Number, ZC extends Comparable<ZC>, V extends Bs & Itf> { void m() { G<? extends ZC> v = null; } }
+"#,
+        &[(
+            3,
+            92,
+            r#"? extends ZC"#,
+            r#"Bound mismatch: The type ? extends ZC is not a valid substitute for the bounded parameter <X extends Number & Comparable<X>> of the type G<X>"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; class Bs {} interface Itf {} class Sub extends Bs implements Itf {} final class Fin {} class Node<S extends Node<S>> {} class SNode extends Node<SNode> {}
+class G<X extends Comparable<? super X>> {}
+class C<T, N extends Number, ZC extends Comparable<ZC>, V extends Bs & Itf> { G<? super Thread.State> m() { return null; } }
+"#,
+        &[(
+            3,
+            81,
+            r#"? super Thread.State"#,
+            r#"Bound mismatch: The type ? super Thread.State is not a valid substitute for the bounded parameter <X extends Comparable<? super X>> of the type G<X>"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; class Bs {} interface Itf {} class Sub extends Bs implements Itf {} final class Fin {} class Node<S extends Node<S>> {} class SNode extends Node<SNode> {}
+class G<X extends Y, Y> {}
+class C<T, N extends Number, ZC extends Comparable<ZC>, V extends Bs & Itf> { void m(G<? extends ZC, ? super Integer> p) {} }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.io.Serializable;
+class C<T, N extends Number, ZC extends Comparable<ZC>> {
+    static class Base { } interface Itf { } static class Sub extends Base implements Itf { } static final class Fin { }
+    interface A<R extends Number> { } interface B<R extends Comparable<R>> { } interface D<R extends Base & Itf> { } interface E<X extends Y, Y> { } interface F<S extends F<S>> { } interface H<K extends Enum<K>, L extends Collection<? super K>> { }
+    A<? super String> a1; A<? super Object> a2; A<? super Fin> a3; B<? super Object> b1; B<? super Base> b2; D<? super Base> d1; D<? extends Fin> d2; D<? super Itf> d3; E<? super Integer, String> e1; F<? super String> f1; A<? extends Fin> a4; A<? extends String> a5; B<? super Thread> b3; EnumMap<? super String, T> m1; H<Thread.State, ? super String> h1; H<Thread.State, ? extends List<Integer>> h2;
+}
+"#,
+        &[
+            (
+                5,
+                3,
+                r#"? super String"#,
+                r#"Bound mismatch: The type ? super String is not a valid substitute for the bounded parameter <R extends Number> of the type C.A<R>"#,
+            ),
+            (
+                5,
+                25,
+                r#"? super Object"#,
+                r#"Bound mismatch: The type ? super Object is not a valid substitute for the bounded parameter <R extends Number> of the type C.A<R>"#,
+            ),
+            (
+                5,
+                47,
+                r#"? super Fin"#,
+                r#"Bound mismatch: The type ? super C.Fin is not a valid substitute for the bounded parameter <R extends Number> of the type C.A<R>"#,
+            ),
+            (
+                5,
+                66,
+                r#"? super Object"#,
+                r#"Bound mismatch: The type ? super Object is not a valid substitute for the bounded parameter <R extends Comparable<R>> of the type C.B<R>"#,
+            ),
+            (
+                5,
+                88,
+                r#"? super Base"#,
+                r#"Bound mismatch: The type ? super C.Base is not a valid substitute for the bounded parameter <R extends Comparable<R>> of the type C.B<R>"#,
+            ),
+            (
+                5,
+                108,
+                r#"? super Base"#,
+                r#"Bound mismatch: The type ? super C.Base is not a valid substitute for the bounded parameter <R extends C.Base & C.Itf> of the type C.D<R>"#,
+            ),
+            (
+                5,
+                128,
+                r#"? extends Fin"#,
+                r#"Bound mismatch: The type ? extends C.Fin is not a valid substitute for the bounded parameter <R extends C.Base & C.Itf> of the type C.D<R>"#,
+            ),
+            (
+                5,
+                149,
+                r#"? super Itf"#,
+                r#"Bound mismatch: The type ? super C.Itf is not a valid substitute for the bounded parameter <R extends C.Base & C.Itf> of the type C.D<R>"#,
+            ),
+            (
+                5,
+                168,
+                r#"? super Integer"#,
+                r#"Bound mismatch: The type ? super Integer is not a valid substitute for the bounded parameter <X extends Y> of the type C.E<X,Y>"#,
+            ),
+            (
+                5,
+                199,
+                r#"? super String"#,
+                r#"Bound mismatch: The type ? super String is not a valid substitute for the bounded parameter <S extends C.F<S>> of the type C.F<S>"#,
+            ),
+            (
+                5,
+                221,
+                r#"? extends Fin"#,
+                r#"Bound mismatch: The type ? extends C.Fin is not a valid substitute for the bounded parameter <R extends Number> of the type C.A<R>"#,
+            ),
+            (
+                5,
+                242,
+                r#"? extends String"#,
+                r#"Bound mismatch: The type ? extends String is not a valid substitute for the bounded parameter <R extends Number> of the type C.A<R>"#,
+            ),
+            (
+                5,
+                266,
+                r#"? super Thread"#,
+                r#"Bound mismatch: The type ? super Thread is not a valid substitute for the bounded parameter <R extends Comparable<R>> of the type C.B<R>"#,
+            ),
+            (
+                5,
+                294,
+                r#"? super String"#,
+                r#"Bound mismatch: The type ? super String is not a valid substitute for the bounded parameter <K extends Enum<K>> of the type EnumMap<K,V>"#,
+            ),
+            (
+                5,
+                333,
+                r#"? super String"#,
+                r#"Bound mismatch: The type ? super String is not a valid substitute for the bounded parameter <L extends Collection<? super K>> of the type C.H<K,L>"#,
+            ),
+            (
+                5,
+                369,
+                r#"? extends List"#,
+                r#"Bound mismatch: The type ? extends List<Integer> is not a valid substitute for the bounded parameter <L extends Collection<? super K>> of the type C.H<K,L>"#,
+            ),
+        ],
+    );
+}

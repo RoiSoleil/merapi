@@ -2020,7 +2020,7 @@ impl Attr<'_, '_> {
                                     if !c.args.iter().any(|a| matches!(a, Type::Wildcard(_))) {
                                         return None;
                                     }
-                                    let mt = self.types().mt?;
+                                    let mt = self.types().mt.filter(|_| !self.syms().ecj)?;
                                     let bounds: Vec<Type> = params
                                         .iter()
                                         .map(|&v| {
@@ -2036,7 +2036,21 @@ impl Attr<'_, '_> {
                         };
                         if let Some(i) = bad {
                             let (n, a) = (&nodes[i], &c.args[i]);
-                            let at = self.span_at(start(n.syntax()), n.syntax());
+                            let mut at = self.span_at(start(n.syntax()), n.syntax());
+                            if self.syms().ecj
+                                && matches!(a, Type::Wildcard(_))
+                                && let Some(ast::Type::ClassType(b)) =
+                                    n.syntax().children().find_map(ast::Type::cast)
+                                && let Some(name) = b.name().filter(|_| b.qualifier().is_none())
+                                && b.type_arguments().is_some()
+                            {
+                                let end = name.text_range().end();
+                                let range = crate::unused::trimmed_range(n.syntax());
+                                at = Span::new(
+                                    self.cx.file,
+                                    merapi_span::TextRange::new(range.start(), end),
+                                );
+                            }
                             let var_ty = Type::TypeVar(params[i]);
                             let mentioned = [a.clone(), var_ty.clone()];
                             let (shown, var, where_) = self.numbered(&mentioned, || {
@@ -2191,6 +2205,158 @@ impl Attr<'_, '_> {
         false
     }
 
+    fn ecj_superclass(&self, t: &Type) -> Option<Type> {
+        let object = || self.syms().object_type();
+        let class = |t: &Type| !t.class_id().is_some_and(|c| self.types().is_interface(c));
+        match t {
+            Type::TypeVar(v) => {
+                let first = self.types().type_var_bounds(*v).first().cloned();
+                Some(first.filter(class).unwrap_or_else(object))
+            }
+            Type::Class(c) if c.class == self.syms().object => None,
+            Type::Class(c) if self.types().is_interface(c.class) => Some(object()),
+            Type::Class(_) => self.types().mt.and_then(|mt| mt.supertype(t)),
+            _ => None,
+        }
+    }
+
+    fn ecj_distinct_bound(&self, upper: &Type, bound: &Type) -> bool {
+        let (Some(mt), Type::Class(b)) = (self.types().mt, bound) else {
+            return false;
+        };
+        let distinct = |a: &Type, b: &Type| self.ecj_distinct_types(a, b);
+        if let Some(found) = mt.as_super(upper, b.class) {
+            return distinct(bound, &found);
+        }
+        match upper {
+            Type::Class(u) if !self.types().is_interface(u.class) => {
+                let found = mt.as_super(bound, u.class);
+                found.is_some_and(|found| distinct(&found, upper))
+            }
+            _ => false,
+        }
+    }
+
+    fn is_enum_class(&self, class: ClassId) -> bool {
+        let info = self.model().complete(class);
+        info.is_ok_and(|i| i.flags.contains(merapi_model::Flags::ENUM))
+    }
+
+    fn ecj_variable_bound(&self, upper: &merapi_model::ClassType, bound: &Type) -> bool {
+        let types = self.types();
+        let mut next = Some(bound.clone());
+        while let Some(t) = next {
+            if t.class_id() == Some(upper.class) {
+                let upper = Type::Class(std::sync::Arc::new(upper.clone()));
+                return !self.ecj_distinct_types(&t, &upper);
+            }
+            next = self.ecj_superclass(&t);
+        }
+        let superclass = self.ecj_superclass(bound);
+        let object = self.syms().object;
+        if superclass
+            .is_some_and(|s| s.class_id() != Some(object) && !matches!(s, Type::TypeVar(_)))
+        {
+            return false;
+        }
+        let Type::TypeVar(v) = bound else {
+            return false;
+        };
+        self.is_enum_class(upper.class)
+            || types.type_var_bounds(*v).first().is_some_and(|b| {
+                b.class_id() != Some(object)
+                    && types
+                        .erasure(b)
+                        .class_id()
+                        .is_some_and(|c| types.is_subclass(c, upper.class))
+            })
+    }
+
+    fn ecj_class_bound(&self, var: &Type, bound: &merapi_model::ClassType) -> bool {
+        let mut next = self.ecj_superclass(var);
+        while let Some(t) = next {
+            if t.class_id() == Some(bound.class) {
+                let bound = Type::Class(std::sync::Arc::new(bound.clone()));
+                return !self.ecj_distinct_types(&bound, &t);
+            }
+            next = self.ecj_superclass(&t);
+        }
+        let relevant =
+            |t: &Type| t.class_id() != Some(self.syms().object) && !matches!(t, Type::TypeVar(_));
+        self.is_enum_class(bound.class) && !self.ecj_superclass(var).is_some_and(|s| relevant(&s))
+    }
+
+    fn ecj_within_wildcard(
+        &self,
+        arg: &Type,
+        bound: &merapi_model::Wildcard,
+        owner: merapi_model::TypeVarId,
+    ) -> bool {
+        use merapi_model::Wildcard;
+        let types = self.types();
+        let object = self.syms().object;
+        let is_object = |t: &Type| t.class_id() == Some(object);
+        let fits = |t: &Type| match bound {
+            Wildcard::Unbounded => true,
+            Wildcard::Extends(b) | Wildcard::Super(b) => {
+                types.is_subtype_unchecked(t, b) != crate::generics::Conversion::No
+            }
+        };
+        let arg = match arg {
+            Type::Error => return true,
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Unbounded => return true,
+                Wildcard::Super(u) => {
+                    let open = matches!(u, Type::TypeVar(_))
+                        && self.ecj_superclass(u).is_none_or(|s| is_object(&s));
+                    return open || fits(u);
+                }
+                Wildcard::Extends(u) => u,
+            },
+            other => return fits(other),
+        };
+        if arg.class_id().is_some_and(|c| types.is_interface(c)) {
+            return true;
+        }
+        if matches!(arg, Type::Array(_)) {
+            return fits(arg);
+        }
+        let mut next = match bound {
+            Wildcard::Extends(b @ (Type::Class(_) | Type::TypeVar(_)))
+                if !b.class_id().is_some_and(|c| types.is_interface(c)) =>
+            {
+                Some(b.clone())
+            }
+            _ => self.ecj_superclass(&Type::TypeVar(owner)),
+        };
+        while let Some(t) = next {
+            let same = match (&t, arg) {
+                (Type::Class(a), Type::Class(b)) => a.class == b.class,
+                (a, b) => a == b,
+            };
+            if same {
+                return !self.ecj_distinct_types(&t, arg);
+            }
+            next = self.ecj_superclass(&t);
+        }
+        let Type::TypeVar(v) = arg else {
+            return false;
+        };
+        let superclass = self.ecj_superclass(arg);
+        if superclass.is_some_and(|s| !is_object(&s) && !matches!(s, Type::TypeVar(_))) {
+            return false;
+        }
+        let erased = match bound {
+            Wildcard::Extends(b) => types.erasure(b),
+            _ => types.erasure(&Type::TypeVar(owner)),
+        };
+        is_object(&erased)
+            || types
+                .type_var_bounds(*v)
+                .first()
+                .is_some_and(|b| !is_object(b) && types.is_subtype(&types.erasure(b), &erased))
+    }
+
     fn relevant_class(&self, t: &Type) -> bool {
         match t {
             Type::TypeVar(v) => self
@@ -2259,6 +2425,11 @@ impl Attr<'_, '_> {
         }
         bounds.iter().all(|b| {
             let bound = types.subst(b, params, args);
+            if self.syms().ecj
+                && let (Type::TypeVar(owner), Type::Wildcard(w)) = (b, &bound)
+            {
+                return self.ecj_within_wildcard(arg, w, *owner);
+            }
             if single
                 && !self.syms().ecj
                 && types.mt.is_some_and(|mt| {
@@ -2272,16 +2443,46 @@ impl Attr<'_, '_> {
                     merapi_model::Wildcard::Extends(u) => {
                         let interface =
                             |t: &Type| t.class_id().is_some_and(|c| types.is_interface(c));
+                        if self.syms().ecj && self.ecj_distinct_bound(u, &bound) {
+                            return false;
+                        }
+                        if self.syms().ecj
+                            && let (Type::TypeVar(_), Type::TypeVar(_)) = (u, &bound)
+                        {
+                            return types.is_subtype(u, &bound) || types.is_subtype(&bound, u);
+                        }
+                        if self.syms().ecj
+                            && let (Type::Class(c), Type::TypeVar(_)) = (u, &bound)
+                            && !interface(u)
+                        {
+                            return self.ecj_variable_bound(c, &bound);
+                        }
+                        if self.syms().ecj
+                            && matches!(u, Type::TypeVar(_))
+                            && let Type::Class(b) = &bound
+                            && b.class != self.syms().object
+                            && !interface(&bound)
+                        {
+                            return self.ecj_class_bound(u, b);
+                        }
                         self.syms().ecj && interface(u) && !interface(&bound)
                             || types.is_castable(u, &types.erasure(&bound))
                     }
                     merapi_model::Wildcard::Super(u) if self.syms().ecj => {
-                        let open = matches!(u, Type::TypeVar(v)
-                        if types.type_var_bounds(*v).iter().all(|b| {
-                            b.class_id().is_none_or(|c| {
-                                c == self.syms().object || types.is_interface(c)
-                            })
-                        }));
+                        let open = matches!(u, Type::TypeVar(_))
+                            && self
+                                .ecj_superclass(u)
+                                .is_none_or(|s| s.class_id() == Some(self.syms().object));
+                        let nested = |t: &Type| {
+                            matches!(t, Type::Wildcard(w)
+                            if matches!(&**w, merapi_model::Wildcard::Super(b)
+                                if formal_types.iter().position(|f| f == b).is_some_and(
+                                    |i| matches!(args[i], Type::Wildcard(_)),
+                                )))
+                        };
+                        if !open && matches!(b, Type::Class(c) if c.args.iter().any(nested)) {
+                            return false;
+                        }
                         open || crate::enter::is_erroneous_type(self.model(), &bound)
                             || types.mt.is_none_or(|mt| match &bound {
                                 Type::Wildcard(b) => match &**b {
@@ -2289,7 +2490,15 @@ impl Attr<'_, '_> {
                                     | merapi_model::Wildcard::Super(b) => mt.is_subtype(u, b),
                                     _ => true,
                                 },
-                                bound => mt.is_subtype(u, bound),
+                                bound => {
+                                    let open = matches!(bound, Type::Class(c)
+                                        if c.args.iter().all(|a| matches!(a, Type::Wildcard(w)
+                                            if matches!(**w, merapi_model::Wildcard::Unbounded))));
+                                    mt.is_subtype(u, bound)
+                                        || open
+                                            && types.is_subtype_unchecked(u, bound)
+                                                != crate::generics::Conversion::No
+                                }
                             })
                     }
                     _ => true,

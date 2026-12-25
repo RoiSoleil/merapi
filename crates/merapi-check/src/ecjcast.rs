@@ -1206,7 +1206,50 @@ impl Attr<'_, '_> {
         true
     }
 
-    fn ecj_provably_distinct(&self, a: &Type, b: &Type) -> Option<bool> {
+    pub(crate) fn ecj_distinct_types(&self, a: &Type, b: &Type) -> bool {
+        let without_vars = |t: &Type| match t {
+            Type::Class(c) if !c.args.is_empty() => {
+                let args = c
+                    .args
+                    .iter()
+                    .map(|a| self.ecj_without_vars(a, &mut Vec::new()));
+                Type::parameterized(c.class, args.collect(), c.outer.clone())
+            }
+            t => t.clone(),
+        };
+        let same = |a: &Type, b: &Type| match (a, b) {
+            (Type::Class(x), Type::Class(y)) => x.class == y.class && x.args == y.args,
+            _ => false,
+        };
+        !same(a, b)
+            && self
+                .ecj_provably_distinct(&without_vars(a), &without_vars(b))
+                .unwrap_or(false)
+    }
+
+    fn ecj_without_vars(&self, t: &Type, seen: &mut Vec<merapi_model::TypeVarId>) -> Type {
+        let wildcard = |w: Wildcard| Type::Wildcard(std::sync::Arc::new(w));
+        match t {
+            Type::TypeVar(v) => {
+                let first = self.types().type_var_bounds(*v).first().cloned();
+                let first = first.filter(|b| b.class_id() != Some(self.syms().object));
+                let Some(first) = first.filter(|_| !seen.contains(v)) else {
+                    return wildcard(Wildcard::Unbounded);
+                };
+                seen.push(*v);
+                let bound = self.ecj_without_vars(&first, seen);
+                seen.pop();
+                wildcard(Wildcard::Extends(bound))
+            }
+            Type::Class(c) if !c.args.is_empty() => {
+                let args = c.args.iter().map(|a| self.ecj_without_vars(a, seen));
+                Type::parameterized(c.class, args.collect(), c.outer.clone())
+            }
+            _ => t.clone(),
+        }
+    }
+
+    pub(crate) fn ecj_provably_distinct(&self, a: &Type, b: &Type) -> Option<bool> {
         let (Type::Class(x), Type::Class(y)) = (a, b) else {
             return None;
         };
@@ -1250,9 +1293,7 @@ impl Attr<'_, '_> {
         let EcjArgBounds::Bounds(upper2, lower2) = Self::ecj_arg_bounds(b)? else {
             return Some(false);
         };
-        let compatible = |s: &Type, t: &Type| {
-            self.types().is_subtype_unchecked(s, t) != crate::generics::Conversion::No
-        };
+        let compatible = |s: &Type, t: &Type| self.ecj_wildcard_compatible(s, t);
         let var = |t: &Type| matches!(t, Type::TypeVar(_) | Type::Captured(_));
         Some(match (upper1, lower1, upper2, lower2) {
             (_, Some(_), _, Some(_)) => false,
@@ -1269,6 +1310,23 @@ impl Attr<'_, '_> {
         })
     }
 
+    fn ecj_wildcard_compatible(&self, s: &Type, t: &Type) -> bool {
+        match (s, t) {
+            (Type::Wildcard(w), _) => match &**w {
+                Wildcard::Extends(b) => {
+                    matches!(t, Type::Class(c) if self.types().is_interface(c.class))
+                        || self.ecj_wildcard_compatible(b, t)
+                }
+                _ => true,
+            },
+            (_, Type::Wildcard(w)) => match &**w {
+                Wildcard::Unbounded => true,
+                Wildcard::Extends(b) | Wildcard::Super(b) => self.ecj_wildcard_compatible(s, b),
+            },
+            _ => self.types().is_subtype_unchecked(s, t) != crate::generics::Conversion::No,
+        }
+    }
+
     fn ecj_distinct_subtype(&self, this: &Type, other: &Type) -> Option<bool> {
         let types = self.types();
         let interface = |t: &Type| matches!(t, Type::Class(c) if types.is_interface(c.class));
@@ -1278,9 +1336,7 @@ impl Attr<'_, '_> {
             Type::TypeVar(_) | Type::Captured(_) => None,
             _ => Some(false),
         };
-        let compatible = |s: &Type, t: &Type| {
-            types.is_subtype_unchecked(s, t) != crate::generics::Conversion::No
-        };
+        let compatible = |s: &Type, t: &Type| self.ecj_wildcard_compatible(s, t);
         if interface(other) {
             if interface(this) {
                 return Some(false);
