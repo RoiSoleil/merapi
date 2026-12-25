@@ -5416,6 +5416,24 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn ecj_intersection_name(&self, target: &Type) -> String {
+        let Type::Intersection(all) = target else {
+            return self.display(target);
+        };
+        let object = self.syms().object_type();
+        let mut parts: Vec<&Type> = all.components.iter().filter(|c| **c != object).collect();
+        let class = |t: &Type| t.class_id().is_some_and(|c| !self.types().is_interface(c));
+        if !parts.first().is_some_and(|t| class(t)) {
+            parts.sort_by_cached_key(|t| {
+                let name = t.class_id().map(|c| self.model().class_name(c));
+                let name = name.map(|n| n.as_str().replace(['/', '$'], "."));
+                (!class(t), name)
+            });
+        }
+        let names: Vec<String> = parts.iter().map(|c| self.ecj_short_type(c)).collect();
+        names.join(" & ")
+    }
+
     pub(crate) fn ecj_short_type(&self, t: &Type) -> String {
         let short = crate::unused::Short(self.model());
         match t {
@@ -8926,8 +8944,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             && target.is_reference()
             && !crate::enter::mentions_unresolved_class(self.model(), &v.ty)
             && !crate::enter::mentions_unresolved_class(self.model(), &target)
-            && self.types().is_castable_conv(&v.ty, &target)
+            && (self.types().is_castable_conv(&v.ty, &target)
                 == crate::generics::Conversion::Unchecked
+                || self.syms().ecj
+                    && matches!(&target, Type::Intersection(all) if all.components.iter().any(|c| {
+                        self.types().is_castable_conv(&v.ty, c)
+                            == crate::generics::Conversion::Unchecked
+                    })))
         {
             let at = self.span_of(inner.syntax());
             let args = if self.cx.sources.options.ecj.active {
@@ -8937,7 +8960,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 } else {
                     self.display(&v.ty)
                 };
-                [source, self.display(&target)]
+                [source, self.ecj_intersection_name(&target)]
             } else {
                 let found = self.arg_capture(&v);
                 [self.display(&found), self.display(&target)]

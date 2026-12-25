@@ -1,0 +1,53 @@
+false
+----------
+1. ERROR in Ms.java (at line 3)
+	Map<String, String>.Entry<String, String> a; Ms<String>.In<Integer> b; Ms<String>.Pl c; Ms<String>.In.K d; Map<String, String>.Entry[] e;
+	^^^^^^^^^^^^^^^^^^^^^^^^^
+The member type Map.Entry<K,V> cannot be qualified with a parameterized type, since it is static. Remove arguments from qualifying type Map<String,String>
+----------
+2. ERROR in Ms.java (at line 3)
+	Map<String, String>.Entry<String, String> a; Ms<String>.In<Integer> b; Ms<String>.Pl c; Ms<String>.In.K d; Map<String, String>.Entry[] e;
+	                                             ^^^^^^^^^^^^^
+The member type Ms.In<U> cannot be qualified with a parameterized type, since it is static. Remove arguments from qualifying type Ms<String>
+----------
+3. ERROR in Ms.java (at line 3)
+	Map<String, String>.Entry<String, String> a; Ms<String>.In<Integer> b; Ms<String>.Pl c; Ms<String>.In.K d; Map<String, String>.Entry[] e;
+	                                                                       ^^^^^^^^^^^^^
+The member type Ms.Pl cannot be qualified with a parameterized type, since it is static. Remove arguments from qualifying type Ms<String>
+----------
+4. ERROR in Ms.java (at line 3)
+	Map<String, String>.Entry<String, String> a; Ms<String>.In<Integer> b; Ms<String>.Pl c; Ms<String>.In.K d; Map<String, String>.Entry[] e;
+	                                                                                        ^^^^^^^^^^^^^
+The member type Ms.In<U> cannot be qualified with a parameterized type, since it is static. Remove arguments from qualifying type Ms<String>
+----------
+5. ERROR in Ms.java (at line 3)
+	Map<String, String>.Entry<String, String> a; Ms<String>.In<Integer> b; Ms<String>.Pl c; Ms<String>.In.K d; Map<String, String>.Entry[] e;
+	                                                                                                           ^^^^^^^^^^^^^^^^^^^^^^^^^
+The member type Map.Entry<K,V> cannot be qualified with a parameterized type, since it is static. Remove arguments from qualifying type Map<String,String>
+----------
+6. WARNING in Ms.java (at line 4)
+	void m(Object o) { Object x = (N<Integer> & M) o; x = (M & N<Integer>) o; x = (Ms<String> & M) o; x = (List<String> & Comparable<String> & M) o; }
+	                              ^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Object to Ms.M & Ms.N<Integer>
+----------
+7. WARNING in Ms.java (at line 4)
+	void m(Object o) { Object x = (N<Integer> & M) o; x = (M & N<Integer>) o; x = (Ms<String> & M) o; x = (List<String> & Comparable<String> & M) o; }
+	                                                      ^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Object to Ms.M & Ms.N<Integer>
+----------
+8. WARNING in Ms.java (at line 4)
+	void m(Object o) { Object x = (N<Integer> & M) o; x = (M & N<Integer>) o; x = (Ms<String> & M) o; x = (List<String> & Comparable<String> & M) o; }
+	                                                                              ^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Object to Ms<String> & Ms.M
+----------
+9. WARNING in Ms.java (at line 4)
+	void m(Object o) { Object x = (N<Integer> & M) o; x = (M & N<Integer>) o; x = (Ms<String> & M) o; x = (List<String> & Comparable<String> & M) o; }
+	                                                                                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Object to Ms.M & Comparable<String> & List<String>
+----------
+10. WARNING in Ms.java (at line 5)
+	static <E> E[] v(E... es) { Object[] q = es; w(es); return es; } @SafeVarargs static <E> void w(E... es) { v(es); Object o = (Object) es; } }
+	                      ^^
+Type safety: Potential heap pollution via varargs parameter es
+----------
+10 problems (5 errors, 5 warnings)
