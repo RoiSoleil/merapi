@@ -250,7 +250,7 @@ pub(crate) fn host_javac() -> u32 {
         .min(JAVA_FEATURE)
 }
 
-fn jdk_feature(home: &Path) -> Option<u32> {
+pub(crate) fn jdk_feature(home: &Path) -> Option<u32> {
     let text = std::fs::read_to_string(home.join("release")).ok()?;
     let version = text
         .lines()

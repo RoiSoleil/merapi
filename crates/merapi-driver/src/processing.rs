@@ -101,7 +101,7 @@ pub(crate) fn javac_compile(
     let result = match merapi_jvm::process(&config, request) {
         Ok(result) => result,
         Err(error) => {
-            reporter.emit(&[Diagnostic::error(messages::JVM_UNAVAILABLE).arg(error.to_string())]);
+            reporter.emit(&[jvm_unavailable(java_home, &error)]);
             return reporter.finish();
         }
     };
@@ -1043,6 +1043,17 @@ pub(crate) fn start(options: &Options, java_home: &Path, paths: &[PathBuf]) -> m
     merapi_jvm::spawn_process(&config, request(options, paths))
 }
 
+fn jvm_unavailable(java_home: &Path, error: &merapi_jvm::JvmError) -> Diagnostic {
+    let reason = match crate::pipeline::jdk_feature(java_home) {
+        Some(feature) if feature < 21 => format!(
+            "a JDK 21 or later is required, and {} is a JDK {feature}",
+            java_home.display()
+        ),
+        _ => error.to_string(),
+    };
+    Diagnostic::error(messages::JVM_UNAVAILABLE).arg(reason)
+}
+
 pub(crate) fn finish(
     options: &Options,
     java_home: &Path,
@@ -1055,7 +1066,7 @@ pub(crate) fn finish(
         Ok(result) => result,
         Err(merapi_jvm::JvmError::Attach(_)) => return Outcome::Stop(ExitCode::Delegate),
         Err(error) => {
-            reporter.emit(&[Diagnostic::error(messages::JVM_UNAVAILABLE).arg(error.to_string())]);
+            reporter.emit(&[jvm_unavailable(java_home, &error)]);
             return Outcome::Stop(reporter.finish());
         }
     };

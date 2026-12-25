@@ -32,7 +32,7 @@ Each project used the same JDK for both compilers. Of 999 projects attempted, 99
 
 ## Requirements
 
-A JDK must be installed: Merapi reads the platform classes (and `ct.sym` for `--release`) from it, and starts it when annotation processors or plug-ins are needed. Merapi uses the JDK given by `JAVA_HOME`, or the one found on `PATH`. Annotation processing needs a JDK 21 or later.
+A JDK must be installed: Merapi reads the platform classes (and `ct.sym` for `--release`) from it, and starts it when annotation processors or plug-ins are needed. Merapi uses the JDK given by `JAVA_HOME`, or the one found on `PATH`. Annotation processors, plug-ins and `-Xprint` need a JDK 21 or later; compiling without them also works with a JDK 17.
 
 Building from source requires Rust 1.100.1 or later. The workspace uses the stable Rust channel. Run `rustup update stable` to update an existing toolchain.
 
