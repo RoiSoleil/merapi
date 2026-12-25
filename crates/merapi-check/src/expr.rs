@@ -9555,6 +9555,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         match &e.kind {
             ExprKind::Error => return None,
             _ if !names_variable(node) => {
+                if is_cast(node) {
+                    self.diags
+                        .pop_if(|d| d.key == crate::lint_messages::REDUNDANT_CAST);
+                }
                 self.error(messages::NOT_A_VARIABLE, at, &[]);
                 return None;
             }
@@ -10801,15 +10805,16 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if op == EQ {
             let target_ty = target.ty.clone();
-            if !matches!(
-                target.kind,
-                ExprKind::Error
-                    | ExprKind::Local(_)
-                    | ExprKind::Field { .. }
-                    | ExprKind::StaticField { .. }
-                    | ExprKind::ArrayElement { .. }
-                    | ExprKind::Captured { .. }
-            ) && !matches!(&target.kind, ExprKind::Seq { then, .. } if matches!(then.kind, ExprKind::StaticField { .. }))
+            if is_cast(l.syntax()) && !target.is_error()
+                || !matches!(
+                    target.kind,
+                    ExprKind::Error
+                        | ExprKind::Local(_)
+                        | ExprKind::Field { .. }
+                        | ExprKind::StaticField { .. }
+                        | ExprKind::ArrayElement { .. }
+                        | ExprKind::Captured { .. }
+                ) && !matches!(&target.kind, ExprKind::Seq { then, .. } if matches!(then.kind, ExprKind::StaticField { .. }))
             {
                 let _ = self.lvalue(target, l.syntax());
                 let _ = self.value(&r);
@@ -10844,6 +10849,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 ty,
                 pos,
             );
+        }
+        if is_cast(l.syntax()) && !target.is_error() {
+            let _ = self.lvalue(target, l.syntax());
+            let _ = self.value(&r);
+            return Expr::error(pos);
         }
         let value = self.value(&r);
         if target.is_error() || value.is_error() {
@@ -11037,6 +11047,14 @@ fn names_variable(node: &SyntaxNode) -> bool {
                 | ast::Expr::AssignExpr(_)
         )
     )
+}
+
+fn is_cast(node: &SyntaxNode) -> bool {
+    match node.kind() {
+        CAST_EXPR => true,
+        PAREN_EXPR => node.children().any(|c| is_cast(&c)),
+        _ => false,
+    }
 }
 
 fn is_variable_expr(e: &Expr) -> bool {
