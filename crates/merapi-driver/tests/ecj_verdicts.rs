@@ -10914,3 +10914,45 @@ fn final_classes_in_constructor_call_arguments_like_ecj() {
         ],
     );
 }
+
+#[test]
+fn object_wildcards_against_their_bounds_like_ecj() {
+    exact(
+        "25",
+        r#"interface Itf {}
+class C<ZC extends Comparable<ZC>, A, R extends Itf> {
+  static class C1 {} static final class F1 {}
+  static class G<X extends Y, Y extends Itf> {} static class H<X extends Y, Y extends C1> {} static class J<X extends Y, Y> {}
+  G<? extends ZC, ? extends Object> g1; G<? extends A, ? extends Object> g2; G<? extends R, ? extends Object> g3; G<? extends F1, Itf> g4;
+  H<? extends ZC, ? extends Object> h1; H<? extends R, ? extends Object> h2; H<? extends C1, ? extends Object> h3;
+  J<? extends ZC, ? extends Object> j1; J<? extends F1, Itf> j2; J<? extends String, Itf> j3;
+}
+"#,
+        &[
+            (
+                5,
+                3,
+                r#"? extends ZC"#,
+                r#"Bound mismatch: The type ? extends ZC is not a valid substitute for the bounded parameter <X extends Y> of the type C.G<X,Y>"#,
+            ),
+            (
+                5,
+                41,
+                r#"? extends A"#,
+                r#"Bound mismatch: The type ? extends A is not a valid substitute for the bounded parameter <X extends Y> of the type C.G<X,Y>"#,
+            ),
+            (
+                6,
+                3,
+                r#"? extends ZC"#,
+                r#"Bound mismatch: The type ? extends ZC is not a valid substitute for the bounded parameter <X extends Y> of the type C.H<X,Y>"#,
+            ),
+            (
+                6,
+                41,
+                r#"? extends R"#,
+                r#"Bound mismatch: The type ? extends R is not a valid substitute for the bounded parameter <X extends Y> of the type C.H<X,Y>"#,
+            ),
+        ],
+    );
+}

@@ -2299,6 +2299,10 @@ impl Attr<'_, '_> {
         let types = self.types();
         let object = self.syms().object;
         let is_object = |t: &Type| t.class_id() == Some(object);
+        let bound = match bound {
+            Wildcard::Extends(b) if is_object(b) => &Wildcard::Unbounded,
+            _ => bound,
+        };
         let fits = |t: &Type| match bound {
             Wildcard::Unbounded => true,
             Wildcard::Extends(b) | Wildcard::Super(b) => {
@@ -2482,6 +2486,10 @@ impl Attr<'_, '_> {
                             return self.ecj_class_bound(u, b);
                         }
                         self.syms().ecj && interface(u) && !interface(&bound)
+                            || self.syms().ecj
+                                && matches!(b, Type::TypeVar(_))
+                                && interface(&bound)
+                                && !matches!(u, Type::Array(_))
                             || types.is_castable(u, &types.erasure(&bound))
                     }
                     merapi_model::Wildcard::Super(u) if self.syms().ecj => {
