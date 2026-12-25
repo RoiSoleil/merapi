@@ -1890,6 +1890,19 @@ impl Attr<'_, '_> {
         );
     }
 
+    fn names_top_level_type(&self, syntax: &ast::Type, ty: &Type) -> bool {
+        match (syntax, ty) {
+            (ast::Type::ArrayType(a), Type::Array(e)) => a
+                .element()
+                .is_some_and(|s| self.names_top_level_type(&s, e)),
+            (_, Type::Array(e)) => self.names_top_level_type(syntax, e),
+            _ => {
+                let class = ty.class_id();
+                class.is_some_and(|c| self.cx.sources.outer_class(self.cx.model, c).is_none())
+            }
+        }
+    }
+
     fn check_preceding_qualified(
         &mut self,
         annos: &[SyntaxNode],
@@ -2886,6 +2899,19 @@ impl ClassCx<'_> {
                     path: path.clone(),
                 })
                 .collect(),
+            TypePath::Qualified(_, path)
+                if attr.syms().ecj
+                    && node.kind() == RECORD_COMPONENT
+                    && (types.iter().all(|(c, _)| annotates_declarations(self, c))
+                        || syntax.is_some_and(|t| attr.names_top_level_type(t, ty))) =>
+            {
+                let compound = |(anno, _)| TypeCompound {
+                    anno,
+                    target,
+                    path: path.clone(),
+                };
+                types.into_iter().map(compound).collect()
+            }
             TypePath::Qualified(qualifier, path) => {
                 let mixed: Vec<TypeCompound> = types
                     .iter()
@@ -3612,7 +3638,11 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
         let qualified = matches!(
             type_path(cx, syntax_ty.as_ref(), ty, 0),
             TypePath::Qualified(..)
-        );
+        ) && !(attr.syms().ecj
+            && syntax_ty
+                .as_ref()
+                .is_some_and(|t| attr.names_top_level_type(t, ty)));
+        let ecj = attr.syms().ecj;
         let type_annos = |report: bool| -> Vec<(Compound, bool)> {
             a.decl
                 .iter()
@@ -3621,7 +3651,8 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
                     let only = ["FIELD", "METHOD", "PARAMETER"]
                         .iter()
                         .any(|p| !names.any(|t| t == *p));
-                    (names.any(|t| t == "TYPE_USE") && (report || !only || !qualified))
+                    let hybrid = ecj && annotates_declarations(cx, c);
+                    (names.any(|t| t == "TYPE_USE") && (report || !only || !qualified || hybrid))
                         .then(|| (c.clone(), only))
                 })
                 .collect()
@@ -3648,7 +3679,12 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
         let mut field_types =
             cx.inner_varargs(attr, c.ty().as_ref(), ty, 0, varargs, TypeTarget::Field);
         field_types.extend(with_target(ellipsis.clone(), TypeTarget::Field));
-        field_types.extend(element_types);
+        let first = if attr.syms().ecj {
+            0
+        } else {
+            field_types.len()
+        };
+        field_types.splice(first..first, element_types);
         if let Some(f) = info.fields.get(i)
             && (!field.is_empty() || !field_types.is_empty())
         {
@@ -3689,7 +3725,8 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
             let mut types =
                 cx.inner_varargs(attr, c.ty().as_ref(), ty, 0, varargs, TypeTarget::Return);
             types.extend(with_target(ellipsis.clone(), TypeTarget::Return));
-            types.extend(element_types);
+            let first = if attr.syms().ecj { 0 } else { types.len() };
+            types.splice(first..first, element_types);
             if !method.is_empty() || !types.is_empty() {
                 out.members.push(MemberAnnotations {
                     field: false,
@@ -3762,6 +3799,10 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
         types: canonical_types,
         ..MemberAnnotations::default()
     });
+}
+
+fn annotates_declarations(cx: &ClassCx<'_>, anno: &Compound) -> bool {
+    target_set(cx, anno.ty).any(|t| t != "TYPE_USE" && t != "TYPE_PARAMETER")
 }
 
 fn valid_element_type(cx: &ClassCx<'_>, t: &Type, top: bool) -> bool {

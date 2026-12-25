@@ -12257,3 +12257,78 @@ class Box<T> {
         &[(4, "The type Box$St is not visible")],
     );
 }
+
+#[test]
+fn qualified_types_of_record_components_like_ecj() {
+    check(
+        r#"import java.lang.annotation.*;
+@Target(ElementType.TYPE_USE) @interface T { }
+record C(@T java.util.Date a, @T java.util.List<String> b, @T java.util.Date[] c) { }
+class D { @T java.util.Date a; }
+record E(@T Thread.State a) { }
+"#,
+        &[
+            (
+                4,
+                "Illegally placed annotation: type annotations must directly precede the simple name of the type they are meant to affect (or the [] for arrays)",
+            ),
+            (
+                5,
+                "Type annotations are not allowed on type names used to access static members",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn qualified_record_components_keep_their_annotations_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let path = work.path().join("C.java");
+    let source = r#"import java.lang.annotation.*;
+class C {
+ @Target(ElementType.TYPE_USE) @Retention(RetentionPolicy.RUNTIME) @interface A { }
+ @Target({ElementType.METHOD, ElementType.TYPE_USE}) @Retention(RetentionPolicy.RUNTIME) @interface M { }
+ record R(@A java.util.Date a, @M java.lang.@A String b, @M Thread.State c) { }
+ public static void main(String[] args) throws Exception {
+  for (int i = 0; i < 3; i++) {
+   var c = R.class.getRecordComponents()[i];
+   System.out.println(c.getAnnotatedType());
+   System.out.println(c.getAccessor().getAnnotatedReturnType());
+   System.out.println(R.class.getDeclaredFields()[i].getAnnotatedType());
+   System.out.println(R.class.getDeclaredConstructors()[0].getAnnotatedParameterTypes()[i]);
+  }
+ }
+}
+"#;
+    fs::write(&path, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+        .args(["--mode=ecj", "-21", "-nowarn", "-proc:none", "-d"])
+        .arg(work.path())
+        .arg(&path)
+        .env("JAVA_HOME", &jdk.home)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{text}");
+    let output = Command::new(jdk.home.join("bin/java"))
+        .arg("-cp")
+        .arg(work.path())
+        .arg("C")
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 12, "{text}");
+    let types = [
+        "@C.A() java.util.Date",
+        "@C.M() @C.A() java.lang.String",
+        "@C.M() java.lang.Thread$State",
+    ];
+    for (shown, expected) in lines.chunks(4).zip(types) {
+        assert!(shown.iter().all(|l| *l == expected), "{text}");
+    }
+}
