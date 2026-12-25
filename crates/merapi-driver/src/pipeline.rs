@@ -374,6 +374,7 @@ fn parse_file(
         source_level: if lang.ecj { 0 } else { source_level },
         ecj: lang.ecj,
         restricted_array_bracket: lang.javac <= 27 && !lang.ecj,
+        javac: if lang.ecj { 0 } else { lang.javac },
         ..ParseOptions::for_path(source.path())
     };
     let parse = merapi_syntax::parse_with(source.text(), options);
@@ -390,6 +391,7 @@ fn parse_file(
             }
         }
     }
+    let implicit_class = parse.declares_implicit_class();
     let (green, _, _) = parse.into_parts();
     let root = merapi_syntax::SyntaxNode::new_root(green.clone());
     let features = merapi_check::features::source_diagnostics(file, &root, lang);
@@ -403,6 +405,11 @@ fn parse_file(
             module: options.module_info && source_level >= 9,
         };
         diagnostics = crate::ecj::syntax::rediagnose(file, source.text(), options, diagnostics);
+    }
+    if implicit_class && !lang.ecj && !diagnostics.is_empty() {
+        diagnostics.extend(merapi_check::features::package_of_implicit_class(
+            file, &root, lang.javac,
+        ));
     }
     (
         file,

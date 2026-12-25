@@ -36,6 +36,7 @@ pub struct Parse {
     green: rowan::GreenNode,
     errors: Vec<SyntaxError>,
     depth: usize,
+    implicit_class: bool,
 }
 
 const DEEP_TREE: usize = 1000;
@@ -84,6 +85,10 @@ impl Parse {
 
     pub fn diagnostics(&self, file: FileId) -> Vec<Diagnostic> {
         self.errors.iter().map(|e| e.to_diagnostic(file)).collect()
+    }
+
+    pub fn declares_implicit_class(&self) -> bool {
+        self.implicit_class
     }
 
     pub fn depth(&self) -> usize {
@@ -138,7 +143,7 @@ pub fn parse(text: &str) -> Parse {
 pub fn parse_with(text: &str, options: ParseOptions) -> Parse {
     let mut lexed = Lexed::with_templates_recycled(text, options.string_templates);
     let input = parser::Input::new(&lexed);
-    let (events, parse_errors) = {
+    let (events, parse_errors, implicit_class) = {
         let mut p = parser::Parser::new(&input, &lexed);
         p.module_info = options.module_info;
         p.reject_module_decl = options.reject_module_decl;
@@ -152,7 +157,8 @@ pub fn parse_with(text: &str, options: ParseOptions) -> Parse {
         p.restricted_array_bracket = options.restricted_array_bracket;
         p.javac = options.javac;
         grammar::compilation_unit(&mut p);
-        (std::mem::take(&mut p.events), std::mem::take(&mut p.errors))
+        let events = std::mem::take(&mut p.events);
+        (events, std::mem::take(&mut p.errors), p.implicit_class)
     };
     let lex_errors = lexed.take_errors();
     let deletions: Vec<TextRange> = parse_errors
@@ -203,6 +209,7 @@ pub fn parse_with(text: &str, options: ParseOptions) -> Parse {
         green,
         errors,
         depth,
+        implicit_class,
     }
 }
 

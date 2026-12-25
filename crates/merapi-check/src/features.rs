@@ -1477,6 +1477,21 @@ fn first_token_pos(n: &SyntaxNode) -> TextSize {
     crate::attr::start(n)
 }
 
+#[cold]
+pub fn package_of_implicit_class(
+    file: FileId,
+    root: &SyntaxNode,
+    javac: u32,
+) -> Option<Diagnostic> {
+    let package = ast::CompilationUnit::cast(root.clone())?.package()?;
+    let keyword = child_token(package.syntax(), PACKAGE_KW)?;
+    let key = match javac {
+        21 => messages::UNNAMED_CLASS_PACKAGE,
+        _ => messages::IMPLICIT_CLASS_PACKAGE,
+    };
+    Some(Diagnostic::error(key).at(Span::new(file, keyword.text_range())))
+}
+
 pub fn source_diagnostics(file: FileId, root: &SyntaxNode, lang: Lang) -> Vec<Diagnostic> {
     let mut scan = Scan {
         file,

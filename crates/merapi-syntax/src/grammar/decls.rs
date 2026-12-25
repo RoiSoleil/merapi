@@ -1515,7 +1515,7 @@ pub(crate) fn is_top_level_member(p: &Parser<'_>) -> bool {
     }
     n = skip_annotations(p, n);
     if p.nth_at(n, IDENT) && p.nth_at(n + 1, L_PAREN) {
-        return true;
+        return p.ecj || p.errs_since(25);
     }
     let is_void = p.nth_at(n, VOID_KW);
     let after = if is_void {
@@ -1536,7 +1536,7 @@ pub(crate) fn is_top_level_member(p: &Parser<'_>) -> bool {
         return false;
     }
     if matches!(p.nth(after + 1), EQ | SEMICOLON | COMMA) {
-        return true;
+        return p.ecj || !p.nth_at(after + 1, COMMA) || p.errs_since(26);
     }
     if !p.ecj {
         return false;
