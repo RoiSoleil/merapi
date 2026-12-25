@@ -509,6 +509,7 @@ errors/annotation-decl-modifier-position
 errors/annotation-element-modifiers
 errors/annotation-header-location
 errors/annotation-locals
+errors/annotation-of-unresolved-import
 errors/annotation-targets
 errors/annotation-values
 errors/anon-init-exceptions
@@ -777,6 +778,7 @@ errors/captured-types-in-messages
 errors/case-label-definite-assignment
 errors/case-underscore-guard
 errors/cast-inaccessible-class
+errors/cast-is-not-a-variable
 errors/cast-wildcard-to-primitive
 errors/casts
 errors/class-file-version-newer
@@ -786,6 +788,7 @@ errors/class-file-version-newer-shared
 errors/class-file-version-newer-todo-order
 errors/class-file-version-newer-todo-order-reverse
 errors/class-file-version-newer-transitive
+errors/class-names-in-messages
 errors/class-type-required
 errors/compact-cast-argument
 errors/compact-ctor-return
@@ -818,6 +821,7 @@ errors/da-locals
 errors/default-method-weaker-implementation
 errors/default-overrides-object-member
 errors/default-super-call-overridden
+errors/deferred-argument-order
 errors/deferred-arguments-after-receiver
 errors/deprecated-annotation-element
 errors/deprecated-annotation-no-effect
@@ -840,6 +844,7 @@ errors/duplicate-method-arguments
 errors/duplicate-nested-types
 errors/duplicate-nested-types-local
 errors/duplicate-type-parameters
+errors/duplicate-type-variable-owner
 errors/eager-capture-lambda-return
 errors/eager-deferred-check-scope
 errors/early-assign-final-lambda
@@ -916,6 +921,7 @@ errors/guard-assignments
 errors/guard-effectively-final
 errors/header-cant-resolve
 errors/header-errors
+errors/header-validation-order
 errors/header-variable-modifiers
 errors/hidden-constructors-and-members
 errors/illegal-forward-and-enum-static-ref
@@ -1177,6 +1183,7 @@ errors/record-non-canonical-ctor
 errors/record-pattern-modifiers
 errors/record-pattern-raw-type-var
 errors/record-pattern-type-annotations
+errors/redundant-cast-of-erroneous-expression
 errors/reifiable-instanceof-old-source
 errors/release-extdirs-conflict
 errors/release-invalid
@@ -1324,6 +1331,7 @@ errors/var-upward-recursive-capture
 errors/void-array-parameter
 errors/void-parameters
 errors/void-value
+errors/where-clause-of-hidden-types
 errors/where-clause-record-type-variable
 errors/where-clauses
 errors/wildcard-bounds
@@ -1383,6 +1391,7 @@ lints/classfile-todo-order
 lints/classfile-todo-order-reverse
 lints/classfile-todo-order-shared
 lints/dangling-doc-comments
+lints/dangling-interface-header
 lints/deprecated-enum-constants
 lints/deprecated-types
 lints/deprecation-method-type-var-shadow
@@ -1424,6 +1433,7 @@ lints/preview28-platform-classfile-release
 lints/preview28-record-component-note
 lints/preview28-value-serial
 lints/raw-enclosing-member-types
+lints/raw-member-types
 lints/rawtypes-class-argument
 lints/rawtypes-explicit-lambda-params
 lints/rawtypes-inherited-member-types
@@ -1437,6 +1447,8 @@ lints/restricted
 lints/restricted-method-refs
 lints/serial-kinds
 lints/serial-methods
+lints/shifts-in-compound-assignments
+lints/signature-validation-order
 lints/source-no-bootclasspath-target
 lints/source-no-system-modules-target
 lints/source8-internal-api
@@ -1449,10 +1461,12 @@ lints/text-block-unicode-whitespace
 lints/text-blocks
 lints/this-escape
 lints/try
+lints/try-close-of-type-variables
 lints/try-initializers
 lints/try-nested-classes
 lints/unchecked-call-declared-params
 lints/unchecked-cast-captured
+lints/unchecked-constructor-position
 lints/unchecked-inference
 lints/unchecked-override-anonymous
 lints/unchecked-override-suppressed
@@ -1461,6 +1475,7 @@ lints/unchecked-raw-enclosing-inner
 lints/user-safevarargs-annotation
 lints/value-based-patched-sources
 lints/varargs
+lints/varargs-passed-to-generic-method
 lints/varargs-unsafe
 lints/werror-custom
 lints/werror-implicit-parse-warning
@@ -1480,6 +1495,7 @@ modules/add-reads
 modules/add-reads-automatic
 modules/add-reads-missing
 modules/addmods-allmp-named
+modules/conflicting-directives
 modules/descriptor-owner-visible-unnamed
 modules/implicit-not-read
 modules/implicit-outside
@@ -1510,6 +1526,7 @@ modules/system-none
 modules/too-many-modules
 modules/type-clashes-required-package
 modules/unnamed-not-visible
+modules/unresolved-module-lints
 plugins/attr-error
 plugins/both
 plugins/error
