@@ -1247,6 +1247,10 @@ errors/void-parameters
 errors/void-value
 errors/where-clause-record-type-variable
 errors/where-clauses
+errors/wildcard-bounds
+errors/wildcard-bounds-of-earlier-parameter
+errors/wildcard-bounds-of-other-parameter
+errors/wildcard-bounds-of-type-variables
 errors/wildcard-implicit-bound
 errors/wildcard-target-not-supertype
 errors/xdiags-compact

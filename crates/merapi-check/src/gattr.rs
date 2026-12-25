@@ -2191,6 +2191,19 @@ impl Attr<'_, '_> {
         false
     }
 
+    fn relevant_class(&self, t: &Type) -> bool {
+        match t {
+            Type::TypeVar(v) => self
+                .types()
+                .type_var_bounds(*v)
+                .iter()
+                .any(|b| self.relevant_class(b)),
+            Type::Class(c) => c.class != self.syms().object && !self.types().is_interface(c.class),
+            Type::Array(_) => true,
+            _ => false,
+        }
+    }
+
     fn within_bounds(
         &self,
         arg: &Type,
@@ -2206,6 +2219,44 @@ impl Attr<'_, '_> {
         let bounds = types.type_var_bounds(var);
         let single = bounds.len() == 1;
         let formal_types: Vec<Type> = params.iter().map(|&v| Type::TypeVar(v)).collect();
+        if !self.syms().ecj
+            && let (Type::Wildcard(w), Some(mt)) = (arg, types.mt)
+        {
+            let bound = types.subst(&mt.type_var_upper(var), params, args);
+            if crate::enter::is_erroneous_type(self.model(), &bound)
+                || single
+                    && mt.declared_bound_source_erroneous(
+                        &bounds[0],
+                        &formal_types,
+                        args,
+                        declared_binary,
+                    )
+            {
+                return true;
+            }
+            return match &**w {
+                merapi_model::Wildcard::Unbounded => true,
+                merapi_model::Wildcard::Extends(u) => {
+                    let u = mt.wild_upper_bound(u);
+                    let at = |t: &Type| formal_types.iter().position(|f| f == t);
+                    let known = at(&bounds[0]) < at(&Type::TypeVar(var)) && {
+                        let lower = mt.wild_lower_bound(&bound);
+                        !matches!(lower, Type::TypeVar(_)) && !self.relevant_class(&lower)
+                            || matches!((&u, &lower), (Type::Array(_), Type::Array(_)))
+                                && mt.is_castable(&u, &lower, &mut merapi_types::Warner::new())
+                            || mt.is_subtype(&u, &lower)
+                            || mt.is_subtype(&lower, &u)
+                    };
+                    !(is_super_wildcard(&bound)
+                        && !known
+                        && (matches!(u, Type::TypeVar(_)) || self.relevant_class(&u)))
+                        && mt.is_castable(&bound, &u, &mut merapi_types::Warner::new())
+                }
+                merapi_model::Wildcard::Super(l) => {
+                    !mt.not_soft_subtype(&mt.wild_lower_bound(l), &bound)
+                }
+            };
+        }
         bounds.iter().all(|b| {
             let bound = types.subst(b, params, args);
             if single
@@ -2248,4 +2299,8 @@ impl Attr<'_, '_> {
             }
         })
     }
+}
+
+fn is_super_wildcard(t: &Type) -> bool {
+    matches!(t, Type::Wildcard(w) if matches!(&**w, merapi_model::Wildcard::Super(_)))
 }
