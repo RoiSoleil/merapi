@@ -250,6 +250,7 @@ pub struct Model {
     synthetic_type_vars: AppendVec<OnceLock<TypeVarInfo>>,
     class_ids: RwLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
     class_refs: RwLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
+    owner_refs: RwLock<FxHashMap<(Option<ModuleId>, Symbol), ClassId>>,
     definitions: AtomicU32,
     object: OnceLock<ClassId>,
     source_dirs: Vec<Arc<Directory>>,
@@ -552,6 +553,7 @@ impl Model {
             synthetic_type_vars: AppendVec::new(),
             class_ids: RwLock::new(FxHashMap::default()),
             class_refs: RwLock::new(FxHashMap::default()),
+            owner_refs: RwLock::new(FxHashMap::default()),
             definitions: AtomicU32::new(0),
             object: OnceLock::new(),
             source_dirs: Vec::new(),
@@ -3243,6 +3245,11 @@ impl Model {
     }
 
     fn enter_class_sym_in(&self, owner_module: Option<ModuleId>, name: Symbol) -> ClassId {
+        if !self.completion_reads_tracked()
+            && let Some(&id) = self.owner_refs.read().get(&(owner_module, name))
+        {
+            return id;
+        }
         let from = owner_module.unwrap_or(ModuleId::UNNAMED);
         let package_name = Symbol::intern(split_package(name.as_str()));
         let mut modules: Vec<ModuleId> = Vec::new();
@@ -3283,7 +3290,9 @@ impl Model {
             if self.class_present_in(m, name) {
                 let package = self.package_sym(m, package_name);
                 let id = self.canonical_class(m, name, package);
-                return self.remember_ref(from, m, name, id, false);
+                let id = self.remember_ref(from, m, name, id, false);
+                self.owner_refs.write().insert((owner_module, name), id);
+                return id;
             }
         }
         let package = self.lookup_package_sym(from, package_name);
@@ -3390,6 +3399,7 @@ impl Model {
             return Err(already());
         }
         self.definitions.fetch_add(1, Ordering::Release);
+        self.owner_refs.write().clear();
         if !entry.located_info.get().is_some_and(Result::is_ok) {
             entry.defined.set(source).map_err(|_| already())?;
             return Ok(id);

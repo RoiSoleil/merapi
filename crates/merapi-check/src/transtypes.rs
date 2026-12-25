@@ -8,12 +8,17 @@ use crate::types::Types;
 
 const ARRAY_FOREACH_CAST_SINCE: u32 = 27;
 
+#[derive(Default)]
+struct Descriptors {
+    fields: FxHashMap<(ModuleId, Symbol), Type>,
+    methods: FxHashMap<(ModuleId, Symbol), (Vec<Type>, Type)>,
+}
+
 pub struct TransTypes<'a, 'b> {
     types: &'a Types<'a>,
     locals: &'b [LocalVar],
     ret: Type,
-    fields: FxHashMap<(Option<ClassId>, Symbol), Type>,
-    methods: FxHashMap<(Option<ClassId>, Symbol), (Vec<Type>, Type)>,
+    descriptors: Descriptors,
     yields: Vec<(TargetId, Type)>,
     erased_yields: bool,
     array_foreach_cast: bool,
@@ -44,8 +49,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             types,
             locals,
             ret: types.erasure(ret),
-            fields: FxHashMap::default(),
-            methods: FxHashMap::default(),
+            descriptors: Descriptors::default(),
             yields: Vec::new(),
             erased_yields: true,
             array_foreach_cast: true,
@@ -188,11 +192,12 @@ impl<'a, 'b> TransTypes<'a, 'b> {
     }
 
     fn field_type(&mut self, owner: ClassId, desc: Symbol) -> Type {
-        if let Some(t) = self.fields.get(&(Some(owner), desc)) {
+        let key = (self.types.model.class_module(owner), desc);
+        if let Some(t) = self.descriptors.fields.get(&key) {
             return t.clone();
         }
         let t = self.parse_one(Some(owner), desc.as_str()).0;
-        self.fields.insert((Some(owner), desc), t.clone());
+        self.descriptors.fields.insert(key, t.clone());
         t
     }
 
@@ -213,21 +218,23 @@ impl<'a, 'b> TransTypes<'a, 'b> {
     }
 
     fn method_type(&mut self, owner: ClassId, desc: Symbol) -> (Vec<Type>, Type) {
-        if let Some(t) = self.methods.get(&(Some(owner), desc)) {
+        let key = (self.types.model.class_module(owner), desc);
+        if let Some(t) = self.descriptors.methods.get(&key) {
             return t.clone();
         }
         let out = self.parse_method_type(owner, desc);
-        self.methods.insert((Some(owner), desc), out.clone());
+        self.descriptors.methods.insert(key, out.clone());
         out
     }
 
     fn method_ret(&mut self, owner: ClassId, desc: Symbol) -> Type {
-        if let Some(t) = self.methods.get(&(Some(owner), desc)) {
+        let key = (self.types.model.class_module(owner), desc);
+        if let Some(t) = self.descriptors.methods.get(&key) {
             return t.1.clone();
         }
         let out = self.parse_method_type(owner, desc);
         let ret = out.1.clone();
-        self.methods.insert((Some(owner), desc), out);
+        self.descriptors.methods.insert(key, out);
         ret
     }
 
@@ -1028,16 +1035,19 @@ pub fn translate_class(types: &Types<'_>, unit: &mut ClassUnit, javac: u32) -> V
     let erased_yields = types.syms.ecj || javac >= 25;
     let array_foreach_cast = javac >= ARRAY_FOREACH_CAST_SINCE;
     let mut diags = Vec::new();
+    let mut descriptors = Descriptors::default();
     for m in unit.methods.iter_mut() {
         let Some(body) = &mut m.body else {
             continue;
         };
         let mut tt = TransTypes::new(types, &m.locals, &m.ret);
         tt.class = class;
+        tt.descriptors = std::mem::take(&mut descriptors);
         tt.erased_yields = erased_yields;
         tt.array_foreach_cast = array_foreach_cast;
         tt.block(body);
         diags.append(&mut tt.diags);
+        descriptors = tt.descriptors;
     }
     for init in unit.initializers.iter_mut() {
         match init {
@@ -1049,20 +1059,24 @@ pub fn translate_class(types: &Types<'_>, unit: &mut ClassUnit, javac: u32) -> V
             } => {
                 let mut tt = TransTypes::new(types, locals, &Type::Void);
                 tt.class = class;
+                tt.descriptors = std::mem::take(&mut descriptors);
                 tt.erased_yields = erased_yields;
                 tt.array_foreach_cast = array_foreach_cast;
                 let pt = tt.field_type(field.owner, field.descriptor);
                 let v = take(value);
                 *value = tt.expr(v, Some(&pt));
                 diags.append(&mut tt.diags);
+                descriptors = tt.descriptors;
             }
             Initializer::Block { locals, body, .. } => {
                 let mut tt = TransTypes::new(types, locals, &Type::Void);
                 tt.class = class;
+                tt.descriptors = std::mem::take(&mut descriptors);
                 tt.erased_yields = erased_yields;
                 tt.array_foreach_cast = array_foreach_cast;
                 tt.block(body);
                 diags.append(&mut tt.diags);
+                descriptors = tt.descriptors;
             }
         }
     }
