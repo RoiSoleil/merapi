@@ -209,6 +209,7 @@ pub(crate) struct Parser<'t> {
     pub(crate) source_level: u32,
     pub(crate) ecj: bool,
     pub(crate) restricted_array_bracket: bool,
+    pub(crate) javac: u32,
     pub(crate) lambda_array_params: Vec<(&'static str, &'static str, TextRange)>,
     pub(crate) last_declarator_name: Option<TextRange>,
     pub(crate) semi_list_started: bool,
@@ -495,6 +496,7 @@ impl<'t> Parser<'t> {
             source_level: 0,
             ecj: false,
             restricted_array_bracket: false,
+            javac: 0,
             lambda_array_params,
             last_declarator_name: None,
             semi_list_started: false,
@@ -845,6 +847,10 @@ impl<'t> Parser<'t> {
         self.last_error = Some(range.start());
     }
 
+    pub(crate) fn extend_error_end(&mut self) {
+        self.error_end = Some(self.error_end.map_or(self.pos, |e| e.max(self.pos)));
+    }
+
     pub(crate) fn last_error_at_current(&self) -> bool {
         self.last_error == Some(self.current_range().start())
     }
@@ -1182,7 +1188,10 @@ impl<'t> Parser<'t> {
         args: Vec<String>,
         eof_error: bool,
     ) {
-        self.error_end = Some(self.error_end.map_or(self.pos, |e| e.max(self.pos)));
+        let earlier = !range.is_empty() && range.start() < self.current_range().start();
+        if self.ecj || !earlier {
+            self.error_end = Some(self.error_end.map_or(self.pos, |e| e.max(self.pos)));
+        }
         if self.current() == ERROR_TOKEN || self.lexer_error_since(range.start()) {
             return;
         }

@@ -870,6 +870,7 @@ fn top_level_decl(p: &mut Parser<'_>, m: Marker, seen_package: bool) {
     let args = vec![p.found_description(), p.found_text()];
     if is_lax_ident(p.current()) {
         p.bump_any();
+        p.extend_error_end();
     }
     p.push_error(range, key, args);
     m.complete(p, ERROR);

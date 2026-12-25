@@ -110,6 +110,7 @@ pub struct ParseOptions {
     pub source_level: u32,
     pub ecj: bool,
     pub restricted_array_bracket: bool,
+    pub javac: u32,
 }
 
 impl ParseOptions {
@@ -125,6 +126,7 @@ impl ParseOptions {
             source_level: 0,
             ecj: false,
             restricted_array_bracket: false,
+            javac: 0,
         }
     }
 }
@@ -148,6 +150,7 @@ pub fn parse_with(text: &str, options: ParseOptions) -> Parse {
         p.source_level = options.source_level;
         p.ecj = options.ecj;
         p.restricted_array_bracket = options.restricted_array_bracket;
+        p.javac = options.javac;
         grammar::compilation_unit(&mut p);
         (std::mem::take(&mut p.events), std::mem::take(&mut p.errors))
     };
