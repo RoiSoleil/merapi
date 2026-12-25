@@ -269,6 +269,33 @@ impl Attr<'_, '_> {
         }
     }
 
+    pub(crate) fn unchecked_constructor_span(&self, at: Span) -> Span {
+        use merapi_syntax::SyntaxKind::{ARG_LIST, CLASS_BODY, METHOD_CALL, NEW_EXPR};
+        if self.cx.sources.options.ecj.active {
+            return at;
+        }
+        let root = self.cx.sources.root(self.cx.scope.file_index);
+        let token = root
+            .syntax()
+            .token_at_offset(at.range.start())
+            .right_biased();
+        let call = token.and_then(|t| {
+            t.parent_ancestors()
+                .find(|n| matches!(n.kind(), METHOD_CALL | NEW_EXPR))
+        });
+        let Some(call) = call else {
+            return at;
+        };
+        let part = match call.kind() {
+            METHOD_CALL => ARG_LIST,
+            _ => CLASS_BODY,
+        };
+        match call.children().find(|c| c.kind() == part) {
+            Some(part) => self.span_at(start(&part), &part),
+            None => at,
+        }
+    }
+
     pub fn check_call_args(
         &mut self,
         cand: &Cand,
@@ -407,6 +434,10 @@ impl Attr<'_, '_> {
                 };
                 (required, found, self.where_clause(&mentioned))
             });
+            let at = match ctor {
+                true => self.unchecked_constructor_span(at),
+                false => at,
+            };
             let kind = if ctor { "constructor" } else { "method" };
             let owner_kind = self.types().kind_name(cand.owner).to_string();
             let owner = self.types().class_symbol(cand.owner);
@@ -468,6 +499,10 @@ impl Attr<'_, '_> {
                     },
                     String::new(),
                 ),
+            };
+            let at = match ctor {
+                true => self.unchecked_constructor_span(at),
+                false => at,
             };
             let kind = if ctor { "constructor" } else { "method" };
             let owner_kind = self.types().kind_name(cand.owner).to_string();
@@ -2055,7 +2090,11 @@ impl Attr<'_, '_> {
                         };
                         if let Some(i) = bad {
                             let (n, a) = (&nodes[i], &c.args[i]);
-                            let mut at = self.span_at(start(n.syntax()), n.syntax());
+                            let mut at = match self.syms().ecj {
+                                true => self.span_at(start(n.syntax()), n.syntax()),
+                                false => self
+                                    .span_at(crate::enter::javac_type_pos(n.syntax()), n.syntax()),
+                            };
                             if self.syms().ecj
                                 && let Some(ast::Type::ClassType(b)) = match a {
                                     Type::Wildcard(_) => {

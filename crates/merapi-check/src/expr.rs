@@ -7889,7 +7889,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                     && let Some(raw) = &cand.raw_site
                     && cand.erased_params_changed
                 {
-                    self.warn_unchecked_call(&cand, raw, at);
+                    let raw_at = self.unchecked_constructor_span(at);
+                    self.warn_unchecked_call(&cand, raw, raw_at);
                     if self.cx.sources.options.ecj.active
                         && let Some((true, Some(anon_at), true)) = ecj_decl_ctor
                     {
