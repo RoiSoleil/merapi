@@ -1055,7 +1055,7 @@ impl Reporter<'_, '_, '_> {
             })
             .collect();
         ecj.set_module_info_files(module_info_files);
-        for d in ecj.drain() {
+        for d in ecj.drain(|file| self.trees.get(&file)) {
             let text = self.emitter.emit(&d, self.sources);
             let _ = write!(self.out.stderr, "{text}");
         }

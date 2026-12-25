@@ -4,7 +4,8 @@ use std::sync::Arc;
 use merapi_diag::{Diagnostic, Severity};
 use merapi_span::{FileId, Span, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::{
-    ANNOTATION, BLOCK, EMPTY_DECL, MODIFIERS, NEW_EXPR, STRING_LITERAL,
+    ANNOTATION, BLOCK, CLASS_BODY, COMPACT_CONSTRUCTOR_DECL, COMPILATION_UNIT, CONSTRUCTOR_DECL,
+    EMPTY_DECL, LAMBDA_EXPR, METHOD_DECL, MODIFIERS, NEW_EXPR, STATIC_KW, STRING_LITERAL,
 };
 
 use super::{Config, DISABLED, ENABLED, ERROR, IGNORE, INFO, WARNING, problem_for_template};
@@ -73,6 +74,82 @@ fn suppression_ranges(green: &merapi_check::Green) -> Vec<(TextRange, Suppressio
         }
     }
     out
+}
+
+fn drop_low_priorities<'t>(
+    all: &mut Vec<Diagnostic>,
+    max: usize,
+    tree: impl Fn(FileId) -> Option<&'t merapi_check::Green>,
+) {
+    if all.len() <= max {
+        return;
+    }
+    let file = |d: &Diagnostic| d.primary.as_ref().map(|l| l.span.file);
+    let mut counts: FxHashMap<FileId, usize> = FxHashMap::default();
+    for f in all.iter().filter_map(file) {
+        *counts.entry(f).or_default() += 1;
+    }
+    let mut dropped = vec![false; all.len()];
+    for (f, _) in counts.into_iter().filter(|(_, count)| *count > max) {
+        let Some(green) = tree(f) else {
+            continue;
+        };
+        let root = merapi_syntax::SyntaxNode::new_root(green.clone());
+        let text = root.text().to_string();
+        let mut failed: Vec<TextRange> = Vec::new();
+        let mut order: Vec<(i64, usize)> = Vec::new();
+        for (i, d) in all.iter().enumerate().filter(|(_, d)| file(d) == Some(f)) {
+            let start = d
+                .primary
+                .as_ref()
+                .map_or(0.into(), |l| l.span.range.start());
+            let before = text.get(..usize::from(start)).unwrap_or(&text);
+            let line = before.bytes().filter(|&b| b == b'\n').count() as i64 + 1;
+            let mut priority = (10000 - line).max(0);
+            let mut contexts = root
+                .token_at_offset(start)
+                .right_biased()
+                .into_iter()
+                .flat_map(|t| t.parent_ancestors())
+                .filter(|n| {
+                    matches!(
+                        n.kind(),
+                        METHOD_DECL
+                            | CONSTRUCTOR_DECL
+                            | COMPACT_CONSTRUCTOR_DECL
+                            | LAMBDA_EXPR
+                            | CLASS_BODY
+                            | COMPILATION_UNIT
+                    )
+                });
+            let context = contexts.next().unwrap_or_else(|| root.clone());
+            match context.kind() {
+                LAMBDA_EXPR | CLASS_BODY | COMPILATION_UNIT => priority += 40000,
+                _ if is_static(&context) => priority += 10000,
+                _ => {}
+            }
+            if d.severity == Severity::Error {
+                priority += 100_000;
+                if !failed.contains(&context.text_range()) {
+                    failed.push(context.text_range());
+                    priority += 20000;
+                }
+            }
+            order.push((-priority, i));
+        }
+        order.sort();
+        for (_, i) in &order[max..] {
+            dropped[*i] = true;
+        }
+    }
+    let mut dropped = dropped.into_iter();
+    all.retain(|_| !dropped.next().unwrap_or(false));
+}
+
+fn is_static(method: &merapi_syntax::SyntaxNode) -> bool {
+    let modifiers = method.children().filter(|n| n.kind() == MODIFIERS);
+    let mut tokens = modifiers.flat_map(|m| m.children_with_tokens());
+    tokens.any(|t| t.kind() == STATIC_KW)
 }
 
 impl EcjReport {
@@ -396,7 +473,10 @@ impl EcjReport {
         }
     }
 
-    pub fn drain(&mut self) -> Vec<Diagnostic> {
+    pub fn drain<'t>(
+        &mut self,
+        tree: impl Fn(FileId) -> Option<&'t merapi_check::Green>,
+    ) -> Vec<Diagnostic> {
         self.report_unused_suppressions();
         let mut all = std::mem::take(&mut self.buffered);
         let _ = std::mem::take(&mut self.buffered_mandatory);
@@ -452,11 +532,12 @@ impl EcjReport {
             None => (1, 1, None, 0, 1, 2, 1, 1),
         }
         };
+        let max = self.config.max_problems.unwrap_or(100);
+        drop_low_priorities(&mut all, max, tree);
         all.sort_by_key(|d| rank(d));
         let mut out: Vec<Diagnostic> = Vec::with_capacity(all.len());
         let mut per_file = 0usize;
         let mut current: Option<FileId> = None;
-        let max = self.config.max_problems.unwrap_or(100);
         for d in all {
             let file = d.primary.as_ref().map(|l| l.span.file);
             if file != current {
@@ -504,7 +585,7 @@ mod tests {
             report.collect(&at(plain), None);
             report.collect(&at(module_info), None);
             let drained: Vec<FileId> = report
-                .drain()
+                .drain(|_| None)
                 .iter()
                 .map(|d| d.primary.as_ref().unwrap().span.file)
                 .collect();

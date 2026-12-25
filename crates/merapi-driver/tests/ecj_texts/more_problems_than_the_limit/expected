@@ -1,0 +1,503 @@
+false
+----------
+1. WARNING in Pr.java (at line 3)
+	Object f(List l) { return l; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+2. WARNING in Pr.java (at line 4)
+	static Object g(List l) { return l; }
+	                ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+3. WARNING in Pr.java (at line 5)
+	void m0(List l) { int u0 = 1; }
+	        ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+4. WARNING in Pr.java (at line 5)
+	void m0(List l) { int u0 = 1; }
+	                      ^^
+The value of the local variable u0 is not used
+----------
+5. WARNING in Pr.java (at line 6)
+	void m1(List l) { int u1 = 1; }
+	        ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+6. WARNING in Pr.java (at line 6)
+	void m1(List l) { int u1 = 1; }
+	                      ^^
+The value of the local variable u1 is not used
+----------
+7. WARNING in Pr.java (at line 7)
+	void m2(List l) { int u2 = 1; }
+	        ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+8. WARNING in Pr.java (at line 7)
+	void m2(List l) { int u2 = 1; }
+	                      ^^
+The value of the local variable u2 is not used
+----------
+9. WARNING in Pr.java (at line 8)
+	void m3(List l) { int u3 = 1; }
+	        ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+10. WARNING in Pr.java (at line 8)
+	void m3(List l) { int u3 = 1; }
+	                      ^^
+The value of the local variable u3 is not used
+----------
+11. WARNING in Pr.java (at line 9)
+	void m4(List l) { int u4 = 1; }
+	        ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+12. WARNING in Pr.java (at line 9)
+	void m4(List l) { int u4 = 1; }
+	                      ^^
+The value of the local variable u4 is not used
+----------
+13. WARNING in Pr.java (at line 10)
+	void m5(List l) { int u5 = 1; }
+	        ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+14. WARNING in Pr.java (at line 10)
+	void m5(List l) { int u5 = 1; }
+	                      ^^
+The value of the local variable u5 is not used
+----------
+15. WARNING in Pr.java (at line 11)
+	void m6(List l) { int u6 = 1; }
+	        ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+16. WARNING in Pr.java (at line 11)
+	void m6(List l) { int u6 = 1; }
+	                      ^^
+The value of the local variable u6 is not used
+----------
+17. WARNING in Pr.java (at line 12)
+	void m7(List l) { int u7 = 1; }
+	        ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+18. WARNING in Pr.java (at line 12)
+	void m7(List l) { int u7 = 1; }
+	                      ^^
+The value of the local variable u7 is not used
+----------
+19. WARNING in Pr.java (at line 13)
+	void m8(List l) { int u8 = 1; }
+	        ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+20. WARNING in Pr.java (at line 13)
+	void m8(List l) { int u8 = 1; }
+	                      ^^
+The value of the local variable u8 is not used
+----------
+21. WARNING in Pr.java (at line 14)
+	void m9(List l) { int u9 = 1; }
+	        ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+22. WARNING in Pr.java (at line 14)
+	void m9(List l) { int u9 = 1; }
+	                      ^^
+The value of the local variable u9 is not used
+----------
+23. WARNING in Pr.java (at line 15)
+	void m10(List l) { int u10 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+24. WARNING in Pr.java (at line 15)
+	void m10(List l) { int u10 = 1; }
+	                       ^^^
+The value of the local variable u10 is not used
+----------
+25. WARNING in Pr.java (at line 16)
+	void m11(List l) { int u11 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+26. WARNING in Pr.java (at line 16)
+	void m11(List l) { int u11 = 1; }
+	                       ^^^
+The value of the local variable u11 is not used
+----------
+27. WARNING in Pr.java (at line 17)
+	void m12(List l) { int u12 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+28. WARNING in Pr.java (at line 17)
+	void m12(List l) { int u12 = 1; }
+	                       ^^^
+The value of the local variable u12 is not used
+----------
+29. WARNING in Pr.java (at line 18)
+	void m13(List l) { int u13 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+30. WARNING in Pr.java (at line 18)
+	void m13(List l) { int u13 = 1; }
+	                       ^^^
+The value of the local variable u13 is not used
+----------
+31. WARNING in Pr.java (at line 19)
+	void m14(List l) { int u14 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+32. WARNING in Pr.java (at line 19)
+	void m14(List l) { int u14 = 1; }
+	                       ^^^
+The value of the local variable u14 is not used
+----------
+33. WARNING in Pr.java (at line 20)
+	void m15(List l) { int u15 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+34. WARNING in Pr.java (at line 20)
+	void m15(List l) { int u15 = 1; }
+	                       ^^^
+The value of the local variable u15 is not used
+----------
+35. WARNING in Pr.java (at line 21)
+	void m16(List l) { int u16 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+36. WARNING in Pr.java (at line 21)
+	void m16(List l) { int u16 = 1; }
+	                       ^^^
+The value of the local variable u16 is not used
+----------
+37. WARNING in Pr.java (at line 22)
+	void m17(List l) { int u17 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+38. WARNING in Pr.java (at line 22)
+	void m17(List l) { int u17 = 1; }
+	                       ^^^
+The value of the local variable u17 is not used
+----------
+39. WARNING in Pr.java (at line 23)
+	void m18(List l) { int u18 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+40. WARNING in Pr.java (at line 23)
+	void m18(List l) { int u18 = 1; }
+	                       ^^^
+The value of the local variable u18 is not used
+----------
+41. WARNING in Pr.java (at line 24)
+	void m19(List l) { int u19 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+42. WARNING in Pr.java (at line 24)
+	void m19(List l) { int u19 = 1; }
+	                       ^^^
+The value of the local variable u19 is not used
+----------
+43. WARNING in Pr.java (at line 25)
+	void m20(List l) { int u20 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+44. WARNING in Pr.java (at line 25)
+	void m20(List l) { int u20 = 1; }
+	                       ^^^
+The value of the local variable u20 is not used
+----------
+45. WARNING in Pr.java (at line 26)
+	void m21(List l) { int u21 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+46. WARNING in Pr.java (at line 26)
+	void m21(List l) { int u21 = 1; }
+	                       ^^^
+The value of the local variable u21 is not used
+----------
+47. WARNING in Pr.java (at line 27)
+	void m22(List l) { int u22 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+48. WARNING in Pr.java (at line 27)
+	void m22(List l) { int u22 = 1; }
+	                       ^^^
+The value of the local variable u22 is not used
+----------
+49. WARNING in Pr.java (at line 28)
+	void m23(List l) { int u23 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+50. WARNING in Pr.java (at line 28)
+	void m23(List l) { int u23 = 1; }
+	                       ^^^
+The value of the local variable u23 is not used
+----------
+51. WARNING in Pr.java (at line 29)
+	void m24(List l) { int u24 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+52. WARNING in Pr.java (at line 29)
+	void m24(List l) { int u24 = 1; }
+	                       ^^^
+The value of the local variable u24 is not used
+----------
+53. WARNING in Pr.java (at line 30)
+	void m25(List l) { int u25 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+54. WARNING in Pr.java (at line 30)
+	void m25(List l) { int u25 = 1; }
+	                       ^^^
+The value of the local variable u25 is not used
+----------
+55. WARNING in Pr.java (at line 31)
+	void m26(List l) { int u26 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+56. WARNING in Pr.java (at line 31)
+	void m26(List l) { int u26 = 1; }
+	                       ^^^
+The value of the local variable u26 is not used
+----------
+57. WARNING in Pr.java (at line 32)
+	void m27(List l) { int u27 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+58. WARNING in Pr.java (at line 32)
+	void m27(List l) { int u27 = 1; }
+	                       ^^^
+The value of the local variable u27 is not used
+----------
+59. WARNING in Pr.java (at line 33)
+	void m28(List l) { int u28 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+60. WARNING in Pr.java (at line 33)
+	void m28(List l) { int u28 = 1; }
+	                       ^^^
+The value of the local variable u28 is not used
+----------
+61. WARNING in Pr.java (at line 34)
+	void m29(List l) { int u29 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+62. WARNING in Pr.java (at line 34)
+	void m29(List l) { int u29 = 1; }
+	                       ^^^
+The value of the local variable u29 is not used
+----------
+63. WARNING in Pr.java (at line 35)
+	void m30(List l) { int u30 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+64. WARNING in Pr.java (at line 35)
+	void m30(List l) { int u30 = 1; }
+	                       ^^^
+The value of the local variable u30 is not used
+----------
+65. WARNING in Pr.java (at line 36)
+	void m31(List l) { int u31 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+66. WARNING in Pr.java (at line 36)
+	void m31(List l) { int u31 = 1; }
+	                       ^^^
+The value of the local variable u31 is not used
+----------
+67. WARNING in Pr.java (at line 37)
+	void m32(List l) { int u32 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+68. WARNING in Pr.java (at line 37)
+	void m32(List l) { int u32 = 1; }
+	                       ^^^
+The value of the local variable u32 is not used
+----------
+69. WARNING in Pr.java (at line 38)
+	void m33(List l) { int u33 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+70. WARNING in Pr.java (at line 38)
+	void m33(List l) { int u33 = 1; }
+	                       ^^^
+The value of the local variable u33 is not used
+----------
+71. WARNING in Pr.java (at line 39)
+	void m34(List l) { int u34 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+72. WARNING in Pr.java (at line 39)
+	void m34(List l) { int u34 = 1; }
+	                       ^^^
+The value of the local variable u34 is not used
+----------
+73. WARNING in Pr.java (at line 40)
+	void m35(List l) { int u35 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+74. WARNING in Pr.java (at line 40)
+	void m35(List l) { int u35 = 1; }
+	                       ^^^
+The value of the local variable u35 is not used
+----------
+75. WARNING in Pr.java (at line 41)
+	void m36(List l) { int u36 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+76. WARNING in Pr.java (at line 41)
+	void m36(List l) { int u36 = 1; }
+	                       ^^^
+The value of the local variable u36 is not used
+----------
+77. WARNING in Pr.java (at line 42)
+	void m37(List l) { int u37 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+78. WARNING in Pr.java (at line 42)
+	void m37(List l) { int u37 = 1; }
+	                       ^^^
+The value of the local variable u37 is not used
+----------
+79. WARNING in Pr.java (at line 43)
+	void m38(List l) { int u38 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+80. WARNING in Pr.java (at line 43)
+	void m38(List l) { int u38 = 1; }
+	                       ^^^
+The value of the local variable u38 is not used
+----------
+81. WARNING in Pr.java (at line 44)
+	void m39(List l) { int u39 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+82. WARNING in Pr.java (at line 44)
+	void m39(List l) { int u39 = 1; }
+	                       ^^^
+The value of the local variable u39 is not used
+----------
+83. WARNING in Pr.java (at line 45)
+	void m40(List l) { int u40 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+84. WARNING in Pr.java (at line 45)
+	void m40(List l) { int u40 = 1; }
+	                       ^^^
+The value of the local variable u40 is not used
+----------
+85. WARNING in Pr.java (at line 46)
+	void m41(List l) { int u41 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+86. WARNING in Pr.java (at line 46)
+	void m41(List l) { int u41 = 1; }
+	                       ^^^
+The value of the local variable u41 is not used
+----------
+87. WARNING in Pr.java (at line 47)
+	void m42(List l) { int u42 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+88. WARNING in Pr.java (at line 47)
+	void m42(List l) { int u42 = 1; }
+	                       ^^^
+The value of the local variable u42 is not used
+----------
+89. WARNING in Pr.java (at line 48)
+	void m43(List l) { int u43 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+90. WARNING in Pr.java (at line 48)
+	void m43(List l) { int u43 = 1; }
+	                       ^^^
+The value of the local variable u43 is not used
+----------
+91. WARNING in Pr.java (at line 49)
+	void m44(List l) { int u44 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+92. WARNING in Pr.java (at line 49)
+	void m44(List l) { int u44 = 1; }
+	                       ^^^
+The value of the local variable u44 is not used
+----------
+93. WARNING in Pr.java (at line 50)
+	void m45(List l) { int u45 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+94. WARNING in Pr.java (at line 50)
+	void m45(List l) { int u45 = 1; }
+	                       ^^^
+The value of the local variable u45 is not used
+----------
+95. WARNING in Pr.java (at line 51)
+	void m46(List l) { int u46 = 1; }
+	         ^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+96. ERROR in Pr.java (at line 65)
+	int z() { return null; }
+	                 ^^^^
+Type mismatch: cannot convert from null to int
+----------
+97. WARNING in Pr.java (at line 66)
+	static void s(Set t) { }
+	              ^^^
+Set is a raw type. References to generic type Set<E> should be parameterized
+----------
+98. WARNING in Pr.java (at line 67)
+	Map last;
+	^^^
+Map is a raw type. References to generic type Map<K,V> should be parameterized
+----------
+99. WARNING in Pr.java (at line 68)
+	List w = new ArrayList();
+	^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+100. WARNING in Pr.java (at line 68)
+	List w = new ArrayList();
+	             ^^^^^^^^^
+ArrayList is a raw type. References to generic type ArrayList<E> should be parameterized
+----------
+100 problems (1 error, 99 warnings)
