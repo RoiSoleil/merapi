@@ -1146,9 +1146,6 @@ impl Attr<'_, '_> {
             return;
         };
         let null = |t: &Type| matches!(t, Type::Null | Type::Error | Type::Void);
-        if self.ecj_unknown_superclass(&check) || self.ecj_unknown_superclass(&expected) {
-            return;
-        }
         if null(&check) || null(&expected) || !self.ecj_is_dangerous(suspect, &check, &expected) {
             return;
         }
@@ -1181,20 +1178,6 @@ impl Attr<'_, '_> {
         let mut d = Diagnostic::warning(key).at(Span::new(self.cx.file, range));
         d.args = vec![self.ecj_captured_type(&argument), method, receiver];
         self.diags.push(d);
-    }
-
-    fn ecj_unknown_superclass(&self, ty: &Type) -> bool {
-        let mut next = ty.class_id();
-        while let Some(class) = next {
-            let Ok(info) = self.model().complete(class) else {
-                return true;
-            };
-            match &info.superclass {
-                Some(Type::Error) => return true,
-                parent => next = parent.as_ref().and_then(|p| p.class_id()),
-            }
-        }
-        false
     }
 
     pub(crate) fn ecj_unused_type_arguments(

@@ -1,0 +1,43 @@
+false
+----------
+1. ERROR in Uf.java (at line 2)
+	class Uf { boolean a(List<String> l) { int x = "a"; return l.contains(1); } boolean b(List<String> l) { return l.contains(2); }
+	                                               ^^^
+Type mismatch: cannot convert from String to int
+----------
+2. WARNING in Uf.java (at line 2)
+	class Uf { boolean a(List<String> l) { int x = "a"; return l.contains(1); } boolean b(List<String> l) { return l.contains(2); }
+	                                                                                                                          ^
+Unlikely argument type int for contains(Object) on a Collection<String>
+----------
+3. WARNING in Uf.java (at line 3)
+	boolean c(List<String> l) { if (false) { l.contains(3); } return l.contains(4); } Runnable r = () -> new ArrayList<String>().contains(5);
+	                                       ^^^^^^^^^^^^^^^^^^
+Dead code
+----------
+4. WARNING in Uf.java (at line 3)
+	boolean c(List<String> l) { if (false) { l.contains(3); } return l.contains(4); } Runnable r = () -> new ArrayList<String>().contains(5);
+	                                                    ^
+Unlikely argument type int for contains(Object) on a Collection<String>
+----------
+5. WARNING in Uf.java (at line 3)
+	boolean c(List<String> l) { if (false) { l.contains(3); } return l.contains(4); } Runnable r = () -> new ArrayList<String>().contains(5);
+	                                                                            ^
+Unlikely argument type int for contains(Object) on a Collection<String>
+----------
+6. WARNING in Uf.java (at line 3)
+	boolean c(List<String> l) { if (false) { l.contains(3); } return l.contains(4); } Runnable r = () -> new ArrayList<String>().contains(5);
+	                                                                                                                                      ^
+Unlikely argument type int for contains(Object) on a Collection<String>
+----------
+7. ERROR in Uf.java (at line 4)
+	static class In { Nope n; boolean d(List<String> l) { return l.contains(6); } } }
+	                  ^^^^
+Nope cannot be resolved to a type
+----------
+8. ERROR in Uf.java (at line 5)
+	class Ug { boolean a(List<String> l) { return l.contains(7); } int y = "b"; class Uh { boolean a(List<String> l) { return l.contains(8); } } }
+	                                                                       ^^^
+Type mismatch: cannot convert from String to int
+----------
+8 problems (3 errors, 5 warnings)

@@ -2962,13 +2962,14 @@ fn attempt(
             };
             lowered[k] = lower;
             if let Some((_, tainted)) = &use_index {
-                let kept: Vec<Diagnostic> =
-                    diagnostics
-                        .iter()
-                        .filter(|d| {
-                            (!ecj_flow_error(d) || d.primary.as_ref().is_none_or(|l| {
+                let kept: Vec<Diagnostic> = diagnostics
+                    .iter()
+                    .filter(|d| {
+                        (!(ecj_flow_error(d) || unlikely_argument(d))
+                            || d.primary.as_ref().is_none_or(|l| {
                                 !tainted.covers_at(&sources_db, l.span.file, l.span.range.start())
-                                    && !tainted.dead(l.span.file, l.span.range.start())
+                                    && (unlikely_argument(d)
+                                        || !tainted.dead(l.span.file, l.span.range.start()))
                                     && (d.key
                                         != merapi_check::ecj_messages::MISSING_ENCLOSING_INSTANCE
                                         || !tainted.covers_flow_at(
@@ -2976,14 +2977,15 @@ fn attempt(
                                             l.span.file,
                                             l.span.range.start(),
                                         ))
-                            })) && !tainted.flow_suppressed(d)
-                                && !tainted.suppress_lambda_missing(&sources_db, d)
-                                && d.primary.as_ref().is_none_or(|l| {
-                                    !tainted.syntax_suppressed(l.span.file, l.span.range.start())
-                                })
-                        })
-                        .cloned()
-                        .collect();
+                            }))
+                            && !tainted.flow_suppressed(d)
+                            && !tainted.suppress_lambda_missing(&sources_db, d)
+                            && d.primary.as_ref().is_none_or(|l| {
+                                !tainted.syntax_suppressed(l.span.file, l.span.range.start())
+                            })
+                    })
+                    .cloned()
+                    .collect();
                 reporter.emit(&merapi_check::ecj_spans::adjust(&sources_db, &kept));
             } else if !early_classfile.is_empty() {
                 let package_info =
@@ -3454,6 +3456,11 @@ fn needs_package_info(
                 .is_ok_and(|i| i.annotation_meta.retention() != merapi_model::Retention::Source)
         }),
     }
+}
+
+fn unlikely_argument(d: &Diagnostic) -> bool {
+    d.key == merapi_check::ecj_messages::UNLIKELY_EQUALS_ARGUMENT
+        || d.key == merapi_check::ecj_messages::UNLIKELY_COLLECTION_ARGUMENT
 }
 
 fn ecj_flow_error(d: &Diagnostic) -> bool {
