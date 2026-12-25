@@ -1,0 +1,83 @@
+true
+----------
+1. WARNING in De.java (at line 2)
+	class De { static final boolean D = false; class C { C() { if (false) { Runnable r = () -> System.out.println(De.this); } } }
+	                                                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Dead code
+----------
+2. WARNING in De.java (at line 3)
+	void a(List<String> l) { if (D) { int i = 1; l.forEach(x -> { }); } else { int j = 2; } int k = 3; if (!D) { int m = 4; } else { int n = 5; } }
+	                                                                               ^
+The value of the local variable j is not used
+----------
+3. WARNING in De.java (at line 3)
+	void a(List<String> l) { if (D) { int i = 1; l.forEach(x -> { }); } else { int j = 2; } int k = 3; if (!D) { int m = 4; } else { int n = 5; } }
+	                                                                                            ^
+The value of the local variable k is not used
+----------
+4. WARNING in De.java (at line 3)
+	void a(List<String> l) { if (D) { int i = 1; l.forEach(x -> { }); } else { int j = 2; } int k = 3; if (!D) { int m = 4; } else { int n = 5; } }
+	                                                                                                                 ^
+The value of the local variable m is not used
+----------
+5. WARNING in De.java (at line 4)
+	int b(String s) { if (s == null) { return 1; } if (s == null) { int z = 1; int y = 2; for (String q : new String[0]) { } } boolean o = s != null || l(p -> 1); return 1; }
+	                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Dead code
+----------
+6. WARNING in De.java (at line 4)
+	int b(String s) { if (s == null) { return 1; } if (s == null) { int z = 1; int y = 2; for (String q : new String[0]) { } } boolean o = s != null || l(p -> 1); return 1; }
+	                                                                    ^
+The value of the local variable z is not used
+----------
+7. WARNING in De.java (at line 4)
+	int b(String s) { if (s == null) { return 1; } if (s == null) { int z = 1; int y = 2; for (String q : new String[0]) { } } boolean o = s != null || l(p -> 1); return 1; }
+	                                                                               ^
+The value of the local variable y is not used
+----------
+8. WARNING in De.java (at line 4)
+	int b(String s) { if (s == null) { return 1; } if (s == null) { int z = 1; int y = 2; for (String q : new String[0]) { } } boolean o = s != null || l(p -> 1); return 1; }
+	                                                                                                  ^
+The value of the local variable q is not used
+----------
+9. WARNING in De.java (at line 4)
+	int b(String s) { if (s == null) { return 1; } if (s == null) { int z = 1; int y = 2; for (String q : new String[0]) { } } boolean o = s != null || l(p -> 1); return 1; }
+	                                                                                                                                   ^
+The value of the local variable o is not used
+----------
+10. WARNING in De.java (at line 4)
+	int b(String s) { if (s == null) { return 1; } if (s == null) { int z = 1; int y = 2; for (String q : new String[0]) { } } boolean o = s != null || l(p -> 1); return 1; }
+	                                                                                                                                                      ^
+The value of the lambda parameter p is not used
+----------
+11. WARNING in De.java (at line 6)
+	void d(Object o) { String s = "a"; if (s == null) return; int e = 1; if (s == null) { } else { int f = 1; } boolean b = false ? l(g -> 1) : true; }
+	                                                  ^^^^^^^
+Dead code
+----------
+12. WARNING in De.java (at line 6)
+	void d(Object o) { String s = "a"; if (s == null) return; int e = 1; if (s == null) { } else { int f = 1; } boolean b = false ? l(g -> 1) : true; }
+	                                                              ^
+The value of the local variable e is not used
+----------
+13. WARNING in De.java (at line 6)
+	void d(Object o) { String s = "a"; if (s == null) return; int e = 1; if (s == null) { } else { int f = 1; } boolean b = false ? l(g -> 1) : true; }
+	                                                                                    ^^^
+Dead code
+----------
+14. WARNING in De.java (at line 6)
+	void d(Object o) { String s = "a"; if (s == null) return; int e = 1; if (s == null) { } else { int f = 1; } boolean b = false ? l(g -> 1) : true; }
+	                                                                                                   ^
+The value of the local variable f is not used
+----------
+15. WARNING in De.java (at line 6)
+	void d(Object o) { String s = "a"; if (s == null) return; int e = 1; if (s == null) { } else { int f = 1; } boolean b = false ? l(g -> 1) : true; }
+	                                                                                                                    ^
+The value of the local variable b is not used
+----------
+16. WARNING in De.java (at line 6)
+	void d(Object o) { String s = "a"; if (s == null) return; int e = 1; if (s == null) { } else { int f = 1; } boolean b = false ? l(g -> 1) : true; }
+	                                                                                                                                ^^^^^^^^^
+Dead code
+----------
+16 problems (16 warnings)

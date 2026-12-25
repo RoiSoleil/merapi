@@ -104,6 +104,7 @@ pub struct Tainted {
     files: FxHashSet<FileId>,
     flow: FxHashSet<(FileId, TextRange)>,
     dead_compounds: FxHashSet<(FileId, TextSize)>,
+    dead_ranges: FxHashMap<FileId, Vec<TextRange>>,
     collision: FxHashMap<FileId, Vec<TextRange>>,
     exempt: FxHashSet<(FileId, TextRange)>,
     nonexempt: FxHashSet<(FileId, TextRange)>,
@@ -386,6 +387,7 @@ impl Tainted {
             files,
             flow: FxHashSet::default(),
             dead_compounds: FxHashSet::default(),
+            dead_ranges: FxHashMap::default(),
             collision,
             exempt,
             nonexempt,
@@ -395,8 +397,19 @@ impl Tainted {
         }
     }
 
-    pub fn add_dead_compounds(&mut self, positions: impl IntoIterator<Item = (FileId, TextSize)>) {
-        self.dead_compounds.extend(positions);
+    pub fn add_dead_code(&mut self, dead: impl IntoIterator<Item = (FileId, TextRange)>) {
+        for (file, range) in dead {
+            if range.is_empty() {
+                self.dead_compounds.insert((file, range.start()));
+            } else {
+                self.dead_ranges.entry(file).or_default().push(range);
+            }
+        }
+    }
+
+    fn dead(&self, file: FileId, pos: TextSize) -> bool {
+        let ranges = self.dead_ranges.get(&file);
+        ranges.is_some_and(|r| r.iter().any(|r| r.contains(pos)))
     }
 
     pub fn add_flow_errors(
@@ -1055,6 +1068,16 @@ fn doc_comment_references(text: &str, out: &mut FxHashSet<String>) {
     }
 }
 
+fn declares_lambda_parameter(node: &SyntaxNode) -> bool {
+    let mut around = node.ancestors();
+    around
+        .find(|n| {
+            let scope = n.kind() == merapi_syntax::SyntaxKind::LAMBDA_EXPR || context_node(n);
+            scope || ast::Stmt::can_cast(n.kind())
+        })
+        .is_some_and(|n| n.kind() == merapi_syntax::SyntaxKind::LAMBDA_EXPR)
+}
+
 struct Unused<'a> {
     null_annotations: &'a [String],
     model: &'a Model,
@@ -1063,6 +1086,7 @@ struct Unused<'a> {
     index: &'a UseIndex,
     tainted: &'a Tainted,
     writes: FxHashSet<(FileId, TextSize)>,
+    assigned: FxHashSet<(FileId, TextSize)>,
     out: Vec<Diagnostic>,
 }
 
@@ -1083,6 +1107,7 @@ pub fn unused_declarations(
         index,
         tainted,
         writes: FxHashSet::default(),
+        assigned: FxHashSet::default(),
         out: Vec::new(),
     };
     for unit in units {
@@ -1110,6 +1135,7 @@ impl Unused<'_> {
         let mut w = Writes {
             file,
             out: &mut self.writes,
+            assigned: &mut self.assigned,
             dead: &self.tainted.dead_compounds,
         };
         for m in &unit.methods {
@@ -1146,11 +1172,12 @@ impl Unused<'_> {
         }
         let unnamed_vars = self.sources.options.source >= 22
             || (self.sources.options.source == 21 && self.sources.options.preview);
+        let mut lambda_parameters = FxHashSet::default();
         for locals in groups {
             for var in locals {
                 let checked = match var.kind {
                     VarKind::Local => true,
-                    VarKind::Resource => unnamed_vars,
+                    VarKind::Resource | VarKind::Param => unnamed_vars,
                     VarKind::Binding | VarKind::PreservedBinding => true,
                     _ => false,
                 };
@@ -1166,10 +1193,17 @@ impl Unused<'_> {
                 let Some(parent) = token.parent() else {
                     continue;
                 };
+                let parameter = matches!(var.kind, VarKind::Param);
+                let declared = |known: &mut FxHashSet<TextSize>| {
+                    declares_lambda_parameter(&parent) && known.insert(var.pos)
+                };
+                if parameter && !declared(&mut lambda_parameters) {
+                    continue;
+                }
                 if self.tainted.covers(file, &parent) || self.tainted.covers_flow(file, &parent) {
                     continue;
                 }
-                if self.suppressed_at(file_index, var.pos) {
+                if self.tainted.dead(file, var.pos) || self.suppressed_at(file_index, var.pos) {
                     continue;
                 }
                 if matches!(var.kind, VarKind::Binding | VarKind::PreservedBinding)
@@ -1182,14 +1216,20 @@ impl Unused<'_> {
                     Used::Local(file, var.pos),
                     file,
                     TextRange::empty(var.pos),
-                    &self.writes,
+                    match parameter {
+                        true => &self.assigned,
+                        false => &self.writes,
+                    },
                 ) {
                     continue;
                 }
                 self.out.push(
-                    Diagnostic::warning(em::UNUSED_LOCAL)
-                        .arg(var.name.as_str())
-                        .at(Span::new(file, token.text_range())),
+                    Diagnostic::warning(match parameter {
+                        true => em::UNUSED_LAMBDA_PARAMETER,
+                        false => em::UNUSED_LOCAL,
+                    })
+                    .arg(var.name.as_str())
+                    .at(Span::new(file, token.text_range())),
                 );
             }
         }
@@ -1980,6 +2020,7 @@ fn unboxes(e: &Expr) -> bool {
 struct Writes<'o> {
     file: FileId,
     out: &'o mut FxHashSet<(FileId, TextSize)>,
+    assigned: &'o mut FxHashSet<(FileId, TextSize)>,
     dead: &'o FxHashSet<(FileId, TextSize)>,
 }
 
@@ -2014,7 +2055,10 @@ impl Writes<'_> {
 
     fn expr(&mut self, e: &Expr, value: bool) {
         match &e.kind {
-            ExprKind::Assign { target, .. } => self.target(target),
+            ExprKind::Assign { target, .. } => {
+                self.assigned.insert((self.file, target.pos));
+                self.target(target)
+            }
             ExprKind::CompoundAssign { target, .. } | ExprKind::IncDec { target, .. }
                 if !value
                     && !self.dead.contains(&(self.file, target.pos))

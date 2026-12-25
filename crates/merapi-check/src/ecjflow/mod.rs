@@ -10,7 +10,7 @@ mod nullwalk;
 mod walk;
 
 use merapi_diag::Diagnostic;
-use merapi_span::{FileId, Span, TextSize};
+use merapi_span::{FileId, Span, TextRange, TextSize};
 
 use crate::enter::Sources;
 use crate::ir::ClassUnit;
@@ -34,7 +34,7 @@ pub struct Options {
     pub leak_owning: bool,
 }
 
-pub type Analysis = (Vec<Diagnostic>, Vec<(FileId, TextSize)>);
+pub type Analysis = (Vec<Diagnostic>, Vec<(FileId, TextRange)>);
 
 pub fn analyse(
     sources: &Sources,
@@ -147,7 +147,8 @@ pub fn analyse(
                 out.extend(nullbounds::check_file(n, sources, units, unit.file, &root));
             }
         }
-        dead.extend(w.dead_compounds.into_iter().map(|p| (unit.file, p)));
+        let compounds = w.dead_compounds.into_iter().map(TextRange::empty);
+        dead.extend(compounds.chain(w.dead_ranges).map(|r| (unit.file, r)));
     }
     if let Some(n) = null_ctx.as_ref() {
         for unit in units {

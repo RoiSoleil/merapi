@@ -21,6 +21,8 @@ pub const UNUSED_PRIVATE_CONSTRUCTOR: MessageKey =
 pub const UNUSED_PRIVATE_TYPE: MessageKey = ecj("W4504", "The type {0} is never used locally");
 pub const UNUSED_LOCAL: MessageKey =
     ecj("W4505", "The value of the local variable {0} is not used");
+pub const UNUSED_LAMBDA_PARAMETER: MessageKey =
+    ecj("W4669", "The value of the lambda parameter {0} is not used");
 pub const UNUSED_IMPORT: MessageKey = ecj("W4506", "The import {0} is never used");
 pub const LOCAL_HIDING_LOCAL: MessageKey = ecj(
     "W4507",

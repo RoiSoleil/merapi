@@ -34,6 +34,7 @@ pub struct Walker<'a> {
     in_else_if: bool,
     pub out: Vec<Diagnostic>,
     pub dead_compounds: Vec<TextSize>,
+    pub dead_ranges: Vec<TextRange>,
     pub indirect: std::cell::RefCell<
         Vec<(
             merapi_model::ClassId,
@@ -155,6 +156,7 @@ impl<'a> Walker<'a> {
             in_else_if: false,
             out: Vec::new(),
             dead_compounds: Vec::new(),
+            dead_ranges: Vec::new(),
             indirect: Default::default(),
             nulls: None,
             ret_type: None,
@@ -168,6 +170,17 @@ impl<'a> Walker<'a> {
         let mut d = Diagnostic::warning(key).at(Span::new(self.file, range));
         d.args = args.iter().map(|s| s.to_string()).collect();
         self.out.push(d);
+    }
+
+    fn note_dead(&mut self, node: &SyntaxNode, flow: &Flow) {
+        if flow.tag() & UNREACHABLE_OR_DEAD == 0 {
+            return;
+        }
+        let range = node.text_range();
+        let known = self.dead_ranges.last();
+        if !known.is_some_and(|known| known.contains_range(range)) {
+            self.dead_ranges.push(range);
+        }
     }
 
     fn fake_reachable(&mut self, range: TextRange) {
@@ -579,6 +592,7 @@ impl<'a> Walker<'a> {
     }
 
     fn stmt(&mut self, s: &SyntaxNode, flow: Flow) -> Flow {
+        self.note_dead(s, &flow);
         let Some(st) = ast::Stmt::cast(s.clone()) else {
             return flow;
         };
@@ -3195,6 +3209,7 @@ impl<'a> Walker<'a> {
     }
 
     pub(crate) fn expr(&mut self, node: &SyntaxNode, flow: Flow) -> Flow {
+        self.note_dead(node, &flow);
         match node.kind() {
             PAREN_EXPR => match expr_child(node) {
                 Some(e) => self.expr(&e, flow),

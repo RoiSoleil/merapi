@@ -2646,7 +2646,7 @@ fn attempt(
             ));
         }
         if let Some((_, tainted)) = &mut use_index {
-            tainted.add_dead_compounds(dead_code.iter().flat_map(|(_, d)| d.iter().copied()));
+            tainted.add_dead_code(dead_code.iter().flat_map(|(_, d)| d.iter().copied()));
             tainted.add_flow_errors(
                 &sources_db,
                 flows
@@ -2701,9 +2701,11 @@ fn attempt(
                 if indirect_resolution.contains(&file) {
                     return Vec::new();
                 }
-                let (locals, mut w): (Vec<Diagnostic>, Vec<Diagnostic>) = w
-                    .into_iter()
-                    .partition(|x| x.key == merapi_check::ecj_messages::UNUSED_LOCAL);
+                let (locals, mut w): (Vec<Diagnostic>, Vec<Diagnostic>) =
+                    w.into_iter().partition(|x| {
+                        x.key == merapi_check::ecj_messages::UNUSED_LOCAL
+                            || x.key == merapi_check::ecj_messages::UNUSED_LAMBDA_PARAMETER
+                    });
                 w.extend(d);
                 if !indirect_analysis.contains(&file) {
                     w.extend(locals);

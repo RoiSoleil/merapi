@@ -1,0 +1,159 @@
+false
+----------
+1. WARNING in La.java (at line 2)
+	class La { Function<String, String> f = x -> ""; static BiFunction<String, Integer, String> g = (a, b) -> a;
+	                                        ^
+The value of the lambda parameter x is not used
+----------
+2. WARNING in La.java (at line 2)
+	class La { Function<String, String> f = x -> ""; static BiFunction<String, Integer, String> g = (a, b) -> a;
+	                                                                                                    ^
+The value of the lambda parameter b is not used
+----------
+3. WARNING in La.java (at line 3)
+	void m(List<String> l) { l.forEach(s -> { }); l.forEach((String t) -> { int q = 1; }); l.forEach(_ -> { }); l.forEach(u -> { u = "a"; }); l.forEach(v -> { v += "a"; });
+	                                   ^
+The value of the lambda parameter s is not used
+----------
+4. WARNING in La.java (at line 3)
+	void m(List<String> l) { l.forEach(s -> { }); l.forEach((String t) -> { int q = 1; }); l.forEach(_ -> { }); l.forEach(u -> { u = "a"; }); l.forEach(v -> { v += "a"; });
+	                                                                ^
+The value of the lambda parameter t is not used
+----------
+5. WARNING in La.java (at line 3)
+	void m(List<String> l) { l.forEach(s -> { }); l.forEach((String t) -> { int q = 1; }); l.forEach(_ -> { }); l.forEach(u -> { u = "a"; }); l.forEach(v -> { v += "a"; });
+	                                                                            ^
+The value of the local variable q is not used
+----------
+6. WARNING in La.java (at line 3)
+	void m(List<String> l) { l.forEach(s -> { }); l.forEach((String t) -> { int q = 1; }); l.forEach(_ -> { }); l.forEach(u -> { u = "a"; }); l.forEach(v -> { v += "a"; });
+	                                                                                                                      ^
+The value of the lambda parameter u is not used
+----------
+7. WARNING in La.java (at line 4)
+	BiFunction<Integer, Integer, Integer> h = (i, j) -> { i++; return 1; }; Function<String, Function<String, String>> n = o -> p -> "k"; Function<String, Function<String, String>> n2 = o -> p -> o; h.apply(1, 2); n.apply(null); n2.apply(null);
+	                                              ^
+The value of the lambda parameter j is not used
+----------
+8. WARNING in La.java (at line 4)
+	BiFunction<Integer, Integer, Integer> h = (i, j) -> { i++; return 1; }; Function<String, Function<String, String>> n = o -> p -> "k"; Function<String, Function<String, String>> n2 = o -> p -> o; h.apply(1, 2); n.apply(null); n2.apply(null);
+	                                                                                                                       ^
+The value of the lambda parameter o is not used
+----------
+9. WARNING in La.java (at line 4)
+	BiFunction<Integer, Integer, Integer> h = (i, j) -> { i++; return 1; }; Function<String, Function<String, String>> n = o -> p -> "k"; Function<String, Function<String, String>> n2 = o -> p -> o; h.apply(1, 2); n.apply(null); n2.apply(null);
+	                                                                                                                            ^
+The value of the lambda parameter p is not used
+----------
+10. WARNING in La.java (at line 4)
+	BiFunction<Integer, Integer, Integer> h = (i, j) -> { i++; return 1; }; Function<String, Function<String, String>> n = o -> p -> "k"; Function<String, Function<String, String>> n2 = o -> p -> o; h.apply(1, 2); n.apply(null); n2.apply(null);
+	                                                                                                                                                                                           ^
+The value of the lambda parameter p is not used
+----------
+11. WARNING in La.java (at line 5)
+	if (false) { l.forEach(d -> { }); } new Thread() { public void run() { l.forEach(w -> { }); } }; }
+	           ^^^^^^^^^^^^^^^^^^^^^^^^
+Dead code
+----------
+12. WARNING in La.java (at line 5)
+	if (false) { l.forEach(d -> { }); } new Thread() { public void run() { l.forEach(w -> { }); } }; }
+	                                                                                 ^
+The value of the lambda parameter w is not used
+----------
+13. WARNING in La.java (at line 7)
+	La() { this(z -> 1); } La(Function<String, Integer> f) { } enum E { A(x -> 2); E(Function<String, Integer> f) { } } void c() { try { } catch (RuntimeException e) { } }
+	            ^
+The value of the lambda parameter z is not used
+----------
+14. WARNING in La.java (at line 7)
+	La() { this(z -> 1); } La(Function<String, Integer> f) { } enum E { A(x -> 2); E(Function<String, Integer> f) { } } void c() { try { } catch (RuntimeException e) { } }
+	                                                                      ^
+The value of the lambda parameter x is not used
+----------
+----------
+15. ERROR in Lg.java (at line 3)
+	static void p() { int z = "s"; a(t -> null); int k = 1; } void q() { a(u -> 1); int l = 1; } class N { void r() { a(w -> 2); int m = 2; } } }
+	                          ^^^
+Type mismatch: cannot convert from String to int
+----------
+16. WARNING in Lg.java (at line 3)
+	static void p() { int z = "s"; a(t -> null); int k = 1; } void q() { a(u -> 1); int l = 1; } class N { void r() { a(w -> 2); int m = 2; } } }
+	                                                                       ^
+The value of the lambda parameter u is not used
+----------
+17. WARNING in Lg.java (at line 3)
+	static void p() { int z = "s"; a(t -> null); int k = 1; } void q() { a(u -> 1); int l = 1; } class N { void r() { a(w -> 2); int m = 2; } } }
+	                                                                                    ^
+The value of the local variable l is not used
+----------
+18. WARNING in Lg.java (at line 3)
+	static void p() { int z = "s"; a(t -> null); int k = 1; } void q() { a(u -> 1); int l = 1; } class N { void r() { a(w -> 2); int m = 2; } } }
+	                                                                                                                    ^
+The value of the lambda parameter w is not used
+----------
+19. WARNING in Lg.java (at line 3)
+	static void p() { int z = "s"; a(t -> null); int k = 1; } void q() { a(u -> 1); int l = 1; } class N { void r() { a(w -> 2); int m = 2; } } }
+	                                                                                                                                 ^
+The value of the local variable m is not used
+----------
+20. WARNING in Lg.java (at line 4)
+	class Lh { void s() { Lg.a(x -> 2); int n = 2; } }
+	                           ^
+The value of the lambda parameter x is not used
+----------
+21. WARNING in Lg.java (at line 4)
+	class Lh { void s() { Lg.a(x -> 2); int n = 2; } }
+	                                        ^
+The value of the local variable n is not used
+----------
+22. ERROR in Lg.java (at line 5)
+	class Li { void s() { Lg.a(x -> { int w = "a"; return 2; }); } void t() { Lg.a(x -> 2); int n = 2; } }
+	                                          ^^^
+Type mismatch: cannot convert from String to int
+----------
+23. ERROR in Lg.java (at line 6)
+	class Lj { int s = "k"; void t() { Lg.a(x -> 2); int n = 2; } }
+	                   ^^^
+Type mismatch: cannot convert from String to int
+----------
+24. ERROR in Lg.java (at line 7)
+	class Lk { void s() throws Zip { } void t() { Lg.a(x -> 2); int n = 2; } }
+	                           ^^^
+Zip cannot be resolved to a type
+----------
+25. WARNING in Lg.java (at line 7)
+	class Lk { void s() throws Zip { } void t() { Lg.a(x -> 2); int n = 2; } }
+	                                                   ^
+The value of the lambda parameter x is not used
+----------
+26. WARNING in Lg.java (at line 7)
+	class Lk { void s() throws Zip { } void t() { Lg.a(x -> 2); int n = 2; } }
+	                                                                ^
+The value of the local variable n is not used
+----------
+27. ERROR in Lg.java (at line 8)
+	class Ll { void s() { return 1; } void t() { Lg.a(x -> 2); int n = 2; } class O { void t() { Lg.a(x -> 2); int n = 2; } } }
+	                      ^^^^^^^^^
+Void methods cannot return a value
+----------
+28. WARNING in Lg.java (at line 8)
+	class Ll { void s() { return 1; } void t() { Lg.a(x -> 2); int n = 2; } class O { void t() { Lg.a(x -> 2); int n = 2; } } }
+	                                                  ^
+The value of the lambda parameter x is not used
+----------
+29. WARNING in Lg.java (at line 8)
+	class Ll { void s() { return 1; } void t() { Lg.a(x -> 2); int n = 2; } class O { void t() { Lg.a(x -> 2); int n = 2; } } }
+	                                                               ^
+The value of the local variable n is not used
+----------
+30. WARNING in Lg.java (at line 8)
+	class Ll { void s() { return 1; } void t() { Lg.a(x -> 2); int n = 2; } class O { void t() { Lg.a(x -> 2); int n = 2; } } }
+	                                                                                                  ^
+The value of the lambda parameter x is not used
+----------
+31. WARNING in Lg.java (at line 8)
+	class Ll { void s() { return 1; } void t() { Lg.a(x -> 2); int n = 2; } class O { void t() { Lg.a(x -> 2); int n = 2; } } }
+	                                                                                                               ^
+The value of the local variable n is not used
+----------
+31 problems (5 errors, 26 warnings)
