@@ -2743,6 +2743,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         for (i, a) in args.iter().enumerate() {
             let (decl, inst) = if varargs && i >= last {
                 if phase < 3 {
+                    if !self.syms().ecj
+                        && let (Some(d), Some(t)) = (declared.last(), cand.params.last())
+                        && d != t
+                    {
+                        self.warn_unsafe_varargs_use(a, t);
+                    }
                     continue;
                 }
                 match (declared.last(), cand.params.last()) {
