@@ -814,6 +814,7 @@ errors/class-names-in-messages
 errors/class-type-required
 errors/compact-cast-argument
 errors/compact-ctor-return
+errors/compact-members-after-class
 errors/compound-boxed-final
 errors/compound-boxed-narrowing
 errors/compound-concat-reference
@@ -826,6 +827,7 @@ errors/conditional-branch-mismatch
 errors/conditional-poly-classification
 errors/constant-expression-super-qualified
 errors/constant-field-case-label
+errors/constant-without-value
 errors/constructor-reference-not-a-type
 errors/ctor-explicit-type-args
 errors/ctor-explicit-type-args-anon
@@ -1049,6 +1051,7 @@ errors/local-class-static-instantiation
 errors/local-class-static-subclass
 errors/local-interface-source-15
 errors/local-variable-modifiers
+errors/logged-before-syntax-errors
 errors/lossy
 errors/lower-error-after-flow
 errors/lower-error-before-flow
@@ -1239,6 +1242,12 @@ errors/record-non-canonical-ctor
 errors/record-pattern-modifiers
 errors/record-pattern-raw-type-var
 errors/record-pattern-type-annotations
+errors/recovery-members
+errors/recovery-missing-body
+errors/recovery-missing-names
+errors/recovery-statements
+errors/recovery-top-level
+errors/recovery-type-arguments
 errors/redundant-cast-of-erroneous-expression
 errors/reifiable-instanceof-old-source
 errors/release-extdirs-conflict
@@ -1563,6 +1572,7 @@ modules/add-reads-automatic
 modules/add-reads-missing
 modules/addmods-allmp-named
 modules/bad-option-value
+modules/class-after-module
 modules/conflicting-directives
 modules/descriptor-owner-visible-unnamed
 modules/directive-errors
@@ -1589,6 +1599,7 @@ modules/patch-module-missing
 modules/patch-module-name-mismatch
 modules/patch-module-too-many
 modules/patch-sources-uses
+modules/recovery-directives
 modules/resource-package
 modules/single
 modules/structure-errors
