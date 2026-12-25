@@ -415,6 +415,9 @@ fn resolve_name(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<ClassId> {
     let segments = name_segments(name);
+    if segments.is_empty() {
+        return None;
+    }
     if let Some(c) = cx.scope.resolve_dotted(&segments, node) {
         return Some(c);
     }

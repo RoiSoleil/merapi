@@ -57,3 +57,37 @@ fn outputs_match_ecj() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn incomplete_module_names_are_reported() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    for body in [
+        "uses ;",
+        "provides p.S with p.A, ",
+        "provides p.S with ",
+        "provides , with p.A;",
+        "requires ;",
+        "exports ;",
+        "opens p to ;",
+    ] {
+        let work = tempfile::tempdir().unwrap();
+        let text = format!("module m {{ {body} }}");
+        fs::write(work.path().join("module-info.java"), text).unwrap();
+        for mode in ["ecj", "javac"] {
+            let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+                .arg(format!("--mode={mode}"))
+                .args(["--release", "21", "-d", "out", "module-info.java"])
+                .current_dir(work.path())
+                .env("JAVA_HOME", &jdk.home)
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&output.stderr);
+            assert!(text.contains(" error"), "{body}: {output:?}");
+            assert!(!text.contains("panicked"), "{body}: {text}");
+            assert!(!output.status.success(), "{body}: {text}");
+        }
+    }
+}
