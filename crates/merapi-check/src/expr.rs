@@ -8552,6 +8552,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let mut v = v;
                 for c in components.iter().skip(1) {
                     let erased = self.types().erasure(c);
+                    let source = match self.syms().ecj {
+                        true => source.clone(),
+                        false => self.types().erasure(&v.ty),
+                    };
                     if !self.types().is_subtype(&source, &erased) {
                         v = Expr::new(ExprKind::CheckCast(Box::new(v)), erased, pos);
                     }

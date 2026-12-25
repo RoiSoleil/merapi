@@ -1,0 +1,2 @@
+package intersection_casts;
+interface I1 { } interface I2 { } class C { static int k; static <T extends I1 & I2> I2 a(T t) { var v = (I1 & I2) t; return v; } static Object b(Object o) { return (I1 & I2) o; } static Object c(I1 o) { return (I1 & I2) o; } static Object d(I2 o) { return (I1 & I2) o; } static <T> Object e(T o) { return (I1 & I2 & java.io.Serializable) o; } static <T extends I2> Object f(T o) { return (I1 & I2) o; } }
