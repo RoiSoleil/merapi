@@ -12218,3 +12218,22 @@ class C {
         &[(10, "Type mismatch: cannot convert from Object to String")],
     );
 }
+
+#[test]
+fn anonymous_classes_skip_the_instance_being_constructed_like_ecj() {
+    check(
+        r#"class C {
+ C() { }
+ C(In i) { }
+ C(Object o, int k) { }
+ class In { }
+ static class D extends C {
+  class E extends C { E() { super(new In() { }); } }
+  class F extends C { F() { super(new Object() { In z = new In(); }, 1); } }
+  class G extends C { G() { this(new In() { }); } G(In i) { } }
+ }
+}
+"#,
+        &[],
+    );
+}

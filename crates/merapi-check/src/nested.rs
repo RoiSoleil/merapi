@@ -1218,6 +1218,13 @@ impl<'a> Attr<'a, '_> {
         if local {
             return self.exact_this(o, Some(at), pos).is_none();
         }
+        if self.syms().ecj
+            && self.in_prologue
+            && !self.is_static
+            && self.implicit_this_from(o, true, None, pos).is_some()
+        {
+            return false;
+        }
         self.implicit_this(o, Some(at), pos).is_none()
     }
 
@@ -1263,8 +1270,10 @@ impl<'a> Attr<'a, '_> {
                         pos,
                     ));
                 }
-                blocked = Some(level.early && !self.is_static);
-                break;
+                blocked = blocked.or(Some(level.early && !self.is_static));
+                if !(level.early && self.syms().ecj) {
+                    break;
+                }
             }
         }
         if let Some(at) = at {
