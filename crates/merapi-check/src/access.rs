@@ -702,6 +702,14 @@ pub(crate) fn updates_in_place(e: &Expr) -> bool {
     )
 }
 
+fn stores_in_place(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Assign { .. } => true,
+        ExprKind::Let { expr, .. } => stores_in_place(expr),
+        _ => updates_in_place(e),
+    }
+}
+
 pub(crate) fn widens(model: &Model, from: &Type, to: &Type) -> bool {
     from == to
         || matches!((from.class_id(), to.class_id()), (Some(from), Some(to))
@@ -1340,11 +1348,24 @@ impl Rewrite<'_> {
                     literal: e.literal,
                     before: e.before,
                 };
-                let appended = out.literal
-                    && matches!(&out.kind, ExprKind::CheckCast(v) if updates_in_place(v));
+                let stored = match &out.kind {
+                    ExprKind::CheckCast(v) if out.literal && stores_in_place(v) => {
+                        Some(v.ty.clone())
+                    }
+                    ExprKind::Let { expr, .. } if stores_in_place(expr) => Some(expr.ty.clone()),
+                    _ => None,
+                };
                 self.inner(&mut out);
-                if appended && let ExprKind::CheckCast(v) = &out.kind {
-                    out.literal = widens(self.model, &v.ty, &out.ty);
+                match &out.kind {
+                    ExprKind::CheckCast(v) if stored.as_ref().is_some_and(|ty| *ty != v.ty) => {
+                        out.literal = widens(self.model, &v.ty, &out.ty);
+                    }
+                    ExprKind::Let { expr, .. }
+                        if stored.as_ref().is_some_and(|ty| *ty != expr.ty) =>
+                    {
+                        out.ty = expr.ty.clone();
+                    }
+                    _ => {}
                 }
                 out
             }

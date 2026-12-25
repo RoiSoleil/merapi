@@ -672,3 +672,87 @@ fn inference_variables_are_shown_as_type_variables() {
     }
     assert_eq!(outputs[0], outputs[1]);
 }
+
+#[test]
+fn updates_of_generic_fields_through_access_methods_link() {
+    let work = tempfile::tempdir().unwrap();
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let files = [
+        (
+            "p/B.java",
+            "package p;\n\
+             public class B<T> {\n\
+             \x20 protected T t;\n\
+             }\n",
+        ),
+        (
+            "q/M.java",
+            "package q;\n\
+             public class M extends p.B<String> {\n\
+             \x20 static boolean ok() { return true; }\n\
+             \x20 static <X> X id(X x) { return x; }\n\
+             \x20 M me() { return this; }\n\
+             \x20 class N {\n\
+             \x20   String a() { return me().t += (t += \"a\"); }\n\
+             \x20   String b() { return M.super.t += (ok() ? (t += \"b\") : \"x\"); }\n\
+             \x20   String c() { return \"<\" + (me().t += ((t += \"c\"))) + \">\"; }\n\
+             \x20   int d() { return (t += (t += \"d\")).length(); }\n\
+             \x20   String e() { me().t += (t += \"e\"); return M.<String>id(me().t += (t += \"f\")); }\n\
+             \x20   String f() { java.util.function.Supplier<String> s = () -> me().t += (t += \"g\"); return s.get(); }\n\
+             \x20 }\n\
+             \x20 static class I extends p.B<Integer> {\n\
+             \x20   { t = 1; }\n\
+             \x20   I me() { return this; }\n\
+             \x20   class N {\n\
+             \x20     int a() { Integer r = t += 3; return r; }\n\
+             \x20     int b() { Integer r = me().t += (t += 2); return r; }\n\
+             \x20     int c() { Integer r = ++me().t; return r; }\n\
+             \x20     int d() { return (I.super.t *= t++).intValue(); }\n\
+             \x20     Integer e() { return ok() ? (t -= 4) : null; }\n\
+             \x20     Integer f() { java.util.function.Supplier<Integer> s = () -> --t; return s.get(); }\n\
+             \x20   }\n\
+             \x20 }\n\
+             \x20 public static void main(String[] a) {\n\
+             \x20   System.out.print(new M().new N().a() + \" \" + new M().new N().b() + \" \" + new M().new N().c());\n\
+             \x20   System.out.print(\" \" + new M().new N().d() + \" \" + new M().new N().e() + \" \" + new M().new N().f());\n\
+             \x20   I.N n = new I().new N();\n\
+             \x20   System.out.print(\" \" + n.a() + \" \" + n.b() + \" \" + n.c() + \" \" + n.d() + \" \" + n.e() + \" \" + n.f());\n\
+             \x20 }\n\
+             }\n",
+        ),
+    ];
+    for (name, text) in files {
+        let path = work.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    for mode in ["--mode=javac", "--mode=ecj"] {
+        for release in ["8", "17"] {
+            let out = work.path().join(format!("{mode}{release}"));
+            std::fs::create_dir(&out).unwrap();
+            let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+                .current_dir(work.path())
+                .env("JAVA_HOME", &jdk.home)
+                .args([mode, "-nowarn", "--release", release, "-d"])
+                .arg(&out)
+                .args(files.map(|(name, _)| name))
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let run = Command::new(jdk.home.join("bin/java"))
+                .args(["-Xverify:all", "-cp"])
+                .arg(&out)
+                .arg("q.M")
+                .output()
+                .unwrap();
+            assert_eq!(
+                String::from_utf8_lossy(&run.stdout),
+                "nullnulla nullnullb <nullnullc> 9 nullnullenullnullef nullnullg 4 10 11 121 117 116",
+                "{run:?}"
+            );
+        }
+    }
+}

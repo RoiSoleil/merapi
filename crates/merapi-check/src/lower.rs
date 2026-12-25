@@ -858,6 +858,68 @@ impl Rewriter<'_> {
         });
     }
 
+    fn lower_dependent_update(&mut self, ctx: &Ctx<'_>, e: &mut Expr) -> bool {
+        let ExprKind::CompoundAssign {
+            target,
+            operand,
+            dependent: true,
+            ..
+        } = &e.kind
+        else {
+            return false;
+        };
+        if self.reads_target_first
+            || !target.ty.is_primitive() && *operand != Operand::String
+            || !matches!(target.kind, ExprKind::Field { .. })
+        {
+            return false;
+        }
+        let ExprKind::CompoundAssign {
+            op,
+            operand,
+            mut target,
+            value,
+            ..
+        } = std::mem::replace(&mut e.kind, ExprKind::Null)
+        else {
+            unreachable!();
+        };
+        let pos = target.start();
+        let operator = e.pos;
+        let mut stmts = Vec::new();
+        if let ExprKind::Field { receiver, .. } = &mut target.kind {
+            self.abstract_rvalue(ctx, receiver, pos, &mut stmts);
+        }
+        target.pos = operator;
+        target.set_start(pos);
+        let mut read = (*target).clone();
+        read.pos = operator + TextSize::from(1);
+        read.set_start(pos);
+        let ty = e.ty.clone();
+        if erase(self.model, &read.ty) != erase(self.model, &ty) {
+            read = Expr::new(ExprKind::CheckCast(Box::new(read)), ty.clone(), pos);
+        }
+        let sum = crate::access::combined(op, operand, read, *value, ty.clone(), e.pos);
+        let assign = ExprKind::Assign {
+            target,
+            value: Box::new(sum),
+        };
+        if stmts.is_empty() {
+            e.kind = assign;
+        } else {
+            let mut assign = Expr::new(assign, ty, operator);
+            assign.set_start(pos);
+            e.kind = ExprKind::Let {
+                stmts,
+                expr: Box::new(assign),
+            };
+            e.pos = pos;
+        }
+        e.set_start(pos);
+        self.expr(ctx, e);
+        true
+    }
+
     #[cold]
     #[inline(never)]
     fn lower_boxed_update(&mut self, ctx: &Ctx<'_>, e: &mut Expr) -> bool {
@@ -1594,6 +1656,9 @@ impl Rewriter<'_> {
             ExprKind::CompoundAssign { .. } | ExprKind::IncDec { .. }
         ) {
             self.prepare_update(ctx, e);
+            if self.lower_dependent_update(ctx, e) {
+                return;
+            }
             if !e.ty.is_primitive() && self.lower_boxed_update(ctx, e) {
                 return;
             }
