@@ -1949,13 +1949,14 @@ impl Attr<'_, '_> {
         let Some(value) = rhs.and_then(integral_value) else {
             return;
         };
+        let shifts = self.cx.sources.options.javac >= 26;
         let long = operand == PrimitiveType::Long;
         let int = operand == PrimitiveType::Int;
         match bop {
             BinaryOp::Div | BinaryOp::Rem if (int || long) && value == 0 => {
                 self.warn("divzero", lm::DIV_ZERO, at, &[]);
             }
-            BinaryOp::Shl | BinaryOp::Shr | BinaryOp::Ushr if int || long => {
+            BinaryOp::Shl | BinaryOp::Shr | BinaryOp::Ushr if shifts && (int || long) => {
                 let max: i64 = if long { 0x3f } else { 0x1f };
                 if value > max || value < -max {
                     let actual = (value as i32) & ((max - 1) as i32);
@@ -1983,7 +1984,7 @@ impl Attr<'_, '_> {
     ) {
         self.lint_binary(bop, operand, value, at);
         if matches!(bop, BinaryOp::Shl | BinaryOp::Shr | BinaryOp::Ushr)
-            && self.cx.sources.options.javac != 26
+            && self.cx.sources.options.javac >= 27
         {
             return;
         }
