@@ -96,42 +96,34 @@ fn drop_low_priorities<'t>(
         };
         let root = merapi_syntax::SyntaxNode::new_root(green.clone());
         let text = root.text().to_string();
-        let mut failed: Vec<TextRange> = Vec::new();
+        let breaks = text.bytes().enumerate().filter(|&(_, b)| b == b'\n');
+        let breaks: Vec<usize> = breaks.map(|(i, _)| i).collect();
+        let contexts = problem_contexts(&root);
+        let mut failed: FxHashSet<TextRange> = FxHashSet::default();
         let mut order: Vec<(i64, usize)> = Vec::new();
         for (i, d) in all.iter().enumerate().filter(|(_, d)| file(d) == Some(f)) {
             let start = d
                 .primary
                 .as_ref()
                 .map_or(0.into(), |l| l.span.range.start());
-            let before = text.get(..usize::from(start)).unwrap_or(&text);
-            let line = before.bytes().filter(|&b| b == b'\n').count() as i64 + 1;
+            let line = breaks.partition_point(|&b| b < usize::from(start)) as i64 + 1;
             let mut priority = (10000 - line).max(0);
-            let mut contexts = root
-                .token_at_offset(start)
-                .right_biased()
-                .into_iter()
-                .flat_map(|t| t.parent_ancestors())
-                .filter(|n| {
-                    matches!(
-                        n.kind(),
-                        METHOD_DECL
-                            | CONSTRUCTOR_DECL
-                            | COMPACT_CONSTRUCTOR_DECL
-                            | LAMBDA_EXPR
-                            | CLASS_BODY
-                            | COMPILATION_UNIT
-                    )
-                });
-            let context = contexts.next().unwrap_or_else(|| root.clone());
+            let last = contexts.partition_point(|(c, _)| c.text_range().start() <= start);
+            let mut around = last.checked_sub(1);
+            while let Some(i) = around
+                && !contexts[i].0.text_range().contains(start)
+            {
+                around = contexts[i].1;
+            }
+            let context = around.map_or(&root, |i| &contexts[i].0);
             match context.kind() {
                 LAMBDA_EXPR | CLASS_BODY | COMPILATION_UNIT => priority += 40000,
-                _ if is_static(&context) => priority += 10000,
+                _ if is_static(context) => priority += 10000,
                 _ => {}
             }
             if d.severity == Severity::Error {
                 priority += 100_000;
-                if !failed.contains(&context.text_range()) {
-                    failed.push(context.text_range());
+                if failed.insert(context.text_range()) {
                     priority += 20000;
                 }
             }
@@ -144,6 +136,33 @@ fn drop_low_priorities<'t>(
     }
     let mut dropped = dropped.into_iter();
     all.retain(|_| !dropped.next().unwrap_or(false));
+}
+
+fn problem_contexts(
+    root: &merapi_syntax::SyntaxNode,
+) -> Vec<(merapi_syntax::SyntaxNode, Option<usize>)> {
+    let mut contexts: Vec<(merapi_syntax::SyntaxNode, Option<usize>)> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    let nodes = root.descendants().filter(|n| {
+        matches!(
+            n.kind(),
+            METHOD_DECL
+                | CONSTRUCTOR_DECL
+                | COMPACT_CONSTRUCTOR_DECL
+                | LAMBDA_EXPR
+                | CLASS_BODY
+                | COMPILATION_UNIT
+        )
+    });
+    for node in nodes {
+        let range = node.text_range();
+        let around = |&i: &usize| contexts[i].0.text_range().contains_range(range);
+        open.truncate(open.iter().rposition(around).map_or(0, |i| i + 1));
+        let parent = open.last().copied();
+        open.push(contexts.len());
+        contexts.push((node, parent));
+    }
+    contexts
 }
 
 fn is_static(method: &merapi_syntax::SyntaxNode) -> bool {

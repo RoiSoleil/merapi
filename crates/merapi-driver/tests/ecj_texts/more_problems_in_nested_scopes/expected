@@ -1,0 +1,503 @@
+false
+----------
+1. WARNING in Nn.java (at line 2)
+	void m0() { int w0 = 1; }
+	                ^^
+The value of the local variable w0 is not used
+----------
+2. WARNING in Nn.java (at line 3)
+	void m1() { int w1 = 1; }
+	                ^^
+The value of the local variable w1 is not used
+----------
+3. WARNING in Nn.java (at line 4)
+	void m2() { int w2 = 1; }
+	                ^^
+The value of the local variable w2 is not used
+----------
+4. WARNING in Nn.java (at line 5)
+	void m3() { int w3 = 1; }
+	                ^^
+The value of the local variable w3 is not used
+----------
+5. WARNING in Nn.java (at line 6)
+	void m4() { int w4 = 1; }
+	                ^^
+The value of the local variable w4 is not used
+----------
+6. WARNING in Nn.java (at line 7)
+	void m5() { int w5 = 1; }
+	                ^^
+The value of the local variable w5 is not used
+----------
+7. WARNING in Nn.java (at line 8)
+	void m6() { int w6 = 1; }
+	                ^^
+The value of the local variable w6 is not used
+----------
+8. WARNING in Nn.java (at line 9)
+	void m7() { int w7 = 1; }
+	                ^^
+The value of the local variable w7 is not used
+----------
+9. WARNING in Nn.java (at line 10)
+	void m8() { int w8 = 1; }
+	                ^^
+The value of the local variable w8 is not used
+----------
+10. WARNING in Nn.java (at line 11)
+	void m9() { int w9 = 1; }
+	                ^^
+The value of the local variable w9 is not used
+----------
+11. WARNING in Nn.java (at line 12)
+	void m10() { int w10 = 1; }
+	                 ^^^
+The value of the local variable w10 is not used
+----------
+12. WARNING in Nn.java (at line 13)
+	void m11() { int w11 = 1; }
+	                 ^^^
+The value of the local variable w11 is not used
+----------
+13. WARNING in Nn.java (at line 14)
+	void m12() { int w12 = 1; }
+	                 ^^^
+The value of the local variable w12 is not used
+----------
+14. WARNING in Nn.java (at line 15)
+	void m13() { int w13 = 1; }
+	                 ^^^
+The value of the local variable w13 is not used
+----------
+15. WARNING in Nn.java (at line 16)
+	void m14() { int w14 = 1; }
+	                 ^^^
+The value of the local variable w14 is not used
+----------
+16. WARNING in Nn.java (at line 17)
+	void m15() { int w15 = 1; }
+	                 ^^^
+The value of the local variable w15 is not used
+----------
+17. WARNING in Nn.java (at line 18)
+	void m16() { int w16 = 1; }
+	                 ^^^
+The value of the local variable w16 is not used
+----------
+18. WARNING in Nn.java (at line 19)
+	void m17() { int w17 = 1; }
+	                 ^^^
+The value of the local variable w17 is not used
+----------
+19. WARNING in Nn.java (at line 20)
+	void m18() { int w18 = 1; }
+	                 ^^^
+The value of the local variable w18 is not used
+----------
+20. WARNING in Nn.java (at line 21)
+	void m19() { int w19 = 1; }
+	                 ^^^
+The value of the local variable w19 is not used
+----------
+21. WARNING in Nn.java (at line 22)
+	void m20() { int w20 = 1; }
+	                 ^^^
+The value of the local variable w20 is not used
+----------
+22. WARNING in Nn.java (at line 23)
+	void m21() { int w21 = 1; }
+	                 ^^^
+The value of the local variable w21 is not used
+----------
+23. WARNING in Nn.java (at line 24)
+	void m22() { int w22 = 1; }
+	                 ^^^
+The value of the local variable w22 is not used
+----------
+24. WARNING in Nn.java (at line 25)
+	void m23() { int w23 = 1; }
+	                 ^^^
+The value of the local variable w23 is not used
+----------
+25. WARNING in Nn.java (at line 26)
+	void m24() { int w24 = 1; }
+	                 ^^^
+The value of the local variable w24 is not used
+----------
+26. WARNING in Nn.java (at line 27)
+	void m25() { int w25 = 1; }
+	                 ^^^
+The value of the local variable w25 is not used
+----------
+27. WARNING in Nn.java (at line 28)
+	void m26() { int w26 = 1; }
+	                 ^^^
+The value of the local variable w26 is not used
+----------
+28. WARNING in Nn.java (at line 29)
+	void m27() { int w27 = 1; }
+	                 ^^^
+The value of the local variable w27 is not used
+----------
+29. WARNING in Nn.java (at line 30)
+	void m28() { int w28 = 1; }
+	                 ^^^
+The value of the local variable w28 is not used
+----------
+30. WARNING in Nn.java (at line 31)
+	void m29() { int w29 = 1; }
+	                 ^^^
+The value of the local variable w29 is not used
+----------
+31. WARNING in Nn.java (at line 32)
+	void m30() { int w30 = 1; }
+	                 ^^^
+The value of the local variable w30 is not used
+----------
+32. WARNING in Nn.java (at line 33)
+	void m31() { int w31 = 1; }
+	                 ^^^
+The value of the local variable w31 is not used
+----------
+33. WARNING in Nn.java (at line 34)
+	void m32() { int w32 = 1; }
+	                 ^^^
+The value of the local variable w32 is not used
+----------
+34. WARNING in Nn.java (at line 35)
+	void m33() { int w33 = 1; }
+	                 ^^^
+The value of the local variable w33 is not used
+----------
+35. WARNING in Nn.java (at line 36)
+	void m34() { int w34 = 1; }
+	                 ^^^
+The value of the local variable w34 is not used
+----------
+36. WARNING in Nn.java (at line 37)
+	void m35() { int w35 = 1; }
+	                 ^^^
+The value of the local variable w35 is not used
+----------
+37. WARNING in Nn.java (at line 38)
+	void m36() { int w36 = 1; }
+	                 ^^^
+The value of the local variable w36 is not used
+----------
+38. WARNING in Nn.java (at line 39)
+	void m37() { int w37 = 1; }
+	                 ^^^
+The value of the local variable w37 is not used
+----------
+39. WARNING in Nn.java (at line 40)
+	void m38() { int w38 = 1; }
+	                 ^^^
+The value of the local variable w38 is not used
+----------
+40. WARNING in Nn.java (at line 41)
+	void m39() { int w39 = 1; }
+	                 ^^^
+The value of the local variable w39 is not used
+----------
+41. WARNING in Nn.java (at line 42)
+	void m40() { int w40 = 1; }
+	                 ^^^
+The value of the local variable w40 is not used
+----------
+42. WARNING in Nn.java (at line 43)
+	void m41() { int w41 = 1; }
+	                 ^^^
+The value of the local variable w41 is not used
+----------
+43. WARNING in Nn.java (at line 44)
+	void m42() { int w42 = 1; }
+	                 ^^^
+The value of the local variable w42 is not used
+----------
+44. WARNING in Nn.java (at line 45)
+	void m43() { int w43 = 1; }
+	                 ^^^
+The value of the local variable w43 is not used
+----------
+45. WARNING in Nn.java (at line 46)
+	void m44() { int w44 = 1; }
+	                 ^^^
+The value of the local variable w44 is not used
+----------
+46. WARNING in Nn.java (at line 47)
+	void m45() { int w45 = 1; }
+	                 ^^^
+The value of the local variable w45 is not used
+----------
+47. WARNING in Nn.java (at line 48)
+	void m46() { int w46 = 1; }
+	                 ^^^
+The value of the local variable w46 is not used
+----------
+48. WARNING in Nn.java (at line 49)
+	void m47() { int w47 = 1; }
+	                 ^^^
+The value of the local variable w47 is not used
+----------
+49. WARNING in Nn.java (at line 50)
+	void m48() { int w48 = 1; }
+	                 ^^^
+The value of the local variable w48 is not used
+----------
+50. WARNING in Nn.java (at line 51)
+	void m49() { int w49 = 1; }
+	                 ^^^
+The value of the local variable w49 is not used
+----------
+51. WARNING in Nn.java (at line 52)
+	void m50() { int w50 = 1; }
+	                 ^^^
+The value of the local variable w50 is not used
+----------
+52. WARNING in Nn.java (at line 53)
+	void m51() { int w51 = 1; }
+	                 ^^^
+The value of the local variable w51 is not used
+----------
+53. WARNING in Nn.java (at line 54)
+	void m52() { int w52 = 1; }
+	                 ^^^
+The value of the local variable w52 is not used
+----------
+54. WARNING in Nn.java (at line 55)
+	void m53() { int w53 = 1; }
+	                 ^^^
+The value of the local variable w53 is not used
+----------
+55. WARNING in Nn.java (at line 56)
+	void m54() { int w54 = 1; }
+	                 ^^^
+The value of the local variable w54 is not used
+----------
+56. WARNING in Nn.java (at line 57)
+	void m55() { int w55 = 1; }
+	                 ^^^
+The value of the local variable w55 is not used
+----------
+57. WARNING in Nn.java (at line 58)
+	void m56() { int w56 = 1; }
+	                 ^^^
+The value of the local variable w56 is not used
+----------
+58. WARNING in Nn.java (at line 59)
+	void m57() { int w57 = 1; }
+	                 ^^^
+The value of the local variable w57 is not used
+----------
+59. WARNING in Nn.java (at line 60)
+	void m58() { int w58 = 1; }
+	                 ^^^
+The value of the local variable w58 is not used
+----------
+60. WARNING in Nn.java (at line 61)
+	void m59() { int w59 = 1; }
+	                 ^^^
+The value of the local variable w59 is not used
+----------
+61. WARNING in Nn.java (at line 62)
+	void m60() { int w60 = 1; }
+	                 ^^^
+The value of the local variable w60 is not used
+----------
+62. WARNING in Nn.java (at line 63)
+	void m61() { int w61 = 1; }
+	                 ^^^
+The value of the local variable w61 is not used
+----------
+63. WARNING in Nn.java (at line 64)
+	void m62() { int w62 = 1; }
+	                 ^^^
+The value of the local variable w62 is not used
+----------
+64. WARNING in Nn.java (at line 65)
+	void m63() { int w63 = 1; }
+	                 ^^^
+The value of the local variable w63 is not used
+----------
+65. WARNING in Nn.java (at line 66)
+	void m64() { int w64 = 1; }
+	                 ^^^
+The value of the local variable w64 is not used
+----------
+66. WARNING in Nn.java (at line 67)
+	void m65() { int w65 = 1; }
+	                 ^^^
+The value of the local variable w65 is not used
+----------
+67. WARNING in Nn.java (at line 68)
+	void m66() { int w66 = 1; }
+	                 ^^^
+The value of the local variable w66 is not used
+----------
+68. WARNING in Nn.java (at line 69)
+	void m67() { int w67 = 1; }
+	                 ^^^
+The value of the local variable w67 is not used
+----------
+69. WARNING in Nn.java (at line 70)
+	void m68() { int w68 = 1; }
+	                 ^^^
+The value of the local variable w68 is not used
+----------
+70. WARNING in Nn.java (at line 71)
+	void m69() { int w69 = 1; }
+	                 ^^^
+The value of the local variable w69 is not used
+----------
+71. WARNING in Nn.java (at line 72)
+	void m70() { int w70 = 1; }
+	                 ^^^
+The value of the local variable w70 is not used
+----------
+72. WARNING in Nn.java (at line 73)
+	void m71() { int w71 = 1; }
+	                 ^^^
+The value of the local variable w71 is not used
+----------
+73. WARNING in Nn.java (at line 74)
+	void m72() { int w72 = 1; }
+	                 ^^^
+The value of the local variable w72 is not used
+----------
+74. WARNING in Nn.java (at line 75)
+	void m73() { int w73 = 1; }
+	                 ^^^
+The value of the local variable w73 is not used
+----------
+75. WARNING in Nn.java (at line 76)
+	void m74() { int w74 = 1; }
+	                 ^^^
+The value of the local variable w74 is not used
+----------
+76. WARNING in Nn.java (at line 77)
+	void m75() { int w75 = 1; }
+	                 ^^^
+The value of the local variable w75 is not used
+----------
+77. WARNING in Nn.java (at line 78)
+	void m76() { int w76 = 1; }
+	                 ^^^
+The value of the local variable w76 is not used
+----------
+78. WARNING in Nn.java (at line 79)
+	void m77() { int w77 = 1; }
+	                 ^^^
+The value of the local variable w77 is not used
+----------
+79. WARNING in Nn.java (at line 80)
+	void m78() { int w78 = 1; }
+	                 ^^^
+The value of the local variable w78 is not used
+----------
+80. WARNING in Nn.java (at line 81)
+	void m79() { int w79 = 1; }
+	                 ^^^
+The value of the local variable w79 is not used
+----------
+81. WARNING in Nn.java (at line 83)
+	void s0() { int v0 = 1; }
+	                ^^
+The value of the local variable v0 is not used
+----------
+82. WARNING in Nn.java (at line 84)
+	void s1() { int v1 = 1; }
+	                ^^
+The value of the local variable v1 is not used
+----------
+83. WARNING in Nn.java (at line 85)
+	void s2() { int v2 = 1; }
+	                ^^
+The value of the local variable v2 is not used
+----------
+84. WARNING in Nn.java (at line 86)
+	void s3() { int v3 = 1; }
+	                ^^
+The value of the local variable v3 is not used
+----------
+85. WARNING in Nn.java (at line 87)
+	void s4() { int v4 = 1; }
+	                ^^
+The value of the local variable v4 is not used
+----------
+86. WARNING in Nn.java (at line 88)
+	void s5() { int v5 = 1; }
+	                ^^
+The value of the local variable v5 is not used
+----------
+87. WARNING in Nn.java (at line 89)
+	void s6() { int v6 = 1; }
+	                ^^
+The value of the local variable v6 is not used
+----------
+88. WARNING in Nn.java (at line 90)
+	void s7() { int v7 = 1; }
+	                ^^
+The value of the local variable v7 is not used
+----------
+89. WARNING in Nn.java (at line 91)
+	void s8() { int v8 = 1; }
+	                ^^
+The value of the local variable v8 is not used
+----------
+90. WARNING in Nn.java (at line 92)
+	void s9() { int v9 = 1; }
+	                ^^
+The value of the local variable v9 is not used
+----------
+91. WARNING in Nn.java (at line 93)
+	void s10() { int v10 = 1; }
+	                 ^^^
+The value of the local variable v10 is not used
+----------
+92. WARNING in Nn.java (at line 94)
+	void s11() { int v11 = 1; }
+	                 ^^^
+The value of the local variable v11 is not used
+----------
+93. WARNING in Nn.java (at line 95)
+	void s12() { int v12 = 1; }
+	                 ^^^
+The value of the local variable v12 is not used
+----------
+94. WARNING in Nn.java (at line 96)
+	void s13() { int v13 = 1; }
+	                 ^^^
+The value of the local variable v13 is not used
+----------
+95. WARNING in Nn.java (at line 97)
+	void s14() { int v14 = 1; }
+	                 ^^^
+The value of the local variable v14 is not used
+----------
+96. WARNING in Nn.java (at line 98)
+	void s15() { int v15 = 1; }
+	                 ^^^
+The value of the local variable v15 is not used
+----------
+97. WARNING in Nn.java (at line 99)
+	void s16() { int v16 = 1; }
+	                 ^^^
+The value of the local variable v16 is not used
+----------
+98. WARNING in Nn.java (at line 100)
+	void s17() { int v17 = 1; }
+	                 ^^^
+The value of the local variable v17 is not used
+----------
+99. ERROR in Nn.java (at line 113)
+	void bad() { int x = "s"; int y = "t"; }
+	                     ^^^
+Type mismatch: cannot convert from String to int
+----------
+100. ERROR in Nn.java (at line 113)
+	void bad() { int x = "s"; int y = "t"; }
+	                                  ^^^
+Type mismatch: cannot convert from String to int
+----------
+100 problems (2 errors, 98 warnings)
