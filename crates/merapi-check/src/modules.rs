@@ -939,6 +939,12 @@ pub fn structure_diagnostics_parts(
             );
         }
     }
+    let resolved = out
+        .iter()
+        .all(|d| d.severity == merapi_diag::Severity::Warning);
+    if whole_graph && !ecj && !resolved {
+        out.retain(|d| d.key != messages::TARGET_MODULE_NOT_FOUND);
+    }
     (out, clashes)
 }
 
