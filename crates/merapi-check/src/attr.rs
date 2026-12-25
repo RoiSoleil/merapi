@@ -1970,7 +1970,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                     .as_ref()
                     .map(|(_, shown, _)| shown.clone())
                     .unwrap_or_else(|| self.display(&declared));
-                self.error(key, at, &[self.display(component), shown]);
+                let (at, found) = match f.iterable().filter(|_| self.syms().ecj) {
+                    Some(e) => (
+                        Span::new(self.cx.file, crate::unused::trimmed_range(e.syntax())),
+                        self.ecj_captured_type(component),
+                    ),
+                    None => (at, self.display(component)),
+                };
+                self.error(key, at, &[found, shown]);
             } else if self.cx.sources.options.ecj.active
                 && ecj_fallback.is_none()
                 && self.is_unchecked_conversion(component, &declared)
@@ -2790,6 +2797,25 @@ impl<'a, 'c> Attr<'a, 'c> {
             .then_some(index)
     }
 
+    pub(crate) fn ecj_uninferred_diamond(&mut self, e: &ast::Expr, at: Span) -> bool {
+        let ast::Expr::NewExpr(n) = e else {
+            return false;
+        };
+        if !self.syms().ecj || !crate::infer::new_is_diamond(n) {
+            return false;
+        }
+        let Some(ty) = n.ty() else {
+            return false;
+        };
+        let shown = ty.syntax().text().to_string();
+        self.error(
+            messages::CANT_APPLY_DIAMOND,
+            at,
+            &[shown.trim().to_string()],
+        );
+        true
+    }
+
     fn unparenthesized(&self, node: &SyntaxNode) -> Option<SyntaxNode> {
         if self.syms().ecj || node.kind() != PAREN_EXPR {
             return None;
@@ -2833,7 +2859,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.display(target)
             };
             let args = [self.ecj_found_display(&self.shown_type(&e), node), required];
-            self.error(key, at, &args);
+            let diamond = ast::Expr::cast(node.clone())
+                .is_some_and(|e| self.ecj_uninferred_diamond(&crate::lambda::strip_parens(&e), at));
+            if !diamond {
+                self.error(key, at, &args);
+            }
             if self.cx.sources.options.ecj.active
                 && node.kind() == METHOD_CALL
                 && !node.children().any(|n| n.kind() == TYPE_ARGUMENTS)
@@ -3488,11 +3518,20 @@ pub fn attribute_with<'a>(
             let shown = cx.types.class_symbol(cx.class);
             let detail = attr.not_functional(&Type::class(cx.class), &e);
             let pos = start(anno.syntax());
-            let mut d = Diagnostic::error(messages::BAD_FUNCTIONAL_INTF_ANNO).at(node_span(
-                cx.file,
-                pos,
-                anno.syntax(),
-            ));
+            let name = sources
+                .class_node(index)
+                .and_then(ast::TypeDecl::cast)
+                .and_then(|d| crate::enter::decl_name(&d))
+                .filter(|_| cx.sources.options.ecj.active);
+            let at = match &name {
+                Some(n) => Span::new(cx.file, n.text_range()),
+                None => node_span(cx.file, pos, anno.syntax()),
+            };
+            let shown = match name {
+                Some(_) => sources.ecj_short_readable(model, index, true),
+                None => shown,
+            };
+            let mut d = Diagnostic::error(messages::BAD_FUNCTIONAL_INTF_ANNO).at(at);
             d.args = vec![crate::lambda::indent(&detail, 2), shown];
             diagnostics.push(d);
         }

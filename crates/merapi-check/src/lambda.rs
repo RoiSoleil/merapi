@@ -1309,6 +1309,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 format!("{found} cannot be converted to {req}")
             };
             let at = self.span_of(e.syntax());
+            if self.ecj_uninferred_diamond(&strip_parens(e), at) {
+                return Expr::error(v.pos);
+            }
             self.functional_error(
                 at,
                 &format!("bad return type in lambda expression\n  {detail}"),

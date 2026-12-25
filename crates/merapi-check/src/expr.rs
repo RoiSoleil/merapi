@@ -9199,9 +9199,37 @@ impl<'a, 'c> Attr<'a, 'c> {
         pos: TextSize,
         node: &SyntaxNode,
     ) -> Expr {
-        let at = self.span_at(pos, node);
-        let args = [symbol.to_string(), self.display(a), self.display(b)];
-        self.error(messages::BAD_BINARY_OPERANDS, at, &args);
+        let [a, b] = [self.display(a), self.display(b)];
+        if !self.syms().ecj || node.kind() != BINARY_EXPR {
+            let at = self.span_at(pos, node);
+            self.error(
+                messages::BAD_BINARY_OPERANDS,
+                at,
+                &[symbol.to_string(), a, b],
+            );
+            return Expr::error(pos);
+        }
+        let condition = |n: &SyntaxNode| {
+            n.parent().is_some_and(|p| {
+                ast::Stmt::can_cast(p.kind())
+                    && !matches!(p.kind(), EXPR_STMT | RETURN_STMT | THROW_STMT | YIELD_STMT)
+            })
+        };
+        let whole = node
+            .ancestors()
+            .skip(1)
+            .take_while(|n| n.kind() == PAREN_EXPR && !condition(n))
+            .last()
+            .unwrap_or_else(|| node.clone());
+        let at = Span::new(self.cx.file, crate::unused::trimmed_range(&whole));
+        match symbol {
+            "==" | "!=" => self.error(messages::INCOMPARABLE_TYPES, at, &[a, b]),
+            _ => self.error(
+                messages::BAD_BINARY_OPERANDS,
+                at,
+                &[symbol.to_string(), a, b],
+            ),
+        }
         Expr::error(pos)
     }
 
@@ -9729,7 +9757,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
             let at = self.span_of(e.syntax());
             let args = [self.display(&self.shown_type(&v)), self.display(target)];
-            self.error(key, at, &args);
+            if !self.ecj_uninferred_diamond(&inner, at) {
+                self.error(key, at, &args);
+            }
             let mismatch = !self.ecj_generic_call(&inner, &v);
             let v = Expr::new(v.kind, Type::Error, v.pos);
             return (v, mismatch.then_some(from..self.diags.len()));

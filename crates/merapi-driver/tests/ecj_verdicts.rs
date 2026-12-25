@@ -7698,3 +7698,491 @@ static <Z extends I0<String>&I1<String>&I2> void u(Z c){ c.g("a").toString(); }
         )],
     );
 }
+
+#[test]
+fn operand_and_functional_interface_positions_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*; import java.lang.annotation.*;
+@FunctionalInterface
+interface C<T, U> { }
+@Documented @FunctionalInterface interface Eb { void a(); void b(); }
+/** x */
+@FunctionalInterface
+@Documented
+abstract class Ec<T> { @FunctionalInterface interface In<X extends Number> { } @FunctionalInterface public interface Io<Z> { int a(); int b(); default int c() { return 1; } } }
+class Ed<K, V> {
+  K<V> a; K<K, V> b; List<K<V>> c; void m(K<V> p) { K<V> l; }
+  @K int d; @String int e; @Ed int f; @K void n() { @K int z; }
+  void o(int i, boolean b, String s, long l) {
+    if (b & i) { } if (b == b & i) { } if ((b == b) & i) { } if (!b & (i)) { } if (i < 1 & i & b) { } boolean q = (i) && b; q = b || i > 1 || i; q = (i + 1) || (b); q = s * 2 > 1; q = (s) < i; q = s == i; q = i + 1 != s; int r = (i) * s; r = -(b); r = i * (s + 1) * l; r = (b & (i)); q = i == 1 && i; r = 1 + (s) * 2; q = (s.length() & b); q = foo() & i; q = (foo()) & (i); }
+  boolean foo() { return true; }
+  void p(List<? extends K> a, List<? super K> b, Map<? extends K, ? super V> m, Function<K, ? super V> f) {
+    List<? super K> x = a; Iterator<? super K> i = a.iterator(); for (Map.Entry<? extends K, ? extends V> e : m.entrySet()) { } String s = m.entrySet(); s = a.iterator(); Function<K, ? extends V> g = f; List<K> k = a; for (String t : a) { } for (List<K> t : m.keySet()) { } String u = a; K v = b.get(0); s = a.get(0); s = b; }
+  Iterator<? super K> r(List<? extends K> a) { if (a == null) return a; return a.iterator(); }
+  K s1(List<? extends K> a) { return new ArrayList<>(a); } String s2(List<? extends K> a) { return new ArrayList<>(a); } String s3() { return new ArrayList<>(); } Set<K> s4() { return new ArrayList<>(); } int s5() { return new HashMap<>(); }
+}
+"#,
+        &[
+            (
+                3,
+                11,
+                r#"C"#,
+                r#"Invalid '@FunctionalInterface' annotation; C<T,U> is not a functional interface"#,
+            ),
+            (
+                4,
+                1,
+                r#"@Documented"#,
+                r#"The annotation @Documented is disallowed for this location"#,
+            ),
+            (
+                4,
+                44,
+                r#"Eb"#,
+                r#"Invalid '@FunctionalInterface' annotation; Eb is not a functional interface"#,
+            ),
+            (
+                7,
+                1,
+                r#"@Documented"#,
+                r#"The annotation @Documented is disallowed for this location"#,
+            ),
+            (
+                8,
+                16,
+                r#"Ec"#,
+                r#"Invalid '@FunctionalInterface' annotation; Ec<T> is not a functional interface"#,
+            ),
+            (
+                8,
+                55,
+                r#"In"#,
+                r#"Invalid '@FunctionalInterface' annotation; Ec.In<X> is not a functional interface"#,
+            ),
+            (
+                8,
+                118,
+                r#"Io"#,
+                r#"Invalid '@FunctionalInterface' annotation; Ec.Io<Z> is not a functional interface"#,
+            ),
+            (
+                10,
+                1,
+                r#"K"#,
+                r#"The type K is not generic; it cannot be parameterized with arguments <V>"#,
+            ),
+            (
+                10,
+                9,
+                r#"K"#,
+                r#"The type K is not generic; it cannot be parameterized with arguments <K, V>"#,
+            ),
+            (
+                10,
+                25,
+                r#"K"#,
+                r#"The type K is not generic; it cannot be parameterized with arguments <V>"#,
+            ),
+            (
+                10,
+                41,
+                r#"K"#,
+                r#"The type K is not generic; it cannot be parameterized with arguments <V>"#,
+            ),
+            (
+                10,
+                51,
+                r#"K"#,
+                r#"The type K is not generic; it cannot be parameterized with arguments <V>"#,
+            ),
+            (11, 2, r#"K"#, r#"K is not an annotation type"#),
+            (11, 12, r#"String"#, r#"String is not an annotation type"#),
+            (11, 27, r#"Ed"#, r#"Ed is not an annotation type"#),
+            (11, 38, r#"K"#, r#"K is not an annotation type"#),
+            (11, 52, r#"K"#, r#"K is not an annotation type"#),
+            (
+                13,
+                5,
+                r#"b & i"#,
+                r#"The operator & is undefined for the argument type(s) boolean, int"#,
+            ),
+            (
+                13,
+                20,
+                r#"b == b & i"#,
+                r#"The operator & is undefined for the argument type(s) boolean, int"#,
+            ),
+            (
+                13,
+                40,
+                r#"(b == b) & i"#,
+                r#"The operator & is undefined for the argument type(s) boolean, int"#,
+            ),
+            (
+                13,
+                62,
+                r#"!b & (i)"#,
+                r#"The operator & is undefined for the argument type(s) boolean, int"#,
+            ),
+            (
+                13,
+                80,
+                r#"i < 1 & i"#,
+                r#"The operator & is undefined for the argument type(s) boolean, int"#,
+            ),
+            (
+                13,
+                111,
+                r#"(i) && b"#,
+                r#"The operator && is undefined for the argument type(s) int, boolean"#,
+            ),
+            (
+                13,
+                125,
+                r#"b || i > 1 || i"#,
+                r#"The operator || is undefined for the argument type(s) boolean, int"#,
+            ),
+            (
+                13,
+                146,
+                r#"(i + 1) || (b)"#,
+                r#"The operator || is undefined for the argument type(s) int, boolean"#,
+            ),
+            (
+                13,
+                166,
+                r#"s * 2"#,
+                r#"The operator * is undefined for the argument type(s) String, int"#,
+            ),
+            (
+                13,
+                181,
+                r#"(s) < i"#,
+                r#"The operator < is undefined for the argument type(s) String, int"#,
+            ),
+            (
+                13,
+                194,
+                r#"s == i"#,
+                r#"Incompatible operand types String and int"#,
+            ),
+            (
+                13,
+                206,
+                r#"i + 1 != s"#,
+                r#"Incompatible operand types int and String"#,
+            ),
+            (
+                13,
+                226,
+                r#"(i) * s"#,
+                r#"The operator * is undefined for the argument type(s) int, String"#,
+            ),
+            (
+                13,
+                239,
+                r#"-(b)"#,
+                r#"The operator - is undefined for the argument type(s) boolean"#,
+            ),
+            (
+                13,
+                249,
+                r#"i * (s + 1)"#,
+                r#"The operator * is undefined for the argument type(s) int, String"#,
+            ),
+            (
+                13,
+                270,
+                r#"(b & (i))"#,
+                r#"The operator & is undefined for the argument type(s) boolean, int"#,
+            ),
+            (
+                13,
+                285,
+                r#"i == 1 && i"#,
+                r#"The operator && is undefined for the argument type(s) boolean, int"#,
+            ),
+            (
+                13,
+                306,
+                r#"(s) * 2"#,
+                r#"The operator * is undefined for the argument type(s) String, int"#,
+            ),
+            (
+                13,
+                319,
+                r#"(s.length() & b)"#,
+                r#"The operator & is undefined for the argument type(s) int, boolean"#,
+            ),
+            (
+                13,
+                341,
+                r#"foo() & i"#,
+                r#"The operator & is undefined for the argument type(s) boolean, int"#,
+            ),
+            (
+                13,
+                356,
+                r#"(foo()) & (i)"#,
+                r#"The operator & is undefined for the argument type(s) boolean, int"#,
+            ),
+            (
+                16,
+                21,
+                r#"a"#,
+                r#"Type mismatch: cannot convert from List<capture#1-of ? extends K> to List<? super K>"#,
+            ),
+            (
+                16,
+                48,
+                r#"a.iterator()"#,
+                r#"Type mismatch: cannot convert from Iterator<capture#2-of ? extends K> to Iterator<? super K>"#,
+            ),
+            (
+                16,
+                107,
+                r#"m.entrySet()"#,
+                r#"Type mismatch: cannot convert from element type Map.Entry<capture#3-of ? extends K,capture#4-of ? super V> to Map.Entry<? extends K,? extends V>"#,
+            ),
+            (
+                16,
+                136,
+                r#"m.entrySet()"#,
+                r#"Type mismatch: cannot convert from Set<Map.Entry<capture#5-of ? extends K,capture#6-of ? super V>> to String"#,
+            ),
+            (
+                16,
+                154,
+                r#"a.iterator()"#,
+                r#"Type mismatch: cannot convert from Iterator<capture#7-of ? extends K> to String"#,
+            ),
+            (
+                16,
+                197,
+                r#"f"#,
+                r#"Type mismatch: cannot convert from Function<K,capture#8-of ? super V> to Function<K,? extends V>"#,
+            ),
+            (
+                16,
+                212,
+                r#"a"#,
+                r#"Type mismatch: cannot convert from List<capture#9-of ? extends K> to List<K>"#,
+            ),
+            (
+                16,
+                231,
+                r#"a"#,
+                r#"Type mismatch: cannot convert from element type capture#10-of ? extends K to String"#,
+            ),
+            (
+                16,
+                255,
+                r#"m.keySet()"#,
+                r#"Type mismatch: cannot convert from element type capture#11-of ? extends K to List<K>"#,
+            ),
+            (
+                16,
+                282,
+                r#"a"#,
+                r#"Type mismatch: cannot convert from List<capture#13-of ? extends K> to String"#,
+            ),
+            (
+                16,
+                291,
+                r#"b.get(0)"#,
+                r#"Type mismatch: cannot convert from capture#14-of ? super K to K"#,
+            ),
+            (
+                16,
+                305,
+                r#"a.get(0)"#,
+                r#"Type mismatch: cannot convert from capture#15-of ? extends K to String"#,
+            ),
+            (
+                16,
+                319,
+                r#"b"#,
+                r#"Type mismatch: cannot convert from List<capture#16-of ? super K> to String"#,
+            ),
+            (
+                17,
+                68,
+                r#"a"#,
+                r#"Type mismatch: cannot convert from List<capture#18-of ? extends K> to Iterator<? super K>"#,
+            ),
+            (
+                17,
+                78,
+                r#"a.iterator()"#,
+                r#"Type mismatch: cannot convert from Iterator<capture#19-of ? extends K> to Iterator<? super K>"#,
+            ),
+            (
+                18,
+                36,
+                r#"new ArrayList<>(a)"#,
+                r#"Cannot infer type arguments for ArrayList<>"#,
+            ),
+            (
+                18,
+                98,
+                r#"new ArrayList<>(a)"#,
+                r#"Cannot infer type arguments for ArrayList<>"#,
+            ),
+            (
+                18,
+                141,
+                r#"new ArrayList<>()"#,
+                r#"Cannot infer type arguments for ArrayList<>"#,
+            ),
+            (
+                18,
+                183,
+                r#"new ArrayList<>()"#,
+                r#"Cannot infer type arguments for ArrayList<>"#,
+            ),
+            (
+                18,
+                222,
+                r#"new HashMap<>()"#,
+                r#"Cannot infer type arguments for HashMap<>"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class C<K> { static void f(List<String> s) { } static void g(String s) { } static <T> void h(T t, List<T> u) { } static <T> T id(T t) { return t; }
+  void a(List<? extends K> a, boolean b) { String s = new ArrayList<>(); s = new ArrayList<>(a); K k = new ArrayList<>(a); List<K> l = b ? new HashMap<>() : null; g(b ? new ArrayList<>() : null); String t = (new ArrayList<>()); String u = (String) new ArrayList<>(); int i = new ArrayList<>(1); String[] w = { new ArrayList<>() }; List<String> x = new ArrayList<>(a); String y = id(new ArrayList<>()); java.util.function.Supplier<String> z = () -> new ArrayList<>(); String s2 = new ArrayList<>() { }; Set<String> v = new HashSet<>(l); }
+  String b() { return new ArrayList<>() { }; } Set<K> c(boolean b) { return b ? new ArrayList<>() : null; } K d(int i) { return switch (i) { default -> new ArrayList<>(); }; }
+}
+"#,
+        &[
+            (
+                3,
+                53,
+                r#"new ArrayList<>()"#,
+                r#"Cannot infer type arguments for ArrayList<>"#,
+            ),
+            (
+                3,
+                76,
+                r#"new ArrayList<>(a)"#,
+                r#"Cannot infer type arguments for ArrayList<>"#,
+            ),
+            (
+                3,
+                102,
+                r#"new ArrayList<>(a)"#,
+                r#"Cannot infer type arguments for ArrayList<>"#,
+            ),
+            (
+                3,
+                138,
+                r#"new HashMap<>()"#,
+                r#"Cannot infer type arguments for HashMap<>"#,
+            ),
+            (
+                3,
+                162,
+                r#"g"#,
+                r#"The method g(String) in the type C<K> is not applicable for the arguments ((b ? new ArrayList<>() : null))"#,
+            ),
+            (
+                3,
+                168,
+                r#"new ArrayList<>()"#,
+                r#"Cannot infer type arguments for ArrayList<>"#,
+            ),
+            (
+                3,
+                206,
+                r#"(new ArrayList<>())"#,
+                r#"Cannot infer type arguments for ArrayList<>"#,
+            ),
+            (
+                3,
+                238,
+                r#"(String) new ArrayList<>()"#,
+                r#"Cannot cast from ArrayList<Object> to String"#,
+            ),
+            (
+                3,
+                274,
+                r#"new ArrayList<>(1)"#,
+                r#"Cannot infer type arguments for ArrayList<>"#,
+            ),
+            (
+                3,
+                309,
+                r#"new ArrayList<>()"#,
+                r#"Cannot infer type arguments for ArrayList<>"#,
+            ),
+            (
+                3,
+                347,
+                r#"new ArrayList<>(a)"#,
+                r#"Cannot infer type arguments for ArrayList<>"#,
+            ),
+            (
+                3,
+                378,
+                r#"id(new ArrayList<>())"#,
+                r#"Type mismatch: cannot convert from ArrayList<Object> to String"#,
+            ),
+            (
+                3,
+                447,
+                r#"new ArrayList<>()"#,
+                r#"Cannot infer type arguments for ArrayList<>"#,
+            ),
+            (
+                3,
+                478,
+                r#"new ArrayList<>() { }"#,
+                r#"Cannot infer type arguments for ArrayList<>"#,
+            ),
+            (
+                3,
+                517,
+                r#"new HashSet<>(l)"#,
+                r#"Cannot infer type arguments for HashSet<>"#,
+            ),
+            (
+                4,
+                21,
+                r#"new ArrayList<>() { }"#,
+                r#"Cannot infer type arguments for ArrayList<>"#,
+            ),
+            (
+                4,
+                79,
+                r#"new ArrayList<>()"#,
+                r#"Cannot infer type arguments for ArrayList<>"#,
+            ),
+            (
+                4,
+                151,
+                r#"new ArrayList<>()"#,
+                r#"Cannot infer type arguments for ArrayList<>"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"import java.lang.annotation.*;
+class C<Q> { @Q int w; @Q static int y; <T> void m() { @T int d; } @String int s; }
+"#,
+        &[
+            (2, 15, r#"Q"#, r#"Q is not an annotation type"#),
+            (
+                2,
+                25,
+                r#"Q"#,
+                r#"Cannot make a static reference to the non-static type Q"#,
+            ),
+            (2, 57, r#"T"#, r#"T is not an annotation type"#),
+            (2, 69, r#"String"#, r#"String is not an annotation type"#),
+        ],
+    );
+}

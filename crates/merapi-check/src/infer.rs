@@ -171,7 +171,7 @@ fn method_call_is_constructor(mc: &ast::MethodCall) -> bool {
     false
 }
 
-fn new_is_diamond(n: &ast::NewExpr) -> bool {
+pub(crate) fn new_is_diamond(n: &ast::NewExpr) -> bool {
     let mut ty = None;
     let new_green = n.syntax().green();
     for child in new_green.children() {

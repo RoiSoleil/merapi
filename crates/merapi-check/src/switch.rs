@@ -502,7 +502,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             let at = self.span_of(e.syntax());
             let args = [self.display(&self.shown_type(&v)), self.display(target)];
             let from = self.diags.len();
-            self.error(key, at, &args);
+            if !self.ecj_uninferred_diamond(&inner, at) {
+                self.error(key, at, &args);
+            }
             let to = self.diags.len();
             let generic = self.ecj_generic_call(&inner, &v);
             if let Some(cx) = self.yields.last_mut() {

@@ -6799,7 +6799,7 @@ impl Sources {
         report(member, params, varargs);
     }
 
-    fn ecj_short_readable(&self, model: &Model, index: usize, generics: bool) -> String {
+    pub(crate) fn ecj_short_readable(&self, model: &Model, index: usize, generics: bool) -> String {
         let class = &self.classes()[index];
         if class.kind == NestKind::Anonymous {
             let supers = self.supers(model, index);
@@ -9075,7 +9075,7 @@ pub(crate) fn is_class_level(node: &SyntaxNode) -> bool {
             .is_some_and(|p| matches!(p.kind(), NEW_EXPR | ENUM_CONSTANT))
 }
 
-fn type_param_named(node: &SyntaxNode, name: &str) -> bool {
+pub(crate) fn type_param_named(node: &SyntaxNode, name: &str) -> bool {
     let green = node.green();
     let Some(tps) = green_child_of(&green, TYPE_PARAMETERS as u16) else {
         return false;
@@ -13121,19 +13121,17 @@ impl TypeScope<'_> {
                             return (Type::Error, false);
                         }
                         if !strip_args && let Some(args) = type_args.clone() {
-                            let at = if args.is_diamond() {
-                                Span::new(self.file_id(), tok.range)
-                            } else {
-                                node_span(
-                                    self.file_id(),
-                                    args.syntax().text_range().start(),
-                                    ct.syntax(),
-                                )
-                            };
+                            let shown_args = args
+                                .syntax()
+                                .children()
+                                .map(|n| n.text().to_string().trim().replace(", ", ","))
+                                .collect::<Vec<_>>()
+                                .join(", ");
                             diagnostics.push(match self.sources.options.ecj.active {
                                 true => Diagnostic::error(messages::TYPE_DOESNT_TAKE_PARAMS)
                                     .arg(name)
-                                    .at(at),
+                                    .arg(shown_args)
+                                    .at(Span::new(self.file_id(), tok.range)),
                                 false => {
                                     self.type_found_req(&Type::TypeVar(var), "class", ct.syntax())
                                 }

@@ -333,17 +333,20 @@ impl Attr<'_, '_> {
                             .parent()
                             .is_some_and(|owner| ast::TypeDecl::cast(owner).is_some()))
             });
+        let ecj = self.cx.sources.options.ecj.active;
         let enum_constant = a
             .syntax()
             .ancestors()
             .any(|anc| anc.kind() == ENUM_CONSTANT);
-        let ecj = self.cx.sources.options.ecj.active;
-        let static_type_var = ecj
-            && matches!(
-                self.scope.lookup_type_in_scope(&segments[0], a.syntax()),
-                crate::enter::Lookup::TypeVar(_, true)
-            );
-        if static_type_var
+        let class = (!ecj).then(|| self.scope.resolve_dotted(&segments, a.syntax()));
+        let names_parameter = segments.len() == 1
+            && (segments[0].len() <= 2 || matches!(class, Some(None)))
+            && a.syntax()
+                .ancestors()
+                .any(|anc| crate::enter::type_param_named(&anc, &segments[0]));
+        let type_var = (names_parameter || ecj)
+            .then(|| self.scope.lookup_type_in_scope(&segments[0], a.syntax()));
+        if matches!(type_var, Some(crate::enter::Lookup::TypeVar(_, true)))
             || (ecj
                 && (declaration_annotation || enum_constant)
                 && self
@@ -352,6 +355,22 @@ impl Attr<'_, '_> {
         {
             let at = crate::enter::span(self.cx.file, first_range.start(), first_range.end());
             self.error(messages::NON_STATIC_TYPE_VAR, at, &[segments[0].clone()]);
+            return None;
+        }
+        if segments.len() == 1
+            && !(ecj && declaration_annotation)
+            && let Some(crate::enter::Lookup::TypeVar(var, false)) = type_var
+        {
+            let at = node_span(self.cx.file, first_range.start(), name.syntax());
+            let shown = self.display(&Type::TypeVar(var));
+            if ecj {
+                self.error(messages::NOT_ANNOTATION_TYPE, at, &[shown]);
+            } else {
+                let annotation = self.model().find("java/lang/annotation/Annotation");
+                let named = annotation.map(|a| self.display(&Type::class(a)));
+                let args = [shown, named.unwrap_or_else(|| "Annotation".to_string())];
+                self.error(messages::INCOMPATIBLE_TYPES, at, &args);
+            }
             return None;
         }
         if ecj && on_method_type_param && segments.len() == 1 {
@@ -413,7 +432,8 @@ impl Attr<'_, '_> {
                 crate::enter::EcjTypeVarPath::Not => {}
             }
         }
-        if let Some(c) = self.scope.resolve_dotted(&segments, a.syntax()) {
+        let class = class.unwrap_or_else(|| self.scope.resolve_dotted(&segments, a.syntax()));
+        if let Some(c) = class {
             if !ecj
                 && crate::enter::is_bad_class_file(self.model(), c)
                 && let Some(d) = self.bad_annotation_class(a, c, &segments, first_range, &name)
@@ -1103,8 +1123,24 @@ impl Attr<'_, '_> {
                 && matches!(kind, DeclKind::Type { .. })
                 && (!self.cx.info.is_interface() || self.cx.info.flags.contains(Flags::ANNOTATION))
             {
-                let at = self.span_at(pos, a.syntax());
-                let simple = self.display(&Type::class(self.cx.class));
+                let index = self.cx.sources.class_index(self.cx.class);
+                let named = index.filter(|_| self.syms().ecj).and_then(|i| {
+                    let decl = self
+                        .cx
+                        .sources
+                        .class_node(i)
+                        .and_then(ast::TypeDecl::cast)?;
+                    let name = crate::enter::decl_name(&decl)?;
+                    let shown = self.cx.sources.ecj_short_readable(self.model(), i, true);
+                    Some((
+                        merapi_span::Span::new(self.cx.file, name.text_range()),
+                        shown,
+                    ))
+                });
+                let (at, simple) = named.unwrap_or_else(|| {
+                    let simple = self.display(&Type::class(self.cx.class));
+                    (self.span_at(pos, a.syntax()), simple)
+                });
                 let args = [format!("{simple} is not a functional interface"), simple];
                 self.validation_error(messages::BAD_FUNCTIONAL_INTF_ANNO, at, &args);
             }
