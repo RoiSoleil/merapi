@@ -212,6 +212,7 @@ pub(crate) struct Parser<'t> {
     pub(crate) javac: u32,
     pub(crate) erroneous_stmt: bool,
     pub(crate) trials: u32,
+    pub(crate) implicit_class: bool,
     pub(crate) lambda_array_params: Vec<(&'static str, &'static str, TextRange)>,
     pub(crate) last_declarator_name: Option<TextRange>,
     pub(crate) semi_list_started: bool,
@@ -501,6 +502,7 @@ impl<'t> Parser<'t> {
             javac: 0,
             erroneous_stmt: false,
             trials: 0,
+            implicit_class: false,
             lambda_array_params,
             last_declarator_name: None,
             semi_list_started: false,
@@ -857,6 +859,14 @@ impl<'t> Parser<'t> {
 
     pub(crate) fn errs_since(&self, javac: u32) -> bool {
         !self.ecj && (self.javac == 0 || self.javac >= javac)
+    }
+
+    pub(crate) fn source_below(&self, level: u32) -> bool {
+        self.source_level != 0 && self.source_level < level
+    }
+
+    pub(crate) fn has_implicit_classes(&self) -> bool {
+        self.ecj || self.errs_since(25) || self.javac == 21 && !self.source_below(21)
     }
 
     pub(crate) fn error_ends_here(&self) -> bool {

@@ -1470,7 +1470,7 @@ fn member(p: &mut Parser<'_>, ctx: &BodyCtx<'_>) {
         m.complete(p, INITIALIZER);
         return;
     }
-    if is_definite_statement_start(p) {
+    if is_definite_statement_start(p) && (p.ecj || p.errs_since(25)) {
         let start = p.current_range();
         block_statement(p);
         p.push_error(start, messages::STATEMENT_NOT_EXPECTED, vec![]);
@@ -1565,6 +1565,30 @@ pub(crate) fn is_top_level_member(p: &Parser<'_>) -> bool {
         IDENT => matches!(p.nth(follow + 1), IDENT | UNDERSCORE),
         EOF => true,
         kind => can_start_class_member(kind) && !matches!(kind, L_BRACE | R_BRACE | UNDERSCORE),
+    }
+}
+
+#[cold]
+pub(crate) fn trial_top_level_member(p: &mut Parser<'_>) -> bool {
+    let has_type_params = p.at(LT);
+    if has_type_params {
+        type_parameters(p);
+    }
+    while p.at(AT) {
+        annotation(p);
+    }
+    let is_void = p.at(VOID_KW);
+    let start = p.position();
+    let simple = p.at(IDENT);
+    parse_type_or_void(p);
+    if !p.at(IDENT) {
+        return p.at(L_PAREN) && simple && p.position() == start + 1 && p.errs_since(25);
+    }
+    match p.nth(1) {
+        L_PAREN => true,
+        EQ | SEMICOLON => !is_void && !has_type_params,
+        COMMA => !is_void && !has_type_params && p.errs_since(26),
+        _ => false,
     }
 }
 

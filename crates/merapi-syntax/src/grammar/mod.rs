@@ -18,7 +18,14 @@ pub(crate) fn compilation_unit(p: &mut Parser<'_>) {
     let mut types_since_import = None;
     let mut empty_before_package = false;
     while !p.at(EOF) {
+        if !p.ecj && p.at_or_before_error_end() {
+            skip(p, first, false, false, false);
+            if p.at(EOF) {
+                break;
+            }
+        }
         let start = p.position();
+        let start_kind = p.current();
         let start_offset = p.current_range().start();
         if p.at(SEMICOLON) {
             if !seen_package {
@@ -35,19 +42,12 @@ pub(crate) fn compilation_unit(p: &mut Parser<'_>) {
             }
             continue;
         }
-        if p.at(IMPORT_KW) {
+        if p.at(IMPORT_KW) && (first || p.ecj) {
             if let Some(from) = types_since_import.take()
                 && p.ecj
             {
                 let range = merapi_span::TextRange::new(from, p.prev_end());
                 p.push_error_force(range, messages::MISPLACED_CONSTRUCTS);
-            } else if !first && !p.ecj {
-                let key = match seen_package {
-                    true => messages::CLASS_OR_INTERFACE_EXPECTED,
-                    false => messages::CLASS_METHOD_OR_FIELD_EXPECTED,
-                };
-                let args = vec![p.found_description(), p.found_text()];
-                p.push_error(p.current_range(), key, args);
             }
             import_decl(p);
             seen_import = true;
@@ -65,7 +65,12 @@ pub(crate) fn compilation_unit(p: &mut Parser<'_>) {
             continue;
         }
         modifiers(p);
-        if first && !seen_package && !seen_import && p.at(PACKAGE_KW) {
+        if first
+            && !seen_package
+            && !seen_import
+            && p.at(PACKAGE_KW)
+            && (p.ecj || start == 0 && matches!(start_kind, AT | PACKAGE_KW))
+        {
             let terminated = package_decl(p, decl);
             seen_package = true;
             p.seen_package_decl = terminated && !empty_before_package;
@@ -95,11 +100,17 @@ pub(crate) fn compilation_unit(p: &mut Parser<'_>) {
             if p.at_ckw(OPEN_KW) && p.nth_at_ckw(1, MODULE_KW) {
                 module_decl(p, decl);
                 first = false;
+                if !p.ecj {
+                    close_module_file(p);
+                }
                 continue;
             }
             if p.at_ckw(MODULE_KW) && matches!(p.nth(1), IDENT) {
                 module_decl(p, decl);
                 first = false;
+                if !p.ecj {
+                    close_module_file(p);
+                }
                 continue;
             }
             if p.at_ckw(OPEN_KW) {
@@ -110,10 +121,12 @@ pub(crate) fn compilation_unit(p: &mut Parser<'_>) {
         types_since_import.get_or_insert(start_offset);
         top_level_decl(p, decl, seen_package);
         first = false;
-        if p.position() == start {
+        if p.position() == start && (p.ecj || !p.at_or_before_error_end()) {
             p.bump_error();
         }
-        recover_after_error(p, first, decls::is_top_level_member(p), false, false);
+        if p.ecj {
+            recover_after_error(p, first, decls::is_top_level_member(p), false, false);
+        }
     }
     m.complete(p, COMPILATION_UNIT);
 }
@@ -837,13 +850,28 @@ fn push_expected_range(p: &mut Parser<'_>, range: TextRange, found_text: &str, k
     );
 }
 
+fn close_module_file(p: &mut Parser<'_>) {
+    if p.at(EOF) {
+        return;
+    }
+    p.error_expected(&[EOF]);
+    let rest = p.start();
+    while !p.at(EOF) {
+        p.bump_any();
+    }
+    rest.complete(p, ERROR);
+}
+
 fn top_level_decl(p: &mut Parser<'_>, m: Marker, seen_package: bool) {
     if decls::is_declaration(p) || decls::is_record_keyword_start(p) {
         p.top_level_type_seen = true;
         decls::type_decl(p, m);
         return;
     }
-    if decls::is_top_level_member(p) {
+    if decls::is_top_level_member(p) && p.has_implicit_classes()
+        || !p.ecj && p.has_implicit_classes() && p.trial(decls::trial_top_level_member)
+    {
+        p.implicit_class = true;
         let member_prev = if p.position() > 0 {
             Some(p.prev_range())
         } else {
@@ -852,7 +880,7 @@ fn top_level_decl(p: &mut Parser<'_>, m: Marker, seen_package: bool) {
         decls::member_rest(p, m, &decls::BodyCtx::top_level(), false, member_prev);
         return;
     }
-    if stmts::is_definite_statement_start(p) {
+    if stmts::is_definite_statement_start(p) && (p.ecj || p.errs_since(25)) {
         let start = p.current_range();
         stmts::block_statement(p);
         p.push_error_no_eof(start, messages::STATEMENT_NOT_EXPECTED);
@@ -861,7 +889,7 @@ fn top_level_decl(p: &mut Parser<'_>, m: Marker, seen_package: bool) {
     }
     let key = if p.module_info {
         messages::EXPECTED_MODULE_OR_OPEN
-    } else if seen_package {
+    } else if seen_package || !p.ecj && (!p.errs_since(25) || p.source_below(25)) {
         messages::CLASS_OR_INTERFACE_EXPECTED
     } else {
         messages::CLASS_METHOD_OR_FIELD_EXPECTED
@@ -993,7 +1021,11 @@ fn module_decl(p: &mut Parser<'_>, m: Marker) {
     p.bump_remap(MODULE_KW);
     qualified_name(p);
     let body = p.start();
-    if p.expect(L_BRACE) {
+    if !p.ecj {
+        p.expect(L_BRACE);
+        while p.at(IDENT) && module_directive(p) {}
+        p.expect(R_BRACE);
+    } else if p.expect(L_BRACE) {
         while !p.at(R_BRACE) && !p.at(EOF) {
             let start = p.position();
             module_directive(p);
@@ -1007,7 +1039,7 @@ fn module_decl(p: &mut Parser<'_>, m: Marker) {
     m.complete(p, MODULE_DECL);
 }
 
-fn module_directive(p: &mut Parser<'_>) {
+fn module_directive(p: &mut Parser<'_>) -> bool {
     let m = p.start();
     match p.nth_ckw(0) {
         REQUIRES_KW => {
@@ -1089,9 +1121,13 @@ fn module_directive(p: &mut Parser<'_>) {
         _ => {
             p.error_here(messages::INVALID_MODULE_DIRECTIVE);
             m.abandon(p);
-            skip(p, false, false, false, false);
+            if p.ecj {
+                skip(p, false, false, false, false);
+            }
+            return false;
         }
     }
+    true
 }
 
 pub(crate) fn is_lax_ident(kind: SyntaxKind) -> bool {
