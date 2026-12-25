@@ -404,6 +404,7 @@ basic/sourcepath-from-classpath
 basic/sourcepath-implicit
 basic/sourcepath-implicit-none
 basic/stack-trace
+basic/static-import-ignores-inaccessible-type
 basic/static-import-of-inaccessible-type-does-not-clash
 basic/static-import-over-private-field
 basic/static-import-overloads

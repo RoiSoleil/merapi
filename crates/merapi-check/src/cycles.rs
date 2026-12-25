@@ -196,7 +196,9 @@ impl Checker<'_> {
                     for seg in &texts[k..] {
                         res = self.member(&res, seg, ctx, stack);
                     }
-                    if skips_unresolved(import) && !matches!(res, Res::Class(_) | Res::Binary(_)) {
+                    if skips_unresolved(import) && !matches!(res, Res::Class(_) | Res::Binary(_))
+                        || import.is_static && !self.static_importable(&res, file_index)
+                    {
                         break;
                     }
                     return res;
@@ -217,6 +219,7 @@ impl Checker<'_> {
                 if matches!(owner, Res::Class(_) | Res::Binary(_))
                     && let found @ (Res::Class(_) | Res::Binary(_)) =
                         self.member(&owner, name, ctx, stack)
+                    && self.static_importable(&found, file_index)
                 {
                     return found;
                 }
@@ -253,6 +256,19 @@ impl Checker<'_> {
             return self.of(Some(c));
         }
         Res::Package(name.to_string())
+    }
+
+    fn static_importable(&self, found: &Res, file_index: usize) -> bool {
+        let class = match found {
+            Res::Class(i) => self.sources.classes()[*i].id,
+            Res::Binary(c) => *c,
+            _ => return false,
+        };
+        let file = &self.sources.files[file_index];
+        self.sources.static_member_type(self.model, class)
+            && self
+                .sources
+                .import_accessible(self.model, class, file.package, file.module)
     }
 
     fn import_owner(
