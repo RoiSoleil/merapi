@@ -3636,6 +3636,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let interface = (method.class == self.syms().object
             && matches!(lookup.kind, Kind::Bound | Kind::Unbound)
             && !self.syms().ecj
+            && self.cx.sources.options.javac >= crate::expr::INTERFACE_OBJECT_METHODS_SINCE
             && minfo.flags.contains(Flags::PUBLIC)
             && !self.intersection_site(&lookup.site))
         .then(|| self.site_class(&lookup.site))

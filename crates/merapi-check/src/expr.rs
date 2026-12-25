@@ -389,6 +389,7 @@ pub(crate) enum MissingKind {
 }
 
 const TYPE_TEST_WITHOUT_VARIABLE_SINCE: u32 = 26;
+pub(crate) const INTERFACE_OBJECT_METHODS_SINCE: u32 = 18;
 
 impl<'a, 'c> Attr<'a, 'c> {
     pub fn value(&mut self, e: &ast::Expr) -> Expr {
@@ -4048,7 +4049,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         let object = self.syms().object;
         let object_member = cand.owner == object
             && self.types().is_interface(site_class)
-            && matches!(&site, Site::Value(v) if self.intersection_site(&v.ty));
+            && (self.cx.sources.options.javac < INTERFACE_OBJECT_METHODS_SINCE
+                || matches!(&site, Site::Value(v) if self.intersection_site(&v.ty)));
         let owner = if object_member { object } else { site_class };
         let (kind, mut member) = self.invoke_kind(&cand, owner, super_call);
         if outer_level.is_some()

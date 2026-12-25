@@ -551,6 +551,11 @@ fn generated_code_matches_javac_with_every_debug_option() {
 }
 
 #[test]
+fn methods_of_object_match_javac_with_every_debug_option() {
+    compare_every_debug_option("object_methods", 17, &[]);
+}
+
+#[test]
 fn updates_through_access_methods_match_javac_with_every_debug_option() {
     compare_every_debug_option("access_updates", 17, &[]);
 }
