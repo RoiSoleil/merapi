@@ -1083,3 +1083,53 @@ fn javac_missing_enclosing_classes_do_not_depend_on_threads() {
         }
     }
 }
+
+#[test]
+fn ecj_type_names_do_not_depend_on_the_completion_order() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        eprintln!("no JDK found: determinism test skipped");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let sources = [
+        (
+            "First.java",
+            "class First implements Comparable<First> {\n    public int compareTo(First o) { return 0; }\n}\n",
+        ),
+        (
+            "Second.java",
+            "class Second {\n    static class Base { static class Out {} }\n    Object m() {\n        return new Base() {\n            class In extends Out {\n                void twice() {}\n                void twice() {}\n            }\n        };\n    }\n}\n",
+        ),
+        (
+            "Third.java",
+            "class Third {\n    static class D {\n        C<String> f;\n        static class C<F extends A<D>> {}\n    }\n    static final class A<T> {}\n}\n",
+        ),
+    ];
+    for (name, text) in sources {
+        std::fs::write(root.join(name), text).unwrap();
+    }
+    for extra in JOBS {
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .env("JAVA_HOME", &jdk.home)
+            .current_dir(root)
+            .args(extra)
+            .args(["--mode=ecj", "-21", "-d", "none"])
+            .args(sources.map(|(name, _)| name))
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            stderr
+                .matches("Duplicate method twice() in type new Second.Base(){}.In")
+                .count(),
+            2,
+            "{extra:?} {stderr}"
+        );
+        assert!(
+            stderr.contains("bounded by the final type Third.A<Third.D>."),
+            "{extra:?} {stderr}"
+        );
+    }
+}

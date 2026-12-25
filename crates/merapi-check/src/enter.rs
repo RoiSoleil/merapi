@@ -563,6 +563,13 @@ impl SourceCompleter for Completer {
         (!class.simple_name.as_str().is_empty()).then_some(class.simple_name)
     }
 
+    fn member_of(&self) -> Option<ClassId> {
+        let classes = self.sources.classes.get()?;
+        let class = classes.get(self.index)?;
+        let outer = class.outer.filter(|_| class.kind == NestKind::Member)?;
+        classes.get(outer).map(|c| c.id)
+    }
+
     fn busy(&self) -> bool {
         self.sources.entering(self.index)
             || self

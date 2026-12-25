@@ -1011,7 +1011,14 @@ impl<'a> Types<'a> {
 
     fn plain_class_display(&self, class: ClassId) -> String {
         let Ok(info) = self.model.complete(class) else {
-            return self.simple_name(class);
+            let simple = self.simple_name(class);
+            return match self.model.source(class) {
+                merapi_model::ClassSource::Source(c) if self.syms.ecj => match c.member_of() {
+                    Some(outer) => format!("{}.{simple}", self.plain_outer_display(outer)),
+                    None => simple,
+                },
+                _ => simple,
+            };
         };
         match info.nesting {
             merapi_model::Nesting::Anonymous { .. } => {

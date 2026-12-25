@@ -26,6 +26,10 @@ pub trait SourceCompleter: Send + Sync {
         None
     }
 
+    fn member_of(&self) -> Option<ClassId> {
+        None
+    }
+
     fn busy(&self) -> bool {
         false
     }
