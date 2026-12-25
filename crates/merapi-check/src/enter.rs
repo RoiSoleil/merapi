@@ -4997,6 +4997,14 @@ impl Sources {
                 }
                 true
             };
+            let closes_cycle = |t: &ast::Type| {
+                self.options.ecj.active
+                    && self.cycles.get().is_some_and(|cycles| {
+                        cycles
+                            .ecj_cycle_refs
+                            .contains(&(index, t.syntax().text_range().start()))
+                    })
+            };
             let resolve_and_check = |scope: &TypeScope<'_>,
                                      t: &ast::Type,
                                      want_interface: bool,
@@ -5006,7 +5014,7 @@ impl Sources {
                 if self.options.ecj.active {
                     let ty = scope.resolve_super_type(t, diagnostics);
                     let ok = check_super(&ty, t, want_interface, diagnostics);
-                    return (ty, ok);
+                    return (ty, ok && !closes_cycle(t));
                 }
                 let base_pass = matches!(
                     t,
@@ -5113,7 +5121,7 @@ impl Sources {
                     if ok {
                         superclass = Some(ty);
                     } else {
-                        superclass_error = true;
+                        superclass_error = !closes_cycle(&t);
                     }
                 }
                 if let Some(imp) = implements {
@@ -5133,9 +5141,10 @@ impl Sources {
             }
         }
         if let Some(cycles) = self.cycles.get() {
-            if cycles.cyclic.get(index).copied().unwrap_or(false)
-                || cycles.bad_supertype.get(index).copied().unwrap_or(false)
-                || cycles.erroneous.get(index).copied().unwrap_or(false)
+            if !self.options.ecj.active
+                && (cycles.cyclic.get(index).copied().unwrap_or(false)
+                    || cycles.bad_supertype.get(index).copied().unwrap_or(false)
+                    || cycles.erroneous.get(index).copied().unwrap_or(false))
             {
                 superclass = None;
                 interfaces.clear();

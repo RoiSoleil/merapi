@@ -722,6 +722,25 @@ fn private_member_in_a_cyclic_header_like_ecj() {
 }
 
 #[test]
+fn cyclic_interfaces_keep_their_other_supertypes_like_ecj() {
+    check(
+        "interface A extends J { void m(); }\ninterface J extends A, Runnable { }\nclass Z implements J { }\n",
+        &[
+            (1, "The hierarchy of the type A is inconsistent"),
+            (
+                2,
+                "Cycle detected: a cycle exists in the type hierarchy between J and A",
+            ),
+            (3, "The hierarchy of the type Z is inconsistent"),
+            (
+                3,
+                "The type Z must implement the inherited abstract method Runnable.run()",
+            ),
+        ],
+    );
+}
+
+#[test]
 fn missing_qualifier_of_a_constructor_reference_like_ecj() {
     check(
         r#"import java.util.function.Supplier;
