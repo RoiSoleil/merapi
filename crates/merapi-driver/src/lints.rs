@@ -68,6 +68,8 @@ pub fn valid_choices(list: &str) -> bool {
 
 fn introduced(item: &str) -> u32 {
     match item {
+        "lossy-conversions" => 20,
+        "output-file-clash" | "this-escape" => 21,
         "restricted" => 22,
         "dangling-doc-comments" | "incubating" => 23,
         "identity" => 25,
@@ -130,8 +132,12 @@ impl LintConfig {
         } else {
             lint::ALL
         };
+        let unknown = ["lossy-conversions", "output-file-clash", "this-escape"]
+            .into_iter()
+            .filter(|item| introduced(item) > javac)
+            .fold(0, |bits, item| bits | lint::category_bit(item));
         LintConfig {
-            enabled: xlint.categories(lint::defaults(source, preview), present),
+            enabled: xlint.categories(lint::defaults(source, preview), present) & !unknown,
             disabled: if xlint.none {
                 lint::ALL
             } else {
@@ -187,6 +193,21 @@ mod tests {
         assert!(!config(&["-Xlint", "--enable-preview"]).is_enabled(lint::PREVIEW));
         assert!(config(&["-Xlint:all", "--enable-preview"]).is_enabled(lint::PREVIEW));
         assert!(config(&["-deprecation"]).is_enabled(lint::DEPRECATION));
+    }
+
+    #[test]
+    fn categories_of_later_versions() {
+        let flags = |list: &[&str]| -> Vec<String> { list.iter().map(|s| s.to_string()).collect() };
+        for (name, since) in [("lossy-conversions", 20), ("this-escape", 21)] {
+            let bit = lint::category_bit(name);
+            let named = flags(&[&format!("-Xlint:{name}")]);
+            for all in [flags(&["-Xlint"]), flags(&["-Xlint:all"]), named.clone()] {
+                assert!(!LintConfig::new(&all, 17, 17).is_enabled(bit));
+                assert!(LintConfig::new(&all, 17, since).is_enabled(bit));
+            }
+            assert!(invalid_for_javac(&named, 17).is_some());
+            assert!(invalid_for_javac(&named, since).is_none());
+        }
     }
 
     #[test]
