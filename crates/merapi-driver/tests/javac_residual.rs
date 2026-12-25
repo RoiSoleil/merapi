@@ -883,3 +883,39 @@ fn monitors_in_switch_expressions_keep_the_stack_with_every_jdk() {
         assert_eq!(stdout.trim(), "6 9", "{run:?}");
     }
 }
+
+#[test]
+fn decimal_constants_are_printed_like_java() {
+    let source = r#"public class S {
+    static final float F = 2147483648f;
+    static final String A = "" + F + ' ' + 2e23 + ' ' + 1.0E23 + ' ' + 2.0E-3 + ' ' + 1.0 / (1 << 25);
+    static String f(int x) { return "a" + F + x + 2e23; }
+    public static void main(String[] a) {
+        double d = 2e23, e = 1.0E23, m = 2.0E-3, t = 1.0 / Integer.parseInt("33554432");
+        float g = Float.parseFloat("2147483648");
+        System.out.print(A.equals("" + g + ' ' + Double.valueOf(d) + ' ' + Double.valueOf(e) + ' ' + Double.valueOf(m) + ' ' + t));
+        System.out.print(f(1).equals("a" + g + 1 + Double.valueOf(d)));
+    }
+}
+"#;
+    for jdk in jdk::discover().into_iter().filter(|j| j.feature >= 21) {
+        for mode in ["javac", "ecj"] {
+            let work = tempfile::tempdir().unwrap();
+            std::fs::write(work.path().join("S.java"), source).unwrap();
+            let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+                .current_dir(work.path())
+                .env("JAVA_HOME", &jdk.home)
+                .arg(format!("--mode={mode}"))
+                .args(["--release", "17", "-d", ".", "S.java"])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let run = Command::new(jdk.java())
+                .args(["-cp", ".", "S"])
+                .current_dir(work.path())
+                .output()
+                .unwrap();
+            assert_eq!(String::from_utf8_lossy(&run.stdout), "truetrue", "{run:?}");
+        }
+    }
+}

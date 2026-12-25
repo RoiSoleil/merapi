@@ -10,6 +10,27 @@ fn split_scientific(text: &str) -> (bool, String, i32) {
     (negative, digits.to_string(), exponent.parse().unwrap_or(0))
 }
 
+fn even_tie<T: std::fmt::LowerExp + std::str::FromStr + PartialEq>(
+    value: T,
+    digits: &str,
+) -> Option<String> {
+    let (rest, last) = digits.split_at(digits.len() - 1);
+    let last: u8 = last.parse().ok().filter(|d| d % 2 == 1)?;
+    let longer = format!("{value:.*e}", digits.len());
+    let (_, longer, _) = split_scientific(&longer);
+    let even = [last - 1, last + 1].into_iter().find(|even| {
+        let below = last.min(*even);
+        *even < 10 && longer == format!("{rest}{below}5")
+    })?;
+    let (_, exact, exponent) = split_scientific(&format!("{value:.1100e}"));
+    let even = format!("{rest}{even}");
+    let text = format!("{}.{}e{exponent}", &even[..1], &even[1..]);
+    let found = text.parse::<T>().ok()?;
+    let positive = format!("{value:e}");
+    let same = format!("{found:e}") == positive.trim_start_matches('-');
+    (exact == longer && same).then_some(even)
+}
+
 fn render(negative: bool, digits: &str, exponent: i32) -> String {
     let mut out = String::new();
     if negative {
@@ -74,6 +95,9 @@ pub fn double_to_string(value: f64) -> String {
             exponent = e;
         }
     }
+    if let Some(even) = even_tie(value, &digits) {
+        digits = even;
+    }
     render(negative, &digits, exponent)
 }
 
@@ -100,6 +124,9 @@ pub fn float_to_string(value: f32) -> String {
             digits = d;
             exponent = e;
         }
+    }
+    if let Some(even) = even_tie(value, &digits) {
+        digits = even;
     }
     render(negative, &digits, exponent)
 }
@@ -137,5 +164,18 @@ mod tests {
         assert_eq!(float_to_string(3.4028235e38), "3.4028235E38");
         assert_eq!(float_to_string(1.4e-45), "1.4E-45");
         assert_eq!(float_to_string(1.0 / 3.0), "0.33333334");
+    }
+
+    #[test]
+    fn ties_choose_the_even_digit() {
+        assert_eq!(double_to_string(2f64.powi(-25)), "2.9802322387695312E-8");
+        assert_eq!(
+            double_to_string(-(2f64.powi(-25))),
+            "-2.9802322387695312E-8"
+        );
+        assert_eq!(
+            double_to_string(26388279066624.062),
+            "2.6388279066624062E13"
+        );
     }
 }

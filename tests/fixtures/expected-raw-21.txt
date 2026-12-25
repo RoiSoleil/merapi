@@ -78,6 +78,7 @@ basic/dead-branch-lambda-mixed
 basic/dead-branch-outer-this
 basic/dead-branch-short-circuit
 basic/debug-vars
+basic/decimal-constants
 basic/deep-expressions
 basic/default-beats-abstract-superclass-method
 basic/default-over-private-method
