@@ -1103,6 +1103,12 @@ impl Attr<'_, '_> {
         dangerous
     }
 
+    fn ecj_receiver_display(&self, receiver: &Type, named: &str) -> String {
+        let class = self.ecj_well_known(named);
+        let viewed = self.types().as_super(receiver, class);
+        self.ecj_captured_type(&viewed.unwrap_or_else(|| Type::class(class)))
+    }
+
     pub(crate) fn ecj_unlikely_argument(
         &mut self,
         cand: &Cand,
@@ -1155,18 +1161,19 @@ impl Attr<'_, '_> {
         let receiver = match suspect {
             Dangerous::Equals => self.ecj_captured_type(&receiver),
             Dangerous::ContainsKey | Dangerous::Get | Dangerous::ContainsValue => {
-                let map = self.ecj_well_known("java/util/Map");
-                self.ecj_owner_display(&receiver, map)
+                self.ecj_receiver_display(&receiver, "java/util/Map")
             }
             Dangerous::IndexOf | Dangerous::LastIndexOf => {
-                let list = self.ecj_well_known("java/util/List");
-                self.ecj_owner_display(&receiver, list)
+                self.ecj_receiver_display(&receiver, "java/util/List")
             }
             _ => {
                 let map = self.ecj_well_known("java/util/Map");
                 let of_map = self.types().as_super(&receiver, map).is_some();
-                let all = self.ecj_well_known("java/util/Collection");
-                self.ecj_owner_display(&receiver, if of_map { map } else { all })
+                let named = match of_map {
+                    true => "java/util/Map",
+                    false => "java/util/Collection",
+                };
+                self.ecj_receiver_display(&receiver, named)
             }
         };
         let method = format!("{name}({})", self.ecj_orig_params(cand));
