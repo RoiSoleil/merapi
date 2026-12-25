@@ -633,8 +633,8 @@ impl Attr<'_, '_> {
     fn interrupted_close(&self, ty: &Type, use_site: bool) -> Option<MethodId> {
         use merapi_model::Flags;
         let mut site = ty.clone();
-        while let (Type::TypeVar(_), Some(mt)) = (&site, self.types().mt) {
-            site = mt.supertype(&site)?;
+        while let (Type::TypeVar(v), Some(mt)) = (&site, self.types().mt) {
+            site = mt.type_var_upper(*v);
         }
         let auto = self.syms().auto_closeable;
         if matches!(site, Type::Error)
