@@ -301,7 +301,7 @@ pub const CLASS_OR_INTERFACE_EXPECTED: MessageKey = MessageKey {
     merapi: "expected a class, interface, enum or record declaration, found {0}",
     javac: "class, interface, enum, or record expected",
     ecj: "Syntax error on token \"{1}\", delete this token",
-    raw: "compiler.err.expected4: kindname.class, kindname.interface, kindname.enum, kindname.record",
+    raw: "compiler.err.expected4: class, interface, enum, record",
 };
 
 pub const EXPECTED_MODULE_OR_OPEN: MessageKey = MessageKey {

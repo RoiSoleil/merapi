@@ -162,6 +162,10 @@ fn unannotated_type_in(p: &mut Parser<'_>, m: Marker) -> Option<CompletedMarker>
     match kind {
         IDENT | UNDERSCORE => Some(class_type_rest(p, m, false)),
         LT if !p.ecj => Some(misplaced_arguments(p, m)),
+        SWITCH_KW if !p.ecj => {
+            m.abandon(p);
+            super::exprs::conditional(p, super::exprs::Ctx::default())
+        }
         VOID_KW => {
             p.bump_any();
             Some(m.complete(p, VOID_TYPE))

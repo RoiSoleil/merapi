@@ -8,7 +8,7 @@ mod syntax_kind;
 pub mod unicode;
 
 use merapi_diag::{Diagnostic, MessageKey};
-use merapi_span::{FileId, Span, TextRange};
+use merapi_span::{FileId, Span, TextRange, TextSize};
 
 pub use lexer::{LexError, Lexed, tokenize};
 pub use syntax_kind::{
@@ -36,7 +36,7 @@ pub struct Parse {
     green: rowan::GreenNode,
     errors: Vec<SyntaxError>,
     depth: usize,
-    implicit_class: bool,
+    implicit_class: Option<TextSize>,
 }
 
 const DEEP_TREE: usize = 1000;
@@ -87,7 +87,7 @@ impl Parse {
         self.errors.iter().map(|e| e.to_diagnostic(file)).collect()
     }
 
-    pub fn declares_implicit_class(&self) -> bool {
+    pub fn implicit_class_start(&self) -> Option<TextSize> {
         self.implicit_class
     }
 

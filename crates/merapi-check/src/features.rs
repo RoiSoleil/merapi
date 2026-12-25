@@ -1492,7 +1492,12 @@ pub fn package_of_implicit_class(
     Some(Diagnostic::error(key).at(Span::new(file, keyword.text_range())))
 }
 
-pub fn source_diagnostics(file: FileId, root: &SyntaxNode, lang: Lang) -> Vec<Diagnostic> {
+pub fn source_diagnostics(
+    file: FileId,
+    root: &SyntaxNode,
+    lang: Lang,
+    implicit_class: Option<TextSize>,
+) -> Vec<Diagnostic> {
     let mut scan = Scan {
         file,
         source: lang.source,
@@ -1521,7 +1526,7 @@ pub fn source_diagnostics(file: FileId, root: &SyntaxNode, lang: Lang) -> Vec<Di
     let cu = ast::CompilationUnit::cast(root.clone());
     let implicit = cu
         .as_ref()
-        .is_some_and(|c| c.is_implicitly_declared_class());
+        .is_some_and(|c| lang.ecj && c.is_implicitly_declared_class());
     let first_member = cu
         .as_ref()
         .filter(|_| implicit)
@@ -1538,22 +1543,16 @@ pub fn source_diagnostics(file: FileId, root: &SyntaxNode, lang: Lang) -> Vec<Di
                 scan.walk(c, i);
                 if let Some(member) = &first_member
                     && member.index() == i
+                    && !Feature::ImplicitClasses.allowed_in(scan.source)
+                    && !implicit_broken(root)
                 {
-                    if scan.lang.ecj {
-                        if !Feature::ImplicitClasses.allowed_in(scan.source)
-                            && !implicit_broken(root)
-                        {
-                            scan.out.push(
-                                Diagnostic::error(messages::JAVA_FEATURE_NOT_SUPPORTED)
-                                    .arg("Compact Source Files and Instance Main Methods")
-                                    .arg("25")
-                                    .arg(scan.source.to_string())
-                                    .at(Span::new(scan.file, TextRange::empty(TextSize::from(0)))),
-                            );
-                        }
-                    } else {
-                        scan.report(Feature::ImplicitClasses, first_token_pos(member));
-                    }
+                    scan.out.push(
+                        Diagnostic::error(messages::JAVA_FEATURE_NOT_SUPPORTED)
+                            .arg("Compact Source Files and Instance Main Methods")
+                            .arg("25")
+                            .arg(scan.source.to_string())
+                            .at(Span::new(scan.file, TextRange::empty(TextSize::from(0)))),
+                    );
                 }
             }
             rowan::NodeOrToken::Token(t) => {
@@ -1566,6 +1565,20 @@ pub fn source_diagnostics(file: FileId, root: &SyntaxNode, lang: Lang) -> Vec<Di
                     scan.token(&t);
                 }
             }
+        }
+    }
+    if let Some(at) = implicit_class
+        && !lang.ecj
+    {
+        let others = scan.out.len();
+        scan.report(Feature::ImplicitClasses, at);
+        if scan.out.len() > others {
+            let start = |d: &Diagnostic| d.primary.as_ref().map(|l| l.span.range.start());
+            let before = scan.out[..others]
+                .iter()
+                .take_while(|d| start(d) < Some(at))
+                .count();
+            scan.out[before..].rotate_right(1);
         }
     }
     scan.out

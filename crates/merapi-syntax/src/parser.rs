@@ -214,7 +214,7 @@ pub(crate) struct Parser<'t> {
     pub(crate) trials: u32,
     pub(crate) trial_tokens: usize,
     pub(crate) term_done: bool,
-    pub(crate) implicit_class: bool,
+    pub(crate) implicit_class: Option<TextSize>,
     pub(crate) package_seen: bool,
     logged: Vec<usize>,
     lexical_errors_seen: usize,
@@ -524,7 +524,7 @@ impl<'t> Parser<'t> {
             trials: 0,
             trial_tokens: 0,
             term_done: false,
-            implicit_class: false,
+            implicit_class: None,
             package_seen: false,
             logged: Vec::new(),
             lexical_errors_seen: 0,
@@ -887,6 +887,13 @@ impl<'t> Parser<'t> {
 
     pub(crate) fn errs_since(&self, javac: u32) -> bool {
         !self.ecj && (self.javac == 0 || self.javac >= javac)
+    }
+
+    pub(crate) fn expect_dot(&mut self) -> bool {
+        if !self.at(DOT) {
+            self.error_expected(&[DOT]);
+        }
+        self.at(DOT)
     }
 
     pub(crate) fn source_below(&self, level: u32) -> bool {

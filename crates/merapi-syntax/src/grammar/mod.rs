@@ -872,7 +872,7 @@ fn top_level_decl(p: &mut Parser<'_>, m: Marker, seen_package: bool) {
     if decls::is_top_level_member(p) && p.has_implicit_classes()
         || !p.ecj && p.has_implicit_classes() && p.trial(decls::trial_top_level_member)
     {
-        p.implicit_class = true;
+        p.implicit_class.get_or_insert(p.current_range().start());
         let member_prev = if p.position() > 0 {
             Some(p.prev_range())
         } else {
@@ -995,13 +995,13 @@ fn import_decl(p: &mut Parser<'_>) {
     let mut module = false;
     if p.at(STATIC_KW) {
         p.bump_any();
-    } else if p.at_ckw(MODULE_KW) && p.nth_at(1, IDENT) {
+    } else if p.at_ckw(MODULE_KW) && p.nth_at(1, IDENT) && (p.ecj || p.errs_since(23)) {
         p.bump_remap(MODULE_KW);
         module = true;
     }
     let name = p.start();
-    if ident_or_error(p) && !module && !p.ecj && !p.at(DOT) {
-        p.expect(DOT);
+    if ident_or_error(p) && !module && !p.ecj && !p.expect_dot() {
+        ident_or_error(p);
     }
     loop {
         if p.at(DOT) && p.nth_at(1, STAR) {

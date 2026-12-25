@@ -391,10 +391,10 @@ fn parse_file(
             }
         }
     }
-    let implicit_class = parse.declares_implicit_class();
+    let implicit_class = parse.implicit_class_start();
     let (green, _, _) = parse.into_parts();
     let root = merapi_syntax::SyntaxNode::new_root(green.clone());
-    let features = merapi_check::features::source_diagnostics(file, &root, lang);
+    let features = merapi_check::features::source_diagnostics(file, &root, lang, implicit_class);
     if !features.is_empty() {
         diagnostics = merge_by_position(diagnostics, features);
     }
@@ -406,7 +406,7 @@ fn parse_file(
         };
         diagnostics = crate::ecj::syntax::rediagnose(file, source.text(), options, diagnostics);
     }
-    if implicit_class && !lang.ecj && !diagnostics.is_empty() {
+    if implicit_class.is_some() && !lang.ecj && !diagnostics.is_empty() {
         diagnostics.extend(merapi_check::features::package_of_implicit_class(
             file, &root, lang.javac,
         ));
