@@ -332,6 +332,8 @@ basic/patterns-records
 basic/patterns-switch-kinds
 basic/poly-arg-eager-capture
 basic/poly-conditional-arg
+basic/preview25-unnamed-primitive-patterns
+basic/preview27-unnamed-primitive-patterns
 basic/preview28-early-reads
 basic/preview28-early-reads-ctors
 basic/preview28-early-reads-patterns
@@ -471,6 +473,7 @@ basic/unchecked-call-poly-arg
 basic/underscore-label-release8
 basic/underscore-variable-release8
 basic/uninferred-var-argument
+basic/unnamed-patterns-in-expressions
 basic/unnamed-vars
 basic/var-locals
 basic/var-projection

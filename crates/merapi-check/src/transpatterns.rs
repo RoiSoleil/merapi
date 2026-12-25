@@ -12,6 +12,7 @@ enum Ctx {
 
 const TYPE_TEST_LINES_SINCE: u32 = 28;
 const PRIMITIVE_PATTERNS_SINCE: u32 = 23;
+const UNNAMED_VARIABLES_SINCE: u32 = 22;
 const CONSTANT_TEMPORARIES_SINCE: u32 = 27;
 
 struct Tp<'a, 't> {
@@ -271,6 +272,15 @@ impl<'a, 't> Tp<'a, 't> {
         id
     }
 
+    fn unnamed(&mut self, ty: &Type, pos: TextSize) -> LocalId {
+        let ty = self.erase(ty);
+        self.synthetic("_".to_string(), ty, pos, VarKind::Binding)
+    }
+
+    fn skipped(&self, id: LocalId) -> bool {
+        self.javac >= UNNAMED_VARIABLES_SINCE && self.locals[id.index()].name.as_str() == "_"
+    }
+
     fn declare_binding(&mut self, id: LocalId) {
         let fence = self
             .ctx
@@ -335,6 +345,9 @@ impl<'a, 't> Tp<'a, 't> {
             self.last_pos = s.pos;
         }
         for v in vars {
+            if self.skipped(v) {
+                continue;
+            }
             let preserved = self.locals[v.index()].kind == VarKind::PreservedBinding;
             if preserved && let Some(Ctx::Fence { prepend }) = self.ctx.last_mut() {
                 prepend.push(v);
@@ -804,7 +817,12 @@ impl<'a, 't> Tp<'a, 't> {
 
     fn binding(&mut self, pattern: &Pattern, current: LocalId, current_ty: &Type) -> Expr {
         let pos = pattern.pos;
-        let PatternKind::Binding(Some(var)) = pattern.kind else {
+        let PatternKind::Binding(var) = pattern.kind else {
+            return true_lit(pos);
+        };
+        let Some(var) = var else {
+            let unnamed = self.unnamed(&pattern.ty, pos);
+            self.declare_binding(unnamed);
             return true_lit(pos);
         };
         if !self.already_declared(var) {
@@ -1387,7 +1405,9 @@ impl<'a, 't> Tp<'a, 't> {
                 let mut stmts = Vec::new();
                 for v in self.pop_basic() {
                     self.last_pos = c.pos;
-                    stmts.push(decl(v, None, c.pos));
+                    if !self.skipped(v) {
+                        stmts.push(decl(v, None, c.pos));
+                    }
                 }
                 stmts.push(iff);
                 stmts.append(&mut c.stmts);

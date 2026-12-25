@@ -333,6 +333,8 @@ basic/preview21-text-block-template-lint
 basic/preview21-unnamed-class
 basic/preview21-unnamed-variables
 basic/preview21-unnamed-variables-notes
+basic/preview25-unnamed-primitive-patterns
+basic/preview27-unnamed-primitive-patterns
 basic/primitive-target-deferred-bound
 basic/private-access-subclass
 basic/private-access-subclass-release8
@@ -459,6 +461,7 @@ basic/unchecked-call-poly-arg
 basic/underscore-label-release8
 basic/underscore-variable-release8
 basic/uninferred-var-argument
+basic/unnamed-patterns-in-expressions
 basic/var-locals
 basic/var-projection
 basic/var-type-name-below-source-10
