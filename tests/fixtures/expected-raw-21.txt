@@ -471,7 +471,10 @@ errors/ambiguous-bounds-generic-method
 errors/ambiguous-bounds-parameter-erasure
 errors/ambiguous-bounds-return-types
 errors/ambiguous-functional-args
+errors/ambiguous-inherited-generic
 errors/ambiguous-inherited-member-type
+errors/ambiguous-inherited-throws
+errors/ambiguous-merged-three
 errors/ambiguous-methods-in-lookup-order
 errors/ambiguous-static-import-field
 errors/annotated-type-qualifier

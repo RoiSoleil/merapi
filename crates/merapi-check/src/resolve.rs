@@ -3003,7 +3003,15 @@ impl Attr<'_, '_> {
                 }
                 if both_abstract && id.class != out[i].owner {
                     let types = self.types();
-                    if types.is_subclass(out[i].owner, id.class) {
+                    let overrides = |m: MethodId, other: MethodId| {
+                        types
+                            .mt
+                            .is_none_or(|mt| mt.overrides(m, other, m.class, false))
+                    };
+                    let old = out[i].method;
+                    if types.is_subclass(out[i].owner, id.class)
+                        && old.is_none_or(|old| overrides(old, id))
+                    {
                         if let Some((_, list)) = merges.iter_mut().find(|(at, _)| *at == i)
                             && !list.iter().all(|m| types.is_subclass(m.class, id.class))
                         {
@@ -3012,6 +3020,7 @@ impl Attr<'_, '_> {
                         continue;
                     }
                     if types.is_subclass(id.class, out[i].owner)
+                        && old.is_none_or(|old| overrides(id, old))
                         && self.accessible(id.class, info.flags, site)
                     {
                         if let Some(at) = merges.iter().position(|(at, _)| *at == i) {
@@ -3172,11 +3181,15 @@ impl Attr<'_, '_> {
                 }
             }
             None => {
-                if let (Some(mut first), Some(mut second)) = (cand(list[1]), cand(list[0])) {
+                let mut rest = list.to_vec();
+                let first = rest.remove(1);
+                if let Some(mut first) = cand(first) {
                     first.unmerged = true;
-                    second.unmerged = true;
                     out[i] = first;
-                    out.push(second);
+                    for mut other in rest.into_iter().filter_map(cand) {
+                        other.unmerged = true;
+                        out.push(other);
+                    }
                 }
             }
         }

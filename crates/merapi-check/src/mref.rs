@@ -1946,10 +1946,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Some(info) = self.model().method(m) else {
             return String::new();
         };
+        let tvars = crate::check::type_params_prefix(self.types(), &info.type_params);
         let name = if info.is_constructor() {
-            format!("constructor {}", self.types().class_symbol(m.class))
+            format!("constructor {tvars}{}", self.types().class_symbol(m.class))
         } else {
-            format!("method {}", info.name)
+            format!("method {tvars}{}", info.name)
         };
         format!(
             "{name}({}) in {}",
@@ -1971,7 +1972,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             })
             .and_then(|m| self.model().method(m).map(|i| (m, i)));
         let sig = sym
-            .map(|(_, i)| format!("{}({})", i.name, self.types().display_list(&i.params)))
+            .map(|(_, i)| {
+                let tvars = crate::check::type_params_prefix(self.types(), &i.type_params);
+                format!(
+                    "{tvars}{}({})",
+                    i.name,
+                    self.types().display_list(&i.params)
+                )
+            })
             .unwrap_or_else(|| name.to_string());
         let fragment = match bad {
             BadRef::StaticInBound => {

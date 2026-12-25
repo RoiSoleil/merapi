@@ -2557,6 +2557,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             second.unmerged = true;
             cands[i] = first;
             cands.push(second);
+            for mut other in list {
+                other.unmerged = true;
+                cands.push(other);
+            }
         }
         cands[i].thrown = thrown;
     }

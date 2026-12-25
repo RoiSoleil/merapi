@@ -7608,3 +7608,93 @@ class C { static <X> X s(Supplier<X> s) { return s.get(); } static <X> X id(X x)
         )],
     );
 }
+
+#[test]
+fn abstract_methods_merged_by_override_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*;import java.util.function.*;
+class C { interface Fn<A> { Object a(A a) throws Exception; }
+interface I0<V> { V get(String k); }
+interface I1<V> extends I0<V> { V get(V k); }
+interface I2<V> { V get(V k) throws java.io.IOException; }
+static abstract class ZC implements I0<String>, I1<String>, I2<String> {}
+static void u(ZC c) throws Exception {
+var v = c.get("k"); System.out.println(v);
+} }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;import java.util.function.*;
+class C { interface Fn<A> { Object a(A a) throws Exception; }
+interface I0<V> { int get(V k); }
+interface I1<V> { <Q> int get(V k) throws java.io.IOException; }
+interface I2 { int get(String k); }
+static abstract class ZC implements I0<String>, I1<String>, I2 {}
+static void u(ZC c) throws Exception {
+Fn<String> s = c::get;
+} }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class C { interface I0 { <Q> List<Q> g(String s); } interface I1 { <Q> List<Q> g(String s); } interface I2 { Iterable<? extends String> g(String s); }
+static abstract class ZC implements I0, I1, I2 {} static void u(ZC c){ c.g("a").toString(); }
+}
+"#,
+        &[
+            (
+                3,
+                23,
+                r#"ZC"#,
+                r#"The return types are incompatible for the inherited methods C.I0.g(String), C.I1.g(String), C.I2.g(String)"#,
+            ),
+            (
+                3,
+                74,
+                r#"g"#,
+                r#"The method g(String) is ambiguous for the type C.ZC"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class C { interface I0<X> { <Q> List<Q> g(); } interface I1<X> { <Q> List<Q> g(); } interface I2<X> { Iterable<X> g(); }
+static abstract class ZC implements I0<String>, I1<List<String>>, I2<String> {} static void u(ZC c){ List<String> l=c.g(); }
+}
+"#,
+        &[
+            (
+                3,
+                23,
+                r#"ZC"#,
+                r#"The return types are incompatible for the inherited methods C.I0<String>.g(), C.I1<List<String>>.g(), C.I2<String>.g()"#,
+            ),
+            (
+                3,
+                119,
+                r#"g"#,
+                r#"The method g() is ambiguous for the type C.ZC"#,
+            ),
+        ],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class C { interface I0<X> { <Q> List<Q> g(X s); } interface I1<X> { List<String> g(X s); } interface I2 { Object g(String s); }
+static <Z extends I0<String>&I1<String>&I2> void u(Z c){ c.g("a").toString(); }
+}
+"#,
+        &[(
+            3,
+            60,
+            r#"g"#,
+            r#"The method g(String) is ambiguous for the type Z"#,
+        )],
+    );
+}
