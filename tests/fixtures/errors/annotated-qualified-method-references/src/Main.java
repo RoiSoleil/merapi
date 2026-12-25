@@ -18,5 +18,5 @@ class Main {
     Function<String, Integer> method = java.lang.@A String::length;
     IntFunction<Object[]> array = java.lang.@A String[]::new;
     Supplier<Object> inner = Main.Generic<String>.@A Inner::new;
-    Object last = same(java.lang.@Nope String::length);
+    Function<String, Integer> last = java.lang.@Nope String::length;
 }
