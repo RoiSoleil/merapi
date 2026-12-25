@@ -554,7 +554,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             Pd::Binding(t) => {
                 let s = self.erased(comp);
                 let t = self.erased(t);
-                if s.is_primitive() || t.is_primitive() {
+                if !self.syms().ecj && t.is_primitive() && !s.is_primitive() {
+                    self.syms().unboxed(&s).is_some_and(|from| {
+                        self.types()
+                            .is_unconditionally_exact(&Type::Primitive(from), &t)
+                    })
+                } else if s.is_primitive() || t.is_primitive() {
                     self.types().is_unconditionally_exact(&s, &t)
                         || (t.is_primitive()
                             && self.syms().unboxed(&s).map(Type::Primitive) == Some(t.clone()))

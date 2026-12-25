@@ -8618,13 +8618,24 @@ impl<'a, 'c> Attr<'a, 'c> {
             if target.is_primitive() {
                 self.check_preview_primitive(ty.syntax());
             }
-            if !self.cx.preview {
+            let ecj = self.syms().ecj;
+            if ecj && !self.cx.preview {
                 return Expr::new(ExprKind::Error, bool_ty(), pos);
             }
-            if !self.types().primitive_pattern_castable(&v.ty, &target) {
+            let castable = if ecj {
+                self.types().primitive_pattern_castable(&v.ty, &target)
+            } else {
+                self.types().primitive_castable(&v.ty, &target)
+                    && !(target.is_primitive() && crate::types::has_wildcard(&v.ty))
+            };
+            if !castable {
                 let at = self.span_of(e.syntax());
-                let args = [self.display(&v.ty), self.display(&target)];
+                let shown = self.captured_operand(at, &v.ty);
+                let args = [self.display(&shown), self.display(&target)];
                 self.error(messages::INCOMPATIBLE_TYPES, at, &args);
+                return Expr::new(ExprKind::Error, bool_ty(), pos);
+            }
+            if !self.cx.preview {
                 return Expr::new(ExprKind::Error, bool_ty(), pos);
             }
             let pos = v.start();
@@ -8724,6 +8735,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                         init: Some(v),
                     }),
                     test,
+                );
+            }
+            if !ecj {
+                let temp = self.synthetic_local("pv$", v.ty.clone(), pos);
+                return test_after(
+                    Some(StmtKind::Local {
+                        local: temp,
+                        init: Some(v),
+                    }),
+                    holds(),
                 );
             }
             let vp = match v.ty {

@@ -483,6 +483,25 @@ impl<'a> Types<'a> {
         self.is_subtype(&boxed_or_erasure, target)
     }
 
+    pub fn primitive_castable(&self, expr: &Type, patt: &Type) -> bool {
+        match (expr, patt) {
+            (Type::Primitive(from), Type::Primitive(to)) => {
+                (*from == PrimitiveType::Boolean) == (*to == PrimitiveType::Boolean)
+            }
+            (Type::Primitive(from), _) => self.is_subtype(&self.syms.boxed(*from), patt),
+            (_, Type::Primitive(to)) => {
+                let expr = match expr {
+                    Type::TypeVar(_) | Type::Captured(_) => self.erasure(expr),
+                    _ => expr.clone(),
+                };
+                self.unboxed_type(&expr).is_some_and(|from| {
+                    self.primitive_pattern_castable(&self.syms.boxed(from), patt)
+                }) || self.is_subtype(&self.syms.boxed(*to), &expr)
+            }
+            _ => false,
+        }
+    }
+
     pub fn primitive_pattern_castable(&self, expr: &Type, patt: &Type) -> bool {
         fn widening(from: PrimitiveType, to: PrimitiveType) -> bool {
             use PrimitiveType::*;
@@ -1148,4 +1167,8 @@ impl merapi_diag::names::Resolve for NameTable {
     fn type_var(&self, class: usize, index: u32, clause: bool) -> merapi_diag::names::TypeVar {
         Types::new(&self.model, &self.syms).type_var(class, index, clause)
     }
+}
+
+pub(crate) fn has_wildcard(t: &Type) -> bool {
+    matches!(t, Type::Class(c) if c.args.iter().any(|a| matches!(a, Type::Wildcard(_))))
 }
