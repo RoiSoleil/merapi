@@ -1186,40 +1186,42 @@ impl Attr<'_, '_> {
         );
     }
 
-    fn inherits_outer_arguments(&self, class: ClassId, node: &SyntaxNode) -> bool {
+    fn raw_reference(&self, class: ClassId, reference: Option<&ast::ClassType>) -> bool {
         use merapi_model::Nesting;
-        let model = self.model();
-        let outer = |c: ClassId| match model.complete(c).ok()?.nesting {
-            Nesting::Member { outer }
-            | Nesting::Local { enclosing: outer }
-            | Nesting::Anonymous { enclosing: outer } => Some(outer),
-            Nesting::TopLevel => None,
-        };
-        let generic = std::iter::successors(outer(class), |&c| outer(c))
-            .find(|&c| !self.types().type_params(c).is_empty());
-        let qualified_creation = node
-            .parent()
-            .and_then(ast::NewExpr::cast)
-            .is_some_and(|n| n.outer().is_some());
-        let mut qualifier = ast::ClassType::cast(node.clone()).and_then(|t| t.qualifier());
-        while let Some(q) = qualifier {
-            let ty = self
-                .scope
-                .resolve_type(&ast::Type::ClassType(q.clone()), &mut Vec::new());
-            if ty
-                .class_id()
-                .is_some_and(|c| !self.types().type_params(c).is_empty())
-            {
-                return false;
-            }
-            qualifier = q.qualifier();
+        let types = self.types();
+        if !types.is_generic(class) {
+            return false;
         }
-        generic.is_some_and(|generic| {
-            !qualified_creation
-                && std::iter::successors(Some(self.cx.class), |&c| outer(c))
-                    .find_map(|c| self.types().as_super(&self.types().this_type(c), generic))
-                    .is_some_and(|t| matches!(t, Type::Class(c) if !c.args.is_empty()))
-        })
+        if !types.type_params(class).is_empty() {
+            return reference.is_none_or(|r| r.type_arguments().is_none());
+        }
+        let outer = match self.model().complete(class).map(|i| i.nesting) {
+            Ok(Nesting::Member { outer })
+            | Ok(Nesting::Local { enclosing: outer })
+            | Ok(Nesting::Anonymous { enclosing: outer }) => outer,
+            _ => return false,
+        };
+        let Some(mt) = types.mt else {
+            return false;
+        };
+        let qualifier = reference.and_then(|r| r.qualifier());
+        let site = match &qualifier {
+            None => mt.declared_type(self.cx.class),
+            Some(q) => {
+                let resolved = self
+                    .scope
+                    .resolve_type(&ast::Type::ClassType(q.clone()), &mut Vec::new());
+                let Some(owner) = resolved.class_id() else {
+                    return true;
+                };
+                match self.raw_reference(owner, Some(q)) {
+                    true => Type::class(owner),
+                    false => mt.declared_type(owner),
+                }
+            }
+        };
+        mt.as_enclosing_super(&site, outer)
+            .is_none_or(|found| mt.is_raw(&found))
     }
 
     pub fn check_raw_type(&mut self, ty: &Type, node: &SyntaxNode) {
@@ -1242,7 +1244,14 @@ impl Attr<'_, '_> {
             self.warn("rawtypes", messages::RAW_CLASS_USE, at, &args);
             return;
         }
-        if self.types().type_params(raw).is_empty() && self.inherits_outer_arguments(raw, node) {
+        let qualified_creation = || {
+            let creation = node.parent().and_then(ast::NewExpr::cast);
+            creation.is_some_and(|n| n.outer().is_some())
+        };
+        if self.types().type_params(raw).is_empty()
+            && !qualified_creation()
+            && !self.raw_reference(raw, ast::ClassType::cast(node.clone()).as_ref())
+        {
             return;
         }
         let ty = &self.types().erasure(ty);
