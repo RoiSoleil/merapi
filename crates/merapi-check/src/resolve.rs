@@ -2245,8 +2245,8 @@ impl Attr<'_, '_> {
                         );
                         Resolved::Error
                     }
-                    other => {
-                        let location = format!("class {}", self.display(other));
+                    _ => {
+                        let location = self.value_location(&e, site_node);
                         self.error(
                             messages::CANT_RESOLVE_VAR,
                             at,

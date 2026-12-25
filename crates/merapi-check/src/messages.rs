@@ -83,6 +83,14 @@ pub const CANT_RESOLVE_METHOD: MessageKey = MessageKey {
     raw: "compiler.err.cant.resolve.location.args: kindname.method, {0}, , {1}, {2:loc}",
 };
 
+pub const CANT_RESOLVE_CONSTRUCTOR: MessageKey = MessageKey {
+    code: "M2003",
+    merapi: "cannot find constructor `{0}({1})` in {2}",
+    javac: "cannot find symbol\n  symbol:   constructor {0}({1})\n  location: {2}",
+    ecj: "The constructor {0}({1}) is undefined",
+    raw: "compiler.err.cant.resolve.location.args: kindname.constructor, {0}, , {1}, {2:loc}",
+};
+
 pub const CANT_RESOLVE_GENERIC_METHOD: MessageKey = MessageKey {
     code: "M2003",
     merapi: "cannot find method `<{4}>{0}({1})` in {2}",

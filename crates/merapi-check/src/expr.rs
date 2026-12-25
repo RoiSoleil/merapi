@@ -2629,7 +2629,66 @@ impl<'a, 'c> Attr<'a, 'c> {
             .cloned()
     }
 
+    #[inline]
+    fn arguments_first(&mut self, from: usize, receiver_end: usize) {
+        if from < receiver_end
+            && receiver_end < self.diags.len()
+            && !self.syms().ecj
+            && self.missing_lookup.is_none()
+            && self.last_missing.is_none()
+        {
+            self.diags[from..].rotate_left(receiver_end - from);
+        }
+    }
+
+    #[cold]
+    fn receiver_error_args(&mut self, list: Option<ast::ArgList>, from: usize) {
+        let receiver_end = self.diags.len();
+        if self.syms().ecj {
+            let _ = self.args(list);
+            return;
+        }
+        let mut deferred = Vec::new();
+        for arg in list.iter().flat_map(|l| l.args()) {
+            match self.is_deferred_arg(&arg) {
+                true => deferred.push(arg),
+                false => {
+                    let _ = self.value(&arg);
+                }
+            }
+        }
+        self.arguments_first(from, receiver_end);
+        for arg in &deferred {
+            match crate::lambda::strip_parens(arg) {
+                ast::Expr::LambdaExpr(_)
+                | ast::Expr::MethodRef(_)
+                | ast::Expr::ConditionalExpr(_) => self.javac_recover_poly_arg(arg),
+                _ => {
+                    let _ = self.value(arg);
+                }
+            }
+        }
+    }
+
+    fn is_deferred_arg(&mut self, arg: &ast::Expr) -> bool {
+        let mark = self.diags.len();
+        let deferred = match crate::lambda::strip_parens(arg) {
+            ast::Expr::LambdaExpr(_) | ast::Expr::MethodRef(_) => true,
+            ast::Expr::ConditionalExpr(c) => self.conditional_arg(&c).is_some(),
+            ast::Expr::SwitchExpr(s) => self.switch_arg(&s).is_some_and(|(_, t)| t.is_some()),
+            ast::Expr::MethodCall(c) => !c
+                .syntax()
+                .children()
+                .any(|n| ast::TypeArguments::can_cast(n.kind())),
+            ast::Expr::NewExpr(n) => crate::infer::new_is_diamond(&n),
+            _ => false,
+        };
+        self.diags.truncate(mark);
+        deferred
+    }
+
     fn call_inner(&mut self, mc: &ast::MethodCall) -> Expr {
+        let from = self.diags.len();
         let node = mc.syntax();
         let pos = pref(node);
         let Some(name_tok) = mc.name() else {
@@ -2678,7 +2737,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 match resolved {
                     Some(t) => Some(t),
                     None => {
-                        let _ = self.args(args_node.clone());
+                        self.receiver_error_args(args_node.clone(), from);
                         return Expr::error(pos);
                     }
                 }
@@ -2703,7 +2762,6 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let mut outer_super: Option<(ClassId, Type)> = None;
         let mut misplaced = None;
-        let mut super_error = None;
         let mut via_type_var = false;
         let mut bound_location: Option<String> = None;
         let mut intersection_members = false;
@@ -2720,34 +2778,29 @@ impl<'a, 'c> Attr<'a, 'c> {
                             }
                             Some(QualifiedSuper::Interface(c, _)) => Some(c),
                             None => {
-                                let _ = self.args(args_node.clone());
+                                self.receiver_error_args(args_node.clone(), from);
                                 return Expr::error(pos);
                             }
                         },
                         Resolved::TypeVar(_) => {
                             let at = self.this_at(s.syntax());
                             self.error(messages::CANT_DEREF_TYPE_VAR, at, &[]);
-                            let _ = self.args(args_node.clone());
+                            self.receiver_error_args(args_node.clone(), from);
                             return Expr::error(pos);
                         }
                         _ => {
-                            let _ = self.args(args_node.clone());
+                            self.receiver_error_args(args_node.clone(), from);
                             return Expr::error(pos);
                         }
                     },
                     None => {
-                        let mark = self.diags.len();
                         misplaced = self.misplaced_super(s.syntax());
-                        super_error = (self.diags.len() > mark && !self.syms().ecj).then_some(mark);
                         if let Some(Type::Error) = misplaced {
-                            let _ = self.args(args_node.clone());
-                            if let Some(mark) = super_error {
-                                self.diags[mark..].rotate_left(1);
-                            }
+                            self.receiver_error_args(args_node.clone(), from);
                             return Expr::error(pos);
                         }
                         if self.ecj_early_super(s.syntax()) {
-                            let _ = self.args(args_node.clone());
+                            self.receiver_error_args(args_node.clone(), from);
                             return Expr::error(pos);
                         }
                         if misplaced.is_none() && self.in_prologue {
@@ -2778,7 +2831,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         && self.erroneous_superclass() =>
                     {
                         self.super_not_found(s.syntax());
-                        let _ = self.args(args_node.clone());
+                        self.receiver_error_args(args_node.clone(), from);
                         return Expr::error(pos);
                     }
                     None => {
@@ -2868,6 +2921,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     Type::Primitive(p) if !self.cx.sources.options.ecj.active => {
                         let args = [p.keyword().to_string(), format!("{name}()")];
                         self.error(messages::CANT_DEREF, at, &args);
+                        self.receiver_error_args(args_node.clone(), from);
                         return Expr::error(pos);
                     }
                     Type::Null | Type::Primitive(_) if self.cx.sources.options.ecj.active => {
@@ -2892,28 +2946,32 @@ impl<'a, 'c> Attr<'a, 'c> {
                         return Expr::error(pos);
                     }
                     Type::Null => {
-                        let _ = self.args(args_node.clone());
                         let shown = [self.display(&Type::Null), format!("{name}()")];
-                        self.error(messages::CANT_DEREF, at, &shown);
+                        if self.syms().ecj {
+                            self.receiver_error_args(args_node.clone(), from);
+                            self.error(messages::CANT_DEREF, at, &shown);
+                        } else {
+                            self.error(messages::CANT_DEREF, at, &shown);
+                            self.receiver_error_args(args_node.clone(), from);
+                        }
                         return Expr::error(pos);
                     }
                     _ => {
-                        let _ = self.args(args_node.clone());
+                        self.receiver_error_args(args_node.clone(), from);
                         return Expr::error(pos);
                     }
                 },
                 _ => {
-                    let _ = self.args(args_node.clone());
+                    self.receiver_error_args(args_node.clone(), from);
                     return Expr::error(pos);
                 }
             },
         };
+        let receiver_end = self.diags.len();
         let mut cargs = self.call_args(args_node.clone());
+        self.arguments_first(from, receiver_end);
         if !self.syms().ecj && cargs.has_error() {
             self.erroneous_calls.push(node.text_range());
-        }
-        if let Some(mark) = super_error {
-            self.diags[mark..].rotate_left(1);
         }
         if matches!(site, Site::Value(_) | Site::Type) {
             let receiver = match &site {
@@ -7351,9 +7409,27 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.bad_arg_types.insert(pos, Type::class(class));
                 return (Expr::error(pos), Type::Error);
             }
-            if let Some(flags) = hidden.as_ref().map(|h| h.flags) {
-                let desc = format!("{name}({})", self.arg_list(&cargs.exprs));
-                self.error(Self::access_error_key(flags), at, &[desc, name]);
+            match hidden.as_ref().map(|h| h.flags) {
+                Some(flags) => {
+                    let desc = format!("{name}({})", self.arg_list(&cargs.exprs));
+                    self.error(Self::access_error_key(flags), at, &[desc, name]);
+                }
+                None if self.model().complete(site).is_ok_and(|i| {
+                    !i.methods
+                        .iter()
+                        .any(merapi_model::MethodInfo::is_constructor)
+                }) && !cargs.has_error() =>
+                {
+                    let simple = name.rsplit('.').next().unwrap_or(&name).to_string();
+                    let args = self.call_args_text(&cargs);
+                    let location = self.types().location(site);
+                    self.error(
+                        messages::CANT_RESOLVE_CONSTRUCTOR,
+                        at,
+                        &[simple, args, location],
+                    );
+                }
+                None => {}
             }
             return (Expr::error(pos), Type::Error);
         }

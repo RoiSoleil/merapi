@@ -2097,8 +2097,9 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                 if stem != simple {
                     let kind = match decl {
                         ast::TypeDecl::InterfaceDecl(_) => "interface",
+                        ast::TypeDecl::AnnotationTypeDecl(_) if !options.ecj.active => "interface",
                         ast::TypeDecl::EnumDecl(_) => "enum",
-                        ast::TypeDecl::RecordDecl(_) => "record",
+                        ast::TypeDecl::RecordDecl(_) if options.ecj.active => "record",
                         _ => "class",
                     };
                     discover.diagnostics.push(

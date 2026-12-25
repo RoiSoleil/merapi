@@ -509,6 +509,7 @@ errors/anonymous-class-of-enum-or-interface
 errors/anonymous-class-of-erroneous-type
 errors/anonymous-no-location
 errors/anonymous-reads-blank-final-before-init
+errors/arguments-before-receiver
 errors/array-and-varargs-methods
 errors/array-creation-with-type-arguments
 errors/array-dimension-limit
@@ -806,6 +807,7 @@ errors/da-locals
 errors/default-method-weaker-implementation
 errors/default-overrides-object-member
 errors/default-super-call-overridden
+errors/deferred-arguments-after-receiver
 errors/deprecated-annotation-element
 errors/deprecated-annotation-no-effect
 errors/deprecation-for-removal
@@ -882,6 +884,7 @@ errors/flow-try-switch
 errors/foreach-typevar-implicit-lambda
 errors/foreach-typevar-wildcard-reiterated
 errors/foreach-typevar-wildcard-unsubstituted-bound
+errors/functional-annotation-after-body
 errors/functional-class-weaker-access
 errors/functional-descriptor-checks
 errors/functional-target-inaccessible-type

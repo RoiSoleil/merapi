@@ -3498,6 +3498,7 @@ pub fn attribute_with<'a>(
         diagnostics.extend(generic_throwable(&cx, &class_node));
     }
     diagnostics.extend(cx.dimension_limits());
+    let mut functional_errors = Vec::new();
     if let Some(mt) = mt
         && let Some(anno) = sources.functional_interface_annotation(model, index)
         && info.is_interface()
@@ -3510,7 +3511,7 @@ pub fn attribute_with<'a>(
                 .and_then(|d| crate::enter::decl_name(&d))
                 .map(|n| Span::new(cx.file, n.text_range()))
                 .unwrap_or_else(|| node_span(cx.file, start(anno.syntax()), anno.syntax()));
-            diagnostics.push(
+            functional_errors.push(
                 Diagnostic::error(crate::ecj_messages::FUNCTIONAL_INTERFACE_NOT_SEALED).at(at),
             );
         } else if let Err(e) = mt.find_descriptor_symbol(cx.class) {
@@ -3533,8 +3534,11 @@ pub fn attribute_with<'a>(
             };
             let mut d = Diagnostic::error(messages::BAD_FUNCTIONAL_INTF_ANNO).at(at);
             d.args = vec![crate::lambda::indent(&detail, 2), shown];
-            diagnostics.push(d);
+            functional_errors.push(d);
         }
+    }
+    if ecj {
+        diagnostics.append(&mut functional_errors);
     }
     let mut header_lints = Vec::new();
     if let Some(decl) = &decl {
@@ -4028,6 +4032,7 @@ pub fn attribute_with<'a>(
             _ => {}
         }
     }
+    diagnostics.extend(functional_errors);
     diagnostics.extend(crate::lints::class_lints(
         &cx,
         members,
