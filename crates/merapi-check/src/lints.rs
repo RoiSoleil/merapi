@@ -1919,7 +1919,10 @@ impl Attr<'_, '_> {
             _ => false,
         };
         if captured
-            || !self.types().is_same_type(found, target) && !erroneous(found)
+            || !match erroneous(found) {
+                true => self.names_visible_type(target),
+                false => self.types().is_same_type(found, target),
+            }
             || crate::enter::is_erroneous_type(self.model(), target)
             || clazz
                 .syntax()
@@ -1937,6 +1940,29 @@ impl Attr<'_, '_> {
             )
         })];
         self.warn("cast", lm::REDUNDANT_CAST, at, &args);
+    }
+
+    fn names_visible_type(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Array(element) => self.names_visible_type(element),
+            Type::Class(c) => {
+                let model = self.model();
+                let file = &self.cx.sources.files[self.cx.scope.file_index];
+                let package = model.package_name(model.class_package(c.class));
+                let at = Span::new(self.cx.file, merapi_span::TextRange::empty(0.into()));
+                crate::modules::invisible_package(
+                    model,
+                    file.module,
+                    package.as_str(),
+                    at,
+                    false,
+                    None,
+                )
+                .is_none()
+                    && c.args.iter().all(|a| self.names_visible_type(a))
+            }
+            _ => true,
+        }
     }
 
     pub(crate) fn lint_binary(

@@ -9745,8 +9745,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             );
             return Expr::error(pos);
         };
+        let target_ty = target.ty.clone();
         let Some(target) = self.lvalue(target, operand.syntax()) else {
-            return Expr::error(pos);
+            return self.failed_assignment(target_ty, pos);
         };
         let ty = target.ty.clone();
         Expr::new(
@@ -10773,6 +10774,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         Expr::error(pos)
     }
 
+    fn failed_assignment(&self, ty: Type, pos: TextSize) -> Expr {
+        match self.syms().ecj {
+            true => Expr::error(pos),
+            false => Expr::new(ExprKind::Error, ty, pos),
+        }
+    }
+
     fn assign(&mut self, a: &ast::AssignExpr) -> Expr {
         let node = a.syntax();
         let pos = pref(node);
@@ -10822,9 +10830,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                         | ExprKind::Captured { .. }
                 ) && !matches!(&target.kind, ExprKind::Seq { then, .. } if matches!(then.kind, ExprKind::StaticField { .. }))
             {
+                let this = matches!(target.kind, ExprKind::This);
                 let _ = self.lvalue(target, l.syntax());
                 let _ = self.value(&r);
-                return Expr::error(pos);
+                return match this {
+                    true => self.failed_assignment(target_ty, pos),
+                    false => Expr::error(pos),
+                };
             }
             self.check_raw_assign(&target, l.syntax());
             let (value, source_ty, source_constant) = if let ast::Expr::ArrayInitializer(_) = r {
@@ -10844,7 +10856,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 );
             }
             let Some(target) = self.lvalue(target, l.syntax()) else {
-                return Expr::error(pos);
+                return self.failed_assignment(target_ty, pos);
             };
             let ty = target.ty.clone();
             return Expr::new(

@@ -13,3 +13,14 @@ class Main {
         Object p = (Absent) nope(a);
     }
 }
+
+class Hidden {
+    final int fixed = 1;
+
+    void m() {
+        Object o = (jdk.internal.misc.Unsafe) nope;
+        Object p = (Object) (fixed = 2);
+        Object q = (Object) (fixed++);
+        Object r = (Object) nope;
+    }
+}
