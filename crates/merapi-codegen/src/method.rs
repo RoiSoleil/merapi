@@ -4041,7 +4041,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     true,
                 ) = (
                     &lv,
-                    self.constant_of(value),
+                    &self.folded_step(value),
                     matches!(op, BinaryOp::Add | BinaryOp::Sub),
                 ) {
                     let delta = if *op == BinaryOp::Sub {
@@ -4065,6 +4065,22 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                         }
                         return;
                     }
+                }
+                if let Some(slot) = self.small_local(&lv)
+                    && *operand == Operand::Prim(PrimitiveType::Int)
+                    && let Some(Const::Int(v)) = &self.folded_step(value)
+                    && matches!(op, BinaryOp::Add | BinaryOp::Sub)
+                {
+                    let delta = match op {
+                        BinaryOp::Sub => v.wrapping_neg(),
+                        _ => *v,
+                    };
+                    let step = Const::Int(delta.wrapping_abs());
+                    self.increment_small_local(slot, &ty, &step, delta >= 0);
+                    if need {
+                        self.load_local(slot, &ty);
+                    }
+                    return;
                 }
                 self.lv_dup_receiver(&lv);
                 match operand {
@@ -4115,6 +4131,17 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     }
                     return;
                 }
+                if let Some(slot) = self.small_local(&lv) {
+                    let step = Const::Int(1);
+                    if need && !*prefix {
+                        self.load_local(slot, &ty);
+                    }
+                    self.increment_small_local(slot, &ty, &step, *increment);
+                    if need && *prefix {
+                        self.load_local(slot, &ty);
+                    }
+                    return;
+                }
                 self.lv_dup_receiver(&lv);
                 self.lv_load_as(&lv, &ty);
                 let depth = lv.receiver_entries();
@@ -4146,6 +4173,38 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             }
             _ => {}
         }
+    }
+
+    fn folded_step(&self, value: &Expr) -> Option<Const> {
+        if let Some(c) = self.constant_of(value) {
+            return Some(c.clone());
+        }
+        match &value.kind {
+            ExprKind::Convert { expr, to, .. } if !self.opts.ecj => {
+                merapi_check::constfold::convert(self.constant_of(expr)?, *to)
+            }
+            _ => None,
+        }
+    }
+
+    fn small_local(&self, lv: &Lv) -> Option<u16> {
+        match lv {
+            Lv::Local(
+                slot,
+                Type::Primitive(PrimitiveType::Byte | PrimitiveType::Short | PrimitiveType::Char),
+            ) if !self.opts.ecj => Some(*slot),
+            _ => None,
+        }
+    }
+
+    fn increment_small_local(&mut self, slot: u16, ty: &Type, step: &Const, add: bool) {
+        let int = Type::Primitive(PrimitiveType::Int);
+        self.load_local(slot, ty);
+        self.push_const(step, &int);
+        let op = if add { Opcode::Iadd } else { Opcode::Isub };
+        self.op(op, 2, Some(VT::Int));
+        self.coerce_value(&int, ty);
+        self.store_local(slot, ty);
     }
 
     fn string_builder_start(&mut self) {
