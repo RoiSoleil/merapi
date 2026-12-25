@@ -2178,6 +2178,16 @@ impl Rewriter<'_> {
                     || skip_else && matches!(then.ty, Type::Null)
                 {
                     e.ty = Type::Null;
+                } else if let Some(kept) = match (skip_then, skip_else) {
+                    (true, _) => Some(&mut *otherwise),
+                    (_, true) => Some(&mut *then),
+                    _ => None,
+                } && matches!(e.ty, Type::Array(_))
+                    && kept.ty != e.ty
+                {
+                    let pos = kept.pos;
+                    let value = std::mem::replace(&mut **kept, Expr::error(pos));
+                    **kept = Expr::new(ExprKind::CheckCast(Box::new(value)), e.ty.clone(), pos);
                 } else if (skip_then || skip_else) && foldable {
                     e.constant = coerced_constant(if skip_then { otherwise } else { then });
                 }
