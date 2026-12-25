@@ -831,15 +831,15 @@ pub fn structure_diagnostics_parts(
         return (out, clashes);
     };
     let mut requires: Vec<Symbol> = Vec::new();
-    let mut exports: Vec<Symbol> = Vec::new();
-    let mut opens: Vec<Symbol> = Vec::new();
+    let mut exports: Vec<(Symbol, Vec<Symbol>)> = Vec::new();
+    let mut opens: Vec<(Symbol, Vec<Symbol>)> = Vec::new();
     for directive in md.directives() {
         match directive {
             ast::ModuleDirective::RequiresDirective(r) => {
                 let Some(n) = r.name() else { continue };
                 let target = Symbol::intern(&name_text(&n));
                 let at = name_span(file, &n);
-                if requires.contains(&target) {
+                if requires.contains(&target) && (ecj || model.module(target.as_str()).is_some()) {
                     out.push(
                         Diagnostic::error(messages::DUPLICATE_REQUIRES)
                             .arg(target.as_str())
@@ -864,7 +864,7 @@ pub fn structure_diagnostics_parts(
             }
             ast::ModuleDirective::ExportsDirective(e) => {
                 let names: Vec<ast::Name> = e.names().collect();
-                package_structure(model, file, &names, false, &mut exports, &mut out);
+                package_structure(model, file, &names, false, ecj, &mut exports, &mut out);
             }
             ast::ModuleDirective::OpensDirective(o) => {
                 if md.is_open() {
@@ -879,7 +879,7 @@ pub fn structure_diagnostics_parts(
                     continue;
                 }
                 let names: Vec<ast::Name> = o.names().collect();
-                package_structure(model, file, &names, true, &mut opens, &mut out);
+                package_structure(model, file, &names, true, ecj, &mut opens, &mut out);
             }
             _ => {}
         }
@@ -1126,7 +1126,8 @@ fn package_structure(
     file: FileId,
     names: &[ast::Name],
     opens: bool,
-    seen: &mut Vec<Symbol>,
+    ecj: bool,
+    seen: &mut Vec<(Symbol, Vec<Symbol>)>,
     out: &mut Vec<Diagnostic>,
 ) {
     let Some((package_name, targets)) = names.split_first() else {
@@ -1134,7 +1135,8 @@ fn package_structure(
     };
     let dotted = name_text(package_name);
     let package = Symbol::intern(&dotted);
-    if seen.contains(&package) {
+    let earlier = seen.iter().position(|(p, _)| *p == package);
+    if earlier.is_some() {
         let key = if opens {
             messages::CONFLICTING_OPENS
         } else {
@@ -1145,10 +1147,15 @@ fn package_structure(
                 .arg(dotted)
                 .at(name_span(file, package_name)),
         );
-        return;
+        if ecj {
+            return;
+        }
     }
-    seen.push(package);
-    let mut to: Vec<Symbol> = Vec::new();
+    let at = earlier.unwrap_or_else(|| {
+        seen.push((package, Vec::new()));
+        seen.len() - 1
+    });
+    let to = &mut seen[at].1;
     for t in targets {
         let target = Symbol::intern(&name_text(t));
         let at = name_span(file, t);
