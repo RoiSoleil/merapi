@@ -2360,7 +2360,7 @@ impl<'a> Attr<'a, '_> {
                 merapi_model::Wildcard::Unbounded => {}
             },
             Type::Class(c) if c.args.is_empty() => {
-                if crate::generics::TypeOps::type_params(self.types(), c.class).is_empty()
+                if !crate::generics::TypeOps::is_generic(self.types(), c.class)
                     && self.inaccessible_member_class(t).is_some()
                 {
                     out.push(c.class);

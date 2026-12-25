@@ -12237,3 +12237,23 @@ fn anonymous_classes_skip_the_instance_being_constructed_like_ecj() {
         &[],
     );
 }
+
+#[test]
+fn inner_classes_inferred_for_anonymous_diamonds_like_ecj() {
+    check(
+        r#"class C {
+ void m() {
+  new Box<C>().inner(new Box<>() { });
+  new Box<C>().nested(new Box<>() { });
+ }
+}
+class Box<T> {
+ private class In { }
+ private static class St { }
+ void inner(Box<In> p) { }
+ void nested(Box<St> p) { }
+}
+"#,
+        &[(4, "The type Box$St is not visible")],
+    );
+}
