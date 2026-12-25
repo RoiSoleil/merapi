@@ -9,5 +9,7 @@ class Main {
         ((int) nope)++;
         (int) nope = 3;
         (Nope) i = 4;
+        (long) (int) i = 5;
+        ((int) i) += (int) i;
     }
 }

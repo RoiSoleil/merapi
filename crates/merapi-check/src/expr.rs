@@ -9516,8 +9516,17 @@ impl<'a, 'c> Attr<'a, 'c> {
         e
     }
 
+    fn drop_redundant_cast(&mut self, node: &SyntaxNode) {
+        let at = self.span_at(start(node), node);
+        self.diags.pop_if(|d| {
+            d.key == crate::lint_messages::REDUNDANT_CAST
+                && d.primary.as_ref().is_some_and(|p| p.span == at)
+        });
+    }
+
     fn reject_target(&mut self, target: &Expr, node: &ast::Expr) {
         let node = crate::lambda::strip_parens(node);
+        self.drop_redundant_cast(node.syntax());
         if !target.is_error() || self.typed_despite_errors(&node) {
             let at = self.span_of(node.syntax());
             self.error(messages::NOT_A_VARIABLE, at, &[]);
@@ -9566,8 +9575,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             _ if !names_variable(node) => {
                 if is_cast(node) {
-                    self.diags
-                        .pop_if(|d| d.key == crate::lint_messages::REDUNDANT_CAST);
+                    self.drop_redundant_cast(node);
                 }
                 self.error(messages::NOT_A_VARIABLE, at, &[]);
                 return None;
