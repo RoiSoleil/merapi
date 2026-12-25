@@ -223,6 +223,8 @@ impl Drop for CompletionGuard {
 
 type MethodsNamedCache = FxHashMap<(ClassId, Symbol), Arc<[MethodId]>>;
 
+type OwnerRefs = FxHashMap<(Option<ModuleId>, Symbol), (u32, ClassId)>;
+
 pub struct Model {
     id: u64,
     platform: Option<Platform>,
@@ -254,7 +256,7 @@ pub struct Model {
     synthetic_type_vars: AppendVec<OnceLock<TypeVarInfo>>,
     class_ids: RwLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
     class_refs: RwLock<FxHashMap<(ModuleId, Symbol), ClassId>>,
-    owner_refs: RwLock<FxHashMap<(Option<ModuleId>, Symbol), ClassId>>,
+    owner_refs: RwLock<OwnerRefs>,
     definitions: AtomicU32,
     object: OnceLock<ClassId>,
     source_dirs: Vec<Arc<Directory>>,
@@ -3249,8 +3251,10 @@ impl Model {
     }
 
     fn enter_class_sym_in(&self, owner_module: Option<ModuleId>, name: Symbol) -> ClassId {
+        let definitions = self.definitions();
         if !self.completion_reads_tracked()
-            && let Some(&id) = self.owner_refs.read().get(&(owner_module, name))
+            && let Some(&(at, id)) = self.owner_refs.read().get(&(owner_module, name))
+            && at == definitions
         {
             return id;
         }
@@ -3295,7 +3299,9 @@ impl Model {
                 let package = self.package_sym(m, package_name);
                 let id = self.canonical_class(m, name, package);
                 let id = self.remember_ref(from, m, name, id, false);
-                self.owner_refs.write().insert((owner_module, name), id);
+                self.owner_refs
+                    .write()
+                    .insert((owner_module, name), (definitions, id));
                 return id;
             }
         }
@@ -3402,10 +3408,9 @@ impl Model {
         {
             return Err(already());
         }
-        self.definitions.fetch_add(1, Ordering::Release);
-        self.owner_refs.write().clear();
         if !entry.located_info.get().is_some_and(Result::is_ok) {
             entry.defined.set(source).map_err(|_| already())?;
+            self.definitions.fetch_add(1, Ordering::Release);
             return Ok(id);
         }
         let fresh = ClassId(self.classes.push(ClassEntry::new(name, module, package)));
@@ -3415,6 +3420,7 @@ impl Model {
             .set(source)
             .map_err(|_| already())?;
         self.class_refs.write().retain(|_, found| *found != id);
+        self.definitions.fetch_add(1, Ordering::Release);
         Ok(fresh)
     }
 
