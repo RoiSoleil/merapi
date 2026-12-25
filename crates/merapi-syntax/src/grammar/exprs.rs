@@ -2,8 +2,8 @@ use super::decls::{BodyCtx, BodyKind, ParamCtx, annotation, class_body, formal_p
 use super::stmts::{block_named, par_expr, switch_block};
 use super::types::{
     EcjUnnamedLambda, ParensResult, analyze_parens, at_dims, class_type_rest, dims_opt,
-    ecj_unnamed_lambda_scan, is_parameterized_type_prefix, parse_type, type_annotations,
-    type_arguments,
+    ecj_unnamed_lambda_scan, is_parameterized_type_prefix, parse_type, skip_annotations,
+    type_annotations, type_arguments,
 };
 use super::{ident_or_error, is_lax_ident};
 use crate::SyntaxKind::{self, *};
@@ -811,7 +811,10 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
         NEW_KW => creator(p),
         AT => {
             let start = p.current_range();
-            let ty = parse_type(p)?;
+            let ty = match annotated_class_literal(p) {
+                true => class_literal_type(p),
+                false => parse_type(p)?,
+            };
             if p.at(DOT) && p.nth_at(1, CLASS_KW) {
                 let m = ty.precede(p);
                 p.bump(DOT);
@@ -894,6 +897,40 @@ fn postfix(p: &mut Parser<'_>, mut cm: CompletedMarker) -> CompletedMarker {
         cm = m.complete_op(p, POSTFIX_EXPR, op);
     }
     cm
+}
+
+fn annotated_class_literal(p: &Parser<'_>) -> bool {
+    if p.ecj {
+        return false;
+    }
+    let mut n = skip_annotations(p, 0);
+    if !p.nth(n).is_primitive_type() {
+        if !p.nth_at(n, IDENT) {
+            return false;
+        }
+        while p.nth_at(n + 1, DOT) && p.nth_at(n + 2, IDENT) {
+            n += 2;
+        }
+    }
+    p.nth_at(n + 1, DOT) && p.nth_at(n + 2, CLASS_KW)
+}
+
+fn class_literal_type(p: &mut Parser<'_>) -> CompletedMarker {
+    let m = p.start();
+    type_annotations(p);
+    let kind = match p.current().is_primitive_type() {
+        true => PRIMITIVE_TYPE,
+        false => CLASS_TYPE,
+    };
+    p.bump_any();
+    let mut ty = m.complete(p, kind);
+    while p.at(DOT) && p.nth_at(1, IDENT) {
+        let m = ty.precede(p);
+        p.bump(DOT);
+        p.bump(IDENT);
+        ty = m.complete(p, CLASS_TYPE);
+    }
+    ty
 }
 
 fn brackets_suffix(p: &mut Parser<'_>, ty: CompletedMarker, type_allowed: bool) -> CompletedMarker {

@@ -878,10 +878,17 @@ fn top_level_decl(p: &mut Parser<'_>, m: Marker, seen_package: bool) {
         } else {
             None
         };
-        let (errors, order) = (p.errors.len(), p.position());
+        if p.lexical_errors_ahead() {
+            let end = p.trial_end(|p| {
+                let m = p.start();
+                decls::member_rest(p, m, &decls::BodyCtx::top_level(), false, member_prev);
+            });
+            p.read_lexical_errors(end);
+        }
+        let errors = p.errors.len();
         decls::member_rest(p, m, &decls::BodyCtx::top_level(), false, member_prev);
         if !p.ecj {
-            p.logged_errors_first(errors, order);
+            p.logged_errors_first(errors);
         }
         return;
     }

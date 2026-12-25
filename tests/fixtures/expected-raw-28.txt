@@ -504,6 +504,7 @@ errors/ambiguous-inherited-throws
 errors/ambiguous-merged-three
 errors/ambiguous-methods-in-lookup-order
 errors/ambiguous-static-import-field
+errors/annotated-class-literal
 errors/annotated-type-qualifier
 errors/annotation-decl-modifier-position
 errors/annotation-element-modifiers
@@ -927,6 +928,7 @@ errors/header-validation-order
 errors/header-variable-modifiers
 errors/hidden-constructors-and-members
 errors/illegal-forward-and-enum-static-ref
+errors/illegal-text-block-open
 errors/implementation-prefers-newest-member
 errors/implicit-class-errors
 errors/implicit-super
@@ -1006,6 +1008,7 @@ errors/lambda-review-flow
 errors/lambda-review-functional
 errors/lambda-switch-pending-thrown
 errors/late-super-paren-this
+errors/lexical-errors-in-compact-file
 errors/local-annotation-targets
 errors/local-annotation-targets-var
 errors/local-class-annotation-scope

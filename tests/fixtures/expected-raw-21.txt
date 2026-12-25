@@ -491,6 +491,7 @@ errors/ambiguous-inherited-throws
 errors/ambiguous-merged-three
 errors/ambiguous-methods-in-lookup-order
 errors/ambiguous-static-import-field
+errors/annotated-class-literal
 errors/annotated-type-qualifier
 errors/annotation-decl-modifier-position
 errors/annotation-element-modifiers
@@ -904,6 +905,7 @@ errors/header-validation-order
 errors/header-variable-modifiers
 errors/hidden-constructors-and-members
 errors/illegal-forward-and-enum-static-ref
+errors/illegal-text-block-open
 errors/implementation-prefers-newest-member
 errors/implicit-super
 errors/import-after-type

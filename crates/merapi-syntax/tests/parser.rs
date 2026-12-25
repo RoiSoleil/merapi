@@ -1291,3 +1291,25 @@ fn array_types_keep_their_whole_range_in_ecj_mode() {
     let ecj = start(true);
     assert_eq!((usize::from(ecj.start()), usize::from(ecj.end())), (21, 26));
 }
+
+#[test]
+fn annotated_class_literals_are_reported_once() {
+    for literal in ["Object", "java.lang.String", "int", "Object[]"] {
+        let text = format!("class T {{ Object o = @A {literal}.class; }}");
+        assert_eq!(
+            errors(&text),
+            vec![(
+                text.find("; }").unwrap(),
+                messages::NO_ANNOTATIONS_ON_DOT_CLASS.code
+            )],
+            "{literal}"
+        );
+    }
+}
+
+#[test]
+fn text_blocks_without_a_line_break_are_reported_once() {
+    let code = messages::ILLEGAL_TEXT_BLOCK_OPEN.code;
+    let found = errors("class T { Object a = \"\"\"; int b = 1; Object c = \"\"\"text\n; }");
+    assert_eq!(found, vec![(24, code), (53, code)]);
+}

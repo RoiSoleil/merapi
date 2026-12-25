@@ -1197,6 +1197,37 @@ impl<'t> Parser<'t> {
         outcome
     }
 
+    pub(crate) fn lexical_errors_ahead(&self) -> bool {
+        !self.ecj && self.lexical_errors_seen < self.lexed.errors().len()
+    }
+
+    #[cold]
+    pub(crate) fn trial_end(&mut self, parse: impl FnOnce(&mut Self)) -> usize {
+        let before = self.snapshot();
+        let logged = self.logged.len();
+        self.trials += 1;
+        parse(self);
+        self.trials -= 1;
+        let end = self.pos;
+        self.restore(before);
+        self.logged.truncate(logged);
+        end
+    }
+
+    #[cold]
+    pub(crate) fn read_lexical_errors(&mut self, end: usize) {
+        let limit = self.token_range(end).end();
+        let lexical = self.lexed.errors();
+        while let Some(e) = lexical.get(self.lexical_errors_seen)
+            && e.range.start() < limit
+        {
+            if e.key != messages::ILLEGAL_UNICODE_ESC && e.key != messages::ILLEGAL_NONASCII_DIGIT {
+                self.last_error = Some(e.range.start());
+            }
+            self.lexical_errors_seen += 1;
+        }
+    }
+
     #[cold]
     pub(crate) fn closes_one_too_many(&self) -> bool {
         let mut balance = 0i64;
@@ -1332,7 +1363,9 @@ impl<'t> Parser<'t> {
         }
         let lexical = self.lexed.errors();
         while let Some(e) = lexical.get(self.lexical_errors_seen)
-            && (e.range.start() < here.end() || e.range.start() == here.start())
+            && (e.range.start() < here.end()
+                || e.range.start() == here.start()
+                || e.range.start() == here.end() && e.key == messages::ILLEGAL_TEXT_BLOCK_OPEN)
         {
             if e.key != messages::ILLEGAL_UNICODE_ESC && e.key != messages::ILLEGAL_NONASCII_DIGIT {
                 self.last_error = Some(e.range.start());
@@ -1360,7 +1393,7 @@ impl<'t> Parser<'t> {
     }
 
     #[cold]
-    pub(crate) fn logged_errors_first(&mut self, start: usize, order: usize) {
+    pub(crate) fn logged_errors_first(&mut self, start: usize) {
         if self.errors.len() == start {
             return;
         }
@@ -1370,9 +1403,9 @@ impl<'t> Parser<'t> {
         let mut then = Vec::new();
         for (i, mut entry) in self.errors.drain(start..).enumerate() {
             if moved.binary_search(&(start + i)).is_ok() {
-                entry.0 = order as u32;
                 first.push(entry);
             } else {
+                entry.0 = self.pos as u32;
                 then.push(entry);
             }
         }
