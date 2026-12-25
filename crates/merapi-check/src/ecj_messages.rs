@@ -196,6 +196,20 @@ pub const INCOMPATIBLE_RETURN_TYPE_NON_INHERITED: MessageKey = ecj(
 pub const FUNCTIONAL_INTERFACE_NOT_SEALED: MessageKey =
     ecj("W4661", "A functional interface may not be declared sealed");
 
+pub const BOUND_MUST_BE_AN_INTERFACE: MessageKey = ecj(
+    "W4665",
+    "The type {0} is not an interface; it cannot be specified as a bounded parameter",
+);
+pub const BASE_TYPE_IN_INTERSECTION_CAST: MessageKey = ecj(
+    "W4666",
+    "Base types are not allowed in intersection cast operator",
+);
+pub const ARRAY_IN_INTERSECTION_CAST: MessageKey = ecj(
+    "W4667",
+    "Arrays are not allowed in intersection cast operator",
+);
+pub const DUPLICATE_IN_INTERSECTION_CAST: MessageKey =
+    ecj("W4668", "Duplicate type in intersection cast operator");
 pub const SUPERINTERFACES_COLLIDE: MessageKey = ecj(
     "W4584",
     "The interface {2} cannot be implemented more than once with different arguments: {0} and {1}",
@@ -757,6 +771,7 @@ mod tests {
         assert!(codes.contains("W4648"));
         assert!(codes.contains("W4660"));
         assert!(codes.contains("W4661"));
+        assert!(codes.contains("W4668"));
     }
 
     #[test]

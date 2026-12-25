@@ -11003,3 +11003,95 @@ class T {
         ],
     );
 }
+
+#[test]
+fn classes_in_intersection_casts_like_ecj() {
+    exact(
+        "25",
+        r#"interface I1 {} class K1 {} class K2 extends K1 {} final class F1 {} interface A1 {} class A2 implements A1 {}
+class C { void t(Object v, K1 k, A1 a, K2 k2) {
+  Object a1 = (A1 & K1) v;
+  Object a2 = (A1 & I1) v;
+  Object a3 = (K1 & A1) v;
+  Object a4 = (K1 & K2) v;
+  Object a5 = (A1 & I1 & K1) v;
+  Object a6 = (A1 & K1) k;
+  Object a7 = (A1 & F1) v;
+  Object a8 = (A1 & Object) v;
+  Object a9 = (A1 & K1 & I1) null;
+  Object b1 = (A1 & Comparable<String> & Comparable<Integer>) v;
+  Object b2 = (A1 & A1) v;
+  Object b4 = (A1 & K1[]) v;
+  Object b5 = (A1 & K1) a;
+} }
+"#,
+        &[
+            (
+                3,
+                19,
+                r#"K1"#,
+                r#"The type K1 is not an interface; it cannot be specified as a bounded parameter"#,
+            ),
+            (
+                6,
+                19,
+                r#"K2"#,
+                r#"The type K2 is not an interface; it cannot be specified as a bounded parameter"#,
+            ),
+            (
+                7,
+                24,
+                r#"K1"#,
+                r#"The type K1 is not an interface; it cannot be specified as a bounded parameter"#,
+            ),
+            (
+                8,
+                19,
+                r#"K1"#,
+                r#"The type K1 is not an interface; it cannot be specified as a bounded parameter"#,
+            ),
+            (
+                9,
+                19,
+                r#"F1"#,
+                r#"The type F1 is not an interface; it cannot be specified as a bounded parameter"#,
+            ),
+            (
+                10,
+                19,
+                r#"Object"#,
+                r#"The type Object is not an interface; it cannot be specified as a bounded parameter"#,
+            ),
+            (
+                11,
+                19,
+                r#"K1"#,
+                r#"The type K1 is not an interface; it cannot be specified as a bounded parameter"#,
+            ),
+            (
+                12,
+                14,
+                r#"A1 & Comparable<String> & Comparable"#,
+                r#"The interface Comparable cannot be implemented more than once with different arguments: Comparable<String> and Comparable<Integer>"#,
+            ),
+            (
+                13,
+                19,
+                r#"A1"#,
+                r#"Duplicate type in intersection cast operator"#,
+            ),
+            (
+                14,
+                19,
+                r#"K1[]"#,
+                r#"The type K1[] is not an interface; it cannot be specified as a bounded parameter"#,
+            ),
+            (
+                15,
+                19,
+                r#"K1"#,
+                r#"The type K1 is not an interface; it cannot be specified as a bounded parameter"#,
+            ),
+        ],
+    );
+}

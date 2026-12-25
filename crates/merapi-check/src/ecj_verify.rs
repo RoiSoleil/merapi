@@ -201,46 +201,67 @@ impl ClassCx<'_> {
         self.ecj_collisions(node, Some(vars))
     }
 
+    pub fn ecj_cast_collision(&self, comps: &[Type], at: Span) -> Option<Diagnostic> {
+        let v = self.ecj_verifier(Reporting {
+            at,
+            shown: String::new(),
+            constant: None,
+        })?;
+        let class = |t: &Type| t.class_id().filter(|&c| !self.types.is_interface(c));
+        let superclass = comps.first().filter(|t| class(t).is_some());
+        let interfaces = &comps[usize::from(superclass.is_some())..];
+        let above = superclass.and_then(|s| v.ecj_supers(s).0);
+        let mut kept: Vec<&Type> = Vec::new();
+        for one in interfaces {
+            let found = above
+                .iter()
+                .find_map(|s| v.erased_collision(s, one))
+                .or_else(|| {
+                    kept.iter()
+                        .find_map(|two| match two.class_id() == one.class_id() {
+                            true => v.erased_collision(two, one),
+                            false => v.erased_collision(one, two),
+                        })
+                });
+            if let Some(found) = found {
+                return Some(self.collision(&v, &found, at));
+            }
+            kept.push(one);
+        }
+        None
+    }
+
+    fn collision(&self, v: &Verifier<'_, '_>, (one, two): &(Type, Type), at: Span) -> Diagnostic {
+        let name = one
+            .class_id()
+            .map(|c| self.types.class_display(c))
+            .unwrap_or_default();
+        Diagnostic::error(em::SUPERINTERFACES_COLLIDE)
+            .arg(v.short_type(one))
+            .arg(v.short_type(two))
+            .arg(name)
+            .at(at)
+    }
+
     fn ecj_collisions(
         &self,
         node: &merapi_syntax::SyntaxNode,
         method_vars: Option<&[merapi_model::TypeVarId]>,
     ) -> Vec<Diagnostic> {
-        let Some(mt) = self.types.mt else {
-            return Vec::new();
-        };
         let at = Span::new(
             self.file,
             crate::check::ecj_type_name_range(node).unwrap_or_else(|| node.text_range()),
         );
-        let v = Verifier {
-            cx: self,
-            mt,
-            this: mt.declared_type(self.class),
-            superclass: None,
-            interfaces: Vec::new(),
-            is_interface: self.info.is_interface(),
-            is_abstract: false,
-            rep: Reporting {
-                at,
-                shown: String::new(),
-                constant: None,
-            },
-            out: Vec::new(),
+        let Some(v) = self.ecj_verifier(Reporting {
+            at,
+            shown: String::new(),
+            constant: None,
+        }) else {
+            return Vec::new();
         };
         let mut out = Vec::new();
-        let report = |out: &mut Vec<Diagnostic>, (one, two): (Type, Type), at: Span| {
-            let name = one
-                .class_id()
-                .map(|c| self.types.class_display(c))
-                .unwrap_or_default();
-            out.push(
-                Diagnostic::error(em::SUPERINTERFACES_COLLIDE)
-                    .arg(v.short_type(&one))
-                    .arg(v.short_type(&two))
-                    .arg(name)
-                    .at(at),
-            );
+        let report = |out: &mut Vec<Diagnostic>, found: (Type, Type), at: Span| {
+            out.push(self.collision(&v, &found, at));
         };
         if method_vars.is_none() {
             for c in v.class_collisions(self.class) {
@@ -263,7 +284,7 @@ impl ClassCx<'_> {
             }
             let superclass = match &info.class_bound {
                 Some(t @ Type::Class(_)) => t.clone(),
-                _ => mt.object_type(),
+                _ => v.mt.object_type(),
             };
             let check_superclass = info.class_bound.as_ref() == Some(&superclass);
             'bound: for (bound, typeref) in declared.iter().zip(refs.iter()).skip(1) {

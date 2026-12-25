@@ -8522,6 +8522,80 @@ impl<'a, 'c> Attr<'a, 'c> {
         target
     }
 
+    fn ecj_check_cast_bounds(&mut self, node: &ast::IntersectionType, comps: &[Type]) -> bool {
+        use crate::ecj_messages as em;
+        let mut later = node.types().zip(comps).skip(1);
+        if let Some((t, _)) = later.find(|(_, c)| c.is_primitive()) {
+            let end = crate::unused::trimmed_range(t.syntax()).end();
+            let start = t.syntax().text_range().start();
+            let tokens = node.syntax().children_with_tokens();
+            let ands = tokens.filter(|e| e.kind() == AMP && e.text_range().start() < start);
+            let from = ands.last().map_or(start, |a| a.text_range().start());
+            let at = Span::new(self.cx.file, TextRange::new(from, end));
+            self.error(messages::MISPLACED_PACKAGE_TOKEN, at, &[]);
+            return true;
+        }
+        let mut failed = false;
+        let mut kept: Vec<Type> = Vec::new();
+        'next: for (i, (t, c)) in node.types().zip(comps).enumerate() {
+            let at = crate::sealed::type_ref_span(self.cx.file, &t);
+            let interface = c.class_id().is_some_and(|c| self.types().is_interface(c));
+            let key = match c {
+                Type::Error => None,
+                _ if crate::enter::mentions_unresolved_class(self.model(), c) => None,
+                Type::Primitive(_) if i == 0 => Some(em::BASE_TYPE_IN_INTERSECTION_CAST),
+                Type::Array(_) if i == 0 => Some(em::ARRAY_IN_INTERSECTION_CAST),
+                _ if i > 0 && !interface => Some(em::BOUND_MUST_BE_AN_INTERFACE),
+                _ if kept.contains(c) => Some(em::DUPLICATE_IN_INTERSECTION_CAST),
+                _ => {
+                    for prior in &mut kept {
+                        if !prior
+                            .class_id()
+                            .is_some_and(|c| self.types().is_interface(c))
+                        {
+                            continue;
+                        }
+                        let inherits = |t: &Type, s: &Type| {
+                            let found = s.class_id().and_then(|s| self.types().as_super(t, s));
+                            found.as_ref() == Some(s)
+                        };
+                        if inherits(c, prior) {
+                            *prior = c.clone();
+                            continue 'next;
+                        }
+                        if inherits(prior, c) {
+                            continue 'next;
+                        }
+                    }
+                    kept.push(c.clone());
+                    continue;
+                }
+            };
+            failed = true;
+            if let Some(key) = key {
+                let shown = self.ecj_cast_name(c);
+                self.error(key, at, &[shown]);
+            }
+        }
+        if !failed && !self.speculative {
+            let mut range = crate::unused::trimmed_range(node.syntax());
+            let generic = node.types().next().is_some_and(
+                |t| matches!(t, ast::Type::ClassType(t) if t.type_arguments().is_some()),
+            );
+            if !generic && let Some(last) = node.types().last() {
+                let end = crate::sealed::type_ref_span(self.cx.file, &last)
+                    .range
+                    .end();
+                range = TextRange::new(range.start(), end);
+            }
+            let at = Span::new(self.cx.file, range);
+            let found = self.cx.ecj_cast_collision(&kept, at);
+            failed = found.is_some();
+            self.diags.extend(found);
+        }
+        failed
+    }
+
     fn cast_expr(&mut self, c: &ast::CastExpr) -> Expr {
         let node = c.syntax();
         let pos = start(node);
@@ -8540,6 +8614,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                     let _ = self.collect_type_annos(node, &t, &c);
                     comps.push(c);
+                }
+                if self.syms().ecj && self.ecj_check_cast_bounds(it, &comps) {
+                    self.expr(&inner);
+                    return Expr::error(pos);
                 }
                 if !self.syms().ecj
                     && let Some(target) = self.check_cast_bounds(it, &comps)
