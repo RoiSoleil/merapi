@@ -2392,6 +2392,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         }
         match &e.kind {
             ExprKind::Not(inner) => self.gen_cond(inner).negate(),
+            ExprKind::CondAnd(lhs, rhs) if self.decides(lhs, true) => self.gen_cond(rhs),
+            ExprKind::CondOr(lhs, rhs) if self.decides(lhs, false) => self.gen_cond(rhs),
             ExprKind::CondAnd(a, b) => {
                 let l = self.gen_cond(a);
                 if l.is_false() {
@@ -3393,6 +3395,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 let vt = self.vt(&e.ty);
                 self.op(arith(*op, *operand), 2, Some(vt));
             }
+            ExprKind::CondAnd(lhs, rhs) if self.decides(lhs, true) => self.gen_expr(rhs),
+            ExprKind::CondOr(lhs, rhs) if self.decides(lhs, false) => self.gen_expr(rhs),
             ExprKind::Not(_)
             | ExprKind::CondAnd(..)
             | ExprKind::CondOr(..)
@@ -3644,6 +3648,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             false => (otherwise, then),
         };
         (!self.opts.ecj && self.refs.prunes_expr(cond, dropped)).then_some(kept)
+    }
+
+    fn decides(&self, lhs: &Expr, value: bool) -> bool {
+        !self.opts.ecj && lhs.constant.as_ref().and_then(Const::as_bool) == Some(value)
     }
 
     fn kept_pos(&self, e: &Expr) -> TextSize {

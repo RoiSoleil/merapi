@@ -1381,7 +1381,11 @@ impl Rewriter<'_> {
             && value == short
             && null_value.is_none()
             && contains_lambda(rhs);
-        if plain || !dead_lambda && !(self.lambdas_before_lower && self.in_lambda > 0) {
+        let kept_reference =
+            value != short && null_value.is_none() && !this_field && names_constant(lhs);
+        if !kept_reference
+            && (plain || !dead_lambda && !(self.lambdas_before_lower && self.in_lambda > 0))
+        {
             let live = if value == short { lhs } else { rhs };
             return Some(std::mem::replace(
                 live,
@@ -2218,6 +2222,19 @@ impl Rewriter<'_> {
 }
 
 type CtorParams = Vec<(usize, Option<LocalId>, Vec<(u32, LocalId, LocalId)>)>;
+
+fn names_constant(e: &Expr) -> bool {
+    if matches!(
+        e.kind,
+        ExprKind::StaticField { .. } | ExprKind::Field { .. }
+    ) && e.constant.is_some()
+    {
+        return true;
+    }
+    let mut found = false;
+    e.for_each_child(&mut |c| found |= names_constant(c));
+    found
+}
 
 fn coerced_constant(e: &Expr) -> Option<Const> {
     match (&e.constant, &e.kind) {
