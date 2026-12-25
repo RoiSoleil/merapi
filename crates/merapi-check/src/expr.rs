@@ -4074,6 +4074,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 &[owner, desc],
             );
         }
+        if self.syms().ecj {
+            self.ecj_unlikely_argument(&cand, &site_ty, &args, args_node.as_ref());
+            self.ecj_unused_type_arguments(&cand, Some(&site_ty), node);
+        }
         let call_at = self.span_at(pos, node);
         self.check_call_args(
             &cand,
@@ -7939,6 +7943,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if !ecj_args_bail {
                     self.check_deprecated_cand(&cand, at);
                     if self.syms().ecj {
+                        if let Some(made) = arg_list.as_ref().and_then(|l| l.syntax().parent()) {
+                            self.ecj_unused_type_arguments(&cand, Some(&created), &made);
+                        }
                         let made = arg_list.as_ref().and_then(|l| l.syntax().parent());
                         let ranges = made.map_or([Some(at.range), None], |made| {
                             crate::ecj_deprecation::created_ranges(&made)

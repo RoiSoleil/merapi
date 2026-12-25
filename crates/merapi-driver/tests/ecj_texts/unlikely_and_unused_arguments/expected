@@ -1,0 +1,133 @@
+true
+----------
+1. INFO in Ul.java (at line 3)
+	boolean r = k.equals(j) | "a".equals(1) | o.equals(j) | j.equals(null) | l.equals(s) | ar.equals(j) | j.equals(2L) | Objects.equals(k, j) | Objects.equals(k, null) | t.equals(j) | c.equals(j);
+	                     ^
+Unlikely argument type for equals(): Integer seems to be unrelated to StringBuilder
+----------
+2. INFO in Ul.java (at line 3)
+	boolean r = k.equals(j) | "a".equals(1) | o.equals(j) | j.equals(null) | l.equals(s) | ar.equals(j) | j.equals(2L) | Objects.equals(k, j) | Objects.equals(k, null) | t.equals(j) | c.equals(j);
+	                                     ^
+Unlikely argument type for equals(): int seems to be unrelated to String
+----------
+3. INFO in Ul.java (at line 3)
+	boolean r = k.equals(j) | "a".equals(1) | o.equals(j) | j.equals(null) | l.equals(s) | ar.equals(j) | j.equals(2L) | Objects.equals(k, j) | Objects.equals(k, null) | t.equals(j) | c.equals(j);
+	                                                                                  ^
+Unlikely argument type for equals(): Set<Integer> seems to be unrelated to List<String>
+----------
+4. INFO in Ul.java (at line 3)
+	boolean r = k.equals(j) | "a".equals(1) | o.equals(j) | j.equals(null) | l.equals(s) | ar.equals(j) | j.equals(2L) | Objects.equals(k, j) | Objects.equals(k, null) | t.equals(j) | c.equals(j);
+	                                                                                                 ^
+Unlikely argument type for equals(): Integer seems to be unrelated to int[]
+----------
+5. INFO in Ul.java (at line 3)
+	boolean r = k.equals(j) | "a".equals(1) | o.equals(j) | j.equals(null) | l.equals(s) | ar.equals(j) | j.equals(2L) | Objects.equals(k, j) | Objects.equals(k, null) | t.equals(j) | c.equals(j);
+	                                                                                                               ^^
+Unlikely argument type for equals(): long seems to be unrelated to Integer
+----------
+6. INFO in Ul.java (at line 3)
+	boolean r = k.equals(j) | "a".equals(1) | o.equals(j) | j.equals(null) | l.equals(s) | ar.equals(j) | j.equals(2L) | Objects.equals(k, j) | Objects.equals(k, null) | t.equals(j) | c.equals(j);
+	                                                                                                                                       ^
+Unlikely argument type for equals(): Integer seems to be unrelated to StringBuilder
+----------
+7. WARNING in Ul.java (at line 4)
+	l.contains(1); l.remove(j); l.remove((Object) j); l.indexOf(1); s.removeAll(l); s.contains("a"); s.contains(o); m.get(1); m.containsKey(1); m.containsValue("a"); m.remove(j); new ArrayList<Integer>().contains("x"); l.containsAll(s); l.contains(k.toString());
+	           ^
+Unlikely argument type int for contains(Object) on a Collection<String>
+----------
+8. WARNING in Ul.java (at line 4)
+	l.contains(1); l.remove(j); l.remove((Object) j); l.indexOf(1); s.removeAll(l); s.contains("a"); s.contains(o); m.get(1); m.containsKey(1); m.containsValue("a"); m.remove(j); new ArrayList<Integer>().contains("x"); l.containsAll(s); l.contains(k.toString());
+	                        ^
+Unlikely argument type Integer for remove(Object) on a Collection<String>
+----------
+9. WARNING in Ul.java (at line 4)
+	l.contains(1); l.remove(j); l.remove((Object) j); l.indexOf(1); s.removeAll(l); s.contains("a"); s.contains(o); m.get(1); m.containsKey(1); m.containsValue("a"); m.remove(j); new ArrayList<Integer>().contains("x"); l.containsAll(s); l.contains(k.toString());
+	                                                            ^
+Unlikely argument type int for indexOf(Object) on a List<String>
+----------
+10. WARNING in Ul.java (at line 4)
+	l.contains(1); l.remove(j); l.remove((Object) j); l.indexOf(1); s.removeAll(l); s.contains("a"); s.contains(o); m.get(1); m.containsKey(1); m.containsValue("a"); m.remove(j); new ArrayList<Integer>().contains("x"); l.containsAll(s); l.contains(k.toString());
+	                                                                            ^
+Unlikely argument type List<String> for removeAll(Collection<?>) on a Collection<Integer>
+----------
+11. WARNING in Ul.java (at line 4)
+	l.contains(1); l.remove(j); l.remove((Object) j); l.indexOf(1); s.removeAll(l); s.contains("a"); s.contains(o); m.get(1); m.containsKey(1); m.containsValue("a"); m.remove(j); new ArrayList<Integer>().contains("x"); l.containsAll(s); l.contains(k.toString());
+	                                                                                           ^^^
+Unlikely argument type String for contains(Object) on a Collection<Integer>
+----------
+12. WARNING in Ul.java (at line 4)
+	l.contains(1); l.remove(j); l.remove((Object) j); l.indexOf(1); s.removeAll(l); s.contains("a"); s.contains(o); m.get(1); m.containsKey(1); m.containsValue("a"); m.remove(j); new ArrayList<Integer>().contains("x"); l.containsAll(s); l.contains(k.toString());
+	                                                                                                                      ^
+Unlikely argument type int for get(Object) on a Map<String,Integer>
+----------
+13. WARNING in Ul.java (at line 4)
+	l.contains(1); l.remove(j); l.remove((Object) j); l.indexOf(1); s.removeAll(l); s.contains("a"); s.contains(o); m.get(1); m.containsKey(1); m.containsValue("a"); m.remove(j); new ArrayList<Integer>().contains("x"); l.containsAll(s); l.contains(k.toString());
+	                                                                                                                                        ^
+Unlikely argument type int for containsKey(Object) on a Map<String,Integer>
+----------
+14. WARNING in Ul.java (at line 4)
+	l.contains(1); l.remove(j); l.remove((Object) j); l.indexOf(1); s.removeAll(l); s.contains("a"); s.contains(o); m.get(1); m.containsKey(1); m.containsValue("a"); m.remove(j); new ArrayList<Integer>().contains("x"); l.containsAll(s); l.contains(k.toString());
+	                                                                                                                                                            ^^^
+Unlikely argument type String for containsValue(Object) on a Map<String,Integer>
+----------
+15. WARNING in Ul.java (at line 4)
+	l.contains(1); l.remove(j); l.remove((Object) j); l.indexOf(1); s.removeAll(l); s.contains("a"); s.contains(o); m.get(1); m.containsKey(1); m.containsValue("a"); m.remove(j); new ArrayList<Integer>().contains("x"); l.containsAll(s); l.contains(k.toString());
+	                                                                                                                                                                           ^
+Unlikely argument type Integer for remove(Object) on a Map<String,Integer>
+----------
+16. WARNING in Ul.java (at line 4)
+	l.contains(1); l.remove(j); l.remove((Object) j); l.indexOf(1); s.removeAll(l); s.contains("a"); s.contains(o); m.get(1); m.containsKey(1); m.containsValue("a"); m.remove(j); new ArrayList<Integer>().contains("x"); l.containsAll(s); l.contains(k.toString());
+	                                                                                                                                                                                                                 ^^^
+Unlikely argument type String for contains(Object) on a Collection<Integer>
+----------
+17. WARNING in Ul.java (at line 4)
+	l.contains(1); l.remove(j); l.remove((Object) j); l.indexOf(1); s.removeAll(l); s.contains("a"); s.contains(o); m.get(1); m.containsKey(1); m.containsValue("a"); m.remove(j); new ArrayList<Integer>().contains("x"); l.containsAll(s); l.contains(k.toString());
+	                                                                                                                                                                                                                                     ^
+Unlikely argument type Set<Integer> for containsAll(Collection<?>) on a Collection<String>
+----------
+18. WARNING in Ul.java (at line 5)
+	java.util.function.Predicate<Object> p = l::contains; return r | equals(j) | this.equals(k) | super.equals(k) | E.A.equals(k); }
+	                                     ^
+The value of the local variable p is not used
+----------
+19. INFO in Ul.java (at line 5)
+	java.util.function.Predicate<Object> p = l::contains; return r | equals(j) | this.equals(k) | super.equals(k) | E.A.equals(k); }
+	                                                                        ^
+Unlikely argument type for equals(): Integer seems to be unrelated to Ul<T>
+----------
+20. INFO in Ul.java (at line 5)
+	java.util.function.Predicate<Object> p = l::contains; return r | equals(j) | this.equals(k) | super.equals(k) | E.A.equals(k); }
+	                                                                                         ^
+Unlikely argument type for equals(): StringBuilder seems to be unrelated to Ul<T>
+----------
+21. INFO in Ul.java (at line 5)
+	java.util.function.Predicate<Object> p = l::contains; return r | equals(j) | this.equals(k) | super.equals(k) | E.A.equals(k); }
+	                                                                                                                           ^
+Unlikely argument type for equals(): StringBuilder seems to be unrelated to Ul.E
+----------
+22. WARNING in Ul.java (at line 6)
+	enum E { A } void g() { this.<String>a(null, 1, null, null, null, null, null, null, null); new <Integer>Object(); new <String, Integer>ArrayList<String>(3); Ul.<Object>st(1, "a"); this.<String>gen("a"); new <String>Ul<Integer>() { }; } static void st(int i, String... x) { } <Q> void gen(Q q) { } }
+	                              ^^^^^^
+Unused type arguments for the non generic method a(StringBuilder, Integer, Object, int[], List<String>, Set<Integer>, Map<String,Integer>, Comparable<String>, T) of type Ul<T>; it should not be parameterized with arguments <String>
+----------
+23. WARNING in Ul.java (at line 6)
+	enum E { A } void g() { this.<String>a(null, 1, null, null, null, null, null, null, null); new <Integer>Object(); new <String, Integer>ArrayList<String>(3); Ul.<Object>st(1, "a"); this.<String>gen("a"); new <String>Ul<Integer>() { }; } static void st(int i, String... x) { } <Q> void gen(Q q) { } }
+	                                                                                                ^^^^^^^
+Unused type arguments for the non generic constructor Object() of type Object; it should not be parameterized with arguments <Integer>
+----------
+24. WARNING in Ul.java (at line 6)
+	enum E { A } void g() { this.<String>a(null, 1, null, null, null, null, null, null, null); new <Integer>Object(); new <String, Integer>ArrayList<String>(3); Ul.<Object>st(1, "a"); this.<String>gen("a"); new <String>Ul<Integer>() { }; } static void st(int i, String... x) { } <Q> void gen(Q q) { } }
+	                                                                                                                       ^^^^^^^^^^^^^^^
+Unused type arguments for the non generic constructor ArrayList<String>(int) of type ArrayList<String>; it should not be parameterized with arguments <String, Integer>
+----------
+25. WARNING in Ul.java (at line 6)
+	enum E { A } void g() { this.<String>a(null, 1, null, null, null, null, null, null, null); new <Integer>Object(); new <String, Integer>ArrayList<String>(3); Ul.<Object>st(1, "a"); this.<String>gen("a"); new <String>Ul<Integer>() { }; } static void st(int i, String... x) { } <Q> void gen(Q q) { } }
+	                                                                                                                                                                 ^^^^^^
+Unused type arguments for the non generic method st(int, String...) of type Ul; it should not be parameterized with arguments <Object>
+----------
+26. WARNING in Ul.java (at line 6)
+	enum E { A } void g() { this.<String>a(null, 1, null, null, null, null, null, null, null); new <Integer>Object(); new <String, Integer>ArrayList<String>(3); Ul.<Object>st(1, "a"); this.<String>gen("a"); new <String>Ul<Integer>() { }; } static void st(int i, String... x) { } <Q> void gen(Q q) { } }
+	                                                                                                                                                                                                                ^^^^^^
+Unused type arguments for the non generic constructor Ul<Integer>() of type Ul<Integer>; it should not be parameterized with arguments <String>
+----------
+26 problems (0 errors, 17 warnings, 9 infos)

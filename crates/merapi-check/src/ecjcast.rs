@@ -1,3 +1,4 @@
+use merapi_diag::Diagnostic;
 use merapi_model::{ClassId, MethodId, ModuleId, PrimitiveType, Type, Wildcard};
 use merapi_span::Span;
 use merapi_syntax::SyntaxKind::{self, *};
@@ -1094,14 +1095,149 @@ impl Attr<'_, '_> {
             && suspect == Dangerous::Equals
             && !matches!(expected, Type::Array(_) | Type::Primitive(_))
         {
-            let t1 = self.types().erasure(expected);
-            let t2 = self.types().erasure(check);
             let mut visited = Vec::new();
-            if self.ecj_common_equals(&t1, &t2, &mut visited) {
+            if self.ecj_common_equals(expected, check, &mut visited) {
                 return false;
             }
         }
         dangerous
+    }
+
+    pub(crate) fn ecj_unlikely_argument(
+        &mut self,
+        cand: &Cand,
+        site: &Type,
+        args: &[Expr],
+        nodes: Option<&ast::ArgList>,
+    ) {
+        let checks = &self.cx.sources.options.ecj;
+        if self.speculative || !checks.unlikely_equals && !checks.unlikely_collection {
+            return;
+        }
+        let object = self.syms().object_type();
+        let first = args.first().map(|a| a.ty.clone());
+        let (Some(first), name) = (first, cand.name.as_str()) else {
+            return;
+        };
+        let found = if !cand.is_static() && cand.params.len() == 1 && args.len() == 1 {
+            let declared = cand.method.and_then(|m| self.model().method(m));
+            let param = declared.map_or(&cand.params[0], |m| &m.params[0]).clone();
+            let found = self.ecj_unlikely_check(&first, site, name, &param);
+            found.map(|(s, c, e)| (s, c, e, first, site.clone(), 0))
+        } else {
+            let objects = self.model().class_name(cand.owner).as_str() == "java/util/Objects";
+            let same = cand.params.len() == 2 && cand.params.iter().all(|p| *p == object);
+            (objects && same && name == "equals" && args.len() == 2).then(|| {
+                let second = args[1].ty.clone();
+                (
+                    Dangerous::Equals,
+                    second.clone(),
+                    first.clone(),
+                    second,
+                    first,
+                    1,
+                )
+            })
+        };
+        let Some((suspect, check, expected, argument, receiver, index)) = found else {
+            return;
+        };
+        let null = |t: &Type| matches!(t, Type::Null | Type::Error | Type::Void);
+        if self.ecj_unknown_superclass(&check) || self.ecj_unknown_superclass(&expected) {
+            return;
+        }
+        if null(&check) || null(&expected) || !self.ecj_is_dangerous(suspect, &check, &expected) {
+            return;
+        }
+        let Some(node) = nodes.and_then(|n| n.args().nth(index)) else {
+            return;
+        };
+        let receiver = match suspect {
+            Dangerous::Equals => self.ecj_captured_type(&receiver),
+            Dangerous::ContainsKey | Dangerous::Get | Dangerous::ContainsValue => {
+                let map = self.ecj_well_known("java/util/Map");
+                self.ecj_owner_display(&receiver, map)
+            }
+            Dangerous::IndexOf | Dangerous::LastIndexOf => {
+                let list = self.ecj_well_known("java/util/List");
+                self.ecj_owner_display(&receiver, list)
+            }
+            _ => {
+                let map = self.ecj_well_known("java/util/Map");
+                let of_map = self.types().as_super(&receiver, map).is_some();
+                let all = self.ecj_well_known("java/util/Collection");
+                self.ecj_owner_display(&receiver, if of_map { map } else { all })
+            }
+        };
+        let method = format!("{name}({})", self.ecj_orig_params(cand));
+        let key = match suspect {
+            Dangerous::Equals => crate::ecj_messages::UNLIKELY_EQUALS_ARGUMENT,
+            _ => crate::ecj_messages::UNLIKELY_COLLECTION_ARGUMENT,
+        };
+        let range = crate::unused::trimmed_range(node.syntax());
+        let mut d = Diagnostic::warning(key).at(Span::new(self.cx.file, range));
+        d.args = vec![self.ecj_captured_type(&argument), method, receiver];
+        self.diags.push(d);
+    }
+
+    fn ecj_unknown_superclass(&self, ty: &Type) -> bool {
+        let mut next = ty.class_id();
+        while let Some(class) = next {
+            let Ok(info) = self.model().complete(class) else {
+                return true;
+            };
+            match &info.superclass {
+                Some(Type::Error) => return true,
+                parent => next = parent.as_ref().and_then(|p| p.class_id()),
+            }
+        }
+        false
+    }
+
+    pub(crate) fn ecj_unused_type_arguments(
+        &mut self,
+        cand: &Cand,
+        site: Option<&Type>,
+        node: &SyntaxNode,
+    ) {
+        let mut children = node.children();
+        let Some(list) = children.find_map(ast::TypeArguments::cast) else {
+            return;
+        };
+        let method = cand.method.and_then(|m| self.model().method(m));
+        if self.speculative || method.is_none_or(|m| !m.type_params.is_empty()) {
+            return;
+        }
+        let nodes: Vec<ast::Type> = list.args().collect();
+        let (Some(first), Some(last)) = (nodes.first(), nodes.last()) else {
+            return;
+        };
+        let start = crate::unused::trimmed_range(first.syntax()).start();
+        let end = crate::unused::trimmed_range(last.syntax()).end();
+        let mut ignored = Vec::new();
+        let types = nodes
+            .iter()
+            .map(|n| self.scope.resolve_type(n, &mut ignored));
+        let types: Vec<Type> = types.collect();
+        let types: Vec<String> = types.iter().map(|t| self.ecj_short_type(t)).collect();
+        let owner = match site {
+            Some(site) => self.ecj_owner_display(site, cand.owner),
+            None => self.ecj_short_type(&Type::class(cand.owner)),
+        };
+        let (key, name) = match cand.name.as_str() {
+            "<init>" => (
+                crate::ecj_messages::UNUSED_CONSTRUCTOR_TYPE_ARGUMENTS,
+                owner.clone(),
+            ),
+            name => (
+                crate::ecj_messages::UNUSED_METHOD_TYPE_ARGUMENTS,
+                name.to_string(),
+            ),
+        };
+        let range = merapi_span::TextRange::new(start, end);
+        let mut d = Diagnostic::warning(key).at(Span::new(self.cx.file, range));
+        d.args = vec![name, self.ecj_shown_params(cand), owner, types.join(", ")];
+        self.diags.push(d);
     }
 
     fn ecj_common_equals(&self, t1: &Type, t2: &Type, visited: &mut Vec<ClassId>) -> bool {
@@ -1128,7 +1264,7 @@ impl Attr<'_, '_> {
             .superclass
             .iter()
             .chain(info.interfaces.iter())
-            .map(|s| self.types().erasure(s))
+            .filter_map(|s| self.types().as_super(t1, s.class_id()?))
             .collect();
         supers
             .iter()

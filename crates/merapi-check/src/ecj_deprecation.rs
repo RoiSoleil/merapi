@@ -294,6 +294,17 @@ impl Attr<'_, '_> {
         self.ecj_deprecated(DeprecatedUse::Type, flags, class, shown, (None, 0), range);
     }
 
+    pub(crate) fn ecj_shown_params(&self, cand: &Cand) -> String {
+        let last = cand.params.len().wrapping_sub(1);
+        let params = cand.params.iter().enumerate().map(|(i, p)| match p {
+            Type::Array(e) if cand.varargs && i == last => {
+                format!("{}...", self.ecj_short_type(e))
+            }
+            p => self.ecj_short_type(p),
+        });
+        params.collect::<Vec<_>>().join(", ")
+    }
+
     pub(crate) fn ecj_deprecated_cand(
         &mut self,
         cand: &Cand,
@@ -304,12 +315,7 @@ impl Attr<'_, '_> {
         if !cand.flags.intersects(all) {
             return;
         }
-        let last = cand.params.len().wrapping_sub(1);
-        let params = cand.params.iter().enumerate().map(|(i, p)| match p {
-            Type::Array(e) if cand.varargs && i == last => format!("{}...", self.ecj_short_type(e)),
-            p => self.ecj_short_type(p),
-        });
-        let params = params.collect::<Vec<_>>().join(", ");
+        let params = self.ecj_shown_params(cand);
         let shown = match site {
             Some(site) => self.ecj_owner_display(site, cand.owner),
             None => self.ecj_short_type(&Type::class(cand.owner)),

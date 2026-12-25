@@ -372,6 +372,28 @@ pub const MEMBER_OF_DEPRECATED_TYPE: MessageKey = ecj(
     "W4687",
     "The enclosing type {0} is deprecated, perhaps this member should be marked as deprecated, too?",
 );
+pub const UNLIKELY_EQUALS_ARGUMENT: MessageKey = ecj(
+    "W4688",
+    "Unlikely argument type for equals(): {0} seems to be unrelated to {2}",
+);
+pub const UNLIKELY_COLLECTION_ARGUMENT: MessageKey =
+    ecj("W4689", "Unlikely argument type {0} for {1} on a {2}");
+pub const UNUSED_METHOD_TYPE_ARGUMENTS: MessageKey = ecj(
+    "W4690",
+    "Unused type arguments for the non generic method {0}({1}) of type {2}; it should not be parameterized with arguments <{3}>",
+);
+pub const UNUSED_CONSTRUCTOR_TYPE_ARGUMENTS: MessageKey = ecj(
+    "W4691",
+    "Unused type arguments for the non generic constructor {0}({1}) of type {2}; it should not be parameterized with arguments <{3}>",
+);
+pub const DUPLICATE_FIELD_MODIFIER: MessageKey =
+    ecj("W4692", "Duplicate modifier for the field {0}");
+pub const DUPLICATE_METHOD_MODIFIER: MessageKey =
+    ecj("W4693", "Duplicate modifier for the method {1} in type {0}");
+pub const DUPLICATE_PARAMETER_MODIFIER: MessageKey =
+    ecj("W4694", "Duplicate modifier for parameter {0}");
+pub const DUPLICATE_VARIABLE_MODIFIER: MessageKey =
+    ecj("W4695", "Duplicate modifier for the variable {0}");
 pub const UNHANDLED_WARNING_TOKEN: MessageKey =
     ecj("W4670", "Unsupported @SuppressWarnings(\"{0}\")");
 pub const UNUSED_WARNING_TOKEN: MessageKey = ecj("W4569", "Unnecessary @SuppressWarnings(\"{0}\")");
