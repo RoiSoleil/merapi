@@ -8885,6 +8885,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             .then_some(self.diags.len());
         let v = self.value(&inner);
         if v.is_error() && !self.syms().ecj {
+            self.lint_redundant_cast(&v, &target, &ty, node);
             return Expr::new(ExprKind::Error, target, pos);
         }
         if v.is_error() || matches!(target, Type::Error) {

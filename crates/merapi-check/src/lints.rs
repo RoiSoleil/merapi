@@ -1913,9 +1913,14 @@ impl Attr<'_, '_> {
             Type::Class(c) => c.args.iter().any(|a| matches!(a, Type::Wildcard(_))),
             _ => false,
         };
-        if matches!(found, Type::Error)
-            || captured
-            || !self.types().is_same_type(found, target)
+        let erroneous = |t: &Type| match t {
+            Type::Error => true,
+            Type::Class(c) => crate::enter::is_unresolved_class(self.model(), c.class),
+            _ => false,
+        };
+        if captured
+            || !self.types().is_same_type(found, target) && !erroneous(found)
+            || crate::enter::is_erroneous_type(self.model(), target)
             || clazz
                 .syntax()
                 .descendants()
