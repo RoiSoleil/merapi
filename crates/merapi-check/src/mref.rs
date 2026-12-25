@@ -631,14 +631,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                     return false;
                 }
                 seen_vars.push(*v);
-                match self.types().erasure(t).class_id() {
-                    Some(c) if self.may_contain_bad_class_head(c) => true,
-                    _ => self
-                        .types()
-                        .type_var_bounds(*v)
-                        .iter()
-                        .any(|b| self.may_contain_bad_class_inner(b, seen_vars, seen_caps)),
-                }
+                self.types()
+                    .type_var_bounds(*v)
+                    .iter()
+                    .any(|b| self.may_contain_bad_class_inner(b, seen_vars, seen_caps))
             }
             Type::Wildcard(w) => match &**w {
                 Wildcard::Extends(b) | Wildcard::Super(b) => {

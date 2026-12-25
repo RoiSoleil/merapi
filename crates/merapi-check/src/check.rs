@@ -4015,6 +4015,8 @@ pub fn super_init_calls(
     checker.out
 }
 
+const SHORTEST_CONSTRUCTOR_CALL: u32 = "this()".len() as u32;
+
 struct SuperThisChecker {
     file: merapi_span::FileId,
     out: Vec<Diagnostic>,
@@ -4035,7 +4037,10 @@ impl SuperThisChecker {
         }
         let call = SyntaxKind::from_raw(node.kind().0) == METHOD_CALL;
         node.children().any(|child| match child {
-            rowan::NodeOrToken::Node(n) => Self::may_call_constructor(n, depth + 1),
+            rowan::NodeOrToken::Node(n) => {
+                u32::from(n.text_len()) >= SHORTEST_CONSTRUCTOR_CALL
+                    && Self::may_call_constructor(n, depth + 1)
+            }
             rowan::NodeOrToken::Token(t) => {
                 call && matches!(SyntaxKind::from_raw(t.kind().0), THIS_KW | SUPER_KW)
             }
