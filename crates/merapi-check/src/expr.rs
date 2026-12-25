@@ -2235,6 +2235,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let saved = self.missing_lookup.take();
             let before = self.arg_missing;
             let mark = self.erroneous_calls.len();
+            let from = self.diags.len();
             let mut out = self.call_inner(mc);
             if self.erroneous_calls.len() > mark {
                 let range = mc.syntax().text_range();
@@ -2254,12 +2255,75 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.finish_missing_lookup(saved, Some(out.pos), speculative_arg, keep.as_ref());
             }
             self.commit_arg_missing(before, mc.syntax());
+            let silent = match &out.kind {
+                ExprKind::Invoke { args, .. } => args.iter().any(Expr::is_error),
+                _ => out.is_error(),
+            };
+            if silent && !self.speculative && !self.has_errors_since(from) {
+                self.report_missing_in_call(mc);
+            }
             return out;
         }
         let saved = self.ecj_site.take();
         let out = self.call_inner(mc);
         self.ecj_site = saved;
         out
+    }
+
+    fn lambda_parameter_call(receiver: &ast::Expr) -> Option<SyntaxNode> {
+        let ast::Expr::NameExpr(name) = crate::lambda::strip_parens(receiver) else {
+            return None;
+        };
+        let text = name.syntax().text().to_string();
+        let mut lambdas = name.syntax().ancestors().filter_map(ast::LambdaExpr::cast);
+        let lambda = lambdas.find(|l| {
+            let named = |p: &ast::Parameter| p.name().is_some_and(|n| n.text() == text.trim());
+            l.parameters().iter().any(|p| p.ty().is_none() && named(p))
+        })?;
+        let list = lambda.syntax().ancestors().find(|a| a.kind() == ARG_LIST)?;
+        list.parent().filter(|p| p.kind() == METHOD_CALL)
+    }
+
+    #[cold]
+    fn report_missing_in_call(&mut self, mc: &ast::MethodCall) {
+        let (Some(name), Some(receiver)) = (mc.name(), mc.receiver()) else {
+            return;
+        };
+        let mut fork = self.fork();
+        fork.speculative = true;
+        let ty = match fork.call_receiver_qualifier(&receiver) {
+            Resolved::Value(e) => e.ty,
+            Resolved::Type(c) => Type::class(c),
+            _ => return,
+        };
+        let model = self.model();
+        let node = mc.syntax();
+        let site = Self::lambda_parameter_call(&receiver).unwrap_or_else(|| node.clone());
+        let dots = site.children_with_tokens().filter(|e| e.kind() == DOT);
+        let dot = dots.last().map(|d| d.text_range().start());
+        let mut at = self.span_at(dot.unwrap_or(start(&site)), &site);
+        let mut found = match &ty {
+            Type::Class(c) if crate::enter::is_unresolved_class(model, c.class) => {
+                if let ast::Expr::MethodCall(inner) = crate::lambda::strip_parens(&receiver)
+                    && let Some(args) = inner.args()
+                {
+                    at = self.span_at(start(args.syntax()), inner.syntax());
+                }
+                Some(c.class)
+            }
+            _ => crate::enter::missing_class(model, &ty),
+        };
+        if found.is_none()
+            && let Some(site) = self.types().erasure(&ty).class_id()
+        {
+            let (cands, _) = self.method_candidates_shared(&ty, site, name.text(), None);
+            let mut params = cands.iter().flat_map(|c| c.params.iter());
+            found = params.find_map(|p| crate::enter::missing_class(model, p));
+        }
+        if let Some(class) = found.filter(|&c| !self.cx.sources.is_unresolved_name(c)) {
+            let d = crate::enter::missing_class_file(model, class, at);
+            self.diags.push(d);
+        }
     }
 
     #[inline]

@@ -276,6 +276,16 @@ const CALLS_WITH_MISSING_CLASSES: &[&str] = &[
     "Buf b = null; b.write((byte[]) null);",
     "Buf b = null; b.write(new byte[0], 1);",
     "Buf b = null; b.fill(new int[0]);",
+    "Buf.list().stream().map(d -> d.toString()).toList();",
+    "Object o = Buf.list().stream().map(d -> d.toString()).toList();",
+    "Buf.call(\"a\", System.out::println);",
+    "Buf.one().size();",
+    "Object o = Buf.one().size();",
+    "Buf b = new Buf(); b.field.size();",
+    "Buf b = new Buf(); b.self().field.size();",
+    "Object o = new Buf().field.other;",
+    "Object o = new Buf().inner.other;",
+    "new Buf().inner.other();",
 ];
 
 #[test]
@@ -291,7 +301,7 @@ fn calls_with_missing_classes_match_javac() {
         "old/lib/Buf.java",
         r#"package lib; import java.util.*; import java.util.function.*;
 public class Buf {
-public Gone field; public Buf self() { return this; }
+public Gone field; public Gone.In inner; public Buf self() { return this; }
 public Buf write(byte[] b) { return this; } public Buf write(Gone... b) { return this; } public Buf write(byte[] b, int i) { return this; }
 public void fill(int[] a) {} public void fill(Gone[] a) {}
 public static List<Gone> list() { return null; } public static Gone one() { return null; }
@@ -301,7 +311,7 @@ public static void call(Consumer<String> r) {} public static void call(String s,
     write(
         root,
         "old/lib/Gone.java",
-        "package lib; public class Gone { public int size() { return 0; } }",
+        "package lib; public class Gone { public int size() { return 0; } public static class In { } }",
     );
     let sources = ["old/lib/Buf.java", "old/lib/Gone.java"];
     let library = run(
@@ -309,7 +319,9 @@ public static void call(Consumer<String> r) {} public static void call(String s,
         root,
     );
     assert!(library.status.success(), "{}", stderr(&library));
-    std::fs::remove_file(root.join("lib/lib/Gone.class")).unwrap();
+    for missing in ["Gone", "Gone$In"] {
+        std::fs::remove_file(root.join(format!("lib/lib/{missing}.class"))).unwrap();
+    }
     let options = ["-XDrawDiagnostics", "-proc:none", "-cp", "lib", "-d", "out"];
     let errors = |output: &Output| -> Vec<String> {
         let text = stderr(output);

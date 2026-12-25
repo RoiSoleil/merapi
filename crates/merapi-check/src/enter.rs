@@ -515,6 +515,7 @@ pub struct Sources {
     pub(crate) local_children: OnceLock<Vec<Vec<usize>>>,
     pub switch_maps: parking_lot::Mutex<FxHashMap<usize, crate::switchmap::SwitchMaps>>,
     pub uses: parking_lot::Mutex<FxHashSet<crate::unused::Use>>,
+    unresolved_names: parking_lot::Mutex<FxHashSet<ClassId>>,
     pub ecj_diags: parking_lot::Mutex<FxHashMap<(FileId, TextSize, &'static str), Diagnostic>>,
     pub ecj_capture_keys: parking_lot::Mutex<FxHashMap<(usize, u32), FxHashSet<u64>>>,
     pub ecj_indirect: parking_lot::Mutex<EcjIndirect>,
@@ -2258,6 +2259,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         local_children: OnceLock::new(),
         switch_maps: parking_lot::Mutex::new(FxHashMap::default()),
         uses: parking_lot::Mutex::new(FxHashSet::default()),
+        unresolved_names: parking_lot::Mutex::new(FxHashSet::default()),
         ecj_diags: parking_lot::Mutex::new(FxHashMap::default()),
         ecj_capture_keys: parking_lot::Mutex::new(FxHashMap::default()),
         ecj_indirect: parking_lot::Mutex::new(EcjIndirect::default()),
@@ -8907,6 +8909,10 @@ fn has_type_var(ty: &Type) -> bool {
 }
 
 impl Sources {
+    pub(crate) fn is_unresolved_name(&self, class: ClassId) -> bool {
+        self.unresolved_names.lock().contains(&class)
+    }
+
     pub fn enum_constant_body(&self, index: usize) -> bool {
         let class = &self.classes()[index];
         class.kind == NestKind::Anonymous
@@ -12002,7 +12008,10 @@ impl TypeScope<'_> {
             return None;
         }
         let class = self.model.enter_class(file.module, &internal);
-        self.is_unresolved_class(class).then_some(class)
+        self.is_unresolved_class(class).then(|| {
+            self.sources.unresolved_names.lock().insert(class);
+            class
+        })
     }
 
     fn missing_throws_class(&self, name: &str) -> Option<ClassId> {
@@ -12016,7 +12025,10 @@ impl TypeScope<'_> {
             return None;
         }
         let class = self.model.enter_class(file.module, &internal);
-        self.is_unresolved_class(class).then_some(class)
+        self.is_unresolved_class(class).then(|| {
+            self.sources.unresolved_names.lock().insert(class);
+            class
+        })
     }
 
     fn missing_throws_arg(&self, ty: &ast::Type) -> Option<Type> {
@@ -14727,6 +14739,39 @@ pub fn is_erroneous_class(model: &Model, class: ClassId) -> bool {
             model.source(class),
             merapi_model::ClassSource::Platform | merapi_model::ClassSource::Bytes(_)
         ) && model.completion_fails(class))
+}
+
+pub(crate) fn missing_class(model: &Model, t: &Type) -> Option<ClassId> {
+    let mut found = Vec::new();
+    collect_unresolved_classes(model, t, &mut found);
+    found.first().copied()
+}
+
+pub(crate) fn missing_class_file(model: &Model, class: ClassId, at: Span) -> Diagnostic {
+    let name = model.class_name(class);
+    let module = model.class_module(class);
+    let error = |flat: &str| {
+        let full = flat.replace('/', ".");
+        let simple = full.rsplit(['.', '$']).next().unwrap_or(&full).to_string();
+        Diagnostic::error(messages::CANT_ACCESS_MISSING_OUTER)
+            .arg(simple)
+            .arg("")
+            .arg(format!("class file for {full} not found"))
+            .arg(full.replace('$', "."))
+            .arg(format!("(compiler.misc.class.file.not.found: {full})"))
+            .arg(flat.to_string())
+            .arg(flat.to_string())
+            .at(at)
+    };
+    let owners = name
+        .as_str()
+        .match_indices('$')
+        .map(|(i, _)| &name.as_str()[..i]);
+    let missing = owners.filter(|o| !o.is_empty() && !model.class_available(module, o));
+    let mut all = missing.chain([name.as_str()]).map(error);
+    let mut first = all.next().unwrap_or_else(|| error(name.as_str()));
+    first.fallback = all.collect();
+    first
 }
 
 pub fn missing_outer_access(

@@ -2217,6 +2217,15 @@ impl Attr<'_, '_> {
                             return Resolved::Value(fe);
                         }
                         if crate::enter::mentions_unresolved_class(model, &e.ty) {
+                            if !self.syms().ecj
+                                && !e.is_error()
+                                && let Type::Class(c) = &e.ty
+                                && crate::enter::is_unresolved_class(model, c.class)
+                                && !self.cx.sources.is_unresolved_name(c.class)
+                            {
+                                let d = crate::enter::missing_class_file(model, c.class, at);
+                                self.diags.push(d);
+                            }
                             return Resolved::Error;
                         }
                         if self.cx.sources.options.ecj.active {
