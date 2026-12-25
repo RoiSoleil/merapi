@@ -27774,3 +27774,30 @@ fn constructor_calls_after_a_broken_loop_do_not_crash() {
         );
     }
 }
+
+#[test]
+fn deep_erroneous_nesting_ends_quickly() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let types = "A<".repeat(40);
+    let switches = "switch (a) { case A(".repeat(40);
+    for source in [
+        format!("class A {{ {types} int x; }}"),
+        format!("class A {{ {types}B{} x; }}", ">".repeat(40)),
+        format!("class A {{ void m() {{ {switches} }} }}"),
+    ] {
+        let work = tempfile::tempdir().unwrap();
+        std::fs::write(work.path().join("A.java"), source).unwrap();
+        for mode in ["--mode=ecj", "--mode=javac"] {
+            let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+                .current_dir(work.path())
+                .env("JAVA_HOME", &jdk.home)
+                .args([mode, "-d", "none", "A.java"])
+                .output()
+                .unwrap();
+            assert!(matches!(exit_code(&output.status), Some(1 | 255)));
+        }
+    }
+}

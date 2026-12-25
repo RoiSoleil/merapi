@@ -1230,13 +1230,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         if let ast::Expr::SwitchExpr(sw) = &inner
             && self.types().mt.is_some()
         {
-            let v = match self.switch_arg(sw) {
-                Some((v, Some(arg))) => return (v, arg),
-                Some((v, None)) => return (v, ArgType::Standalone(Type::Error)),
-                None => self.expr(e),
+            return match self.switch_arg(sw) {
+                Some((v, Some(arg))) => (v, arg),
+                Some((v, None)) => (v, ArgType::Standalone(Type::Error)),
+                None => {
+                    let pos = crate::attr::start(sw.syntax());
+                    (Expr::error(pos), ArgType::Standalone(Type::Error))
+                }
             };
-            let t = ArgType::Standalone(self.arg_capture(&v));
-            return (v, t);
         }
         if let ast::Expr::ConditionalExpr(c) = &inner
             && self.types().mt.is_some()

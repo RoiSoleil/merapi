@@ -48,6 +48,7 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
     static SUPERTYPE_BASE_PASS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static ECJ_THROWS_ARGS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static ECJ_NAMING_ARGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static ECJ_INVISIBLE_CLASS: std::cell::Cell<Option<ClassId>> = const { std::cell::Cell::new(None) };
 }
 
@@ -13989,15 +13990,20 @@ impl TypeScope<'_> {
             } else if self.sources.options.ecj.active && !*denied && !bad && !missing {
                 let syntax_args: Vec<ast::Type> = args.args().collect();
                 if syntax_args.len() != self.param_count(class) {
-                    let shown = syntax_args
-                        .iter()
-                        .map(|a| {
-                            self.ecj_error_arg_type(a)
-                                .map(|t| self.ecj_arg_name(&t))
-                                .unwrap_or_else(|| a.syntax().text().to_string())
-                        })
-                        .collect::<Vec<_>>()
-                        .join(", ");
+                    let naming = ECJ_NAMING_ARGS.with(|n| n.replace(true));
+                    let shown = match naming {
+                        true => String::new(),
+                        false => syntax_args
+                            .iter()
+                            .map(|a| {
+                                self.ecj_error_arg_type(a)
+                                    .map(|t| self.ecj_arg_name(&t))
+                                    .unwrap_or_else(|| a.syntax().text().to_string())
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    };
+                    ECJ_NAMING_ARGS.with(|n| n.set(naming));
                     self.ecj_diamond_diag(ct, class, &outer, shown, diagnostics);
                 }
             }

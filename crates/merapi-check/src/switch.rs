@@ -166,6 +166,11 @@ fn switch_label_broken(block: &Option<ast::SwitchBlock>) -> bool {
     })
 }
 
+fn may_have_results(switch: &SyntaxNode) -> bool {
+    let mut below = switch.descendants();
+    below.any(|n| matches!(n.kind(), SWITCH_RULE | YIELD_STMT))
+}
+
 impl<'a, 'c> Attr<'a, 'c> {
     pub(crate) fn switch_stmt(&mut self, sw: &ast::SwitchStmt, node: &SyntaxNode) -> StmtKind {
         if self.cx.sources.options.ecj.active && switch_label_broken(&sw.block()) {
@@ -184,6 +189,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         sw: &ast::SwitchExpr,
     ) -> Option<(Expr, Option<ArgType<'c>>)> {
         self.types().mt?;
+        if !may_have_results(sw.syntax()) {
+            return None;
+        }
         let mark = self.diags.len();
         let found = crate::find::mark();
         let (v, args) = self.switch_expr_with(sw, None, Some(Vec::new()));
