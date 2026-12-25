@@ -1153,6 +1153,42 @@ impl Attr<'_, '_> {
         );
     }
 
+    fn inherits_outer_arguments(&self, class: ClassId, node: &SyntaxNode) -> bool {
+        use merapi_model::Nesting;
+        let model = self.model();
+        let outer = |c: ClassId| match model.complete(c).ok()?.nesting {
+            Nesting::Member { outer }
+            | Nesting::Local { enclosing: outer }
+            | Nesting::Anonymous { enclosing: outer } => Some(outer),
+            Nesting::TopLevel => None,
+        };
+        let generic = std::iter::successors(outer(class), |&c| outer(c))
+            .find(|&c| !self.types().type_params(c).is_empty());
+        let qualified_creation = node
+            .parent()
+            .and_then(ast::NewExpr::cast)
+            .is_some_and(|n| n.outer().is_some());
+        let mut qualifier = ast::ClassType::cast(node.clone()).and_then(|t| t.qualifier());
+        while let Some(q) = qualifier {
+            let ty = self
+                .scope
+                .resolve_type(&ast::Type::ClassType(q.clone()), &mut Vec::new());
+            if ty
+                .class_id()
+                .is_some_and(|c| !self.types().type_params(c).is_empty())
+            {
+                return false;
+            }
+            qualifier = q.qualifier();
+        }
+        generic.is_some_and(|generic| {
+            !qualified_creation
+                && std::iter::successors(Some(self.cx.class), |&c| outer(c))
+                    .find_map(|c| self.types().as_super(&self.types().this_type(c), generic))
+                    .is_some_and(|t| matches!(t, Type::Class(c) if !c.args.is_empty()))
+        })
+    }
+
     pub fn check_raw_type(&mut self, ty: &Type, node: &SyntaxNode) {
         fn is_raw(types: &crate::types::Types<'_>, c: &merapi_model::ClassType) -> bool {
             c.args.is_empty()
@@ -1173,6 +1209,10 @@ impl Attr<'_, '_> {
             self.warn("rawtypes", messages::RAW_CLASS_USE, at, &args);
             return;
         }
+        if self.types().type_params(raw).is_empty() && self.inherits_outer_arguments(raw, node) {
+            return;
+        }
+        let ty = &self.types().erasure(ty);
         let this_type = self.types().this_type(raw);
         let (shown, generic) = self.numbered(&[ty.clone(), this_type.clone()], || {
             (
@@ -2025,6 +2065,9 @@ impl Attr<'_, '_> {
                         .map_or_else(|| start(ct.syntax()), |t| t.text_range().start());
                     let at = self.span_at(dot, ct.syntax());
                     self.error(messages::IMPROPERLY_FORMED_TYPE_PARAM_MISSING, at, &[]);
+                    if check_raw {
+                        self.check_raw_type(&self.types().erasure(ty), node.syntax());
+                    }
                     return;
                 }
                 let inner_raw = ct.type_arguments().filter(|_| {
