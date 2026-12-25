@@ -399,12 +399,7 @@ impl Scan {
                 self.clear(open);
             }
         }
-        if kind == CLASS_BODY
-            && node.parent().is_some_and(|p| match self.legacy {
-                true => p.kind() == NEW_EXPR,
-                false => p.kind() != CLASS_DECL && p.kind() != ENUM_CONSTANT,
-            })
-        {
+        if kind == CLASS_BODY && node.parent().is_some_and(|p| p.kind() == NEW_EXPR) {
             let open = self.first(node);
             self.clear(open);
         }
