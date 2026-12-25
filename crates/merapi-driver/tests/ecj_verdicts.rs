@@ -11874,3 +11874,38 @@ void p(Object o) { boolean r = ((Runnable & I3) o) instanceof I2<String>; boolea
         ],
     );
 }
+
+#[test]
+fn misplaced_primitive_types_in_casts_like_ecj() {
+    exact(
+        "25",
+        r#"class C { interface I { } static <X> X id(X x) { return x; }
+void a(Object o) { var v = (Miss & int) o; }
+void c(Object o) { Object v = (int & I) o; }
+void d(Object o) { Object v = (I & int) nope; }
+void e(Object o) { Object v = (I & Miss) o; }
+}
+"#,
+        &[
+            (
+                2,
+                34,
+                r#"& int"#,
+                r#"Syntax error on token(s), misplaced construct(s)"#,
+            ),
+            (
+                3,
+                32,
+                r#"int"#,
+                r#"Base types are not allowed in intersection cast operator"#,
+            ),
+            (
+                4,
+                34,
+                r#"& int"#,
+                r#"Syntax error on token(s), misplaced construct(s)"#,
+            ),
+            (5, 36, r#"Miss"#, r#"Miss cannot be resolved to a type"#),
+        ],
+    );
+}

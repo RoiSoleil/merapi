@@ -8612,19 +8612,23 @@ impl<'a, 'c> Attr<'a, 'c> {
         target
     }
 
+    fn ecj_misplaced_primitive(&mut self, node: &ast::IntersectionType) -> bool {
+        let mut later = node.types().skip(1);
+        let Some(t) = later.find(|t| matches!(t, ast::Type::PrimitiveType(_))) else {
+            return false;
+        };
+        let end = crate::unused::trimmed_range(t.syntax()).end();
+        let start = t.syntax().text_range().start();
+        let tokens = node.syntax().children_with_tokens();
+        let ands = tokens.filter(|e| e.kind() == AMP && e.text_range().start() < start);
+        let from = ands.last().map_or(start, |a| a.text_range().start());
+        let at = Span::new(self.cx.file, TextRange::new(from, end));
+        self.error(messages::MISPLACED_PACKAGE_TOKEN, at, &[]);
+        true
+    }
+
     fn ecj_check_cast_bounds(&mut self, node: &ast::IntersectionType, comps: &[Type]) -> bool {
         use crate::ecj_messages as em;
-        let mut later = node.types().zip(comps).skip(1);
-        if let Some((t, _)) = later.find(|(_, c)| c.is_primitive()) {
-            let end = crate::unused::trimmed_range(t.syntax()).end();
-            let start = t.syntax().text_range().start();
-            let tokens = node.syntax().children_with_tokens();
-            let ands = tokens.filter(|e| e.kind() == AMP && e.text_range().start() < start);
-            let from = ands.last().map_or(start, |a| a.text_range().start());
-            let at = Span::new(self.cx.file, TextRange::new(from, end));
-            self.error(messages::MISPLACED_PACKAGE_TOKEN, at, &[]);
-            return true;
-        }
         let mut failed = false;
         let mut kept: Vec<Type> = Vec::new();
         'next: for (i, (t, c)) in node.types().zip(comps).enumerate() {
@@ -8695,6 +8699,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         let (target, components) = match &ty {
             ast::Type::IntersectionType(it) => {
                 let mut comps = Vec::new();
+                if self.syms().ecj && self.ecj_misplaced_primitive(it) {
+                    let mark = self.diags.len();
+                    self.expr(&inner);
+                    self.diags.truncate(mark);
+                    return Expr::error(pos);
+                }
                 for t in it.types() {
                     let c = self.resolve_type_node(&t);
                     if self.syms().ecj {
