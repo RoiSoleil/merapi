@@ -1163,6 +1163,7 @@ errors/restricted-names-release8
 errors/restricted-record-starts-release8
 errors/restricted-resource-release9
 errors/restricted-type-names
+errors/return-outside-method
 errors/returns
 errors/safe-varargs-placement
 errors/same-erasure-methods

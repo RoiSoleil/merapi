@@ -3473,6 +3473,7 @@ fn unlikely_argument(d: &Diagnostic) -> bool {
 
 fn ecj_flow_error(d: &Diagnostic) -> bool {
     d.key == merapi_check::messages::CANT_ASSIGN_FINAL_FIELD
+        || d.key == merapi_check::messages::RETURN_OUTSIDE_METHOD
         || d.key == merapi_check::messages::ECJ_COMPACT_FINAL_FIELD_ASSIGNMENT
         || d.key == merapi_check::messages::CANT_ASSIGN_FINAL
         || d.key == merapi_check::ecj_messages::MISSING_ENCLOSING_INSTANCE

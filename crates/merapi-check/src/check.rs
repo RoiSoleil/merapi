@@ -3679,6 +3679,11 @@ impl<'a> ClassCx<'a> {
                 if !ecj_iface_abstract
                     && (f.contains(Flags::DEFAULT)
                         || !f.intersects(Flags(Flags::ABSTRACT.0 | Flags::NATIVE.0)))
+                    && (!self.sources.options.ecj.active
+                        || member
+                            .syntax()
+                            .children_with_tokens()
+                            .any(|c| c.kind() == merapi_syntax::SyntaxKind::SEMICOLON))
                 {
                     let m = Meth {
                         owner: self.class,

@@ -1638,9 +1638,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.lambda.is_some() {
             return self.lambda_return_stmt(r, node);
         }
-        let ret = self.ret.clone();
         let at = self.span_at(start(node), node);
         let ecj = self.cx.sources.options.ecj.active;
+        let ret = match &self.ret {
+            None if ecj && r.expr().is_some() => Some(Type::Void),
+            ret => ret.clone(),
+        };
         if self.compact_at.is_some() && ecj {
             self.diags
                 .push(Diagnostic::error(messages::ECJ_COMPACT_CONSTRUCTOR_RETURN).at(at));
@@ -1700,11 +1703,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 StmtKind::Return(None)
             }
             (_, None) => {
-                self.error(
-                    merapi_diag::messages::NOT_IMPLEMENTED,
-                    at,
-                    &["return in initializers".to_string()],
-                );
+                self.error(messages::RETURN_OUTSIDE_METHOD, at, &[]);
                 StmtKind::Return(None)
             }
         }

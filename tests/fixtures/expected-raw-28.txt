@@ -1214,6 +1214,7 @@ errors/restricted-record-starts-release16
 errors/restricted-record-starts-release8
 errors/restricted-resource-release9
 errors/restricted-type-names
+errors/return-outside-method
 errors/safe-varargs-placement
 errors/same-erasure-methods
 errors/sealed-errors

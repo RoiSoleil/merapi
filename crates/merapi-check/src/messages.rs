@@ -2611,6 +2611,14 @@ pub const CONTINUE_OUTSIDE_SWITCH_EXPRESSION: MessageKey = MessageKey {
     raw: "compiler.err.continue.outside.switch.expression",
 };
 
+pub const RETURN_OUTSIDE_METHOD: MessageKey = MessageKey {
+    code: "M2722",
+    merapi: "return outside method",
+    javac: "return outside method",
+    ecj: "Cannot return from within an initializer",
+    raw: "compiler.err.ret.outside.meth",
+};
+
 pub const RETURN_OUTSIDE_SWITCH_EXPRESSION: MessageKey = MessageKey {
     code: "M2312",
     merapi: "attempt to return out of a switch expression",

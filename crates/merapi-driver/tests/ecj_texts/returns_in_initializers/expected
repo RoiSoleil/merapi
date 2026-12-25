@@ -1,0 +1,13 @@
+false
+----------
+1. ERROR in Rk.java (at line 3)
+	{ return foo(1); }
+	         ^^^
+The method foo(String) in the type Rk is not applicable for the arguments (int)
+----------
+2. ERROR in Rk.java (at line 4)
+	{ return 1; }
+	  ^^^^^^^^^
+Void methods cannot return a value
+----------
+2 problems (2 errors)
