@@ -310,6 +310,7 @@ pub struct FileData {
     pub package: Symbol,
     pub classes: Vec<usize>,
     scope: OnceLock<FileScope>,
+    implicit_class: OnceLock<bool>,
 }
 
 #[derive(Default)]
@@ -481,6 +482,7 @@ pub struct SourceClass {
     constants: OnceLock<Vec<OnceLock<Option<Const>>>>,
     class_vars: OnceLock<Vec<(Symbol, TypeVarId)>>,
     syntax_path: OnceLock<Option<Vec<TextRange>>>,
+    absent_members: parking_lot::RwLock<FxHashSet<Symbol>>,
 }
 
 #[derive(Default)]
@@ -1562,6 +1564,7 @@ impl Discover<'_> {
             constants: OnceLock::new(),
             class_vars: OnceLock::new(),
             syntax_path: OnceLock::new(),
+            absent_members: Default::default(),
         });
         let name_span = decl
             .as_ref()
@@ -2245,6 +2248,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             package: Symbol::intern(&package),
             classes: file_classes,
             scope: OnceLock::new(),
+            implicit_class: OnceLock::new(),
         });
     }
     let sources = Arc::new(Sources {
@@ -2929,6 +2933,12 @@ impl Sources {
 
     pub fn scope_if_resolved(&self, file: usize) -> Option<&FileScope> {
         self.files[file].scope.get()
+    }
+
+    fn has_implicit_class(&self, file: usize, root: &SyntaxNode) -> bool {
+        *self.files[file]
+            .implicit_class
+            .get_or_init(|| is_class_level(root))
     }
 
     pub fn scope(&self, model: &Model, file: usize) -> &FileScope {
@@ -9094,6 +9104,10 @@ pub enum Lookup {
     NotFound,
 }
 
+fn settled_supertypes() -> bool {
+    SUPERS.with(|s| s.borrow().is_empty()) && IMPORTS.with(|s| s.borrow().is_empty())
+}
+
 pub(crate) fn is_class_level(node: &SyntaxNode) -> bool {
     let kind = node.kind();
     if class_decl_kind(kind) {
@@ -9982,12 +9996,14 @@ impl TypeScope<'_> {
                         annotation_static = false;
                     }
                 }
+                COMPILATION_UNIT if !sources.has_implicit_class(self.file_index, &anc) => {}
                 _ if is_class_level(&anc) => {
                     let Some(idx) = sources.class_at(self.file_index, &anc) else {
                         prev = anc;
                         continue;
                     };
                     let class = &sources.classes()[idx];
+                    let failures = merapi_model::transient_failures();
                     let in_base = !matches!(prev.kind(), CLASS_BODY | ENUM_BODY | RECORD_HEADER)
                         && !matches!(anc.kind(), CLASS_BODY | COMPILATION_UNIT);
                     let tyvar = sources
@@ -10008,6 +10024,11 @@ impl TypeScope<'_> {
                     let found = match member {
                         Some(c) => Some(c),
                         None if in_base => None,
+                        None if !self.model.completion_reads_tracked()
+                            && class.absent_members.read().contains(&sym) =>
+                        {
+                            None
+                        }
                         None => match sources.checked_member_type(
                             self.model,
                             class.id,
@@ -10017,7 +10038,16 @@ impl TypeScope<'_> {
                         ) {
                             MemberType::Ambiguous(a, b) => return Lookup::Ambiguous(a, b),
                             MemberType::Found(c) => Some(c),
-                            MemberType::NotFound => None,
+                            MemberType::NotFound => {
+                                if class.kind != NestKind::Anonymous
+                                    && settled_supertypes()
+                                    && merapi_model::transient_failures() == failures
+                                    && !self.model.completion_reads_tracked()
+                                {
+                                    class.absent_members.write().insert(sym);
+                                }
+                                None
+                            }
                         },
                     };
                     if let Some(c) = found {
