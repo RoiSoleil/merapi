@@ -1,0 +1,98 @@
+false
+----------
+1. ERROR in Sd.java (at line 1)
+	class Sd {
+	      ^^
+The type Sd must be an abstract class to define abstract methods
+----------
+2. ERROR in Sd.java (at line 3)
+	void a(int x { int = 1; }
+	           ^
+Syntax error, insert ")" to complete MethodDeclaration
+----------
+3. ERROR in Sd.java (at line 3)
+	void a(int x { int = 1; }
+	               ^^^
+Syntax error, insert ". class" to complete Expression
+----------
+4. ERROR in Sd.java (at line 4)
+	pubic static void b() { }
+	^^^^^
+Syntax error on token "pubic", public expected
+----------
+5. ERROR in Sd.java (at line 5)
+	int c( { return 1; }
+	     ^
+Syntax error, insert ")" to complete MethodDeclaration
+----------
+6. ERROR in Sd.java (at line 6)
+	static { int ; }
+	         ^^^
+Syntax error, insert "VariableDeclarators" to complete LocalVariableDeclaration
+----------
+7. ERROR in Sd.java (at line 7)
+	enum E { A, B; ; int d) { } }
+	                     ^
+Syntax error on token "d", ( expected after this token
+----------
+8. ERROR in Sd.java (at line 8)
+	interface I { default void g() { x y z; } }
+	                                     ^
+Syntax error on token "z", delete this token
+----------
+9. ERROR in Sd.java (at line 9)
+	Sd(int a, ) { super(; }
+	        ^
+Syntax error on token ",", SingleVariableDeclarator expected after this token
+----------
+10. ERROR in Sd.java (at line 9)
+	Sd(int a, ) { super(; }
+	        ^^^
+Syntax error on tokens, delete these tokens
+----------
+11. ERROR in Sd.java (at line 9)
+	Sd(int a, ) { super(; }
+	                   ^
+Syntax error, insert ") ;" to complete BlockStatements
+----------
+12. ERROR in Sd.java (at line 9)
+	Sd(int a, ) { super(; }
+	                   ^
+Syntax error, insert ") ;" to complete BlockStatements
+----------
+13. ERROR in Sd.java (at line 9)
+	Sd(int a, ) { super(; }
+	                      ^
+Syntax error on token "}", delete this token
+----------
+14. ERROR in Sd.java (at line 10)
+	Object o = new Object() { void h() { int = 1; } };
+	                                     ^^^
+Syntax error on token "int", invalid Expression
+----------
+15. ERROR in Sd.java (at line 10)
+	Object o = new Object() { void h() { int = 1; } };
+	                                     ^^^
+Syntax error on token "int", invalid Expression
+----------
+16. ERROR in Sd.java (at line 10)
+	Object o = new Object() { void h() { int = 1; } };
+	                                                 ^
+Syntax error, insert "}" to complete MethodBody
+----------
+17. ERROR in Sd.java (at line 11)
+	abstract void i() { int = 2; }
+	              ^^^
+The abstract method i in type Sd can only be defined by an abstract class
+----------
+18. ERROR in Sd.java (at line 11)
+	abstract void i() { int = 2; }
+	              ^^^
+Abstract methods do not specify a body
+----------
+19. ERROR in Sd.java (at line 14)
+	}
+	^
+Syntax error on token "}", delete this token
+----------
+19 problems (19 errors)

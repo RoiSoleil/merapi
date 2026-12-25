@@ -2,7 +2,9 @@ mod diagnose;
 mod lex;
 mod modifiers;
 mod parse;
+mod recover;
 mod report;
+mod rules;
 mod scan;
 mod tables;
 mod token;
@@ -16,6 +18,7 @@ use scan::Source;
 
 pub use scan::Options;
 
+const UNTYPED: MessageKey = messages::INVALID_METH_DECL_RET_TYPE_REQ;
 const OWN_CHECKS: [MessageKey; 5] = [
     messages::ENUM_CANT_BE_GENERIC,
     messages::ILLEGAL_MODIFIERS,
@@ -58,17 +61,27 @@ pub fn rediagnose(
             .filter(|d| !replaced(d) || !within(d, &found.ignored))
             .collect();
     }
+    let error = |key, start: u32, end: u32| {
+        let range = TextRange::new(start.into(), end.max(start).into());
+        Diagnostic::error(key).at(Span::new(file, range))
+    };
     let mut all: Vec<Diagnostic> = found
         .problems
         .into_iter()
         .map(|p| {
-            let range = TextRange::new(p.start.into(), p.end.max(p.start).into());
-            let mut d = Diagnostic::error(p.key).at(Span::new(file, range));
+            let mut d = error(p.key, p.start, p.end);
             d.args = p.args;
             d
         })
         .collect();
-    all.extend(diagnostics.into_iter().filter(|d| !replaced(d)));
+    let recovered = found.untyped.is_some();
+    all.extend(
+        diagnostics.into_iter().filter(|d| {
+            !replaced(d) && (!recovered || d.key != UNTYPED || within(d, &found.bodies))
+        }),
+    );
+    let untyped = found.untyped.into_iter().flatten();
+    all.extend(untyped.map(|(start, end)| error(UNTYPED, start, end)));
     all.sort_by_key(|d| d.primary.as_ref().map(|l| l.span.range.start()));
     all
 }

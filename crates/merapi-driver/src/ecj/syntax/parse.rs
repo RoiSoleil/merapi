@@ -4,6 +4,7 @@ use super::Problem;
 use super::diagnose::DiagnoseParser;
 use super::lex::{Interval, LexStream};
 use super::modifiers::{bodiless, modifier};
+use super::recover::{Member, Recovery};
 use super::scan::{Running, Scanner, Source, Stack};
 use super::tables::{ACCEPT_ACTION, ERROR_ACTION, NUM_RULES, START_STATE, Tables};
 use super::token::{self as t, Token};
@@ -166,6 +167,8 @@ fn pass(src: &Source, first: Token, start: u32, limit: u32, diet: bool) -> Pass 
 pub struct Found {
     pub problems: Vec<Problem>,
     pub ignored: Vec<(u32, u32)>,
+    pub untyped: Option<Vec<(u32, u32)>>,
+    pub bodies: Vec<(u32, u32)>,
 }
 
 struct Region {
@@ -208,6 +211,8 @@ pub fn unit(src: &Source, max: usize) -> Option<Found> {
     let mut found = Found {
         problems: Vec::new(),
         ignored: Vec::new(),
+        untyped: None,
+        bodies: Vec::new(),
     };
     let whole = pass(src, t::PLUS_PLUS, 0, src.end(), true);
     let bodies = match whole.outcome {
@@ -215,6 +220,7 @@ pub fn unit(src: &Source, max: usize) -> Option<Found> {
         Outcome::Lexical => recovered(src, max, false, &mut found),
         Outcome::Syntax => recovered(src, max, true, &mut found),
     };
+    found.bodies = bodies.iter().map(|b| (b.start, b.end)).collect();
     for body in &bodies {
         match body.ignored {
             true => found.ignored.push((body.start, body.end)),
@@ -225,12 +231,85 @@ pub fn unit(src: &Source, max: usize) -> Option<Found> {
 }
 
 fn recovered(src: &Source, max: usize, syntax: bool, found: &mut Found) -> Vec<Body> {
+    let mut recovery = Recovery::new(src);
+    if !src.options.module {
+        recovery.run();
+    }
+    let interval = |start: i32, end: i32| Interval {
+        start: start.max(0) as u32,
+        end: (end + 1).max(start).max(0) as u32,
+    };
+    let mut untyped = Vec::new();
+    let mut skip = Vec::new();
+    let mut broken = Vec::new();
+    let mut bodies = Vec::new();
+    let mut add = |start: i32, end: i32, end_name: &'static str| {
+        let body = interval(start, end);
+        bodies.push(Body {
+            start: body.start,
+            end: body.end,
+            end_name,
+            ignored: false,
+        });
+        body
+    };
+    for member in recovery.members() {
+        match member {
+            Member::Method(id) => {
+                let m = &recovery.methods[id];
+                if m.untyped {
+                    let header = interval(m.start, m.end);
+                    untyped.push((header.start, header.end));
+                }
+                if m.semicolon {
+                    continue;
+                }
+                if m.end + 1 == m.body_start || m.body_end == m.declared_end {
+                    let whole = interval(m.declared_start, m.declared_end);
+                    skip.push(whole);
+                    broken.push((if m.annotation { t::QUESTION } else { t::DIVIDE }, whole));
+                    if m.constructor {
+                        add(m.body_start, m.body_end, "end of constructor");
+                    }
+                    continue;
+                }
+                let end_name = match m.constructor {
+                    true => "end of constructor",
+                    false => "end of method",
+                };
+                match m.bodiless() {
+                    true => skip.push(interval(m.body_start, m.body_end)),
+                    false => skip.push(add(m.body_start, m.body_end, end_name)),
+                }
+            }
+            Member::Initializer(id) => {
+                let f = &recovery.fields[id];
+                if f.declared_end == f.body_end && f.declared_start != f.declared_end {
+                    let whole = interval(f.declared_start, f.declared_end);
+                    skip.push(whole);
+                    broken.push((t::RIGHT_SHIFT, whole));
+                    add(f.body_start, f.body_end, "end of initializer");
+                    continue;
+                }
+                skip.push(add(f.body_start, f.body_end, "end of initializer"));
+            }
+        }
+    }
+    found.untyped = (!src.options.module).then_some(untyped);
     if syntax {
+        skip.sort_by_key(|i| i.start);
         let region = Region {
             start: 0,
             end: src.end(),
         };
-        found.diagnose(src, t::PLUS_PLUS, region, Vec::new(), max, "end of file");
+        found.diagnose(src, t::PLUS_PLUS, region, skip, max, "end of file");
+        for (first, whole) in broken {
+            let region = Region {
+                start: whole.start,
+                end: whole.end,
+            };
+            found.diagnose(src, first, region, Vec::new(), max, "end of file");
+        }
     }
-    Vec::new()
+    bodies
 }

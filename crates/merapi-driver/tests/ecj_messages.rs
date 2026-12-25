@@ -1702,10 +1702,15 @@ Syntax error on token "}", delete this token
 ----------
 3. ERROR in T.java (at line 1)
 	public class T { void a() { static {} { int y = 2; } public void b() {} }
+	                                                            ^^^^
+Syntax error on token "void", record expected
+----------
+4. ERROR in T.java (at line 1)
+	public class T { void a() { static {} { int y = 2; } public void b() {} }
 	                                                                        ^
 Syntax error, insert "}" to complete ClassBody
 ----------
-3 problems (3 errors)
+4 problems (4 errors)
 "#,
     );
 }
@@ -2691,8 +2696,8 @@ Syntax error on token "}", delete this token
 ----------
 3. ERROR in T.java (at line 1)
 	public class T { class U { void a() { static {} void b() {} }
-	                                                             ^
-Unexpected end of file
+	                                                            ^
+Syntax error, insert "}" to complete ClassBody
 ----------
 3 problems (3 errors)
 "#,
@@ -2721,15 +2726,10 @@ fn closed_method_static_initializer_keeps_legacy_single_delete() {
         r#"----------
 1. ERROR in T.java (at line 1)
 	public class T { void a() { static {} } }
-	                          ^
-Syntax error, insert "}" to complete MethodBody
+	                            ^^^^^^
+Syntax error, insert "enum Identifier" to complete EnumHeader
 ----------
-2. ERROR in T.java (at line 1)
-	public class T { void a() { static {} } }
-	                                        ^
-Syntax error on token "}", delete this token
-----------
-2 problems (2 errors)
+1 problem (1 error)
 "#,
     );
     ecj_exact(
@@ -2737,13 +2737,13 @@ Syntax error on token "}", delete this token
         r#"----------
 1. ERROR in T.java (at line 1)
 	public class T { void a() { static { int x = 1; } } }
-	                          ^
-Syntax error, insert "}" to complete MethodBody
+	                            ^^^^^^
+Syntax error, insert "enum Identifier" to complete EnumHeaderName
 ----------
 2. ERROR in T.java (at line 1)
 	public class T { void a() { static { int x = 1; } } }
-	                                                    ^
-Syntax error on token "}", delete this token
+	                            ^^^^^^
+Syntax error, insert "EnumBody" to complete BlockStatements
 ----------
 2 problems (2 errors)
 "#,

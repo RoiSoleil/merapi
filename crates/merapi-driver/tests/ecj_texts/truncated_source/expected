@@ -1,0 +1,83 @@
+false
+----------
+1. ERROR in Su.java (at line 2)
+	import java.util.List
+	                 ^^^^
+Syntax error on token "List", ; expected after this token
+----------
+2. ERROR in Su.java (at line 3)
+	class Su<T extends Comparable<T T>> extends Object {
+	                                ^
+Syntax error on token "T", delete this token
+----------
+3. ERROR in Su.java (at line 3)
+	class Su<T extends Comparable<T T>> extends Object {
+	                                            ^^^^^^
+Syntax error on token "Object", { expected after this token
+----------
+4. ERROR in Su.java (at line 4)
+	@Deprecated(since = ) void a() { }
+	            ^^^^^
+Syntax error, insert ")" to complete SingleMemberAnnotation
+----------
+5. ERROR in Su.java (at line 4)
+	@Deprecated(since = ) void a() { }
+	            ^^^^^
+Syntax error, insert "enum Identifier" to complete EnumHeaderName
+----------
+6. ERROR in Su.java (at line 4)
+	@Deprecated(since = ) void a() { }
+	            ^^^^^
+Syntax error, insert "EnumBody" to complete EnumDeclaration
+----------
+7. ERROR in Su.java (at line 4)
+	@Deprecated(since = ) void a() { }
+	            ^^^^^
+Syntax error, insert "}" to complete Block
+----------
+8. ERROR in Su.java (at line 4)
+	@Deprecated(since = ) void a() { }
+	            ^^^^^
+Syntax error, insert ")" to complete SingleMemberAnnotation
+----------
+9. ERROR in Su.java (at line 4)
+	@Deprecated(since = ) void a() { }
+	            ^^^^^
+Syntax error, insert "enum Identifier" to complete EnumHeaderName
+----------
+10. ERROR in Su.java (at line 4)
+	@Deprecated(since = ) void a() { }
+	            ^^^^^
+Syntax error, insert "EnumBody" to complete BlockStatements
+----------
+11. ERROR in Su.java (at line 5)
+	record R(int x, int) { R { x = ; } }
+	                ^^^
+Syntax error, insert "... VariableDeclaratorId" to complete SingleVariableDeclarator
+----------
+12. ERROR in Su.java (at line 5)
+	record R(int x, int) { R { x = ; } }
+	                             ^
+Syntax error on token "=", Expression expected
+----------
+13. ERROR in Su.java (at line 5)
+	record R(int x, int) { R { x = ; } }
+	                                   ^
+Syntax error, insert "}" to complete ClassBody
+----------
+14. ERROR in Su.java (at line 6)
+	void last() { if (true) {
+	                        ^
+Syntax error, insert "}" to complete Statement
+----------
+15. ERROR in Su.java (at line 6)
+	void last() { if (true) {
+	                        ^
+Syntax error, insert "else Statement" to complete BlockStatements
+----------
+16. ERROR in Su.java (at line 6)
+	void last() { if (true) {
+	                        ^
+Syntax error, insert "}" to complete MethodBody
+----------
+16 problems (16 errors)

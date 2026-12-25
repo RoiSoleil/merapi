@@ -18,11 +18,19 @@ pub struct Options {
 
 #[derive(Clone, Copy)]
 struct Raw {
+    comments: u32,
     kind: Token,
     word: Token,
     start: u32,
     end: u32,
     bad: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Comment {
+    pub start: u32,
+    pub end: u32,
+    pub line: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -39,6 +47,7 @@ pub enum Goal {
 pub struct Source<'a> {
     pub text: &'a str,
     raws: Vec<Raw>,
+    comments: Vec<Comment>,
     newlines: Vec<u32>,
     pub options: Options,
     pub tables: &'static Tables,
@@ -233,6 +242,7 @@ impl<'a> Source<'a> {
         errors.sort();
         let mut errors = errors.into_iter().peekable();
         let mut raws: Vec<Raw> = Vec::with_capacity(lexed.len());
+        let mut comments: Vec<Comment> = Vec::new();
         for i in 0..lexed.len() {
             let kind = lexed.kind(i);
             let range = lexed.text_range(i);
@@ -240,6 +250,13 @@ impl<'a> Source<'a> {
             let mut bad = false;
             while let Some(at) = errors.next_if(|&at| at < end) {
                 bad |= at >= start;
+            }
+            if kind.is_comment() {
+                comments.push(Comment {
+                    start,
+                    end,
+                    line: matches!(kind, K::LINE_COMMENT | K::DOC_LINE_COMMENT),
+                });
             }
             if kind == K::EOF || kind.is_trivia() && !bad {
                 continue;
@@ -256,6 +273,7 @@ impl<'a> Source<'a> {
             if kind == K::ERROR_TOKEN && lexed.text(i) == ".." {
                 for at in [start, start + 1] {
                     raws.push(Raw {
+                        comments: comments.len() as u32,
                         kind: t::DOT,
                         word: t::NONE,
                         start: at,
@@ -274,6 +292,7 @@ impl<'a> Source<'a> {
                     continue;
                 }
                 raws.push(Raw {
+                    comments: comments.len() as u32,
                     kind: t::EQUAL,
                     word: t::NONE,
                     start: start + 1,
@@ -283,6 +302,7 @@ impl<'a> Source<'a> {
                 continue;
             }
             raws.push(Raw {
+                comments: comments.len() as u32,
                 kind: found,
                 word: own,
                 start,
@@ -304,6 +324,7 @@ impl<'a> Source<'a> {
         Source {
             text,
             raws,
+            comments,
             newlines: newlines.map(|(i, _)| i as u32).collect(),
             options,
             tables: tables(),
@@ -327,6 +348,10 @@ impl<'a> Source<'a> {
 
     pub fn line(&self, pos: u32) -> usize {
         self.newlines.partition_point(|&n| n < pos)
+    }
+
+    pub fn newline(&self, line: usize) -> Option<u32> {
+        self.newlines.get(line).copied()
     }
 
     fn index(&self, pos: u32) -> usize {
@@ -479,6 +504,7 @@ pub struct Scanner<'s> {
     context: Context,
     pub diet: bool,
     pub jumped: Option<(u32, u32)>,
+    floor: u32,
 }
 
 impl<'s> Scanner<'s> {
@@ -498,6 +524,7 @@ impl<'s> Scanner<'s> {
             context: Context::Unset,
             diet: false,
             jumped: None,
+            floor: 0,
         };
         scanner.reset(start, limit);
         scanner
@@ -535,6 +562,33 @@ impl<'s> Scanner<'s> {
                 _ => {}
             }
         }
+    }
+
+    pub fn seek(&mut self, pos: u32) {
+        self.next = self.src.index(pos);
+        self.current = self.next;
+        self.start = pos;
+        self.end = pos;
+        self.floor = pos;
+    }
+
+    pub fn forget(&mut self) {
+        self.look_back = [t::NONE; 2];
+    }
+
+    pub fn without_context(&mut self) {
+        self.context = Context::Unset;
+    }
+
+    pub fn comments(&self) -> &'s [Comment] {
+        let raws = &self.src.raws;
+        let from = match self.current {
+            0 => 0,
+            current => raws.get(current - 1).map_or(0, |r| r.comments as usize),
+        };
+        let to = raws.get(self.current).map(|r| r.comments as usize);
+        let all = &self.src.comments[from..to.unwrap_or(self.src.comments.len())];
+        &all[all.partition_point(|c| c.start < self.floor)..]
     }
 
     fn fork(&self, next: usize) -> Scanner<'s> {
