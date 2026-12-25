@@ -2522,7 +2522,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 c
             }
             ExprKind::RefCompare { equal, lhs, rhs } => {
-                if null_literal(rhs) {
+                if compared_null(rhs) || self.opts.ecj && null_literal(rhs) {
                     self.gen_expr(lhs);
                     Cond::new(CondOp::Op(if *equal {
                         Opcode::Ifnull
@@ -4509,6 +4509,23 @@ fn local_insn(kind: LocalKind, store: bool, index: u16) -> Insn {
             wide: false,
         }
     }
+}
+
+fn compared_null(e: &Expr) -> bool {
+    let mut kept = e;
+    while let ExprKind::Conditional {
+        cond,
+        then,
+        otherwise,
+    } = &kept.kind
+    {
+        kept = match cond.constant.as_ref().and_then(Const::as_bool) {
+            Some(true) => then,
+            Some(false) => otherwise,
+            None => return false,
+        };
+    }
+    !kept.literal && null_literal(e)
 }
 
 fn null_literal(e: &Expr) -> bool {

@@ -1221,7 +1221,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             ast::Expr::ParenExpr(p) => match p.expr() {
                 Some(inner) => {
                     let mut v = self.expr(&inner);
-                    v.literal = v.is_retyped();
+                    v.literal = v.is_retyped() || matches!(v.kind, ExprKind::Null);
                     if let ExprKind::StringConcat(parts) = &mut v.kind {
                         if let Some(first) = parts.first_mut() {
                             first.literal = false;
@@ -1305,7 +1305,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.syms().string_type(),
                 pos,
             ),
-            LiteralValue::Null => Expr::new(ExprKind::Null, Type::Null, pos),
+            LiteralValue::Null => return Expr::new(ExprKind::Null, Type::Null, pos),
             LiteralValue::Invalid => Expr::error(pos),
         };
         e.literal = true;
