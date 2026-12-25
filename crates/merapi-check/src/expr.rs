@@ -8576,7 +8576,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 {
                     let mut v = v;
                     v.ty = target;
-                    v.literal = false;
+                    v.forget_literal();
                     self.upcast_pos.insert(v.pos, pos);
                     if !constant {
                         v.annos.extend(cast_annos.iter().cloned());

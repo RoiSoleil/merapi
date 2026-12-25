@@ -1474,8 +1474,10 @@ impl Rewriter<'_> {
         }
     }
 
-    fn branch_cond(&self, cond: &mut Expr) -> Option<bool> {
-        if let Some(value) = self.null_exp_value(cond) {
+    fn branch_cond(&self, cond: &mut Expr, has_class: impl Fn(bool) -> bool) -> Option<bool> {
+        if let Some(value) = self.null_exp_value(cond)
+            && !(self.guard_dead_classes && has_class(!value))
+        {
             cond.constant = Some(Const::Int(value as i32));
         }
         cond.constant.as_ref().and_then(Const::as_bool)
@@ -2128,7 +2130,18 @@ impl Rewriter<'_> {
                 otherwise,
             } => {
                 self.expr(ctx, cond);
-                let branched = self.branch_cond(cond);
+                let branched = self.branch_cond(cond, |side| {
+                    let dropped: &Expr = if side { then } else { otherwise };
+                    self.class_defs().class_def_in_expr(dropped)
+                });
+                if let Some(value) = branched
+                    && e.constant.is_none()
+                {
+                    let kept = if value { &mut *then } else { &mut *otherwise };
+                    if kept.constant.is_some() {
+                        kept.forget_literal();
+                    }
+                }
                 let skip_then = self.branch_expr(ctx, then, branched == Some(false), true);
                 let skip_else = self.branch_expr(ctx, otherwise, branched == Some(true), true);
                 let foldable = match &e.ty {
@@ -2216,7 +2229,13 @@ impl Rewriter<'_> {
                 otherwise,
             } => {
                 self.expr(ctx, cond);
-                let branched = self.branch_cond(cond);
+                let branched = self.branch_cond(cond, |side| {
+                    let dropped: Option<&Stmt> = match side {
+                        true => Some(then),
+                        false => otherwise.as_deref(),
+                    };
+                    dropped.is_some_and(|d| self.class_defs().class_def_in_stmt(d))
+                });
                 self.branch_stmt(ctx, then, branched == Some(false));
                 if let Some(o) = otherwise {
                     self.branch_stmt(ctx, o, branched == Some(true));

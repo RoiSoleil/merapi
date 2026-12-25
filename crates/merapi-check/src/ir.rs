@@ -546,6 +546,17 @@ impl Expr {
         matches!(self.kind, ExprKind::CheckCast(_)) && self.literal
     }
 
+    pub fn forget_literal(&mut self) {
+        self.literal = false;
+        if let ExprKind::Conditional {
+            then, otherwise, ..
+        } = &mut self.kind
+        {
+            then.forget_literal();
+            otherwise.forget_literal();
+        }
+    }
+
     pub fn string_literal(&self) -> Option<&Arc<[u16]>> {
         match (&self.kind, &self.constant) {
             (ExprKind::Const, Some(Const::String(s))) if self.literal => Some(s),
@@ -606,6 +617,18 @@ pub fn ref_exp_value(equal: bool, lhs: &Expr, rhs: &Expr) -> Option<bool> {
 }
 
 fn exp_value_is_null(equal: bool, t: &Expr) -> Option<bool> {
+    if let ExprKind::Conditional {
+        cond,
+        then,
+        otherwise,
+    } = &t.kind
+        && let Some(value) = cond.constant.as_ref().and_then(Const::as_bool)
+    {
+        let kept = if value { then } else { otherwise };
+        if kept.ty == t.ty {
+            return exp_value_is_null(equal, kept);
+        }
+    }
     if matches!(t.ty, Type::Null) {
         return Some(equal);
     }
