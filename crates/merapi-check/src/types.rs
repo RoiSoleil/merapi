@@ -958,7 +958,7 @@ impl<'a> Types<'a> {
             merapi_diag::names::mark_class(
                 &mut out,
                 class.index(),
-                merapi_diag::names::Form::Simple,
+                merapi_diag::names::Form::Display,
             );
             out
         } else {

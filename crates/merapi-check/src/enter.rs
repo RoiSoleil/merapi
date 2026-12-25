@@ -1381,6 +1381,10 @@ impl Discover<'_> {
             return self.javac_symbol_name(k);
         }
         let class = &self.classes[k];
+        if class.kind == NestKind::Anonymous {
+            let name = self.pending[k].internal.replace('/', ".");
+            return format!("<anonymous {name}>");
+        }
         let outer = class.outer.and_then(|o| o.checked_sub(self.base));
         match outer.filter(|_| class.has_outer_this) {
             Some(o) => format!("{}.{}", self.javac_inner_name(o), class.simple_name),
@@ -1606,10 +1610,17 @@ impl Discover<'_> {
                         .arg(if self.ecj {
                             simple.clone()
                         } else {
-                            self.javac_symbol_name(current)
+                            let name = self.classes[current].simple_name;
+                            let same = |c: &SourceClass| {
+                                c.kind == NestKind::Member
+                                    && c.simple_name == name
+                                    && c.outer == self.classes[current].outer
+                            };
+                            let first = self.classes.iter().position(same);
+                            self.javac_inner_name(first.unwrap_or(current))
                         })
                         .arg(type_kind_name(self.classes[o].node.kind))
-                        .arg(self.javac_symbol_name(o))
+                        .arg(self.javac_inner_name(o))
                 }
                 None => Diagnostic::error(messages::DUPLICATE_CLASS).arg(if self.ecj {
                     simple.clone()
@@ -1646,7 +1657,7 @@ impl Discover<'_> {
                 let (kind, location) = match owner {
                     Some(k) => (
                         type_kind_name(self.classes[k].node.kind),
-                        self.javac_symbol_name(k),
+                        self.javac_inner_name(k),
                     ),
                     None => {
                         let full = self.javac_symbol_name(o);
@@ -3996,7 +4007,7 @@ impl Sources {
                         Some(r) => (class.simple_name.to_string(), Span::new(fid, r)),
                         None => {
                             let pos = self.class_pos(i);
-                            (full.replace('/', "."), span(fid, pos, pos))
+                            (self.class_symbol(model, class.id), span(fid, pos, pos))
                         }
                     };
                     scope.diagnostics.push(
@@ -4844,7 +4855,10 @@ impl Sources {
                             Some(ast::TypeDecl::EnumDecl(_)) => "enum",
                             _ => "class",
                         })
-                        .arg(self.source_class_name(index))
+                        .arg(match self.options.ecj.active {
+                            true => self.source_class_name(index),
+                            false => self.class_symbol(model, class.id),
+                        })
                         .at(token_span(file.file, &tok)),
                 );
             }
@@ -5463,11 +5477,7 @@ impl Sources {
                                first: usize,
                                spans: &mut Vec<Option<Span>>,
                                diagnostics: &mut Vec<Diagnostic>| {
-            let kind = match class.node.kind {
-                _ if class.is_interface => "interface",
-                ENUM_DECL => "enum",
-                _ => "class",
-            };
+            let kind = type_kind_name(class.node.kind);
             let earlier = spans.get_mut(first).and_then(Option::take);
             for at in earlier.into_iter().chain([at]) {
                 diagnostics.push(
