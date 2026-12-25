@@ -282,7 +282,17 @@ pub(crate) fn ecj_instanceof_range(node: &SyntaxNode) -> TextRange {
         }
         outer = parent;
     }
-    crate::unused::trimmed_range(&outer)
+    let range = crate::unused::trimmed_range(&outer);
+    let tested = node.children().filter_map(ast::Type::cast).last();
+    match tested.filter(|_| outer == *node) {
+        Some(ast::Type::ClassType(t)) if t.type_arguments().is_some() => {
+            let args = t.type_arguments().map(|a| a.syntax().text_range());
+            let end = args.map_or(range.end(), |a| a.start());
+            let name = t.name().map(|n| n.text_range().end());
+            TextRange::new(range.start(), name.unwrap_or(end))
+        }
+        _ => range,
+    }
 }
 
 fn bool_ty() -> Type {
@@ -8972,7 +8982,26 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if v.ty.is_primitive() || target.is_primitive() {
             let ecj = self.syms().ecj;
-            if ecj && !self.ecj_primitive_route(&v.ty, &target) {
+            let boxed = match v.ty {
+                Type::Primitive(p) if ecj && self.cx.sources.options.source >= 16 => {
+                    Some(self.syms().boxed(p))
+                }
+                _ => None,
+            };
+            let boxed = boxed.filter(|_| {
+                target.is_reference()
+                    && !crate::enter::mentions_unresolved_class(self.model(), &target)
+                    && !self.types().is_reifiable(&target)
+            });
+            if let Some(boxed) = &boxed
+                && !self.types().is_subtype(boxed, &target)
+            {
+                let at = self.span_of(e.syntax());
+                let args = [self.display(&v.ty), self.display(&target)];
+                self.error(messages::UNSAFE_CAST, at, &args);
+                return Expr::new(ExprKind::Error, bool_ty(), pos);
+            }
+            if ecj && boxed.is_none() && !self.ecj_primitive_route(&v.ty, &target) {
                 let at = Span::new(self.cx.file, ecj_instanceof_range(node));
                 let args = [
                     self.ecj_operand_display(&v.ty, e.syntax()),
@@ -8997,7 +9026,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.error(messages::INCOMPATIBLE_TYPES, at, &args);
                 return Expr::new(ExprKind::Error, bool_ty(), pos);
             }
-            if !self.cx.preview {
+            if !self.cx.preview && boxed.is_none() {
                 return Expr::new(ExprKind::Error, bool_ty(), pos);
             }
             let pos = v.start();

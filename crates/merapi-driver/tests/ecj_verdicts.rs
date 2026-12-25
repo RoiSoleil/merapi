@@ -11095,3 +11095,666 @@ class C { void t(Object v, K1 k, A1 a, K2 k2) {
         ],
     );
 }
+
+#[test]
+fn primitive_instanceof_generic_types_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*;
+class V { <T, N extends Number, Q extends Comparable<Integer>, S extends Comparable<String>> void t(int i, long l, boolean b, char c, T t, byte y) {
+boolean x1 = i instanceof Comparable<Integer>;
+boolean x2 = i instanceof Comparable<String>;
+boolean x3 = i instanceof Comparable<?>;
+boolean x4 = i instanceof Comparable<? extends Number>;
+boolean x5 = i instanceof Comparable<Long>;
+boolean x6 = i instanceof Comparable;
+boolean x7 = i instanceof Integer;
+boolean x8 = i instanceof Long;
+boolean x9 = i instanceof Boolean;
+boolean x10 = i instanceof Character;
+boolean x11 = i instanceof Number;
+boolean x12 = i instanceof Object;
+boolean x13 = i instanceof java.io.Serializable;
+boolean x14 = i instanceof String;
+boolean x15 = i instanceof CharSequence;
+boolean x16 = i instanceof T;
+boolean x17 = i instanceof N;
+boolean x18 = i instanceof Q;
+boolean x19 = i instanceof S;
+boolean x20 = i instanceof List<String>;
+boolean x21 = i instanceof List<?>;
+boolean x22 = i instanceof int;
+boolean x23 = i instanceof long;
+boolean x24 = i instanceof Runnable;
+boolean x25 = i instanceof Comparable<? super Integer>;
+boolean x26 = i instanceof java.lang.constant.Constable;
+boolean x27 = l instanceof Comparable<Integer>;
+boolean x28 = l instanceof Comparable<String>;
+boolean x29 = l instanceof Comparable<?>;
+boolean x30 = l instanceof Comparable<? extends Number>;
+boolean x31 = l instanceof Comparable<Long>;
+boolean x32 = l instanceof Comparable;
+boolean x33 = l instanceof Integer;
+boolean x34 = l instanceof Long;
+boolean x35 = l instanceof Boolean;
+boolean x36 = l instanceof Character;
+boolean x37 = l instanceof Number;
+boolean x38 = l instanceof Object;
+boolean x39 = l instanceof java.io.Serializable;
+boolean x40 = l instanceof String;
+boolean x41 = l instanceof CharSequence;
+boolean x42 = l instanceof T;
+boolean x43 = l instanceof N;
+boolean x44 = l instanceof Q;
+boolean x45 = l instanceof S;
+boolean x46 = l instanceof List<String>;
+boolean x47 = l instanceof List<?>;
+boolean x48 = l instanceof int;
+boolean x49 = l instanceof long;
+boolean x50 = l instanceof Runnable;
+boolean x51 = l instanceof Comparable<? super Integer>;
+boolean x52 = l instanceof java.lang.constant.Constable;
+boolean x53 = b instanceof Comparable<Integer>;
+boolean x54 = b instanceof Comparable<String>;
+boolean x55 = b instanceof Comparable<?>;
+boolean x56 = b instanceof Comparable<? extends Number>;
+boolean x57 = b instanceof Comparable<Long>;
+boolean x58 = b instanceof Comparable;
+boolean x59 = b instanceof Integer;
+boolean x60 = b instanceof Long;
+boolean x61 = b instanceof Boolean;
+boolean x62 = b instanceof Character;
+boolean x63 = b instanceof Number;
+boolean x64 = b instanceof Object;
+boolean x65 = b instanceof java.io.Serializable;
+boolean x66 = b instanceof String;
+boolean x67 = b instanceof CharSequence;
+boolean x68 = b instanceof T;
+boolean x69 = b instanceof N;
+boolean x70 = b instanceof Q;
+boolean x71 = b instanceof S;
+boolean x72 = b instanceof List<String>;
+boolean x73 = b instanceof List<?>;
+boolean x74 = b instanceof int;
+boolean x75 = b instanceof long;
+boolean x76 = b instanceof Runnable;
+boolean x77 = b instanceof Comparable<? super Integer>;
+boolean x78 = b instanceof java.lang.constant.Constable;
+boolean x79 = c instanceof Comparable<Integer>;
+boolean x80 = c instanceof Comparable<String>;
+boolean x81 = c instanceof Comparable<?>;
+boolean x82 = c instanceof Comparable<? extends Number>;
+boolean x83 = c instanceof Comparable<Long>;
+boolean x84 = c instanceof Comparable;
+boolean x85 = c instanceof Integer;
+boolean x86 = c instanceof Long;
+boolean x87 = c instanceof Boolean;
+boolean x88 = c instanceof Character;
+boolean x89 = c instanceof Number;
+boolean x90 = c instanceof Object;
+boolean x91 = c instanceof java.io.Serializable;
+boolean x92 = c instanceof String;
+boolean x93 = c instanceof CharSequence;
+boolean x94 = c instanceof T;
+boolean x95 = c instanceof N;
+boolean x96 = c instanceof Q;
+boolean x97 = c instanceof S;
+boolean x98 = c instanceof List<String>;
+boolean x99 = c instanceof List<?>;
+boolean x100 = c instanceof int;
+boolean x101 = c instanceof long;
+boolean x102 = c instanceof Runnable;
+boolean x103 = c instanceof Comparable<? super Integer>;
+boolean x104 = c instanceof java.lang.constant.Constable;
+boolean x105 = y instanceof Comparable<Integer>;
+boolean x106 = y instanceof Comparable<String>;
+boolean x107 = y instanceof Comparable<?>;
+boolean x108 = y instanceof Comparable<? extends Number>;
+boolean x109 = y instanceof Comparable<Long>;
+boolean x110 = y instanceof Comparable;
+boolean x111 = y instanceof Integer;
+boolean x112 = y instanceof Long;
+boolean x113 = y instanceof Boolean;
+boolean x114 = y instanceof Character;
+boolean x115 = y instanceof Number;
+boolean x116 = y instanceof Object;
+boolean x117 = y instanceof java.io.Serializable;
+boolean x118 = y instanceof String;
+boolean x119 = y instanceof CharSequence;
+boolean x120 = y instanceof T;
+boolean x121 = y instanceof N;
+boolean x122 = y instanceof Q;
+boolean x123 = y instanceof S;
+boolean x124 = y instanceof List<String>;
+boolean x125 = y instanceof List<?>;
+boolean x126 = y instanceof int;
+boolean x127 = y instanceof long;
+boolean x128 = y instanceof Runnable;
+boolean x129 = y instanceof Comparable<? super Integer>;
+boolean x130 = y instanceof java.lang.constant.Constable;
+} }
+"#,
+        &[
+            (
+                4,
+                14,
+                r#"i"#,
+                r#"Type int cannot be safely cast to Comparable<String>"#,
+            ),
+            (
+                5,
+                14,
+                r#"i instanceof Comparable"#,
+                r#"Incompatible conditional operand types int and Comparable<?>"#,
+            ),
+            (
+                7,
+                14,
+                r#"i"#,
+                r#"Type int cannot be safely cast to Comparable<Long>"#,
+            ),
+            (
+                8,
+                14,
+                r#"i instanceof Comparable"#,
+                r#"Incompatible conditional operand types int and Comparable"#,
+            ),
+            (
+                9,
+                14,
+                r#"i instanceof Integer"#,
+                r#"Incompatible conditional operand types int and Integer"#,
+            ),
+            (
+                10,
+                14,
+                r#"i instanceof Long"#,
+                r#"Incompatible conditional operand types int and Long"#,
+            ),
+            (
+                11,
+                14,
+                r#"i instanceof Boolean"#,
+                r#"Incompatible conditional operand types int and Boolean"#,
+            ),
+            (
+                12,
+                15,
+                r#"i instanceof Character"#,
+                r#"Incompatible conditional operand types int and Character"#,
+            ),
+            (
+                13,
+                15,
+                r#"i instanceof Number"#,
+                r#"Incompatible conditional operand types int and Number"#,
+            ),
+            (
+                14,
+                15,
+                r#"i instanceof Object"#,
+                r#"Incompatible conditional operand types int and Object"#,
+            ),
+            (
+                15,
+                15,
+                r#"i instanceof java.io.Serializable"#,
+                r#"Incompatible conditional operand types int and Serializable"#,
+            ),
+            (
+                16,
+                15,
+                r#"i instanceof String"#,
+                r#"Incompatible conditional operand types int and String"#,
+            ),
+            (
+                17,
+                15,
+                r#"i instanceof CharSequence"#,
+                r#"Incompatible conditional operand types int and CharSequence"#,
+            ),
+            (18, 15, r#"i"#, r#"Type int cannot be safely cast to T"#),
+            (19, 15, r#"i"#, r#"Type int cannot be safely cast to N"#),
+            (20, 15, r#"i"#, r#"Type int cannot be safely cast to Q"#),
+            (21, 15, r#"i"#, r#"Type int cannot be safely cast to S"#),
+            (
+                22,
+                15,
+                r#"i"#,
+                r#"Type int cannot be safely cast to List<String>"#,
+            ),
+            (
+                23,
+                15,
+                r#"i instanceof List"#,
+                r#"Incompatible conditional operand types int and List<?>"#,
+            ),
+            (
+                24,
+                15,
+                r#"i instanceof int"#,
+                r#"Incompatible conditional operand types int and int"#,
+            ),
+            (
+                25,
+                15,
+                r#"i instanceof long"#,
+                r#"Incompatible conditional operand types int and long"#,
+            ),
+            (
+                26,
+                15,
+                r#"i instanceof Runnable"#,
+                r#"Incompatible conditional operand types int and Runnable"#,
+            ),
+            (
+                28,
+                15,
+                r#"i instanceof java.lang.constant.Constable"#,
+                r#"Incompatible conditional operand types int and Constable"#,
+            ),
+            (
+                29,
+                15,
+                r#"l"#,
+                r#"Type long cannot be safely cast to Comparable<Integer>"#,
+            ),
+            (
+                30,
+                15,
+                r#"l"#,
+                r#"Type long cannot be safely cast to Comparable<String>"#,
+            ),
+            (
+                31,
+                15,
+                r#"l instanceof Comparable"#,
+                r#"Incompatible conditional operand types long and Comparable<?>"#,
+            ),
+            (
+                34,
+                15,
+                r#"l instanceof Comparable"#,
+                r#"Incompatible conditional operand types long and Comparable"#,
+            ),
+            (
+                35,
+                15,
+                r#"l instanceof Integer"#,
+                r#"Incompatible conditional operand types long and Integer"#,
+            ),
+            (
+                36,
+                15,
+                r#"l instanceof Long"#,
+                r#"Incompatible conditional operand types long and Long"#,
+            ),
+            (
+                37,
+                15,
+                r#"l instanceof Boolean"#,
+                r#"Incompatible conditional operand types long and Boolean"#,
+            ),
+            (
+                38,
+                15,
+                r#"l instanceof Character"#,
+                r#"Incompatible conditional operand types long and Character"#,
+            ),
+            (
+                39,
+                15,
+                r#"l instanceof Number"#,
+                r#"Incompatible conditional operand types long and Number"#,
+            ),
+            (
+                40,
+                15,
+                r#"l instanceof Object"#,
+                r#"Incompatible conditional operand types long and Object"#,
+            ),
+            (
+                41,
+                15,
+                r#"l instanceof java.io.Serializable"#,
+                r#"Incompatible conditional operand types long and Serializable"#,
+            ),
+            (
+                42,
+                15,
+                r#"l instanceof String"#,
+                r#"Incompatible conditional operand types long and String"#,
+            ),
+            (
+                43,
+                15,
+                r#"l instanceof CharSequence"#,
+                r#"Incompatible conditional operand types long and CharSequence"#,
+            ),
+            (44, 15, r#"l"#, r#"Type long cannot be safely cast to T"#),
+            (45, 15, r#"l"#, r#"Type long cannot be safely cast to N"#),
+            (46, 15, r#"l"#, r#"Type long cannot be safely cast to Q"#),
+            (47, 15, r#"l"#, r#"Type long cannot be safely cast to S"#),
+            (
+                48,
+                15,
+                r#"l"#,
+                r#"Type long cannot be safely cast to List<String>"#,
+            ),
+            (
+                49,
+                15,
+                r#"l instanceof List"#,
+                r#"Incompatible conditional operand types long and List<?>"#,
+            ),
+            (
+                50,
+                15,
+                r#"l instanceof int"#,
+                r#"Incompatible conditional operand types long and int"#,
+            ),
+            (
+                51,
+                15,
+                r#"l instanceof long"#,
+                r#"Incompatible conditional operand types long and long"#,
+            ),
+            (
+                52,
+                15,
+                r#"l instanceof Runnable"#,
+                r#"Incompatible conditional operand types long and Runnable"#,
+            ),
+            (
+                53,
+                15,
+                r#"l"#,
+                r#"Type long cannot be safely cast to Comparable<? super Integer>"#,
+            ),
+            (
+                54,
+                15,
+                r#"l instanceof java.lang.constant.Constable"#,
+                r#"Incompatible conditional operand types long and Constable"#,
+            ),
+            (
+                55,
+                15,
+                r#"b"#,
+                r#"Type boolean cannot be safely cast to Comparable<Integer>"#,
+            ),
+            (
+                56,
+                15,
+                r#"b"#,
+                r#"Type boolean cannot be safely cast to Comparable<String>"#,
+            ),
+            (
+                57,
+                15,
+                r#"b instanceof Comparable"#,
+                r#"Incompatible conditional operand types boolean and Comparable<?>"#,
+            ),
+            (
+                58,
+                15,
+                r#"b"#,
+                r#"Type boolean cannot be safely cast to Comparable<? extends Number>"#,
+            ),
+            (
+                59,
+                15,
+                r#"b"#,
+                r#"Type boolean cannot be safely cast to Comparable<Long>"#,
+            ),
+            (
+                60,
+                15,
+                r#"b instanceof Comparable"#,
+                r#"Incompatible conditional operand types boolean and Comparable"#,
+            ),
+            (
+                61,
+                15,
+                r#"b instanceof Integer"#,
+                r#"Incompatible conditional operand types boolean and Integer"#,
+            ),
+            (
+                62,
+                15,
+                r#"b instanceof Long"#,
+                r#"Incompatible conditional operand types boolean and Long"#,
+            ),
+            (
+                63,
+                15,
+                r#"b instanceof Boolean"#,
+                r#"Incompatible conditional operand types boolean and Boolean"#,
+            ),
+            (
+                64,
+                15,
+                r#"b instanceof Character"#,
+                r#"Incompatible conditional operand types boolean and Character"#,
+            ),
+            (
+                65,
+                15,
+                r#"b instanceof Number"#,
+                r#"Incompatible conditional operand types boolean and Number"#,
+            ),
+            (
+                66,
+                15,
+                r#"b instanceof Object"#,
+                r#"Incompatible conditional operand types boolean and Object"#,
+            ),
+            (
+                67,
+                15,
+                r#"b instanceof java.io.Serializable"#,
+                r#"Incompatible conditional operand types boolean and Serializable"#,
+            ),
+            (
+                68,
+                15,
+                r#"b instanceof String"#,
+                r#"Incompatible conditional operand types boolean and String"#,
+            ),
+            (
+                69,
+                15,
+                r#"b instanceof CharSequence"#,
+                r#"Incompatible conditional operand types boolean and CharSequence"#,
+            ),
+            (70, 15, r#"b"#, r#"Type boolean cannot be safely cast to T"#),
+            (71, 15, r#"b"#, r#"Type boolean cannot be safely cast to N"#),
+            (72, 15, r#"b"#, r#"Type boolean cannot be safely cast to Q"#),
+            (73, 15, r#"b"#, r#"Type boolean cannot be safely cast to S"#),
+            (
+                74,
+                15,
+                r#"b"#,
+                r#"Type boolean cannot be safely cast to List<String>"#,
+            ),
+            (
+                75,
+                15,
+                r#"b instanceof List"#,
+                r#"Incompatible conditional operand types boolean and List<?>"#,
+            ),
+            (
+                76,
+                15,
+                r#"b instanceof int"#,
+                r#"Incompatible conditional operand types boolean and int"#,
+            ),
+            (
+                77,
+                15,
+                r#"b instanceof long"#,
+                r#"Incompatible conditional operand types boolean and long"#,
+            ),
+            (
+                78,
+                15,
+                r#"b instanceof Runnable"#,
+                r#"Incompatible conditional operand types boolean and Runnable"#,
+            ),
+            (
+                79,
+                15,
+                r#"b"#,
+                r#"Type boolean cannot be safely cast to Comparable<? super Integer>"#,
+            ),
+            (
+                80,
+                15,
+                r#"b instanceof java.lang.constant.Constable"#,
+                r#"Incompatible conditional operand types boolean and Constable"#,
+            ),
+            (
+                81,
+                15,
+                r#"c"#,
+                r#"Type char cannot be safely cast to Comparable<Integer>"#,
+            ),
+            (
+                82,
+                15,
+                r#"c"#,
+                r#"Type char cannot be safely cast to Comparable<String>"#,
+            ),
+            (
+                83,
+                15,
+                r#"c instanceof Comparable"#,
+                r#"Incompatible conditional operand types char and Comparable<?>"#,
+            ),
+            (
+                84,
+                15,
+                r#"c"#,
+                r#"Type char cannot be safely cast to Comparable<? extends Number>"#,
+            ),
+            (
+                85,
+                15,
+                r#"c"#,
+                r#"Type char cannot be safely cast to Comparable<Long>"#,
+            ),
+            (
+                86,
+                15,
+                r#"c instanceof Comparable"#,
+                r#"Incompatible conditional operand types char and Comparable"#,
+            ),
+            (
+                87,
+                15,
+                r#"c instanceof Integer"#,
+                r#"Incompatible conditional operand types char and Integer"#,
+            ),
+            (
+                88,
+                15,
+                r#"c instanceof Long"#,
+                r#"Incompatible conditional operand types char and Long"#,
+            ),
+            (
+                89,
+                15,
+                r#"c instanceof Boolean"#,
+                r#"Incompatible conditional operand types char and Boolean"#,
+            ),
+            (
+                90,
+                15,
+                r#"c instanceof Character"#,
+                r#"Incompatible conditional operand types char and Character"#,
+            ),
+            (
+                91,
+                15,
+                r#"c instanceof Number"#,
+                r#"Incompatible conditional operand types char and Number"#,
+            ),
+            (
+                92,
+                15,
+                r#"c instanceof Object"#,
+                r#"Incompatible conditional operand types char and Object"#,
+            ),
+            (
+                93,
+                15,
+                r#"c instanceof java.io.Serializable"#,
+                r#"Incompatible conditional operand types char and Serializable"#,
+            ),
+            (
+                94,
+                15,
+                r#"c instanceof String"#,
+                r#"Incompatible conditional operand types char and String"#,
+            ),
+            (
+                95,
+                15,
+                r#"c instanceof CharSequence"#,
+                r#"Incompatible conditional operand types char and CharSequence"#,
+            ),
+            (96, 15, r#"c"#, r#"Type char cannot be safely cast to T"#),
+            (97, 15, r#"c"#, r#"Type char cannot be safely cast to N"#),
+            (98, 15, r#"c"#, r#"Type char cannot be safely cast to Q"#),
+            (99, 15, r#"c"#, r#"Type char cannot be safely cast to S"#),
+            (
+                100,
+                15,
+                r#"c"#,
+                r#"Type char cannot be safely cast to List<String>"#,
+            ),
+            (
+                101,
+                15,
+                r#"c instanceof List"#,
+                r#"Incompatible conditional operand types char and List<?>"#,
+            ),
+            (
+                102,
+                16,
+                r#"c instanceof int"#,
+                r#"Incompatible conditional operand types char and int"#,
+            ),
+            (
+                103,
+                16,
+                r#"c instanceof long"#,
+                r#"Incompatible conditional operand types char and long"#,
+            ),
+            (
+                104,
+                16,
+                r#"c instanceof Runnable"#,
+                r#"Incompatible conditional operand types char and Runnable"#,
+            ),
+            (
+                105,
+                16,
+                r#"c"#,
+                r#"Type char cannot be safely cast to Comparable<? super Integer>"#,
+            ),
+            (
+                106,
+                16,
+                r#"c instanceof java.lang.constant.Constable"#,
+                r#"Incompatible conditional operand types char and Constable"#,
+            ),
+            (
+                107,
+                16,
+                r#"y"#,
+                r#"Type byte cannot be safely cast to Comparable<Integer>"#,
+            ),
+        ],
+    );
+}
