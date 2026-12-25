@@ -2241,9 +2241,13 @@ impl Rewriter<'_> {
                     self.branch_stmt(ctx, o, branched == Some(true));
                 }
             }
-            StmtKind::While { cond, body, .. } | StmtKind::DoWhile { cond, body, .. } => {
+            StmtKind::While { cond, body, .. } => {
                 self.expr(ctx, cond);
                 self.stmt(ctx, body);
+            }
+            StmtKind::DoWhile { cond, body, .. } => {
+                self.stmt(ctx, body);
+                self.expr(ctx, cond);
             }
             StmtKind::For {
                 init,

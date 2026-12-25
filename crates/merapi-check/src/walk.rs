@@ -212,9 +212,13 @@ impl Stmt {
                     on_stmt(o);
                 }
             }
-            StmtKind::While { cond, body, .. } | StmtKind::DoWhile { body, cond, .. } => {
+            StmtKind::While { cond, body, .. } => {
                 on_expr(cond);
                 on_stmt(body);
+            }
+            StmtKind::DoWhile { body, cond, .. } => {
+                on_stmt(body);
+                on_expr(cond);
             }
             StmtKind::For {
                 init,
@@ -303,9 +307,13 @@ impl Stmt {
                     on_stmt(o);
                 }
             }
-            StmtKind::While { cond, body, .. } | StmtKind::DoWhile { body, cond, .. } => {
+            StmtKind::While { cond, body, .. } => {
                 on_expr(cond);
                 on_stmt(body);
+            }
+            StmtKind::DoWhile { body, cond, .. } => {
+                on_stmt(body);
+                on_expr(cond);
             }
             StmtKind::For {
                 init,
