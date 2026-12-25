@@ -344,6 +344,25 @@ fn sup_ref_span(cx: &ClassCx<'_>, sup: ClassId, fallback: Span) -> Span {
     fallback
 }
 
+fn foreign_permitted(cx: &ClassCx<'_>, sub: ClassId, at: Span) -> Option<Diagnostic> {
+    let model = cx.model;
+    let module = model.class_module(cx.class);
+    let declarer = cx.types.class_display(cx.class);
+    if module == ModuleId::UNNAMED {
+        let foreign = model.class_package(sub) != model.class_package(cx.class);
+        let error = Diagnostic::error(messages::PERMITTED_IN_DIFFERENT_PACKAGE);
+        return foreign.then(|| error.arg(declarer).at(at));
+    }
+    let foreign = model.class_module(sub) != module;
+    let error = Diagnostic::error(messages::PERMITTED_IN_DIFFERENT_MODULE);
+    foreign.then(|| {
+        error
+            .arg(declarer)
+            .arg(model.module_name(module).as_str().to_string())
+            .at(at)
+    })
+}
+
 fn proximity_diagnostic(cx: &ClassCx<'_>, sub: ClassId, at: Span) -> Option<Diagnostic> {
     let model = cx.model;
     if model.class_package(sub) == model.class_package(cx.class) {
@@ -847,7 +866,11 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                 let at = if ecj {
                     type_ref_span(cx.file, &t)
                 } else {
-                    node_span(cx.file, crate::attr::start(t.syntax()), t.syntax())
+                    node_span(
+                        cx.file,
+                        crate::enter::javac_type_pos(t.syntax()),
+                        t.syntax(),
+                    )
                 };
                 if ecj
                     && !arity
@@ -869,6 +892,9 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                     }
                 } else if !arity {
                     seen.push(sub);
+                }
+                if !ecj {
+                    out.extend(foreign_permitted(cx, sub, at));
                 }
                 let direct = model.complete(sub).is_ok_and(|i| {
                     i.superclass

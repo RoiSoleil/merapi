@@ -1987,6 +1987,22 @@ pub const PERMITTED_TYPE_OUTSIDE_OF_PACKAGE: MessageKey = MessageKey {
     raw: "",
 };
 
+pub const PERMITTED_IN_DIFFERENT_PACKAGE: MessageKey = MessageKey {
+    code: "M4102",
+    merapi: "class `{0}` in the unnamed module cannot permit a subclass in a different package",
+    javac: "class {0} in unnamed module cannot extend a sealed class in a different package",
+    ecj: "",
+    raw: "compiler.err.class.in.unnamed.module.cant.extend.sealed.in.diff.package: {0}",
+};
+
+pub const PERMITTED_IN_DIFFERENT_MODULE: MessageKey = MessageKey {
+    code: "M4103",
+    merapi: "class `{0}` in module `{1}` cannot permit a subclass in a different module",
+    javac: "class {0} in module {1} cannot extend a sealed class in a different module",
+    ecj: "",
+    raw: "compiler.err.class.in.module.cant.extend.sealed.in.diff.module: {0}, {1}",
+};
+
 pub const DUPLICATE_PERMITTED_TYPE: MessageKey = MessageKey {
     code: "M2285",
     merapi: "invalid permits clause: {0}",

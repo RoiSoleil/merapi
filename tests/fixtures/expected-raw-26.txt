@@ -1080,6 +1080,7 @@ errors/pattern-binding-clash
 errors/pattern-infer-bounds
 errors/pattern-modifiers
 errors/patterns-attr
+errors/permitted-class-in-other-package
 errors/preview-api-ct-sym
 errors/primitive-patterns
 errors/primitive-patterns-boxes

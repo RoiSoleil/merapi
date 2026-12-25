@@ -1092,6 +1092,7 @@ errors/pattern-infer-bounds
 errors/pattern-modifiers
 errors/patterns-attr
 errors/patterns-flow
+errors/permitted-class-in-other-package
 errors/preview-api-ct-sym
 errors/preview-disabled
 errors/preview-release
