@@ -1,0 +1,68 @@
+false
+----------
+1. ERROR in Dm.java (at line 1)
+	class Dm { final final int A = 1; public static public int f; private private void m(final final int p) { final final int v = 1; } public public Dm() { } static static class In { public public void w() { } final final class K { } } }
+	                           ^
+Duplicate modifier for the field A
+----------
+2. ERROR in Dm.java (at line 1)
+	class Dm { final final int A = 1; public static public int f; private private void m(final final int p) { final final int v = 1; } public public Dm() { } static static class In { public public void w() { } final final class K { } } }
+	                                                           ^
+Duplicate modifier for the field f
+----------
+3. ERROR in Dm.java (at line 1)
+	class Dm { final final int A = 1; public static public int f; private private void m(final final int p) { final final int v = 1; } public public Dm() { } static static class In { public public void w() { } final final class K { } } }
+	                                                                                   ^^^^^^^^^^^^^^^^^^^^
+Duplicate modifier for the method m in type Dm
+----------
+4. ERROR in Dm.java (at line 1)
+	class Dm { final final int A = 1; public static public int f; private private void m(final final int p) { final final int v = 1; } public public Dm() { } static static class In { public public void w() { } final final class K { } } }
+	                                                                                                     ^
+Duplicate modifier for parameter p
+----------
+5. ERROR in Dm.java (at line 1)
+	class Dm { final final int A = 1; public static public int f; private private void m(final final int p) { final final int v = 1; } public public Dm() { } static static class In { public public void w() { } final final class K { } } }
+	                                                                                                                          ^
+Duplicate modifier for parameter v
+----------
+6. ERROR in Dm.java (at line 1)
+	class Dm { final final int A = 1; public static public int f; private private void m(final final int p) { final final int v = 1; } public public Dm() { } static static class In { public public void w() { } final final class K { } } }
+	                                                                                                                                                 ^^^^
+Duplicate modifier for the method Dm in type Dm
+----------
+7. ERROR in Dm.java (at line 1)
+	class Dm { final final int A = 1; public static public int f; private private void m(final final int p) { final final int v = 1; } public public Dm() { } static static class In { public public void w() { } final final class K { } } }
+	                                                                                                                                                                              ^^
+Duplicate modifier for the type In
+----------
+8. ERROR in Dm.java (at line 1)
+	class Dm { final final int A = 1; public static public int f; private private void m(final final int p) { final final int v = 1; } public public Dm() { } static static class In { public public void w() { } final final class K { } } }
+	                                                                                                                                                                                                      ^^^
+Duplicate modifier for the method w in type Dm.In
+----------
+9. ERROR in Dm.java (at line 1)
+	class Dm { final final int A = 1; public static public int f; private private void m(final final int p) { final final int v = 1; } public public Dm() { } static static class In { public public void w() { } final final class K { } } }
+	                                                                                                                                                                                                                                ^
+Duplicate modifier for the type K
+----------
+10. ERROR in Dm.java (at line 2)
+	abstract abstract class Dn2 { protected abstract protected void z(); } interface Do { public public int X = 1; } enum Dp2 { A; private private int y; }
+	                        ^^^
+Duplicate modifier for the type Dn2
+----------
+11. ERROR in Dm.java (at line 2)
+	abstract abstract class Dn2 { protected abstract protected void z(); } interface Do { public public int X = 1; } enum Dp2 { A; private private int y; }
+	                                                                ^^^
+Duplicate modifier for the method z in type Dn2
+----------
+12. ERROR in Dm.java (at line 2)
+	abstract abstract class Dn2 { protected abstract protected void z(); } interface Do { public public int X = 1; } enum Dp2 { A; private private int y; }
+	                                                                                                        ^
+Duplicate modifier for the field X
+----------
+13. ERROR in Dm.java (at line 2)
+	abstract abstract class Dn2 { protected abstract protected void z(); } interface Do { public public int X = 1; } enum Dp2 { A; private private int y; }
+	                                                                                                                                                   ^
+Duplicate modifier for the field y
+----------
+13 problems (13 errors)

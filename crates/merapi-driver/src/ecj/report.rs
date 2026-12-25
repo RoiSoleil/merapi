@@ -352,6 +352,7 @@ impl EcjReport {
         let mut d = d.clone();
         merapi_check::ecj_spans::restricted_type_name(&mut d, self.config.compliance_level(), tree);
         merapi_check::ecj_spans::module_reference(&mut d, tree);
+        merapi_check::ecj_spans::repeated_modifier(&mut d, tree);
         if d.key == merapi_syntax::messages::RESTRICTED_TYPE_NOT_ALLOWED
             && let Some(label) = &d.primary
         {

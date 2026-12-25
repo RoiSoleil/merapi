@@ -4,6 +4,7 @@ use merapi_syntax::SyntaxKind::*;
 use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
 
+use crate::ecj_messages as em;
 use crate::enter::Sources;
 use crate::messages;
 use crate::unused::{statement_range, trimmed_range};
@@ -34,6 +35,68 @@ fn exception_site(root: &SyntaxNode, pos: TextSize) -> Option<TextRange> {
         METHOD_CALL => statement_range(&node),
         _ => trimmed_range(&node),
     })
+}
+
+pub fn repeated_modifier(d: &mut Diagnostic, tree: Option<&rowan::GreenNode>) {
+    if d.key != merapi_syntax::messages::REPEATED_MODIFIER {
+        return;
+    }
+    let (Some(label), Some(tree)) = (&mut d.primary, tree) else {
+        return;
+    };
+    let root = SyntaxNode::new_root(tree.clone());
+    let token = root
+        .token_at_offset(label.span.range.start())
+        .right_biased();
+    let mods = token.and_then(|t| t.parent_ancestors().find(|n| n.kind() == MODIFIERS));
+    let Some(decl) = mods.and_then(|m| m.parent()) else {
+        return;
+    };
+    let class_name = |n: &SyntaxNode| {
+        let mut tokens = n.children_with_tokens().filter_map(|e| e.into_token());
+        tokens.find(|t| t.kind() == IDENT)
+    };
+    let own = class_name(&decl).map(|t| (t.text().to_string(), t.text_range()));
+    let variable = decl.children().find(|n| n.kind() == VARIABLE_DECLARATOR);
+    let variable = variable.and_then(|n| class_name(&n));
+    let variable = variable.map(|t| (t.text().to_string(), t.text_range()));
+    let (key, named, outer) = match decl.kind() {
+        FIELD_DECL => (em::DUPLICATE_FIELD_MODIFIER, variable, None),
+        LOCAL_VAR_DECL => {
+            let around = decl.parent().and_then(|b| b.parent());
+            let body =
+                |n: &SyntaxNode| matches!(n.kind(), METHOD_DECL | CONSTRUCTOR_DECL | LAMBDA_EXPR);
+            let key = match around.as_ref().is_some_and(body) {
+                true => em::DUPLICATE_PARAMETER_MODIFIER,
+                false => em::DUPLICATE_VARIABLE_MODIFIER,
+            };
+            (key, variable, None)
+        }
+        METHOD_DECL | CONSTRUCTOR_DECL => {
+            let classes = decl
+                .ancestors()
+                .filter(|n| crate::enter::class_decl_kind(n.kind()));
+            let mut names: Vec<String> = classes
+                .filter_map(|n| class_name(&n))
+                .map(|t| t.text().to_string())
+                .collect();
+            names.reverse();
+            let named = own.map(|(name, range)| {
+                let list = decl.children().find(|n| n.kind() == PARAMETER_LIST);
+                let end = list.map_or(range.end(), |l| trimmed_range(&l).end());
+                (name, TextRange::new(range.start(), end))
+            });
+            (em::DUPLICATE_METHOD_MODIFIER, named, Some(names.join(".")))
+        }
+        PARAMETER => (em::DUPLICATE_PARAMETER_MODIFIER, own, None),
+        _ => (d.key, own, None),
+    };
+    let Some((name, range)) = named else {
+        return;
+    };
+    label.span.range = range;
+    d.key = key;
+    d.args = outer.into_iter().chain([name]).collect();
 }
 
 pub fn module_reference(d: &mut Diagnostic, tree: Option<&rowan::GreenNode>) {
