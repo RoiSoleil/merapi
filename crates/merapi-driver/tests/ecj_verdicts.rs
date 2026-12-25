@@ -10151,3 +10151,129 @@ class C<T, N extends Number, ZC extends Comparable<ZC>> {
         ],
     );
 }
+
+#[test]
+fn merged_abstract_thrown_types_like_ecj() {
+    exact(
+        "25",
+        r#"import java.io.*; import java.util.*; import java.util.function.*; import java.util.concurrent.Callable;
+interface G1 { <T> T read() throws IOException, InterruptedException; <T> T read(int i); }
+interface G2 { Object read() throws FileNotFoundException, Other; }
+class Other extends Exception { }
+interface GA extends G1, G2 { } interface GB extends G2, G1 { }
+interface P1<X extends Exception> { <T> List<T> all(T t) throws X; void all(String a, int b); }
+interface P2 { <U> Collection<U> all(U t) throws IOException; }
+interface PA extends P1<FileNotFoundException>, P2 { } interface PB<E extends Exception> extends P2, P1<E> { }
+interface Q1 { <X extends Exception> void run(Supplier<X> s) throws X; <X extends Exception> void run(int i); }
+interface Q2 { <Y extends Exception> void run(Supplier<Y> s) throws Y; }
+interface QA extends Q1, Q2 { }
+class Main {
+    void a(GA g) { Object o = g.read(); }
+    void b(GB g) throws FileNotFoundException { Object o = g.read(); }
+    void c(PA p) { List<String> l = p.all("x"); }
+    void d(PB<FileNotFoundException> p) throws FileNotFoundException { Object l = p.all("x"); }
+    void d2(PB<Other> p) { Object l = p.all("x"); }
+    void e(QA q) { q.run(() -> new IOException()); }
+    void f(QA q) throws IOException { q.run(() -> new IOException()); }
+    void g(QA q) { q.run(() -> new RuntimeException()); }
+    <Z extends G1 & G2> void h(Z z) { Object o = z.read(); }
+    <Z extends G1 & G2> void i(Z z) throws FileNotFoundException { Object o = z.read(); }
+    void j(GA g) { Callable<Object> k = g::read; }
+    void k(G1 g) { Object o = g.read(); }
+}
+"#,
+        &[
+            (
+                13,
+                27,
+                r#"g.read()"#,
+                r#"Unhandled exception type FileNotFoundException"#,
+            ),
+            (
+                15,
+                33,
+                r#"p.all("x")"#,
+                r#"Unhandled exception type FileNotFoundException"#,
+            ),
+            (
+                18,
+                16,
+                r#"q.run(() -> new IOException())"#,
+                r#"Unhandled exception type IOException"#,
+            ),
+            (
+                21,
+                46,
+                r#"z.read()"#,
+                r#"Unhandled exception type FileNotFoundException"#,
+            ),
+            (
+                24,
+                27,
+                r#"g.read()"#,
+                r#"Unhandled exception type IOException"#,
+            ),
+            (
+                24,
+                27,
+                r#"g.read()"#,
+                r#"Unhandled exception type InterruptedException"#,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn exceptions_of_merged_generic_methods_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.List;
+class E1 extends Exception { }
+class E2 extends Exception { }
+interface A { void m() throws E1; }
+interface B { void m() throws E2; }
+interface C1 extends A, B { }
+interface Fx<F extends Exception> { void r() throws F; }
+interface D1 { <E extends E1> void m(List<Class<E>> c) throws E; }
+interface D2 { <E extends E1> void m(List<Class<E>> c); }
+interface D extends D1, D2 { }
+interface F1 { <E extends Exception> void m(Class<E> c) throws E1; }
+interface F2 { <E extends Exception> void m(Class<E> c) throws E; }
+interface F extends F1, F2 { }
+interface G1 { <E extends Exception, F extends Exception> void m(Class<E> c, Class<F> d) throws E; }
+interface G2 { <F extends Exception, E extends Exception> void m(Class<F> c, Class<E> d) throws E; }
+interface G extends G1, G2 { }
+class T {
+    static <F extends Exception> void ex(Fx<F> f) throws F { }
+    void a(C1 c) { ex(c::m); }
+    void b(C1 c) { try { ex(c::m); } catch (E1 e) { } }
+    void c(C1 c) { c.m(); }
+    void d(D c, List r) { c.m(r); }
+    void e(F c) { c.m(E1.class); }
+    <Z extends F1 & F2> void f(Z c) { c.m(E1.class); }
+    void g(G c) { c.m(E1.class, E1.class); }
+    <Z extends H1 & H2> void h(Z c) { c.m(RuntimeException.class); }
+    <Z extends H2 & H1> void i(Z c) { c.m(RuntimeException.class); }
+}
+interface N0 { void m() throws E1; }
+interface N1 { void m() throws E1; }
+interface N2 extends N1 { void m(); }
+interface N extends N1, N0, N2 { }
+class U { void a(N n) { n.m(); } }
+interface H1 { <E extends Exception> String m(Class<E> c) throws E; }
+interface H2 { <E extends Exception> Object m(Class<E> c) throws E1, E; }
+"#,
+        &[
+            (19, 16, r#"ex(c::m)"#, r#"Unhandled exception type E1"#),
+            (22, 23, r#"c.m(r)"#, r#"Unhandled exception type E1"#),
+            (23, 15, r#"c.m(E1.class)"#, r#"Unhandled exception type E1"#),
+            (24, 35, r#"c.m(E1.class)"#, r#"Unhandled exception type E1"#),
+            (
+                25,
+                15,
+                r#"c.m(E1.class, E1.class)"#,
+                r#"Unhandled exception type E1"#,
+            ),
+        ],
+    );
+}

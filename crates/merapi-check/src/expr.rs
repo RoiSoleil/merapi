@@ -2524,7 +2524,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     fn add_abstract_bound(
         &self,
         i: usize,
-        mut f: crate::resolve::Cand,
+        f: crate::resolve::Cand,
         cands: &mut [crate::resolve::Cand],
         merges: &mut Vec<(usize, Vec<crate::resolve::Cand>)>,
     ) {
@@ -2537,13 +2537,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         if listed.iter().all(|&o| types.is_subclass(o, f.owner)) {
             return;
         }
-        let thrown = self.intersect_thrown(&cands[i].thrown, &f.thrown);
         if listed.iter().all(|&o| types.is_subclass(f.owner, o)) {
             merges.retain(|(at, _)| *at != i);
-            f.thrown = thrown.into_boxed_slice();
             cands[i] = f;
             return;
         }
+        let thrown = self.merge_thrown(&cands[i], &f);
         match known {
             Some(at) => merges[at].1.push(f),
             None => merges.push((i, vec![f, cands[i].clone()])),
@@ -2564,12 +2563,18 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let merged = mt.merged_abstract(&ids, site);
         let thrown = std::mem::take(&mut cands[i].thrown);
-        let mut list = list.into_iter();
         if let Some(id) = merged {
-            if let Some(found) = list.find(|c| c.method == Some(id)) {
+            if let Some(found) = list.iter().find(|c| c.method == Some(id)) {
+                let mut found = found.clone();
+                found.thrown = self.merge_all_thrown(site, &found, &list);
                 cands[i] = found;
+            } else {
+                cands[i].thrown = thrown;
             }
-        } else if let (Some(mut second), Some(mut first)) = (list.next(), list.next()) {
+            return;
+        }
+        let mut list = list.into_iter();
+        if let (Some(mut second), Some(mut first)) = (list.next(), list.next()) {
             first.unmerged = true;
             second.unmerged = true;
             cands[i] = first;

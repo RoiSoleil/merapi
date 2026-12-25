@@ -2550,7 +2550,7 @@ impl Attr<'_, '_> {
                         } else {
                             map(&info.ret).erasure(model)
                         },
-                        info.throws.iter().map(|t| map(t).erasure(model)).collect(),
+                        info.throws.iter().map(map).collect(),
                     )
                 }
             }
@@ -2841,6 +2841,7 @@ impl Attr<'_, '_> {
         } else {
             rustc_hash::FxHashMap::default()
         };
+        let mut overriders: Vec<(usize, MethodId)> = Vec::new();
         let mut merges: Vec<(usize, Vec<MethodId>)> = Vec::new();
         let lookup = (!site_iface && first_iface < ids.len())
             .then(|| self.interface_lookup(site))
@@ -2943,6 +2944,10 @@ impl Attr<'_, '_> {
                     if diag_active {
                         diag[out_diag[i]] = candidate.clone();
                     }
+                    if info.flags.contains(Flags::ABSTRACT) && merges.iter().any(|(at, _)| *at == i)
+                    {
+                        overriders.push((i, id));
+                    }
                     out[i] = candidate;
                 }
                 if old_over || new_over {
@@ -2958,7 +2963,6 @@ impl Attr<'_, '_> {
                         _ => self.same_declared_erasure(&out[i], &candidate),
                     };
                     if same {
-                        let merged = self.intersect_thrown(&out[i].thrown, &candidate.thrown);
                         let types = self.types();
                         let sub = |a: &[Type], b: &[Type]| {
                             a.len() == b.len()
@@ -2975,7 +2979,13 @@ impl Attr<'_, '_> {
                             }
                             self.more_specific_return(&candidate.ret, &out[i].ret)
                         };
-                        if better && self.accessible(id.class, info.flags, site) {
+                        let wins = better && self.accessible(id.class, info.flags, site);
+                        let merged = if wins {
+                            self.merge_thrown(&candidate, &out[i])
+                        } else {
+                            self.merge_thrown(&out[i], &candidate)
+                        };
+                        if wins {
                             if diag_active {
                                 diag[out_diag[i]] = candidate.clone();
                             }
@@ -3049,8 +3059,6 @@ impl Attr<'_, '_> {
                         }
                         let mut candidate = self.member_cand(site_ty, id.class, info, targs);
                         candidate.method = Some(id);
-                        let merged = self.intersect_thrown(&out[i].thrown, &candidate.thrown);
-                        candidate.thrown = merged.into_boxed_slice();
                         if diag_active {
                             diag[out_diag[i]] = candidate.clone();
                         }
@@ -3065,7 +3073,6 @@ impl Attr<'_, '_> {
                     }
                     let mut candidate = self.member_cand(site_ty, id.class, info, targs);
                     candidate.method = Some(id);
-                    let merged = self.intersect_thrown(&out[i].thrown, &candidate.thrown);
                     let types = self.types();
                     let sub = |a: &[Type], b: &[Type]| {
                         a.len() == b.len() && a.iter().zip(b).all(|(x, y)| types.is_subtype(x, y))
@@ -3077,7 +3084,13 @@ impl Attr<'_, '_> {
                     } else {
                         self.more_specific_return(&candidate.ret, &out[i].ret)
                     };
-                    if better && self.accessible(id.class, info.flags, site) {
+                    let wins = better && self.accessible(id.class, info.flags, site);
+                    let merged = if wins {
+                        self.merge_thrown(&candidate, &out[i])
+                    } else {
+                        self.merge_thrown(&out[i], &candidate)
+                    };
+                    if wins {
                         if diag_active {
                             diag[out_diag[i]] = candidate.clone();
                         }
@@ -3160,7 +3173,9 @@ impl Attr<'_, '_> {
             out.push(cand);
         }
         for (i, list) in merges {
-            self.merge_abstract_candidates(site_ty, targs, i, &list, &mut out);
+            let over = overriders.iter().filter(|(at, _)| *at == i);
+            let over: Vec<MethodId> = over.map(|(_, id)| *id).collect();
+            self.merge_abstract_candidates(site_ty, targs, i, &list, &over, &mut out);
         }
         self.merge_intersection_thrown(site_ty, site, name, &mut out);
         let hidden = hidden_flags.map(|flags| HiddenCands {
@@ -3177,6 +3192,7 @@ impl Attr<'_, '_> {
         targs: Option<&[Type]>,
         i: usize,
         list: &[MethodId],
+        overriders: &[MethodId],
         out: &mut Vec<Cand>,
     ) {
         let Some(mt) = self.types().mt else {
@@ -3188,11 +3204,18 @@ impl Attr<'_, '_> {
             c.method = Some(id);
             Some(c)
         };
+        let throws = list
+            .iter()
+            .any(|&m| self.model().method(m).is_some_and(|m| !m.throws.is_empty()));
         match mt.merged_abstract(list, site_ty) {
-            Some(id) if out[i].method == Some(id) => {}
+            Some(id) if !throws && out[i].method == Some(id) => {}
             Some(id) => {
                 if let Some(mut c) = cand(id) {
-                    c.thrown = std::mem::take(&mut out[i].thrown);
+                    if throws {
+                        let all: Vec<MethodId> = list.iter().chain(overriders).copied().collect();
+                        let all: Vec<Cand> = all.into_iter().filter_map(cand).collect();
+                        c.thrown = self.merge_all_thrown(site_ty, &c, &all);
+                    }
                     out[i] = c;
                 }
             }
@@ -3270,6 +3293,16 @@ impl Attr<'_, '_> {
             _ => return,
         };
         let model = self.model();
+        let named = |t: &Type| {
+            let class = self.types().erasure(t).class_id();
+            class.map_or(Vec::new(), |c| {
+                model.methods_named(c, name).unwrap_or_default().to_vec()
+            })
+        };
+        let all: Vec<MethodId> = match components.len() {
+            0 | 1 => Vec::new(),
+            _ => components.iter().flat_map(named).collect(),
+        };
         for component in components {
             let Some(c) = self.types().erasure(&component).class_id() else {
                 continue;
@@ -3298,13 +3331,16 @@ impl Attr<'_, '_> {
                             .iter()
                             .zip(&erased)
                             .all(|(a, b)| self.types().erasure(a) == *b);
-                    if same {
+                    if same
+                        && !cand.thrown.is_empty()
+                        && !all.iter().any(|&m| self.overrides_abstract(m, id))
+                    {
                         let thrown: Vec<Type> = info
                             .throws
                             .iter()
                             .map(|t| self.types().member_type(&component, id.class, t))
                             .collect();
-                        let merged = self.intersect_thrown(&cand.thrown, &thrown);
+                        let merged = self.merge_thrown_of(cand, &thrown, Some(id));
                         cand.thrown = merged.into_boxed_slice();
                     }
                 }
@@ -3325,6 +3361,88 @@ impl Attr<'_, '_> {
         }
         let (en, eo) = (types.erasure(new), types.erasure(old));
         en != eo && types.is_subtype(&en, &eo)
+    }
+
+    pub(crate) fn merge_thrown(&self, winner: &Cand, other: &Cand) -> Vec<Type> {
+        self.merge_thrown_of(winner, &other.thrown, other.method)
+    }
+
+    pub(crate) fn merge_all_thrown(&self, site: &Type, c: &Cand, all: &[Cand]) -> Box<[Type]> {
+        let ids: Vec<MethodId> = all.iter().filter_map(|c| c.method).collect();
+        let kept: Vec<MethodId> = ids
+            .iter()
+            .filter(|&&id| !ids.iter().any(|&m| self.overrides_abstract(m, id)))
+            .copied()
+            .collect();
+        let chosen = match self.cx.sources.options.ecj.active {
+            true => &ids,
+            false => &kept,
+        };
+        let merged = self
+            .types()
+            .mt
+            .and_then(|mt| mt.merged_abstract(chosen, site));
+        let winner = all.iter().find(|x| merged.is_some() && x.method == merged);
+        let mut out = winner.unwrap_or(c).clone();
+        for other in all {
+            if other.method != out.method && other.method.is_some_and(|id| kept.contains(&id)) {
+                out.thrown = self.merge_thrown(&out, other).into_boxed_slice();
+            }
+        }
+        self.adapted_thrown(&out.thrown, out.method, c.method)
+            .into_owned()
+            .into_boxed_slice()
+    }
+
+    pub(crate) fn overrides_abstract(&self, m: MethodId, other: MethodId) -> bool {
+        m.class != other.class
+            && self.types().is_subclass(m.class, other.class)
+            && self
+                .types()
+                .mt
+                .is_some_and(|mt| mt.overrides(m, other, m.class, false))
+    }
+
+    fn merge_thrown_of(&self, winner: &Cand, thrown: &[Type], from: Option<MethodId>) -> Vec<Type> {
+        let other = self.adapted_thrown(thrown, from, winner.method);
+        let info = winner.method.and_then(|m| self.model().method(m));
+        if self.cx.sources.options.ecj.active
+            && !other.is_empty()
+            && let Some(info) = info.filter(|info| !info.type_params.is_empty())
+        {
+            let open = |t: &Type| crate::generics::mentions(t, &info.type_params);
+            if winner.thrown.iter().chain(other.iter()).any(open) {
+                return winner.thrown.to_vec();
+            }
+        }
+        self.intersect_thrown(&winner.thrown, &other)
+    }
+
+    pub(crate) fn adapted_thrown<'t>(
+        &self,
+        thrown: &'t [Type],
+        from: Option<MethodId>,
+        to: Option<MethodId>,
+    ) -> std::borrow::Cow<'t, [Type]> {
+        let info = |m: Option<MethodId>| {
+            m.filter(|_| from != to)
+                .and_then(|m| self.model().method(m))
+        };
+        let (Some(from), Some(to)) = (info(from), info(to)) else {
+            return thrown.into();
+        };
+        if thrown.is_empty() || from.type_params.is_empty() {
+            return thrown.into();
+        }
+        let types = self.types();
+        if from.type_params.len() != to.type_params.len() {
+            return thrown.iter().map(|t| types.erasure(t)).collect();
+        }
+        let vars: Vec<Type> = to.type_params.iter().map(|&v| Type::TypeVar(v)).collect();
+        thrown
+            .iter()
+            .map(|t| TypeOps::subst(types, t, &from.type_params, &vars))
+            .collect()
     }
 
     pub(crate) fn intersect_thrown(&self, a: &[Type], b: &[Type]) -> Vec<Type> {

@@ -1108,13 +1108,36 @@ impl<'a, 'c> Attr<'a, 'c> {
         call_at: Span,
     ) -> Outcome {
         let mark = self.diags.len();
-        let out = self.resolve_inferred_inner(
+        let mut out = self.resolve_inferred_inner(
             site_ty, cands, cargs, targs, ctx, diamond, name, site_class, at, call_at,
         );
+        if let Outcome::Selected(c, _) = &mut out
+            && c.flags.contains(merapi_model::Flags::ABSTRACT)
+            && !c.thrown.is_empty()
+            && !(c.unchecked_infer && self.cx.sources.options.ecj.active)
+            && let Some(base) = cands.iter().find(|b| b.method == c.method)
+        {
+            c.thrown = self.inherited_thrown(base, &c.thrown);
+        }
         if cfg!(debug_assertions) && matches!(out, Outcome::Failed) {
             self.assert_failure_reported(mark, site_ty, cands, cargs, targs, name);
         }
         out
+    }
+
+    pub(crate) fn inherited_thrown(&self, base: &Cand, inferred: &[Type]) -> Box<[Type]> {
+        let Some(info) = base.method.and_then(|m| self.model().method(m)) else {
+            return inferred.into();
+        };
+        base.thrown
+            .iter()
+            .map(|t| match info.throws.iter().position(|d| d == t) {
+                Some(i) => inferred.get(i).cloned(),
+                None if crate::generics::mentions(t, &info.type_params) => None,
+                None => Some(t.clone()),
+            })
+            .collect::<Option<_>>()
+            .unwrap_or_else(|| inferred.into())
     }
 
     fn assert_failure_reported(
