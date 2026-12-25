@@ -25,6 +25,38 @@ pub struct Compound {
     pub values: Vec<(Symbol, AValue)>,
 }
 
+const WARNING_TOKENS: [&str; 29] = [
+    "all",
+    "boxing",
+    "cast",
+    "deprecation",
+    "dep-ann",
+    "exports",
+    "fallthrough",
+    "finally",
+    "hiding",
+    "incomplete-switch",
+    "javadoc",
+    "module",
+    "nls",
+    "null",
+    "preview",
+    "rawtypes",
+    "resource",
+    "restriction",
+    "removal",
+    "serial",
+    "static-access",
+    "static-method",
+    "synthetic-access",
+    "super",
+    "sync-override",
+    "unused",
+    "unchecked",
+    "unqualified-field-access",
+    "unlikely-arg-type",
+];
+
 pub type TypeAnno = (Compound, Vec<(u8, u8)>, u8, u8);
 pub type PathAnno = (Compound, Vec<(u8, u8)>, u32);
 
@@ -787,7 +819,57 @@ impl Attr<'_, '_> {
                 }
             }
         }
+        if self.syms().ecj
+            && !self.speculative
+            && self.model().class_name(ty).as_str() == "java/lang/SuppressWarnings"
+        {
+            self.ecj_warning_tokens(&assigned, &values);
+        }
         ok.then_some(Compound { ty, values })
+    }
+
+    fn ecj_warning_tokens(
+        &mut self,
+        assigned: &[(Symbol, SyntaxNode)],
+        values: &[(Symbol, AValue)],
+    ) {
+        let (Some((_, node)), Some((_, value))) = (assigned.first(), values.first()) else {
+            return;
+        };
+        let array = node.kind() == ELEMENT_VALUE_ARRAY;
+        let tokens: Vec<(SyntaxNode, &AValue)> = match value {
+            AValue::Array(all) if array => node.children().zip(all).collect(),
+            AValue::Array(all) => all.iter().map(|v| (node.clone(), v)).collect(),
+            one => vec![(node.clone(), one)],
+        };
+        let mut known: Vec<String> = Vec::new();
+        for (node, token) in tokens {
+            let AValue::Const {
+                value: Const::String(units),
+                ..
+            } = token
+            else {
+                continue;
+            };
+            let token = String::from_utf16_lossy(units);
+            let key = if !WARNING_TOKENS.contains(&token.as_str()) {
+                crate::ecj_messages::UNHANDLED_WARNING_TOKEN
+            } else if known.iter().any(|k| *k == token || k == "all") {
+                crate::ecj_messages::UNUSED_WARNING_TOKEN
+            } else {
+                known.push(token);
+                continue;
+            };
+            let at = merapi_span::Span::new(self.cx.file, crate::unused::trimmed_range(&node));
+            let d = Diagnostic::warning(key).arg(token).at(at);
+            let reported = |known: &Diagnostic| {
+                let place = known.primary.as_ref().map(|l| l.span);
+                known.key == key && place == Some(at)
+            };
+            if !self.diags.iter().any(reported) {
+                self.diags.push(d);
+            }
+        }
     }
 
     fn annotation_element(

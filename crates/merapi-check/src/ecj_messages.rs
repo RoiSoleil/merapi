@@ -314,6 +314,8 @@ pub const UNNECESSARY_ELSE: MessageKey = ecj(
     "Statement unnecessarily nested within else clause. The corresponding then clause does not complete normally",
 );
 
+pub const UNHANDLED_WARNING_TOKEN: MessageKey =
+    ecj("W4670", "Unsupported @SuppressWarnings(\"{0}\")");
 pub const UNUSED_WARNING_TOKEN: MessageKey = ecj("W4569", "Unnecessary @SuppressWarnings(\"{0}\")");
 
 pub const PROBLEM_NOT_ANALYSED: MessageKey = ecj(

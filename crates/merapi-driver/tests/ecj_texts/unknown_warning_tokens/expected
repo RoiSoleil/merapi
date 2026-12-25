@@ -1,0 +1,123 @@
+true
+----------
+1. WARNING in Sw.java (at line 2)
+	@SuppressWarnings("GoodTime") class Sw { static final String K = "nope"; static final String U = "unused";
+	                  ^^^^^^^^^^
+Unsupported @SuppressWarnings("GoodTime")
+----------
+2. WARNING in Sw.java (at line 3)
+	@SuppressWarnings({"unused", "a", "unused"}) private int x; @SuppressWarnings({"all", "unused"}) private int y; @SuppressWarnings(K) int z;  @SuppressWarnings({}) int q; @SuppressWarnings({"rawtypes", "unchecked", "synchronization"}) List l;
+	                             ^^^
+Unsupported @SuppressWarnings("a")
+----------
+3. WARNING in Sw.java (at line 3)
+	@SuppressWarnings({"unused", "a", "unused"}) private int x; @SuppressWarnings({"all", "unused"}) private int y; @SuppressWarnings(K) int z;  @SuppressWarnings({}) int q; @SuppressWarnings({"rawtypes", "unchecked", "synchronization"}) List l;
+	                                  ^^^^^^^^
+Unnecessary @SuppressWarnings("unused")
+----------
+4. WARNING in Sw.java (at line 3)
+	@SuppressWarnings({"unused", "a", "unused"}) private int x; @SuppressWarnings({"all", "unused"}) private int y; @SuppressWarnings(K) int z;  @SuppressWarnings({}) int q; @SuppressWarnings({"rawtypes", "unchecked", "synchronization"}) List l;
+	                                                                                                                                  ^
+Unsupported @SuppressWarnings("nope")
+----------
+5. WARNING in Sw.java (at line 3)
+	@SuppressWarnings({"unused", "a", "unused"}) private int x; @SuppressWarnings({"all", "unused"}) private int y; @SuppressWarnings(K) int z;  @SuppressWarnings({}) int q; @SuppressWarnings({"rawtypes", "unchecked", "synchronization"}) List l;
+	                                                                                                                                                                                                         ^^^^^^^^^^^
+Unnecessary @SuppressWarnings("unchecked")
+----------
+6. WARNING in Sw.java (at line 3)
+	@SuppressWarnings({"unused", "a", "unused"}) private int x; @SuppressWarnings({"all", "unused"}) private int y; @SuppressWarnings(K) int z;  @SuppressWarnings({}) int q; @SuppressWarnings({"rawtypes", "unchecked", "synchronization"}) List l;
+	                                                                                                                                                                                                                      ^^^^^^^^^^^^^^^^^
+Unsupported @SuppressWarnings("synchronization")
+----------
+7. WARNING in Sw.java (at line 4)
+	@SuppressWarnings(value = "x" + "y") void m(@SuppressWarnings("p") int a) { @SuppressWarnings("lo") int b = 1; for (@SuppressWarnings("f") int i = 0; i < 1; i++) { } try { } catch (@SuppressWarnings("c") RuntimeException e) { } Runnable r = () -> { @SuppressWarnings("inl") int d = b; }; r.run(); }
+	                          ^^^^^^^^^
+Unsupported @SuppressWarnings("xy")
+----------
+8. WARNING in Sw.java (at line 4)
+	@SuppressWarnings(value = "x" + "y") void m(@SuppressWarnings("p") int a) { @SuppressWarnings("lo") int b = 1; for (@SuppressWarnings("f") int i = 0; i < 1; i++) { } try { } catch (@SuppressWarnings("c") RuntimeException e) { } Runnable r = () -> { @SuppressWarnings("inl") int d = b; }; r.run(); }
+	                                                              ^^^
+Unsupported @SuppressWarnings("p")
+----------
+9. WARNING in Sw.java (at line 4)
+	@SuppressWarnings(value = "x" + "y") void m(@SuppressWarnings("p") int a) { @SuppressWarnings("lo") int b = 1; for (@SuppressWarnings("f") int i = 0; i < 1; i++) { } try { } catch (@SuppressWarnings("c") RuntimeException e) { } Runnable r = () -> { @SuppressWarnings("inl") int d = b; }; r.run(); }
+	                                                                                              ^^^^
+Unsupported @SuppressWarnings("lo")
+----------
+10. WARNING in Sw.java (at line 4)
+	@SuppressWarnings(value = "x" + "y") void m(@SuppressWarnings("p") int a) { @SuppressWarnings("lo") int b = 1; for (@SuppressWarnings("f") int i = 0; i < 1; i++) { } try { } catch (@SuppressWarnings("c") RuntimeException e) { } Runnable r = () -> { @SuppressWarnings("inl") int d = b; }; r.run(); }
+	                                                                                                                                      ^^^
+Unsupported @SuppressWarnings("f")
+----------
+11. WARNING in Sw.java (at line 4)
+	@SuppressWarnings(value = "x" + "y") void m(@SuppressWarnings("p") int a) { @SuppressWarnings("lo") int b = 1; for (@SuppressWarnings("f") int i = 0; i < 1; i++) { } try { } catch (@SuppressWarnings("c") RuntimeException e) { } Runnable r = () -> { @SuppressWarnings("inl") int d = b; }; r.run(); }
+	                                                                                                                                                                                                       ^^^
+Unsupported @SuppressWarnings("c")
+----------
+12. WARNING in Sw.java (at line 4)
+	@SuppressWarnings(value = "x" + "y") void m(@SuppressWarnings("p") int a) { @SuppressWarnings("lo") int b = 1; for (@SuppressWarnings("f") int i = 0; i < 1; i++) { } try { } catch (@SuppressWarnings("c") RuntimeException e) { } Runnable r = () -> { @SuppressWarnings("inl") int d = b; }; r.run(); }
+	                                                                                                                                                                                                                                                                           ^^^^^
+Unsupported @SuppressWarnings("inl")
+----------
+13. WARNING in Sw.java (at line 4)
+	@SuppressWarnings(value = "x" + "y") void m(@SuppressWarnings("p") int a) { @SuppressWarnings("lo") int b = 1; for (@SuppressWarnings("f") int i = 0; i < 1; i++) { } try { } catch (@SuppressWarnings("c") RuntimeException e) { } Runnable r = () -> { @SuppressWarnings("inl") int d = b; }; r.run(); }
+	                                                                                                                                                                                                                                                                                      ^
+The value of the local variable d is not used
+----------
+14. WARNING in Sw.java (at line 5)
+	@SuppressWarnings("ct") Sw() { } record R(@SuppressWarnings("rc") int a) { } enum E { @SuppressWarnings("ec") A } @interface I { @SuppressWarnings("am") int v() default 1; } @SuppressWarnings("in") interface J { }
+	                  ^^^^
+Unsupported @SuppressWarnings("ct")
+----------
+15. WARNING in Sw.java (at line 5)
+	@SuppressWarnings("ct") Sw() { } record R(@SuppressWarnings("rc") int a) { } enum E { @SuppressWarnings("ec") A } @interface I { @SuppressWarnings("am") int v() default 1; } @SuppressWarnings("in") interface J { }
+	                                                            ^^^^
+Unsupported @SuppressWarnings("rc")
+----------
+16. WARNING in Sw.java (at line 5)
+	@SuppressWarnings("ct") Sw() { } record R(@SuppressWarnings("rc") int a) { } enum E { @SuppressWarnings("ec") A } @interface I { @SuppressWarnings("am") int v() default 1; } @SuppressWarnings("in") interface J { }
+	                                                                                                        ^^^^
+Unsupported @SuppressWarnings("ec")
+----------
+17. WARNING in Sw.java (at line 5)
+	@SuppressWarnings("ct") Sw() { } record R(@SuppressWarnings("rc") int a) { } enum E { @SuppressWarnings("ec") A } @interface I { @SuppressWarnings("am") int v() default 1; } @SuppressWarnings("in") interface J { }
+	                                                                                                                                                   ^^^^
+Unsupported @SuppressWarnings("am")
+----------
+18. WARNING in Sw.java (at line 5)
+	@SuppressWarnings("ct") Sw() { } record R(@SuppressWarnings("rc") int a) { } enum E { @SuppressWarnings("ec") A } @interface I { @SuppressWarnings("am") int v() default 1; } @SuppressWarnings("in") interface J { }
+	                                                                                                                                                                                                ^^^^
+Unsupported @SuppressWarnings("in")
+----------
+19. WARNING in Sw.java (at line 6)
+	@SuppressWarnings("all") void n() { @SuppressWarnings("inner") int d = 1; } void g(Object o) { if (o instanceof @SuppressWarnings("pt") String s) { } @SuppressWarnings("lc") class L { } }
+	                                                                                                                                  ^^^^
+Unsupported @SuppressWarnings("pt")
+----------
+20. WARNING in Sw.java (at line 6)
+	@SuppressWarnings("all") void n() { @SuppressWarnings("inner") int d = 1; } void g(Object o) { if (o instanceof @SuppressWarnings("pt") String s) { } @SuppressWarnings("lc") class L { } }
+	                                                                                                                                               ^
+The value of the local variable s is not used
+----------
+21. WARNING in Sw.java (at line 6)
+	@SuppressWarnings("all") void n() { @SuppressWarnings("inner") int d = 1; } void g(Object o) { if (o instanceof @SuppressWarnings("pt") String s) { } @SuppressWarnings("lc") class L { } }
+	                                                                                                                                                                        ^^^^
+Unsupported @SuppressWarnings("lc")
+----------
+22. WARNING in Sw.java (at line 6)
+	@SuppressWarnings("all") void n() { @SuppressWarnings("inner") int d = 1; } void g(Object o) { if (o instanceof @SuppressWarnings("pt") String s) { } @SuppressWarnings("lc") class L { } }
+	                                                                                                                                                                                    ^
+The type L is never used locally
+----------
+23. WARNING in Sw.java (at line 7)
+	@SuppressWarnings("serial") Object u = new ArrayList<String>() { }; @SuppressWarnings("null") int e2;
+	                  ^^^^^^^^
+Unnecessary @SuppressWarnings("serial")
+----------
+24. INFO in Sw.java (at line 7)
+	@SuppressWarnings("serial") Object u = new ArrayList<String>() { }; @SuppressWarnings("null") int e2;
+	                                                                                      ^^^^^^
+At least one of the problems in category 'null' is not analysed due to a compiler option being ignored
+----------
+24 problems (0 errors, 23 warnings, 1 info)
