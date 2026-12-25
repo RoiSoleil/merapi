@@ -661,6 +661,10 @@ fn entry_lists_processors(path: &Path, seen: &mut FxHashSet<PathBuf>) -> bool {
             .any(|entry| entry_lists_processors(entry, seen))
 }
 
+pub(crate) fn class_names_refused(options: &Options) -> Diagnostic {
+    Diagnostic::error(messages::CLASS_NAMES_WITHOUT_PROCESSING).arg(options.class_names.join(","))
+}
+
 pub(crate) fn host_forced(options: &Options) -> bool {
     !options.plugins.is_empty() || !options.class_names.is_empty()
 }
@@ -1088,6 +1092,14 @@ pub(crate) fn finish(
         .iter()
         .filter(|d| kept(d, proc_only, native))
         .map(|d| convert(d, files))
+        .chain(
+            (options.class_names_refused()
+                && result
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.code == "compiler.err.plugin.not.found"))
+            .then(|| class_names_refused(options)),
+        )
         .collect();
     let report = Report {
         stdout: result.stdout,

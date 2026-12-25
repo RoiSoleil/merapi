@@ -76,6 +76,70 @@ fn xprint_writes_no_classes() {
 }
 
 #[test]
+fn processing_options_are_checked_like_javac() {
+    let Some((dir, _, jdk)) = setup() else {
+        return;
+    };
+    const REFUSED: &str = "error: Class names, 'java.lang.Runnable', are only accepted if annotation processing is explicitly requested\n";
+    for (args, code, expected) in [
+        (
+            &["-proc:only", "-proc:none"][..],
+            2,
+            "error: no source files\n".to_string(),
+        ),
+        (
+            &["-A"],
+            2,
+            "error: -A requires an argument; use '-Akey' or '-Akey=value'\nUsage: javac <options> <source files>\nuse --help for a list of possible options\n".to_string(),
+        ),
+        (
+            &["-Aa..b=c"],
+            2,
+            "error: key in annotation processor option '-Aa..b=c' is not a dot-separated sequence of identifiers\nUsage: javac <options> <source files>\nuse --help for a list of possible options\n".to_string(),
+        ),
+        (
+            &["-Xplugin:Missing", "java.lang.Runnable"],
+            1,
+            format!("error: plug-in not found: Missing\n{REFUSED}2 errors\n"),
+        ),
+    ] {
+        let output = merapi(dir.path(), &jdk, &["--mode=javac"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code), "{args:?}");
+        assert_eq!(text(&output.stderr), expected, "{args:?}");
+    }
+}
+
+#[test]
+fn version_is_printed_before_compiling() {
+    let Some((dir, _, jdk)) = setup() else {
+        return;
+    };
+    std::fs::write(dir.path().join("B.java"), "class B { }\n").unwrap();
+    for (args, code) in [
+        (&["-version", "-d", "out", "B.java"][..], 0),
+        (&["--version", "java.lang.Runnable"], 1),
+        (&["-version", "Missing.java"], 0),
+        (&["-version", "B.java", "Missing.java"], 2),
+        (
+            &["-version", "-A\u{20ac}=1", "-Aa\u{203f}b=1", "-Aa\u{301}=1"],
+            0,
+        ),
+        (&["--version", "-Xprint", "java.lang.Runnable"], 0),
+    ] {
+        let output = merapi(dir.path(), &jdk, &["--mode=javac"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code), "{args:?}");
+        assert!(text(&output.stdout).starts_with("javac "), "{args:?}");
+    }
+    assert!(dir.path().join("out/B.class").is_file());
+}
+
+#[test]
 fn xprint_accepts_class_names_alone() {
     let Some((dir, _, jdk)) = setup() else {
         return;

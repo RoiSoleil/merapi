@@ -64,6 +64,22 @@ pub const REQUIRES_ARGUMENT: MessageKey = MessageKey {
     raw: "",
 };
 
+pub const EMPTY_PROCESSOR_OPTION: MessageKey = MessageKey {
+    code: "M0024",
+    merapi: "`-A` requires a value: use `-Akey` or `-Akey=value`",
+    javac: "-A requires an argument; use '-Akey' or '-Akey=value'",
+    ecj: "-A requires an argument; use '-Akey' or '-Akey=value'",
+    raw: "",
+};
+
+pub const INVALID_PROCESSOR_OPTION: MessageKey = MessageKey {
+    code: "M0025",
+    merapi: "the key of the processor option `{0}` is not made of identifiers separated by dots",
+    javac: "key in annotation processor option '{0}' is not a dot-separated sequence of identifiers",
+    ecj: "key in annotation processor option '{0}' is not a dot-separated sequence of identifiers",
+    raw: "",
+};
+
 pub const UNMATCHED_QUOTE: MessageKey = MessageKey {
     code: "M0009",
     merapi: "unmatched quote in environment variable `{0}`",

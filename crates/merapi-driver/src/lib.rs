@@ -379,11 +379,12 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
     };
     options.ecj = ecj_config;
     let mode = options.mode;
-    if !options.class_names.is_empty()
-        && (!options.explicit_processing_requested() || options.proc_mode_is("none"))
-    {
-        let diagnostic = Diagnostic::error(messages::CLASS_NAMES_WITHOUT_PROCESSING)
-            .arg(options.class_names.join(","));
+    print_information(&options.action, mode, early.out.stdout);
+    if options.action != Action::Compile && (mode == Mode::Ecj || !options.has_inputs()) {
+        return (ExitCode::Ok, mode);
+    }
+    if options.class_names_refused() && options.plugins.is_empty() {
+        let diagnostic = processing::class_names_refused(&options);
         return early.fail(
             mode,
             options.diagnostics,
@@ -418,89 +419,77 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
     if let Some(listener) = COLLECTING.with(|c| c.get()) {
         emitter.collect(listener);
     }
-    let code = match options.action {
+    let target = options
+        .flags
+        .windows(2)
+        .rev()
+        .find(|w| w[0] == "-Xstdout")
+        .map(|w| w[1].clone());
+    let code = match target {
+        Some(path) => {
+            let files = std::fs::File::create(&path).and_then(|f| f.try_clone().map(|g| (f, g)));
+            match files {
+                Ok((out_file, err_file)) => {
+                    let mut out_file = LineSeparated::platform(out_file);
+                    let mut err_file = LineSeparated::platform(err_file);
+                    let mut redirected = Output {
+                        stdout: &mut out_file,
+                        stderr: &mut err_file,
+                        stderr_is_terminal: false,
+                    };
+                    compile(
+                        &options,
+                        charset,
+                        &early.sources,
+                        &mut emitter,
+                        &mut redirected,
+                    )
+                }
+                Err(e) => {
+                    let diagnostic = Diagnostic::error(messages::ERROR_WRITING_FILE)
+                        .arg(path)
+                        .arg(e.to_string());
+                    let _ = write!(
+                        early.out.stderr,
+                        "{}",
+                        emitter.emit(&diagnostic, &early.sources)
+                    );
+                    let _ = write!(early.out.stderr, "{}", usage_text(mode));
+                    ExitCode::CommandLine
+                }
+            }
+        }
+        None => compile(&options, charset, &early.sources, &mut emitter, early.out),
+    };
+    if COLLECTING.with(|c| c.get()).is_some() {
+        COLLECTED.with(|c| *c.borrow_mut() = emitter.take_collected());
+    }
+    (code, mode)
+}
+
+fn print_information(action: &Action, mode: Mode, out: &mut dyn Write) {
+    match action {
         Action::Version => {
-            let _ = write!(early.out.stdout, "{}", version_text(mode));
-            ExitCode::Ok
+            let _ = write!(out, "{}", version_text(mode));
         }
         Action::FullVersion => {
-            let _ = write!(early.out.stdout, "{}", full_version_text(mode));
-            ExitCode::Ok
+            let _ = write!(out, "{}", full_version_text(mode));
         }
         Action::Help => {
             let text = match mode {
                 Mode::Javac => include_str!("help/javac-help.txt").to_string(),
                 _ => usage_text(mode),
             };
-            let _ = write!(early.out.stdout, "{text}");
-            ExitCode::Ok
+            let _ = write!(out, "{text}");
         }
         Action::HelpExtra => {
-            let _ = write!(
-                early.out.stdout,
-                "{}",
-                include_str!("help/javac-help-extra.txt")
-            );
-            ExitCode::Ok
+            let _ = write!(out, "{}", include_str!("help/javac-help-extra.txt"));
         }
         Action::HelpLint => {
-            let _ = write!(
-                early.out.stdout,
-                "{}",
-                include_str!("help/javac-help-lint.txt")
-            );
-            ExitCode::Ok
+            let _ = write!(out, "{}", include_str!("help/javac-help-lint.txt"));
         }
-        Action::Compile => {
-            let target = options
-                .flags
-                .windows(2)
-                .rev()
-                .find(|w| w[0] == "-Xstdout")
-                .map(|w| w[1].clone());
-            match target {
-                Some(path) => {
-                    let files =
-                        std::fs::File::create(&path).and_then(|f| f.try_clone().map(|g| (f, g)));
-                    match files {
-                        Ok((out_file, err_file)) => {
-                            let mut out_file = LineSeparated::platform(out_file);
-                            let mut err_file = LineSeparated::platform(err_file);
-                            let mut redirected = Output {
-                                stdout: &mut out_file,
-                                stderr: &mut err_file,
-                                stderr_is_terminal: false,
-                            };
-                            compile(
-                                &options,
-                                charset,
-                                &early.sources,
-                                &mut emitter,
-                                &mut redirected,
-                            )
-                        }
-                        Err(e) => {
-                            let diagnostic = Diagnostic::error(messages::ERROR_WRITING_FILE)
-                                .arg(path)
-                                .arg(e.to_string());
-                            let _ = write!(
-                                early.out.stderr,
-                                "{}",
-                                emitter.emit(&diagnostic, &early.sources)
-                            );
-                            let _ = write!(early.out.stderr, "{}", usage_text(mode));
-                            ExitCode::CommandLine
-                        }
-                    }
-                }
-                None => compile(&options, charset, &early.sources, &mut emitter, early.out),
-            }
-        }
-    };
-    if COLLECTING.with(|c| c.get()).is_some() {
-        COLLECTED.with(|c| *c.borrow_mut() = emitter.take_collected());
+        Action::Compile => {}
     }
-    (code, mode)
 }
 
 thread_local! {
@@ -740,6 +729,13 @@ fn compile(
     if status == ExitCode::CommandLine {
         if options.mode != Mode::Ecj {
             let _ = write!(out.stderr, "{}", usage_text(options.mode));
+        }
+        if options.action != Action::Compile
+            && options.mode != Mode::Ecj
+            && files.is_empty()
+            && options.class_names.is_empty()
+        {
+            return ExitCode::Ok;
         }
         return status;
     }

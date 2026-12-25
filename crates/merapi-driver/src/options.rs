@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use merapi_diag::{Diagnostic, MessageKey, Mode, messages};
+use merapi_syntax::unicode::{is_java_identifier_part, is_java_identifier_start};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DiagnosticsFormat {
@@ -341,11 +342,14 @@ const JAVA_KEYWORDS: &[&str] = &[
 
 fn is_identifier(part: &str) -> bool {
     let mut chars = part.chars();
-    chars
-        .next()
-        .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$')
-        && chars.all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+    chars.next().is_some_and(is_java_identifier_start)
+        && chars.all(is_java_identifier_part)
         && !JAVA_KEYWORDS.contains(&part)
+}
+
+fn is_processor_key(key: &str) -> bool {
+    key.split('.')
+        .all(|part| JAVA_KEYWORDS.contains(&part) || is_identifier(part))
 }
 
 fn is_name(text: &str) -> bool {
@@ -358,6 +362,19 @@ fn is_class_name(text: &str) -> bool {
         None => is_name(text),
     }
 }
+
+const INFORMATION_FLAGS: &[&str] = &[
+    "-version",
+    "--version",
+    "-help",
+    "--help",
+    "-?",
+    "-X",
+    "--help-extra",
+    "--help-lint",
+    "-fullversion",
+    "--full-version",
+];
 
 const ECJ_FLAG_PREFIXES: &[&str] = &[
     "-warn:",
@@ -564,11 +581,24 @@ impl Options {
                     | "-processorpath"
                     | "--processor-path"
                     | "--processor-module-path"
-                    | "-proc:only"
-                    | "-proc:full"
                     | "-Xprint"
             )
-        })
+        }) || self.proc_mode_is("only")
+            || self.proc_mode_is("full")
+    }
+
+    pub fn processing_only(&self) -> bool {
+        self.proc_mode_is("only")
+            || !self.proc_mode_is("none") && self.flags.iter().any(|f| f == "-Xprint")
+    }
+
+    pub fn class_names_refused(&self) -> bool {
+        !self.class_names.is_empty()
+            && (!self.explicit_processing_requested() || self.proc_mode_is("none"))
+    }
+
+    pub fn has_inputs(&self) -> bool {
+        !self.sources.is_empty() || !self.class_names.is_empty() || self.modules.module.is_some()
     }
 
     pub fn processing_enabled(&self) -> bool {
@@ -581,11 +611,6 @@ impl Options {
             .rev()
             .find_map(|f| f.strip_prefix("-proc:"))
             .is_some_and(|m| m == mode)
-    }
-
-    pub fn processing_only(&self) -> bool {
-        self.proc_mode_is("only")
-            || !self.proc_mode_is("none") && self.flags.iter().any(|f| f == "-Xprint")
     }
 
     pub fn host_options(&self) -> Vec<String> {
@@ -627,7 +652,8 @@ impl Options {
             ]
             .iter()
             .any(|p| arg.starts_with(p))
-                || arg == "--times";
+                || arg == "--times"
+                || INFORMATION_FLAGS.contains(&arg.as_str());
             let dropped = merapi_only
                 || arg == "-Werror"
                 || arg.starts_with("-Werror:")
@@ -663,7 +689,8 @@ impl Options {
             let merapi_only = ["--mode=", "--diagnostics=", "--jobs=", "-J"]
                 .iter()
                 .any(|p| arg.starts_with(p))
-                || arg == "--times";
+                || arg == "--times"
+                || INFORMATION_FLAGS.contains(&arg.as_str());
             if merapi_only
                 || self.sources.iter().any(|s| s.as_os_str() == arg.as_str())
                 || self.class_names.contains(arg)
@@ -912,6 +939,18 @@ pub fn parse(mode: Mode, args: Vec<String>) -> Result<Options, Box<Diagnostic>> 
             && valid_choice_flag(&arg)
             || (options.mode == Mode::Ecj && ECJ_FLAG_PREFIXES.iter().any(|p| arg.starts_with(p)));
         if is_flag {
+            if options.mode != Mode::Ecj
+                && let Some(option) = arg.strip_prefix("-A")
+            {
+                if option.is_empty() {
+                    return Err(Box::new(Diagnostic::error(
+                        messages::EMPTY_PROCESSOR_OPTION,
+                    )));
+                }
+                if !option.split('=').next().is_some_and(is_processor_key) {
+                    return Err(invalid(messages::INVALID_PROCESSOR_OPTION, arg));
+                }
+            }
             if let Some(kind) = arg.strip_prefix("-Xpkginfo:") {
                 options.pkginfo = match kind {
                     "always" => PkgInfo::Always,
