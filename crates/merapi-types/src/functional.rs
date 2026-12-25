@@ -618,7 +618,10 @@ impl Types<'_> {
                 (t.ret.clone(), t.is_generic())
             })
             .collect();
-        let fits = |a: &Type, (b, generic): &(Type, bool)| {
+        let fits = |a: &Type, own: bool, (b, generic): &(Type, bool)| {
+            if own && !generic {
+                return false;
+            }
             if self.is_same_type(a, b) {
                 return true;
             }
@@ -630,9 +633,10 @@ impl Types<'_> {
             }
             self.is_subtype_unchecked(a, b, &mut Warner::new())
         };
-        let first = returns
-            .iter()
-            .position(|(a, _)| returns.iter().all(|other| fits(a, other)))?;
+        let first = returns.iter().enumerate().position(|(i, (a, own))| {
+            let mut others = returns.iter().enumerate().filter(|(j, _)| *j != i);
+            others.all(|(_, other)| fits(a, *own, other))
+        })?;
         Some(order[first])
     }
 

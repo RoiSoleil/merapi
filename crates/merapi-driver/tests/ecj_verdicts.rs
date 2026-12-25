@@ -7504,3 +7504,77 @@ class C { static <X> X s(Supplier<X> s) { return s.get(); } static <X> X id(X x)
         )],
     );
 }
+
+#[test]
+fn generic_and_plain_methods_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*;
+class C { interface I0<X> { <Q> List<Q> g(String s); } interface I1<X> { X g(String s); } interface I2<X> { <Q> List<Q> g(X s); }
+static <Z extends I0<String>&I1&I2<List<String>>> void u(Z c){ c.g("a").toString(); }
+}
+"#,
+        &[(
+            3,
+            66,
+            r#"g"#,
+            r#"The method g(String) is ambiguous for the type Z"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class C { interface I0<X> { <Q> List<Q> g(X s); } interface I1<X> { Object g(String s); } interface I2<X> { <Q> List<Q> g(X s); }
+interface ZC extends I0<String>, I1<String>, I2<String> {} static void u(ZC c){ List<String> l=c.g("a"); }
+}
+"#,
+        &[(
+            3,
+            98,
+            r#"g"#,
+            r#"The method g(String) is ambiguous for the type C.ZC"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class C { interface I0 { Object g(); } interface I1 { Object g(); } interface I2 { <Q> List<Q> g(); }
+interface ZC extends I0, I1, I2 {} static void u(ZC c){ c.g().toString(); }
+}
+"#,
+        &[(
+            3,
+            59,
+            r#"g"#,
+            r#"The method g() is ambiguous for the type C.ZC"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class C { interface I0 { Object g(String s); } interface I1 { <Q> List<Q> g(String s); }
+interface ZC extends I0, I1 {} static void u(ZC c){ c.g("a").size(); }
+}
+"#,
+        &[(
+            3,
+            55,
+            r#"g"#,
+            r#"The method g(String) is ambiguous for the type C.ZC"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class C { interface I0 { Collection g(String s); } interface I1 { Collection g(String s); } interface I2 { <Q> List<Q> g(String s); }
+interface ZC extends I0, I1, I2 {} static void u(ZC c){ c.g("a").toString(); }
+}
+"#,
+        &[(
+            3,
+            59,
+            r#"g"#,
+            r#"The method g(String) is ambiguous for the type C.ZC"#,
+        )],
+    );
+}
