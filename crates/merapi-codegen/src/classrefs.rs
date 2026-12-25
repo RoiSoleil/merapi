@@ -160,12 +160,15 @@ impl<'a, 'm> ClassRefs<'a, 'm> {
                     self.put_type(pool, &receiver.ty);
                 }
             }
-            ExprKind::Binary { lhs, rhs, .. }
-            | ExprKind::RefCompare { lhs, rhs, .. }
-            | ExprKind::CondAnd(lhs, rhs)
-            | ExprKind::CondOr(lhs, rhs) => {
+            ExprKind::Binary { lhs, rhs, .. } | ExprKind::RefCompare { lhs, rhs, .. } => {
                 self.visit(pool, lhs, seen);
                 self.visit(pool, rhs, seen);
+            }
+            ExprKind::CondAnd(lhs, rhs) | ExprKind::CondOr(lhs, rhs) => {
+                self.visit(pool, lhs, seen);
+                if !decided(e, lhs) {
+                    self.visit(pool, rhs, seen);
+                }
             }
             ExprKind::Conditional {
                 cond,
@@ -173,8 +176,13 @@ impl<'a, 'm> ClassRefs<'a, 'm> {
                 otherwise,
             } => {
                 self.visit(pool, cond, seen);
-                self.visit(pool, then, seen);
-                self.visit(pool, otherwise, seen);
+                let taken = cond.constant.as_ref().and_then(Const::as_bool);
+                if taken != Some(false) || self.class_def_in(then) {
+                    self.visit(pool, then, seen);
+                }
+                if taken != Some(true) || self.class_def_in(otherwise) {
+                    self.visit(pool, otherwise, seen);
+                }
             }
             ExprKind::Unary { operand: a, .. }
             | ExprKind::Not(a)
@@ -245,6 +253,15 @@ impl<'a, 'm> ClassRefs<'a, 'm> {
 
     pub fn prunes_expr(&self, cond: &Expr, dropped: &Expr) -> bool {
         cond.constant.is_some() && !self.class_def_in(dropped)
+    }
+}
+
+fn decided(e: &Expr, lhs: &Expr) -> bool {
+    let value = lhs.constant.as_ref().and_then(Const::as_bool);
+    match e.kind {
+        ExprKind::CondAnd(..) => value == Some(false),
+        ExprKind::CondOr(..) => value == Some(true),
+        _ => false,
     }
 }
 
@@ -385,6 +402,9 @@ impl<'u, 'a> Pruned<'u, 'a> {
             return;
         }
         match &e.kind {
+            ExprKind::CondAnd(lhs, _) | ExprKind::CondOr(lhs, _) if decided(e, lhs) => {
+                self.expr(lhs);
+            }
             ExprKind::Conditional {
                 cond,
                 then,
