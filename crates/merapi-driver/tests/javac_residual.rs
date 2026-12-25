@@ -756,3 +756,103 @@ fn updates_of_generic_fields_through_access_methods_link() {
         }
     }
 }
+
+#[test]
+fn methods_of_object_called_on_updates_of_generic_fields_link() {
+    let work = tempfile::tempdir().unwrap();
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let files = [
+        (
+            "p/B.java",
+            "package p;\n\
+             public class B<T> {\n\
+             \x20 public T t;\n\
+             \x20 protected T u;\n\
+             }\n",
+        ),
+        (
+            "q/M.java",
+            "package q;\n\
+             public class M {\n\
+             \x20 static class A extends p.B<CharSequence> {\n\
+             \x20   Object[] direct() { return new Object[] { (t += \"a\").hashCode(), (t += \"b\").equals(\"nullab\"), (t += \"c\").toString() }; }\n\
+             \x20   class N {\n\
+             \x20     Object[] access() { return new Object[] { (u += \"a\").hashCode(), (u += \"b\").equals(\"nullab\"), (u += \"c\").toString() }; }\n\
+             \x20   }\n\
+             \x20 }\n\
+             \x20 static class C extends p.B<Comparable<String>> {\n\
+             \x20   Object[] direct() { return new Object[] { (t += \"a\").hashCode(), (t += \"b\").equals(\"nullab\"), (t += \"c\").toString() }; }\n\
+             \x20   class N {\n\
+             \x20     Object[] access() { return new Object[] { (u += \"a\").hashCode(), (u += \"b\").equals(\"nullab\"), (u += \"c\").toString() }; }\n\
+             \x20   }\n\
+             \x20 }\n\
+             \x20 static class D extends p.B<java.io.Serializable> {\n\
+             \x20   Object[] direct() { return new Object[] { (t += \"a\").hashCode(), (t += \"b\").equals(\"nullab\"), (t += \"c\").toString() }; }\n\
+             \x20   class N {\n\
+             \x20     Object[] access() { return new Object[] { (u += \"a\").hashCode(), (u += \"b\").equals(\"nullab\"), (u += \"c\").toString() }; }\n\
+             \x20   }\n\
+             \x20 }\n\
+             \x20 static class E extends p.B<String> {\n\
+             \x20   Object[] direct() { return new Object[] { (t += \"a\").hashCode(), (t += \"b\").equals(\"nullab\"), (t += \"c\").toString() }; }\n\
+             \x20   class N {\n\
+             \x20     Object[] access() { return new Object[] { (u += \"a\").hashCode(), (u += \"b\").equals(\"nullab\"), (u += \"c\").toString() }; }\n\
+             \x20   }\n\
+             \x20 }\n\
+             \x20 static class I extends p.B<Integer> {\n\
+             \x20   { t = u = 1; }\n\
+             \x20   Object[] direct() { return new Object[] { (++t).hashCode(), (t += 2).equals(4), (--t).toString() }; }\n\
+             \x20   class N {\n\
+             \x20     Object[] access() { return new Object[] { (++u).hashCode(), (I.super.u += 2).equals(4), (--u).toString() }; }\n\
+             \x20   }\n\
+             \x20 }\n\
+             \x20 static void print(Object... o) {\n\
+             \x20   for (Object x : o) System.out.print(x + \" \");\n\
+             \x20 }\n\
+             \x20 public static void main(String[] a) {\n\
+             \x20   print(new A().direct());\n\
+             \x20   print(new A().new N().access());\n\
+             \x20   print(new C().direct());\n\
+             \x20   print(new C().new N().access());\n\
+             \x20   print(new D().direct());\n\
+             \x20   print(new D().new N().access());\n\
+             \x20   print(new E().direct());\n\
+             \x20   print(new E().new N().access());\n\
+             \x20   print(new I().direct());\n\
+             \x20   print(new I().new N().access());\n\
+             \x20 }\n\
+             }\n",
+        ),
+    ];
+    for (name, text) in files {
+        let path = work.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    for release in ["8", "17"] {
+        let out = work.path().join(release);
+        std::fs::create_dir(&out).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .args(["--mode=javac", "-nowarn", "--release", release, "-d"])
+            .arg(&out)
+            .args(files.map(|(name, _)| name))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let run = Command::new(jdk.home.join("bin/java"))
+            .args(["-Xverify:all", "-cp"])
+            .arg(&out)
+            .arg("q.M")
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout),
+            "105180090 true nullabc 105180090 true nullabc 105180090 true nullabc 105180090 true nullabc 105180090 true nullabc 105180090 true nullabc 105180090 true nullabc 105180090 true nullabc 2 true 3 2 true 3 ",
+            "{run:?}"
+        );
+    }
+}

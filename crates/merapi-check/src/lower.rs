@@ -2026,8 +2026,12 @@ impl Rewriter<'_> {
             ExprKind::CheckCast(a) => {
                 let update = e.literal && crate::access::updates_in_place(a);
                 let null = matches!(a.ty, Type::Null);
+                let inserted = e.pos == a.pos;
                 self.expr(ctx, a);
                 if update {
+                    if inserted {
+                        e.pos = a.pos;
+                    }
                     e.literal = crate::access::widens(self.model, &a.ty, &e.ty);
                 }
                 if !null

@@ -702,6 +702,15 @@ pub(crate) fn updates_in_place(e: &Expr) -> bool {
     )
 }
 
+fn object_method(method: &MemberRef) -> bool {
+    matches!(
+        (method.name.as_str(), method.descriptor.as_str()),
+        ("hashCode", "()I")
+            | ("equals", "(Ljava/lang/Object;)Z")
+            | ("toString", "()Ljava/lang/String;")
+    )
+}
+
 fn stores_in_place(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Assign { .. } => true,
@@ -845,6 +854,49 @@ impl Rewrite<'_> {
         self.model
             .find(crate::types::box_name(p))
             .unwrap_or_else(|| self.model.object_class())
+    }
+
+    fn receives_update(&self, receiver: &Expr) -> bool {
+        match &receiver.kind {
+            ExprKind::CheckCast(v) if v.pos == receiver.pos => {
+                receiver.literal && stores_in_place(v) || self.is_lowered_update(v)
+            }
+            ExprKind::Invoke { .. } => self.is_lowered_update(receiver),
+            _ => stores_in_place(receiver),
+        }
+    }
+
+    fn is_lowered_update(&self, e: &Expr) -> bool {
+        matches!(&e.kind, ExprKind::Invoke { method, receiver: None, .. }
+            if self.env.lower.get(&(method.owner, method.name, method.descriptor))
+                .is_some_and(|(code, _)| *code != 1))
+    }
+
+    fn call_on_object(&self, e: &mut Expr) {
+        let object = self.model.object_class();
+        let ExprKind::Invoke {
+            kind,
+            receiver: Some(r),
+            method,
+            ..
+        } = &mut e.kind
+        else {
+            return;
+        };
+        if method.owner != object && !object_method(method) {
+            return;
+        }
+        let stored = match &mut r.kind {
+            ExprKind::CheckCast(v) if !r.literal => v,
+            _ => r,
+        };
+        if stored.ty.class_id() == Some(object) && !matches!(stored.kind, ExprKind::CheckCast(_)) {
+            let stored = std::mem::replace(&mut **stored, Expr::error(e.pos));
+            **r = stored;
+            *kind = InvokeKind::Virtual;
+            method.owner = object;
+            method.owner_is_interface = false;
+        }
     }
 
     fn call(&self, key: Key, code: u32, mut args: Vec<Expr>, ty: Type, pos: TextSize) -> Expr {
@@ -1355,7 +1407,12 @@ impl Rewrite<'_> {
                     ExprKind::Let { expr, .. } if stores_in_place(expr) => Some(expr.ty.clone()),
                     _ => None,
                 };
+                let receiver = matches!(&out.kind,
+                    ExprKind::Invoke { receiver: Some(r), .. } if self.receives_update(r));
                 self.inner(&mut out);
+                if receiver {
+                    self.call_on_object(&mut out);
+                }
                 match &out.kind {
                     ExprKind::CheckCast(v) if stored.as_ref().is_some_and(|ty| *ty != v.ty) => {
                         out.literal = widens(self.model, &v.ty, &out.ty);

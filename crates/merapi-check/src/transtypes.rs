@@ -26,6 +26,14 @@ fn take(e: &mut Expr) -> Expr {
     std::mem::replace(e, Expr::error(e.pos))
 }
 
+#[inline]
+fn updates_field(e: &Expr) -> bool {
+    matches!(
+        e.kind,
+        ExprKind::CompoundAssign { .. } | ExprKind::IncDec { prefix: true, .. }
+    )
+}
+
 fn boxed_take(e: &mut Box<Expr>) -> Expr {
     take(e)
 }
@@ -223,6 +231,53 @@ impl<'a, 'b> TransTypes<'a, 'b> {
         ret
     }
 
+    #[cold]
+    #[inline(never)]
+    fn stored_type(&mut self, e: &Expr) -> Option<Type> {
+        let (ExprKind::CompoundAssign { target, .. }
+        | ExprKind::IncDec {
+            target,
+            prefix: true,
+            ..
+        }) = &e.kind
+        else {
+            return None;
+        };
+        let mut target = &**target;
+        while let ExprKind::Seq { then, .. } = &target.kind {
+            target = then;
+        }
+        match &target.kind {
+            ExprKind::Field { field, .. } | ExprKind::StaticField { field, .. }
+                if target.ty.is_reference() =>
+            {
+                Some(self.field_type(field.owner, field.descriptor))
+            }
+            _ => None,
+        }
+    }
+
+    fn accepts_stored(&mut self, e: &Expr, declared: &Type) -> bool {
+        self.stored_type(e)
+            .is_some_and(|ty| !self.needs_checkcast(&ty, declared))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn argument_type(&mut self, e: &Expr, param: Type, method: &MemberRef, i: usize) -> Type {
+        if self.stored_type(e).is_some()
+            && let Some(declared) = self
+                .method_type(method.owner, method.descriptor)
+                .0
+                .get(i)
+                .cloned()
+            && self.accepts_stored(e, &declared)
+        {
+            return declared;
+        }
+        param
+    }
+
     fn is_erased(t: &Type) -> bool {
         match t {
             Type::Primitive(_) | Type::Void | Type::Null | Type::Error => true,
@@ -276,7 +331,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
     pub fn expr(&mut self, e: Expr, pt: Option<&Type>) -> Expr {
         let orig = pt.is_some_and(Type::is_primitive).then(|| e.ty.clone());
         let casts = self.moved_casts;
-        let mut e = self.inner(e);
+        let mut e = self.inner(e, pt);
         if self.moved_casts != casts {
             e.follow_leading();
         }
@@ -332,6 +387,30 @@ impl<'a, 'b> TransTypes<'a, 'b> {
         Expr::new(ExprKind::CheckCast(Box::new(e)), target, pos)
     }
 
+    #[cold]
+    #[inline(never)]
+    fn stored_branches(
+        &mut self,
+        branches: [&mut Box<Expr>; 2],
+        ty: Type,
+        pt: Option<&Type>,
+    ) -> Type {
+        let kept = pt.filter(|pt| {
+            self.erased_yields
+                && !self.types.syms.ecj
+                && pt.is_reference()
+                && ty.is_reference()
+                && self.assignable(&ty, pt)
+        });
+        let mut result = &ty;
+        for branch in branches {
+            let target = kept.filter(|pt| self.accepts_stored(branch, pt));
+            result = target.unwrap_or(result);
+            self.sub(branch, Some(target.unwrap_or(&ty)));
+        }
+        result.clone()
+    }
+
     fn sub(&mut self, e: &mut Box<Expr>, pt: Option<&Type>) {
         let v = boxed_take(e);
         **e = self.expr(v, pt);
@@ -372,7 +451,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 e.ty = then.ty.clone();
             }
             _ => {
-                e = self.inner(e);
+                e = self.inner(e, None);
             }
         }
         if self.moved_casts != casts {
@@ -381,7 +460,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
         e
     }
 
-    fn inner(&mut self, mut e: Expr) -> Expr {
+    fn inner(&mut self, mut e: Expr, pt: Option<&Type>) -> Expr {
         let types = self.types;
         match &mut e.kind {
             ExprKind::Const
@@ -435,8 +514,11 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 let descriptor = method.descriptor;
                 if param_types.len() == args.len() {
                     let ret = self.method_ret(owner, descriptor);
-                    for (a, p) in args.iter_mut().zip(param_types.iter()) {
-                        let target = self.erase(p);
+                    for (i, (a, p)) in args.iter_mut().zip(param_types.iter()).enumerate() {
+                        let mut target = self.erase(p);
+                        if updates_field(a) {
+                            target = self.argument_type(a, target, method, i);
+                        }
                         let v = take(a);
                         *a = self.expr(v, Some(&target));
                     }
@@ -459,8 +541,11 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 let owner = ctor.owner;
                 let descriptor = ctor.descriptor;
                 if param_types.len() == args.len() {
-                    for (a, p) in args.iter_mut().zip(param_types.iter()) {
-                        let target = self.erase(p);
+                    for (i, (a, p)) in args.iter_mut().zip(param_types.iter()).enumerate() {
+                        let mut target = self.erase(p);
+                        if updates_field(a) {
+                            target = self.argument_type(a, target, ctor, i);
+                        }
                         let v = take(a);
                         *a = self.expr(v, Some(&target));
                     }
@@ -514,9 +599,13 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             } => {
                 let ty = self.erase(&e.ty);
                 self.sub(cond, None);
-                self.sub(then, Some(&ty));
-                self.sub(otherwise, Some(&ty));
-                e.ty = ty;
+                if updates_field(then) || updates_field(otherwise) {
+                    e.ty = self.stored_branches([then, otherwise], ty, pt);
+                } else {
+                    self.sub(then, Some(&ty));
+                    self.sub(otherwise, Some(&ty));
+                    e.ty = ty;
+                }
             }
             ExprKind::InstanceOf { expr, test } => {
                 self.sub(expr, None);
@@ -564,7 +653,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                     }
                     v
                 } else {
-                    self.inner(v)
+                    self.inner(v, None)
                 };
                 e.literal = !self.needs_checkcast(&v.ty, &target);
                 **inner = v;
@@ -584,7 +673,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
             ExprKind::Seq { first, then } => {
                 self.sub(first, None);
                 let t = boxed_take(then);
-                **then = self.inner(t);
+                **then = self.inner(t, None);
                 e.ty = then.ty.clone();
             }
             ExprKind::Assign { target, value } => {
@@ -820,7 +909,13 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 }
             }
             StmtKind::Synchronized { lock, body, .. } => {
-                self.at_erased(lock);
+                match updates_field(lock)
+                    .then(|| self.stored_type(lock))
+                    .flatten()
+                {
+                    Some(ty) => self.at(lock, Some(&ty)),
+                    None => self.at_erased(lock),
+                }
                 self.block(body);
             }
             StmtKind::Assert { cond, detail, .. } => {

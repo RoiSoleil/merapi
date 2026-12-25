@@ -117,6 +117,7 @@ basic/functional-thrown-poly-arg
 basic/generic-bound-clone-override
 basic/generic-call-wildcard-arg
 basic/generic-ctor-arg
+basic/generic-field-update-argument
 basic/generic-method-bounds-substitution
 basic/generic-override-tvar-capture
 basic/generics-basic
