@@ -212,6 +212,8 @@ pub(crate) struct Parser<'t> {
     pub(crate) javac: u32,
     pub(crate) erroneous_stmt: bool,
     pub(crate) trials: u32,
+    pub(crate) trial_tokens: usize,
+    pub(crate) term_done: bool,
     pub(crate) implicit_class: bool,
     pub(crate) package_seen: bool,
     logged: Vec<usize>,
@@ -520,6 +522,8 @@ impl<'t> Parser<'t> {
             javac: 0,
             erroneous_stmt: false,
             trials: 0,
+            trial_tokens: 0,
+            term_done: false,
             implicit_class: false,
             package_seen: false,
             logged: Vec::new(),
@@ -1173,6 +1177,7 @@ impl<'t> Parser<'t> {
         self.trials += 1;
         let outcome = parse(self);
         self.trials -= 1;
+        self.trial_tokens += self.pos - before.pos;
         let logged = self.errors.split_off(before.errors);
         self.restore(before);
         self.logged.retain(|i| *i < self.errors.len());

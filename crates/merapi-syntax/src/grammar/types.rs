@@ -161,6 +161,7 @@ fn unannotated_type_in(p: &mut Parser<'_>, m: Marker) -> Option<CompletedMarker>
     }
     match kind {
         IDENT | UNDERSCORE => Some(class_type_rest(p, m, false)),
+        LT if !p.ecj => Some(misplaced_arguments(p, m)),
         VOID_KW => {
             p.bump_any();
             Some(m.complete(p, VOID_TYPE))
@@ -177,6 +178,16 @@ fn unannotated_type_in(p: &mut Parser<'_>, m: Marker) -> Option<CompletedMarker>
             None
         }
     }
+}
+
+#[cold]
+fn misplaced_arguments(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
+    p.error_here(messages::ILLEGAL_START_OF_TYPE);
+    type_arguments(p, true);
+    if !p.errs_since(26) || super::exprs::can_start_expr(p.current()) {
+        p.error_here(messages::ILLEGAL_START_OF_EXPR);
+    }
+    m.complete(p, ERROR)
 }
 
 pub(crate) fn class_type_rest(p: &mut Parser<'_>, m: Marker, diamond: bool) -> CompletedMarker {
@@ -235,7 +246,7 @@ pub(crate) fn dims_opt(p: &mut Parser<'_>, mut ty: CompletedMarker) -> Completed
     ty
 }
 
-fn type_dims_opt(p: &mut Parser<'_>, ty: CompletedMarker) -> CompletedMarker {
+pub(crate) fn type_dims_opt(p: &mut Parser<'_>, ty: CompletedMarker) -> CompletedMarker {
     let mut ty = dims_opt(p, ty);
     if p.at(AT) && !p.nth_at(1, INTERFACE_KW) {
         let n = skip_annotations(p, 0);
@@ -251,19 +262,22 @@ fn type_dims_opt(p: &mut Parser<'_>, ty: CompletedMarker) -> CompletedMarker {
         p.bump(L_BRACK);
         p.expect(R_BRACK);
         ty = m.complete(p, ARRAY_TYPE);
+        if !p.ecj {
+            return type_dims_opt(p, ty);
+        }
     }
     ty
 }
 
 pub(crate) fn declarator_dims(p: &mut Parser<'_>) {
-    if !at_dims(p) {
+    if !at_dims(p) && (p.ecj || !p.at(L_BRACK)) {
         return;
     }
     let m = p.start();
-    while at_dims(p) {
+    while at_dims(p) || !p.ecj && p.at(L_BRACK) {
         type_annotations(p);
         p.bump(L_BRACK);
-        p.bump(R_BRACK);
+        p.expect(R_BRACK);
     }
     m.complete(p, DIMS);
 }
@@ -394,7 +408,8 @@ pub(crate) fn type_parameters(p: &mut Parser<'_>) {
             break;
         }
     }
-    if !p.eat(GT) {
+    let shift = !p.ecj && p.is_joint(0) && matches!(p.nth(1), GT | EQ);
+    if shift || !p.eat(GT) {
         if p.ecj {
             p.error_expected(&[GT, COMMA]);
         } else {

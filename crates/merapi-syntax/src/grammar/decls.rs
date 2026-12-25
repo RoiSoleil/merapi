@@ -2910,6 +2910,16 @@ pub(crate) fn member_rest(
     }
     let mut decl_type = finish_decl_type(p, restricted, false, annotated_dims);
     decl_type.constant = ctx.is_interface() && !p.ecj;
+    if !p.ecj
+        && let Some((name, release, range)) = decl_type.restricted
+        && !decl_type.annotated_dims
+    {
+        p.push_error(
+            range,
+            messages::RESTRICTED_TYPE_NOT_ALLOWED_HERE,
+            vec![name.into(), release.into()],
+        );
+    }
     if p.ecj
         && !has_type_params
         && matches!(p.current(), SEMICOLON | R_BRACE | L_BRACE)
@@ -3312,6 +3322,7 @@ fn method_declarator_rest(
 }
 
 const NESTED_TRIALS_MAX: u32 = 4;
+const TRIAL_TOKENS_MAX: usize = 1 << 20;
 
 #[cold]
 fn missing_body_follows(p: &mut Parser<'_>, unclosed: bool) -> bool {
@@ -3325,7 +3336,7 @@ fn missing_body_follows(p: &mut Parser<'_>, unclosed: bool) -> bool {
         | RETURN_KW | THROW_KW | BREAK_KW | CONTINUE_KW | ELSE_KW | FINALLY_KW | CATCH_KW
         | THIS_KW | SUPER_KW | NEW_KW => true,
         R_BRACE => p.closes_one_too_many(),
-        _ if p.trials >= NESTED_TRIALS_MAX => false,
+        _ if p.trials >= NESTED_TRIALS_MAX || p.trial_tokens > TRIAL_TOKENS_MAX => false,
         _ => p.trial(super::stmts::trial_block),
     }
 }

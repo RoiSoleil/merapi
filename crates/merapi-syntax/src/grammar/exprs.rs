@@ -705,6 +705,9 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
             let m = p.start();
             type_arguments(p, true);
             match p.current() {
+                kind if type_allowed && p.errs_since(26) && !can_start_expr(kind) => {
+                    return Some(m.complete(p, CLASS_TYPE));
+                }
                 THIS_KW | SUPER_KW => {
                     p.bump_any();
                     if arg_list(p) {
@@ -715,11 +718,8 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
                 }
                 _ => {
                     p.error_here(messages::ILLEGAL_START_OF_EXPR);
-                    let cm = m.complete(p, ERROR);
-                    if !p.ecj {
-                        return Some(cm);
-                    }
-                    cm
+                    p.term_done = !p.ecj;
+                    m.complete(p, ERROR)
                 }
             }
         }
@@ -743,8 +743,10 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
                 with_expr_completion(p, |p| unary(p, ctx));
                 return Some(m.complete(p, CAST_EXPR));
             }
-            ParensResult::ExplicitLambda => return Some(lambda(p, true, true)),
-            ParensResult::ImplicitLambda => return Some(lambda(p, true, false)),
+            ParensResult::ExplicitLambda if p.ecj => return Some(lambda(p, true, true)),
+            ParensResult::ImplicitLambda if p.ecj => return Some(lambda(p, true, false)),
+            ParensResult::ExplicitLambda => lambda(p, true, true),
+            ParensResult::ImplicitLambda => lambda(p, true, false),
             ParensResult::Parens => {
                 let m = p.start();
                 p.bump(L_PAREN);
@@ -796,15 +798,23 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
         }
         IDENT | UNDERSCORE | ASSERT_KW | ENUM_KW => {
             if !ctx.no_lambda && p.nth_at(1, ARROW) {
-                return Some(lambda(p, false, false));
+                let cm = lambda(p, false, false);
+                if p.ecj {
+                    return Some(cm);
+                }
+                cm
+            } else {
+                name_chain(p, type_allowed)
             }
-            name_chain(p, type_allowed)
         }
         kind if kind.is_primitive_type() => {
             let m = p.start();
             p.bump_any();
             let ty = m.complete(p, PRIMITIVE_TYPE);
-            let ty = dims_opt(p, ty);
+            let ty = match p.ecj {
+                true => dims_opt(p, ty),
+                false => super::types::type_dims_opt(p, ty),
+            };
             brackets_suffix(p, ty, type_allowed)
         }
         VOID_KW => {
@@ -839,7 +849,7 @@ fn primary(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
             return None;
         }
     };
-    if !p.ecj && cm.kind() == ERROR {
+    if std::mem::take(&mut p.term_done) {
         return Some(cm);
     }
     let cm = term3_rest(p, cm);
@@ -861,8 +871,11 @@ fn brackets_suffix(p: &mut Parser<'_>, ty: CompletedMarker, type_allowed: bool) 
         let m = ty.precede(p);
         let op = p.position();
         p.bump(DOT);
-        if !p.expect(CLASS_KW) && !p.ecj && is_lax_ident(p.current()) {
-            p.bump_any();
+        if !p.expect(CLASS_KW) && !p.ecj {
+            if is_lax_ident(p.current()) {
+                p.bump_any();
+            }
+            return m.complete(p, ERROR);
         }
         return m.complete_op(p, CLASS_LITERAL, op);
     }
@@ -972,6 +985,7 @@ fn name_chain(p: &mut Parser<'_>, type_allowed: bool) -> CompletedMarker {
                     return m.complete(p, ARRAY_ACCESS);
                 }
                 p.push_error(start, messages::ILLEGAL_START_OF_EXPR, vec![]);
+                p.term_done = !p.ecj;
                 return m.complete(p, ERROR);
             }
             L_PAREN => return call_from(p, cm),
@@ -1035,6 +1049,7 @@ fn name_chain(p: &mut Parser<'_>, type_allowed: bool) -> CompletedMarker {
                     let m = cm.precede(p);
                     p.bump(DOT);
                     ident_or_error(p);
+                    p.term_done = true;
                     return m.complete(p, ERROR);
                 }
                 AT | IDENT | UNDERSCORE | ASSERT_KW | ENUM_KW => {
@@ -1146,7 +1161,10 @@ fn type_continuation(p: &mut Parser<'_>, mut cm: CompletedMarker) -> CompletedMa
         }
         cm = m.complete(p, CLASS_TYPE);
     }
-    let ty = dims_opt(p, cm);
+    let ty = match p.ecj {
+        true => dims_opt(p, cm),
+        false => super::types::type_dims_opt(p, cm),
+    };
     if !p.at(COLON2) {
         let range = p.current_range();
         p.push_error(range, key, vec![]);

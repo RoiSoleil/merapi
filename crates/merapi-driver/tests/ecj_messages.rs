@@ -2671,10 +2671,13 @@ fn throws_inner_of_generic_outer_reads_like_javac() {
         r#"T.java:3: error: expected '{' or ';', found `<`
     void m() throws MyE<String> {}
                        ^
-T.java:3: error: expected a type, found `{`
+T.java:3: error: expected ';', found `{`
     void m() throws MyE<String> {}
-                                ^
-2 errors
+                               ^
+T.java:4: error: unexpected end of file
+}
+ ^
+3 errors
 "#,
     );
 }

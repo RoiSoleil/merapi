@@ -180,31 +180,34 @@ fn block_statements_loop(p: &mut Parser<'_>, is_method_body: bool) -> bool {
 
 pub(crate) fn trial_block(p: &mut Parser<'_>) -> bool {
     let mut last_err_pos = None;
-    let mut any = false;
+    let mut statement = false;
+    let mut declaration = false;
     let mut after_error = false;
     loop {
         let start = p.position();
         p.erroneous_stmt = false;
         let Some(kind) = block_statement(p) else {
-            return any && !after_error;
+            break;
         };
         let erroneous = kind == ERROR || (kind == EXPR_STMT && p.erroneous_stmt);
         if last_err_pos == Some(p.position()) {
-            return any && !after_error;
+            break;
         }
         if p.at_or_before_error_end() {
             super::skip(p, false, true, true, true);
             last_err_pos = Some(p.position());
         } else if p.position() == start {
-            return any && !after_error;
+            break;
         }
         let declares = is_declaration_statement(kind) || matches!(kind, LOCAL_VAR_DECL | BLOCK);
-        if after_error || (!declares && !erroneous) {
-            return true;
-        }
-        any = true;
+        statement |= after_error || (!declares && !erroneous);
+        declaration |= declares;
         after_error = erroneous;
     }
+    while p.at(CASE_KW) || p.at(DEFAULT_KW) {
+        switch_groups(p, false);
+    }
+    statement || declaration && !after_error
 }
 
 fn is_declaration_statement(kind: SyntaxKind) -> bool {
