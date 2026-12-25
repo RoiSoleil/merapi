@@ -271,3 +271,97 @@ fn reread_source_path_file_reports_duplicates_at_command_line_path() {
         assert_eq!(stderr(&actual), stderr(&expected), "{class} {sourcepath}");
     }
 }
+
+const CALLS_WITH_MISSING_CLASSES: &[&str] = &[
+    "Buf b = null; b.write((byte[]) null);",
+    "Buf b = null; b.write(new byte[0], 1);",
+    "Buf b = null; b.fill(new int[0]);",
+];
+
+#[test]
+fn calls_with_missing_classes_match_javac() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    write(
+        root,
+        "old/lib/Buf.java",
+        r#"package lib; import java.util.*; import java.util.function.*;
+public class Buf {
+public Gone field; public Buf self() { return this; }
+public Buf write(byte[] b) { return this; } public Buf write(Gone... b) { return this; } public Buf write(byte[] b, int i) { return this; }
+public void fill(int[] a) {} public void fill(Gone[] a) {}
+public static List<Gone> list() { return null; } public static Gone one() { return null; }
+public static void call(Consumer<String> r) {} public static void call(String s, Consumer<Gone> c) {}
+}"#,
+    );
+    write(
+        root,
+        "old/lib/Gone.java",
+        "package lib; public class Gone { public int size() { return 0; } }",
+    );
+    let sources = ["old/lib/Buf.java", "old/lib/Gone.java"];
+    let library = run(
+        javac(&jdk).args(["-nowarn", "-d", "lib"]).args(sources),
+        root,
+    );
+    assert!(library.status.success(), "{}", stderr(&library));
+    std::fs::remove_file(root.join("lib/lib/Gone.class")).unwrap();
+    let options = ["-XDrawDiagnostics", "-proc:none", "-cp", "lib", "-d", "out"];
+    let errors = |output: &Output| -> Vec<String> {
+        let text = stderr(output);
+        let lines = text
+            .lines()
+            .filter(|l| l.contains("compiler.err") || l.starts_with("error"));
+        lines.map(str::to_string).collect()
+    };
+    for (i, body) in CALLS_WITH_MISSING_CLASSES.iter().enumerate() {
+        let name = format!("src/Q{i}.java");
+        let text = format!("import lib.*;\nclass Q{i} {{ static void t() {{ {body} }} }}\n");
+        write(root, &name, &text);
+        let expected = run(javac(&jdk).args(options).arg(&name), root);
+        let actual = run(merapi(&jdk).args(options).arg(&name), root);
+        assert_eq!(errors(&actual), errors(&expected), "{body}");
+        assert_eq!(actual.status.success(), expected.status.success(), "{body}");
+    }
+}
+
+#[test]
+fn arrays_of_missing_classes_are_reported_like_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    write(
+        root,
+        "old/lib/W.java",
+        "package lib; public class W { public void y(Dep[] a) {} public void y(Object a) {} }",
+    );
+    write(root, "old/lib/Dep.java", "package lib; public class Dep {}");
+    let sources = ["old/lib/W.java", "old/lib/Dep.java"];
+    let library = run(javac(&jdk).args(["-d", "lib"]).args(sources), root);
+    assert!(library.status.success(), "{}", stderr(&library));
+    std::fs::remove_file(root.join("lib/lib/Dep.class")).unwrap();
+    write(
+        root,
+        "T.java",
+        "class T { void m(lib.W w, byte[] b) { w.y(b); } }",
+    );
+    for (mode, accepted) in [("ecj", false), ("javac", true)] {
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .arg(format!("--mode={mode}"))
+            .args(["-nowarn", "-cp", "lib", "-d", "out", "T.java"])
+            .env("JAVA_HOME", &jdk.home)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        let text = stderr(&output);
+        assert_eq!(output.status.success(), accepted, "{mode}: {text}");
+        assert_eq!(text.contains("missing type Dep"), !accepted, "{text}");
+    }
+}

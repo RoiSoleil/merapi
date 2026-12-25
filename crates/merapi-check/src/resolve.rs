@@ -143,6 +143,17 @@ pub struct Cand {
     pub may_be_bad: std::cell::Cell<Option<bool>>,
 }
 
+fn distinct_primitive_arrays(s: &Type, t: &Type) -> bool {
+    match (s, t) {
+        (Type::Array(s), Type::Array(t)) => match (&**s, &**t) {
+            (Type::Primitive(_), t) => **s != *t,
+            (_, Type::Primitive(_)) => true,
+            (s, t) => distinct_primitive_arrays(s, t),
+        },
+        _ => false,
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct HiddenCands {
     pub flags: Flags,
@@ -3640,6 +3651,9 @@ impl Attr<'_, '_> {
         let (arg_ty, param_ty) = if crate::enter::mentions_unresolved_class(self.model(), &arg.ty)
             || crate::enter::mentions_unresolved_class(self.model(), param)
         {
+            if !self.syms().ecj && distinct_primitive_arrays(&arg.ty, param) {
+                return false;
+            }
             owned_s = crate::enter::unresolved_to_error(self.model(), &arg.ty);
             owned_t = crate::enter::unresolved_to_error(self.model(), param);
             (&owned_s, &owned_t)
