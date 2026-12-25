@@ -3602,6 +3602,9 @@ pub fn attribute_with<'a>(
     if sources.options.ecj.deprecation {
         let mut attr = Attr::new(&cx, false);
         attr.ecj_deprecated_type_members();
+        if sources.options.source <= 8 {
+            attr.ecj_deprecated_imports();
+        }
         diagnostics.extend(attr.diags);
     }
     let mut constant_lints: Vec<Vec<Diagnostic>> = Vec::new();

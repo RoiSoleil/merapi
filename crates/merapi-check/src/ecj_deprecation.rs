@@ -2,9 +2,9 @@ use merapi_diag::{Diagnostic, MessageKey};
 use merapi_model::{ClassId, Flags, MethodId, Type};
 use merapi_span::{Span, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::{
-    ANNOTATION, ANNOTATION_PAIR, ARG_LIST, CLASS_BODY, CLASS_TYPE, CONSTRUCTOR_DECL, DOT,
-    ENUM_CONSTANT, FIELD_ACCESS, FIELD_DECL, IDENT, METHOD_DECL, METHOD_REF, MODIFIERS, NAME_EXPR,
-    STRING_LITERAL,
+    ANNOTATION, ANNOTATION_PAIR, ARG_LIST, CLASS_BODY, CLASS_TYPE, COMPILATION_UNIT,
+    CONSTRUCTOR_DECL, DOT, ENUM_CONSTANT, FIELD_ACCESS, FIELD_DECL, IDENT, METHOD_DECL, METHOD_REF,
+    MODIFIERS, NAME_EXPR, STRING_LITERAL,
 };
 use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
@@ -357,7 +357,10 @@ impl Attr<'_, '_> {
         }
         let params = self.ecj_shown_params(cand);
         let shown = match site {
-            Some(site) => self.ecj_owner_display(site, cand.owner),
+            Some(site) => {
+                let viewed = self.types().as_super(site, cand.owner);
+                self.ecj_captured_type(&viewed.unwrap_or_else(|| Type::class(cand.owner)))
+            }
             None => self.ecj_short_type(&Type::class(cand.owner)),
         };
         let what = match cand.name.as_str() {
@@ -371,6 +374,47 @@ impl Attr<'_, '_> {
         let descriptor = cand.descriptor;
         let signature = (Some(descriptor.as_str()), count);
         self.ecj_deprecated(what, cand.flags, cand.owner, shown, signature, range);
+    }
+
+    pub(crate) fn ecj_deprecated_imports(&mut self) {
+        let sources = self.cx.sources;
+        let Some(node) = sources.class_node(self.cx.index) else {
+            return;
+        };
+        let unit = node.parent().filter(|p| p.kind() == COMPILATION_UNIT);
+        let mut types = unit.iter().flat_map(|u| u.children());
+        let first = types.find(|c| crate::enter::class_decl_kind(c.kind()));
+        if first.as_ref() != Some(&node) {
+            return;
+        }
+        let file_index = self.cx.scope.file_index;
+        let everywhere = sources.options.ecj.deprecation_everywhere;
+        for import in sources.root(file_index).imports() {
+            if import.is_module() || import.is_static() || import.is_on_demand() {
+                continue;
+            }
+            let Some(name) = import.name() else {
+                continue;
+            };
+            let segments = name.segments();
+            let texts: Vec<String> = segments.map(|t| ast::token_name(&t).to_string()).collect();
+            let named = (0..texts.len()).find_map(|i| {
+                let top = sources.find(self.model(), file_index, &texts[..=i].join("/"))?;
+                let mut rest = texts[i + 1..].iter();
+                rest.try_fold(top, |c, t| sources.find_member_type(self.model(), c, t))
+            });
+            let Some(class) = named else {
+                continue;
+            };
+            let flags = self.class_deprecation(class);
+            let hidden = !flags.contains(Flags::DEPRECATED_REMOVAL) && !everywhere;
+            if !flagged(flags) || hidden && deprecated(&node) {
+                continue;
+            }
+            let shown = self.ecj_short_type(&self.types().this_type(class));
+            let range = crate::unused::trimmed_range(name.syntax());
+            self.ecj_deprecated(DeprecatedUse::Type, flags, class, shown, (None, 0), range);
+        }
     }
 
     pub(crate) fn ecj_deprecated_type_members(&mut self) {

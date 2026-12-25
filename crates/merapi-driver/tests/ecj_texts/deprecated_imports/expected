@@ -1,0 +1,14 @@
+true
+----------
+1. WARNING in Ib.java (at line 1)
+	import java.security.Identity;
+	       ^^^^^^^^^^^^^^^^^^^^^^
+The type Identity is deprecated
+----------
+----------
+2. INFO in Ic.java (at line 2)
+	@Deprecated class Ic { void a(Identity i) { } }
+	                            ^^^^^^^^^^^^^
+The enclosing type Ic is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+2 problems (0 errors, 1 warning, 1 info)

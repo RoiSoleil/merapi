@@ -1214,7 +1214,12 @@ impl Attr<'_, '_> {
             if warned && self.syms().ecj {
                 let site = receiver.as_ref().map(|r| r.ty.clone());
                 let shown = match &site {
-                    Some(site) => self.ecj_owner_display(site, field.class),
+                    Some(site) => {
+                        let viewed = self.types().as_super(site, field.class);
+                        let viewed = viewed.unwrap_or_else(|| Type::class(field.class));
+                        let captured = self.types().mt.map(|mt| mt.capture(&viewed));
+                        self.ecj_captured_type(&captured.unwrap_or(viewed))
+                    }
                     None if explicit_type => self.ecj_short_type(&Type::class(field.class)),
                     None => self.ecj_owner_display(&self.cx.this_type.clone(), field.class),
                 };

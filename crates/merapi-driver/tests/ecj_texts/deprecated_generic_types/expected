@@ -46,59 +46,69 @@ The type Out.Nested<String> is deprecated
 	                                                                                  ^^^
 The constructor Out<Object>(int) is deprecated
 ----------
-10. WARNING in Ug.java (at line 4)
+10. ERROR in Ug.java (at line 4)
+	Object captured(Out<?> o, Cap<? extends Number> c) { return c.field; } int called(Cap<?> c) { return c.method(); }
+	                                                              ^^^^^
+The field Cap<capture#1-of ? extends Number>.field is deprecated
+----------
+11. ERROR in Ug.java (at line 4)
+	Object captured(Out<?> o, Cap<? extends Number> c) { return c.field; } int called(Cap<?> c) { return c.method(); }
+	                                                                                                       ^^^^^^
+The method method() from the type Cap<capture#2-of ?> is deprecated
+----------
+12. WARNING in Ug.java (at line 5)
 	@Deprecated void hidden(Gen<Integer> g, Gen r) { }
 	                                        ^^^
 The type Gen<T> has been deprecated and marked for removal
 ----------
-11. WARNING in Ug.java (at line 4)
+13. WARNING in Ug.java (at line 5)
 	@Deprecated void hidden(Gen<Integer> g, Gen r) { }
 	                                        ^^^
 Gen is a raw type. References to generic type Gen<T> should be parameterized
 ----------
-12. WARNING in Ug.java (at line 5)
+14. WARNING in Ug.java (at line 6)
 	@SuppressWarnings("deprecation") void useful(Object o) { if (o instanceof Gen<?>) { } }
 	                  ^^^^^^^^^^^^^
 Unnecessary @SuppressWarnings("deprecation")
 ----------
-13. ERROR in Ug.java (at line 5)
+15. ERROR in Ug.java (at line 6)
 	@SuppressWarnings("deprecation") void useful(Object o) { if (o instanceof Gen<?>) { } }
 	                                                                          ^^^
 The type Gen<?> is deprecated
 ----------
-14. WARNING in Ug.java (at line 6)
+16. WARNING in Ug.java (at line 7)
 	@SuppressWarnings("removal") void useless(Gen<Long> g) { }
 	                  ^^^^^^^^^
 Unnecessary @SuppressWarnings("removal")
 ----------
-15. ERROR in Ug.java (at line 6)
+17. ERROR in Ug.java (at line 7)
 	@SuppressWarnings("removal") void useless(Gen<Long> g) { }
 	                                          ^^^
 The type Gen<Long> is deprecated
 ----------
-16. ERROR in Ug.java (at line 8)
+18. ERROR in Ug.java (at line 9)
 	class Header extends Gen<Byte> { Gen<Byte> same; Gen<Short> other; void m() { class Local extends Gen<Character> { } } }
 	                                                 ^^^
 The type Gen<Short> is deprecated
 ----------
-17. WARNING in Ug.java (at line 8)
+19. WARNING in Ug.java (at line 9)
 	class Header extends Gen<Byte> { Gen<Byte> same; Gen<Short> other; void m() { class Local extends Gen<Character> { } } }
 	                                                                                    ^^^^^
 The type Local is never used locally
 ----------
-18. ERROR in Ug.java (at line 8)
+20. ERROR in Ug.java (at line 9)
 	class Header extends Gen<Byte> { Gen<Byte> same; Gen<Short> other; void m() { class Local extends Gen<Character> { } } }
 	                                                                                                  ^^^
 The type Gen<Character> is deprecated
 ----------
-19. ERROR in Ug.java (at line 9)
+21. ERROR in Ug.java (at line 10)
 	class Commented extends Doc<Byte> { Doc<Byte> same; }
 	                        ^^^
 The type Doc<Byte> is deprecated
 ----------
-20. ERROR in Ug.java (at line 9)
+22. ERROR in Ug.java (at line 10)
 	class Commented extends Doc<Byte> { Doc<Byte> same; }
 	                                    ^^^
 The type Doc<Byte> is deprecated
 ----------
-20 problems (12 errors, 7 warnings, 1 info)
+22 problems (14 errors, 7 warnings, 1 info)
