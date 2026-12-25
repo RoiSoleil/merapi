@@ -213,6 +213,9 @@ pub(crate) struct Parser<'t> {
     pub(crate) erroneous_stmt: bool,
     pub(crate) trials: u32,
     pub(crate) implicit_class: bool,
+    pub(crate) package_seen: bool,
+    logged: Vec<usize>,
+    lexical_errors_seen: usize,
     pub(crate) lambda_array_params: Vec<(&'static str, &'static str, TextRange)>,
     pub(crate) last_declarator_name: Option<TextRange>,
     pub(crate) semi_list_started: bool,
@@ -271,6 +274,21 @@ impl Drop for Parser<'_> {
             });
         }
     }
+}
+
+fn logged_directly(key: MessageKey) -> bool {
+    [
+        messages::REPEATED_MODIFIER,
+        messages::PATTERN_MOD_NOT_ALLOWED_HERE,
+        messages::RECORD_PATTERNS_ANNOTATIONS_NOT_ALLOWED,
+        messages::CLASS_NOT_ALLOWED,
+        messages::SWITCH_CASE_UNEXPECTED_STATEMENT,
+        messages::VARARGS_MUST_BE_LAST,
+        messages::INVALID_METH_DECL_RET_TYPE_REQ,
+        messages::RECORD_COMPONENT_AND_OLD_ARRAY_SYNTAX,
+    ]
+    .iter()
+    .any(|k| k.code == key.code)
 }
 
 pub(crate) struct ParserSnapshot {
@@ -503,6 +521,9 @@ impl<'t> Parser<'t> {
             erroneous_stmt: false,
             trials: 0,
             implicit_class: false,
+            package_seen: false,
+            logged: Vec::new(),
+            lexical_errors_seen: 0,
             lambda_array_params,
             last_declarator_name: None,
             semi_list_started: false,
@@ -827,6 +848,9 @@ impl<'t> Parser<'t> {
         key: MessageKey,
         args: Vec<String>,
     ) {
+        if !self.ecj {
+            self.logged.push(self.errors.len());
+        }
         self.errors
             .push((self.pos as u32, SyntaxError { range, key, args }));
     }
@@ -1149,7 +1173,13 @@ impl<'t> Parser<'t> {
         self.trials += 1;
         let outcome = parse(self);
         self.trials -= 1;
+        let logged = self.errors.split_off(before.errors);
         self.restore(before);
+        self.logged.retain(|i| *i < self.errors.len());
+        for (_, error) in logged {
+            self.logged.push(self.errors.len());
+            self.errors.push((self.pos as u32, error));
+        }
         outcome
     }
 
@@ -1233,10 +1263,11 @@ impl<'t> Parser<'t> {
         args: Vec<String>,
         eof_error: bool,
     ) {
-        let earlier = !range.is_empty() && range.start() < self.current_range().start();
-        if self.ecj || !earlier {
-            self.error_end = Some(self.error_end.map_or(self.pos, |e| e.max(self.pos)));
+        if !self.ecj {
+            self.report_syntax_error(range, key, args, eof_error);
+            return;
         }
+        self.extend_error_end();
         if self.current() == ERROR_TOKEN || self.lexer_error_since(range.start()) {
             return;
         }
@@ -1264,6 +1295,84 @@ impl<'t> Parser<'t> {
         self.last_error = Some(range.start());
         self.errors
             .push((self.pos as u32, SyntaxError { range, key, args }));
+    }
+
+    #[cold]
+    fn report_syntax_error(
+        &mut self,
+        range: TextRange,
+        key: MessageKey,
+        args: Vec<String>,
+        eof_error: bool,
+    ) {
+        if logged_directly(key) {
+            self.push_error_force_args(range, key, args);
+            return;
+        }
+        let here = self.current_range();
+        if range.is_empty() || range.start() >= here.start() {
+            self.extend_error_end();
+        }
+        if self.trials > 0 {
+            return;
+        }
+        let lexical = self.lexed.errors();
+        while let Some(e) = lexical.get(self.lexical_errors_seen)
+            && (e.range.start() < here.end() || e.range.start() == here.start())
+        {
+            if e.key != messages::ILLEGAL_UNICODE_ESC && e.key != messages::ILLEGAL_NONASCII_DIGIT {
+                self.last_error = Some(e.range.start());
+            }
+            self.lexical_errors_seen += 1;
+        }
+        let repeated = self.last_error.is_some_and(|last| range.start() <= last);
+        self.last_error = Some(range.start());
+        if repeated {
+            return;
+        }
+        let error = if self.current() == EOF && eof_error {
+            if std::mem::replace(&mut self.eof_reported, true) {
+                return;
+            }
+            SyntaxError {
+                range,
+                key: messages::PREMATURE_EOF,
+                args: Vec::new(),
+            }
+        } else {
+            SyntaxError { range, key, args }
+        };
+        self.errors.push((self.pos as u32, error));
+    }
+
+    #[cold]
+    pub(crate) fn logged_errors_first(&mut self, start: usize, order: usize) {
+        if self.errors.len() == start {
+            return;
+        }
+        let logged = std::mem::take(&mut self.logged);
+        let (kept, moved): (Vec<usize>, Vec<usize>) = logged.into_iter().partition(|i| *i < start);
+        let mut first = Vec::new();
+        let mut then = Vec::new();
+        for (i, mut entry) in self.errors.drain(start..).enumerate() {
+            if moved.contains(&(start + i)) {
+                entry.0 = order as u32;
+                first.push(entry);
+            } else {
+                then.push(entry);
+            }
+        }
+        self.logged = kept;
+        self.logged.extend(start..start + first.len());
+        self.errors.append(&mut first);
+        self.errors.append(&mut then);
+    }
+
+    pub(crate) fn retry_after<R>(&mut self, parse: impl FnOnce(&mut Self) -> R) -> R {
+        let last = self.last_error;
+        let done = parse(self);
+        self.last_error = last;
+        done
     }
 
     pub(crate) fn error_here(&mut self, key: MessageKey) {

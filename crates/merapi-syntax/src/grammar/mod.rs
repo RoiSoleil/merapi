@@ -73,6 +73,7 @@ pub(crate) fn compilation_unit(p: &mut Parser<'_>) {
         {
             let terminated = package_decl(p, decl);
             seen_package = true;
+            p.package_seen = true;
             p.seen_package_decl = terminated && !empty_before_package;
             continue;
         }
@@ -877,7 +878,11 @@ fn top_level_decl(p: &mut Parser<'_>, m: Marker, seen_package: bool) {
         } else {
             None
         };
+        let (errors, order) = (p.errors.len(), p.position());
         decls::member_rest(p, m, &decls::BodyCtx::top_level(), false, member_prev);
+        if !p.ecj {
+            p.logged_errors_first(errors, order);
+        }
         return;
     }
     if stmts::is_definite_statement_start(p) && (p.ecj || p.errs_since(25)) {
@@ -887,9 +892,16 @@ fn top_level_decl(p: &mut Parser<'_>, m: Marker, seen_package: bool) {
         m.complete(p, ERROR);
         return;
     }
+    p.package_seen = seen_package;
+    declaration_expected(p);
+    m.complete(p, ERROR);
+}
+
+#[cold]
+fn declaration_expected(p: &mut Parser<'_>) {
     let key = if p.module_info {
         messages::EXPECTED_MODULE_OR_OPEN
-    } else if seen_package || !p.ecj && (!p.errs_since(25) || p.source_below(25)) {
+    } else if p.package_seen || !p.ecj && (!p.errs_since(25) || p.source_below(25)) {
         messages::CLASS_OR_INTERFACE_EXPECTED
     } else {
         messages::CLASS_METHOD_OR_FIELD_EXPECTED
@@ -901,7 +913,6 @@ fn top_level_decl(p: &mut Parser<'_>, m: Marker, seen_package: bool) {
         p.extend_error_end();
     }
     p.push_error(range, key, args);
-    m.complete(p, ERROR);
 }
 
 pub(crate) fn recover_after_error(

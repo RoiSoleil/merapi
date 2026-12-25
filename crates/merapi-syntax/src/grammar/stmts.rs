@@ -216,12 +216,14 @@ fn is_declaration_statement(kind: SyntaxKind) -> bool {
 
 fn misplaced_part(p: &mut Parser<'_>, key: merapi_diag::MessageKey, catch: bool) {
     let range = p.current_range();
-    if catch {
-        catch_clause(p);
-    } else {
-        p.bump_any();
-        statement_as_block(p);
-    }
+    p.retry_after(|p| {
+        if catch {
+            catch_clause(p);
+        } else {
+            p.bump_any();
+            statement_as_block(p);
+        }
+    });
     p.push_error(range, key, vec![]);
 }
 
@@ -319,7 +321,11 @@ fn block_statement_inner(p: &mut Parser<'_>) -> Option<SyntaxKind> {
             if is_declaration(p) {
                 return Some(type_decl(p, m).kind());
             }
-            p.error_expected(&[CLASS_KW, INTERFACE_KW, ENUM_KW]);
+            if p.ecj {
+                p.error_expected(&[CLASS_KW, INTERFACE_KW, ENUM_KW]);
+            } else {
+                super::declaration_expected(p);
+            }
             return Some(m.complete(p, ERROR).kind());
         }
         IDENT => {
