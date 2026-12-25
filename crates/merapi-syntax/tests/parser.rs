@@ -1311,5 +1311,8 @@ fn annotated_class_literals_are_reported_once() {
 fn text_blocks_without_a_line_break_are_reported_once() {
     let code = messages::ILLEGAL_TEXT_BLOCK_OPEN.code;
     let found = errors("class T { Object a = \"\"\"; int b = 1; Object c = \"\"\"text\n; }");
-    assert_eq!(found, vec![(24, code), (53, code)]);
+    assert_eq!(
+        found,
+        vec![(24, code), (51, code), (55, messages::EXPECTED.code)]
+    );
 }

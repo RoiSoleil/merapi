@@ -2666,9 +2666,32 @@ fn throws_inner_of_generic_outer_reads_like_javac() {
 1 error
 "#,
     );
-    javac_exact(
-        "class MyE<E> {}\nclass T {\n    void m() throws MyE<String> {}\n}\n",
-        r#"T.java:3: error: expected '{' or ';', found `<`
+    let expected = match jdk::latest().map(|jdk| jdk.feature) {
+        Some(..25) => {
+            r#"T.java:3: error: expected ';', found `<`
+    void m() throws MyE<String> {}
+                       ^
+T.java:3: error: expected a type, found `{`
+    void m() throws MyE<String> {}
+                                ^
+2 errors
+"#
+        }
+        Some(25) => {
+            r#"T.java:3: error: expected '{' or ';', found `<`
+    void m() throws MyE<String> {}
+                       ^
+T.java:3: error: expected an expression, found `{`
+    void m() throws MyE<String> {}
+                                ^
+T.java:4: error: unexpected end of file
+}
+ ^
+3 errors
+"#
+        }
+        _ => {
+            r#"T.java:3: error: expected '{' or ';', found `<`
     void m() throws MyE<String> {}
                        ^
 T.java:3: error: expected ';', found `{`
@@ -2678,7 +2701,12 @@ T.java:4: error: unexpected end of file
 }
  ^
 3 errors
-"#,
+"#
+        }
+    };
+    javac_exact(
+        "class MyE<E> {}\nclass T {\n    void m() throws MyE<String> {}\n}\n",
+        expected,
     );
 }
 
