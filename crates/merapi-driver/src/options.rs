@@ -556,6 +556,21 @@ impl Options {
         })
     }
 
+    pub fn explicit_processing_requested(&self) -> bool {
+        self.flags.iter().any(|flag| {
+            matches!(
+                flag.as_str(),
+                "-processor"
+                    | "-processorpath"
+                    | "--processor-path"
+                    | "--processor-module-path"
+                    | "-proc:only"
+                    | "-proc:full"
+                    | "-Xprint"
+            )
+        })
+    }
+
     pub fn processing_enabled(&self) -> bool {
         self.processing_requested() && !self.proc_mode_is("none")
     }

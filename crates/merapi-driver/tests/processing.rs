@@ -59,6 +59,38 @@ fn xprint_goes_to_stdout() {
 }
 
 #[test]
+fn xprint_accepts_class_names_alone() {
+    let Some((dir, _, jdk)) = setup() else {
+        return;
+    };
+    let output = merapi(dir.path(), &jdk, &["--mode=javac", "-Xprint"])
+        .arg("java.lang.Runnable")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(text(&output.stdout).contains("public interface Runnable {"));
+}
+
+#[test]
+fn missing_sources_are_reported_like_javac() {
+    let Some((dir, _, jdk)) = setup() else {
+        return;
+    };
+    for (flag, expected) in [
+        ("-Xprint", "error: no source files or class names\n"),
+        ("-proc:only", "error: no source files or class names\n"),
+        ("-Akey=value", "error: no source files\n"),
+        ("-nowarn", "error: no source files\n"),
+    ] {
+        let output = merapi(dir.path(), &jdk, &["--mode=javac", flag])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{flag}");
+        assert_eq!(text(&output.stderr), expected, "{flag}");
+    }
+}
+
+#[test]
 fn class_path_from_the_environment() {
     let Some((dir, processors, jdk)) = setup() else {
         return;

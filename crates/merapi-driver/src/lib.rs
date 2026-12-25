@@ -379,7 +379,9 @@ pub fn run(program: &str, args: Vec<String>, out: &mut Output<'_>) -> (ExitCode,
     };
     options.ecj = ecj_config;
     let mode = options.mode;
-    if !options.class_names.is_empty() && !options.processing_requested() {
+    if !options.class_names.is_empty()
+        && (!options.explicit_processing_requested() || options.proc_mode_is("none"))
+    {
         let diagnostic = Diagnostic::error(messages::CLASS_NAMES_WITHOUT_PROCESSING)
             .arg(options.class_names.join(","));
         return early.fail(
@@ -648,10 +650,17 @@ fn compile(
     if paths.is_empty() && options.modules.module.is_some() {
         return ExitCode::Ok;
     }
-    if paths.is_empty() {
-        let diagnostic = Diagnostic::error(messages::NO_SOURCE_FILES);
+    if paths.is_empty() && options.class_names.is_empty() {
+        let message = if options.mode != Mode::Ecj && options.explicit_processing_requested() {
+            messages::NO_SOURCE_FILES_CLASSES
+        } else {
+            messages::NO_SOURCE_FILES
+        };
+        let diagnostic = Diagnostic::error(message);
         let _ = write!(out.stderr, "{}", emitter.emit(&diagnostic, sources));
-        let _ = write!(out.stderr, "{}", usage_text(options.mode));
+        if options.mode != Mode::Javac {
+            let _ = write!(out.stderr, "{}", usage_text(options.mode));
+        }
         return ExitCode::CommandLine;
     }
     pipeline::build_pool(options);

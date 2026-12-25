@@ -16,6 +16,14 @@ pub const NO_SOURCE_FILES: MessageKey = MessageKey {
     raw: "compiler.err.no.source.files",
 };
 
+pub const NO_SOURCE_FILES_CLASSES: MessageKey = MessageKey {
+    code: "M10000",
+    merapi: "no source files or class names",
+    javac: "no source files or class names",
+    ecj: "no source files or class names",
+    raw: "compiler.err.no.source.files.classes",
+};
+
 pub const FILE_NOT_FOUND: MessageKey = MessageKey {
     code: "M0003",
     merapi: "source file `{0}` not found",
