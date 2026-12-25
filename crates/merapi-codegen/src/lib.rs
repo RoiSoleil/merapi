@@ -30,6 +30,7 @@ pub struct CodegenOptions {
     pub javac: u32,
 }
 
+const PARAMETER_FLAGS_SINCE: u32 = 21;
 const NESTED_INIT_CODE_SINCE: u32 = 22;
 
 thread_local! {
@@ -628,6 +629,11 @@ fn generate_class(
             && !generated
             && !m.name.as_str().starts_with("lambda$")
             && m.params.len() == descriptor_param_count(m.descriptor.as_str());
+        let kept_flags =
+            match opts.javac < PARAMETER_FLAGS_SINCE && unit.flags.contains(Flags::RECORD) {
+                true => !(Flags::MANDATED.0 as u16),
+                false => u16::MAX,
+            };
         let method_parameters = if all_names {
             let synthetic = if m.flags.contains(Flags::SYNTHETIC) {
                 Flags::SYNTHETIC.0 as u16
@@ -647,7 +653,7 @@ fn generate_class(
                         };
                         merapi_classfile::MethodParameter {
                             name: cb.pool.utf8(local.name.as_str()),
-                            access_flags: m.param_flags.get(i).copied().unwrap_or(
+                            access_flags: m.param_flags.get(i).map(|f| f & kept_flags).unwrap_or(
                                 if local.synthetic {
                                     Flags::SYNTHETIC.0 as u16
                                 } else {
@@ -660,7 +666,8 @@ fn generate_class(
                     .collect::<Vec<_>>(),
             )
         } else {
-            (!m.param_flags.is_empty() || !m.param_names.is_empty()).then(|| {
+            let flags = !m.param_flags.is_empty() && opts.javac >= PARAMETER_FLAGS_SINCE;
+            (flags || !m.param_names.is_empty()).then(|| {
                 let count = m.param_flags.len().max(m.param_names.len());
                 (0..count)
                     .map(|i| merapi_classfile::MethodParameter {
@@ -669,7 +676,7 @@ fn generate_class(
                             .get(i)
                             .map(|n| cb.pool.utf8(n.as_str()))
                             .unwrap_or(0),
-                        access_flags: m.param_flags.get(i).copied().unwrap_or(0),
+                        access_flags: m.param_flags.get(i).map_or(0, |f| f & kept_flags),
                     })
                     .collect::<Vec<_>>()
             })
