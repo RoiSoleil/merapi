@@ -3021,7 +3021,7 @@ impl Sources {
         } else {
             Vec::new()
         };
-        let mut imported: Vec<(bool, ClassId, Symbol, Span)> = Vec::new();
+        let mut imported: Vec<(bool, ClassId, Symbol, Span, ast::ImportDecl)> = Vec::new();
         let mut empty_packages = Vec::new();
         for import in root.imports() {
             let Some(name) = import.name() else {
@@ -3834,19 +3834,31 @@ impl Sources {
                             MemberType::Ambiguous(a, b) => [Some(a), Some(b)],
                         };
                     for t in types.into_iter().flatten() {
-                        imported.push((true, t, member, span(fid, start, import_end)));
+                        imported.push((
+                            true,
+                            t,
+                            member,
+                            span(fid, start, import_end),
+                            import.clone(),
+                        ));
                     }
                 }
             } else {
                 let simple = Symbol::intern(&texts[texts.len() - 1]);
                 scope.single.entry(simple).or_insert(class);
                 let start = import.syntax().text_range().start();
-                imported.push((false, class, simple, span(fid, start, import_end)));
+                imported.push((
+                    false,
+                    class,
+                    simple,
+                    span(fid, start, import_end),
+                    import.clone(),
+                ));
             }
         }
         let mut ordinary: Vec<(Symbol, ClassId)> = Vec::new();
         let mut statics: Vec<(Symbol, ClassId)> = Vec::new();
-        for (is_static, class, simple, at) in imported {
+        for (is_static, class, simple, at, import) in imported {
             let clash = |list: &[(Symbol, ClassId)]| {
                 list.iter()
                     .find(|(n, c)| *n == simple && *c != class)
@@ -3871,9 +3883,23 @@ impl Sources {
             } else if let Some(&own) = file.classes.iter().find(|&&i| {
                 self.classes()[i].simple_name == simple && self.classes()[i].id != class
             }) {
+                let names: Vec<_> = import
+                    .syntax()
+                    .descendants_with_tokens()
+                    .filter_map(|e| e.into_token())
+                    .filter(|t| t.kind() == IDENT)
+                    .collect();
+                let (shown, at) = match (names.first(), names.last()) {
+                    (Some(first), Some(last)) if self.options.ecj.active => {
+                        let range = first.text_range().cover(last.text_range());
+                        let names: Vec<_> = names.iter().map(|t| t.text()).collect();
+                        (names.join("."), Span::new(at.file, range))
+                    }
+                    _ => (self.source_class_name(own), at),
+                };
                 scope.diagnostics.push(
                     Diagnostic::error(messages::ALREADY_DEFINED_THIS_UNIT)
-                        .arg(self.source_class_name(own))
+                        .arg(shown)
                         .at(at),
                 );
             }

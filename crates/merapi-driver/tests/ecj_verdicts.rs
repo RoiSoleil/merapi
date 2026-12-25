@@ -10401,3 +10401,420 @@ fn replaced_tokens_like_ecj() {
         ],
     );
 }
+
+#[test]
+fn hidden_constructors_and_members_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*;import java.util.function.*;
+class C { static void a(Object o) { } static void ov(String s) { } static void ov(Integer s) { } static <Q> Q id(Q q) { return q; } static <Q> Q sup(Supplier<Q> s) { return null; }
+ <T0> Object m350(boolean b, int i) { new Optional("a"); return null; }
+ <T0> Object m356(boolean b, int i) { ov(new Optional("a")); return null; }
+ <T0> Object m366(boolean b, int i) { if (b) return new Optional("a"); return null; }
+ <T0> Object m373(boolean b, int i) { Object o = switch (i) { default -> new Optional("a"); }; return null; }
+ <T0> Object m380(boolean b, int i) { a(new Optional<String>("a")); return null; }
+ <T0> Object m388(boolean b, int i) { id(b ? new Optional<String>("a") : null); return null; }
+ <T0> Object m397(boolean b, int i) { boolean o = new Optional<String>("a") == null; return null; }
+ <T0> Object m404(boolean b, int i) { int o = new System(); return null; }
+ <T0> Object m412(boolean b, int i) { Object o = b ? new System() : null; return null; }
+ <T0> Object m421(boolean b, int i) { throw new System(); return null; }
+ <T0> Object m428(boolean b, int i) { String o = new Math(); return null; }
+ <T0> Object m436(boolean b, int i) { Runnable o = () -> { Object z = new Math(); }; return null; }
+ <T0> Object m445(boolean b, int i) { String o = "" + new Math(); return null; }
+ <T0> Object m452(boolean b, int i) { var o = new Collections(); return null; }
+ <T0> Object m460(boolean b, int i) { sup(() -> new Collections()); return null; }
+ <T0> Object m469(boolean b, int i) { Object[] o = { new Collections() }; return null; }
+ <T0> Object m1296(boolean b, int i) { Object o = new Optional<String>() { }; return null; }
+ <T0> Object m1302(boolean b, int i) { id(new Optional<String>() { }); return null; }
+ <T0> Object m1308(boolean b, int i) { id(b ? new Optional<String>() { } : null); return null; }
+ <T0> Object m1314(boolean b, int i) { Object[] o = { new Optional<String>() { } }; return null; }
+ <T0> Object m1320(boolean b, int i) { new Object().clone(); return null; }
+ <T0> Object m1326(boolean b, int i) { ov(new Object().clone()); return null; }
+ <T0> Object m1332(boolean b, int i) { Object o = b ? new Object().clone() : null; return null; }
+ <T0> Object m1338(boolean b, int i) { Object o = new ArrayList<>(Arrays.asList(new Object().clone())); return null; }
+ <T0> Object m1346(boolean b, int i) { Object o = "a".finalize(); return null; }
+ <T0> Object m1371(boolean b, int i) { Object o = new Runnable(); return null; }
+ <T0> Object m1379(boolean b, int i) { Supplier<Object> o = () -> new Runnable(); return null; }
+ <T0> Object m1385(boolean b, int i) { (new Runnable()).nope(); return null; }
+ <T0> Object m1392(boolean b, int i) { boolean o = new Runnable() == null; return null; }
+ <T0> Object m1399(boolean b, int i) { int o = new Override(); return null; }
+ <T0> Object m1407(boolean b, int i) { Object o = b ? new Override() : null; return null; }
+ <T0> Object m1414(boolean b, int i) { Object[] o = { new Override() }; return null; }
+ <T0> Object m1421(boolean b, int i) { Object o = new T0(); return null; }
+ <T0> Object m1429(boolean b, int i) { Supplier<Object> o = () -> new T0(); return null; }
+ <T0> Object m1435(boolean b, int i) { (new T0()).nope(); return null; }
+ <T0> Object m1442(boolean b, int i) { boolean o = new T0() == null; return null; }
+ <T0> Object m1473(boolean b, int i) { int o = "a".isLatin1(); return null; }
+ <T0> Object m1479(boolean b, int i) { sup(() -> "a".isLatin1()); return null; }
+ <T0> Object m1485(boolean b, int i) { if (b) return "a".isLatin1(); return null; }
+ <T0> Object m1494(boolean b, int i) { new String("a", null, 1, 2); return null; }
+ <T0> Object m1500(boolean b, int i) { ov(new String("a", null, 1, 2)); return null; }
+ <T0> Object m1510(boolean b, int i) { if (b) return new String("a", null, 1, 2); return null; }
+ <T0> Object m1517(boolean b, int i) { Object o = switch (i) { default -> new String("a", null, 1, 2); }; return null; }
+ <T0> Object m1524(boolean b, int i) { a(new ArrayList<>("a", 1)); return null; }
+ <T0> Object m1530(boolean b, int i) { Runnable o = () -> { Object z = new ArrayList<>("a", 1); }; return null; }
+ <T0> Object m1538(boolean b, int i) { Object[] o = { new ArrayList<>("a", 1) }; return null; }
+ <T0> Object m1594(boolean b, int i) { new Thread().exit(); return null; }
+ <T0> Object m1619(boolean b, int i) { new String<>("a"); return null; }
+ <T0> Object m1625(boolean b, int i) { ov(new String<>("a")); return null; }
+ <T0> Object m1631(boolean b, int i) { Object o = b ? new String<>("a") : null; return null; }
+ <T0> Object m1637(boolean b, int i) { Object o = new ArrayList<>(Arrays.asList(new String<>("a"))); return null; }
+ <T0> Object m1643(boolean b, int i) { for (Object o : id(new String<>("a"))) { } return null; }
+}
+"#,
+        &[
+            (
+                3,
+                38,
+                r#"new Optional("a")"#,
+                r#"The constructor Optional(T) is not visible"#,
+            ),
+            (
+                4,
+                38,
+                r#"ov"#,
+                r#"The method ov(String) in the type C is not applicable for the arguments (Optional)"#,
+            ),
+            (
+                4,
+                41,
+                r#"new Optional("a")"#,
+                r#"The constructor Optional(T) is not visible"#,
+            ),
+            (
+                5,
+                52,
+                r#"new Optional("a")"#,
+                r#"The constructor Optional(T) is not visible"#,
+            ),
+            (
+                6,
+                73,
+                r#"new Optional("a")"#,
+                r#"The constructor Optional(T) is not visible"#,
+            ),
+            (
+                7,
+                40,
+                r#"new Optional<String>("a")"#,
+                r#"The constructor Optional<String>(T) is not visible"#,
+            ),
+            (
+                8,
+                45,
+                r#"new Optional<String>("a")"#,
+                r#"The constructor Optional<String>(T) is not visible"#,
+            ),
+            (
+                9,
+                50,
+                r#"new Optional<String>("a")"#,
+                r#"The constructor Optional<String>(T) is not visible"#,
+            ),
+            (
+                10,
+                46,
+                r#"new System()"#,
+                r#"The constructor System() is not visible"#,
+            ),
+            (
+                10,
+                46,
+                r#"new System()"#,
+                r#"Type mismatch: cannot convert from System to int"#,
+            ),
+            (
+                11,
+                53,
+                r#"new System()"#,
+                r#"The constructor System() is not visible"#,
+            ),
+            (
+                12,
+                44,
+                r#"new System()"#,
+                r#"The constructor System() is not visible"#,
+            ),
+            (
+                12,
+                44,
+                r#"new System()"#,
+                r#"No exception of type System can be thrown; an exception type must be a subclass of Throwable"#,
+            ),
+            (
+                13,
+                49,
+                r#"new Math()"#,
+                r#"The constructor Math() is not visible"#,
+            ),
+            (
+                13,
+                49,
+                r#"new Math()"#,
+                r#"Type mismatch: cannot convert from Math to String"#,
+            ),
+            (
+                14,
+                70,
+                r#"new Math()"#,
+                r#"The constructor Math() is not visible"#,
+            ),
+            (
+                15,
+                54,
+                r#"new Math()"#,
+                r#"The constructor Math() is not visible"#,
+            ),
+            (
+                16,
+                46,
+                r#"new Collections()"#,
+                r#"The constructor Collections() is not visible"#,
+            ),
+            (
+                17,
+                48,
+                r#"new Collections()"#,
+                r#"The constructor Collections() is not visible"#,
+            ),
+            (
+                18,
+                53,
+                r#"new Collections()"#,
+                r#"The constructor Collections() is not visible"#,
+            ),
+            (
+                19,
+                54,
+                r#"Optional"#,
+                r#"An anonymous class cannot subclass the final class Optional<String>"#,
+            ),
+            (
+                20,
+                46,
+                r#"Optional"#,
+                r#"An anonymous class cannot subclass the final class Optional<String>"#,
+            ),
+            (
+                21,
+                50,
+                r#"Optional"#,
+                r#"An anonymous class cannot subclass the final class Optional<String>"#,
+            ),
+            (
+                22,
+                58,
+                r#"Optional"#,
+                r#"An anonymous class cannot subclass the final class Optional<String>"#,
+            ),
+            (
+                23,
+                52,
+                r#"clone"#,
+                r#"The method clone() from the type Object is not visible"#,
+            ),
+            (
+                24,
+                39,
+                r#"ov"#,
+                r#"The method ov(String) in the type C is not applicable for the arguments (Object)"#,
+            ),
+            (
+                24,
+                55,
+                r#"clone"#,
+                r#"The method clone() from the type Object is not visible"#,
+            ),
+            (
+                25,
+                67,
+                r#"clone"#,
+                r#"The method clone() from the type Object is not visible"#,
+            ),
+            (
+                26,
+                93,
+                r#"clone"#,
+                r#"The method clone() from the type Object is not visible"#,
+            ),
+            (
+                27,
+                50,
+                r#""a".finalize()"#,
+                r#"Type mismatch: cannot convert from void to Object"#,
+            ),
+            (
+                27,
+                54,
+                r#"finalize"#,
+                r#"The method finalize() from the type Object is not visible"#,
+            ),
+            (
+                28,
+                54,
+                r#"Runnable"#,
+                r#"Cannot instantiate the type Runnable"#,
+            ),
+            (
+                29,
+                70,
+                r#"Runnable"#,
+                r#"Cannot instantiate the type Runnable"#,
+            ),
+            (
+                30,
+                44,
+                r#"Runnable"#,
+                r#"Cannot instantiate the type Runnable"#,
+            ),
+            (
+                30,
+                56,
+                r#"nope"#,
+                r#"The method nope() is undefined for the type Runnable"#,
+            ),
+            (
+                31,
+                55,
+                r#"Runnable"#,
+                r#"Cannot instantiate the type Runnable"#,
+            ),
+            (
+                32,
+                47,
+                r#"new Override()"#,
+                r#"Type mismatch: cannot convert from Override to int"#,
+            ),
+            (
+                32,
+                51,
+                r#"Override"#,
+                r#"Cannot instantiate the type Override"#,
+            ),
+            (
+                33,
+                58,
+                r#"Override"#,
+                r#"Cannot instantiate the type Override"#,
+            ),
+            (
+                34,
+                58,
+                r#"Override"#,
+                r#"Cannot instantiate the type Override"#,
+            ),
+            (35, 54, r#"T0"#, r#"Cannot instantiate the type T0"#),
+            (36, 70, r#"T0"#, r#"Cannot instantiate the type T0"#),
+            (37, 44, r#"T0"#, r#"Cannot instantiate the type T0"#),
+            (
+                37,
+                50,
+                r#"nope"#,
+                r#"The method nope() is undefined for the type T0"#,
+            ),
+            (38, 55, r#"T0"#, r#"Cannot instantiate the type T0"#),
+            (
+                39,
+                47,
+                r#""a".isLatin1()"#,
+                r#"Type mismatch: cannot convert from boolean to int"#,
+            ),
+            (
+                39,
+                51,
+                r#"isLatin1"#,
+                r#"The method isLatin1() from the type String is not visible"#,
+            ),
+            (
+                40,
+                53,
+                r#"isLatin1"#,
+                r#"The method isLatin1() from the type String is not visible"#,
+            ),
+            (
+                41,
+                57,
+                r#"isLatin1"#,
+                r#"The method isLatin1() from the type String is not visible"#,
+            ),
+            (
+                42,
+                39,
+                r#"new String("a", null, 1, 2)"#,
+                r#"The constructor String(String, null, int, int) is undefined"#,
+            ),
+            (
+                43,
+                42,
+                r#"new String("a", null, 1, 2)"#,
+                r#"The constructor String(String, null, int, int) is undefined"#,
+            ),
+            (
+                44,
+                53,
+                r#"new String("a", null, 1, 2)"#,
+                r#"The constructor String(String, null, int, int) is undefined"#,
+            ),
+            (
+                45,
+                74,
+                r#"new String("a", null, 1, 2)"#,
+                r#"The constructor String(String, null, int, int) is undefined"#,
+            ),
+            (
+                46,
+                41,
+                r#"new ArrayList<>("a", 1)"#,
+                r#"Cannot infer type arguments for ArrayList<>"#,
+            ),
+            (
+                47,
+                71,
+                r#"new ArrayList<>("a", 1)"#,
+                r#"Cannot infer type arguments for ArrayList<>"#,
+            ),
+            (
+                48,
+                54,
+                r#"new ArrayList<>("a", 1)"#,
+                r#"Cannot infer type arguments for ArrayList<>"#,
+            ),
+            (
+                49,
+                52,
+                r#"exit"#,
+                r#"The method exit() from the type Thread is not visible"#,
+            ),
+            (
+                50,
+                43,
+                r#"String"#,
+                r#"The type String is not generic; it cannot be parameterized with arguments <>"#,
+            ),
+            (
+                51,
+                46,
+                r#"String"#,
+                r#"The type String is not generic; it cannot be parameterized with arguments <>"#,
+            ),
+            (
+                52,
+                58,
+                r#"String"#,
+                r#"The type String is not generic; it cannot be parameterized with arguments <>"#,
+            ),
+            (
+                53,
+                84,
+                r#"String"#,
+                r#"The type String is not generic; it cannot be parameterized with arguments <>"#,
+            ),
+            (
+                54,
+                62,
+                r#"String"#,
+                r#"The type String is not generic; it cannot be parameterized with arguments <>"#,
+            ),
+        ],
+    );
+}

@@ -3302,13 +3302,19 @@ impl<'a, 'c> Attr<'a, 'c> {
                         Site::Type => None,
                         _ => Some(site_ty.clone()),
                     };
+                    let shape = std::slice::from_ref(cand);
+                    let applies = cargs.has_poly()
+                        || matches!(self.select(shape, &cargs.exprs), Selection::Found(..));
                     self.ecj_method_not_visible(cand, receiver.as_ref(), &name, &name_tok);
                     if let Some(Type::Captured(c)) = &receiver
                         && matches!(c.upper(), Type::Array(_))
                     {
                         return Expr::new(ExprKind::Error, self.syms().object_type(), pos);
                     }
-                    return Expr::error(pos);
+                    if !applies {
+                        return Expr::error(pos);
+                    }
+                    return self.hidden_result(cand, &cargs, pos);
                 }
                 if key == messages::NOT_DEF_ACCESS_CLASS_INTF
                     && let Site::Value(v) = &site
@@ -3317,6 +3323,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                     return Expr::error(pos);
                 }
                 self.error(key, at, &[desc, owner]);
+                let found = match self.select(&hidden.cands, &cargs.exprs) {
+                    Selection::Found(i, _) if !cargs.has_poly() => hidden.cands.get(i),
+                    _ => None,
+                };
+                if let Some(cand) = found {
+                    return self.hidden_result(cand, &cargs, pos);
+                }
             } else {
                 if crate::enter::mentions_unresolved_class(self.model(), &site_ty)
                     || matches!(&site, Site::Value(v) if crate::enter::mentions_unresolved_class(self.model(), &v.ty))
@@ -3804,7 +3817,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             let owner = self.types().class_symbol(cand.owner);
             self.error(messages::NOT_DEF_ACCESS_CLASS_INTF, at, &[desc, owner]);
-            return Expr::error(pos);
+            return Expr::new(ExprKind::Error, cand.ret.clone(), pos);
         }
         if self.cx.sources.options.ecj.active {
             self.ecj_record_inferred(node, &cand, targs.is_some());
@@ -7321,6 +7334,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                 site, site_ty, cargs, ctx, diamond, targs, pos, at, cache_ctor,
             );
         }
+        let object = (self.select_super
+            && !diamond
+            && self.cx.info.superclass_id() == Some(site)
+            && self.types().is_final(site))
+        .then(|| self.syms().object_type());
+        let (site, site_ty) = match &object {
+            Some(object) => (self.syms().object, object),
+            None => (site, site_ty),
+        };
         let saved = self.ecj_site.replace(site_ty.clone());
         let out = self.resolve_ctor_call_inner(
             site, site_ty, cargs, ctx, diamond, targs, pos, at, cache_ctor,
@@ -7408,6 +7430,35 @@ impl<'a, 'c> Attr<'a, 'c> {
             {
                 self.bad_arg_types.insert(pos, Type::class(class));
                 return (Expr::error(pos), Type::Error);
+            }
+            let chosen = hidden.as_ref().filter(|h| {
+                !self.syms().ecj && !diamond && !cargs.has_poly() && !h.cands.is_empty()
+            });
+            if let Some(h) = chosen {
+                match self.select(&h.cands, &cargs.exprs) {
+                    Selection::Found(i, _) if h.cands.len() > 1 => {
+                        let mut cands = h.cands.clone();
+                        let (_, params) = self.declared_method_text(&cands[i]);
+                        let key = Self::access_error_key(cands[i].flags);
+                        let reason = key.javac.replace("{0}", &format!("{name}({params})"));
+                        cands[i].bad_type_args = Some(reason.replace("{1}", &name));
+                        self.report_inapplicable(&cands, &cargs.exprs, "<init>", site, at, true);
+                        return (Expr::error(pos), Type::Error);
+                    }
+                    Selection::Found(i, _) => {
+                        let cand = &h.cands[i];
+                        let (_, params) = self.declared_method_text(cand);
+                        let desc = format!("{name}({params})");
+                        self.error(Self::access_error_key(cand.flags), at, &[desc, name]);
+                        let created = site_ty.clone();
+                        return (Expr::new(ExprKind::Error, created.clone(), pos), created);
+                    }
+                    Selection::None if !cargs.has_error() => {
+                        self.report_inapplicable(&h.cands, &cargs.exprs, "<init>", site, at, true);
+                        return (Expr::error(pos), Type::Error);
+                    }
+                    _ => {}
+                }
             }
             match hidden.as_ref().map(|h| h.flags) {
                 Some(flags) => {
@@ -7874,7 +7925,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             let _ = self.call_args(n.args());
             return Expr::new(ExprKind::Error, created, pos);
         }
-        let diamond = diamond && self.check_diamond_generic(&ct, &created);
+        let non_generic = diamond && !self.check_diamond_generic(&ct, &created);
+        let diamond = diamond && !non_generic;
         if diamond || (qualifier.is_some() && ct.type_arguments().is_some()) {
             self.diamond_inner_raw(&ct, &created, qualifier.as_ref().map(|q| &q.ty));
         }
@@ -7906,12 +7958,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let at =
                     crate::sealed::type_ref_span(self.cx.file, &ast::Type::ClassType(ct.clone()));
                 self.error(messages::ABSTRACT_INSTANTIATION, at, &[shown]);
+                return Expr::new(ExprKind::Error, created, pos);
             }
             return Expr::error(pos);
         }
         let Some(class) = created.class_id() else {
             return Expr::error(pos);
         };
+        if non_generic {
+            return Expr::error(pos);
+        }
         let Ok((targs, targ_annos)) = self.ctor_type_args(node) else {
             return Expr::error(pos);
         };
@@ -7929,6 +7985,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             at
         };
         if self.enum_instantiation_error(class, enum_at, &created) {
+            if !diamond {
+                return Expr::new(ExprKind::Error, created, pos);
+            }
             return Expr::error(pos);
         }
         if flags.intersects(Flags(Flags::ABSTRACT.0 | Flags::INTERFACE.0)) {
@@ -7937,6 +7996,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let at =
                     crate::sealed::type_ref_span(self.cx.file, &ast::Type::ClassType(ct.clone()));
                 self.error(messages::ABSTRACT_INSTANTIATION, at, &[name]);
+                return Expr::new(ExprKind::Error, created, pos);
             } else {
                 let name = self.types().class_symbol(class);
                 self.error(messages::ABSTRACT_INSTANTIATION, at, &[name]);
@@ -7965,6 +8025,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 ));
             }
         }
+        let allocated = self.syms().ecj.then(|| site_ty.clone());
         let prev_suppress = std::mem::replace(&mut self.suppress_ctor_errors, hidden_site);
         let (call, created) = self.resolve_ctor_call_typed(
             class,
@@ -7977,6 +8038,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             at,
         );
         self.suppress_ctor_errors = prev_suppress;
+        if let Some(allocated) = allocated
+            && call.is_error()
+            && !diamond
+            && !hidden_site
+        {
+            return Expr::new(ExprKind::Error, allocated, pos);
+        }
         self.find_new_probe(node, &created);
 
         if matches!(call.kind, ExprKind::Error) && !call.is_error() {
@@ -9988,6 +10056,19 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let kept: Vec<_> = cands.iter().filter(|c| valid(c)).cloned().collect();
         (!kept.is_empty() && kept.len() < cands.len()).then_some(kept)
+    }
+
+    #[cold]
+    fn hidden_result(
+        &self,
+        cand: &crate::resolve::Cand,
+        cargs: &crate::infer::CallArgs,
+        pos: TextSize,
+    ) -> Expr {
+        match cand.infer || cargs.has_error() {
+            true => Expr::error(pos),
+            false => Expr::new(ExprKind::Error, cand.ret.clone(), pos),
+        }
     }
 
     fn declared_method_text(&self, cand: &crate::resolve::Cand) -> (String, String) {

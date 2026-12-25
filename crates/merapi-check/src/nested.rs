@@ -2576,6 +2576,18 @@ impl<'a> Attr<'a, '_> {
             }
             return true;
         }
+        if self.syms().ecj
+            && let Some(name) = ct.name()
+        {
+            let shown = crate::unused::Short(self.model()).short_type(created);
+            let at = Span::new(self.cx.file, name.text_range());
+            self.error(
+                messages::TYPE_DOESNT_TAKE_PARAMS,
+                at,
+                &[shown, String::new()],
+            );
+            return false;
+        }
         let shown = self.display(created);
         let reason = format!("cannot use '<>' with non-generic class {shown}");
         let at = self.diamond_span(ct);

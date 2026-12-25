@@ -343,7 +343,17 @@ impl Attr<'_, '_> {
             .name()
             .map(|t| ast::token_name(&t).to_string())
             .unwrap_or_default();
-        let at = self.span_at(pos, node);
+        let created = match self.syms().ecj {
+            true => None,
+            false => c
+                .args()
+                .map(|a| a.syntax().clone())
+                .or_else(|| c.body().map(|b| b.syntax().clone())),
+        };
+        let at = match c.name().filter(|_| self.syms().ecj) {
+            Some(name) => Span::new(self.cx.file, name.text_range()),
+            None => self.span_at(created.map_or(pos, |n| start(&n)), node),
+        };
         let class = self.cx.class;
         let this_ty = self.cx.this_type.clone();
         let cargs = self.call_args(c.args());
@@ -363,6 +373,28 @@ impl Attr<'_, '_> {
             ..
         } = call.kind
         else {
+            let index = c.body().filter(|_| !self.syms().ecj).and_then(|body| {
+                let file = self.cx.scope.file_index;
+                self.cx.sources.class_at(file, body.syntax())
+            });
+            if let Some(index) = index {
+                let info = AnonInfo {
+                    superclass: Some(this_ty),
+                    interfaces: Vec::new(),
+                    ctor_params: vec![
+                        self.syms().string_type(),
+                        Type::Primitive(PrimitiveType::Int),
+                    ],
+                    ctor_throws: Vec::new(),
+                    varargs: false,
+                    super_outer: None,
+                    super_ctor: None,
+                    super_has_outer: false,
+                    diamond: false,
+                };
+                let _ = self.cx.sources.classes()[index].set_anon(info);
+                let _ = self.attribute_nested_class(index);
+            }
             return Expr::error(pos);
         };
         let string = self.syms().string_type();

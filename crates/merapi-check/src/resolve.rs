@@ -1141,6 +1141,13 @@ impl Attr<'_, '_> {
                     .is_some_and(|r| private_hidden_by_site(&r.ty)));
         self.select_super = prev;
         if !ok && !missing_type_problem {
+            let declared = self.model().field(field).map(|i| i.ty.clone());
+            let hidden_type = match (declared, receiver.as_ref()) {
+                (Some(ty), Some(r)) if matches!(r.ty, Type::Class(_)) => {
+                    crate::generics::TypeOps::member_type(self.types(), &r.ty, field.class, &ty)
+                }
+                (ty, _) => ty.unwrap_or(Type::Error),
+            };
             let captured_site = accessible
                 && !self.cx.sources.options.ecj.active
                 && receiver
@@ -1170,7 +1177,10 @@ impl Attr<'_, '_> {
             }
             let owner = self.types().class_symbol(field.class);
             self.error(key, at, &[name.to_string(), owner]);
-            return Expr::error(pos);
+            let constant = self.field_constant(field, &hidden_type);
+            let mut e = Expr::new(ExprKind::Error, hidden_type, pos);
+            e.constant = constant;
+            return e;
         }
         if !missing_type_problem {
             self.check_deprecated(flags, field.class, name.to_string(), at);
@@ -4721,7 +4731,7 @@ impl Attr<'_, '_> {
                 );
                 (required, reason, self.display(&owner_ty))
             });
-            let kind = self.types().kind_name(owner).to_string();
+            let kind = self.types().symbol_kind_name(owner).to_string();
             if c.bad_type_args.is_some() {
                 let what = if ctor { "constructor" } else { "method" };
                 self.error(

@@ -1,0 +1,1 @@
+class Main { enum A { A { }, B { }, C(1) { }, D; A(int i, int j) { } } enum B { X(nope), Y("a"){ int k = nope; }, Z( 2 ) ; B(String s) { } void m(int i) { m("a"); } } record C(int a) { static void m(int i) { m("a"); } } @interface D { } interface E { static void m(int i) { m("a"); } } }

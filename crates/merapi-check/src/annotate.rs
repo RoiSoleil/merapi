@@ -3659,7 +3659,11 @@ fn check_annotation_decl(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, d: &ast::Ann
                 .any(|c| cx.sources.class_index(*c).is_some_and(|i| i < cx.index))
         {
             let shown = cx.types.display(&Type::class(cx.class));
-            attr.error(messages::CYCLIC_ANNOTATION_ELEMENT, name_at, &[shown]);
+            let at = match md.return_type().filter(|_| cx.sources.options.ecj.active) {
+                Some(rt) => merapi_span::Span::new(file, crate::unused::trimmed_range(rt.syntax())),
+                None => name_at,
+            };
+            attr.error(messages::CYCLIC_ANNOTATION_ELEMENT, at, &[shown]);
         }
     }
     let meta = &cx.info.annotation_meta;

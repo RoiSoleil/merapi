@@ -1152,6 +1152,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let error = |d: &merapi_diag::Diagnostic| d.severity == merapi_diag::Severity::Error;
         let erroneous = |t: &Type| crate::enter::is_erroneous_type(self.model(), t);
         let known = self.speculative
+            || self.constant_only
             || self.suppress_ctor_errors
             || cargs.has_error()
             || cargs.has_erroneous_type()
@@ -2264,7 +2265,11 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.ecj_provisional.is_some() || target.is_primitive() {
             return false;
         }
-        let args = [self.display(found), self.display(target)];
+        let shown = match crate::attr::mentions_captured(found) {
+            true => self.ecj_captured_type(found),
+            false => self.display(found),
+        };
+        let args = [shown, self.display(target)];
         if args[0] == args[1] {
             return false;
         }
@@ -2853,7 +2858,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 );
                 (required, reason, self.display(&owner_ty))
             });
-            let owner_kind = self.types().kind_name(c.owner).to_string();
+            let owner_kind = self.types().symbol_kind_name(c.owner).to_string();
             if matches!(
                 e,
                 MethodCheckError::WrongNumberTypeArgs { .. }
