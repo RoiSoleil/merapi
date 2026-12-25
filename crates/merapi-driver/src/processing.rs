@@ -1021,7 +1021,7 @@ pub(crate) fn report_skip(report: Report, reporter: &mut Reporter<'_, '_, '_>) {
 
 fn request(options: &Options, paths: &[PathBuf]) -> HostRequest {
     let mut host_options = options.host_options();
-    if options.plugins.is_empty() || options.proc_mode_is("only") {
+    if options.plugins.is_empty() || options.processing_only() {
         host_options.push("-proc:only".into());
     } else {
         if !options.processing_enabled() {
@@ -1061,7 +1061,7 @@ pub(crate) fn finish(
     files: &mut Files<'_>,
     reporter: &mut Reporter<'_, '_, '_>,
 ) -> Outcome {
-    let proc_only = options.proc_mode_is("only");
+    let proc_only = options.processing_only();
     let result = match pending.wait_front() {
         Ok(result) => result,
         Err(merapi_jvm::JvmError::Attach(_)) => return Outcome::Stop(ExitCode::Delegate),

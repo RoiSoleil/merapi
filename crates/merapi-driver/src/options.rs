@@ -583,6 +583,11 @@ impl Options {
             .is_some_and(|m| m == mode)
     }
 
+    pub fn processing_only(&self) -> bool {
+        self.proc_mode_is("only")
+            || !self.proc_mode_is("none") && self.flags.iter().any(|f| f == "-Xprint")
+    }
+
     pub fn host_options(&self) -> Vec<String> {
         let mut out = Vec::new();
         let mut args = self.args.iter();

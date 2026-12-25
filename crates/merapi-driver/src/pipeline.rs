@@ -1163,7 +1163,10 @@ fn attempt(
             messages::IMPLICIT_PROCESSING,
         )]);
     }
-    let enter_only = requested && !host && options.proc_mode_is("only");
+    let proc_only = requested && options.proc_mode_is("only");
+    let enter_only = !host
+        && (proc_only
+            || options.proc_mode_is("none") && options.flags.iter().any(|f| f == "-Xprint"));
     let mut generated_files: Vec<PathBuf> = Vec::new();
     let mut probe = None;
     if host
@@ -1487,7 +1490,7 @@ fn attempt(
             && options.ecj.is_none()
             && options.should_stop.should_stop(CompileState::Enter, true)
         {
-            if enter_only {
+            if enter_only && proc_only {
                 reporter.emit(&[Diagnostic::warning(messages::PROC_ONLY_NO_PROCESSORS)]);
             }
             return reporter.finish();
@@ -1498,7 +1501,7 @@ fn attempt(
             && reporter.buffered_werror()
         {
             if reporter.error_count() > 0 {
-                if enter_only {
+                if enter_only && proc_only {
                     reporter.emit(&[Diagnostic::warning(messages::PROC_ONLY_NO_PROCESSORS)]);
                 }
                 return reporter.finish();
@@ -1970,7 +1973,9 @@ fn attempt(
                 &clash_spanned,
                 lint_javac >= 26,
             ));
-            reporter.emit(&[Diagnostic::warning(messages::PROC_ONLY_NO_PROCESSORS)]);
+            if proc_only {
+                reporter.emit(&[Diagnostic::warning(messages::PROC_ONLY_NO_PROCESSORS)]);
+            }
             reporter.emit(&drain_newer(&model, options));
             reporter.emit(&held_newer.into_iter().map(|(_, d)| d).collect::<Vec<_>>());
             return reporter.finish();

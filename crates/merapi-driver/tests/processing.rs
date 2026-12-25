@@ -59,6 +59,23 @@ fn xprint_goes_to_stdout() {
 }
 
 #[test]
+fn xprint_writes_no_classes() {
+    let Some((dir, _, jdk)) = setup() else {
+        return;
+    };
+    std::fs::write(dir.path().join("B.java"), "class B { }\n").unwrap();
+    for flags in [&["-Xprint"][..], &["-proc:none", "-Xprint"]] {
+        let output = merapi(dir.path(), &jdk, &["--mode=javac", "-d", "out", "B.java"])
+            .args(flags)
+            .output()
+            .unwrap();
+        check(&output);
+        assert_eq!(text(&output.stdout).contains("class B {"), flags.len() == 1);
+        assert!(!dir.path().join("out/B.class").exists(), "{flags:?}");
+    }
+}
+
+#[test]
 fn xprint_accepts_class_names_alone() {
     let Some((dir, _, jdk)) = setup() else {
         return;
