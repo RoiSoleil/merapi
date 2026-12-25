@@ -2025,9 +2025,16 @@ impl Rewriter<'_> {
             }
             ExprKind::CheckCast(a) => {
                 let update = e.literal && crate::access::updates_in_place(a);
+                let null = matches!(a.ty, Type::Null);
                 self.expr(ctx, a);
                 if update {
                     e.literal = crate::access::widens(self.model, &a.ty, &e.ty);
+                }
+                if !null
+                    && matches!(a.ty, Type::Null)
+                    && e.ty.class_id() != Some(self.model.object_class())
+                {
+                    e.literal = false;
                 }
             }
             ExprKind::CondAnd(a, b) => {

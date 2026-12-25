@@ -294,6 +294,7 @@ basic/nested-review
 basic/nested-supplier-primitive-target
 basic/no-debug
 basic/null-check-line
+basic/null-condition-of-cast
 basic/null-condition-of-conditional
 basic/null-equality-value-context
 basic/null-pointer
