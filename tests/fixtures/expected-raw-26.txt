@@ -1057,6 +1057,7 @@ errors/pattern-modifiers
 errors/patterns-attr
 errors/preview-api-ct-sym
 errors/primitive-patterns
+errors/primitive-patterns-boxes
 errors/primitive-type-variable-bound
 errors/private-access
 errors/private-member-in-header-annotation

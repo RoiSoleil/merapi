@@ -703,6 +703,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                         self.error(messages::DUPLICATE_DEFAULT_LABEL, at, &[]);
                     } else if has_unconditional {
                         self.error(messages::UNCONDITIONAL_PATTERN_AND_DEFAULT, at, &[]);
+                    } else if boolean_switch
+                        && !self.syms().ecj
+                        && !self.primitive_patterns_removed()
+                        && both_booleans(&seen)
+                    {
+                        self.error(messages::DEFAULT_AND_BOTH_BOOLEAN_VALUES, at, &[]);
                     }
                     has_default = true;
                     is_default = true;
@@ -720,6 +726,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 self.error(messages::DUPLICATE_DEFAULT_LABEL, lat, &[]);
                             } else if has_unconditional {
                                 self.error(messages::UNCONDITIONAL_PATTERN_AND_DEFAULT, lat, &[]);
+                            } else if boolean_switch
+                                && !self.syms().ecj
+                                && !self.primitive_patterns_removed()
+                                && both_booleans(&seen)
+                            {
+                                self.error(messages::DEFAULT_AND_BOTH_BOOLEAN_VALUES, lat, &[]);
                             }
                             has_default = true;
                             is_default = true;
@@ -784,8 +796,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                                     let v = self.value(&e);
                                     if !v.is_error() {
                                         let ty = v.ty.clone();
+                                        let value = v.constant.clone();
                                         let c = self.assign_convert(v, &seltype, e.syntax());
-                                        if let (false, Some(k)) = (c.is_error(), c.constant) {
+                                        if let (false, Some(k)) = (c.is_error(), value) {
+                                            if seen.iter().any(|known| known.same_value(&k)) {
+                                                let at = self.span_at(cpos, &cnode);
+                                                self.error(messages::DUPLICATE_CASE_LABEL, at, &[]);
+                                            } else {
+                                                seen.push(k.clone());
+                                            }
                                             pats.push((CaseLabel::Const(k, ty), lpos));
                                         }
                                     }
@@ -889,6 +908,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 } else if has_default {
                                     self.error(
                                         messages::UNCONDITIONAL_PATTERN_AND_DEFAULT,
+                                        pat_at,
+                                        &[],
+                                    );
+                                } else if boolean_switch
+                                    && !self.syms().ecj
+                                    && !self.primitive_patterns_removed()
+                                    && both_booleans(&seen)
+                                {
+                                    self.error(
+                                        messages::UNCONDITIONAL_PATTERN_AND_BOTH_BOOLEAN_VALUES,
                                         pat_at,
                                         &[],
                                     );
@@ -1363,6 +1392,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if !self.case_label_assignable(&v, seltype, e.syntax()) {
             return;
         }
+        let own_ty = v.ty.clone();
         let v = if string_switch {
             self.assign_convert(v, seltype, e.syntax())
         } else if int_switch {
@@ -1435,8 +1465,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.syms().string_type()
         } else {
             match unboxed_sel {
-                Some(p) => Type::Primitive(p),
-                None => cty,
+                Some(p) if self.syms().ecj => Type::Primitive(p),
+                _ => own_ty,
             }
         };
         pats.push((CaseLabel::Const(c, label_ty), lpos));
@@ -1864,7 +1894,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         nodes: &[SyntaxNode],
         unconditional: Option<(usize, usize)>,
     ) {
-        let _ = unconditional;
+        let options = &self.cx.sources.options;
+        let exact_constants = !options.ecj.active && !self.primitive_patterns_removed();
+        let exact_values = exact_constants && options.javac >= EXACT_CONSTANTS_SINCE;
+        let closed = unconditional.filter(|_| exact_values && self.cx.preview);
         let mut prior: Vec<(usize, usize)> = Vec::new();
         let mut seen_default = false;
         let mut seen_default_label = false;
@@ -1905,6 +1938,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 for &(tc, tl) in prior.iter().rev() {
                     let test_case = &cases[tc];
                     let test_label = &test_case.pats[tl].0;
+                    if closed == Some((tc, tl)) {
+                        self.error(messages::PATTERN_DOMINATED, at, &[]);
+                        continue;
+                    }
                     let test_ty = self.label_type(test_label);
                     if matches!(current_ty, Type::Error) || matches!(test_ty, Type::Error) {
                         continue;
@@ -1918,6 +1955,17 @@ impl<'a, 'c> Attr<'a, 'c> {
                             (tc == ci || unguarded) && self.pattern_dominated(tp, cp)
                         }
                         (CaseLabel::Pattern(_), _) => false,
+                        (label, CaseLabel::Pattern(_)) if exact_constants => {
+                            let value = match label {
+                                CaseLabel::Const(value, _) if exact_values => Some(value),
+                                _ => None,
+                            };
+                            unguarded
+                                && (self.unconditionally_exact(&current_ty, &test_ty)
+                                    || value.is_some_and(|value| {
+                                        exact_value(value, &current_ty, &test_ty)
+                                    }))
+                        }
                         (_, CaseLabel::Pattern(_)) => {
                             let boxed = match &current_ty {
                                 Type::Primitive(p) => self.syms().boxed(*p),
@@ -1948,6 +1996,12 @@ impl<'a, 'c> Attr<'a, 'c> {
     fn pattern_dominated(&self, existing: &Pattern, current: &Pattern) -> bool {
         let et = self.types().erasure(&existing.ty);
         let ct = self.types().erasure(&current.ty);
+        if !self.syms().ecj
+            && self.cx.sources.options.javac < crate::patterns::PRIMITIVE_PATTERNS_SINCE
+            && (et.is_primitive() || ct.is_primitive())
+        {
+            return et == ct && matches!(current.kind, PatternKind::Binding(_) | PatternKind::Any);
+        }
         let primitive_exact = matches!(
             (&existing.ty, &current.ty),
             (Type::Primitive(_), Type::Primitive(_))
@@ -2033,6 +2087,55 @@ impl<'a, 'c> Attr<'a, 'c> {
         seen.push(c.clone());
         Some(c)
     }
+}
+
+const EXACT_CONSTANTS_SINCE: u32 = 26;
+
+fn both_booleans(seen: &[Const]) -> bool {
+    [0, 1]
+        .iter()
+        .all(|value| seen.iter().any(|known| known.as_int() == Some(*value)))
+}
+
+fn exact_value(value: &Const, from: &Type, to: &Type) -> bool {
+    use PrimitiveType::*;
+    let (Type::Primitive(from), Type::Primitive(to)) = (from, to) else {
+        return false;
+    };
+    if matches!(from, Boolean) || matches!(to, Boolean) {
+        return from != to && matches!(from, Boolean);
+    }
+    let integer = match value {
+        Const::Int(v) => i128::from(*v),
+        Const::Long(v) => i128::from(*v),
+        Const::Float(v) => match exact_integer(f64::from(*v)) {
+            Some(v) => v,
+            None => return matches!(to, Double | Float),
+        },
+        Const::Double(v) => match (exact_integer(*v), to) {
+            (_, Double) => return true,
+            (_, Float) => return f64::from(*v as f32).to_bits() == v.to_bits() || v.is_nan(),
+            (Some(v), _) => v,
+            (None, _) => return false,
+        },
+        Const::String(_) => return false,
+    };
+    match to {
+        Byte => i8::try_from(integer).is_ok(),
+        Short => i16::try_from(integer).is_ok(),
+        Char => u16::try_from(integer).is_ok(),
+        Int => i32::try_from(integer).is_ok(),
+        Long => i64::try_from(integer).is_ok(),
+        Float => (integer as f32) as i128 == integer,
+        Double => (integer as f64) as i128 == integer,
+        Boolean => false,
+    }
+}
+
+fn exact_integer(value: f64) -> Option<i128> {
+    let negative_zero = value == 0.0 && value.is_sign_negative();
+    (value.is_finite() && value.fract() == 0.0 && value.abs() < 1e30 && !negative_zero)
+        .then_some(value as i128)
 }
 
 fn simple_pattern(pattern: &str) -> String {

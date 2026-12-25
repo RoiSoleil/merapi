@@ -1065,6 +1065,8 @@ errors/preview-api-ct-sym
 errors/preview-disabled
 errors/preview-release
 errors/primitive-patterns
+errors/primitive-patterns-boxes
+errors/primitive-patterns-dominated-27
 errors/primitive-type-variable-bound
 errors/private-access
 errors/private-member-in-header-annotation

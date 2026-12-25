@@ -1041,6 +1041,7 @@ errors/preview21-string-templates-disabled
 errors/preview21-text-block-template-release11
 errors/preview21-unnamed-class-disabled
 errors/preview21-unnamed-variables-disabled
+errors/primitive-patterns-boxes
 errors/primitive-type-variable-bound
 errors/private-access
 errors/private-member-in-header-annotation
@@ -1174,6 +1175,7 @@ errors/switch-expr-flow
 errors/switch-expression-jumps
 errors/switch-expression-poly-arg
 errors/switch-labels
+errors/switch-lambda-result-errors
 errors/switch-lambda-result-exhaustive
 errors/switch-lambda-thrown
 errors/switch-missing-cases

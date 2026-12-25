@@ -1142,6 +1142,9 @@ errors/preview28-value-restricted-field
 errors/preview28-value-restricted-names
 errors/preview28-value-volatile-field
 errors/primitive-patterns
+errors/primitive-patterns-boxes
+errors/primitive-patterns-dominated-25
+errors/primitive-patterns-dominated-27
 errors/primitive-patterns-removed
 errors/primitive-selector-javac28
 errors/primitive-type-variable-bound

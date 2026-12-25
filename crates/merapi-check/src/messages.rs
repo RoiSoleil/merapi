@@ -2723,6 +2723,22 @@ pub const DUPLICATE_UNCONDITIONAL_PATTERN: MessageKey = MessageKey {
     raw: "compiler.err.duplicate.unconditional.pattern",
 };
 
+pub const UNCONDITIONAL_PATTERN_AND_BOTH_BOOLEAN_VALUES: MessageKey = MessageKey {
+    code: "M3290",
+    merapi: "switch has both boolean values and an unconditional pattern",
+    javac: "switch has both boolean values and an unconditional pattern",
+    ecj: "Switch case cannot have both boolean values and unconditional pattern",
+    raw: "compiler.err.unconditional.pattern.and.both.boolean.values",
+};
+
+pub const DEFAULT_AND_BOTH_BOOLEAN_VALUES: MessageKey = MessageKey {
+    code: "M3291",
+    merapi: "switch has both boolean values and a default label",
+    javac: "switch has both boolean values and a default label",
+    ecj: "Switch case cannot have both boolean values and default label",
+    raw: "compiler.err.default.and.both.boolean.values",
+};
+
 pub const UNCONDITIONAL_PATTERN_AND_DEFAULT: MessageKey = MessageKey {
     code: "M2324",
     merapi: "switch has both an unconditional pattern and a default label",
