@@ -298,7 +298,13 @@ fn type_arguments_impl(p: &mut Parser<'_>, allow_void: bool, diamond: bool) -> C
         if allow_void && !p.ecj && p.at(QUESTION) {
             p.error_here(messages::ILLEGAL_START_OF_TYPE);
         }
+        let wildcard = p.ecj && p.at(QUESTION);
         type_argument(p, allow_void);
+        if p.ecj && !wildcard && (p.at(EXTENDS_KW) || p.at(SUPER_KW)) && ecj_separates_arguments(p)
+        {
+            super::exprs::replaced_token(p, ",");
+            continue;
+        }
         if !p.eat(COMMA) {
             break;
         }
@@ -309,6 +315,28 @@ fn type_arguments_impl(p: &mut Parser<'_>, allow_void: bool, diamond: bool) -> C
     m.complete(p, TYPE_ARGUMENTS)
 }
 
+#[cold]
+fn ecj_separates_arguments(p: &mut Parser<'_>) -> bool {
+    if p.in_method_body {
+        return true;
+    }
+    let mut depth = 1;
+    let mut n = 1;
+    while depth > 0 && n < 60 {
+        match p.nth(n) {
+            LT => depth += 1,
+            GT => depth -= 1,
+            IDENT | DOT | COMMA | QUESTION | EXTENDS_KW | SUPER_KW | L_BRACK | R_BRACK => {}
+            _ => return false,
+        }
+        n += 1;
+    }
+    let field = p.nth_at(n, IDENT) && matches!(p.nth(n + 1), SEMICOLON | EQ | COMMA);
+    p.ecj_dropped_field |= field;
+    field
+}
+
+#[inline(always)]
 fn type_argument(p: &mut Parser<'_>, allow_void: bool) {
     let m = p.start();
     let restricted = restricted_here(p);

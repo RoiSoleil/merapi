@@ -10344,3 +10344,60 @@ static int comp(Object o) { return switch (o) { case R(Integer a) -> 1; case B(i
         ],
     );
 }
+
+#[test]
+fn replaced_tokens_like_ecj() {
+    exact(
+        "25",
+        r#"class C { int a(boolean b) { return b Object 1 : 2; } }
+"#,
+        &[(
+            1,
+            39,
+            r#"Object"#,
+            r#"Syntax error on token "Object", ? expected"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; class C { List<Object extends Number> a; int b; }
+"#,
+        &[(
+            1,
+            43,
+            r#"extends"#,
+            r#"Syntax error on token "extends", , expected"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class C { void a(boolean b, int c) { int x = b == true foo c : 2; c = 1; } }
+"#,
+        &[(
+            1,
+            56,
+            r#"foo"#,
+            r#"Syntax error on token "foo", ? expected"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"class C { String a(boolean b) { b = b Object true : false; f(b x 1 : 2); return b Object g(1) : null; } void f(int i) { } String g(int i) { return ""; } }
+"#,
+        &[
+            (
+                1,
+                39,
+                r#"Object"#,
+                r#"Syntax error on token "Object", ? expected"#,
+            ),
+            (1, 64, r#"x"#, r#"Syntax error on token "x", ? expected"#),
+            (
+                1,
+                83,
+                r#"Object"#,
+                r#"Syntax error on token "Object", ? expected"#,
+            ),
+        ],
+    );
+}

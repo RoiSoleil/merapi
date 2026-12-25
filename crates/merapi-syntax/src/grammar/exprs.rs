@@ -306,7 +306,8 @@ fn assign_op(p: &Parser<'_>) -> Option<(SyntaxKind, u8)> {
 
 pub(crate) fn conditional(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarker> {
     let lhs = binary(p, 4, ctx)?;
-    if p.at(QUESTION) {
+    let next = p.current();
+    if next == QUESTION {
         let m = lhs.precede(p);
         let op = p.position();
         p.bump(QUESTION);
@@ -315,7 +316,57 @@ pub(crate) fn conditional(p: &mut Parser<'_>, ctx: Ctx) -> Option<CompletedMarke
         with_expr_completion(p, |p| conditional(p, ctx));
         return Some(m.complete_op(p, CONDITIONAL_EXPR, op));
     }
+    if next == IDENT && p.ecj && ecj_replaced_question(p) {
+        return Some(ecj_replaced_conditional(p, lhs, ctx));
+    }
     Some(lhs)
+}
+
+#[cold]
+fn ecj_replaced_conditional(p: &mut Parser<'_>, lhs: CompletedMarker, ctx: Ctx) -> CompletedMarker {
+    let m = lhs.precede(p);
+    let op = p.position();
+    replaced_token(p, "?");
+    with_expr_completion(p, |p| expr(p, ctx));
+    p.expect(COLON);
+    with_expr_completion(p, |p| conditional(p, ctx));
+    m.complete_op(p, CONDITIONAL_EXPR, op)
+}
+
+#[cold]
+pub(crate) fn replaced_token(p: &mut Parser<'_>, expected: &str) {
+    let text = p.nth_text(0).to_string();
+    let args = vec![
+        expected.to_string(),
+        format!("`{text}`"),
+        text,
+        expected.to_string(),
+    ];
+    p.push_error_force_args(p.current_range(), messages::EXPECTED, args);
+    let m = p.start();
+    p.bump_any();
+    m.complete(p, ERROR);
+}
+
+#[cold]
+fn ecj_replaced_question(p: &Parser<'_>) -> bool {
+    let field = !p.in_method_body && p.block_depth == 0;
+    if p.at_ckw(WHEN_KW) || field && p.prev_kind() == R_PAREN || !can_start_expr(p.nth(1)) {
+        return false;
+    }
+    let mut depth = 0i32;
+    for n in 1..200 {
+        match p.nth(n) {
+            L_PAREN | L_BRACK => depth += 1,
+            R_PAREN | R_BRACK if depth == 0 => return false,
+            R_PAREN | R_BRACK => depth -= 1,
+            COLON if depth == 0 => return true,
+            COMMA if depth == 0 => return false,
+            SEMICOLON | L_BRACE | R_BRACE | QUESTION | ARROW | EOF => return false,
+            _ => {}
+        }
+    }
+    false
 }
 
 fn binary_op(p: &Parser<'_>) -> Option<(SyntaxKind, u8, u8)> {

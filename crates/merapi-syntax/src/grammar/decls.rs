@@ -3054,7 +3054,11 @@ pub(crate) fn member_rest(
         if ctx.kind == BodyKind::TopLevel {
             p.top_level_bare_seen = true;
         }
-        m.complete(p, FIELD_DECL);
+        let kind = match std::mem::take(&mut p.ecj_dropped_field) {
+            true => ERROR,
+            false => FIELD_DECL,
+        };
+        m.complete(p, kind);
         return;
     }
     ident_or_error(p);
