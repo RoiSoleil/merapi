@@ -1275,3 +1275,19 @@ fn token_reuse_preserves_exact_text_across_successive_parses() {
     assert!(parse("class E { int \\u00ZZ; }").has_errors());
     assert!(parse("class G { int x = \"unterminated; }").has_errors());
 }
+
+#[test]
+fn array_types_keep_their_whole_range_in_ecj_mode() {
+    let start = |ecj: bool| {
+        let parse = parse_with(
+            &in_method("int[] case = null;"),
+            ParseOptions {
+                ecj,
+                ..ParseOptions::default()
+            },
+        );
+        parse.errors()[0].range
+    };
+    let ecj = start(true);
+    assert_eq!((usize::from(ecj.start()), usize::from(ecj.end())), (21, 26));
+}

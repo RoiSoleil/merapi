@@ -269,7 +269,10 @@ pub(crate) fn dims_opt(p: &mut Parser<'_>, mut ty: CompletedMarker) -> Completed
         let bracket = *first.get_or_insert(p.position());
         p.bump(L_BRACK);
         p.bump(R_BRACK);
-        ty = m.complete_op(p, ARRAY_TYPE, bracket);
+        ty = match p.ecj {
+            true => m.complete(p, ARRAY_TYPE),
+            false => m.complete_op(p, ARRAY_TYPE, bracket),
+        };
     }
     ty
 }
