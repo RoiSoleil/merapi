@@ -2444,6 +2444,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                     segment.sort_by_key(|entry| entry.1.len());
                 }
             }
+            if let Some(name @ ast::Expr::FieldAccess(_)) = m.qualifier()
+                && !self.syms().ecj
+            {
+                let code = if ctor { 0x45 } else { 0x46 };
+                mref_annos.extend(
+                    self.qualified_name_annotations(name.syntax(), q.ty())
+                        .into_iter()
+                        .map(|(c, p, _)| (c, p, code, 0)),
+                );
+            }
             if let Some(ta) = m.type_arguments() {
                 let code = if ctor { 0x4A } else { 0x4B };
                 for (i, a) in ta.args().enumerate() {

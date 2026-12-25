@@ -1547,8 +1547,7 @@ pub(crate) fn analyze_parens(p: &Parser<'_>, no_lambda: bool) -> ParensResult {
     }
 }
 
-pub(crate) fn is_parameterized_type_prefix(p: &Parser<'_>) -> bool {
-    let mut pos = 0usize;
+pub(crate) fn is_parameterized_type_prefix(p: &Parser<'_>, mut pos: usize) -> bool {
     let mut depth: i32 = 0;
     loop {
         match p.nth(pos) {

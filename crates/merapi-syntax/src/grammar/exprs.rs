@@ -1112,7 +1112,7 @@ fn name_chain(p: &mut Parser<'_>, type_allowed: bool) -> CompletedMarker {
                     p.bump(DOT);
                     return string_template(p, m);
                 }
-                AT if !p.ecj && !type_allowed => {
+                AT if !p.ecj && !type_allowed && !annotated_type_prefix(p) => {
                     let m = cm.precede(p);
                     p.bump(DOT);
                     ident_or_error(p);
@@ -1142,7 +1142,7 @@ fn name_chain(p: &mut Parser<'_>, type_allowed: bool) -> CompletedMarker {
             },
             LT => {
                 let ecj_diamond = p.ecj && p.nth_at(1, GT) && !p.nth_at(2, GT);
-                if ecj_diamond || is_parameterized_type_prefix(p) {
+                if ecj_diamond || is_parameterized_type_prefix(p, 0) {
                     retag_types(p, &mut chain);
                     let gt = p.nth_range(1);
                     let m = p.reopen(cm);
@@ -1158,6 +1158,10 @@ fn name_chain(p: &mut Parser<'_>, type_allowed: bool) -> CompletedMarker {
             _ => return cm,
         }
     }
+}
+
+fn annotated_type_prefix(p: &Parser<'_>) -> bool {
+    p.errs_since(28) && is_parameterized_type_prefix(p, 1)
 }
 
 fn ecj_diamond_reference(
@@ -1221,7 +1225,9 @@ fn type_continuation(p: &mut Parser<'_>, mut cm: CompletedMarker) -> CompletedMa
     while p.at(DOT) {
         let m = cm.precede(p);
         p.bump(DOT);
-        type_annotations(p);
+        if p.ecj || p.errs_since(28) {
+            type_annotations(p);
+        }
         ident_or_error(p);
         if p.at(LT) {
             type_arguments(p, false);

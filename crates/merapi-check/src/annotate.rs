@@ -2295,6 +2295,35 @@ impl Attr<'_, '_> {
         out
     }
 
+    pub(crate) fn qualified_name_annotations(
+        &mut self,
+        name: &SyntaxNode,
+        ty: &Type,
+    ) -> Vec<PathAnno> {
+        if self.speculative || !green_has_annotation(&name.green()) {
+            return Vec::new();
+        }
+        let mut depth = ty.class_id().map_or(0, |c| inner_depth(self.cx, c));
+        let mut out = Vec::new();
+        let saved = self.scope.hidden_body;
+        self.hide_body_names(name);
+        let mut segment = Some(name.clone());
+        while let Some(node) = segment.filter(|n| n.kind() == FIELD_ACCESS) {
+            let list: Vec<ast::Annotation> =
+                node.children().filter_map(ast::Annotation::cast).collect();
+            let path = vec![(1u8, 0u8); depth];
+            out.extend(
+                self.type_use_list(list, false, "")
+                    .into_iter()
+                    .map(|c| (c, path.clone(), 0)),
+            );
+            depth = depth.saturating_sub(1);
+            segment = node.children().next();
+        }
+        self.scope.hidden_body = saved;
+        out
+    }
+
     pub(crate) fn expr_type_annotations(&mut self, node: &SyntaxNode) -> Vec<PathAnno> {
         if self.speculative || (node.kind() != ANNOTATION && !green_has_annotation(&node.green())) {
             return Vec::new();
