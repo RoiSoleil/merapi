@@ -524,6 +524,7 @@ pub struct Sources {
     pub switch_maps: parking_lot::Mutex<FxHashMap<usize, crate::switchmap::SwitchMaps>>,
     pub uses: parking_lot::Mutex<FxHashSet<crate::unused::Use>>,
     unresolved_names: parking_lot::Mutex<FxHashSet<ClassId>>,
+    ecj_header_types: OnceLock<FxHashSet<Type>>,
     pub ecj_diags: parking_lot::Mutex<FxHashMap<(FileId, TextSize, &'static str), Diagnostic>>,
     pub ecj_capture_keys: parking_lot::Mutex<FxHashMap<(usize, u32), FxHashSet<u64>>>,
     pub ecj_indirect: parking_lot::Mutex<EcjIndirect>,
@@ -2279,6 +2280,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         switch_maps: parking_lot::Mutex::new(FxHashMap::default()),
         uses: parking_lot::Mutex::new(FxHashSet::default()),
         unresolved_names: parking_lot::Mutex::new(FxHashSet::default()),
+        ecj_header_types: OnceLock::new(),
         ecj_diags: parking_lot::Mutex::new(FxHashMap::default()),
         ecj_capture_keys: parking_lot::Mutex::new(FxHashMap::default()),
         ecj_indirect: parking_lot::Mutex::new(EcjIndirect::default()),
@@ -5735,7 +5737,11 @@ impl Sources {
                             | Flags::STATIC.0
                             | Flags::FINAL.0
                             | Flags::ENUM.0
-                            | decl_deprecation(constant.syntax(), constant.modifiers().as_ref()),
+                            | decl_deprecation(
+                                constant.syntax(),
+                                constant.modifiers().as_ref(),
+                                self.options.ecj.active,
+                            ),
                     ),
                     generic_signature: false,
                     ty: this_ty.clone(),
@@ -5860,8 +5866,12 @@ impl Sources {
                     ast::Member::FieldDecl(f) => {
                         let modifiers = f.modifiers();
                         let (raw_fflags, sealed) = member_modifiers(modifiers.as_ref());
-                        let mut fflags =
-                            raw_fflags.0 | decl_deprecation(f.syntax(), modifiers.as_ref());
+                        let mut fflags = raw_fflags.0
+                            | decl_deprecation(
+                                f.syntax(),
+                                modifiers.as_ref(),
+                                self.options.ecj.active,
+                            );
                         if class.is_interface {
                             fflags |= Flags::PUBLIC.0 | Flags::STATIC.0 | Flags::FINAL.0;
                         } else if strict_fields != 0 && !is_record && fflags & Flags::STATIC.0 == 0
@@ -6058,7 +6068,11 @@ impl Sources {
                         if varargs {
                             mflags |= Flags::VARARGS.0;
                         }
-                        mflags |= decl_deprecation(m.syntax(), modifiers.as_ref());
+                        mflags |= decl_deprecation(
+                            m.syntax(),
+                            modifiers.as_ref(),
+                            self.options.ecj.active,
+                        );
                         if class.node.kind == ANNOTATION_TYPE_DECL && m.default_value().is_some() {
                             mflags |= Flags::ANNOTATION_DEFAULT.0;
                         }
@@ -6284,7 +6298,11 @@ impl Sources {
                         if varargs {
                             mflags |= Flags::VARARGS.0;
                         }
-                        mflags |= decl_deprecation(c.syntax(), modifiers.as_ref());
+                        mflags |= decl_deprecation(
+                            c.syntax(),
+                            modifiers.as_ref(),
+                            self.options.ecj.active,
+                        );
                         if has_annotation(modifiers.as_ref(), "SafeVarargs") {
                             mflags |= Flags::SAFE_VARARGS.0;
                         }
@@ -8945,13 +8963,46 @@ pub fn deprecation_flags(mods: Option<&ast::Modifiers>) -> u32 {
     green_deprecation_flags_node(&green)
 }
 
-pub fn decl_deprecation(decl: &SyntaxNode, mods: Option<&ast::Modifiers>) -> u32 {
+pub fn decl_deprecation(decl: &SyntaxNode, mods: Option<&ast::Modifiers>, ecj: bool) -> u32 {
     let flags = deprecation_flags(mods);
-    if flags == 0 && javadoc_deprecated(decl) {
+    let documented = || match ecj {
+        true => ecj_javadoc_deprecated(decl),
+        false => javadoc_deprecated(decl),
+    };
+    if flags == 0 && documented() {
         Flags::DEPRECATED.0
     } else {
         flags
     }
+}
+
+pub(crate) fn ecj_javadoc_deprecated(decl: &SyntaxNode) -> bool {
+    struct Walk {
+        deprecated: bool,
+        annotated: bool,
+    }
+    fn go(green: &rowan::GreenNodeData, modifiers: bool, walk: &mut Walk) -> bool {
+        green.children().all(|child| match child {
+            rowan::NodeOrToken::Node(node) if modifiers => {
+                walk.annotated = true;
+                go(node, true, walk)
+            }
+            rowan::NodeOrToken::Node(node) => go(node, node.kind().0 == MODIFIERS as u16, walk),
+            rowan::NodeOrToken::Token(token) => {
+                let kind = merapi_syntax::SyntaxKind::from_raw(token.kind().0);
+                if kind == DOC_COMMENT {
+                    walk.deprecated = doc_deprecated(token.text());
+                }
+                kind.is_trivia() || modifiers && walk.annotated
+            }
+        })
+    }
+    let mut walk = Walk {
+        deprecated: false,
+        annotated: false,
+    };
+    go(&decl.green(), false, &mut walk);
+    walk.deprecated
 }
 
 fn green_leading_deprecated(green: &rowan::GreenNodeData) -> Option<bool> {
@@ -9045,6 +9096,46 @@ fn has_type_var(ty: &Type) -> bool {
 impl Sources {
     pub(crate) fn is_unresolved_name(&self, class: ClassId) -> bool {
         self.unresolved_names.lock().contains(&class)
+    }
+
+    pub(crate) fn ecj_named_in_header(&self, model: &Model, ty: &Type) -> bool {
+        fn collect(t: &Type, out: &mut FxHashSet<Type>) {
+            match t {
+                Type::Class(c) => {
+                    c.args.iter().for_each(|a| collect(a, out));
+                    if let Some(outer) = &c.outer {
+                        collect(outer, out);
+                    }
+                    if needs_signature(t) {
+                        out.insert(t.clone());
+                    }
+                }
+                Type::Array(e) => collect(e, out),
+                Type::Wildcard(w) => match &**w {
+                    Wildcard::Unbounded => {}
+                    Wildcard::Extends(b) | Wildcard::Super(b) => collect(b, out),
+                },
+                _ => {}
+            }
+        }
+        let headers = self.ecj_header_types.get_or_init(|| {
+            let mut out = FxHashSet::default();
+            for class in self.classes() {
+                if !matches!(class.kind, NestKind::Top | NestKind::Member) {
+                    continue;
+                }
+                let Ok(info) = model.complete(class.id) else {
+                    continue;
+                };
+                let params = info.type_params.iter();
+                let bounds = params.filter_map(|&v| model.type_var_info(v));
+                bounds.for_each(|v| v.bounds().for_each(|b| collect(b, &mut out)));
+                let parents = info.superclass.iter().chain(info.interfaces.iter());
+                parents.for_each(|t| collect(t, &mut out));
+            }
+            out
+        });
+        headers.contains(ty)
     }
 
     pub fn enum_constant_body(&self, index: usize) -> bool {

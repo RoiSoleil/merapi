@@ -64,7 +64,11 @@ pub(crate) fn signature_deprecations(
         return (out, RecordLints::default(), per_member);
     };
     let components: Vec<ast::RecordComponent> = header.components().collect();
+    let reported = std::cell::Cell::new(false);
     let component_types = |out: &mut Vec<merapi_diag::Diagnostic>, only: Option<&str>| {
+        if reported.replace(cx.sources.options.ecj.active) {
+            return;
+        }
         let mut attr = Attr::new(cx, false);
         for c in &components {
             if only.is_some_and(|n| c.name().is_none_or(|t| t.text() != n)) {
@@ -1462,7 +1466,9 @@ impl Attr<'_, '_> {
                 .decl(i)
                 .as_ref()
                 .and_then(crate::enter::decl_modifiers);
-            return merapi_model::Flags(crate::enter::decl_deprecation(&node, mods.as_ref()));
+            let ecj = sources.options.ecj.active;
+            let flags = crate::enter::decl_deprecation(&node, mods.as_ref(), ecj);
+            return merapi_model::Flags(flags);
         }
         self.model()
             .complete(class)
@@ -1501,13 +1507,10 @@ impl Attr<'_, '_> {
             (ast::Type::ClassType(ct), Type::Class(c)) => {
                 if let Some((q, qt)) = self.parameterized_qualifier(ct) {
                     self.deprecated_in(&q, &qt);
+                    self.ecj_name_type(c.class, ty);
                     self.lint_deprecated_name(c.class, ct.syntax());
                 } else {
-                    if self.cx.sources.options.ecj.deprecation {
-                        let warned =
-                            crate::ecj_deprecation::flagged(self.class_deprecation(c.class));
-                        self.ecj_named_type = warned.then(|| ty.clone());
-                    }
+                    self.ecj_name_type(c.class, ty);
                     self.lint_deprecated_type(c.class, ct.syntax());
                 }
                 if let Some(args) = ct.type_arguments() {

@@ -1,0 +1,104 @@
+false
+----------
+1. INFO in Gt.java (at line 1)
+	@Deprecated(forRemoval = true) class Gen<T> { static class Raw<X> { } }
+	                                                           ^^^
+The enclosing type Gen<T> is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+----------
+2. ERROR in Ug.java (at line 2)
+	Gen<String>[] parameterized; Gen raw; Object diamond = new Gen<>(); Gen.Raw<String> qualifier;
+	^^^
+The type Gen<String> is deprecated
+----------
+3. WARNING in Ug.java (at line 2)
+	Gen<String>[] parameterized; Gen raw; Object diamond = new Gen<>(); Gen.Raw<String> qualifier;
+	                             ^^^
+The type Gen<T> has been deprecated and marked for removal
+----------
+4. WARNING in Ug.java (at line 2)
+	Gen<String>[] parameterized; Gen raw; Object diamond = new Gen<>(); Gen.Raw<String> qualifier;
+	                             ^^^
+Gen is a raw type. References to generic type Gen<T> should be parameterized
+----------
+5. ERROR in Ug.java (at line 2)
+	Gen<String>[] parameterized; Gen raw; Object diamond = new Gen<>(); Gen.Raw<String> qualifier;
+	                                                           ^^^
+The type Gen is deprecated
+----------
+6. ERROR in Ug.java (at line 2)
+	Gen<String>[] parameterized; Gen raw; Object diamond = new Gen<>(); Gen.Raw<String> qualifier;
+	                                                                    ^^^
+The type Gen is deprecated
+----------
+7. ERROR in Ug.java (at line 3)
+	Out<String>.In<String> inner; Out.Nested<String> nested; Object constructor = new Out<>(1);
+	            ^^
+The type Out<String>.In<String> is deprecated since version 3
+----------
+8. ERROR in Ug.java (at line 3)
+	Out<String>.In<String> inner; Out.Nested<String> nested; Object constructor = new Out<>(1);
+	                                  ^^^^^^
+The type Out.Nested<String> is deprecated
+----------
+9. ERROR in Ug.java (at line 3)
+	Out<String>.In<String> inner; Out.Nested<String> nested; Object constructor = new Out<>(1);
+	                                                                                  ^^^
+The constructor Out<Object>(int) is deprecated
+----------
+10. WARNING in Ug.java (at line 4)
+	@Deprecated void hidden(Gen<Integer> g, Gen r) { }
+	                                        ^^^
+The type Gen<T> has been deprecated and marked for removal
+----------
+11. WARNING in Ug.java (at line 4)
+	@Deprecated void hidden(Gen<Integer> g, Gen r) { }
+	                                        ^^^
+Gen is a raw type. References to generic type Gen<T> should be parameterized
+----------
+12. WARNING in Ug.java (at line 5)
+	@SuppressWarnings("deprecation") void useful(Object o) { if (o instanceof Gen<?>) { } }
+	                  ^^^^^^^^^^^^^
+Unnecessary @SuppressWarnings("deprecation")
+----------
+13. ERROR in Ug.java (at line 5)
+	@SuppressWarnings("deprecation") void useful(Object o) { if (o instanceof Gen<?>) { } }
+	                                                                          ^^^
+The type Gen<?> is deprecated
+----------
+14. WARNING in Ug.java (at line 6)
+	@SuppressWarnings("removal") void useless(Gen<Long> g) { }
+	                  ^^^^^^^^^
+Unnecessary @SuppressWarnings("removal")
+----------
+15. ERROR in Ug.java (at line 6)
+	@SuppressWarnings("removal") void useless(Gen<Long> g) { }
+	                                          ^^^
+The type Gen<Long> is deprecated
+----------
+16. ERROR in Ug.java (at line 8)
+	class Header extends Gen<Byte> { Gen<Byte> same; Gen<Short> other; void m() { class Local extends Gen<Character> { } } }
+	                                                 ^^^
+The type Gen<Short> is deprecated
+----------
+17. WARNING in Ug.java (at line 8)
+	class Header extends Gen<Byte> { Gen<Byte> same; Gen<Short> other; void m() { class Local extends Gen<Character> { } } }
+	                                                                                    ^^^^^
+The type Local is never used locally
+----------
+18. ERROR in Ug.java (at line 8)
+	class Header extends Gen<Byte> { Gen<Byte> same; Gen<Short> other; void m() { class Local extends Gen<Character> { } } }
+	                                                                                                  ^^^
+The type Gen<Character> is deprecated
+----------
+19. ERROR in Ug.java (at line 9)
+	class Commented extends Doc<Byte> { Doc<Byte> same; }
+	                        ^^^
+The type Doc<Byte> is deprecated
+----------
+20. ERROR in Ug.java (at line 9)
+	class Commented extends Doc<Byte> { Doc<Byte> same; }
+	                                    ^^^
+The type Doc<Byte> is deprecated
+----------
+20 problems (12 errors, 7 warnings, 1 info)

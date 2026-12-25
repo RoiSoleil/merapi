@@ -1941,13 +1941,10 @@ impl Attr<'_, '_> {
                 if !self.signature_types {
                     if let Some((q, qt)) = qualifier.insert(self.parameterized_qualifier(ct)) {
                         self.deprecated_in(q, qt);
+                        self.ecj_name_type(c.class, ty);
                         self.lint_deprecated_name(c.class, ct.syntax());
                     } else {
-                        if self.cx.sources.options.ecj.deprecation {
-                            let warned =
-                                crate::ecj_deprecation::flagged(self.class_deprecation(c.class));
-                            self.ecj_named_type = warned.then(|| ty.clone());
-                        }
+                        self.ecj_name_type(c.class, ty);
                         self.lint_deprecated_type(c.class, ct.syntax());
                     }
                 }

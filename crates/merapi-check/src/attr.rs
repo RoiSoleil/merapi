@@ -3369,7 +3369,9 @@ pub fn attribute_with<'a>(
         diagnostics.extend(enclosing_name_clash(&cx, &class_node));
     }
     let mut unit_flags = info.flags;
-    if crate::enter::decl_deprecation(&class_node, decl_mods.as_ref()) != 0 {
+    if crate::enter::decl_deprecation(&class_node, decl_mods.as_ref(), sources.options.ecj.active)
+        != 0
+    {
         unit_flags = Flags(unit_flags.0 | Flags::DEPRECATED.0);
     }
     let own_abstract = if is_enum && !sources.specialized_enum(index) {

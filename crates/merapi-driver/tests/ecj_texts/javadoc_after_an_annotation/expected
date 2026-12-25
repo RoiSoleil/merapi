@@ -1,0 +1,74 @@
+true
+----------
+1. INFO in Jd.java (at line 3)
+	@SuppressWarnings("unused") /** @deprecated */ void annotated() { new Old(); }
+	                  ^^^^^^^^
+At least one of the problems in category 'unused' is not analysed due to a compiler option being ignored
+----------
+2. INFO in Jd.java (at line 4)
+	@SuppressWarnings("unused") public /** @deprecated */ static void between() { new Old(); }
+	                  ^^^^^^^^
+At least one of the problems in category 'unused' is not analysed due to a compiler option being ignored
+----------
+----------
+3. INFO in Ju.java (at line 2)
+	@SuppressWarnings("unused") /** @deprecated */ void after(Old o) { }
+	                  ^^^^^^^^
+At least one of the problems in category 'unused' is not analysed due to a compiler option being ignored
+----------
+4. INFO in Ju.java (at line 3)
+	@SuppressWarnings("unused") public /** @deprecated */ void between(Old o) { }
+	                  ^^^^^^^^
+At least one of the problems in category 'unused' is not analysed due to a compiler option being ignored
+----------
+5. WARNING in Ju.java (at line 4)
+	public /** @deprecated */ void modifier(Old o) { }
+	                                        ^^^
+The type Old is deprecated
+----------
+6. INFO in Ju.java (at line 5)
+	/** @deprecated */ @SuppressWarnings("unused") /** other */ void replaced(Old o) { }
+	                                     ^^^^^^^^
+At least one of the problems in category 'unused' is not analysed due to a compiler option being ignored
+----------
+7. WARNING in Ju.java (at line 5)
+	/** @deprecated */ @SuppressWarnings("unused") /** other */ void replaced(Old o) { }
+	                                                                          ^^^
+The type Old is deprecated
+----------
+8. WARNING in Ju.java (at line 7)
+	@Deprecated Old annotated = new Old();
+	            ^^^
+The type Old is deprecated
+----------
+9. WARNING in Ju.java (at line 8)
+	void calls(Lib l) { l.annotated(); Lib.between(); }
+	                      ^^^^^^^^^
+The method annotated() from the type Lib is deprecated
+----------
+10. WARNING in Ju.java (at line 8)
+	void calls(Lib l) { l.annotated(); Lib.between(); }
+	                                       ^^^^^^^
+The method between() from the type Lib is deprecated
+----------
+11. WARNING in Ju.java (at line 9)
+	enum E { @Deprecated A { Old o; }, B { Old o; } }
+	                             ^
+The value of the field new Ju.E(){}.o is not used
+----------
+12. WARNING in Ju.java (at line 9)
+	enum E { @Deprecated A { Old o; }, B { Old o; } }
+	                                       ^^^
+The type Old is deprecated
+----------
+13. WARNING in Ju.java (at line 9)
+	enum E { @Deprecated A { Old o; }, B { Old o; } }
+	                                           ^
+The value of the field new Ju.E(){}.o is not used
+----------
+14. WARNING in Ju.java (at line 10)
+	record R(Old o) { }
+	         ^^^
+The type Old is deprecated
+----------
+14 problems (0 errors, 9 warnings, 5 infos)
