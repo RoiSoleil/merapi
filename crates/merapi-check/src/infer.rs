@@ -947,6 +947,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         for r in ranges {
             self.warn_pending_unchecked_refs(r);
         }
+        if !selected {
+            self.javac_recover_calls(cargs);
+        }
     }
 
     fn recovery_formals(&self, c: &Cand, n: usize) -> Vec<Type> {

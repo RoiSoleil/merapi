@@ -1885,6 +1885,7 @@ impl<'a> Attr<'a, '_> {
                     self.error(messages::ECJ_INTERFACE_ARGUMENTS, at, &shown);
                 }
             } else {
+                self.drop_deferred_errors(n.args());
                 let at = self.span_of(first.syntax());
                 self.error(messages::ANON_CLASS_IMPL_INTF_NO_ARGS, at, &[]);
             }

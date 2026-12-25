@@ -971,6 +971,7 @@ errors/jumps
 errors/lambda-constant-return-ambiguity
 errors/lambda-diamond-captured-arg
 errors/lambda-erroneous-params
+errors/lambda-errors-in-failed-calls
 errors/lambda-flow
 errors/lambda-functional-anno
 errors/lambda-pending-call-thrown

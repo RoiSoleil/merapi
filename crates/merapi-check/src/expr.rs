@@ -1858,6 +1858,43 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    pub(crate) fn javac_recover_calls(&mut self, cargs: &crate::infer::CallArgs) {
+        if self.syms().ecj {
+            return;
+        }
+        for node in cargs.poly.iter().flatten() {
+            if matches!(
+                crate::lambda::strip_parens(node),
+                ast::Expr::MethodCall(_) | ast::Expr::NewExpr(_) | ast::Expr::ConditionalExpr(_)
+            ) {
+                self.javac_recover_call(node);
+            }
+        }
+    }
+
+    fn javac_recover_call(&mut self, node: &ast::Expr) {
+        if self.speculative {
+            return;
+        }
+        let mark = self.diags.len();
+        match crate::lambda::strip_parens(node) {
+            ast::Expr::ConditionalExpr(_) => self.javac_recover_poly_arg(node),
+            _ => {
+                let _ = self.value(node);
+            }
+        }
+        let new = self.diags.split_off(mark);
+        for d in new {
+            let known = self.diags.iter().any(|o| {
+                let at = |d: &merapi_diag::Diagnostic| d.primary.as_ref().map(|l| l.span);
+                o.key == d.key && at(o) == at(&d)
+            });
+            if d.severity == merapi_diag::Severity::Error && !known {
+                self.diags.push(d);
+            }
+        }
+    }
+
     fn javac_recover_poly_arg(&mut self, node: &ast::Expr) {
         {
             match crate::lambda::strip_parens(node) {
@@ -1898,7 +1935,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     }
                     self.bindings = saved;
                 }
-                _ => {}
+                _ => self.javac_recover_call(node),
             }
         }
     }
@@ -2745,7 +2782,19 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
-    fn is_deferred_arg(&mut self, arg: &ast::Expr) -> bool {
+    pub(crate) fn drop_deferred_errors(&mut self, args: Option<ast::ArgList>) {
+        for arg in args.iter().flat_map(|l| l.args()) {
+            if self.is_deferred_arg(&arg) {
+                let (file, range) = (self.cx.file, arg.syntax().text_range());
+                self.diags.retain(|d| {
+                    let at = d.primary.as_ref().map(|l| l.span);
+                    !at.is_some_and(|s| s.file == file && range.contains_range(s.range))
+                });
+            }
+        }
+    }
+
+    pub(crate) fn is_deferred_arg(&mut self, arg: &ast::Expr) -> bool {
         let mark = self.diags.len();
         let deferred = match crate::lambda::strip_parens(arg) {
             ast::Expr::LambdaExpr(_) | ast::Expr::MethodRef(_) => true,
@@ -7908,7 +7957,8 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn erroneous_new(&mut self, n: &ast::NewExpr, pos: TextSize) -> Expr {
-        let _ = self.call_args(n.args());
+        let cargs = self.call_args(n.args());
+        self.javac_recover_calls(&cargs);
         if let Some(body) = n.body() {
             self.recover_anonymous(&body, None, false);
         }
@@ -8039,6 +8089,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::error(pos);
         }
         let Some(class) = created.class_id() else {
+            self.javac_recover_poly_args(&cargs);
             return Expr::error(pos);
         };
         if non_generic {
@@ -8074,6 +8125,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.error(messages::ABSTRACT_INSTANTIATION, at, &[name]);
                 return Expr::new(ExprKind::Error, created, pos);
             } else {
+                self.drop_deferred_errors(n.args());
                 let name = self.types().class_symbol(class);
                 self.error(messages::ABSTRACT_INSTANTIATION, at, &[name]);
             }
