@@ -1275,6 +1275,7 @@ errors/unobserved-parent-release9
 errors/unreachable
 errors/unresolved-method-poly-arguments
 errors/value-classes-disabled
+errors/values-as-assignment-targets
 errors/var-below-source-10
 errors/var-decl-not-allowed
 errors/var-lambda-parameter-release8

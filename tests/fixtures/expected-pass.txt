@@ -1374,6 +1374,7 @@ errors/unresolved-method-poly-arguments
 errors/value-classes-disabled
 errors/value-modifier-without-preview
 errors/value-restricted-name-warning
+errors/values-as-assignment-targets
 errors/var-below-source-10
 errors/var-decl-not-allowed
 errors/var-lambda-parameter-release8

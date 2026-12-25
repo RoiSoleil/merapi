@@ -9453,6 +9453,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mut e = e;
         match &e.kind {
             ExprKind::Error => return None,
+            _ if !names_variable(node) => {
+                self.error(messages::NOT_A_VARIABLE, at, &[]);
+                return None;
+            }
             ExprKind::This => {
                 self.error(messages::CANT_ASSIGN_VAL_TO_THIS, at, &[]);
                 return None;
@@ -9606,7 +9610,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         if target.is_error() {
             return Expr::error(pos);
         }
-        if !is_variable_expr(&target) {
+        if !is_variable_expr(&target) || !names_variable(operand.syntax()) {
+            let is_this = matches!(target.kind, ExprKind::This);
+            if self.syms().ecj && !is_this {
+                let at = self.span_of(operand.syntax());
+                self.error(messages::INC_NOT_VARIABLE, at, &["++".to_string()]);
+                return Expr::error(pos);
+            }
             self.lvalue(target, operand.syntax());
             return Expr::error(pos);
         }
@@ -10730,6 +10740,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         if self.syms().ecj
             && is_variable_expr(&target)
+            && names_variable(l.syntax())
             && let Some((left, right)) = self.ecj_invalid_compound(bop, &target.ty, &value.ty)
         {
             return self.ecj_bad_compound(bop, &left, &right, pos, node);
@@ -10878,6 +10889,19 @@ fn dotted_name(e: &ast::Expr) -> Option<String> {
         }
         _ => None,
     }
+}
+
+fn names_variable(node: &SyntaxNode) -> bool {
+    let e = ast::Expr::cast(node.clone()).map(|e| crate::lambda::strip_parens(&e));
+    !matches!(
+        e,
+        Some(
+            ast::Expr::CastExpr(_)
+                | ast::Expr::ConditionalExpr(_)
+                | ast::Expr::SwitchExpr(_)
+                | ast::Expr::AssignExpr(_)
+        )
+    )
 }
 
 fn is_variable_expr(e: &Expr) -> bool {
