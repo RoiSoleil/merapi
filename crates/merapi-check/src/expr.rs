@@ -156,6 +156,20 @@ fn ecj_arg_type_error(t: &merapi_types::ArgType<'_>) -> bool {
     }
 }
 
+fn is_condition(e: &Expr) -> bool {
+    e.ty == bool_ty()
+        && matches!(
+            e.kind,
+            ExprKind::Not(_)
+                | ExprKind::CondAnd(..)
+                | ExprKind::CondOr(..)
+                | ExprKind::Binary { .. }
+                | ExprKind::RefCompare { .. }
+                | ExprKind::Conditional { .. }
+                | ExprKind::Switch(_)
+        )
+}
+
 impl Attr<'_, '_> {
     pub(crate) fn ecj_new_type(&self, n: &ast::NewExpr) -> Option<Type> {
         let ct = n.ty()?;
@@ -8579,6 +8593,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 } else {
                     out.literal = false;
                     clear_reference_result(&mut out);
+                }
+                if !self.syms().ecj && out.constant.is_none() && is_condition(&out) {
+                    out = crate::transpatterns::materialize(out);
                 }
                 if !cast_annos.is_empty() && out.constant.is_none() {
                     let ty = out.ty.clone();
