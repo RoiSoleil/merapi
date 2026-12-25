@@ -78,6 +78,7 @@ pub use enter::{
 pub use flow::flow_nest;
 pub use lower::lower_nest;
 pub use resolve::outermost_class;
+pub use switchmap::order_switch_maps;
 pub use this_escape::this_escape;
 pub use todo::javac_todo_order;
 pub use transtypes::translate_class;

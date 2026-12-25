@@ -938,6 +938,7 @@ pub struct ClassUnit {
     pub label_refs: Vec<Expr>,
     pub label_classes: Vec<ClassId>,
     pub lower_accesses: Vec<LowerAccess>,
+    pub switches: Vec<TextSize>,
     pub init_order: Vec<InitEntry>,
     pub uses_assert: bool,
     pub assertions: Option<InterfaceAssertions>,

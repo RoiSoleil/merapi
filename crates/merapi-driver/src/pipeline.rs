@@ -3150,6 +3150,7 @@ fn attempt(
                     *method = Some((name, descriptor));
                 }
             }
+            merapi_check::order_switch_maps(&model, units, jdk);
         });
         nests
             .par_iter_mut()

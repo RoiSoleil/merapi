@@ -58,6 +58,7 @@ impl Sources {
             label_refs: Vec::new(),
             label_classes: Vec::new(),
             lower_accesses: Vec::new(),
+            switches: Vec::new(),
             init_order: Vec::new(),
             uses_assert: true,
             assertions: None,

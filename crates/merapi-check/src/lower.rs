@@ -2516,6 +2516,8 @@ fn serializable(model: &Model, class: ClassId) -> bool {
         .is_some_and(|s| model.is_subclass(class, s).unwrap_or(false))
 }
 
+pub(crate) const GUARDED_CLASSES_SINCE: u32 = 22;
+
 pub fn lower_nest(
     model: &Model,
     units: &mut Vec<ClassUnit>,
@@ -2660,7 +2662,7 @@ pub fn lower_nest(
             .collect(),
         prune_dead: !ecj,
         reads_target_first: ecj,
-        guard_dead_classes: javac >= 22,
+        guard_dead_classes: javac >= GUARDED_CLASSES_SINCE,
         lambdas_before_lower: !ecj && javac < crate::lambda_to_method::LOWER_BEFORE_LAMBDAS_SINCE,
     };
     let mut ctor_params: Vec<CtorParams> = vec![Vec::new(); units.len()];

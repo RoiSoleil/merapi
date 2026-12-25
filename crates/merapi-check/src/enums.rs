@@ -514,6 +514,8 @@ pub fn prepend_args(call: &mut Expr, name: Expr, ordinal: Expr) {
     }
 }
 
+const COMPILE_TIME_ENUM_MAPPING_SINCE: u32 = 21;
+
 impl Attr<'_, '_> {
     pub fn enum_class_of(&self, ty: &Type) -> Option<ClassId> {
         if matches!(
@@ -535,6 +537,9 @@ impl Attr<'_, '_> {
 
     pub fn local_enum(&self, enum_class: ClassId) -> bool {
         let sources = self.cx.sources;
+        if sources.options.javac < COMPILE_TIME_ENUM_MAPPING_SINCE {
+            return false;
+        }
         sources
             .class_index(enum_class)
             .is_some_and(|i| sources.outermost(i) == sources.outermost(self.cx.index))

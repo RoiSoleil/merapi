@@ -4172,6 +4172,7 @@ pub fn attribute_with<'a>(
         label_refs: cx.label_refs.take(),
         label_classes: cx.label_classes.take(),
         lower_accesses: Vec::new(),
+        switches: Vec::new(),
         init_order,
         uses_assert: cx.uses_assert.get(),
         assertions: None,
