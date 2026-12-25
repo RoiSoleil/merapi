@@ -10818,3 +10818,57 @@ class C { static void a(Object o) { } static void ov(String s) { } static void o
         ],
     );
 }
+
+#[test]
+fn nested_wildcard_arguments_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*;
+class C<N extends Number, ZC extends Comparable<ZC>, V extends Runnable> {
+  static class PB<P> { } static class PS extends PB<String> { }
+  static class A<X extends PB<? super Y>, Y> { } static class B<X extends PB<? extends Y>, Y> { } static class D<X extends List<? extends Y>, Y> { } static class E<Y extends Comparable<Y>, X extends Comparable<? super Y>> { } static class F<X, Y extends Comparable<? super X>> { }
+  A<PS, ?> a1; A<PS, ? extends V> a2; A<? extends PB<String>, ? super Object> a3; A<PB<Object>, ?> a4;
+  B<PB<String>, ? super N> b1; B<PS, ? extends CharSequence> b2; B<PB<Integer>, ? super Integer> b3; B<? extends PS, ?> b4;
+  D<? super ArrayList<String>, ? super CharSequence> d1; D<? super ArrayList<Integer>, ? super Integer> d2; E<? extends List<?>, String> e1; E<? extends Integer, Integer> e2; F<?, ? extends Integer> f1; F<? extends Integer, ? extends Integer> f2;
+}
+"#,
+        &[
+            (
+                5,
+                3,
+                r#"PS"#,
+                r#"Bound mismatch: The type C.PS is not a valid substitute for the bounded parameter <X extends C.PB<? super Y>> of the type C.A<X,Y>"#,
+            ),
+            (
+                5,
+                16,
+                r#"PS"#,
+                r#"Bound mismatch: The type C.PS is not a valid substitute for the bounded parameter <X extends C.PB<? super Y>> of the type C.A<X,Y>"#,
+            ),
+            (
+                5,
+                39,
+                r#"? extends PB"#,
+                r#"Bound mismatch: The type ? extends C.PB<String> is not a valid substitute for the bounded parameter <X extends C.PB<? super Y>> of the type C.A<X,Y>"#,
+            ),
+            (
+                6,
+                3,
+                r#"PB"#,
+                r#"Bound mismatch: The type C.PB<String> is not a valid substitute for the bounded parameter <X extends C.PB<? extends Y>> of the type C.B<X,Y>"#,
+            ),
+            (
+                7,
+                128,
+                r#"String"#,
+                r#"Bound mismatch: The type String is not a valid substitute for the bounded parameter <X extends Comparable<? super Y>> of the type C.E<Y,X>"#,
+            ),
+            (
+                7,
+                179,
+                r#"? extends Integer"#,
+                r#"Bound mismatch: The type ? extends Integer is not a valid substitute for the bounded parameter <Y extends Comparable<? super X>> of the type C.F<X,Y>"#,
+            ),
+        ],
+    );
+}

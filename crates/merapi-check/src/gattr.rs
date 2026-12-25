@@ -2038,9 +2038,12 @@ impl Attr<'_, '_> {
                             let (n, a) = (&nodes[i], &c.args[i]);
                             let mut at = self.span_at(start(n.syntax()), n.syntax());
                             if self.syms().ecj
-                                && matches!(a, Type::Wildcard(_))
-                                && let Some(ast::Type::ClassType(b)) =
-                                    n.syntax().children().find_map(ast::Type::cast)
+                                && let Some(ast::Type::ClassType(b)) = match a {
+                                    Type::Wildcard(_) => {
+                                        n.syntax().children().find_map(ast::Type::cast)
+                                    }
+                                    _ => ast::Type::cast(n.syntax().clone()),
+                                }
                                 && let Some(name) = b.name().filter(|_| b.qualifier().is_none())
                                 && b.type_arguments().is_some()
                             {
@@ -2423,7 +2426,20 @@ impl Attr<'_, '_> {
                 }
             };
         }
-        bounds.iter().all(|b| {
+        let owners = self.syms().ecj.then(|| {
+            if !args.iter().any(|a| matches!(a, Type::Wildcard(_))) {
+                return Vec::new();
+            }
+            let wildcards = params
+                .iter()
+                .zip(args)
+                .filter(|(_, a)| matches!(a, Type::Wildcard(_)));
+            wildcards
+                .flat_map(|(&v, _)| types.type_var_bounds(v).to_vec())
+                .collect::<Vec<_>>()
+        });
+        let saved = self.ecj_wildcard_owners.replace(owners);
+        let within = bounds.iter().all(|b| {
             let bound = types.subst(b, params, args);
             if self.syms().ecj
                 && let (Type::TypeVar(owner), Type::Wildcard(w)) = (b, &bound)
@@ -2483,6 +2499,9 @@ impl Attr<'_, '_> {
                         if !open && matches!(b, Type::Class(c) if c.args.iter().any(nested)) {
                             return false;
                         }
+                        if !open && !self.ecj_nested_arguments_fit(u, &bound) {
+                            return false;
+                        }
                         open || crate::enter::is_erroneous_type(self.model(), &bound)
                             || types.mt.is_none_or(|mt| match &bound {
                                 Type::Wildcard(b) => match &**b {
@@ -2504,9 +2523,14 @@ impl Attr<'_, '_> {
                     _ => true,
                 },
                 Type::Error => true,
-                other => types.is_subtype(other, &bound),
+                other => {
+                    types.is_subtype(other, &bound)
+                        && (!self.syms().ecj || self.ecj_nested_arguments_fit(other, &bound))
+                }
             }
-        })
+        });
+        self.ecj_wildcard_owners.replace(saved);
+        within
     }
 }
 

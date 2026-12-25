@@ -1310,21 +1310,59 @@ impl Attr<'_, '_> {
         })
     }
 
-    fn ecj_wildcard_compatible(&self, s: &Type, t: &Type) -> bool {
+    pub(crate) fn ecj_wildcard_compatible(&self, s: &Type, t: &Type) -> bool {
         match (s, t) {
-            (Type::Wildcard(w), _) => match &**w {
-                Wildcard::Extends(b) => {
-                    matches!(t, Type::Class(c) if self.types().is_interface(c.class))
-                        || self.ecj_wildcard_compatible(b, t)
-                }
-                _ => true,
-            },
+            (Type::Wildcard(w), _) => {
+                let inner = matches!(&**w, Wildcard::Extends(b)
+                    if self.ecj_wildcard_compatible(b, t));
+                let owners = self.ecj_wildcard_owners.borrow();
+                let Some(owners) = owners.as_ref() else {
+                    let interface = matches!(t, Type::Class(c)
+                        if self.types().is_interface(c.class));
+                    return inner || interface || !matches!(&**w, Wildcard::Extends(_));
+                };
+                let target = match t {
+                    Type::Class(c) => c.class,
+                    _ => return inner,
+                };
+                let through = |o: &Type| {
+                    let owner = self.types().erasure(o).class_id();
+                    owner.is_some_and(|c| self.types().is_subclass(c, target))
+                };
+                inner || target == self.syms().object || owners.iter().any(through)
+            }
             (_, Type::Wildcard(w)) => match &**w {
                 Wildcard::Unbounded => true,
                 Wildcard::Extends(b) | Wildcard::Super(b) => self.ecj_wildcard_compatible(s, b),
             },
             _ => self.types().is_subtype_unchecked(s, t) != crate::generics::Conversion::No,
         }
+    }
+
+    pub(crate) fn ecj_nested_arguments_fit(&self, t: &Type, bound: &Type) -> bool {
+        let (Some(mt), Type::Class(b)) = (self.types().mt, bound) else {
+            return true;
+        };
+        let nested = |w: &Type| matches!(w, Type::Wildcard(_));
+        let doubled = |q: &Type| {
+            matches!(q, Type::Wildcard(w)
+                if matches!(&**w, Wildcard::Extends(n) | Wildcard::Super(n) if nested(n)))
+        };
+        if !b.args.iter().any(doubled) {
+            return true;
+        }
+        let Some(Type::Class(found)) = mt.as_super(t, b.class) else {
+            return true;
+        };
+        found.args.iter().zip(b.args.iter()).all(|(p, q)| match q {
+            _ if nested(p) => true,
+            Type::Wildcard(w) => match &**w {
+                Wildcard::Extends(n) if nested(n) => self.ecj_wildcard_compatible(p, n),
+                Wildcard::Super(n) if nested(n) => self.ecj_wildcard_compatible(n, p),
+                _ => true,
+            },
+            _ => true,
+        })
     }
 
     fn ecj_distinct_subtype(&self, this: &Type, other: &Type) -> Option<bool> {
