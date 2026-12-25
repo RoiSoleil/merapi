@@ -9559,7 +9559,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         let at = self.span_of(node);
         let mut e = e;
         match &e.kind {
-            ExprKind::Error => return None,
+            ExprKind::Error if self.syms().ecj || e.is_error() || !is_cast(node) => {
+                return None;
+            }
             _ if !names_variable(node) => {
                 if is_cast(node) {
                     self.diags

@@ -5,5 +5,9 @@ class Main {
         ((int) i)++;
         (int) i = 3;
         (Object) o = null;
+        (int) nope /= 2;
+        ((int) nope)++;
+        (int) nope = 3;
+        (Nope) i = 4;
     }
 }
