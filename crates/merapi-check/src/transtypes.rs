@@ -278,6 +278,15 @@ impl<'a, 'b> TransTypes<'a, 'b> {
         param
     }
 
+    #[inline]
+    fn erases_to_string(&self, t: &Type) -> bool {
+        self.types.syms.is_string(t)
+            || matches!(
+                t,
+                Type::TypeVar(_) | Type::Captured(_) | Type::Intersection(_)
+            ) && self.types.syms.is_string(&self.erase(t))
+    }
+
     fn is_erased(t: &Type) -> bool {
         match t {
             Type::Primitive(_) | Type::Void | Type::Null | Type::Error => true,
@@ -663,7 +672,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 let string = types.syms.string_type();
                 for p in parts.iter_mut() {
                     let v = take(p);
-                    let pt = (types.syms.is_string(&v.ty)
+                    let pt = (self.erases_to_string(&v.ty)
                         && !matches!(v.kind, ExprKind::CompoundAssign { .. }))
                     .then_some(&string);
                     *p = self.expr(v, pt);
@@ -694,7 +703,7 @@ impl<'a, 'b> TransTypes<'a, 'b> {
                 **target = self.lvalue(t);
                 let string = types.syms.string_type();
                 let pt = (*operand == Operand::String
-                    && types.syms.is_string(&value.ty)
+                    && self.erases_to_string(&value.ty)
                     && !matches!(value.kind, ExprKind::CompoundAssign { .. }))
                 .then_some(&string);
                 self.sub(value, pt);

@@ -4008,7 +4008,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 {
                     self.string_builder_start();
                     let lv = self.lv_prepare(target);
-                    let ty = self.view_type(e, &lv);
+                    let ty = lv.ty().clone();
                     match lv.receiver_entries() {
                         1 => self.dup_under(1),
                         2 => {
@@ -4085,8 +4085,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 self.lv_dup_receiver(&lv);
                 match operand {
                     Operand::String => {
-                        self.lv_load_as(&lv, &ty);
-                        self.concat(concat_parts(value), Some(ty.clone()));
+                        let stored = lv.ty().clone();
+                        self.lv_load_as(&lv, &stored);
+                        self.concat(concat_parts(value), Some((stored, ty.clone())));
                     }
                     Operand::Prim(p) => {
                         self.lv_load_as(&lv, &ty);
@@ -4251,7 +4252,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         self.op_const(Opcode::Invokevirtual, i, 1, Some(VT::Ref(string)));
     }
 
-    fn concat(&mut self, parts: &'u [Expr], first_on_stack: Option<Type>) {
+    fn concat(&mut self, parts: &'u [Expr], first_on_stack: Option<(Type, Type)>) {
         if self.opts.major_version < 53 || self.opts.string_concat_inline {
             self.string_builder_start();
             self.append_all(parts);
@@ -4262,7 +4263,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             self.model
                 .enter_class(merapi_model::ModuleId::UNNAMED, "java/lang/String"),
         );
-        let result = first_on_stack.clone().unwrap_or_else(|| string.clone());
+        let (first_on_stack, result) = match first_on_stack {
+            Some((stored, result)) => (Some(stored), result),
+            None => (None, string.clone()),
+        };
         let mut current: Vec<ConcatArg<'u>> = Vec::new();
         let mut slots = 0;
         let mut count = 0;
