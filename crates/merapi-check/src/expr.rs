@@ -8901,7 +8901,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let bad = |this: &mut Self, v: &Expr| {
             let at = this.span_at(pos, node);
-            let shown = this.display(&v.ty);
+            let shown = this.display(&this.shown_type(v));
             this.error(
                 messages::BAD_UNARY_OPERAND,
                 at,
@@ -9130,7 +9130,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         let Some(prim) = self.numeric_of(&target.ty) else {
             let at = self.span_at(pos, node);
-            let shown = self.display(&target.ty);
+            let shown = self.display(&self.shown_type(&target));
             let symbol = if increment { "++" } else { "--" };
             self.error(
                 messages::BAD_UNARY_OPERAND,
@@ -9223,7 +9223,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         {
             let symbol = if op == AMP2 { "&&" } else { "||" };
             if !self.boolean_of(&lhs.ty) || !self.boolean_of(&rhs.ty) {
-                return self.bad_binary(symbol, &lhs.ty, &rhs.ty, pos, node);
+                return self.bad_binary(
+                    symbol,
+                    &self.shown_type(&lhs),
+                    &self.shown_type(&rhs),
+                    pos,
+                    node,
+                );
             }
             let lhs = self.coerce(lhs, &bool_ty());
             let rhs = self.coerce(rhs, &bool_ty());
@@ -9284,7 +9290,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             | BinaryOp::Gt
             | BinaryOp::Ge => {
                 let (Some(a), Some(b)) = (ln, rn) else {
-                    return self.bad_binary(symbol, &lhs.ty, &rhs.ty, pos, node);
+                    return self.bad_binary(
+                        symbol,
+                        &self.shown_type(&lhs),
+                        &self.shown_type(&rhs),
+                        pos,
+                        node,
+                    );
                 };
                 let p = binary_promote(a, b);
                 let ty = Type::Primitive(p);
@@ -9297,10 +9309,22 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             BinaryOp::Shl | BinaryOp::Shr | BinaryOp::Ushr => {
                 let (Some(a), Some(b)) = (ln, rn) else {
-                    return self.bad_binary(symbol, &lhs.ty, &rhs.ty, pos, node);
+                    return self.bad_binary(
+                        symbol,
+                        &self.shown_type(&lhs),
+                        &self.shown_type(&rhs),
+                        pos,
+                        node,
+                    );
                 };
                 if !is_integral(a) || !is_integral(b) {
-                    return self.bad_binary(symbol, &lhs.ty, &rhs.ty, pos, node);
+                    return self.bad_binary(
+                        symbol,
+                        &self.shown_type(&lhs),
+                        &self.shown_type(&rhs),
+                        pos,
+                        node,
+                    );
                 }
                 let p = unary_promote(a);
                 let ty = Type::Primitive(p);
@@ -9325,7 +9349,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                             let ty = Type::Primitive(p);
                             (p, ty.clone(), self.coerce(lhs, &ty), self.coerce(rhs, &ty))
                         }
-                        _ => return self.bad_binary(symbol, &lhs.ty, &rhs.ty, pos, node),
+                        _ => {
+                            return self.bad_binary(
+                                symbol,
+                                &self.shown_type(&lhs),
+                                &self.shown_type(&rhs),
+                                pos,
+                                node,
+                            );
+                        }
                     }
                 }
             }
@@ -9367,7 +9399,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 self.ecj_operand_display(&lhs.ty, l.syntax()),
                                 self.ecj_operand_display(&rhs.ty, r.syntax()),
                             ],
-                            _ => [self.display(&lhs.ty), self.display(&rhs.ty)],
+                            _ => [
+                                self.display(&self.shown_type(&lhs)),
+                                self.display(&self.shown_type(&rhs)),
+                            ],
                         };
                         self.error(messages::INCOMPARABLE_TYPES, at, &args);
                         return Expr::error(pos);
@@ -9390,7 +9425,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                     e.constant = constant;
                     return e;
                 } else {
-                    return self.bad_binary(symbol, &lhs.ty, &rhs.ty, pos, node);
+                    return self.bad_binary(
+                        symbol,
+                        &self.shown_type(&lhs),
+                        &self.shown_type(&rhs),
+                        pos,
+                        node,
+                    );
                 }
             }
         };
@@ -9651,7 +9692,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 key
             };
             let at = self.span_of(e.syntax());
-            let args = [self.display(&v.ty), self.display(target)];
+            let args = [self.display(&self.shown_type(&v)), self.display(target)];
             self.error(key, at, &args);
             let mismatch = !self.ecj_generic_call(&inner, &v);
             let v = Expr::new(v.kind, Type::Error, v.pos);
@@ -10122,7 +10163,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 && ty.is_reference()
                 && self.types().is_castable(&Type::class(syms.string), &ty));
         if bop == BinaryOp::Add && !string_target && syms.is_string(&value.ty) {
-            let args = [self.display(&value.ty), self.display(&ty)];
+            let args = [self.display(&self.shown_type(&value)), self.display(&ty)];
             self.error(messages::INCONVERTIBLE_CAST, value_at, &args);
             return Expr::error(pos);
         }
@@ -10140,7 +10181,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                         let v = self.coerce(value, &rp);
                         (Operand::Prim(unary_promote(a)), self.coerce(v, &int_ty()))
                     }
-                    _ => return self.bad_binary(symbol, &ty, &value.ty, pos, node),
+                    _ => return self.bad_binary(symbol, &ty, &self.shown_type(&value), pos, node),
                 },
                 BinaryOp::And | BinaryOp::Or | BinaryOp::Xor if lb && rb => (
                     Operand::Prim(PrimitiveType::Boolean),
@@ -10151,14 +10192,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                         let p = binary_promote(a, b);
                         (Operand::Prim(p), self.coerce(value, &Type::Primitive(p)))
                     }
-                    _ => return self.bad_binary(symbol, &ty, &value.ty, pos, node),
+                    _ => return self.bad_binary(symbol, &ty, &self.shown_type(&value), pos, node),
                 },
                 _ => match (ln, rn) {
                     (Some(a), Some(b)) => {
                         let p = binary_promote(a, b);
                         (Operand::Prim(p), self.coerce(value, &Type::Primitive(p)))
                     }
-                    _ => return self.bad_binary(symbol, &ty, &value.ty, pos, node),
+                    _ => return self.bad_binary(symbol, &ty, &self.shown_type(&value), pos, node),
                 },
             }
         };

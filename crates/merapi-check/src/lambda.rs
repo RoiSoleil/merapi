@@ -1301,7 +1301,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         };
         if let Some(key) = key {
-            let found = self.display(&v.ty);
+            let found = self.display(&self.shown_type(&v));
             let req = self.display(ret);
             let detail = if key.code == messages::POSSIBLE_LOSS.code {
                 format!("possible lossy conversion from {found} to {req}")

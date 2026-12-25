@@ -500,7 +500,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 key
             };
             let at = self.span_of(e.syntax());
-            let args = [self.display(&v.ty), self.display(target)];
+            let args = [self.display(&self.shown_type(&v)), self.display(target)];
             let from = self.diags.len();
             self.error(key, at, &args);
             let to = self.diags.len();

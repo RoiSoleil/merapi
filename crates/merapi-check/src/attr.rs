@@ -1403,7 +1403,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                         self.error(messages::CANNOT_THROW_TYPE, at, &args);
                         StmtKind::Throw(Expr::error(start(e.syntax())))
                     } else {
-                        let v = self.assign_convert(v, &throwable, e.syntax());
+                        let at = match self.types().is_subtype(&v.ty, &throwable) {
+                            true => e.syntax(),
+                            false => node,
+                        };
+                        let v = self.assign_convert(v, &throwable, at);
                         StmtKind::Throw(v)
                     }
                 }
@@ -1732,7 +1736,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                     None => {
                         if let Some(e) = f.iterable() {
                             let at = self.span_of(e.syntax());
-                            let shown = self.display(other);
+                            let shown = match self.syms().ecj {
+                                true => self.display(other),
+                                false => {
+                                    let pos = start(e.syntax());
+                                    let arg = crate::mref::CAPTURE_ARG;
+                                    self.display(&self.mref_capture(pos, arg, other))
+                                }
+                            };
                             self.error(messages::FOREACH_NOT_APPLICABLE, at, &[shown]);
                         }
                         None
@@ -2700,6 +2711,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             .then_some(index)
     }
 
+    fn unparenthesized(&self, node: &SyntaxNode) -> Option<SyntaxNode> {
+        if self.syms().ecj || node.kind() != PAREN_EXPR {
+            return None;
+        }
+        let e = ast::Expr::cast(node.clone())?;
+        Some(crate::lambda::strip_parens(&e).syntax().clone())
+    }
+
     #[inline(never)]
     fn assign_convert_missing(&mut self, e: Expr, target: &Type, node: &SyntaxNode) -> Expr {
         let dependent = self
@@ -2719,6 +2738,8 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn assign_convert_inner(&mut self, e: Expr, target: &Type, node: &SyntaxNode) -> Expr {
+        let inner = self.unparenthesized(node);
+        let node = inner.as_ref().unwrap_or(node);
         if let Some(key) = self.conversion_error(&e, target) {
             let at = self.span_of(node);
             let required = if self.cx.sources.options.ecj.active && mentions_captured(target) {
@@ -2732,7 +2753,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             } else {
                 self.display(target)
             };
-            let args = [self.ecj_found_display(&e.ty, node), required];
+            let args = [self.ecj_found_display(&self.shown_type(&e), node), required];
             self.error(key, at, &args);
             if self.cx.sources.options.ecj.active
                 && node.kind() == METHOD_CALL

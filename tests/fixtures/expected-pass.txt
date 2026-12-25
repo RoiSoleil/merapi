@@ -779,6 +779,7 @@ errors/capture-distinct-receivers
 errors/capture-erroneous-bounds
 errors/capture-erroneous-bounds-positions
 errors/capture-where-after-message
+errors/captured-types-in-messages
 errors/case-label-definite-assignment
 errors/case-underscore-guard
 errors/cast-inaccessible-class

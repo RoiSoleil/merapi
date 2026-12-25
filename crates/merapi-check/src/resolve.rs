@@ -4347,13 +4347,13 @@ impl Attr<'_, '_> {
         if lossy {
             format!(
                 "possible lossy conversion from {} to {}",
-                self.display(&arg.ty),
+                self.display(&self.shown_type(arg)),
                 shown_param
             )
         } else {
             format!(
                 "{} cannot be converted to {}",
-                self.display(&arg.ty),
+                self.display(&self.shown_type(arg)),
                 shown_param
             )
         }
@@ -4436,7 +4436,7 @@ impl Attr<'_, '_> {
     }
 
     pub fn arg_list(&self, args: &[Expr]) -> String {
-        let types: Vec<Type> = args.iter().map(|a| a.ty.clone()).collect();
+        let types: Vec<Type> = args.iter().map(|a| self.shown_type(a)).collect();
         self.types().display_list(&types)
     }
 
@@ -4498,7 +4498,7 @@ impl Attr<'_, '_> {
         let ecj = self.syms().ecj;
         let args_text = if ecj {
             args.iter()
-                .map(|a| self.display(&a.ty))
+                .map(|a| self.display(&self.shown_type(a)))
                 .collect::<Vec<_>>()
                 .join(", ")
         } else if args.is_empty() {

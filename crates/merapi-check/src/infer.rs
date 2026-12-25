@@ -777,6 +777,20 @@ impl<'a, 'c> Attr<'a, 'c> {
         (e, t, None)
     }
 
+    pub(crate) fn shown_type(&self, e: &Expr) -> Type {
+        let plain = matches!(
+            e.kind,
+            ExprKind::ArrayElement { .. }
+                | ExprKind::New { .. }
+                | ExprKind::Conditional { .. }
+                | ExprKind::Switch { .. }
+        );
+        match self.syms().ecj || plain {
+            true => e.ty.clone(),
+            false => self.arg_capture(e),
+        }
+    }
+
     pub(crate) fn arg_capture(&self, e: &Expr) -> Type {
         if matches!(e.ty, Type::Class(_))
             && (self.cx.sources.options.ecj.active || !capture_identity(&e.ty))
