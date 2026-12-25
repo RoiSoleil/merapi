@@ -1374,8 +1374,7 @@ impl Rewriter<'_> {
             .or(null_value);
         self.branch_expr(ctx, rhs, value == Some(short), false);
         let value = value.filter(|_| self.prune_dead)?;
-        let this_field = matches!(&lhs.kind, ExprKind::Field { receiver, .. }
-            if matches!(receiver.kind, ExprKind::This));
+        let this_field = names_this(lhs);
         let plain = value != short && null_value.is_none() && !this_field;
         let dead_lambda = self.lambdas_before_lower
             && value == short
@@ -2222,6 +2221,12 @@ impl Rewriter<'_> {
 }
 
 type CtorParams = Vec<(usize, Option<LocalId>, Vec<(u32, LocalId, LocalId)>)>;
+
+fn names_this(e: &Expr) -> bool {
+    let mut found = matches!(e.kind, ExprKind::This);
+    e.for_each_child(&mut |c| found |= names_this(c));
+    found
+}
 
 fn names_constant(e: &Expr) -> bool {
     if matches!(
