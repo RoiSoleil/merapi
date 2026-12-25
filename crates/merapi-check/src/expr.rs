@@ -9517,7 +9517,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
         };
         self.lint_binary(bop, operand, rhs_constant.as_ref(), rhs_at);
+        let unfolded = bop == BinaryOp::Ushr
+            && operand == PrimitiveType::Long
+            && rn == Some(PrimitiveType::Long)
+            && !self.syms().ecj;
         let constant = match (&lhs.constant, &rhs.constant) {
+            _ if unfolded => None,
             (Some(a), Some(b)) => constfold::binary(bop, operand, a, b),
             _ => None,
         };
