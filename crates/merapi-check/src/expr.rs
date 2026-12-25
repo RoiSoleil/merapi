@@ -4644,6 +4644,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             true,
             node.parent()
                 .and_then(|p| token_of(&p, |k| k == SEMICOLON))
+                .filter(|semi| semi.text_range().start() >= node.text_range().end())
                 .map(|semi| {
                     let r = crate::unused::trimmed_range(node);
                     let span_start = match mc.receiver() {

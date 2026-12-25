@@ -27732,3 +27732,17 @@ Bound mismatch: The type Number is not a valid substitute for the bounded parame
 "#,
     );
 }
+
+#[test]
+fn constructor_calls_after_a_broken_loop_do_not_crash() {
+    for source in ["A({for; this(", "class T { T() { for (int i = 0; this(1"] {
+        let Some(lines) = ecj_problems(&[("T.java", source)], &["--release", "21"]) else {
+            return;
+        };
+        assert!(!lines.is_empty(), "{source}");
+        assert!(
+            !lines.iter().any(|line| line.contains("panicked")),
+            "{source}: {lines:?}"
+        );
+    }
+}
