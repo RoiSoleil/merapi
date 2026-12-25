@@ -7803,7 +7803,26 @@ impl Sources {
         out
     }
 
-    fn inside_anonymous(&self, index: usize) -> bool {
+    pub(crate) fn superclass_before_attribution(
+        &self,
+        model: &Model,
+        index: usize,
+    ) -> Option<ClassId> {
+        let superclass = match self.classes()[index].supers.get() {
+            Some(supers) => supers.superclass.clone(),
+            None => {
+                SUPERS.with(|s| s.borrow_mut().push(self.supers_key(index)));
+                let supers = self.compute_supers(model, index);
+                SUPERS.with(|s| {
+                    s.borrow_mut().pop();
+                });
+                supers.superclass
+            }
+        };
+        superclass?.class_id()
+    }
+
+    pub(crate) fn inside_anonymous(&self, index: usize) -> bool {
         let mut outer = self.classes()[index].outer;
         while let Some(o) = outer {
             let c = &self.classes()[o];

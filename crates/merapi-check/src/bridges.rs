@@ -1266,6 +1266,9 @@ fn translation_order(model: &Model, sources: &crate::enter::Sources) -> FxHashMa
                 NestKind::Anonymous => sources
                     .anon_super(index)
                     .and_then(|s| sources.class_index(s)),
+                NestKind::Local | NestKind::Member if sources.inside_anonymous(index) => sources
+                    .superclass_before_attribution(model, index)
+                    .and_then(|s| sources.class_index(s)),
                 NestKind::Local => sources
                     .supers(model, index)
                     .superclass
