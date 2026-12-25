@@ -268,11 +268,13 @@ pub fn method_with<'a>(
         && index.is_some_and(|i| crate::records::canonical_kind(cx, i).is_some());
     attr.owner = if minfo.name.as_str() == "<init>" {
         crate::attr::OwnerDesc::Constructor {
+            type_params: &minfo.type_params,
             params: &minfo.params,
         }
     } else {
         crate::attr::OwnerDesc::Method {
             name: minfo.name,
+            type_params: &minfo.type_params,
             params: &minfo.params,
         }
     };

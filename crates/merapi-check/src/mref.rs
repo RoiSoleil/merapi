@@ -2235,7 +2235,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         let targs = m
             .type_arguments()
             .and_then(|ta| self.scope.type_args(&ta, &mut Vec::new()));
-        match self.mref_lookup(&q, m, &[], targs.as_deref()) {
+        let params = self.recover_params.take().unwrap_or_default();
+        match self.mref_lookup(&q, m, &params, targs.as_deref()) {
             Err(e) if !e.target && e.access.is_none() => {
                 self.mref_error(m, e);
                 true

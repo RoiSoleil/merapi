@@ -478,6 +478,7 @@ errors/abstract-overrider-thrown-intersection
 errors/abstract-same-signature-different-erasure
 errors/access-protected
 errors/already-defined
+errors/already-defined-owners
 errors/ambiguous
 errors/ambiguous-arity-scope-order
 errors/ambiguous-bounds-generic-method
@@ -756,6 +757,7 @@ errors/cant-resolve-var
 errors/capture-erroneous-bounds
 errors/capture-erroneous-bounds-positions
 errors/capture-where-after-message
+errors/captured-call-arguments
 errors/captured-types-in-messages
 errors/case-label-definite-assignment
 errors/case-underscore-guard
@@ -846,6 +848,7 @@ errors/enum-static-ref-in-lambda
 errors/enum-static-ref-qualified
 errors/equivalent-duplicate-methods
 errors/erased-cast-to-inaccessible-class
+errors/erroneous-arguments
 errors/erroneous-bound-is-same-bound
 errors/erroneous-call-arguments
 errors/erroneous-superclass
@@ -922,6 +925,7 @@ errors/incompatible-types
 errors/inexact-varargs-call
 errors/inference-errors
 errors/inference-variables-in-mismatches
+errors/inferred-call-erroneous-argument
 errors/inferred-variable-inaccessible-class
 errors/inherit-diff-arg-erased-supertypes
 errors/inherit-different-type-arguments
@@ -953,6 +957,9 @@ errors/intersection-class-checks
 errors/intersection-invalid-components
 errors/intersection-receiver-inaccessible
 errors/intersection-target-class-component
+errors/invalid-method-reference-contexts
+errors/invalid-method-reference-nested
+errors/invalid-method-reference-sort
 errors/jumps
 errors/lambda-constant-return-ambiguity
 errors/lambda-diamond-captured-arg

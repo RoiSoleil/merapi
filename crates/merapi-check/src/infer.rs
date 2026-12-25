@@ -1107,6 +1107,58 @@ impl<'a, 'c> Attr<'a, 'c> {
         at: Span,
         call_at: Span,
     ) -> Outcome {
+        let mark = self.diags.len();
+        let out = self.resolve_inferred_inner(
+            site_ty, cands, cargs, targs, ctx, diamond, name, site_class, at, call_at,
+        );
+        if cfg!(debug_assertions) && matches!(out, Outcome::Failed) {
+            self.assert_failure_reported(mark, site_ty, cands, cargs, targs, name);
+        }
+        out
+    }
+
+    fn assert_failure_reported(
+        &self,
+        mark: usize,
+        site: &Type,
+        cands: &[Cand],
+        cargs: &CallArgs<'c>,
+        targs: Option<&[Type]>,
+        name: &str,
+    ) {
+        let error = |d: &merapi_diag::Diagnostic| d.severity == merapi_diag::Severity::Error;
+        let erroneous = |t: &Type| crate::enter::is_erroneous_type(self.model(), t);
+        let known = self.speculative
+            || self.suppress_ctor_errors
+            || cargs.has_error()
+            || cargs.has_erroneous_type()
+            || erroneous(site)
+            || targs.is_some_and(|ts| ts.iter().any(erroneous))
+            || cands
+                .iter()
+                .any(|c| erroneous(&c.ret) || c.params.iter().any(erroneous))
+            || self
+                .diags
+                .get(mark..)
+                .is_some_and(|new| new.iter().any(error));
+        assert!(known, "the call of `{name}` failed without a diagnostic");
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn resolve_inferred_inner(
+        &mut self,
+        site_ty: &Type,
+        cands: &[Cand],
+        cargs: &mut CallArgs<'c>,
+        targs: Option<&[Type]>,
+        ctx: CallContext,
+        diamond: Option<ClassId>,
+        name: &str,
+        site_class: ClassId,
+        at: Span,
+        call_at: Span,
+    ) -> Outcome {
         let ecj_decl_name = self.ecj_decl_name.take();
         let diamond_at = if diamond.is_some() {
             self.diamond_at.take()
@@ -1191,7 +1243,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             return Outcome::Selected(cand, phase);
         }
-        if cargs.has_error() || self.syms().ecj && cargs.has_erroneous_type() {
+        let checked = !self.syms().ecj && self.cx.sources.options.javac >= 25;
+        if cargs.has_error() && !checked || self.syms().ecj && cargs.has_erroneous_type() {
             self.finish_failed_call(None, false, cargs);
             return Outcome::Failed;
         }
@@ -1602,7 +1655,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
             }
             Selection::Inapplicable(list) => {
-                if cargs.has_error() {
+                let mref_fails =
+                    !cargs.has_error() && !self.syms().ecj && self.javac_mref_arg_fails(cargs);
+                if mref_fails && !self.speculative {
+                    let single = match list.as_slice() {
+                        [m] => self.model().method(*m).filter(|i| i.type_params.is_empty()),
+                        _ => None,
+                    };
+                    self.recover_formals = single.map(|i| i.params.to_vec());
+                    self.javac_recover_poly_args(cargs);
+                    self.recover_formals = None;
+                }
+                if cargs.has_error() || mref_fails {
                     self.finish_failed_call(None, false, cargs);
                     return Outcome::Failed;
                 }

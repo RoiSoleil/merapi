@@ -5330,7 +5330,7 @@ impl Sources {
                         .arg(kind)
                         .arg(match self.options.ecj.active {
                             true => self.ecj_short_readable(model, index, true),
-                            false => class.simple_name.to_string(),
+                            false => self.class_symbol(model, class.id),
                         })
                         .at(at),
                 );
@@ -13130,11 +13130,14 @@ impl TypeScope<'_> {
                                     ct.syntax(),
                                 )
                             };
-                            diagnostics.push(
-                                Diagnostic::error(messages::TYPE_DOESNT_TAKE_PARAMS)
+                            diagnostics.push(match self.sources.options.ecj.active {
+                                true => Diagnostic::error(messages::TYPE_DOESNT_TAKE_PARAMS)
                                     .arg(name)
                                     .at(at),
-                            );
+                                false => {
+                                    self.type_found_req(&Type::TypeVar(var), "class", ct.syntax())
+                                }
+                            });
                             self.resolve_javac_error_args(ct, diagnostics, strip_args);
                             return (Type::Error, false);
                         }

@@ -164,8 +164,15 @@ pub(crate) struct Target {
 #[derive(Clone)]
 pub(crate) enum OwnerDesc<'a> {
     Class,
-    Method { name: Symbol, params: &'a [Type] },
-    Constructor { params: &'a [Type] },
+    Method {
+        name: Symbol,
+        type_params: &'a [merapi_model::TypeVarId],
+        params: &'a [Type],
+    },
+    Constructor {
+        type_params: &'a [merapi_model::TypeVarId],
+        params: &'a [Type],
+    },
     Initializer(&'static str),
 }
 
@@ -245,6 +252,9 @@ pub struct Attr<'a, 'c> {
     pub(crate) lambda_is_argument: bool,
     pub(crate) explicit_mismatch: Option<(ast::LambdaExpr, Type, Type, usize)>,
     pub(crate) missing_lookup: Option<(usize, MissingLookup)>,
+    pub(crate) erroneous_calls: Vec<TextRange>,
+    pub(crate) recover_formals: Option<Vec<Type>>,
+    pub(crate) recover_params: Option<Vec<Type>>,
     pub(crate) last_missing: Option<(TextSize, usize, Option<Span>)>,
     pub(crate) arg_missing: usize,
     pub(crate) upcast_pos: rustc_hash::FxHashMap<TextSize, TextSize>,
@@ -488,6 +498,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             lambda_is_argument: false,
             explicit_mismatch: None,
             missing_lookup: None,
+            erroneous_calls: Vec::new(),
+            recover_formals: None,
+            recover_params: None,
             last_missing: None,
             arg_missing: 0,
             upcast_pos: Default::default(),
@@ -518,17 +531,84 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn owner_type_params(&self, vars: &[merapi_model::TypeVarId]) -> String {
+        match self.syms().ecj {
+            true => String::new(),
+            false => crate::check::type_params_prefix(self.types(), vars),
+        }
+    }
+
+    pub(crate) fn already_defined(&mut self, key: MessageKey, at: Span, name: &str) {
+        let (kind, owner) = self.owner_desc();
+        let class = self.cx.class;
+        let class_kind = self.types().kind_name(class);
+        let field = matches!(self.owner, OwnerDesc::Class) && !self.syms().ecj;
+        let init = match self.owner {
+            OwnerDesc::Initializer(_) if self.syms().ecj => None,
+            OwnerDesc::Initializer("static initializer") => Some(("static initializer", "static")),
+            OwnerDesc::Initializer(kind) => Some((kind, "instance")),
+            _ if field && self.is_static => Some(("static initializer", "static")),
+            _ => None,
+        };
+        if let Some((init, raw)) = init {
+            let class = self.types().class_symbol(class);
+            let args = ["variable", name, init, class_kind, &class, raw];
+            let args = args.map(str::to_string);
+            self.error(messages::ALREADY_DEFINED_IN_INITIALIZER, at, &args);
+            return;
+        }
+        let signature = !self.syms().ecj && self.method_params;
+        let constructor = field
+            .then(|| {
+                let info = self.model().complete(class).ok()?;
+                let ctor = info.methods.iter().rfind(|m| m.is_constructor())?;
+                Some(ctor.params.clone())
+            })
+            .flatten();
+        let owner = match (&self.owner, constructor) {
+            (OwnerDesc::Method { name, .. }, _)
+                if signature && key == messages::ALREADY_DEFINED_PARAMETER =>
+            {
+                name.to_string()
+            }
+            (OwnerDesc::Constructor { .. }, _)
+                if signature && key == messages::ALREADY_DEFINED_PARAMETER =>
+            {
+                self.types().class_symbol(class)
+            }
+            (_, Some(params)) => {
+                let owner = self.types().class_symbol(class);
+                format!("{owner}({})", self.types().display_list(&params))
+            }
+            _ => owner,
+        };
+        let kind = if field { "constructor" } else { kind };
+        self.error(key, at, &[name.to_string(), kind.to_string(), owner]);
+    }
+
     pub(crate) fn owner_desc(&self) -> (&'static str, String) {
         match self.owner {
             OwnerDesc::Class => ("class", self.cx.types.class_symbol(self.cx.class)),
-            OwnerDesc::Method { name, params } => (
+            OwnerDesc::Method {
+                name,
+                type_params,
+                params,
+            } => (
                 "method",
-                format!("{name}({})", self.types().display_list(params)),
+                format!(
+                    "{}{name}({})",
+                    self.owner_type_params(type_params),
+                    self.types().display_list(params)
+                ),
             ),
-            OwnerDesc::Constructor { params } => (
+            OwnerDesc::Constructor {
+                type_params,
+                params,
+            } => (
                 "constructor",
                 format!(
-                    "{}({})",
+                    "{}{}({})",
+                    self.owner_type_params(type_params),
                     self.cx.types.class_symbol(self.cx.class),
                     self.types().display_list(params)
                 ),
@@ -647,7 +727,6 @@ impl<'a, 'c> Attr<'a, 'c> {
             && !unnamed
             && let Some(existing) = self.lookup_local(name)
         {
-            let (kind, owner) = self.owner_desc();
             let outside_lambda = self
                 .lambda_start
                 .is_some_and(|first| existing.index() < first);
@@ -674,7 +753,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             } else {
                 at
             };
-            self.error(key, at, &[name.to_string(), kind.to_string(), owner]);
+            self.already_defined(key, at, name.as_str());
         }
         let id = LocalId(self.locals.len() as u32);
         self.locals.push(LocalVar {
@@ -2606,7 +2685,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         else {
             return;
         };
-        if args.len() != cand.params.len() {
+        if args.len() != cand.params.len() || last.is_error() {
             return;
         }
         let types = self.types();

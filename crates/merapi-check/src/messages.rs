@@ -51,6 +51,14 @@ pub const CANT_RESOLVE_METHOD_NO_LOCATION: MessageKey = MessageKey {
     raw: "compiler.err.cant.resolve.args: kindname.method, {0}, , {1}",
 };
 
+pub const CANT_RESOLVE_GENERIC_METHOD_NO_LOCATION: MessageKey = MessageKey {
+    code: "M2674",
+    merapi: "cannot find method `<{2}>{0}({1})`",
+    javac: "cannot find symbol\n  symbol: method <{2}>{0}({1})",
+    ecj: "The method {0}({1}) is undefined",
+    raw: "compiler.err.cant.resolve.args.params: kindname.method, {0}, {2}, {1}",
+};
+
 pub const CANT_RESOLVE_TYPE: MessageKey = MessageKey {
     code: "M2002",
     merapi: "cannot find class `{0}` in {1}",
@@ -73,6 +81,14 @@ pub const CANT_RESOLVE_METHOD: MessageKey = MessageKey {
     javac: "cannot find symbol\n  symbol:   method {0}({1})\n  location: {2}",
     ecj: "The method {0}({1}) is undefined for the type {3}",
     raw: "compiler.err.cant.resolve.location.args: kindname.method, {0}, , {1}, {2:loc}",
+};
+
+pub const CANT_RESOLVE_GENERIC_METHOD: MessageKey = MessageKey {
+    code: "M2003",
+    merapi: "cannot find method `<{4}>{0}({1})` in {2}",
+    javac: "cannot find symbol\n  symbol:   method <{4}>{0}({1})\n  location: {2}",
+    ecj: "The method {0}({1}) is undefined for the type {3}",
+    raw: "compiler.err.cant.resolve.location.args.params: kindname.method, {0}, {4}, {1}, {2:loc}",
 };
 
 pub const PACKAGE_DOES_NOT_EXIST: MessageKey = MessageKey {
@@ -1105,6 +1121,14 @@ pub const STATIC_METHODS_CANNOT_BE_ANNOTATED_WITH_OVERRIDE: MessageKey = Message
     javac: "static method {0} in {1} cannot be annotated with @Override",
     ecj: "The method must override or implement a supertype method",
     raw: "compiler.err.static.methods.cannot.be.annotated.with.override: {0}, {1}",
+};
+
+pub const STATIC_METHODS_CANNOT_BE_ANNOTATED_WITH_OVERRIDE_LEGACY: MessageKey = MessageKey {
+    code: "M2136",
+    merapi: "static method `{0}` in `{1}` cannot be annotated with @Override",
+    javac: "static methods cannot be annotated with @Override",
+    ecj: "The method must override or implement a supertype method",
+    raw: "compiler.err.static.methods.cannot.be.annotated.with.override",
 };
 
 pub const RECURSIVE_CTOR_INVOCATION: MessageKey = MessageKey {

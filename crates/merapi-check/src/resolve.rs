@@ -1240,6 +1240,9 @@ impl Attr<'_, '_> {
         } else {
             if explicit_type && !missing_type_problem {
                 self.error(messages::NON_STATIC_VAR, at, &[name.to_string()]);
+                if !self.syms().ecj {
+                    return Expr::new(ExprKind::Error, ty, pos);
+                }
                 return Expr::error(pos);
             }
             let mut blocked = false;
@@ -1249,6 +1252,9 @@ impl Attr<'_, '_> {
                 None => {
                     if self.is_static && !missing_type_problem {
                         self.error(messages::NON_STATIC_VAR, at, &[name.to_string()]);
+                        if !self.syms().ecj {
+                            return Expr::new(ExprKind::Error, ty, pos);
+                        }
                         return Expr::error(pos);
                     }
                     let early_error = if self.in_prologue {
@@ -2323,7 +2329,17 @@ impl Attr<'_, '_> {
         }
         match (var_name, e.ty.class_id()) {
             (Some(n), _) => format!("variable {} of type {}", n, self.display(&e.ty)),
-            (None, Some(c)) => self.types().location(c),
+            (None, Some(c)) => {
+                let location = self.types().location(c);
+                let parameterized = matches!(&e.ty, Type::Class(c) if !c.args.is_empty());
+                match self.syms().ecj || !parameterized || location.is_empty() {
+                    true => location,
+                    false => {
+                        let site = self.display(&self.arg_capture(e));
+                        format!("{} {site}", self.types().kind_name(c))
+                    }
+                }
+            }
             (None, None) => format!("class {}", self.display(&e.ty)),
         }
     }
@@ -4333,6 +4349,19 @@ impl Attr<'_, '_> {
         ambiguity(cands, m1, m2)
     }
 
+    fn converted_type(&self, arg: &Expr) -> Type {
+        let Some(mt) = self.types().mt.filter(|_| !self.syms().ecj) else {
+            return arg.ty.clone();
+        };
+        match (&arg.kind, &arg.ty) {
+            (ExprKind::Invoke { .. }, Type::Class(_)) => {
+                self.mref_capture(arg.pos, crate::mref::CAPTURE_RESULT, &arg.ty)
+            }
+            (_, Type::Captured(_)) => mt.cvar_upper_bound(&arg.ty),
+            _ => self.shown_type(arg),
+        }
+    }
+
     pub fn conversion_text(&self, arg: &Expr, param: &Type, source_declared: bool) -> String {
         let shown_param = if source_declared {
             self.types().display_source(param)
@@ -4347,13 +4376,13 @@ impl Attr<'_, '_> {
         if lossy {
             format!(
                 "possible lossy conversion from {} to {}",
-                self.display(&self.shown_type(arg)),
+                self.display(&self.converted_type(arg)),
                 shown_param
             )
         } else {
             format!(
                 "{} cannot be converted to {}",
-                self.display(&self.shown_type(arg)),
+                self.display(&self.converted_type(arg)),
                 shown_param
             )
         }

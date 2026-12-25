@@ -3619,10 +3619,14 @@ impl<'a> ClassCx<'a> {
             && minfo.flags.contains(Flags::STATIC)
         {
             out.push(
-                Diagnostic::error(messages::STATIC_METHODS_CANNOT_BE_ANNOTATED_WITH_OVERRIDE)
-                    .arg(self.method_desc(&m))
-                    .arg(self.types.class_display(self.class))
-                    .at(node_span(self.file, at, member.syntax())),
+                Diagnostic::error(if self.sources.options.javac < 26 {
+                    messages::STATIC_METHODS_CANNOT_BE_ANNOTATED_WITH_OVERRIDE_LEGACY
+                } else {
+                    messages::STATIC_METHODS_CANNOT_BE_ANNOTATED_WITH_OVERRIDE
+                })
+                .arg(self.method_desc(&m))
+                .arg(self.types.class_display(self.class))
+                .at(node_span(self.file, at, member.syntax())),
             );
         }
         out.extend(self.sources.throws_diagnostics_in(

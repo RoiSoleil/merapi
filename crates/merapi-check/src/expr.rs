@@ -1794,7 +1794,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         None
     }
 
-    fn javac_mref_arg_fails(&mut self, cargs: &crate::infer::CallArgs) -> bool {
+    pub(crate) fn javac_mref_arg_fails(&mut self, cargs: &crate::infer::CallArgs) -> bool {
         for node in cargs.poly.iter().flatten() {
             if let ast::Expr::MethodRef(m) = crate::lambda::strip_parens(node) {
                 let mark = self.diags.len();
@@ -1814,12 +1814,22 @@ impl<'a, 'c> Attr<'a, 'c> {
         false
     }
 
-    fn javac_recover_poly_args(&mut self, cargs: &crate::infer::CallArgs) {
+    pub(crate) fn javac_recover_poly_args(&mut self, cargs: &crate::infer::CallArgs) {
         if self.cx.sources.options.ecj.active {
             return;
         }
-        for node in cargs.poly.iter().flatten() {
+        let formals = self.recover_formals.take();
+        for (i, node) in cargs.poly.iter().enumerate() {
+            let Some(node) = node else {
+                continue;
+            };
+            self.recover_params = formals.as_ref().and_then(|f| {
+                let mt = self.types().mt?;
+                let formal = mt.remove_wildcards(f.get(i)?);
+                Some(mt.find_descriptor_type(&formal).ok()?.params.to_vec())
+            });
             self.javac_recover_poly_arg(node);
+            self.recover_params = None;
         }
     }
 
@@ -2209,7 +2219,14 @@ impl<'a, 'c> Attr<'a, 'c> {
         if !self.cx.sources.options.ecj.active {
             let saved = self.missing_lookup.take();
             let before = self.arg_missing;
-            let out = self.call_inner(mc);
+            let mark = self.erroneous_calls.len();
+            let mut out = self.call_inner(mc);
+            if self.erroneous_calls.len() > mark {
+                let range = mc.syntax().text_range();
+                if self.erroneous_calls.drain(mark..).any(|r| r == range) {
+                    out = Expr::error(out.pos);
+                }
+            }
             if self.missing_lookup.is_none() {
                 self.missing_lookup = saved;
             } else {
@@ -2873,6 +2890,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             },
         };
         let mut cargs = self.call_args(args_node.clone());
+        if !self.syms().ecj && cargs.has_error() {
+            self.erroneous_calls.push(node.text_range());
+        }
         if let Some(mark) = super_error {
             self.diags[mark..].rotate_left(1);
         }
@@ -3257,21 +3277,37 @@ impl<'a, 'c> Attr<'a, 'c> {
                     let simple = self.ecj_site_name(&site_ty, site_class);
                     (simple, self.call_args_text(&cargs))
                 };
+                let shown_targs = targs
+                    .as_deref()
+                    .filter(|_| !self.syms().ecj)
+                    .map(|ts| self.types().display_list(ts));
                 if !self.cx.sources.options.ecj.active
                     && receiver_node
                         .as_ref()
                         .is_some_and(|r| crate::resolve::this_or_super(r.syntax()))
                 {
                     self.error(
-                        messages::CANT_RESOLVE_METHOD_NO_LOCATION,
+                        match shown_targs.is_some() {
+                            true => messages::CANT_RESOLVE_GENERIC_METHOD_NO_LOCATION,
+                            false => messages::CANT_RESOLVE_METHOD_NO_LOCATION,
+                        },
                         at,
-                        &[name.to_string(), args_text],
+                        &[name.to_string(), args_text, shown_targs.unwrap_or_default()],
                     );
                 } else {
                     self.error(
-                        messages::CANT_RESOLVE_METHOD,
+                        match shown_targs.is_some() {
+                            true => messages::CANT_RESOLVE_GENERIC_METHOD,
+                            false => messages::CANT_RESOLVE_METHOD,
+                        },
                         at,
-                        &[name.to_string(), args_text, location, simple],
+                        &[
+                            name.to_string(),
+                            args_text,
+                            location,
+                            simple,
+                            shown_targs.unwrap_or_default(),
+                        ],
                     );
                 }
             }
@@ -3841,6 +3877,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             && let crate::attr::OwnerDesc::Method {
                 name: owner,
                 params,
+                ..
             } = self.owner
             && owner.as_str() == name
             && *params == *cand.params
@@ -4022,7 +4059,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     && outer_super.is_none()
                     && self.types().is_interface(site_class);
                 if explicit || (self.is_static && !ecj_iface_super && misplaced.is_none()) {
-                    let params = self.types().display_list(&cand.params);
+                    let (name, params) = self.declared_method_text(&cand);
                     let at = match site {
                         Site::Type if self.syms().ecj => {
                             Span::new(self.cx.file, crate::unused::trimmed_range(node))
@@ -4030,12 +4067,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                         _ => at,
                     };
                     let owner = self.ecj_declaring_symbol(site_class, cand.owner);
-                    self.error(
-                        messages::NON_STATIC_METHOD,
-                        at,
-                        &[name.to_string(), params, owner],
-                    );
-                    return Expr::error(pos);
+                    self.error(messages::NON_STATIC_METHOD, at, &[name, params, owner]);
+                    if self.syms().ecj {
+                        return Expr::error(pos);
+                    }
                 }
                 if let Some((c, ty)) = &outer_super {
                     Expr::new(ExprKind::OuterThis { class: *c }, ty.clone(), pos)
@@ -4047,14 +4082,12 @@ impl<'a, 'c> Attr<'a, 'c> {
                             return Expr::error(pos);
                         }
                     } else if !level.instance {
-                        let params = self.types().display_list(&cand.params);
+                        let (name, params) = self.declared_method_text(&cand);
                         let owner = self.ecj_declaring_symbol(site_class, cand.owner);
-                        self.error(
-                            messages::NON_STATIC_METHOD,
-                            at,
-                            &[name.to_string(), params, owner],
-                        );
-                        return Expr::error(pos);
+                        self.error(messages::NON_STATIC_METHOD, at, &[name, params, owner]);
+                        if self.syms().ecj {
+                            return Expr::error(pos);
+                        }
                     }
                     Expr::new(
                         ExprKind::OuterThis { class: level.class },
@@ -4067,8 +4100,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                             let at = Span::new(self.cx.file, name_tok.text_range());
                             self.error(messages::ECJ_INSTANCE_METHOD_IN_CTOR_CALL, at, &[]);
                         } else {
-                            let desc =
-                                format!("{}({})", name, self.types().display_list(&cand.params));
+                            let (name, params) = self.declared_method_text(&cand);
+                            let desc = format!("{name}({params})");
                             self.error(messages::CANT_REF_BEFORE_CTOR_CALLED, at, &[desc]);
                         }
                     }
@@ -8373,6 +8406,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             .active
             .then_some(self.diags.len());
         let v = self.value(&inner);
+        if v.is_error() && !self.syms().ecj {
+            return Expr::new(ExprKind::Error, target, pos);
+        }
         if v.is_error() || matches!(target, Type::Error) {
             return Expr::error(pos);
         }
@@ -9770,11 +9806,28 @@ impl<'a, 'c> Attr<'a, 'c> {
         r
     }
 
+    fn declared_method_text(&self, cand: &crate::resolve::Cand) -> (String, String) {
+        let types = self.types();
+        let info = cand.method.and_then(|m| self.model().method(m));
+        match info.filter(|_| !self.syms().ecj) {
+            Some(m) => {
+                let tvars = crate::check::type_params_prefix(types, &m.type_params);
+                let params = types.display_list(&m.params);
+                let params = crate::types::method_args(params, m.is_varargs());
+                (format!("{tvars}{}", m.name), params)
+            }
+            None => (cand.name.to_string(), types.display_list(&cand.params)),
+        }
+    }
+
     fn conditional_rest(&mut self, cond: Expr, then: Expr, otherwise: Expr, pos: TextSize) -> Expr {
-        if cond.is_error() || then.is_error() || otherwise.is_error() {
+        if then.is_error() || otherwise.is_error() || cond.is_error() && self.syms().ecj {
             return Expr::error(pos);
         }
         let ty = self.conditional_type(&then, &otherwise);
+        if cond.is_error() {
+            return Expr::new(ExprKind::Error, ty, pos);
+        }
         let then = self.coerce_result(then, &ty);
         let otherwise = self.coerce_result(otherwise, &ty);
         let constant = match (
