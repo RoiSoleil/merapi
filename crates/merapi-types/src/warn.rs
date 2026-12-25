@@ -3,6 +3,8 @@ pub struct Warner {
     pub unchecked: bool,
     pub silent_unchecked: bool,
     pub varargs: bool,
+    pub(crate) incorporated: bool,
+    pub(crate) keeps_bounds: bool,
 }
 
 impl Warner {
@@ -34,5 +36,6 @@ impl Warner {
         self.unchecked |= other.unchecked;
         self.silent_unchecked |= other.silent_unchecked;
         self.varargs |= other.varargs;
+        self.incorporated |= other.incorporated;
     }
 }

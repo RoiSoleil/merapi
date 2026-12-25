@@ -4597,7 +4597,8 @@ impl MethodRefArg<'_, '_> {
         } else {
             self.env.get_class_result(m, &site, &mtype.ret)
         };
-        let ret = if is_unchecked && !(ctor && !types.is_raw(&site)) {
+        let free = types.ecj && cx.is_free_any(std::slice::from_ref(&desc.ret));
+        let ret = if is_unchecked && !free && !(ctor && !types.is_raw(&site)) {
             types.erasure(&ret)
         } else {
             ret

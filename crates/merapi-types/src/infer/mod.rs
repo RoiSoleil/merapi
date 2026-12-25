@@ -911,7 +911,14 @@ impl InferenceContext {
         }
         let ics = [self];
         let r = if subtype {
-            types.is_subtype_unchecked_in(a, b, warn, &ics)
+            let kept = warn.keeps_bounds && !warn.unchecked;
+            let r = types.is_subtype_unchecked_in(a, b, warn, &ics);
+            if kept && warn.unchecked {
+                warn.unchecked = false;
+                warn.silent_unchecked = true;
+                warn.incorporated = true;
+            }
+            r
         } else {
             types.is_same_type_in(a, b, &ics)
         };

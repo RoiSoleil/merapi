@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -1096,6 +1097,7 @@ pub struct PartialCall<'d> {
     ivars: Vec<InferVar>,
     ic: InferenceContext,
     unchecked: bool,
+    erased: OnceCell<Rc<PartialCall<'d>>>,
     varargs: bool,
     phase: Phase,
     poly: Vec<Option<PolyRecord<'d>>>,
@@ -1170,6 +1172,9 @@ impl PartialCall<'_> {
 
     pub fn set_key(&self, key: u32) {
         self.key.set(Some(key));
+        if let Some(erased) = self.erased.get() {
+            erased.set_key(key);
+        }
     }
 
     pub fn thrown_types(&self, types: &Types) -> Vec<Type> {
@@ -1776,6 +1781,7 @@ impl Types<'_> {
                 return Ok(Raw::Partial(Rc::new(PartialCall {
                     method: sig.method,
                     mt,
+                    erased: OnceCell::new(),
                     ivars,
                     ic,
                     unchecked: warn.has_non_silent_unchecked(),
@@ -1936,7 +1942,9 @@ impl Types<'_> {
         let type_args = ivars
             .iter()
             .map(|&v| ic.as_inst_type(self, &Type::Infer(v)))
-            .collect();
+            .collect::<Vec<_>>();
+        let unchecked = warn.has_non_silent_unchecked()
+            || warn.incorporated && self.has_unchecked_bound(sig, &type_args);
         let poly = poly
             .into_iter()
             .map(|r| r.map(|r| PolyRecord::Solved(self.finish_poly(&r, &ic, &insts))))
@@ -1945,7 +1953,7 @@ impl Types<'_> {
             mt,
             type_args,
             poly,
-            unchecked: warn.has_non_silent_unchecked(),
+            unchecked,
             nested: self.finish_records(&ic),
         })
     }
@@ -3145,6 +3153,13 @@ impl Types<'_> {
         mode: DeferredMode,
         warn: &mut Warner,
     ) -> Result<PolyRecord<'d>, MethodCheckDetail> {
+        let partial = match partial.erased.get() {
+            Some(erased) if !warn.keeps_bounds => erased,
+            kept => {
+                warn.incorporated |= kept.is_some();
+                partial
+            }
+        };
         let nested = partial.ic.duplicate();
         let recorded = mode != DeferredMode::Speculative;
         let mode = if self.ecj
@@ -3375,6 +3390,7 @@ impl Types<'_> {
                 ivars,
                 ic,
                 unchecked: false,
+                erased: OnceCell::new(),
                 varargs: phase.varargs() && sig.varargs,
                 phase,
                 poly,
@@ -3397,16 +3413,54 @@ impl Types<'_> {
         let sig = self
             .call_sig(site, method)
             .ok_or(MethodCheckError::ArityMismatch { infer_vars: None })?;
+        self.check_signature(&sig, args, type_args, phase, target)
+    }
+
+    fn check_signature<'d>(
+        &self,
+        sig: &CallSig<'_>,
+        args: &[ArgType<'d>],
+        type_args: Option<&[Type]>,
+        phase: Phase,
+        target: Target,
+    ) -> Result<Instantiation<'d>, MethodCheckError> {
         let mut warn = Warner::new();
-        let raw = self.raw_instantiate(
-            &sig,
-            Args::Actual(args),
-            type_args,
-            phase,
-            target.into(),
-            &mut warn,
-        )?;
-        Ok(self.finish(raw, &sig, phase))
+        warn.keeps_bounds = self.ecj && matches!(target, Target::Assign(_) | Target::AnyPoly);
+        let args = Args::Actual(args);
+        let raw = self.raw_instantiate(sig, args, type_args, phase, target.into(), &mut warn);
+        if !warn.incorporated {
+            return Ok(self.finish(raw?, sig, phase));
+        }
+        let ri = target.into();
+        let erased = || self.raw_instantiate(sig, args, type_args, phase, ri, &mut Warner::new());
+        let raw = match raw {
+            Ok(Raw::Partial(kept)) => {
+                if let Ok(Raw::Partial(partial)) = erased() {
+                    let _ = kept.erased.set(partial);
+                }
+                Raw::Partial(kept)
+            }
+            Ok(raw) => raw,
+            Err(_) => erased()?,
+        };
+        Ok(self.finish(raw, sig, phase))
+    }
+
+    fn has_unchecked_bound(&self, sig: &CallSig<'_>, type_args: &[Type]) -> bool {
+        let method = sig.method.and_then(|m| self.model.method(m));
+        if method.is_some_and(|m| m.is_constructor()) {
+            return false;
+        }
+        let mut from = sig.member_from().to_vec();
+        from.extend(sig.tvars.iter().map(|&v| Type::TypeVar(v)));
+        let mut to = sig.to.clone();
+        to.extend_from_slice(type_args);
+        sig.tvars.iter().zip(type_args).any(|(&v, arg)| {
+            self.subst_type_var_bounds(v, &from, &to).iter().any(|b| {
+                let mut warn = Warner::new();
+                self.is_subtype_unchecked(arg, b, &mut warn) && warn.unchecked
+            })
+        })
     }
 
     pub fn check_diamond<'d>(
@@ -3421,16 +3475,7 @@ impl Types<'_> {
         let sig = self
             .diamond_sig(class, ctor, outer)
             .ok_or(MethodCheckError::ArityMismatch { infer_vars: None })?;
-        let mut warn = Warner::new();
-        let raw = self.raw_instantiate(
-            &sig,
-            Args::Actual(args),
-            None,
-            phase,
-            target.into(),
-            &mut warn,
-        )?;
-        Ok(self.finish(raw, &sig, phase))
+        self.check_signature(&sig, args, None, phase, target)
     }
 
     pub fn is_applicable(

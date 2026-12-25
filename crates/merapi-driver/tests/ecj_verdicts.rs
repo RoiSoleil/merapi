@@ -12080,3 +12080,122 @@ class C {
         ],
     );
 }
+
+#[test]
+fn raw_collections_keep_their_type_in_inferred_calls_like_ecj() {
+    check(
+        r#"import java.util.*;
+import java.util.function.Supplier;
+import java.util.stream.*;
+class C {
+ static <T> Supplier<Set> sets() { return null; }
+ static <E, L extends Collection<E>> Collector<E, ?, L> to(Supplier<L> s) { return null; }
+ static Supplier<Set> raws() { return null; }
+ static <T> List<T> with(List<T> l, T t) { return null; }
+ void m(Stream<String> s, List raw) {
+  Set<String> a = s.collect(Collectors.toCollection(sets()));
+  Collector<String, ?, Set<String>> b = to(raws());
+  Set d = s.collect(to(raws()));
+  String c = with(raw, "").get(0);
+ }
+}
+"#,
+        &[(13, "Type mismatch: cannot convert from Object to String")],
+    );
+}
+
+#[test]
+fn method_references_keep_their_result_like_ecj() {
+    check(
+        r#"import java.util.*;
+import java.util.function.*;
+class C {
+ static class B { }
+ List<String> names(Class<B> c) { return null; }
+ static <T> List<T> copy(List<T> l) { return null; }
+ static <T, R> R apply(Function<T, R> f, T t) { return null; }
+ void m(Class c, List l) {
+  List<String> a = apply(this::names, c);
+  Function<Class, List<String>> b = this::names;
+  String d = apply(C::copy, l).get(0);
+  String e = names(c).get(0);
+ }
+}
+"#,
+        &[
+            (11, "Type mismatch: cannot convert from Object to String"),
+            (12, "Type mismatch: cannot convert from Object to String"),
+        ],
+    );
+}
+
+#[test]
+fn generic_method_references_with_raw_arguments_keep_their_casts_like_ecj() {
+    check(
+        r#"import java.util.*;
+import java.util.function.*;
+class C {
+ static class P<E, L extends Collection<E>> { P(L l) { } }
+ static <T> List<T> copy(List<T> l) { return l; }
+ static <T, R> R apply(Function<T, R> f, T t) { return null; }
+ static <T> List<T> list(T t) { return null; }
+ static <E, L extends Collection<E>> E first(L l) { return null; }
+ void m(List raw) {
+  Object a = (P<String, Set<String>>) new P<>(apply(C::copy, raw)) { };
+  Object b = (List<String>) list(first(apply(C::copy, raw)));
+ }
+}
+"#,
+        &[],
+    );
+}
+
+#[test]
+fn raw_bounds_keep_the_inferred_result_when_it_fits_like_ecj() {
+    check(
+        r#"import java.util.*;
+import java.util.function.*;
+class C {
+ static class P<A, B> { }
+ static <E, L extends Collection<E>> P<E, L> pair(Supplier<L> s) { return null; }
+ static <E, L extends Collection<E>> E first(L s) { return null; }
+ static <T> T id(T t) { return t; }
+ void m(Supplier<Set> s, Set r) {
+  P<String, Set<String>> a = pair(s);
+  P<String, List<String>> b = pair(s);
+  String c = first(r);
+  P<String, List<String>> d = (P<String, List<String>>) pair(s);
+  Supplier<P<String, Set<String>>> e = () -> pair(s);
+  P<String, Set<String>> f = id(pair(s));
+  P<String, Set> g = (P<String, Set>) id(pair(s));
+  P<String, Set<String>> h = (P<String, Set<String>>) id(pair(() -> r));
+ }
+}
+"#,
+        &[],
+    );
+}
+
+#[test]
+fn raw_bounds_of_mapped_functions_erase_only_their_result_like_ecj() {
+    check(
+        r#"import java.util.*;
+import java.util.stream.*;
+class C {
+ static <T, L extends Collection<T>> L same(L l) { return l; }
+ static <K, V, M extends Map<K, V>> M map(M m) { return m; }
+ void m(List raw, Map rawMap) {
+  int a = Optional.of(raw).map(C::same).get().size();
+  int b = Optional.of(raw).map(x -> same(x)).get().size();
+  int c = Stream.of(rawMap).map(C::map).findFirst().get().size();
+  List<List> d = List.of(raw).stream().map(C::same).toList();
+  List<String> e = List.of(raw).stream().map(C::same).toList();
+ }
+}
+"#,
+        &[(
+            11,
+            "Type mismatch: cannot convert from List<List> to List<String>",
+        )],
+    );
+}
