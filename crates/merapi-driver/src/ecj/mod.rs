@@ -1,5 +1,6 @@
 pub mod cli;
 pub mod report;
+pub mod syntax;
 #[rustfmt::skip]
 mod tables;
 

@@ -396,6 +396,14 @@ fn parse_file(
     if !features.is_empty() {
         diagnostics = merge_by_position(diagnostics, features);
     }
+    if lang.ecj {
+        let options = crate::ecj::syntax::Options {
+            source: source_level,
+            preview: lang.preview,
+            module: options.module_info && source_level >= 9,
+        };
+        diagnostics = crate::ecj::syntax::rediagnose(file, source.text(), options, diagnostics);
+    }
     (
         file,
         ParsedFile {
@@ -2518,7 +2526,7 @@ fn attempt(
                                 && !(d.key == merapi_syntax::messages::INSERT_TO_COMPLETE
                                     && matches!(
                                         d.args.get(1).map(String::as_str),
-                                        Some("Block" | "ClassBody")
+                                        Some("Block" | "ClassBody" | "MethodBody")
                                     ))
                         })
                         .filter_map(|d| d.primary.as_ref().map(|l| (*file, l.span.range)))

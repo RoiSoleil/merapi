@@ -1,0 +1,25 @@
+The files parser1.rsc to parser21.rsc and readableNames.props in this directory
+come unmodified from the Eclipse Compiler for Java (ECJ), package
+org.eclipse.jdt.internal.compiler.parser of org.eclipse.jdt.core.compiler.batch
+(https://github.com/eclipse-jdt/eclipse.jdt.core).
+
+ECJ version: 3.47.100, build v20261209-1249
+Archive: ecj-3.47.100-SNAPSHOT.jar, SHA-1 b6c97ed3a95e5ca6c7ad7d51a109f620751e64b7
+
+The Rust modules of the parent directory are a port of these classes of the same
+version: parser.diagnose.DiagnoseParser, parser.diagnose.LexStream,
+parser.diagnose.RangeUtil, and parts of parser.Parser and parser.Scanner.
+
+Original notice:
+
+  Copyright (c) 2000, 2023 IBM Corporation and others.
+
+  This program and the accompanying materials
+  are made available under the terms of the Eclipse Public License 2.0
+  which accompanies this distribution, and is available at
+  https://www.eclipse.org/legal/epl-2.0/
+
+  SPDX-License-Identifier: EPL-2.0
+
+  Contributors:
+      IBM Corporation - initial API and implementation

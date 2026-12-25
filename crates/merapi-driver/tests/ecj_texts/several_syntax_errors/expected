@@ -1,0 +1,68 @@
+false
+----------
+1. ERROR in Sx.java (at line 3)
+	int a = 1 +;
+	          ^
+Syntax error on token "+", ++ expected
+----------
+2. ERROR in Sx.java (at line 4)
+	void m(int p) { int = 2; foo(1, ; if p) { } String s = "a" "b"; }
+	                ^^^
+Syntax error, insert ". class" to complete Expression
+----------
+3. ERROR in Sx.java (at line 4)
+	void m(int p) { int = 2; foo(1, ; if p) { } String s = "a" "b"; }
+	                              ^
+Syntax error on token ",", ) expected
+----------
+4. ERROR in Sx.java (at line 4)
+	void m(int p) { int = 2; foo(1, ; if p) { } String s = "a" "b"; }
+	                                  ^^
+Syntax error on token "if", ( expected after this token
+----------
+5. ERROR in Sx.java (at line 4)
+	void m(int p) { int = 2; foo(1, ; if p) { } String s = "a" "b"; }
+	                                                           ^^^
+Syntax error on token ""b"", delete this token
+----------
+6. ERROR in Sx.java (at line 5)
+	int n() { return switch (a) { case 1 -> 2; defalt -> 3; }; }
+	                                         ^
+Syntax error on token ";", invalid AssignmentOperator
+----------
+7. ERROR in Sx.java (at line 6)
+	void o() { for (int i = 0; i < 3 i++) { } while (true { } int[] b = {1, 2; }
+	                               ^
+Syntax error on token "3", ; expected after this token
+----------
+8. ERROR in Sx.java (at line 6)
+	void o() { for (int i = 0; i < 3 i++) { } while (true { } int[] b = {1, 2; }
+	                                                 ^^^^
+Syntax error, insert ") Statement" to complete WhileStatement
+----------
+9. ERROR in Sx.java (at line 6)
+	void o() { for (int i = 0; i < 3 i++) { } while (true { } int[] b = {1, 2; }
+	                                                                        ^
+Syntax error, insert "}" to complete ArrayInitializer
+----------
+10. ERROR in Sx.java (at line 7)
+	void q() { List<String> l = new ArrayList<>( ; l.forEach(x -> { ; }
+	                                           ^
+Syntax error, insert ")" to complete VariableInitializer
+----------
+11. ERROR in Sx.java (at line 7)
+	void q() { List<String> l = new ArrayList<>( ; l.forEach(x -> { ; }
+	                                                                  ^
+Syntax error, insert ")" to complete Expression
+----------
+12. ERROR in Sx.java (at line 7)
+	void q() { List<String> l = new ArrayList<>( ; l.forEach(x -> { ; }
+	                                                                  ^
+Syntax error, insert ";" to complete Statement
+----------
+13. ERROR in Sx.java (at line 8)
+	}
+	^
+Syntax error, insert "}" to complete ClassBody
+----------
+13 problems (13 errors)

@@ -1,0 +1,236 @@
+use std::sync::OnceLock;
+
+use super::Problem;
+use super::diagnose::DiagnoseParser;
+use super::lex::{Interval, LexStream};
+use super::modifiers::{bodiless, modifier};
+use super::scan::{Running, Scanner, Source, Stack};
+use super::tables::{ACCEPT_ACTION, ERROR_ACTION, NUM_RULES, START_STATE, Tables};
+use super::token::{self as t, Token};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Nothing,
+    Jump,
+    ForceNoDiet,
+    RestoreDiet,
+    MethodHeader,
+    ConstructorHeader,
+    Diet,
+    MethodName,
+    ClassHeader,
+    InterfaceHeader,
+    TypeDone,
+}
+
+fn actions(tables: &Tables) -> &'static [Action] {
+    static ACTIONS: OnceLock<Vec<Action>> = OnceLock::new();
+    ACTIONS.get_or_init(|| {
+        let action = |rule: i32| match tables.rule(rule) {
+            "NestedMethod" => Action::Jump,
+            "Diet" | "StaticOnly" => Action::Diet,
+            "ForceNoDiet" => Action::ForceNoDiet,
+            "RestoreDiet" => Action::RestoreDiet,
+            "MethodHeader" | "DefaultMethodHeader" => Action::MethodHeader,
+            "MethodHeaderName" | "DefaultMethodHeaderName" => Action::MethodName,
+            "ClassHeader" | "EnumHeader" | "RecordHeaderPart" => Action::ClassHeader,
+            "InterfaceHeader" | "AnnotationTypeDeclarationHeader" => Action::InterfaceHeader,
+            "ClassDeclaration"
+            | "EnumDeclaration"
+            | "RecordDeclaration"
+            | "InterfaceDeclaration"
+            | "AnnotationTypeDeclaration" => Action::TypeDone,
+            "ConstructorHeader" | "CompactConstructorHeader" => Action::ConstructorHeader,
+            _ => Action::Nothing,
+        };
+        (0..=NUM_RULES)
+            .map(|r| if r == 0 { Action::Nothing } else { action(r) })
+            .collect()
+    })
+}
+
+struct Body {
+    start: u32,
+    end: u32,
+    end_name: &'static str,
+    ignored: bool,
+}
+
+enum Outcome {
+    Accepted,
+    Syntax,
+    Lexical,
+}
+
+struct Pass {
+    outcome: Outcome,
+    bodies: Vec<Body>,
+}
+
+fn pass(src: &Source, first: Token, start: u32, limit: u32, diet: bool) -> Pass {
+    let tables = src.tables;
+    let actions = actions(tables);
+    let mut scanner = Scanner::new(src, start, limit);
+    let mut stack = Stack::new();
+    let mut act = START_STATE;
+    let mut token = first;
+    let mut nested = 0i32;
+    let mut bodies = Vec::new();
+    let mut end_name = "end of initializer";
+    let mut modifiers: Vec<u8> = Vec::new();
+    let mut interfaces: Vec<bool> = Vec::new();
+    let mut ignored = false;
+    let outcome = 'terminals: loop {
+        src.tick(1);
+        stack.push(act);
+        act = tables.t_action(act, token);
+        stack.unstacked = act;
+        if act == ERROR_ACTION || src.exhausted() {
+            break Outcome::Syntax;
+        }
+        if act <= NUM_RULES {
+            stack.top -= 1;
+        } else if act == ACCEPT_ACTION {
+            break Outcome::Accepted;
+        } else {
+            let read = scanner.next(&Running(tables, &stack));
+            if let Some((start, end)) = scanner.jumped.take() {
+                bodies.push(Body {
+                    start,
+                    end,
+                    end_name,
+                    ignored,
+                });
+            }
+            modifiers.push(modifier(token));
+            let Ok(next) = read else {
+                break Outcome::Lexical;
+            };
+            token = next;
+            if act < ACCEPT_ACTION {
+                continue;
+            }
+            act -= ERROR_ACTION;
+            stack.unstacked = act;
+        }
+        loop {
+            stack.top -= tables.pops(act);
+            let rule = act;
+            act = tables.nt_action(stack.at(stack.top), tables.lhs(act));
+            stack.unstacked = act;
+            let kept = modifiers.len() - (tables.pops(rule) + 1) as usize;
+            let own = match tables.rule(rule) {
+                name if name.starts_with("Modifiers") => {
+                    modifiers[kept..].iter().fold(0, |all, m| all | m)
+                }
+                _ => 0,
+            };
+            let first = modifiers.get(kept).copied().unwrap_or(0);
+            modifiers.truncate(kept);
+            modifiers.push(own);
+            match actions[rule as usize] {
+                Action::Nothing => {}
+                Action::Jump => scanner.diet = diet && nested == 0,
+                Action::Diet => {
+                    scanner.diet = diet && nested == 0;
+                    end_name = "end of initializer";
+                    ignored = false;
+                }
+                Action::ForceNoDiet => nested += 1,
+                Action::RestoreDiet => nested -= 1,
+                Action::MethodHeader => end_name = "end of method",
+                Action::ConstructorHeader => {
+                    end_name = "end of constructor";
+                    ignored = false;
+                }
+                Action::MethodName => {
+                    ignored = bodiless(first, interfaces.last() == Some(&true));
+                }
+                Action::ClassHeader => interfaces.push(false),
+                Action::InterfaceHeader => interfaces.push(true),
+                Action::TypeDone => {
+                    interfaces.pop();
+                }
+            }
+            if act == ACCEPT_ACTION {
+                break 'terminals Outcome::Accepted;
+            }
+            if act > NUM_RULES {
+                break;
+            }
+        }
+    };
+    Pass { outcome, bodies }
+}
+
+pub struct Found {
+    pub problems: Vec<Problem>,
+    pub ignored: Vec<(u32, u32)>,
+}
+
+struct Region {
+    start: u32,
+    end: u32,
+}
+
+impl Found {
+    fn diagnose(
+        &mut self,
+        src: &Source,
+        first: Token,
+        region: Region,
+        skip: Vec<Interval>,
+        max: usize,
+        end_name: &'static str,
+    ) {
+        let scanner = Scanner::new(src, region.start, region.end);
+        let lex = LexStream::new(scanner, first, region.start, region.end, skip);
+        let problems = DiagnoseParser::new(src, lex, max, end_name).run();
+        self.problems.extend(problems);
+    }
+
+    fn body(&mut self, src: &Source, body: &Body, max: usize) {
+        let read = pass(src, t::TWIDDLE, body.start, body.end, false);
+        match read.outcome {
+            Outcome::Accepted | Outcome::Lexical => {}
+            Outcome::Syntax => {
+                let region = Region {
+                    start: body.start,
+                    end: body.end,
+                };
+                self.diagnose(src, t::TWIDDLE, region, Vec::new(), max, body.end_name);
+            }
+        }
+    }
+}
+
+pub fn unit(src: &Source, max: usize) -> Option<Found> {
+    let mut found = Found {
+        problems: Vec::new(),
+        ignored: Vec::new(),
+    };
+    let whole = pass(src, t::PLUS_PLUS, 0, src.end(), true);
+    let bodies = match whole.outcome {
+        Outcome::Accepted => whole.bodies,
+        Outcome::Lexical => recovered(src, max, false, &mut found),
+        Outcome::Syntax => recovered(src, max, true, &mut found),
+    };
+    for body in &bodies {
+        match body.ignored {
+            true => found.ignored.push((body.start, body.end)),
+            false => found.body(src, body, max),
+        }
+    }
+    (!src.exhausted()).then_some(found)
+}
+
+fn recovered(src: &Source, max: usize, syntax: bool, found: &mut Found) -> Vec<Body> {
+    if syntax {
+        let region = Region {
+            start: 0,
+            end: src.end(),
+        };
+        found.diagnose(src, t::PLUS_PLUS, region, Vec::new(), max, "end of file");
+    }
+    Vec::new()
+}
