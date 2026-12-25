@@ -31,6 +31,7 @@ pub struct CodegenOptions {
 }
 
 const PARAMETER_FLAGS_SINCE: u32 = 21;
+const BOOTSTRAP_ARGUMENTS_FIRST_SINCE: u32 = 21;
 const NESTED_INIT_CODE_SINCE: u32 = 22;
 
 thread_local! {
@@ -367,6 +368,7 @@ fn generate_class(
     }
     let mut cb = ClassBuilder::with_pool(ConstantPoolBuilder::new());
     cb.major_version = opts.major_version;
+    cb.pool.bootstrap_arguments_first = opts.javac >= BOOTSTRAP_ARGUMENTS_FIRST_SINCE;
     cb.access_flags = access(class_flags, 0x7631);
     if unit.preview {
         cb.minor_version = 0xFFFF;

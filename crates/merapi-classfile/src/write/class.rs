@@ -390,7 +390,7 @@ fn put_attribute(
         Attr::AnnotationDefault(v) => put_element_value(out, pool, v)?,
         Attr::BootstrapMethods => {
             let bsm = pool.bootstrap_methods();
-            for (_, args) in bsm {
+            for (_, args) in bsm.iter().filter(|_| pool.bootstrap_arguments_first) {
                 for &a in args {
                     out.touch(pool, a, RefKind::Plain);
                 }
