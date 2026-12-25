@@ -1240,7 +1240,7 @@ impl<'u> Assign<'u> {
                 self.resolve(Jump::Break(*target), saved);
                 self.nextadr = nextadr_prev;
             }
-            StmtKind::Labeled { target, body } => {
+            StmtKind::Labeled { target, body, .. } => {
                 let saved = std::mem::take(&mut self.pending);
                 self.stmt(body);
                 self.resolve(Jump::Break(*target), saved);

@@ -446,7 +446,7 @@ impl Alive {
                 self.resolve(Jump::Break(*target), saved);
                 self.alive = Liveness::Alive;
             }
-            StmtKind::Labeled { target, body } => {
+            StmtKind::Labeled { target, body, .. } => {
                 let saved = std::mem::take(&mut self.pending);
                 self.scan_stat(body);
                 let b = self.resolve(Jump::Break(*target), saved);

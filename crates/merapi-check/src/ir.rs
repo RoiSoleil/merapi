@@ -555,6 +555,33 @@ impl Expr {
     }
 }
 
+pub fn lowered_bool(e: &Expr) -> Option<bool> {
+    if let Some(value) = &e.constant {
+        return value.as_bool();
+    }
+    match &e.kind {
+        ExprKind::CondAnd(lhs, rhs) => match lowered_bool(lhs) {
+            Some(true) => lowered_bool(rhs),
+            lhs => lhs,
+        },
+        ExprKind::CondOr(lhs, rhs) => match lowered_bool(lhs) {
+            Some(false) => lowered_bool(rhs),
+            lhs => lhs,
+        },
+        ExprKind::Not(operand) => lowered_bool(operand).map(|value| !value),
+        ExprKind::Conditional {
+            cond,
+            then,
+            otherwise,
+        } => match lowered_bool(cond) {
+            Some(true) => lowered_bool(then),
+            Some(false) => lowered_bool(otherwise),
+            None => None,
+        },
+        _ => None,
+    }
+}
+
 pub fn ref_exp_value(equal: bool, lhs: &Expr, rhs: &Expr) -> Option<bool> {
     if matches!(lhs.ty, Type::Null) {
         return exp_value_is_null(equal, rhs);
@@ -621,6 +648,7 @@ pub enum StmtKind {
     },
     Labeled {
         target: TargetId,
+        name: Option<Symbol>,
         body: Box<Stmt>,
     },
     Break(TargetId),

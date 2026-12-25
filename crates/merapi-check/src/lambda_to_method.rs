@@ -26,6 +26,8 @@ struct Lowering<'t, 'a> {
     deserialize: Vec<crate::lambda_serial::Case>,
     javac: u32,
     lambda_count: u32,
+    dedupe: bool,
+    shapes: FxHashMap<(Symbol, u32, String), Symbol>,
     receiver: Option<LocalId>,
     prune_dead: bool,
     ecj: bool,
@@ -666,9 +668,6 @@ impl<'t, 'a> Lowering<'t, 'a> {
                 pos: body.end,
             });
         }
-        for v in table.iter_mut().filter(|v| v.kind == VarKind::Local) {
-            v.is_final = false;
-        }
         let ret = self.types.erasure(&l.func.desc_ret);
         let thrown = l.func.desc_thrown.clone();
         let mut param_annos: Vec<(u8, crate::annotate::PathAnno)> = Vec::new();
@@ -684,7 +683,7 @@ impl<'t, 'a> Lowering<'t, 'a> {
                 owned.extend(classes.into_iter().map(|c| (c, name, descriptor)));
             }
         }
-        let method = MethodUnit {
+        let mut method = MethodUnit {
             name,
             descriptor,
             flags,
@@ -703,7 +702,21 @@ impl<'t, 'a> Lowering<'t, 'a> {
             param_names: Vec::new(),
             param_annos,
         };
-        self.added.push(method);
+        let name = match self.duplicate_of(&method, l.func.serializable) {
+            Some(existing) => existing,
+            None => {
+                for v in method
+                    .locals
+                    .iter_mut()
+                    .filter(|v| v.kind == VarKind::Local)
+                {
+                    v.is_final = false;
+                    v.constant = false;
+                }
+                self.added.push(method);
+                name
+            }
+        };
         let handle = if this {
             if !self.private_virtual {
                 HandleKind::InvokeSpecial
@@ -757,6 +770,22 @@ impl<'t, 'a> Lowering<'t, 'a> {
             Type::class(iface),
             pos,
         )
+    }
+
+    fn duplicate_of(&mut self, method: &MethodUnit, serializable: bool) -> Option<Symbol> {
+        if !self.dedupe || serializable {
+            return None;
+        }
+        let before_lower = self.javac < POST_ORDER_NAMES_BEFORE;
+        let shape = crate::lambda_shape::shape(method, self.model(), before_lower)?;
+        let key = (method.descriptor, method.flags.0, shape);
+        match self.shapes.entry(key) {
+            std::collections::hash_map::Entry::Occupied(known) => Some(*known.get()),
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(method.name);
+                None
+            }
+        }
     }
 
     fn add_deserialization(
@@ -862,6 +891,7 @@ pub fn lambda_to_method(
     major_version: u16,
     javac: u32,
     ecj: bool,
+    dedupe: bool,
 ) -> Vec<OwnedClass> {
     crate::types::clear_captures();
     if !unit_has_functional(unit) {
@@ -881,6 +911,8 @@ pub fn lambda_to_method(
         deserialize: Vec::new(),
         javac,
         lambda_count: 0,
+        dedupe,
+        shapes: FxHashMap::default(),
         receiver: None,
         prune_dead: !ecj && javac >= LOWER_BEFORE_LAMBDAS_SINCE,
         ecj,

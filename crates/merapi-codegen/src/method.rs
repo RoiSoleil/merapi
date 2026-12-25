@@ -2118,7 +2118,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 cast,
                 body,
             } => self.gen_foreach(*target, *var, array, temps, *cast, body),
-            StmtKind::Labeled { target, body } => {
+            StmtKind::Labeled { target, body, .. } => {
                 self.targets.insert(*target, JumpEnv::at(self.next_reg));
                 self.envs.push(Env::Target(*target));
                 self.gen_scoped(body);

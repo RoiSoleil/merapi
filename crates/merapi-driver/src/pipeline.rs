@@ -3127,6 +3127,8 @@ fn attempt(
         nests.par_iter_mut().for_each(|units| {
             merapi_check::lower_nest(&model, units, major_version, jdk, options.ecj.is_some())
         });
+        let debug = debug_info(options);
+        let dedupe = options.ecj.is_none() && !debug.lines && !debug.vars;
         nests.par_iter_mut().for_each(|units| {
             let mut owned = Vec::new();
             for unit in units.iter_mut() {
@@ -3136,6 +3138,7 @@ fn attempt(
                     major_version,
                     jdk,
                     options.ecj.is_some(),
+                    dedupe,
                 ));
             }
             for (class, name, descriptor) in owned {

@@ -1377,7 +1377,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if !escaped.is_empty() && !crate::flow::breaks_to(self.cx.file, &body, target) {
                     self.preserve_bindings(&escaped);
                 }
-                StmtKind::Labeled { target, body }
+                StmtKind::Labeled {
+                    target,
+                    name: label,
+                    body,
+                }
             }
             ast::Stmt::BreakStmt(b) => self.jump(b.label(), node, true),
             ast::Stmt::ContinueStmt(c) => self.jump(c.label(), node, false),

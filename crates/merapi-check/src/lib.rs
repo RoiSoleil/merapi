@@ -30,6 +30,7 @@ pub mod ir;
 pub mod jstring;
 mod lambda;
 mod lambda_serial;
+mod lambda_shape;
 pub mod lambda_to_method;
 pub mod lint;
 pub mod lint_messages;
