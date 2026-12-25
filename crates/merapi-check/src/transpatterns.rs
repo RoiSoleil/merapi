@@ -11,6 +11,7 @@ enum Ctx {
 }
 
 const TYPE_TEST_LINES_SINCE: u32 = 28;
+const PRIMITIVE_PATTERNS_SINCE: u32 = 23;
 const CONSTANT_TEMPORARIES_SINCE: u32 = 27;
 
 struct Tp<'a, 't> {
@@ -1498,7 +1499,13 @@ impl<'a, 't> Tp<'a, 't> {
             if selector.is_none() {
                 selector = Some(*value);
             }
-            has_unconditional = allow_null && k + 1 == n;
+            let exact = match &pattern.ty {
+                ty @ Type::Primitive(_) if self.javac >= PRIMITIVE_PATTERNS_SINCE => selector
+                    .as_ref()
+                    .is_some_and(|s| self.types.is_unconditionally_exact(&s.ty, ty)),
+                _ => allow_null,
+            };
+            has_unconditional = exact && k + 1 == n;
             has_guard = rest.is_some() || a.guard.is_some();
             let label = WLabel::Pat(pattern, rest.map(Box::new));
             let labels = if has_unconditional {
