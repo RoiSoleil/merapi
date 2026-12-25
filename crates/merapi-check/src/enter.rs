@@ -13589,7 +13589,12 @@ impl TypeScope<'_> {
                             let diag = Diagnostic::error(
                                 messages::CANT_SELECT_STATIC_CLASS_FROM_PARAM_TYPE,
                             )
-                            .arg(format!("{}.{}", types.display(&types.erasure(&qt)), name))
+                            .arg(match self.sources.options.ecj.active {
+                                true => crate::unused::Short(self.model).short_class(c),
+                                false => {
+                                    format!("{}.{}", types.display(&types.erasure(&qt)), name)
+                                }
+                            })
                             .arg(types.display(&qt))
                             .at(
                                 match first_token(ct.syntax(), DOT)
@@ -13599,11 +13604,9 @@ impl TypeScope<'_> {
                                         let pos = d.text_range().start();
                                         span(self.file_id(), pos, pos)
                                     }
-                                    None => node_span(
-                                        self.file_id(),
-                                        crate::attr::start(ct.syntax()),
-                                        ct.syntax(),
-                                    ),
+                                    None => {
+                                        Span::new(self.file_id(), without_arguments(ct.syntax()))
+                                    }
                                 },
                             );
                             if !self.sources.options.ecj.active
@@ -13700,7 +13703,7 @@ impl TypeScope<'_> {
                             let _ = self.with_preserve(|| self.type_args(&args, diagnostics));
                         }
                         let at = if self.sources.syms.ecj {
-                            node_span(self.file_id(), crate::attr::start(x.syntax()), x.syntax())
+                            Span::new(self.file_id(), without_arguments(x.syntax()))
                         } else {
                             let pos = first_token(x.syntax(), DOT).map_or_else(
                                 || crate::attr::start(x.syntax()),
@@ -13712,13 +13715,16 @@ impl TypeScope<'_> {
                             self.resolve_generic_class(&y, &mut Vec::new()).0
                         });
                         let types = Types::new(self.model, &self.sources.syms);
-                        let member = format!(
-                            "{}.{}",
-                            types.display(&types.erasure(&site)),
-                            x.name()
-                                .map(|t| ast::token_name(&t).to_string())
-                                .unwrap_or_default()
-                        );
+                        let member = match self.sources.options.ecj.active {
+                            true => crate::unused::Short(self.model).short_class(c),
+                            false => format!(
+                                "{}.{}",
+                                types.display(&types.erasure(&site)),
+                                x.name()
+                                    .map(|t| ast::token_name(&t).to_string())
+                                    .unwrap_or_default()
+                            ),
+                        };
                         let diag =
                             Diagnostic::error(messages::CANT_SELECT_STATIC_CLASS_FROM_PARAM_TYPE)
                                 .arg(member)
@@ -14654,6 +14660,18 @@ pub(crate) fn collect_unresolved_classes(model: &Model, t: &Type, out: &mut Vec<
         }
         _ => {}
     }
+}
+
+fn without_arguments(node: &SyntaxNode) -> merapi_span::TextRange {
+    let whole = crate::unused::trimmed_range(node);
+    let mut children = node.children();
+    let arguments = children.find(|n| n.kind() == merapi_syntax::SyntaxKind::TYPE_ARGUMENTS);
+    let end = arguments.and_then(|n| n.first_token()).and_then(|t| {
+        let mut before = std::iter::successors(t.prev_token(), |t| t.prev_token());
+        before.find(|t| !t.kind().is_trivia())
+    });
+    let end = end.map_or(whole.end(), |t| t.text_range().end());
+    merapi_span::TextRange::new(whole.start(), end)
 }
 
 pub(crate) fn is_binary_class(model: &Model, class: ClassId) -> bool {
