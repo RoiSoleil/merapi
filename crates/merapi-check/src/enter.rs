@@ -14124,7 +14124,19 @@ impl TypeScope<'_> {
             return resolved.is_parameterized().then_some(resolved);
         }
         if self.param_count(site) != 0 || self.sources.has_outer_instance(self.model, site) {
-            return None;
+            if !self.sources.options.ecj.active {
+                return None;
+            }
+            let this = match self.sources.class_index(site) {
+                Some(index) => self.sources.source_this_type(index),
+                None => {
+                    let info = self.model.complete(site).ok()?;
+                    let vars = info.type_params.iter().map(|&v| Type::TypeVar(v));
+                    Type::parameterized(site, vars.collect(), None)
+                }
+            };
+            let outer = self.sources.source_as_super(self.model, &this, declared);
+            return outer.filter(|t| t.is_parameterized() && !has_type_var(t));
         }
         self.sources
             .source_as_super(self.model, &Type::class(site), declared)

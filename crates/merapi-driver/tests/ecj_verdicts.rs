@@ -12199,3 +12199,22 @@ class C {
         )],
     );
 }
+
+#[test]
+fn inner_classes_inherited_by_generic_classes_like_ecj() {
+    check(
+        r#"import java.util.List;
+class Base<T> { class Inner { T value; } }
+class S1<X extends S1.Inner> extends Base<String> { String get(X x) { return x.value; } }
+class S2<X> extends Base<List<String>> { }
+class S3<X> extends S2<X> { }
+class S4 extends Base { }
+class C {
+ void a(S2.Inner x) { String s = x.value.get(0); }
+ void b(S3.Inner x) { String s = x.value.get(0); }
+ void c(S4.Inner x) { String s = x.value; }
+}
+"#,
+        &[(10, "Type mismatch: cannot convert from Object to String")],
+    );
+}
