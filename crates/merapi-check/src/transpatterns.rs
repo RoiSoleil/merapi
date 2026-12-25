@@ -58,6 +58,27 @@ fn exact_true(pos: TextSize) -> Expr {
     materialize(true_lit(pos))
 }
 
+fn captured_value(value: &Expr) -> bool {
+    matches!(value.kind, ExprKind::Captured { .. }) && value.constant.is_none()
+}
+
+fn read_value(e: &mut Expr, local: LocalId, value: &Expr) {
+    if matches!(e.kind, ExprKind::Local(id) if id == local) {
+        let pos = e.pos;
+        *e = value.clone();
+        e.pos = pos;
+        return;
+    }
+    if let ExprKind::Let { stmts, expr } = &mut e.kind {
+        for s in stmts {
+            crate::walk::stmt_exprs_mut(s, &mut |e| read_value(e, local, value));
+        }
+        read_value(expr, local, value);
+        return;
+    }
+    e.for_each_child_mut(&mut |c| read_value(c, local, value));
+}
+
 fn read_constant(e: &mut Expr, local: LocalId, constant: &Const) {
     if matches!(e.kind, ExprKind::Local(id) if id == local) {
         *e = Expr::constant(constant.clone(), e.ty.clone(), e.pos);
@@ -532,7 +553,9 @@ impl<'a, 't> Tp<'a, 't> {
             return (id, false);
         }
         let n = self.index;
-        self.index += 1;
+        if !captured_value(value) {
+            self.index += 1;
+        }
         (
             self.synthetic(format!("patt{n}$temp"), ty, pos, VarKind::Local),
             true,
@@ -724,7 +747,10 @@ impl<'a, 't> Tp<'a, 't> {
                 matches!(value.kind, ExprKind::Local(_) | ExprKind::Captured { .. });
             read_constant(&mut result, current, constant);
         }
-        let stmts = if fresh {
+        let stmts = if fresh && captured_value(&value) {
+            read_value(&mut result, current, &value);
+            Vec::new()
+        } else if fresh {
             let decl_pos = if self.javac >= TYPE_TEST_LINES_SINCE {
                 self.last_pos
             } else {
