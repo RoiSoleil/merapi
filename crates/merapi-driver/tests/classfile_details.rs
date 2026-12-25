@@ -556,6 +556,11 @@ fn methods_of_object_match_javac_with_every_debug_option() {
 }
 
 #[test]
+fn enum_switch_maps_match_javac_with_every_debug_option() {
+    compare_every_debug_option("enum_switch_maps", 17, &[]);
+}
+
+#[test]
 fn updates_through_access_methods_match_javac_with_every_debug_option() {
     compare_every_debug_option("access_updates", 17, &[]);
 }

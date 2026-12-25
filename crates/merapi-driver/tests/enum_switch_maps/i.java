@@ -1,0 +1,2 @@
+enum IE { A, B, C }
+class I { static int k; static Integer I = 1; static boolean g() { return false; } static void m(IE e, IE f) { java.util.function.IntSupplier s = () -> { Runnable t = () -> { switch (e) { case C: k++; } }; switch (f) { case B: k++; } return 1; }; Runnable u = () -> { switch (e) { case A: k++; } }; } static void n(IE e) { switch (e) { case B: k++; break; case C: k--; case A: } } }

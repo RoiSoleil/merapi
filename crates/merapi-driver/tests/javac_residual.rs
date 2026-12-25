@@ -856,3 +856,30 @@ fn methods_of_object_called_on_updates_of_generic_fields_link() {
         );
     }
 }
+
+#[test]
+fn monitors_in_switch_expressions_keep_the_stack_with_every_jdk() {
+    let source = r#"public class S {
+    static int f(int x) { return x + switch (x) { case 1: synchronized (S.class) { yield 5; } default: yield 7; }; }
+    public static void main(String[] a) { System.out.println(f(1) + " " + f(2)); }
+}
+"#;
+    for jdk in jdk::discover().into_iter().filter(|j| j.feature >= 17) {
+        let work = tempfile::tempdir().unwrap();
+        std::fs::write(work.path().join("S.java"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(work.path())
+            .env("JAVA_HOME", &jdk.home)
+            .args(["-d", ".", "S.java"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let run = Command::new(jdk.java())
+            .args(["-Xverify:all", "-cp", ".", "S"])
+            .current_dir(work.path())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&run.stdout);
+        assert_eq!(stdout.trim(), "6 9", "{run:?}");
+    }
+}
