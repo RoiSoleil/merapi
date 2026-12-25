@@ -551,6 +551,11 @@ fn generated_code_matches_javac_with_every_debug_option() {
 }
 
 #[test]
+fn updates_through_access_methods_match_javac_with_every_debug_option() {
+    compare_every_debug_option("access_updates", 17, &[]);
+}
+
+#[test]
 fn primitive_patterns_match_javac_with_every_debug_option() {
     let mains = [
         "from_byte.Main",

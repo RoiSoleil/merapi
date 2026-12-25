@@ -264,6 +264,7 @@ struct Rewriter<'a> {
     alias_base: u32,
     aliases: Vec<Alias>,
     accesses: Vec<Access>,
+    moved_updates: Vec<TextSize>,
     access_count: Vec<u32>,
     lvalue: bool,
     model: &'a Model,
@@ -609,7 +610,7 @@ impl Rewriter<'_> {
             && self.qualified_super_target(target).is_some()
         {
             let nothing = || Expr::new(ExprKind::Null, Type::Null, e.pos);
-            let target = std::mem::replace(&mut **target, nothing());
+            let target = moved_to_start(target);
             let value = std::mem::replace(&mut **value, nothing());
             let read = Expr {
                 ty: e.ty.clone(),
@@ -886,6 +887,8 @@ impl Rewriter<'_> {
         };
         let pos = target.start();
         let operator = e.pos;
+        self.moved_updates
+            .extend((0..3).map(|order| operator + TextSize::from(order)));
         let mut stmts = Vec::new();
         if let ExprKind::Field { receiver, .. } = &mut target.kind {
             self.abstract_rvalue(ctx, receiver, pos, &mut stmts);
@@ -957,6 +960,8 @@ impl Rewriter<'_> {
             target.start()
         };
         let operator = e.pos;
+        self.moved_updates
+            .extend((0..3).map(|order| operator + TextSize::from(order)));
         let boxed = e.ty.clone();
         let int = Type::Primitive(PrimitiveType::Int);
         let (mut target, op, promoted, value, postfix) =
@@ -1001,17 +1006,22 @@ impl Rewriter<'_> {
             }
             _ => {}
         }
+        let selected = match &target.kind {
+            ExprKind::StaticField { .. } => target.pos,
+            _ => pos,
+        };
         let at = |mut target: Expr, order: u32| {
             let at = operator + TextSize::from(order);
             match &mut target.kind {
                 ExprKind::Field { .. } | ExprKind::StaticField { .. } => target.pos = at,
                 ExprKind::Seq { then, .. } => {
                     then.pos = at;
+                    then.set_start(pos);
                     target.pos = pos;
                 }
                 _ => target.pos = pos,
             }
-            target.set_start(pos);
+            target.set_start(selected);
             target
         };
         let first = u32::from(postfix);
@@ -1674,14 +1684,15 @@ impl Rewriter<'_> {
                 ..
             } if !target.ty.is_primitive() && self.qualified_super_target(target).is_some() => {
                 unboxed_prim(self.model, &target.ty).map(|field_prim| {
+                    let target = moved_to_start(target);
                     self.boxed_qualified_assign(
                         target.ty.clone(),
-                        (**target).clone(),
+                        target.clone(),
                         *op,
                         *p,
                         field_prim,
                         (**value).clone(),
-                        e.pos,
+                        target.pos,
                     )
                 })
             }
@@ -1703,14 +1714,15 @@ impl Rewriter<'_> {
                     } else {
                         BinaryOp::Sub
                     };
+                    let target = moved_to_start(target);
                     self.boxed_qualified_assign(
                         target.ty.clone(),
-                        (**target).clone(),
+                        target.clone(),
                         op,
                         promoted,
                         field_prim,
                         one,
-                        e.pos,
+                        target.pos,
                     )
                 })
             }
@@ -1736,7 +1748,8 @@ impl Rewriter<'_> {
                 _ => None,
             };
             if let Some((increment, operand, target)) = boxed_postfix {
-                let pos = e.pos;
+                let target = moved_to_start(&target);
+                let pos = target.pos;
                 let boxed_ty = Type::class(
                     self.model
                         .find(crate::types::box_name(operand))
@@ -1898,6 +1911,7 @@ impl Rewriter<'_> {
                 value,
                 static_field,
             );
+            e.pos = pos;
             return;
         }
         if let ExprKind::Invoke {
@@ -2516,6 +2530,14 @@ fn serializable(model: &Model, class: ClassId) -> bool {
         .is_some_and(|s| model.is_subclass(class, s).unwrap_or(false))
 }
 
+fn moved_to_start(target: &Expr) -> Expr {
+    let mut target = target.clone();
+    let start = target.start();
+    target.pos = start;
+    target.set_start(start);
+    target
+}
+
 pub(crate) const GUARDED_CLASSES_SINCE: u32 = 22;
 
 pub fn lower_nest(
@@ -2646,6 +2668,7 @@ pub fn lower_nest(
         alias_base: 0,
         aliases: Vec::new(),
         accesses: Vec::new(),
+        moved_updates: Vec::new(),
         access_count: vec![0; units.len()],
         lvalue: false,
         model,
@@ -3016,6 +3039,9 @@ pub fn lower_nest(
         }
     }
     let _ = rw.ctor_extra;
+    if let Some(unit) = units.first_mut() {
+        unit.moved_updates = std::mem::take(&mut rw.moved_updates);
+    }
     for a in std::mem::take(&mut rw.accesses) {
         let unit = &mut units[a.owner];
         let pos = unit.decl_pos;

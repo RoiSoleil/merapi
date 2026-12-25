@@ -182,6 +182,7 @@ struct Env<'a> {
     access_ctors: &'a FxHashMap<MemberRef, MemberRef>,
     outer_this: rustc_hash::FxHashSet<ClassId>,
     lower: FxHashMap<(ClassId, Symbol, Symbol), (u32, TextSize)>,
+    moved: rustc_hash::FxHashSet<TextSize>,
     decls: std::cell::RefCell<FxHashMap<(MemberRef, bool), Declared>>,
 }
 
@@ -856,6 +857,13 @@ impl Rewrite<'_> {
             .unwrap_or_else(|| self.model.object_class())
     }
 
+    fn line_pos(&self, target: &Expr) -> TextSize {
+        match !self.env.moved.is_empty() && self.env.moved.contains(&target.pos) {
+            true => target.start(),
+            false => target.pos,
+        }
+    }
+
     fn receives_update(&self, receiver: &Expr) -> bool {
         match &receiver.kind {
             ExprKind::CheckCast(v) if v.pos == receiver.pos => {
@@ -897,6 +905,45 @@ impl Rewrite<'_> {
             method.owner = object;
             method.owner_is_interface = false;
         }
+    }
+
+    fn reads_moved(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Field { .. } | ExprKind::StaticField { .. } => {
+                self.env.moved.contains(&e.pos)
+            }
+            _ => e.leading().is_some_and(|e| self.reads_moved(e)),
+        }
+    }
+
+    fn access_start(&self, e: &Expr) -> Option<TextSize> {
+        match &e.kind {
+            ExprKind::Invoke {
+                method,
+                receiver: None,
+                args,
+                ..
+            } if method.name.as_str().starts_with("access$") => {
+                let lowered = (method.owner, method.name, method.descriptor);
+                let instance = self.env.lower.contains_key(&lowered) && !args.is_empty();
+                Some(if instance { e.pos } else { e.start() })
+            }
+            _ => self.access_start(e.leading()?),
+        }
+    }
+
+    fn call_at(
+        &self,
+        key: Key,
+        code: u32,
+        args: Vec<Expr>,
+        ty: Type,
+        (pos, line, start): (TextSize, TextSize, TextSize),
+    ) -> Expr {
+        let mut call = self.call(key, code, args, ty, pos);
+        call.pos = line;
+        call.set_start(if key.is_static { start } else { line });
+        call
     }
 
     fn call(&self, key: Key, code: u32, mut args: Vec<Expr>, ty: Type, pos: TextSize) -> Expr {
@@ -1045,6 +1092,10 @@ impl Rewrite<'_> {
     }
 
     fn rewrite(&self, mut e: Expr, ty: Type, pos: TextSize) -> Expr {
+        let (line, start) = match &e.kind {
+            ExprKind::Field { .. } | ExprKind::StaticField { .. } => (self.line_pos(&e), e.start()),
+            _ => (pos, pos),
+        };
         if let Some(mut first) = self.static_target_qualifier(&mut e) {
             self.expr(&mut first);
             let then = self.rewrite(e, ty.clone(), pos);
@@ -1094,7 +1145,10 @@ impl Rewrite<'_> {
                 } else if inline.is_none()
                     && let Some(k) = self.key(&field, false, Some(receiver.as_ref()), false)
                 {
-                    keep_annos(self.call(k, DEREF, vec![*receiver], ty, pos), annos)
+                    keep_annos(
+                        self.call_at(k, DEREF, vec![*receiver], ty, (pos, line, start)),
+                        annos,
+                    )
                 } else {
                     let mut out = Expr {
                         kind: ExprKind::Field {
@@ -1143,7 +1197,10 @@ impl Rewrite<'_> {
                 named,
                 simple,
             } if e.constant.is_none() => match self.key(&field, false, None, false) {
-                Some(k) => keep_annos(self.call(k, DEREF, Vec::new(), ty, pos), annos),
+                Some(k) => keep_annos(
+                    self.call_at(k, DEREF, Vec::new(), ty, (pos, line, start)),
+                    annos,
+                ),
                 None => Expr {
                     kind: ExprKind::StaticField {
                         field,
@@ -1196,12 +1253,16 @@ impl Rewrite<'_> {
                 keep_annos(self.call(k, DEREF, all, ty, pos), annos)
             }
             ExprKind::Assign { target, value } => {
+                let (line, start) = (self.line_pos(&target), target.start());
                 let (k, recv, fty, target) = self.split(*target);
                 match k {
                     Some(k) => {
                         let mut args = recv;
                         args.push(*value);
-                        keep_annos(self.call(k, ASSIGN, args, fty, pos), annos)
+                        keep_annos(
+                            self.call_at(k, ASSIGN, args, fty, (pos, line, start)),
+                            annos,
+                        )
                     }
                     None => {
                         let mut t = target;
@@ -1229,6 +1290,7 @@ impl Rewrite<'_> {
                 value,
                 dependent,
             } => {
+                let (line, start) = (self.line_pos(&target), target.start());
                 let (k, recv, fty, target) = self.split(*target);
                 let view = k.map_or(View::Same, |k| {
                     view_of(self.model, &ty, k.member.descriptor)
@@ -1240,11 +1302,12 @@ impl Rewrite<'_> {
                         let (store, recv) = self.once(recv);
                         let mut v = *value;
                         self.expr(&mut v);
-                        let read = self.invoke(k.at(pos, 1), DEREF, recv.clone(), fty.clone(), pos);
+                        let read =
+                            self.invoke(k.at(pos, 1), DEREF, recv.clone(), fty.clone(), line);
                         let sum = combined(op, operand, as_view(read), v, ty.clone(), pos);
                         let mut args = recv;
                         args.push(sum);
-                        let update = self.invoke(k.at(pos, 0), ASSIGN, args, fty, pos);
+                        let update = self.invoke(k.at(pos, 0), ASSIGN, args, fty, line);
                         keep_annos(seq(store, update), annos)
                     }
                     Some(k)
@@ -1262,12 +1325,13 @@ impl Rewrite<'_> {
                         let (store, recv) = self.once(recv);
                         let mut v = *value;
                         self.expr(&mut v);
-                        let read = self.invoke(k.at(pos, 1), DEREF, recv.clone(), fty.clone(), pos);
+                        let read =
+                            self.invoke(k.at(pos, 1), DEREF, recv.clone(), fty.clone(), line);
                         let read = if erased { cast(read, ty.clone()) } else { read };
                         let combined = self.boxed_op(field_prim, read, op, p, v, pos);
                         let mut args = recv;
                         args.push(combined);
-                        let update = self.invoke(k.at(pos, 0), ASSIGN, args, fty, pos);
+                        let update = self.invoke(k.at(pos, 0), ASSIGN, args, fty, line);
                         keep_annos(seq(store, update), annos)
                     }
                     Some(k) => {
@@ -1286,7 +1350,7 @@ impl Rewrite<'_> {
                             kind => Expr { kind, ..value },
                         };
                         args.push(value);
-                        keep_annos(self.call(k, code, args, fty, pos), annos)
+                        keep_annos(self.call_at(k, code, args, fty, (pos, line, start)), annos)
                     }
                     None => {
                         let mut t = target;
@@ -1316,6 +1380,7 @@ impl Rewrite<'_> {
                 prefix,
                 operand,
             } => {
+                let (line, start) = (self.line_pos(&target), target.start());
                 let (k, recv, fty, target) = self.split(*target);
                 let view = k.map_or(View::Same, |k| {
                     view_of(self.model, &ty, k.member.descriptor)
@@ -1344,20 +1409,20 @@ impl Rewrite<'_> {
                             DEREF,
                             recv.clone(),
                             fty.clone(),
-                            pos,
+                            line,
                         ));
                         let combined = self.boxed_op(field_prim, read, op, p, one, pos);
                         let mut args = recv.clone();
                         args.push(combined);
                         let update =
-                            self.invoke(k.at(pos, update_at), ASSIGN, args, fty.clone(), pos);
+                            self.invoke(k.at(pos, update_at), ASSIGN, args, fty.clone(), line);
                         if prefix {
                             keep_annos(seq(store, update), annos)
                         } else {
                             let old_ty = if erased { ty.clone() } else { fty.clone() };
                             let old = self.temp(old_ty, pos);
                             let read =
-                                as_view(self.invoke(k.at(pos, 0), DEREF, recv, fty.clone(), pos));
+                                as_view(self.invoke(k.at(pos, 0), DEREF, recv, fty.clone(), line));
                             let rest = seq(Some(update), old.clone());
                             keep_annos(seq(store, seq(Some(assign(old, read)), rest)), annos)
                         }
@@ -1369,7 +1434,7 @@ impl Rewrite<'_> {
                             (false, true) => POSTINC,
                             (false, false) => POSTDEC,
                         };
-                        keep_annos(self.call(k, code, recv, fty, pos), annos)
+                        keep_annos(self.call_at(k, code, recv, fty, (pos, line, start)), annos)
                     }
                     None => {
                         let mut t = target;
@@ -1407,6 +1472,9 @@ impl Rewrite<'_> {
                     ExprKind::Let { expr, .. } if stores_in_place(expr) => Some(expr.ty.clone()),
                     _ => None,
                 };
+                let moved = matches!(&out.kind,
+                    ExprKind::Box { expr, .. } | ExprKind::Unbox { expr, .. }
+                        if !self.env.moved.is_empty() && self.reads_moved(expr));
                 let receiver = matches!(&out.kind,
                     ExprKind::Invoke { receiver: Some(r), .. } if self.receives_update(r));
                 self.inner(&mut out);
@@ -1421,6 +1489,12 @@ impl Rewrite<'_> {
                         if stored.as_ref().is_some_and(|ty| *ty != expr.ty) =>
                     {
                         out.ty = expr.ty.clone();
+                    }
+                    ExprKind::Box { expr, .. } | ExprKind::Unbox { expr, .. } if !moved => {
+                        if let Some(start) = self.access_start(expr) {
+                            out.pos = start;
+                            out.set_start(start);
+                        }
                     }
                     _ => {}
                 }
@@ -1746,6 +1820,10 @@ pub fn private_access(model: &Model, units: &mut Vec<ClassUnit>, major_version: 
             .map(|u| u.class)
             .collect(),
         lower,
+        moved: units
+            .iter_mut()
+            .flat_map(|u| std::mem::take(&mut u.moved_updates))
+            .collect(),
         decls: std::cell::RefCell::new(FxHashMap::default()),
     };
     let mut found = Vec::new();

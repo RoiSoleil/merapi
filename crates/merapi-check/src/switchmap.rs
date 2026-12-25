@@ -339,6 +339,7 @@ impl Sources {
             label_refs: Vec::new(),
             label_classes: Vec::new(),
             lower_accesses: Vec::new(),
+            moved_updates: Vec::new(),
             switches: entry.switches.clone(),
             init_order: vec![InitEntry {
                 is_static: true,
