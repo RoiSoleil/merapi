@@ -1,4 +1,4 @@
-use merapi_model::{ClassId, MethodId, PrimitiveType, Type};
+use merapi_model::{ClassId, MethodId, MethodInfo, PrimitiveType, Type};
 use merapi_span::{Span, Symbol};
 
 use merapi_syntax::ast::{self, AstNode};
@@ -362,29 +362,59 @@ fn signature_lints(
         _ => return (found, false),
     };
     attr.suppress |= crate::lint::decl_suppressions(member.syntax(), mods.as_ref());
-    let mut visit = |group: usize, owner: Option<&SyntaxNode>, t: ast::Type| {
-        attr.deprecated_in_type(&t);
+    let info = method.and_then(|mi| cx.info.methods.get(mi));
+    let mut visit = |group: usize, owner: Option<&SyntaxNode>, t: ast::Type, known| {
+        let ty = attr.signature_type(&t, known);
+        attr.deprecated_in(&t, &ty);
         if !attr.diags.is_empty() {
             let range = owner.unwrap_or_else(|| t.syntax()).text_range();
             found.extend(attr.diags.drain(..).map(|d| (group, range, d)));
         }
     };
     for b in tps.iter().flat_map(|t| t.params()).flat_map(|p| p.bounds()) {
-        visit(0, None, b);
+        visit(0, None, b, None);
     }
     if let Some(t) = ty {
-        visit(1, None, t);
+        visit(1, None, t, info.and_then(|i| return_type(i, member)));
     }
-    for p in params.iter().flat_map(|l| l.params()) {
+    for (i, p) in params.iter().flat_map(|l| l.params()).enumerate() {
         if let Some(t) = p.ty() {
-            visit(2, Some(p.syntax()), t);
+            visit(
+                2,
+                Some(p.syntax()),
+                t,
+                info.and_then(|m| parameter_type(m, i, &p)),
+            );
         }
     }
     for t in throws.iter().flat_map(|t| t.types()) {
-        visit(3, None, t);
+        visit(3, None, t, None);
     }
     let strict = mods.is_some_and(|m| m.has(SyntaxKind::STRICTFP_KW));
     (found, strict)
+}
+
+fn element_type(t: &Type, dims: usize) -> Option<&Type> {
+    (0..dims).try_fold(t, |t, _| match t {
+        Type::Array(e) => Some(&**e),
+        _ => None,
+    })
+}
+
+pub(crate) fn parameter_type<'t>(
+    info: &'t MethodInfo,
+    index: usize,
+    p: &ast::Parameter,
+) -> Option<&'t Type> {
+    let dims = p.dims() + usize::from(p.is_varargs());
+    element_type(info.params.get(index)?, dims)
+}
+
+pub(crate) fn return_type<'t>(info: &'t MethodInfo, member: &ast::Member) -> Option<&'t Type> {
+    match member {
+        ast::Member::MethodDecl(m) => element_type(&info.ret, m.extra_dims()),
+        _ => None,
+    }
 }
 
 fn field_positions(members: &[ast::Member]) -> Vec<(String, merapi_span::TextSize)> {

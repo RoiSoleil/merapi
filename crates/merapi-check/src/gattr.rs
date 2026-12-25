@@ -1166,6 +1166,22 @@ impl Attr<'_, '_> {
         self.validate_type(node, &ty, check_raw);
     }
 
+    pub(crate) fn signature_type(&self, node: &ast::Type, known: Option<&Type>) -> Type {
+        if let Some(t) = known
+            && !self.cx.sources.options.ecj.active
+            && !self.model().completion_reads_tracked()
+            && !crate::enter::is_erroneous_type(self.model(), t)
+        {
+            return t.clone();
+        }
+        self.scope.resolve_type(node, &mut Vec::new())
+    }
+
+    pub(crate) fn validate_signature_type(&mut self, node: &ast::Type, known: Option<&Type>) {
+        let ty = self.signature_type(node, known);
+        self.validate_type(node, &ty, true);
+    }
+
     fn receiver_name_type(
         &mut self,
         node: &merapi_syntax::SyntaxNode,

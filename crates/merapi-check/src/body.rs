@@ -291,9 +291,9 @@ pub fn method_with<'a>(
     let defers = attr.defers_lints();
     if defers {
         attr.diags.append(&mut lints.take(member.syntax()));
-        for p in &ast_params {
+        for (i, p) in ast_params.iter().enumerate() {
             if let Some(t) = p.ty() {
-                attr.validate_node(&t, true);
+                attr.validate_signature_type(&t, crate::lints::parameter_type(minfo, i, p));
             }
             attr.diags.append(&mut lints.take(p.syntax()));
             if let Some(mods) = p.modifiers()
@@ -315,11 +315,11 @@ pub fn method_with<'a>(
             attr.validate_type_params(type_params.clone());
             attr.note_fused_bound_annotation_errors(type_params.clone(), target_void);
             if let Some(t) = ret_type.as_ref() {
-                attr.validate_node(t, true);
+                attr.validate_signature_type(t, crate::lints::return_type(minfo, member));
             }
-            for p in ast_params.iter().filter(|_| !defers) {
+            for (i, p) in ast_params.iter().enumerate().filter(|_| !defers) {
                 if let Some(t) = p.ty() {
-                    attr.validate_node(&t, true);
+                    attr.validate_signature_type(&t, crate::lints::parameter_type(minfo, i, p));
                 }
             }
             if cx.sources.options.ecj.active
@@ -335,9 +335,9 @@ pub fn method_with<'a>(
         }
         ast::Member::ConstructorDecl(_) => {
             attr.validate_type_params(type_params.clone());
-            for p in ast_params.iter().filter(|_| !defers) {
+            for (i, p) in ast_params.iter().enumerate().filter(|_| !defers) {
                 if let Some(t) = p.ty() {
-                    attr.validate_node(&t, true);
+                    attr.validate_signature_type(&t, crate::lints::parameter_type(minfo, i, p));
                 }
             }
             if cx.sources.options.ecj.active
