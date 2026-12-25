@@ -14,6 +14,7 @@ use merapi_syntax::{SyntaxNode, SyntaxToken};
 
 use crate::attr::{Attr, pref, start, token_of};
 use crate::constfold;
+use crate::ecj_deprecation::flagged;
 use crate::generics::TypeOps;
 use crate::ir::*;
 use crate::messages;
@@ -4026,7 +4027,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.lint_static_select("method", cand.owner, at);
         }
         self.check_deprecated_cand(&cand, at);
-        if self.syms().ecj {
+        if self.syms().ecj && flagged(cand.flags) {
             let view = match site {
                 Site::Type => None,
                 Site::Implicit => Some(self.cx.this_type.clone()),
@@ -4076,7 +4077,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if self.syms().ecj {
             self.ecj_unlikely_argument(&cand, &site_ty, &args, args_node.as_ref());
-            self.ecj_unused_type_arguments(&cand, Some(&site_ty), node);
+            if self.cx.sources.options.ecj.unused_type_arguments && has_type_arguments(node) {
+                self.ecj_unused_type_arguments(&cand, Some(&site_ty), node);
+            }
         }
         let call_at = self.span_at(pos, node);
         self.check_call_args(
@@ -7961,11 +7964,21 @@ impl<'a, 'c> Attr<'a, 'c> {
                 if !ecj_args_bail {
                     self.check_deprecated_cand(&cand, at);
                     if self.syms().ecj {
-                        if let Some(made) = arg_list.as_ref().and_then(|l| l.syntax().parent()) {
-                            self.ecj_unused_type_arguments(&cand, Some(&created), &made);
-                        }
                         let made = arg_list.as_ref().and_then(|l| l.syntax().parent());
-                        let ranges = made.map_or([Some(at.range), None], |made| {
+                        if let Some(made) = made
+                            .as_ref()
+                            .filter(|_| self.cx.sources.options.ecj.unused_type_arguments)
+                            .filter(|m| has_type_arguments(m))
+                        {
+                            self.ecj_unused_type_arguments(&cand, Some(&created), made);
+                        }
+                        let warned = flagged(cand.flags)
+                            || diamond
+                                && self.cx.sources.options.ecj.deprecation
+                                && flagged(self.class_deprecation(cand.owner));
+                        let made = made.filter(|_| warned);
+                        let whole = warned.then_some(at.range);
+                        let ranges = made.map_or([whole, None], |made| {
                             crate::ecj_deprecation::created_ranges(&made)
                         });
                         if diamond && let Some(range) = ranges[0] {
@@ -10944,7 +10957,16 @@ fn dotted_name(e: &ast::Expr) -> Option<String> {
     }
 }
 
+fn has_type_arguments(node: &SyntaxNode) -> bool {
+    let green = node.green();
+    let mut nodes = green.children().filter_map(|c| c.into_node());
+    nodes.any(|n| n.kind() == rowan::SyntaxKind(TYPE_ARGUMENTS as u16))
+}
+
 fn names_variable(node: &SyntaxNode) -> bool {
+    if matches!(node.kind(), NAME_EXPR | FIELD_ACCESS | ARRAY_ACCESS) {
+        return true;
+    }
     let e = ast::Expr::cast(node.clone()).map(|e| crate::lambda::strip_parens(&e));
     !matches!(
         e,

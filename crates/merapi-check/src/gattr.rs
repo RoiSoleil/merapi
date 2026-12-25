@@ -1943,7 +1943,11 @@ impl Attr<'_, '_> {
                         self.deprecated_in(q, qt);
                         self.lint_deprecated_name(c.class, ct.syntax());
                     } else {
-                        self.ecj_named_type = self.syms().ecj.then(|| ty.clone());
+                        if self.cx.sources.options.ecj.deprecation {
+                            let warned =
+                                crate::ecj_deprecation::flagged(self.class_deprecation(c.class));
+                            self.ecj_named_type = warned.then(|| ty.clone());
+                        }
                         self.lint_deprecated_type(c.class, ct.syntax());
                     }
                 }

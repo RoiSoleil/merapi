@@ -1114,6 +1114,9 @@ impl Attr<'_, '_> {
         if self.speculative || !checks.unlikely_equals && !checks.unlikely_collection {
             return;
         }
+        if Dangerous::detect(cand.name.as_str()).is_none() {
+            return;
+        }
         let object = self.syms().object_type();
         let first = args.first().map(|a| a.ty.clone());
         let (Some(first), name) = (first, cand.name.as_str()) else {

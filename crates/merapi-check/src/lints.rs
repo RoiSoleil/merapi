@@ -1445,6 +1445,15 @@ impl Attr<'_, '_> {
     }
 
     pub(crate) fn class_deprecation(&self, class: ClassId) -> merapi_model::Flags {
+        if let Some(known) = self.cx.deprecations.borrow().get(&class) {
+            return *known;
+        }
+        let found = self.declared_deprecation(class);
+        self.cx.deprecations.borrow_mut().insert(class, found);
+        found
+    }
+
+    fn declared_deprecation(&self, class: ClassId) -> merapi_model::Flags {
         let sources = self.cx.sources;
         if let Some(i) = sources.class_index(class)
             && let Some(node) = sources.class_node(i)
@@ -1494,7 +1503,11 @@ impl Attr<'_, '_> {
                     self.deprecated_in(&q, &qt);
                     self.lint_deprecated_name(c.class, ct.syntax());
                 } else {
-                    self.ecj_named_type = self.syms().ecj.then(|| ty.clone());
+                    if self.cx.sources.options.ecj.deprecation {
+                        let warned =
+                            crate::ecj_deprecation::flagged(self.class_deprecation(c.class));
+                        self.ecj_named_type = warned.then(|| ty.clone());
+                    }
                     self.lint_deprecated_type(c.class, ct.syntax());
                 }
                 if let Some(args) = ct.type_arguments() {

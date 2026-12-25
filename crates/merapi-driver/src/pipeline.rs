@@ -1907,6 +1907,15 @@ fn attempt(
                             )) == "enabled",
                             super_invocation: c
                                 .enabled(&problem("overridingMethodWithoutSuperInvocation")),
+                            deprecation: [
+                                "deprecation",
+                                "terminalDeprecation",
+                                "memberOfDeprecatedTypeNotDeprecated",
+                            ]
+                            .iter()
+                            .any(|k| c.enabled(&problem(k))),
+                            unused_type_arguments: c
+                                .enabled(&problem("unusedTypeArgumentsForMethodInvocation")),
                             deprecation_everywhere: c.get(&problem("deprecationInDeprecatedCode"))
                                 == "enabled",
                             null_types: c
@@ -2949,11 +2958,11 @@ fn attempt(
             };
             lowered[k] = lower;
             if let Some((_, tainted)) = &use_index {
-                let kept: Vec<Diagnostic> = diagnostics
-                    .iter()
-                    .filter(|d| {
-                        (!ecj_flow_error(d)
-                            || d.primary.as_ref().is_none_or(|l| {
+                let kept: Vec<Diagnostic> =
+                    diagnostics
+                        .iter()
+                        .filter(|d| {
+                            (!ecj_flow_error(d) || d.primary.as_ref().is_none_or(|l| {
                                 !tainted.covers_at(&sources_db, l.span.file, l.span.range.start())
                                     && (d.key
                                         != merapi_check::ecj_messages::MISSING_ENCLOSING_INSTANCE
@@ -2962,15 +2971,14 @@ fn attempt(
                                             l.span.file,
                                             l.span.range.start(),
                                         ))
-                            }))
-                            && !tainted.flow_suppressed(d)
-                            && !tainted.suppress_lambda_missing(&sources_db, d)
-                            && d.primary.as_ref().is_none_or(|l| {
-                                !tainted.syntax_suppressed(l.span.file, l.span.range.start())
-                            })
-                    })
-                    .cloned()
-                    .collect();
+                            })) && !tainted.flow_suppressed(d)
+                                && !tainted.suppress_lambda_missing(&sources_db, d)
+                                && d.primary.as_ref().is_none_or(|l| {
+                                    !tainted.syntax_suppressed(l.span.file, l.span.range.start())
+                                })
+                        })
+                        .cloned()
+                        .collect();
                 reporter.emit(&merapi_check::ecj_spans::adjust(&sources_db, &kept));
             } else if !early_classfile.is_empty() {
                 let package_info =

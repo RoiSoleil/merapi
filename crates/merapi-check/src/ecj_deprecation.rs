@@ -20,6 +20,10 @@ pub(crate) enum DeprecatedUse {
     Constructor(String),
 }
 
+pub(crate) fn flagged(flags: Flags) -> bool {
+    flags.intersects(Flags(Flags::DEPRECATED.0 | Flags::DEPRECATED_REMOVAL.0))
+}
+
 type Keys = [MessageKey; 4];
 
 const TYPE: Keys = [
@@ -273,8 +277,11 @@ impl Attr<'_, '_> {
         pos: TextSize,
         node: &SyntaxNode,
     ) {
+        if !self.cx.sources.options.ecj.deprecation {
+            return;
+        }
         let flags = self.class_deprecation(class);
-        if !flags.intersects(Flags(Flags::DEPRECATED.0 | Flags::DEPRECATED_REMOVAL.0)) {
+        if !flagged(flags) {
             return;
         }
         let ty = match self.ecj_named_type.take() {
@@ -311,8 +318,7 @@ impl Attr<'_, '_> {
         site: Option<&Type>,
         range: TextRange,
     ) {
-        let all = Flags(Flags::DEPRECATED.0 | Flags::DEPRECATED_REMOVAL.0);
-        if !cand.flags.intersects(all) {
+        if !flagged(cand.flags) {
             return;
         }
         let params = self.ecj_shown_params(cand);

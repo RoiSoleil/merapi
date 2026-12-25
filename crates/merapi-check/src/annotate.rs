@@ -769,7 +769,7 @@ impl Attr<'_, '_> {
             assigned.push((name, value.clone()));
             let mark = self.diags.len();
             let found = self.element_value(&element_ty, &value);
-            if self.syms().ecj {
+            if self.syms().ecj && self.diags.len() > mark {
                 self.name_attribute(mark, ty, name);
             }
             match found {
@@ -3395,7 +3395,7 @@ fn collect_annotations(
                 }
                 let mark = attr.diags.len();
                 let found = attr.element_value(&minfo.ret, &value);
-                if attr.syms().ecj {
+                if attr.syms().ecj && attr.diags.len() > mark {
                     attr.name_attribute(mark, cx.class, minfo.name);
                 }
                 found

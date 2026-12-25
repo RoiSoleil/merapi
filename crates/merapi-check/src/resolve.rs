@@ -1210,7 +1210,8 @@ impl Attr<'_, '_> {
             return e;
         }
         if !missing_type_problem {
-            if self.syms().ecj {
+            let warned = crate::ecj_deprecation::flagged(flags);
+            if warned && self.syms().ecj {
                 let site = receiver.as_ref().map(|r| r.ty.clone());
                 let shown = match &site {
                     Some(site) => self.ecj_owner_display(site, field.class),
@@ -1220,7 +1221,7 @@ impl Attr<'_, '_> {
                 let what = crate::ecj_deprecation::DeprecatedUse::Field(name.to_string());
                 let signature = (Some(descriptor.as_str()), 0);
                 self.ecj_deprecated(what, flags, field.class, shown, signature, name_at.range);
-            } else {
+            } else if warned {
                 self.check_deprecated(flags, field.class, name.to_string(), at);
             }
             let (fname, fpublic) = match self.model().field(field) {
