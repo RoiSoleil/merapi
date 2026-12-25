@@ -696,6 +696,15 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     pub(super) fn gen_switch(&mut self, sw: &'u SwitchStmt) {
+        self.gen_switch_body(sw, None);
+    }
+
+    fn gen_string_hash(&mut self, sw: &'u SwitchStmt) -> Option<u16> {
+        let desugared = sw.kind == SwitchKind::String && !sw.cases.is_empty() && !self.opts.ecj;
+        desugared.then(|| self.gen_hashed_selector(sw)).flatten()
+    }
+
+    fn gen_switch_body(&mut self, sw: &'u SwitchStmt, hashed: Option<u16>) {
         let limit = self.open_scope();
         let start = sw.info.restart.then(|| self.entry_point());
         match sw.kind {
@@ -717,7 +726,10 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                     self.gen_cases(sw.target, &sw.cases, &keys, start);
                 }
             }
-            SwitchKind::String => self.gen_string_switch(sw),
+            SwitchKind::String => match hashed {
+                Some(tmp) => self.gen_hashed_cases(sw, tmp),
+                None => self.gen_string_switch(sw),
+            },
         }
         if self.opts.javac >= SWITCH_EXPR_END_LINE_SINCE
             && self
@@ -774,6 +786,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 stash.push((slot, t));
             }
             stash.reverse();
+            if cond && !self.opts.ecj {
+                self.alloc_temp(ty);
+            }
             if !cond {
                 let ty = match converted {
                     Some(c) if c.exact => Type::Primitive(c.to),
@@ -807,8 +822,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             return;
         }
         let limit = self.open_scope();
+        let hashed = self.gen_string_hash(sw);
         self.begin_switch_expr(sw, ty, false, converted);
-        self.gen_switch(sw);
+        self.gen_switch_body(sw, hashed);
         self.switch_exprs.pop();
         self.close_scope(limit);
     }
@@ -816,8 +832,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     pub(super) fn gen_switch_cond(&mut self, sw: &'u SwitchStmt) -> Cond {
         let limit = self.open_scope();
         let boolean = Type::Primitive(PrimitiveType::Boolean);
+        let hashed = self.gen_string_hash(sw);
         self.begin_switch_expr(sw, &boolean, true, None);
-        self.gen_switch(sw);
+        self.gen_switch_body(sw, hashed);
         let cx = self.switch_exprs.pop();
         self.close_scope(limit);
         let (true_jumps, false_jumps) = cx.and_then(|c| c.cond).unwrap_or_default();
@@ -886,13 +903,8 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn gen_string_switch(&mut self, sw: &'u SwitchStmt) {
-        let string = Type::class(
-            self.model
-                .enter_class(ModuleId::UNNAMED, "java/lang/String"),
-        );
-        let int = Type::Primitive(PrimitiveType::Int);
-        self.gen_expr(&sw.selector);
         if sw.cases.is_empty() {
+            self.gen_expr(&sw.selector);
             self.resolve_pending();
             let top = self.state.top().cloned().unwrap_or(VT::Null);
             self.op(Opcode::Dup, 0, Some(top));
@@ -903,10 +915,21 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             self.op(Opcode::Pop, 1, None);
             return;
         }
-        let Some([s_var, tmp_var]) = sw.temps else {
-            return;
-        };
-        let s = self.declare(s_var, false);
+        if let Some(tmp) = self.gen_hashed_selector(sw) {
+            self.gen_hashed_cases(sw, tmp);
+        }
+    }
+
+    fn gen_hashed_selector(&mut self, sw: &'u SwitchStmt) -> Option<u16> {
+        let [s_var, tmp_var] = sw.temps?;
+        let string = Type::class(
+            self.model
+                .enter_class(ModuleId::UNNAMED, "java/lang/String"),
+        );
+        let int = Type::Primitive(PrimitiveType::Int);
+        let declared = (!self.opts.ecj).then(|| self.declare(s_var, false));
+        self.gen_expr(&sw.selector);
+        let s = declared.unwrap_or_else(|| self.declare(s_var, false));
         self.store_local(s, &string);
         self.push_const(&Const::Int(-1), &int);
         let tmp = self.declare(tmp_var, false);
@@ -942,7 +965,11 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         } else {
             self.gen_hash_switch(s, tmp, &positions, &hashes);
         }
-        self.load_local(tmp, &int);
+        Some(tmp)
+    }
+
+    fn gen_hashed_cases(&mut self, sw: &'u SwitchStmt, tmp: u16) {
+        self.load_local(tmp, &Type::Primitive(PrimitiveType::Int));
         let mut keys = Vec::new();
         let mut position = 0i32;
         for (i, c) in sw.cases.iter().enumerate() {
