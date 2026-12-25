@@ -2553,7 +2553,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub fn warn_unsafe_varargs_use(&mut self, e: &Expr, target: &Type) {
-        if let Some(p) = self.unsafe_varargs
+        if let Some(p) = self.unsafe_varargs.filter(|_| !self.syms().ecj)
             && matches!(target, Type::Class(_) | Type::Array(_))
             && matches!(e.kind, ExprKind::Local(l) if l == p)
             && e.ty == self.locals[p.index()].ty
