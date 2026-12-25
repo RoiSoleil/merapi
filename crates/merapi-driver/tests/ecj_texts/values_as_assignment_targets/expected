@@ -45,4 +45,29 @@ The left-hand side of an assignment must be a variable
 	                                                                                                                                                             ^^^^^
 The left-hand side of an assignment must be a variable
 ----------
-9 problems (9 errors)
+10. ERROR in Cb.java (at line 4)
+	void e(int k, Object o) { ((int) (int) k) = null; ((Integer) o) = missing(); (b == null ? k : f) = "a"; ((int) k) += true; g() = missing(); }
+	                          ^^^^^^^^^^^^^^^
+The left-hand side of an assignment must be a variable
+----------
+11. ERROR in Cb.java (at line 4)
+	void e(int k, Object o) { ((int) (int) k) = null; ((Integer) o) = missing(); (b == null ? k : f) = "a"; ((int) k) += true; g() = missing(); }
+	                                                  ^^^^^^^^^^^^^
+The left-hand side of an assignment must be a variable
+----------
+12. ERROR in Cb.java (at line 4)
+	void e(int k, Object o) { ((int) (int) k) = null; ((Integer) o) = missing(); (b == null ? k : f) = "a"; ((int) k) += true; g() = missing(); }
+	                                                                             ^^^^^^^^^^^^^^^^^^^
+The left-hand side of an assignment must be a variable
+----------
+13. ERROR in Cb.java (at line 4)
+	void e(int k, Object o) { ((int) (int) k) = null; ((Integer) o) = missing(); (b == null ? k : f) = "a"; ((int) k) += true; g() = missing(); }
+	                                                                                                        ^^^^^^^^^
+The left-hand side of an assignment must be a variable
+----------
+14. ERROR in Cb.java (at line 4)
+	void e(int k, Object o) { ((int) (int) k) = null; ((Integer) o) = missing(); (b == null ? k : f) = "a"; ((int) k) += true; g() = missing(); }
+	                                                                                                                           ^^^
+The left-hand side of an assignment must be a variable
+----------
+14 problems (14 errors)

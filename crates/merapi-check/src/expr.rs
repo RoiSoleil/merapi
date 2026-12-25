@@ -9506,6 +9506,39 @@ impl<'a, 'c> Attr<'a, 'c> {
         e
     }
 
+    fn reject_target(&mut self, target: &Expr, node: &ast::Expr) {
+        let node = crate::lambda::strip_parens(node);
+        if !target.is_error() || self.typed_despite_errors(&node) {
+            let at = self.span_of(node.syntax());
+            self.error(messages::NOT_A_VARIABLE, at, &[]);
+        }
+    }
+
+    fn typed_despite_errors(&mut self, node: &ast::Expr) -> bool {
+        let mark = self.diags.len();
+        let mut typed = |e: Option<ast::Expr>| {
+            e.is_some_and(|e| {
+                !self.expr(&e).is_error()
+                    || self.typed_despite_errors(&crate::lambda::strip_parens(&e))
+            })
+        };
+        let known = match node {
+            ast::Expr::CastExpr(c) => {
+                let failed = c.expr().is_some_and(|e| self.expr(&e).is_error());
+                let ty = c.ty().map(|t| self.scope.resolve_type(&t, &mut Vec::new()));
+                failed && ty.is_some_and(|t| !matches!(t, Type::Error))
+            }
+            ast::Expr::ConditionalExpr(c) => typed(c.then_expr()),
+            ast::Expr::AssignExpr(a) => {
+                let target = a.lhs().filter(|l| names_variable(l.syntax()));
+                target.is_some_and(|l| is_variable_expr(&self.expr(&l)))
+            }
+            _ => false,
+        };
+        self.diags.truncate(mark);
+        known
+    }
+
     pub fn lvalue(&mut self, e: Expr, node: &SyntaxNode) -> Option<Expr> {
         let mut node = node.clone();
         while !self.cx.sources.options.ecj.active
@@ -9674,6 +9707,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         let target = self.expr(&operand);
         if target.is_error() {
+            if !self.syms().ecj && !names_variable(operand.syntax()) {
+                self.reject_target(&target, &operand);
+            }
             return Expr::error(pos);
         }
         if !is_variable_expr(&target) || !names_variable(operand.syntax()) {
@@ -10745,11 +10781,21 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
                 _ => false,
             };
+        if self.syms().ecj && !names_reference(&l) {
+            let at = self.span_of(l.syntax());
+            self.error(messages::NOT_A_VARIABLE, at, &[]);
+            return Expr::error(pos);
+        }
         let saved_early = std::mem::replace(&mut self.early_lhs, early);
         let target = self.expr(&l);
         self.early_lhs = saved_early;
         if early {
             self.check_early_assign(&target, &l);
+        }
+        if !names_variable(l.syntax()) {
+            self.reject_target(&target, &l);
+            let _ = self.value(&r);
+            return Expr::error(pos);
         }
         if op == EQ {
             let target_ty = target.ty.clone();
@@ -10806,7 +10852,6 @@ impl<'a, 'c> Attr<'a, 'c> {
         };
         if self.syms().ecj
             && is_variable_expr(&target)
-            && names_variable(l.syntax())
             && let Some((left, right)) = self.ecj_invalid_compound(bop, &target.ty, &value.ty)
         {
             return self.ecj_bad_compound(bop, &left, &right, pos, node);
@@ -10961,6 +11006,19 @@ fn has_type_arguments(node: &SyntaxNode) -> bool {
     let green = node.green();
     let mut nodes = green.children().filter_map(|c| c.into_node());
     nodes.any(|n| n.kind() == rowan::SyntaxKind(TYPE_ARGUMENTS as u16))
+}
+
+fn names_reference(e: &ast::Expr) -> bool {
+    let e = crate::lambda::strip_parens(e);
+    !matches!(
+        e,
+        ast::Expr::MethodCall(_)
+            | ast::Expr::NewExpr(_)
+            | ast::Expr::BinaryExpr(_)
+            | ast::Expr::InstanceofExpr(_)
+            | ast::Expr::ArrayCreationExpr(_)
+            | ast::Expr::Literal(_)
+    ) && names_variable(e.syntax())
 }
 
 fn names_variable(node: &SyntaxNode) -> bool {
