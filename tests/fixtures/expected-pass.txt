@@ -855,6 +855,7 @@ errors/diamond-type-parameter-bound
 errors/diamond-type-positions
 errors/does-not-override-erroneous-params
 errors/duplicate-class
+errors/duplicate-dominated-labels
 errors/duplicate-enum-constants
 errors/duplicate-local-classes
 errors/duplicate-method-arguments

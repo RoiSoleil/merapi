@@ -1503,7 +1503,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                 false => self.span_at(cpos, cnode),
             };
             self.error(messages::DUPLICATE_CASE_LABEL, at, &[]);
-            return;
+            if self.syms().ecj {
+                return;
+            }
         }
         seen.push(c.clone());
         let label_ty = if string_switch || ecj_string {
@@ -1538,7 +1540,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         if seen_enums.contains(&label) {
             self.error(messages::DUPLICATE_CASE_LABEL, lat, &[]);
-            return;
+            if self.syms().ecj {
+                return;
+            }
         }
         seen_enums.push(label);
         pats.push((CaseLabel::Enum { class, name }, lpos));
