@@ -304,7 +304,15 @@ pub fn method_with<'a>(
             }
         }
     }
-    if defers && let ast::Member::MethodDecl(_) | ast::Member::ConstructorDecl(_) = member {
+    let params_first = !cx.sources.options.ecj.active;
+    if params_first && !defers {
+        for (i, p) in ast_params.iter().enumerate() {
+            if let Some(t) = p.ty() {
+                attr.validate_signature_type(&t, crate::lints::parameter_type(minfo, i, p));
+            }
+        }
+    }
+    if params_first && let ast::Member::MethodDecl(_) | ast::Member::ConstructorDecl(_) = member {
         attr.check_varargs_decl(minfo, params_node.clone(), mods.clone());
     }
     match member {
@@ -317,7 +325,7 @@ pub fn method_with<'a>(
             if let Some(t) = ret_type.as_ref() {
                 attr.validate_signature_type(t, crate::lints::return_type(minfo, member));
             }
-            for (i, p) in ast_params.iter().enumerate().filter(|_| !defers) {
+            for (i, p) in ast_params.iter().enumerate().filter(|_| !params_first) {
                 if let Some(t) = p.ty() {
                     attr.validate_signature_type(&t, crate::lints::parameter_type(minfo, i, p));
                 }
@@ -329,13 +337,13 @@ pub fn method_with<'a>(
                     attr.validate_ecj_clause_node(&t);
                 }
             }
-            if !defers {
+            if !params_first {
                 attr.check_varargs_decl(minfo, params_node.clone(), mods.clone());
             }
         }
         ast::Member::ConstructorDecl(_) => {
             attr.validate_type_params(type_params.clone());
-            for (i, p) in ast_params.iter().enumerate().filter(|_| !defers) {
+            for (i, p) in ast_params.iter().enumerate().filter(|_| !params_first) {
                 if let Some(t) = p.ty() {
                     attr.validate_signature_type(&t, crate::lints::parameter_type(minfo, i, p));
                 }
@@ -347,7 +355,7 @@ pub fn method_with<'a>(
                     attr.validate_ecj_clause_node(&t);
                 }
             }
-            if !defers {
+            if !params_first {
                 attr.check_varargs_decl(minfo, params_node.clone(), mods.clone());
             }
         }
