@@ -167,15 +167,43 @@ impl Types<'_> {
                         return true;
                     }
                     let mut nw = Warner::new();
-                    if self.is_castable(&self.upper_bound(t), s, &mut nw) {
+                    if self.castable_bounds(t, s, &mut nw) {
                         warn.warn_unchecked();
                         true
                     } else {
                         false
                     }
                 }
-                _ => self.is_castable(&self.upper_bound(t), s, warn),
+                _ => self.castable_bounds(t, s, warn),
             },
+        }
+    }
+
+    fn ecj_components(&self, t: &Type) -> Vec<Type> {
+        let mut components = self.direct_supertypes(t);
+        let special = Flags::INTERFACE | Flags::ENUM;
+        let is_class = |t: &Type| {
+            let class = t.class_id();
+            class.is_some_and(|c| !self.class_flags(c).intersects(special))
+        };
+        if components.first().is_some_and(|c| !is_class(c)) {
+            components.sort_by_cached_key(|t| {
+                let name = t.class_id().map(|c| self.model.class_name(c));
+                let name = name.map(|n| n.as_str().replace(['/', '$'], "."));
+                (!is_class(t), name)
+            });
+        }
+        components
+    }
+
+    fn castable_bounds(&self, t: &Type, s: &Type, warn: &mut Warner) -> bool {
+        let bound = self.upper_bound(t);
+        match bound {
+            Type::Intersection(_) if self.ecj => {
+                let mut bounds = self.direct_supertypes(&bound).into_iter();
+                bounds.all(|b| self.is_castable(&b, s, warn))
+            }
+            _ => self.is_castable(&bound, s, warn),
         }
     }
 
@@ -195,8 +223,18 @@ impl Types<'_> {
         }
         let t_compound = matches!(t, Type::Intersection(_));
         let s_compound = matches!(s, Type::Intersection(_));
+        if self.ecj && t_compound && !s_compound {
+            for component in self.ecj_components(t) {
+                let mut own = Warner::new();
+                if self.is_castable(&component, s, &mut own) {
+                    warn.merge(&own);
+                    return true;
+                }
+            }
+            return false;
+        }
         if t_compound || s_compound {
-            return if !t_compound {
+            return if !t_compound || self.ecj {
                 self.castable_compound(s, t, true, warn)
             } else {
                 self.castable_compound(t, s, false, warn)

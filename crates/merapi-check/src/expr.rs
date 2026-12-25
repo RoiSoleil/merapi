@@ -9261,10 +9261,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 || !self.types().is_castable(&v.ty, &target)
             {
                 let at = self.span_of(e.syntax());
-                let args = [
-                    self.ecj_operand_display(&v.ty, e.syntax()),
-                    self.display(&target),
-                ];
+                let shown = match v.ty {
+                    Type::Intersection(_) => self.ecj_cast_name(&v.ty),
+                    _ => self.ecj_operand_display(&v.ty, e.syntax()),
+                };
+                let args = [shown, self.display(&target)];
                 self.error(messages::UNSAFE_CAST, at, &args);
                 return Expr::new(ExprKind::Error, bool_ty(), pos);
             }

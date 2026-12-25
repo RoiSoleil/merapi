@@ -11810,3 +11810,67 @@ class C { void t(Object v) { Object b3 = (A1 & int) v; } }
         )],
     );
 }
+
+#[test]
+fn casts_from_intersections_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*;
+class C {
+interface I1 { void m(); } interface I2<T> { } static class K1 { } static final class F1 { } static class K2<T> { } enum E1 { A }
+record R1(int a) { }
+interface I3 extends I2<String> { }
+void a(Object o) { Runnable r = (Runnable) ((E1 & I2<String>) o); }
+void b(Object o) { Runnable r = (Runnable) ((String & Comparable<?>) o); }
+void c(Object o) { Runnable r = (Runnable) ((F1 & I1) o); }
+void d(Object o) { I2<Integer> r = (I2<Integer>) ((K1 & I2<String>) o); }
+void e(Object o) { K1 r = (K1) ((F1 & I1) o); }
+void f(Object o) { String r = (String) ((I1 & I2<String>) o); }
+void g(Object o) { Runnable r = (Runnable) ((R1 & I1) o); }
+void h(Object o) { boolean r = ((F1 & I1) o) instanceof Runnable; }
+void i(Object o) { K1 r = (K1) ((K2<String> & I1) o); }
+void j(Object o) { F1 r = (F1) ((I1 & Runnable) o); }
+void k(Object o) { Integer r = (Integer) ((String & I1) o); }
+void l(Object o) { int r = (int) ((Integer & I1) o); }
+void m(Object o) { int[] r = (int[]) ((Cloneable & I1) o); }
+void n(Object o) { I1 r = (I1) ((F1 & Runnable) o); Object q = (Runnable) (F1) o; }
+void p(Object o) { boolean r = ((Runnable & I3) o) instanceof I2<String>; boolean q = ((String & Runnable & List<String>) o) instanceof List<String>; }
+<U extends K1 & I1> void q(U u) { Runnable r = (Runnable) u; String s = (String) u; F1 f = (F1) (I1) u; }
+}
+"#,
+        &[
+            (
+                11,
+                31,
+                r#"(String) ((I1 & I2<String>) o)"#,
+                r#"Cannot cast from C.I1 & C.I2<String> to String"#,
+            ),
+            (
+                15,
+                27,
+                r#"(F1) ((I1 & Runnable) o)"#,
+                r#"Cannot cast from C.I1 & Runnable to C.F1"#,
+            ),
+            (
+                16,
+                32,
+                r#"(Integer) ((String & I1) o)"#,
+                r#"Cannot cast from String & C.I1 to Integer"#,
+            ),
+            (
+                19,
+                64,
+                r#"(Runnable) (F1) o"#,
+                r#"Cannot cast from C.F1 to Runnable"#,
+            ),
+            (
+                20,
+                87,
+                r#"((String & Runnable & List<String>) o)"#,
+                r#"Type String & Runnable & List<String> cannot be safely cast to List<String>"#,
+            ),
+            (21, 73, r#"(String) u"#, r#"Cannot cast from U to String"#),
+            (21, 92, r#"(F1) (I1) u"#, r#"Cannot cast from C.I1 to C.F1"#),
+        ],
+    );
+}
