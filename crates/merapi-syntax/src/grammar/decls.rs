@@ -454,6 +454,7 @@ pub(crate) struct DeclType {
     restricted: Option<(&'static str, &'static str, merapi_span::TextRange)>,
     array: bool,
     local: bool,
+    constant: bool,
     annotated_dims: bool,
     pub(crate) ctx: DeclCtx,
 }
@@ -513,6 +514,7 @@ pub(crate) fn finish_decl_type(
         restricted,
         array: p.prev_kind() == R_BRACK,
         local,
+        constant: false,
         annotated_dims,
         ctx: if local {
             DeclCtx::Local
@@ -2878,11 +2880,12 @@ pub(crate) fn member_rest(
     let is_void = p.at(VOID_KW);
     let restricted = decl_type_restriction(p, false);
     let annotated_dims = super::types::annotated_dims(p);
-    if parse_type_or_void(p).is_none() {
+    if parse_type_or_void(p).is_none() && p.ecj {
         m.complete(p, ERROR);
         return;
     }
-    let decl_type = finish_decl_type(p, restricted, false, annotated_dims);
+    let mut decl_type = finish_decl_type(p, restricted, false, annotated_dims);
+    decl_type.constant = ctx.is_interface() && !p.ecj;
     if p.ecj
         && !has_type_params
         && matches!(p.current(), SEMICOLON | R_BRACE | L_BRACE)
@@ -2936,7 +2939,7 @@ pub(crate) fn member_rest(
         IDENT | UNDERSCORE | ASSERT_KW | ENUM_KW | THIS_KW
     ) && !eq_insert
     {
-        if p.at(L_PAREN) && ctx.is_interface() {
+        if p.at(L_PAREN) && (ctx.is_interface() || !p.ecj) {
             p.error_expected(&[IDENT]);
             let abandon = method_declarator_rest(p, false, ctx.kind, member_prev, anonymous_body);
             m.complete(p, if abandon { ERROR } else { METHOD_DECL });
@@ -2953,6 +2956,12 @@ pub(crate) fn member_rest(
             );
         }
         p.error_expected(&[IDENT]);
+        if !p.ecj && !(is_void || has_type_params) {
+            variable_declarators(p, decl_type);
+            p.expect(SEMICOLON);
+        } else if !p.ecj {
+            p.error_expected_here(&[L_PAREN]);
+        }
         m.complete(p, ERROR);
         return;
     }
@@ -2988,9 +2997,10 @@ pub(crate) fn member_rest(
         && (matches!(follower, SEMICOLON | L_BRACE | EQ | COMMA) || dims_follower)
         && !(ctx.kind == BodyKind::Annotation && follower == L_BRACE);
     if (!is_void && !has_type_params) || void_field {
-        if is_record && !is_static && !(p.ecj && (is_void || p.at(EQ))) {
-            let range = p.current_range();
-            p.push_error_force(range, messages::RECORD_CANNOT_DECLARE_INSTANCE_FIELDS);
+        let component = is_record && !is_static && !(p.ecj && (is_void || p.at(EQ)));
+        let name_range = p.current_range();
+        if component && p.ecj {
+            p.push_error_force(name_range, messages::RECORD_CANNOT_DECLARE_INSTANCE_FIELDS);
         }
         let saved_top = std::mem::replace(&mut p.top_level_field, ctx.kind == BodyKind::TopLevel);
         variable_declarators(p, decl_type);
@@ -3047,6 +3057,10 @@ pub(crate) fn member_rest(
             p.note_error(p.current_range());
         } else {
             p.expect(SEMICOLON);
+        }
+        if component && !p.ecj {
+            let key = messages::RECORD_CANNOT_DECLARE_INSTANCE_FIELDS;
+            p.push_error(name_range, key, vec![]);
         }
         if brace_body {
             block(p);
@@ -3356,15 +3370,7 @@ pub(crate) fn formal_parameters(
         _ => None,
     };
     let m = p.start();
-    if !p.expect(L_PAREN) {
-        if ctx == ParamCtx::Record
-            && !p.ecj
-            && !p.at(R_PAREN)
-            && !p.current().is_primitive_type()
-            && !matches!(p.current(), IDENT | UNDERSCORE | AT | FINAL_KW)
-        {
-            p.error_here(messages::ILLEGAL_START_OF_TYPE);
-        }
+    if !p.expect(L_PAREN) && p.ecj {
         m.complete(p, node);
         return (ParamRecovery::None, false);
     }
@@ -4659,6 +4665,13 @@ fn formal_parameter(
         && ctx != ParamCtx::Record
     {
         misplaced_modifier(p, mods.flags);
+    } else if !p.ecj && ctx != ParamCtx::Record && matches!(p.current(), ENUM_KW | INTERFACE_KW) {
+        let word = p.nth_text(0).to_string();
+        p.push_error_force_args(
+            p.current_range(),
+            messages::PATTERN_MOD_NOT_ALLOWED_HERE,
+            vec![word],
+        );
     }
     let component_mods = ctx == ParamCtx::Record && mods.is_some_and(|m| m.flags != 0);
     if ctx == ParamCtx::Lambda
@@ -4725,7 +4738,7 @@ fn formal_parameter(
     } else {
         None
     };
-    if parse_type(p).is_none() {
+    if parse_type(p).is_none() && p.ecj {
         m.complete(p, node);
         return (None, kind, None, UnnamedOutcome::default());
     }
@@ -6512,7 +6525,10 @@ pub(crate) fn variable_declarator_tail(
                 p.ecj_eof_resource_present(anchor, last);
             }
         }
-    } else if head.unnamed && decl_type.local && !p.at(COLON) {
+    } else if head.unnamed && decl_type.local && !p.at(COLON)
+        || decl_type.constant
+        || decl_type.ctx == DeclCtx::Resource && !p.ecj
+    {
         p.error_expected_here(&[EQ]);
     }
     check_restricted_decl_type(p, decl_type, compound, head.dims);
