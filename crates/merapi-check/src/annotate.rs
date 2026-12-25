@@ -371,6 +371,9 @@ impl Attr<'_, '_> {
             .ancestors()
             .any(|anc| anc.kind() == ENUM_CONSTANT);
         let class = (!ecj).then(|| self.scope.resolve_dotted(&segments, a.syntax()));
+        if matches!(class, Some(None)) && self.scope.imported_in_error(&segments[0]) {
+            return None;
+        }
         let names_parameter = segments.len() == 1
             && (segments[0].len() <= 2 || matches!(class, Some(None)))
             && a.syntax()

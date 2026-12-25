@@ -9924,6 +9924,15 @@ impl Sources {
 }
 
 impl TypeScope<'_> {
+    pub(crate) fn imported_in_error(&self, name: &str) -> bool {
+        self.sources.options.javac >= 27
+            && self
+                .sources
+                .scope(self.model, self.file_index)
+                .erroneous
+                .contains(&Symbol::intern(name))
+    }
+
     pub fn resolve_dotted(&self, segments: &[String], node: &SyntaxNode) -> Option<ClassId> {
         let first = segments.first()?;
         let (mut current, next) = match self.lookup_type(first, node) {
