@@ -4075,6 +4075,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             Some(c) => c,
             None => self.site_class(q.ty()).unwrap_or(method.class),
         };
+        if !self.syms().ecj
+            && lookup.kind == Kind::Unbound
+            && method.class == self.syms().object
+            && matches!(q.ty(), Type::TypeVar(_) | Type::Intersection(_))
+        {
+            site_class = method.class;
+        }
         let mut receiver = receiver;
         if !self.types().is_subclass(site_class, method.class) {
             site_class = method.class;
