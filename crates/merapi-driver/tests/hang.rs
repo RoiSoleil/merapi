@@ -109,3 +109,31 @@ fn imports_that_complete_a_class_of_their_file_do_not_hang() {
         assert_eq!(status.code(), Some(1), "{jobs}");
     }
 }
+
+#[test]
+fn nested_invalid_assignments_do_not_hang() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        eprintln!("no JDK found: hang test skipped");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let mut target = String::from("i");
+    for _ in 0..40 {
+        target = format!("((b ? {target} : i) = 1)");
+    }
+    let text = format!("class C {{ void m(boolean b, int i) {{ {target}++; }} }}\n");
+    std::fs::write(work.path().join("C.java"), text).unwrap();
+    for mode in ["--mode=javac", "--mode=ecj"] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .env("JAVA_HOME", &jdk.home)
+            .current_dir(work.path())
+            .args([mode, "-d", "out", "C.java"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let status = wait(&mut child).unwrap_or_else(|| panic!("merapi hung with {mode}"));
+        assert!(!status.success(), "{mode}");
+    }
+}

@@ -9544,6 +9544,9 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn reject_target(&mut self, target: &Expr, node: &ast::Expr) {
+        if self.probing_target {
+            return;
+        }
         let node = crate::lambda::strip_parens(node);
         self.drop_redundant_cast(node.syntax());
         if !target.is_error() || self.typed_despite_errors(&node) {
@@ -9554,6 +9557,7 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     fn typed_despite_errors(&mut self, node: &ast::Expr) -> bool {
         let mark = self.diags.len();
+        let probing = std::mem::replace(&mut self.probing_target, true);
         let mut typed = |e: Option<ast::Expr>| {
             e.is_some_and(|e| {
                 !self.expr(&e).is_error()
@@ -9573,6 +9577,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             _ => false,
         };
+        self.probing_target = probing;
         self.diags.truncate(mark);
         known
     }
