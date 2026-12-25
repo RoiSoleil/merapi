@@ -1406,7 +1406,7 @@ impl<'a, 't> Tp<'a, 't> {
             let nullable = info.as_ref().is_some_and(|i| i.2);
             let joins = match (&common, &info) {
                 (Some((cb, ct)), Some((b, t, _))) => {
-                    ct.class_id() == t.class_id()
+                    same_symbol(ct, t)
                         && !previous_nullable
                         && !nullable
                         && !previous_completes
@@ -1664,6 +1664,13 @@ impl<'a, 't> Tp<'a, 't> {
             WLabel::Null | WLabel::Default => None,
         }
     }
+}
+
+fn same_symbol(a: &Type, b: &Type) -> bool {
+    if a.is_primitive() || b.is_primitive() {
+        return a == b;
+    }
+    a.class_id() == b.class_id()
 }
 
 fn descriptor_type(types: &Types<'_>, owner: Option<ClassId>, d: &str) -> Type {
