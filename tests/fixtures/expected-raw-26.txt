@@ -240,6 +240,7 @@ basic/max-locals-parity
 basic/member-type-package-chain
 basic/member-type-via-type-variable
 basic/merged-abstract-return-types
+basic/merged-abstract-thrown-types
 basic/merged-raw-return-types
 basic/method-reference-null-checks
 basic/method-reference-static-interface-bound
@@ -748,6 +749,7 @@ errors/cant-resolve-parameterized-qualifier-location
 errors/cant-resolve-this-site
 errors/cant-resolve-type
 errors/cant-resolve-var
+errors/capture-distinct-receivers
 errors/capture-erroneous-bounds
 errors/capture-erroneous-bounds-positions
 errors/capture-where-after-message
@@ -983,7 +985,9 @@ errors/many-overloads-overrides
 errors/member-class-modifiers
 errors/merged-abstract-return-types
 errors/merged-abstract-thrown
+errors/merged-abstract-thrown-types
 errors/merged-descriptor-throws
+errors/merged-generic-thrown-types
 errors/method-reference-clash-search
 errors/method-reference-qualifier-checks
 errors/method-type-var-bound-cycle
@@ -1051,6 +1055,7 @@ errors/override-local-names
 errors/override-package-access
 errors/override-rules
 errors/override-thrown-type-argument
+errors/overrider-hides-interface-method
 errors/package-missing
 errors/package-private-member-type
 errors/package-private-not-inherited-across-packages
@@ -1095,6 +1100,7 @@ errors/raw-constructor-ref-type-arguments
 errors/raw-qualified-inner-type
 errors/raw-qualified-member-type
 errors/receiver-before-bodies
+errors/receiver-capture-per-select
 errors/receiver-declaration-annotation
 errors/receiver-header-order
 errors/receiver-parameter-names
