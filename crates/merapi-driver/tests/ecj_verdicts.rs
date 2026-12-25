@@ -10872,3 +10872,45 @@ class C<N extends Number, ZC extends Comparable<ZC>, V extends Runnable> {
         ],
     );
 }
+
+#[test]
+fn final_classes_in_constructor_call_arguments_like_ecj() {
+    exact(
+        "25",
+        r#"class C {
+  static final class Cache<K, V> { Cache(String s, Object o) { } }
+  static class Manual<K, V> { Manual(Cache<K, V> c) { } Manual(String s) { this(new Cache<>(s, null)); } Manual(int i) { this(new Cache<K, V>("", null)); } }
+  static class Loading<K, V> extends Manual<K, V> { Loading(String s) { super(new Cache<>(s, "")); } Loading() { super(new Cache<K, V>("", 1)); } }
+  static final class Fin { Fin(int i) { } Fin(Fin f) { } }
+  static class Sub extends Fin { Sub() { super(1); } }
+  static class Bad extends Manual<String, String> { Bad() { super(new Fin("a")); } }
+}
+"#,
+        &[
+            (
+                6,
+                26,
+                r#"Fin"#,
+                r#"The type Sub cannot subclass the final class C.Fin"#,
+            ),
+            (
+                6,
+                40,
+                r#"super(1);"#,
+                r#"The constructor Object(int) is undefined"#,
+            ),
+            (
+                7,
+                59,
+                r#"super(new Fin("a"));"#,
+                r#"The constructor C.Manual<String,String>(C.Fin) is undefined"#,
+            ),
+            (
+                7,
+                65,
+                r#"new Fin("a")"#,
+                r#"The constructor C.Fin(String) is undefined"#,
+            ),
+        ],
+    );
+}
