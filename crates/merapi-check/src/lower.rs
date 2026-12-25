@@ -2198,6 +2198,9 @@ impl Rewriter<'_> {
             }
             StmtKind::Assert { cond, detail, .. } => {
                 self.expr(ctx, cond);
+                if self.prune_dead && lowered_bool(cond) == Some(true) {
+                    cond.constant = Some(Const::Int(1));
+                }
                 if let Some(d) = detail {
                     self.expr(ctx, d);
                 }

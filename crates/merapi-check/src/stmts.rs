@@ -635,7 +635,8 @@ impl Attr<'_, '_> {
         let cond = self.condition(a.condition(), node);
         let detail = a.detail().map(|d| self.value(&d));
         let pos = start(node);
-        if !crate::flow::is_true(&cond) {
+        let dropped = !self.syms().ecj && crate::ir::lowered_bool(&cond) == Some(true);
+        if !dropped && !crate::flow::is_true(&cond) {
             if self.cx.info.is_interface() {
                 let top = self.cx.sources.outermost(self.cx.index);
                 self.cx
