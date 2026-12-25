@@ -410,7 +410,11 @@ impl<'t, 'a> Lowering<'t, 'a> {
                 }
                 let descriptor = self.indy_descriptor(&args, m.func.iface);
                 if m.func.serializable {
-                    self.add_deserialization(&m.func, m.handle, m.method, &args);
+                    let (handle, method) = match m.object_method {
+                        Some(method) => (HandleKind::InvokeVirtual, method),
+                        None => (m.handle, m.method),
+                    };
+                    self.add_deserialization(&m.func, handle, method, &args);
                 }
                 *e = Expr::new(
                     ExprKind::Indy(Box::new(Indy {

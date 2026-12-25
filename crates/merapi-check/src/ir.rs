@@ -408,6 +408,7 @@ pub struct MethodRef {
     pub receiver: Option<Box<Expr>>,
     pub method: MemberRef,
     pub handle: HandleKind,
+    pub object_method: Option<MemberRef>,
 }
 
 #[derive(Clone, Debug)]

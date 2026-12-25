@@ -3596,7 +3596,16 @@ impl<'a, 'c> Attr<'a, 'c> {
             let at = merapi_span::Span::new(self.cx.file, merapi_span::TextRange::empty(pos));
             self.warn_serializable_access(method.class, &mname, mpublic, at, true);
         }
-        let owner_is_interface = self.types().is_interface(method.class);
+        let interface = (method.class == self.syms().object
+            && matches!(lookup.kind, Kind::Bound | Kind::Unbound)
+            && !self.syms().ecj
+            && minfo.flags.contains(Flags::PUBLIC)
+            && !self.intersection_site(&lookup.site))
+        .then(|| self.site_class(&lookup.site))
+        .flatten()
+        .filter(|class| self.types().is_interface(*class));
+        let owner = interface.unwrap_or(method.class);
+        let owner_is_interface = self.types().is_interface(owner);
         let handle = match lookup.kind {
             Kind::Ctor => HandleKind::NewInvokeSpecial,
             Kind::Static => HandleKind::InvokeStatic,
@@ -3623,11 +3632,16 @@ impl<'a, 'c> Attr<'a, 'c> {
             _ => None,
         };
         let member = MemberRef {
-            owner: method.class,
+            owner,
             name: minfo.name,
             descriptor: minfo.descriptor,
             owner_is_interface,
         };
+        let object_method = interface.map(|_| MemberRef {
+            owner: method.class,
+            owner_is_interface: false,
+            ..member
+        });
         let kind = match lookup.kind {
             Kind::Static => RefKind::Static,
             Kind::Bound => RefKind::Bound,
@@ -3641,6 +3655,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 receiver,
                 method: member,
                 handle,
+                object_method,
             })),
             info.target.clone(),
             pos,

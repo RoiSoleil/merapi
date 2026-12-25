@@ -545,6 +545,7 @@ fn generated_code_matches_javac_with_every_debug_option() {
         "nested_records.Main",
         "intersections.Main",
         "constant_operands.Main",
+        "object_references.Main",
     ];
     compare_every_debug_option("generated_code", 21, &mains);
 }
