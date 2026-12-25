@@ -2771,7 +2771,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             && self.missing_lookup.is_none()
             && self.last_missing.is_none()
         {
-            self.diags[from..].rotate_left(receiver_end - from);
+            let (at, len) = self.deferred_args;
+            let end = match at + len == self.diags.len() && at >= receiver_end {
+                true => at,
+                false => self.diags.len(),
+            };
+            self.diags[from..end].rotate_left(receiver_end - from);
         }
     }
 
@@ -2820,7 +2825,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let mark = self.diags.len();
         let deferred = match crate::lambda::strip_parens(arg) {
             ast::Expr::LambdaExpr(_) | ast::Expr::MethodRef(_) => true,
-            ast::Expr::ConditionalExpr(c) => self.conditional_arg(&c).is_some(),
+            ast::Expr::ConditionalExpr(_) => true,
             ast::Expr::SwitchExpr(s) => self.switch_arg(&s).is_some_and(|(_, t)| t.is_some()),
             ast::Expr::MethodCall(c) => !c
                 .syntax()
@@ -3116,6 +3121,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let receiver_end = self.diags.len();
         let mut cargs = self.call_args(args_node.clone());
         self.arguments_first(from, receiver_end);
+        let deferred_args = self.deferred_args;
         if !self.syms().ecj && cargs.has_error() {
             self.erroneous_calls.push(node.text_range());
         }
@@ -3988,7 +3994,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if !(self.cx.sources.options.ecj.active
             && self.ecj_decl_direct_param_missing(&cand, targs.is_some()))
         {
-            self.check_raw_call(&cand, node);
+            self.check_raw_call(&cand, node, deferred_args);
         }
         let resource_site = match &site {
             Site::Value(v) => match v.kind {

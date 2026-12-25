@@ -253,7 +253,12 @@ impl Attr<'_, '_> {
         (ctor, name, cand.name.to_string())
     }
 
-    pub fn check_raw_call(&mut self, cand: &Cand, node: &SyntaxNode) {
+    pub fn check_raw_call(
+        &mut self,
+        cand: &Cand,
+        node: &SyntaxNode,
+        (at_deferred, deferred): (usize, usize),
+    ) {
         if let Some(raw) = &cand.raw_site
             && cand.erased_params_changed
         {
@@ -265,6 +270,10 @@ impl Attr<'_, '_> {
             };
             let before = self.diags.len();
             self.warn_unchecked_call(cand, &raw, at);
+            if deferred > 0 && at_deferred + deferred <= before {
+                let added = self.diags.len() - before;
+                self.diags[at_deferred..].rotate_right(added);
+            }
         }
     }
 

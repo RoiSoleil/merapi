@@ -682,6 +682,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             poly: Vec::new(),
             list: Some(list.clone()),
         };
+        let mark = self.diags.len();
         for a in args {
             let (e, t, poly) = self.arg_of(&a);
             let idx = out.exprs.len();
@@ -694,7 +695,28 @@ impl<'a, 'c> Attr<'a, 'c> {
                 out.poly.push(poly);
             }
         }
+        self.deferred_args = (0, 0);
+        if self.diags.len() > mark && !self.syms().ecj {
+            self.delay_deferred_args(&list, mark);
+        }
         out
+    }
+
+    #[cold]
+    fn delay_deferred_args(&mut self, list: &ast::ArgList, mark: usize) {
+        let mut ranges = Vec::new();
+        for arg in list.args() {
+            if self.is_deferred_arg(&arg) {
+                ranges.push(arg.syntax().text_range());
+            }
+        }
+        let deferred = |d: &mut merapi_diag::Diagnostic| {
+            let at = d.primary.as_ref().map(|l| l.span.range.start());
+            at.is_some_and(|at| ranges.iter().any(|r| r.contains_inclusive(at)))
+        };
+        let mut late: Vec<_> = self.diags.extract_if(mark.., deferred).collect();
+        self.deferred_args = (self.diags.len(), late.len());
+        self.diags.append(&mut late);
     }
 
     pub(crate) fn arg_of(&mut self, a: &ast::Expr) -> (Expr, ArgType<'c>, Option<ast::Expr>) {
