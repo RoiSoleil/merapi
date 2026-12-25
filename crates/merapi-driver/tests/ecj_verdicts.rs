@@ -7700,6 +7700,232 @@ static <Z extends I0<String>&I1<String>&I2> void u(Z c){ c.g("a").toString(); }
 }
 
 #[test]
+fn type_variable_members_keep_declared_returns_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*;import java.util.function.*;
+class C { interface Fn<A> { Object a(A a) throws Exception; }
+interface I0<V> { <Q> V get(); }
+interface I1<V> { V get(); }
+
+static <Z extends I0<String> & I1<String>> void u(Z c) throws Exception {
+String s = c.get();
+} }
+"#,
+        &[],
+    );
+    exact(
+        "25",
+        r#"import java.util.*;
+class C {
+ interface A0<V> { V get(); } interface B0<V> { V get(); }
+ <Z extends A0<String> & B0<String>> void t0_0(Z c) { String s = c.get(); }
+ static abstract class C0_0 implements A0<String>, B0<String> { static void u(C0_0 c) { String s = c.get(); } }
+ <Z extends A0<String> & B0<String>> void t0_1(Z c) { c.get(); }
+ static abstract class C0_1 implements A0<String>, B0<String> { static void u(C0_1 c) { c.get(); } }
+ <Z extends A0<String> & B0<String>> void t0_2(Z c) { Object o = c.get(); }
+ static abstract class C0_2 implements A0<String>, B0<String> { static void u(C0_2 c) { Object o = c.get(); } }
+ interface A3<V> { V get(); } interface B3<V> { <Q> String get(); }
+ <Z extends A3<String> & B3<String>> void t3_0(Z c) { String s = c.get(); }
+ static abstract class C3_0 implements A3<String>, B3<String> { static void u(C3_0 c) { String s = c.get(); } }
+ <Z extends A3<String> & B3<String>> void t3_1(Z c) { c.get(); }
+ static abstract class C3_1 implements A3<String>, B3<String> { static void u(C3_1 c) { c.get(); } }
+ <Z extends A3<String> & B3<String>> void t3_2(Z c) { Object o = c.get(); }
+ static abstract class C3_2 implements A3<String>, B3<String> { static void u(C3_2 c) { Object o = c.get(); } }
+ interface A20<V> { <Q> V get(); } interface B20<V> { V get(); }
+ <Z extends A20<String> & B20<String>> void t20_0(Z c) { String s = c.get(); }
+ static abstract class C20_0 implements A20<String>, B20<String> { static void u(C20_0 c) { String s = c.get(); } }
+ <Z extends A20<String> & B20<String>> void t20_1(Z c) { c.get(); }
+ static abstract class C20_1 implements A20<String>, B20<String> { static void u(C20_1 c) { c.get(); } }
+ <Z extends A20<String> & B20<String>> void t20_2(Z c) { Object o = c.get(); }
+ static abstract class C20_2 implements A20<String>, B20<String> { static void u(C20_2 c) { Object o = c.get(); } }
+ interface A26<V> { <Q> V get(); } interface B26<V> { Object get(); }
+ <Z extends A26<String> & B26<String>> void t26_0(Z c) { String s = c.get(); }
+ static abstract class C26_0 implements A26<String>, B26<String> { static void u(C26_0 c) { String s = c.get(); } }
+ <Z extends A26<String> & B26<String>> void t26_1(Z c) { c.get(); }
+ static abstract class C26_1 implements A26<String>, B26<String> { static void u(C26_1 c) { c.get(); } }
+ <Z extends A26<String> & B26<String>> void t26_2(Z c) { Object o = c.get(); }
+ static abstract class C26_2 implements A26<String>, B26<String> { static void u(C26_2 c) { Object o = c.get(); } }
+ interface A27<V> { <Q> V get(); } interface B27<V> { List<String> get(); }
+ <Z extends A27<String> & B27<String>> void t27_0(Z c) { String s = c.get(); }
+ static abstract class C27_0 implements A27<String>, B27<String> { static void u(C27_0 c) { String s = c.get(); } }
+ <Z extends A27<String> & B27<String>> void t27_1(Z c) { c.get(); }
+ static abstract class C27_1 implements A27<String>, B27<String> { static void u(C27_1 c) { c.get(); } }
+ <Z extends A27<String> & B27<String>> void t27_2(Z c) { Object o = c.get(); }
+ static abstract class C27_2 implements A27<String>, B27<String> { static void u(C27_2 c) { Object o = c.get(); } }
+ interface A28<V> { <Q> V get(); } interface B28<V> { <Q> List<V> get(); }
+ <Z extends A28<String> & B28<String>> void t28_0(Z c) { String s = c.get(); }
+ static abstract class C28_0 implements A28<String>, B28<String> { static void u(C28_0 c) { String s = c.get(); } }
+ <Z extends A28<String> & B28<String>> void t28_1(Z c) { c.get(); }
+ static abstract class C28_1 implements A28<String>, B28<String> { static void u(C28_1 c) { c.get(); } }
+ <Z extends A28<String> & B28<String>> void t28_2(Z c) { Object o = c.get(); }
+ static abstract class C28_2 implements A28<String>, B28<String> { static void u(C28_2 c) { Object o = c.get(); } }
+ interface A30<V> { <Q> String get(); } interface B30<V> { V get(); }
+ <Z extends A30<String> & B30<String>> void t30_0(Z c) { String s = c.get(); }
+ static abstract class C30_0 implements A30<String>, B30<String> { static void u(C30_0 c) { String s = c.get(); } }
+ <Z extends A30<String> & B30<String>> void t30_1(Z c) { c.get(); }
+ static abstract class C30_1 implements A30<String>, B30<String> { static void u(C30_1 c) { c.get(); } }
+ <Z extends A30<String> & B30<String>> void t30_2(Z c) { Object o = c.get(); }
+ static abstract class C30_2 implements A30<String>, B30<String> { static void u(C30_2 c) { Object o = c.get(); } }
+ interface A33<V> { <Q> String get(); } interface B33<V> { <Q> String get(); }
+ <Z extends A33<String> & B33<String>> void t33_0(Z c) { String s = c.get(); }
+ static abstract class C33_0 implements A33<String>, B33<String> { static void u(C33_0 c) { String s = c.get(); } }
+ <Z extends A33<String> & B33<String>> void t33_1(Z c) { c.get(); }
+ static abstract class C33_1 implements A33<String>, B33<String> { static void u(C33_1 c) { c.get(); } }
+ <Z extends A33<String> & B33<String>> void t33_2(Z c) { Object o = c.get(); }
+ static abstract class C33_2 implements A33<String>, B33<String> { static void u(C33_2 c) { Object o = c.get(); } }
+}
+"#,
+        &[
+            (
+                11,
+                67,
+                r#"get"#,
+                r#"The method get() is ambiguous for the type Z"#,
+            ),
+            (
+                13,
+                56,
+                r#"get"#,
+                r#"The method get() is ambiguous for the type Z"#,
+            ),
+            (
+                15,
+                67,
+                r#"get"#,
+                r#"The method get() is ambiguous for the type Z"#,
+            ),
+            (
+                25,
+                68,
+                r#"c.get()"#,
+                r#"Type mismatch: cannot convert from Object to String"#,
+            ),
+            (
+                26,
+                105,
+                r#"get"#,
+                r#"The method get() is ambiguous for the type C.C26_0"#,
+            ),
+            (
+                28,
+                94,
+                r#"get"#,
+                r#"The method get() is ambiguous for the type C.C26_1"#,
+            ),
+            (
+                30,
+                105,
+                r#"get"#,
+                r#"The method get() is ambiguous for the type C.C26_2"#,
+            ),
+            (
+                32,
+                68,
+                r#"c.get()"#,
+                r#"Type mismatch: cannot convert from List<String> to String"#,
+            ),
+            (
+                33,
+                23,
+                r#"C27_0"#,
+                r#"The return types are incompatible for the inherited methods C.A27<String>.get(), C.B27<String>.get()"#,
+            ),
+            (
+                33,
+                105,
+                r#"get"#,
+                r#"The method get() is ambiguous for the type C.C27_0"#,
+            ),
+            (
+                35,
+                23,
+                r#"C27_1"#,
+                r#"The return types are incompatible for the inherited methods C.A27<String>.get(), C.B27<String>.get()"#,
+            ),
+            (
+                35,
+                94,
+                r#"get"#,
+                r#"The method get() is ambiguous for the type C.C27_1"#,
+            ),
+            (
+                37,
+                23,
+                r#"C27_2"#,
+                r#"The return types are incompatible for the inherited methods C.A27<String>.get(), C.B27<String>.get()"#,
+            ),
+            (
+                37,
+                105,
+                r#"get"#,
+                r#"The method get() is ambiguous for the type C.C27_2"#,
+            ),
+            (
+                39,
+                68,
+                r#"c.get()"#,
+                r#"Type mismatch: cannot convert from List<String> to String"#,
+            ),
+            (
+                40,
+                23,
+                r#"C28_0"#,
+                r#"The return types are incompatible for the inherited methods C.A28<String>.get(), C.B28<String>.get()"#,
+            ),
+            (
+                40,
+                105,
+                r#"get"#,
+                r#"The method get() is ambiguous for the type C.C28_0"#,
+            ),
+            (
+                42,
+                23,
+                r#"C28_1"#,
+                r#"The return types are incompatible for the inherited methods C.A28<String>.get(), C.B28<String>.get()"#,
+            ),
+            (
+                42,
+                94,
+                r#"get"#,
+                r#"The method get() is ambiguous for the type C.C28_1"#,
+            ),
+            (
+                44,
+                23,
+                r#"C28_2"#,
+                r#"The return types are incompatible for the inherited methods C.A28<String>.get(), C.B28<String>.get()"#,
+            ),
+            (
+                44,
+                105,
+                r#"get"#,
+                r#"The method get() is ambiguous for the type C.C28_2"#,
+            ),
+            (
+                46,
+                70,
+                r#"get"#,
+                r#"The method get() is ambiguous for the type Z"#,
+            ),
+            (
+                48,
+                59,
+                r#"get"#,
+                r#"The method get() is ambiguous for the type Z"#,
+            ),
+            (
+                50,
+                70,
+                r#"get"#,
+                r#"The method get() is ambiguous for the type Z"#,
+            ),
+        ],
+    );
+}
+
+#[test]
 fn operand_and_functional_interface_positions_like_ecj() {
     exact(
         "25",

@@ -323,7 +323,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
-    fn mentions_method_tvar(&self, ty: &Type) -> bool {
+    pub(crate) fn mentions_method_tvar(&self, ty: &Type) -> bool {
         match ty {
             Type::TypeVar(v) => matches!(
                 self.model().type_var_info(*v).map(|i| i.owner),

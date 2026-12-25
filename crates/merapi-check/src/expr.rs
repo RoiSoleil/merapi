@@ -3330,6 +3330,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                 skip_bad = true;
             }
         }
+        if ecj_active
+            && cands.iter().any(|c| c.unmerged)
+            && !(matches!(site_ty, Type::Class(_)) && self.types().is_interface(site_class))
+        {
+            let kept = self.ecj_valid_abstracts(&site_ty, &cands, &cargs, targs.as_deref(), &ctx);
+            if let Some(kept) = kept {
+                *cands = kept;
+            }
+        }
         let diag_cands: &[crate::resolve::Cand] = if hidden.is_some() && !ecj_active {
             &combined_storage
         } else {
@@ -9834,6 +9843,41 @@ impl<'a, 'c> Attr<'a, 'c> {
         let r = self.conditional_rest(cond, then, otherwise, pos);
         self.bindings = combined;
         r
+    }
+
+    fn ecj_valid_abstracts(
+        &self,
+        site: &Type,
+        cands: &[crate::resolve::Cand],
+        cargs: &crate::infer::CallArgs,
+        targs: Option<&[Type]>,
+        ctx: &crate::infer::CallContext,
+    ) -> Option<Vec<crate::resolve::Cand>> {
+        use merapi_types::{Phase, Target};
+        let (mt, target) = (self.types().mt?, ctx.expected.as_ref()?);
+        let fits = |m: MethodId, target: Target<'_>| {
+            let check = |p| mt.check_method(site, m, &cargs.types, targs, p, target);
+            check(Phase::Basic).is_ok() || check(Phase::Box).is_ok()
+        };
+        let valid = |c: &crate::resolve::Cand| {
+            c.method.is_none_or(|m| {
+                let declared = self.model().method(m).map(|i| &i.ret);
+                let dependent = declared.is_some_and(|r| self.mentions_method_tvar(r));
+                let shape = match (declared, target) {
+                    (Some(Type::Class(r)), Type::Class(t)) => {
+                        self.types().is_subclass(r.class, t.class)
+                    }
+                    _ => true,
+                };
+                !c.unmerged
+                    || !c.infer
+                    || !dependent
+                    || !fits(m, Target::None)
+                    || shape && fits(m, Target::Assign(target))
+            })
+        };
+        let kept: Vec<_> = cands.iter().filter(|c| valid(c)).cloned().collect();
+        (!kept.is_empty() && kept.len() < cands.len()).then_some(kept)
     }
 
     fn declared_method_text(&self, cand: &crate::resolve::Cand) -> (String, String) {

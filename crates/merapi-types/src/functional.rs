@@ -611,31 +611,44 @@ impl Types<'_> {
         {
             return None;
         }
-        let returns: Vec<(Type, bool)> = order
+        let bound = match site {
+            Type::TypeVar(_) | Type::Intersection(_) => self.erasure(site).class_id(),
+            _ => None,
+        };
+        let returns: Vec<(Type, bool, Type)> = order
             .iter()
             .map(|&m| {
                 let t = self.method_type(site, m);
-                (t.ret.clone(), t.is_generic())
+                let own = match bound {
+                    Some(c) if self.is_subclass(c, m.class) => {
+                        Some(self.method_type(&self.declared_type(c), m).ret.clone())
+                    }
+                    Some(_) => self.declared_method_type(m).map(|d| d.ret.clone()),
+                    None => None,
+                };
+                let own = own.unwrap_or_else(|| t.ret.clone());
+                (t.ret.clone(), t.is_generic(), own)
             })
             .collect();
-        let fits = |a: &Type, own: bool, (b, generic): &(Type, bool)| {
-            if own && !generic {
+        let fits = |(a, own, seen): &(Type, bool, Type),
+                    (b, generic, other): &(Type, bool, Type)| {
+            if *own && !generic {
                 return false;
             }
-            if self.is_same_type(a, b) {
+            if self.is_same_type(seen, other) {
                 return true;
             }
             if a.is_primitive() || b.is_primitive() {
                 return false;
             }
             if *generic {
-                return self.is_subtype(&self.erasure(a), &self.erasure(b));
+                return self.is_subtype(&self.erasure(seen), &self.erasure(other));
             }
             self.is_subtype_unchecked(a, b, &mut Warner::new())
         };
-        let first = returns.iter().enumerate().position(|(i, (a, own))| {
+        let first = returns.iter().enumerate().position(|(i, current)| {
             let mut others = returns.iter().enumerate().filter(|(j, _)| *j != i);
-            others.all(|(_, other)| fits(a, *own, other))
+            others.all(|(_, other)| fits(current, other))
         })?;
         Some(order[first])
     }
