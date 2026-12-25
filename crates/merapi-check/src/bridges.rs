@@ -1255,7 +1255,7 @@ fn translation_order(model: &Model, sources: &crate::enter::Sources) -> FxHashMa
             None => top[i] = i,
         }
     }
-    let superclass = classes
+    let mut superclass: Vec<Option<usize>> = classes
         .iter()
         .enumerate()
         .map(|(index, c)| {
@@ -1279,6 +1279,7 @@ fn translation_order(model: &Model, sources: &crate::enter::Sources) -> FxHashMa
             }
         })
         .collect();
+    cut_cycles(&mut superclass);
     let mut t = Translation {
         sources,
         children,
@@ -1296,6 +1297,25 @@ fn translation_order(model: &Model, sources: &crate::enter::Sources) -> FxHashMa
         }
     }
     t.order
+}
+
+fn cut_cycles(superclass: &mut [Option<usize>]) {
+    let mut walk = vec![usize::MAX; superclass.len()];
+    for start in 0..superclass.len() {
+        let mut at = start;
+        while walk[at] == usize::MAX {
+            walk[at] = start;
+            match superclass[at] {
+                Some(next) => at = next,
+                None => break,
+            }
+        }
+        while walk[at] == start
+            && let Some(next) = superclass[at].take()
+        {
+            at = next;
+        }
+    }
 }
 
 impl Translation<'_> {

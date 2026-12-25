@@ -801,6 +801,7 @@ errors/cyclic-path
 errors/cyclic-static-imports
 errors/cyclic-static-single-imports
 errors/cyclic-type-var-owners
+errors/cyclic-unresolved-static-import
 errors/da-finals
 errors/da-locals
 errors/default-method-weaker-implementation

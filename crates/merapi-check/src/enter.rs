@@ -479,6 +479,7 @@ pub struct SourceClass {
     anon: parking_lot::RwLock<Option<AnonInfo>>,
     permitted: OnceLock<Vec<ClassId>>,
     supers: OnceLock<Supers>,
+    inherited: std::sync::atomic::AtomicBool,
     header: OnceLock<Header>,
     constants: OnceLock<Vec<OnceLock<Option<Const>>>>,
     class_vars: OnceLock<Vec<(Symbol, TypeVarId)>>,
@@ -1562,6 +1563,7 @@ impl Discover<'_> {
             anon: parking_lot::RwLock::new(None),
             permitted: OnceLock::new(),
             supers: OnceLock::new(),
+            inherited: Default::default(),
             header: OnceLock::new(),
             constants: OnceLock::new(),
             class_vars: OnceLock::new(),
@@ -4470,6 +4472,11 @@ impl Sources {
         if REENTERED_IMPORTS.with(std::cell::Cell::get) != reentered {
             return &ENTERING;
         }
+        for index in self.source_supertypes(&out.superclass, &out.interfaces) {
+            self.classes()[index]
+                .inherited
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         class.supers.get_or_init(|| out)
     }
 
@@ -5134,6 +5141,29 @@ impl Sources {
                     .map(|(_, d)| d.clone()),
             );
         }
+        let extends_itself = superclass
+            .iter()
+            .chain(&interfaces)
+            .any(|t| t.class_id() == Some(class.id));
+        if extends_itself
+            || class.inherited.load(std::sync::atomic::Ordering::Relaxed)
+                && self.inherits_from(self.source_supertypes(&superclass, &interfaces), index)
+        {
+            superclass = None;
+            interfaces.clear();
+            if let Some(decl) = self.decl(index)
+                && !diagnostics
+                    .iter()
+                    .any(|d| d.key == messages::CYCLIC_INHERITANCE)
+            {
+                let at = decl_keyword_pos(&decl);
+                diagnostics.push(
+                    Diagnostic::error(messages::CYCLIC_INHERITANCE)
+                        .arg(self.class_symbol(model, class.id))
+                        .at(node_span(file.file, at, decl.syntax())),
+                );
+            }
+        }
         diagnostics.extend(deferred_selects);
         if superclass.is_none()
             && class.node.kind == RECORD_DECL
@@ -5163,6 +5193,36 @@ impl Sources {
             superclass_error,
             erroneous_superclass,
         }
+    }
+
+    fn source_supertypes<'t>(
+        &self,
+        superclass: &'t Option<Type>,
+        interfaces: &'t [Type],
+    ) -> impl Iterator<Item = usize> {
+        superclass
+            .iter()
+            .chain(interfaces)
+            .filter_map(|t| self.class_index(t.class_id()?))
+    }
+
+    fn inherits_from(&self, supertypes: impl Iterator<Item = usize>, target: usize) -> bool {
+        let mut pending: Vec<usize> = supertypes.collect();
+        let mut next = 0;
+        while let Some(&index) = pending.get(next) {
+            if index == target {
+                return true;
+            }
+            if let Some(s) = self.classes()[index].supers.get() {
+                for i in self.source_supertypes(&s.superclass, &s.interfaces) {
+                    if !pending.contains(&i) {
+                        pending.push(i);
+                    }
+                }
+            }
+            next += 1;
+        }
+        false
     }
 
     fn nesting(&self, index: usize) -> Nesting {

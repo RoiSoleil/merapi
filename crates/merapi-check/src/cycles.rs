@@ -179,6 +179,9 @@ impl Checker<'_> {
         let file = &self.sources.files[file_index];
         let package = file.package.as_str();
         let imports = self.imports(file_index);
+        let options = &self.sources.options;
+        let skips_unresolved =
+            |import: &Import| import.is_static || !options.ecj.active && options.javac < 27;
         for import in imports.iter().filter(|i| !i.on_demand) {
             let texts = &import.texts;
             if texts.last().map(String::as_str) != Some(name) {
@@ -192,6 +195,9 @@ impl Checker<'_> {
                     let mut res = self.of(Some(c));
                     for seg in &texts[k..] {
                         res = self.member(&res, seg, ctx, stack);
+                    }
+                    if skips_unresolved(import) && !matches!(res, Res::Class(_) | Res::Binary(_)) {
+                        break;
                     }
                     return res;
                 }
