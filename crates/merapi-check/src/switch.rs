@@ -1425,7 +1425,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.error(messages::CONSTANT_LABEL_NOT_COMPATIBLE, lat, &args);
             return;
         }
-        if seen.contains(&c) {
+        if seen.iter().any(|known| known.same_value(&c)) {
             let at = self.span_at(cpos, cnode);
             self.error(messages::DUPLICATE_CASE_LABEL, at, &[]);
             return;

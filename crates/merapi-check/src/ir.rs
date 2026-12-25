@@ -49,6 +49,18 @@ pub enum Const {
 }
 
 impl Const {
+    pub fn same_value(&self, other: &Const) -> bool {
+        match (self, other) {
+            (Const::Float(a), Const::Float(b)) => {
+                a.to_bits() == b.to_bits() || a.is_nan() && b.is_nan()
+            }
+            (Const::Double(a), Const::Double(b)) => {
+                a.to_bits() == b.to_bits() || a.is_nan() && b.is_nan()
+            }
+            _ => self == other,
+        }
+    }
+
     pub fn as_int(&self) -> Option<i32> {
         match self {
             Const::Int(v) => Some(*v),

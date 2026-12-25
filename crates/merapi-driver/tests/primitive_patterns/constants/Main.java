@@ -1,0 +1,10 @@
+package constants;
+public class Main { static String ii(Integer v) { return switch (v) { case 1 -> "one"; case int i when i > 5 -> "i" + i; case Integer i -> "o" + i; }; }
+ static String bb(Boolean v) { return switch (v) { case true -> "t"; case false -> "f"; }; } static String bc(boolean v) { return switch (v) { case true -> "t"; case boolean b -> "o" + b; }; } static String bd(Boolean v) { return switch (v) { case true -> "t"; case null -> "n"; case Boolean b -> "o" + b; }; }
+ static String ff(float v) { return switch (v) { case 0f -> "z"; case -0f -> "mz"; case int i -> "i" + i; case float f -> "f" + f; }; } static String cc(char c) { return switch (c) { case 'a' -> "A"; case byte b -> "b" + b; case char d -> "c" + (int) d; }; }
+ static String ls(Long v) { return switch (v) { case 5L -> "five"; case long l when l > 9 -> "p" + l; case Long l -> "L" + l; }; }
+ record E(Boolean a, char b, Float c) {} static String e(Object o) { return switch (o) { case E(boolean a, char b, float c) when a -> "1" + b + c; case E(boolean a, int b, double c) when b > 98 -> "2" + b + c; case E(var a, var b, var c) -> "3" + a + b + c; case Integer i -> "I"; default -> "D"; }; }
+ public static void main(String[] x) { for (Integer i : new Integer[] { 1, 7, 2, null }) try { System.out.print(ii(i) + " "); } catch (NullPointerException t) { System.out.print("npe "); }
+ for (Boolean i : new Boolean[] { true, false, null }) { System.out.print(bd(i) + " "); try { System.out.print(bb(i) + bc(i) + " "); } catch (NullPointerException t) { System.out.print("npe "); } }
+ for (float f : new float[] { 0f, -0f, 3f, .5f, 1e20f, Float.NaN }) System.out.print(ff(f) + " "); for (char c : new char[] { 'a', 'b', 900 }) System.out.print(cc(c) + " "); for (Long l : new Long[] { 5L, 10L, 1L }) System.out.print(ls(l) + " ");
+ for (Object o : new Object[] { new E(true, 'a', 1f), new E(false, 'b', 2f), new E(false, 'c', 2f), new E(null, 'c', 2f), new E(true, 'c', null), 1, "" }) try { System.out.print(e(o) + " "); } catch (NullPointerException t) { System.out.print("npe "); } System.out.println(); } }

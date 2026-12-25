@@ -416,6 +416,15 @@ public class Main {
 }
 
 fn compare_every_debug_option(name: &str, since: u32, mains: &[&str]) {
+    compare_every_debug_option_on(name, since..=u32::MAX, false, mains);
+}
+
+fn compare_every_debug_option_on(
+    name: &str,
+    features: std::ops::RangeInclusive<u32>,
+    preview: bool,
+    mains: &[&str],
+) {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join(name);
@@ -423,8 +432,16 @@ fn compare_every_debug_option(name: &str, since: u32, mains: &[&str]) {
     collect(&fixture, &fixture, "java", &mut sources);
     for jdk in jdk::discover()
         .into_iter()
-        .filter(|jdk| jdk.feature >= since)
+        .filter(|jdk| features.contains(&jdk.feature))
     {
+        let preview = preview.then(|| {
+            let release = jdk.feature.to_string();
+            [
+                "--enable-preview".to_string(),
+                "--release".to_string(),
+                release,
+            ]
+        });
         for debug in [None, Some("-g"), Some("-g:none")] {
             let work = tempfile::tempdir().unwrap();
             let javac = work.path().join("javac");
@@ -439,6 +456,7 @@ fn compare_every_debug_option(name: &str, since: u32, mains: &[&str]) {
                     .current_dir(&fixture)
                     .env("JAVA_HOME", &jdk.home)
                     .args(debug)
+                    .args(preview.iter().flatten())
                     .arg("-d")
                     .arg(out)
                     .args(&sources)
@@ -466,6 +484,7 @@ fn compare_every_debug_option(name: &str, since: u32, mains: &[&str]) {
                 let [expected, actual] = [&javac, &merapi].map(|dir| {
                     let run = Command::new(jdk.java())
                         .arg("-Xverify:all")
+                        .args(preview.iter().flatten().take(1))
                         .arg("-cp")
                         .arg(dir)
                         .arg(main)
@@ -527,6 +546,31 @@ fn generated_code_matches_javac_with_every_debug_option() {
         "intersections.Main",
     ];
     compare_every_debug_option("generated_code", 21, &mains);
+}
+
+#[test]
+fn primitive_patterns_match_javac_with_every_debug_option() {
+    let mains = [
+        "from_byte.Main",
+        "from_short.Main",
+        "from_char.Main",
+        "from_int.Main",
+        "from_long.Main",
+        "from_float.Main",
+        "from_double.Main",
+        "from_int_grouped.Main",
+        "from_long_grouped.Main",
+        "from_float_grouped.Main",
+        "from_double_grouped.Main",
+        "boxed_int.Main",
+        "boxed_char.Main",
+        "boxed_long.Main",
+        "boxed_boolean_grouped.Main",
+        "reference_components.Main",
+        "constants.Main",
+        "nested_components.Main",
+    ];
+    compare_every_debug_option_on("primitive_patterns", 23..=27, true, &mains);
 }
 
 #[test]
