@@ -51,6 +51,7 @@ pub(crate) struct BridgeCache {
     verdicts: [parking_lot::RwLock<VerdictMap>; VERDICT_SHARDS],
     indexes: Shared<MethodIndex>,
     raw_superclasses: parking_lot::RwLock<FxHashMap<ClassId, Option<ClassId>>>,
+    unrelated: parking_lot::RwLock<FxHashSet<(ClassId, ClassId)>>,
     symbols: std::sync::OnceLock<(Symbol, Symbol)>,
 }
 
@@ -107,6 +108,14 @@ impl BridgeCache {
             self.raw_superclasses.write().insert(origin, superclass);
         }
         superclass
+    }
+
+    pub(crate) fn unrelated(&self, a: ClassId, b: ClassId) -> bool {
+        self.unrelated.read().contains(&(a, b))
+    }
+
+    pub(crate) fn note_unrelated(&self, a: ClassId, b: ClassId) {
+        self.unrelated.write().insert((a, b));
     }
 
     pub(crate) fn index(&self, class: ClassId, info: &ClassInfo) -> Option<Arc<MethodIndex>> {

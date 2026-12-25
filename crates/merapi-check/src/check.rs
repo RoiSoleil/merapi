@@ -2818,9 +2818,12 @@ impl<'a> ClassCx<'a> {
             self.type_closure(mt, t2, &closure1, &mut c2);
             c2
         };
-        for (_, t3) in &closure1 {
-            for (_, t4) in &closure2 {
+        for (c3, t3) in &closure1 {
+            for (c4, t4) in &closure2 {
                 let cacheable = !mt.model().completion_reads_tracked();
+                if cacheable && self.sources.bridges.unrelated(*c3, *c4) {
+                    continue;
+                }
                 let failures = merapi_model::transient_failures();
                 if cacheable
                     && let Some(&(epoch, _)) = incompat_cache.get(&(t3.clone(), t4.clone()))
@@ -2912,12 +2915,17 @@ impl<'a> ClassCx<'a> {
         let mut types2: Option<Vec<Option<std::sync::Arc<MethodType>>>> = None;
         let index2 = self.sources.bridges.index(c2, info2);
         let mut name_indices = Vec::new();
+        let mut related = false;
         for (i1, s1) in info1.methods.iter().enumerate().rev() {
             let query = Query::new(self.model, s1.name, &s1.params, true);
             candidates_in(info2, index2.as_deref(), &query, &mut name_indices);
+            if c1 == c2 {
+                name_indices.retain(|&i2| i2 as usize != i1);
+            }
             if name_indices.is_empty() {
                 continue;
             }
+            related = true;
             name_indices.reverse();
             let id1 = MethodId {
                 class: c1,
@@ -3038,6 +3046,9 @@ impl<'a> ClassCx<'a> {
             if implemented {
                 continue;
             }
+        }
+        if !related && !mt.model().completion_reads_tracked() {
+            self.sources.bridges.note_unrelated(c1, c2);
         }
         false
     }
