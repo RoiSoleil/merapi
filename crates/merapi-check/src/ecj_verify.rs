@@ -207,22 +207,29 @@ impl ClassCx<'_> {
             shown: String::new(),
             constant: None,
         })?;
-        let class = |t: &Type| t.class_id().filter(|&c| !self.types.is_interface(c));
-        let superclass = comps.first().filter(|t| class(t).is_some());
-        let interfaces = &comps[usize::from(superclass.is_some())..];
+        let special = Flags::INTERFACE | Flags::ENUM;
+        let is_class = |t: &&Type| {
+            let class = t.class_id();
+            class.is_some_and(|c| !v.mt.class_flags(c).intersects(special))
+        };
+        let superclass = comps.first().filter(is_class);
+        let mut interfaces: Vec<&Type> = comps.iter().collect();
+        if superclass.is_some() {
+            interfaces.remove(0);
+        } else {
+            interfaces.sort_by_cached_key(|t| {
+                let name = t.class_id().map(|c| self.model.class_name(c));
+                let name = name.map(|n| n.as_str().replace(['/', '$'], "."));
+                (name, self.types.display(t))
+            });
+        }
         let above = superclass.and_then(|s| v.ecj_supers(s).0);
         let mut kept: Vec<&Type> = Vec::new();
         for one in interfaces {
             let found = above
                 .iter()
                 .find_map(|s| v.erased_collision(s, one))
-                .or_else(|| {
-                    kept.iter()
-                        .find_map(|two| match two.class_id() == one.class_id() {
-                            true => v.erased_collision(two, one),
-                            false => v.erased_collision(one, two),
-                        })
-                });
+                .or_else(|| kept.iter().find_map(|two| v.erased_collision(one, two)));
             if let Some(found) = found {
                 return Some(self.collision(&v, &found, at));
             }
@@ -232,10 +239,9 @@ impl ClassCx<'_> {
     }
 
     fn collision(&self, v: &Verifier<'_, '_>, (one, two): &(Type, Type), at: Span) -> Diagnostic {
-        let name = one
-            .class_id()
-            .map(|c| self.types.class_display(c))
-            .unwrap_or_default();
+        let name = one.class_id().map(|c| self.types.class_display(c));
+        let name = name.unwrap_or_default();
+        let name = name.rsplit('.').next().unwrap_or_default().to_string();
         Diagnostic::error(em::SUPERINTERFACES_COLLIDE)
             .arg(v.short_type(one))
             .arg(v.short_type(two))

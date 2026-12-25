@@ -11909,3 +11909,86 @@ void e(Object o) { Object v = (I & Miss) o; }
         ],
     );
 }
+
+#[test]
+fn order_of_colliding_interfaces_in_casts_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*;
+class C { interface I2<T> { } interface I3 extends I2<String> { } enum E { A } static class K implements I2<Long> { } interface Z extends I2<Integer> { }
+void a(Object o) { Object v = (I2<Integer> & I2<String>) o; }
+void b(Object o) { Object v = (I2 & I2<Integer>) o; }
+void c(Object o) { Object v = (I2 & List<String> & I3) o; }
+void d(Object o) { Object v = (Comparable<?> & Comparable<String>) o; }
+void e(Object o) { Object v = (I2<Integer> & I3) o; }
+void f(Object o) { Object v = (Z & I3) o; }
+void g(Object o) { Object v = (K & I3 & Z) o; }
+void h(Object o) { Object v = (E & I3 & Z) o; }
+void i(Object o) { Object v = (I2<String> & Runnable & I2<Integer> & Comparable<E>) o; }
+}
+interface Top<T> { } class Ct implements Top<String> { } class Cu extends Ct implements Cw { } interface Cw extends Top<Integer> { }
+"#,
+        &[
+            (
+                3,
+                32,
+                r#"I2<Integer> & I2<String>"#,
+                r#"The interface I2 cannot be implemented more than once with different arguments: C.I2<String> and C.I2<Integer>"#,
+            ),
+            (
+                4,
+                32,
+                r#"I2 & I2"#,
+                r#"The interface I2 cannot be implemented more than once with different arguments: C.I2<Integer> and C.I2"#,
+            ),
+            (
+                5,
+                32,
+                r#"I2 & List<String> & I3"#,
+                r#"The interface I2 cannot be implemented more than once with different arguments: C.I2<String> and C.I2"#,
+            ),
+            (
+                6,
+                32,
+                r#"Comparable<?> & Comparable<String>"#,
+                r#"The interface Comparable cannot be implemented more than once with different arguments: Comparable<String> and Comparable<?>"#,
+            ),
+            (
+                7,
+                32,
+                r#"I2<Integer> & I3"#,
+                r#"The interface I2 cannot be implemented more than once with different arguments: C.I2<String> and C.I2<Integer>"#,
+            ),
+            (
+                8,
+                32,
+                r#"Z & I3"#,
+                r#"The interface I2 cannot be implemented more than once with different arguments: C.I2<Integer> and C.I2<String>"#,
+            ),
+            (
+                9,
+                32,
+                r#"K & I3 & Z"#,
+                r#"The interface I2 cannot be implemented more than once with different arguments: C.I2<Integer> and C.I2<String>"#,
+            ),
+            (
+                10,
+                32,
+                r#"E & I3 & Z"#,
+                r#"The interface I2 cannot be implemented more than once with different arguments: C.I2<Integer> and C.I2<String>"#,
+            ),
+            (
+                11,
+                32,
+                r#"I2<String> & Runnable & I2<Integer> & Comparable<E>"#,
+                r#"The interface I2 cannot be implemented more than once with different arguments: C.I2<String> and C.I2<Integer>"#,
+            ),
+            (
+                13,
+                64,
+                r#"Cu"#,
+                r#"The interface Top cannot be implemented more than once with different arguments: Top<String> and Top<Integer>"#,
+            ),
+        ],
+    );
+}
