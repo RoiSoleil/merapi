@@ -295,6 +295,7 @@ pub struct EcjChecks {
     pub override_interface: bool,
     pub super_invocation: bool,
     pub null_types: bool,
+    pub deprecation_everywhere: bool,
 }
 
 impl CheckOptions {

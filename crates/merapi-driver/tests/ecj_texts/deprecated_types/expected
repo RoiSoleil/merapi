@@ -1,0 +1,158 @@
+true
+----------
+1. WARNING in Ds.java (at line 2)
+	class Ds { @Deprecated(since = "2") static class Unused { } Integer a = new Integer(1); Character b = new Character('c'); List<Df<String>> c; Df<Integer> d = new Df<>(1) { }; Df raw; Dv v = Dv.A;
+	                                                                            ^^^^^^^
+The constructor Integer(int) is deprecated since version 9
+----------
+2. WARNING in Ds.java (at line 2)
+	class Ds { @Deprecated(since = "2") static class Unused { } Integer a = new Integer(1); Character b = new Character('c'); List<Df<String>> c; Df<Integer> d = new Df<>(1) { }; Df raw; Dv v = Dv.A;
+	                                                                                                          ^^^^^^^^^
+The constructor Character(char) is deprecated since version 9
+----------
+3. WARNING in Ds.java (at line 2)
+	class Ds { @Deprecated(since = "2") static class Unused { } Integer a = new Integer(1); Character b = new Character('c'); List<Df<String>> c; Df<Integer> d = new Df<>(1) { }; Df raw; Dv v = Dv.A;
+	                                                                                                                               ^^
+The type Df<String> is deprecated
+----------
+4. WARNING in Ds.java (at line 2)
+	class Ds { @Deprecated(since = "2") static class Unused { } Integer a = new Integer(1); Character b = new Character('c'); List<Df<String>> c; Df<Integer> d = new Df<>(1) { }; Df raw; Dv v = Dv.A;
+	                                                                                                                                              ^^
+The type Df<Integer> is deprecated
+----------
+5. WARNING in Ds.java (at line 2)
+	class Ds { @Deprecated(since = "2") static class Unused { } Integer a = new Integer(1); Character b = new Character('c'); List<Df<String>> c; Df<Integer> d = new Df<>(1) { }; Df raw; Dv v = Dv.A;
+	                                                                                                                                                                  ^^
+The type Df is deprecated
+----------
+6. WARNING in Ds.java (at line 2)
+	class Ds { @Deprecated(since = "2") static class Unused { } Integer a = new Integer(1); Character b = new Character('c'); List<Df<String>> c; Df<Integer> d = new Df<>(1) { }; Df raw; Dv v = Dv.A;
+	                                                                                                                                                                  ^^
+The constructor Df<Integer>(int) is deprecated
+----------
+7. WARNING in Ds.java (at line 2)
+	class Ds { @Deprecated(since = "2") static class Unused { } Integer a = new Integer(1); Character b = new Character('c'); List<Df<String>> c; Df<Integer> d = new Df<>(1) { }; Df raw; Dv v = Dv.A;
+	                                                                                                                                                                  ^^^^^^^
+The constructor Df<Integer>(int) is deprecated
+----------
+8. WARNING in Ds.java (at line 2)
+	class Ds { @Deprecated(since = "2") static class Unused { } Integer a = new Integer(1); Character b = new Character('c'); List<Df<String>> c; Df<Integer> d = new Df<>(1) { }; Df raw; Dv v = Dv.A;
+	                                                                                                                                                                               ^^
+The type Df<T> is deprecated
+----------
+9. WARNING in Ds.java (at line 2)
+	class Ds { @Deprecated(since = "2") static class Unused { } Integer a = new Integer(1); Character b = new Character('c'); List<Df<String>> c; Df<Integer> d = new Df<>(1) { }; Df raw; Dv v = Dv.A;
+	                                                                                                                                                                               ^^
+Df is a raw type. References to generic type Df<T> should be parameterized
+----------
+10. WARNING in Ds.java (at line 2)
+	class Ds { @Deprecated(since = "2") static class Unused { } Integer a = new Integer(1); Character b = new Character('c'); List<Df<String>> c; Df<Integer> d = new Df<>(1) { }; Df raw; Dv v = Dv.A;
+	                                                                                                                                                                                       ^^
+The type Dv is deprecated
+----------
+11. WARNING in Ds.java (at line 2)
+	class Ds { @Deprecated(since = "2") static class Unused { } Integer a = new Integer(1); Character b = new Character('c'); List<Df<String>> c; Df<Integer> d = new Df<>(1) { }; Df raw; Dv v = Dv.A;
+	                                                                                                                                                                                              ^^
+The type Dv is deprecated
+----------
+12. WARNING in Ds.java (at line 3)
+	void m() throws Throwable { new Thread().getId(); Df.s(); Df.f = 2; Runnable r = Df::s; d.i("a", 1, 2); super.finalize(); } @Dn int z; }
+	                                         ^^^^^
+The method getId() from the type Thread is deprecated since version 19
+----------
+13. WARNING in Ds.java (at line 3)
+	void m() throws Throwable { new Thread().getId(); Df.s(); Df.f = 2; Runnable r = Df::s; d.i("a", 1, 2); super.finalize(); } @Dn int z; }
+	                                                  ^^
+The type Df<T> is deprecated
+----------
+14. WARNING in Ds.java (at line 3)
+	void m() throws Throwable { new Thread().getId(); Df.s(); Df.f = 2; Runnable r = Df::s; d.i("a", 1, 2); super.finalize(); } @Dn int z; }
+	                                                     ^
+The method s() from the type Df is deprecated
+----------
+15. WARNING in Ds.java (at line 3)
+	void m() throws Throwable { new Thread().getId(); Df.s(); Df.f = 2; Runnable r = Df::s; d.i("a", 1, 2); super.finalize(); } @Dn int z; }
+	                                                          ^^
+The type Df<T> is deprecated
+----------
+16. WARNING in Ds.java (at line 3)
+	void m() throws Throwable { new Thread().getId(); Df.s(); Df.f = 2; Runnable r = Df::s; d.i("a", 1, 2); super.finalize(); } @Dn int z; }
+	                                                             ^
+The field Df.f has been deprecated since version 5 and marked for removal
+----------
+17. WARNING in Ds.java (at line 3)
+	void m() throws Throwable { new Thread().getId(); Df.s(); Df.f = 2; Runnable r = Df::s; d.i("a", 1, 2); super.finalize(); } @Dn int z; }
+	                                                                             ^
+The value of the local variable r is not used
+----------
+18. WARNING in Ds.java (at line 3)
+	void m() throws Throwable { new Thread().getId(); Df.s(); Df.f = 2; Runnable r = Df::s; d.i("a", 1, 2); super.finalize(); } @Dn int z; }
+	                                                                                 ^^
+The type Df<T> is deprecated
+----------
+19. WARNING in Ds.java (at line 3)
+	void m() throws Throwable { new Thread().getId(); Df.s(); Df.f = 2; Runnable r = Df::s; d.i("a", 1, 2); super.finalize(); } @Dn int z; }
+	                                                                                 ^^^^^
+The method s() from the type Df is deprecated
+----------
+20. WARNING in Ds.java (at line 3)
+	void m() throws Throwable { new Thread().getId(); Df.s(); Df.f = 2; Runnable r = Df::s; d.i("a", 1, 2); super.finalize(); } @Dn int z; }
+	                                                                                          ^
+The method i(String, Object...) from the type Df<Integer> is deprecated
+----------
+21. WARNING in Ds.java (at line 3)
+	void m() throws Throwable { new Thread().getId(); Df.s(); Df.f = 2; Runnable r = Df::s; d.i("a", 1, 2); super.finalize(); } @Dn int z; }
+	                                                                                                              ^^^^^^^^
+The method finalize() from the type Object has been deprecated since version 9 and marked for removal
+----------
+22. WARNING in Ds.java (at line 3)
+	void m() throws Throwable { new Thread().getId(); Df.s(); Df.f = 2; Runnable r = Df::s; d.i("a", 1, 2); super.finalize(); } @Dn int z; }
+	                                                                                                                             ^^
+The type Dn is deprecated
+----------
+23. WARNING in Ds.java (at line 4)
+	/** @deprecated */ class Df<T> { @Deprecated(since = "5", forRemoval = true) static int f; @Deprecated Df(int i) { } @Deprecated static void s() { } @Deprecated <Q> void i(Q q, Object... o) { } int g; class In { } private int h; }
+	                                                                                                                                                                                                                                  ^
+The value of the field Df<T>.h is not used
+----------
+24. INFO in Ds.java (at line 5)
+	@Deprecated enum Dv { A; private int p; void q() { } Dv() { } }
+	                      ^
+The enclosing type Dv is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+25. WARNING in Ds.java (at line 5)
+	@Deprecated enum Dv { A; private int p; void q() { } Dv() { } }
+	                                     ^
+The value of the field Dv.p is not used
+----------
+26. INFO in Ds.java (at line 5)
+	@Deprecated enum Dv { A; private int p; void q() { } Dv() { } }
+	                                             ^^^
+The enclosing type Dv is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+27. INFO in Ds.java (at line 7)
+	@Deprecated record Dr(int c) { Dr { } int k() { return 1; } } @Deprecated interface Di { int J = 1; void w(); interface Dj { } @Deprecated void x(); }
+	                               ^^
+The enclosing type Dr is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+28. INFO in Ds.java (at line 7)
+	@Deprecated record Dr(int c) { Dr { } int k() { return 1; } } @Deprecated interface Di { int J = 1; void w(); interface Dj { } @Deprecated void x(); }
+	                                          ^^^
+The enclosing type Dr is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+29. INFO in Ds.java (at line 7)
+	@Deprecated record Dr(int c) { Dr { } int k() { return 1; } } @Deprecated interface Di { int J = 1; void w(); interface Dj { } @Deprecated void x(); }
+	                                                                                             ^
+The enclosing type Di is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+30. INFO in Ds.java (at line 7)
+	@Deprecated record Dr(int c) { Dr { } int k() { return 1; } } @Deprecated interface Di { int J = 1; void w(); interface Dj { } @Deprecated void x(); }
+	                                                                                                         ^^^
+The enclosing type Di is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+31. INFO in Ds.java (at line 7)
+	@Deprecated record Dr(int c) { Dr { } int k() { return 1; } } @Deprecated interface Di { int J = 1; void w(); interface Dj { } @Deprecated void x(); }
+	                                                                                                                        ^^
+The enclosing type Di is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+31 problems (0 errors, 24 warnings, 7 infos)

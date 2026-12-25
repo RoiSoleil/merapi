@@ -1,0 +1,372 @@
+use merapi_diag::{Diagnostic, MessageKey};
+use merapi_model::{ClassId, Flags, MethodId, Type};
+use merapi_span::{Span, TextRange, TextSize};
+use merapi_syntax::SyntaxKind::{
+    ANNOTATION, ANNOTATION_PAIR, ARG_LIST, CLASS_BODY, CLASS_TYPE, CONSTRUCTOR_DECL, DOT,
+    FIELD_ACCESS, FIELD_DECL, IDENT, METHOD_DECL, METHOD_REF, MODIFIERS, NAME_EXPR, STRING_LITERAL,
+};
+use merapi_syntax::SyntaxNode;
+use merapi_syntax::ast::{self, AstNode};
+
+use crate::attr::Attr;
+use crate::ecj_messages as em;
+use crate::generics::TypeOps;
+use crate::resolve::Cand;
+
+pub(crate) enum DeprecatedUse {
+    Type,
+    Field(String),
+    Method(String, String),
+    Constructor(String),
+}
+
+type Keys = [MessageKey; 4];
+
+const TYPE: Keys = [
+    em::DEPRECATED_TYPE,
+    em::DEPRECATED_TYPE_SINCE,
+    em::REMOVED_TYPE,
+    em::REMOVED_TYPE_SINCE,
+];
+const FIELD: Keys = [
+    em::DEPRECATED_FIELD,
+    em::DEPRECATED_FIELD_SINCE,
+    em::REMOVED_FIELD,
+    em::REMOVED_FIELD_SINCE,
+];
+const METHOD: Keys = [
+    em::DEPRECATED_METHOD,
+    em::DEPRECATED_METHOD_SINCE,
+    em::REMOVED_METHOD,
+    em::REMOVED_METHOD_SINCE,
+];
+const CONSTRUCTOR: Keys = [
+    em::DEPRECATED_CONSTRUCTOR,
+    em::DEPRECATED_CONSTRUCTOR_SINCE,
+    em::REMOVED_CONSTRUCTOR,
+    em::REMOVED_CONSTRUCTOR_SINCE,
+];
+
+fn modifiers(node: &SyntaxNode) -> Option<ast::Modifiers> {
+    node.children().find_map(ast::Modifiers::cast)
+}
+
+fn deprecated(node: &SyntaxNode) -> bool {
+    crate::enter::decl_deprecation(node, modifiers(node).as_ref()) != 0
+}
+
+fn since_in(node: &SyntaxNode) -> Option<String> {
+    let mods = node.children().find(|n| n.kind() == MODIFIERS)?;
+    let mut all = mods.children().filter(|n| n.kind() == ANNOTATION);
+    let annotation = all.find(|a| {
+        let name = a.children().next().map(|n| n.text().to_string());
+        name.is_some_and(|n| n == "Deprecated" || n == "java.lang.Deprecated")
+    })?;
+    let mut pairs = annotation
+        .descendants()
+        .filter(|n| n.kind() == ANNOTATION_PAIR);
+    let pair = pairs.find(|p| {
+        let mut tokens = p.descendants_with_tokens().filter_map(|e| e.into_token());
+        tokens
+            .find(|t| t.kind() == IDENT)
+            .is_some_and(|t| t.text() == "since")
+    })?;
+    let mut tokens = pair
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token());
+    let value = tokens.find(|t| t.kind() == STRING_LITERAL)?;
+    Some(value.text().trim_matches('"').to_string())
+}
+
+pub(crate) fn name_range(node: &SyntaxNode, pos: TextSize) -> TextRange {
+    let mut tokens = node
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token())
+        .filter(|t| !t.kind().is_trivia() && t.text_range().start() >= pos);
+    let first = tokens.next();
+    let named = match first {
+        Some(t) if t.kind() == DOT => tokens.find(|t| t.kind() == IDENT),
+        other => other,
+    };
+    named.map_or_else(|| TextRange::empty(pos), |t| t.text_range())
+}
+
+pub(crate) fn created_ranges(node: &SyntaxNode) -> [Option<TextRange>; 2] {
+    let whole = crate::unused::trimmed_range(node);
+    let Some(class) = node.children().find(|n| n.kind() == CLASS_TYPE) else {
+        let end = node
+            .parent()
+            .map(|p| crate::unused::trimmed_range(&p).end());
+        return [
+            Some(TextRange::new(whole.start(), end.unwrap_or(whole.end()))),
+            None,
+        ];
+    };
+    let tokens = class.children_with_tokens().filter_map(|e| e.into_token());
+    let name = tokens.filter(|t| t.kind() == IDENT).last();
+    let start = crate::unused::trimmed_range(&class).start();
+    let named = name.map(|t| TextRange::new(start, t.text_range().end()));
+    let body = node.children().any(|n| n.kind() == CLASS_BODY);
+    let list = node.children().find(|n| n.kind() == ARG_LIST);
+    let created = list
+        .filter(|_| body)
+        .map(|l| TextRange::new(start, crate::unused::trimmed_range(&l).end()));
+    [named, created]
+}
+
+impl Attr<'_, '_> {
+    pub(crate) fn ecj_deprecated_reference(&mut self, method: MethodId, at: Span) {
+        let Some(info) = self.model().method(method) else {
+            return;
+        };
+        let (flags, name) = (info.flags, info.name.to_string());
+        let count = info.params.len();
+        let descriptor = info.descriptor;
+        let shown: Vec<String> = info.params.iter().map(|p| self.ecj_short_type(p)).collect();
+        let what = match info.is_constructor() {
+            true => DeprecatedUse::Constructor(shown.join(", ")),
+            false => DeprecatedUse::Method(name, shown.join(", ")),
+        };
+        let owner = self.ecj_short_type(&Type::class(method.class));
+        let signature = (Some(descriptor.as_str()), count);
+        let node = self.cx.sources.class_node(self.cx.index);
+        let root = node.and_then(|n| n.ancestors().last());
+        let token = root.and_then(|r| r.token_at_offset(at.range.start()).right_biased());
+        let reference = token.and_then(|t| t.parent_ancestors().find(|n| n.kind() == METHOD_REF));
+        let range = reference.map_or(at.range, |n| crate::unused::trimmed_range(&n));
+        self.ecj_deprecated(what, flags, method.class, owner, signature, range);
+    }
+
+    fn ecj_inside_deprecated(&self, pos: TextSize) -> bool {
+        let sources = self.cx.sources;
+        let Some(class) = sources.class_node(self.cx.index) else {
+            return false;
+        };
+        let root = class.ancestors().last().unwrap_or(class);
+        let Some(token) = root.token_at_offset(pos).right_biased() else {
+            return false;
+        };
+        token.parent_ancestors().any(|n| {
+            let member = match ast::FieldDecl::cast(n.clone()) {
+                Some(field) => field.declarators().any(|d| {
+                    let value = d.initializer();
+                    value.is_some_and(|v| v.syntax().text_range().contains(pos))
+                }),
+                None => matches!(n.kind(), METHOD_DECL | CONSTRUCTOR_DECL),
+            };
+            (member || crate::enter::class_decl_kind(n.kind())) && deprecated(&n)
+        })
+    }
+
+    fn ecj_since(
+        &self,
+        owner: ClassId,
+        what: &DeprecatedUse,
+        descriptor: Option<&str>,
+        params: usize,
+    ) -> Option<String> {
+        let sources = self.cx.sources;
+        let name = match what {
+            DeprecatedUse::Type => None,
+            DeprecatedUse::Field(name) | DeprecatedUse::Method(name, _) => Some(name.as_str()),
+            DeprecatedUse::Constructor(_) => Some("<init>"),
+        };
+        let Some(index) = sources.class_index(owner) else {
+            let member = name.map(|n| (n, descriptor));
+            return self.model().deprecated_since(owner, member);
+        };
+        let node = sources.class_node(index)?;
+        let Some(name) = name else {
+            return since_in(&node);
+        };
+        let body = node.children().find(|n| n.children().any(|m| member(&m)))?;
+        let mut members = body.children().filter(|m| match m.kind() {
+            METHOD_DECL => ast::MethodDecl::cast(m.clone()).is_some_and(|d| {
+                let count = d.parameters().map_or(0, |p| p.params().count());
+                count == params && d.name().is_some_and(|n| n.text() == name)
+            }),
+            CONSTRUCTOR_DECL => {
+                name == "<init>"
+                    && ast::ConstructorDecl::cast(m.clone())
+                        .is_some_and(|d| d.parameters().map_or(0, |p| p.params().count()) == params)
+            }
+            FIELD_DECL => ast::FieldDecl::cast(m.clone()).is_some_and(|d| {
+                let mut all = d.declarators();
+                all.any(|v| v.name().is_some_and(|n| n.text() == name))
+            }),
+            _ => false,
+        });
+        members.find_map(|m| since_in(&m))
+    }
+
+    pub(crate) fn ecj_deprecated(
+        &mut self,
+        what: DeprecatedUse,
+        flags: Flags,
+        owner: ClassId,
+        shown: String,
+        signature: (Option<&str>, usize),
+        range: TextRange,
+    ) {
+        let removal = flags.contains(Flags::DEPRECATED_REMOVAL);
+        if self.speculative
+            || self.constant_only
+            || !removal && !flags.contains(Flags::DEPRECATED)
+            || self.outermost(owner) == self.outermost(self.cx.class)
+        {
+            return;
+        }
+        let checks = &self.cx.sources.options.ecj;
+        if !removal && !checks.deprecation_everywhere && self.ecj_inside_deprecated(range.start()) {
+            return;
+        }
+        let mut since = self.ecj_since(owner, &what, signature.0, signature.1);
+        if since.is_none() && matches!(what, DeprecatedUse::Constructor(_)) {
+            since = self.ecj_since(owner, &DeprecatedUse::Type, None, 0);
+        }
+        let (keys, mut args) = match what {
+            DeprecatedUse::Type => (TYPE, vec![shown]),
+            DeprecatedUse::Field(name) => (FIELD, vec![shown, name]),
+            DeprecatedUse::Method(name, params) => (METHOD, vec![shown, name, params]),
+            DeprecatedUse::Constructor(params) => (CONSTRUCTOR, vec![shown, params]),
+        };
+        let key = keys[2 * usize::from(removal) + usize::from(since.is_some())];
+        args.extend(since);
+        let at = Span::new(self.cx.file, range);
+        let known =
+            |d: &Diagnostic| d.key == key && d.primary.as_ref().is_some_and(|l| l.span == at);
+        if !self.diags.iter().any(known) {
+            let mut d = Diagnostic::warning(key).at(at);
+            d.args = args;
+            self.diags.push(d);
+        }
+    }
+
+    pub(crate) fn ecj_deprecated_diamond(&mut self, class: ClassId, range: TextRange) {
+        let shown = self.ecj_short_type(&Type::class(class));
+        let flags = self.class_deprecation(class);
+        self.ecj_deprecated(DeprecatedUse::Type, flags, class, shown, (None, 0), range);
+    }
+
+    pub(crate) fn ecj_deprecated_constant(&mut self, class: ClassId, name: &str, range: TextRange) {
+        let model = self.model();
+        let Ok(merapi_model::FieldLookup::Found(field)) = model.find_field(class, name) else {
+            return;
+        };
+        let flags = model.field(field).map(|f| f.flags).unwrap_or_default();
+        let shown = self.ecj_short_type(&Type::class(class));
+        let what = DeprecatedUse::Field(name.to_string());
+        self.ecj_deprecated(what, flags, class, shown, (None, 0), range);
+    }
+
+    fn annotated_later(&self, class: ClassId) -> bool {
+        let sources = self.cx.sources;
+        let node = sources
+            .class_index(class)
+            .and_then(|i| sources.class_node(i));
+        node.is_some_and(|n| crate::enter::deprecation_flags(modifiers(&n).as_ref()) != 0)
+    }
+
+    pub(crate) fn ecj_deprecated_class(
+        &mut self,
+        class: ClassId,
+        pos: TextSize,
+        node: &SyntaxNode,
+    ) {
+        let flags = self.class_deprecation(class);
+        if !flags.intersects(Flags(Flags::DEPRECATED.0 | Flags::DEPRECATED_REMOVAL.0)) {
+            return;
+        }
+        let ty = match self.ecj_named_type.take() {
+            Some(Type::Class(c)) if c.class == class && !c.args.is_empty() => {
+                if self.annotated_later(class) {
+                    return;
+                }
+                Type::Class(c)
+            }
+            _ => self.types().this_type(class),
+        };
+        let shown = self.ecj_short_type(&ty);
+        let range = match node.kind() {
+            NAME_EXPR | FIELD_ACCESS => name_range(node, crate::attr::start(node)),
+            _ => name_range(node, pos),
+        };
+        self.ecj_deprecated(DeprecatedUse::Type, flags, class, shown, (None, 0), range);
+    }
+
+    pub(crate) fn ecj_deprecated_cand(
+        &mut self,
+        cand: &Cand,
+        site: Option<&Type>,
+        range: TextRange,
+    ) {
+        let all = Flags(Flags::DEPRECATED.0 | Flags::DEPRECATED_REMOVAL.0);
+        if !cand.flags.intersects(all) {
+            return;
+        }
+        let last = cand.params.len().wrapping_sub(1);
+        let params = cand.params.iter().enumerate().map(|(i, p)| match p {
+            Type::Array(e) if cand.varargs && i == last => format!("{}...", self.ecj_short_type(e)),
+            p => self.ecj_short_type(p),
+        });
+        let params = params.collect::<Vec<_>>().join(", ");
+        let shown = match site {
+            Some(site) => self.ecj_owner_display(site, cand.owner),
+            None => self.ecj_short_type(&Type::class(cand.owner)),
+        };
+        let what = match cand.name.as_str() {
+            "<init>" => DeprecatedUse::Constructor(params),
+            name => DeprecatedUse::Method(name.to_string(), params),
+        };
+        let count = cand
+            .method
+            .and_then(|m| self.model().method(m))
+            .map_or(cand.params.len(), |m| m.params.len());
+        let descriptor = cand.descriptor;
+        let signature = (Some(descriptor.as_str()), count);
+        self.ecj_deprecated(what, cand.flags, cand.owner, shown, signature, range);
+    }
+
+    pub(crate) fn ecj_deprecated_type_members(&mut self) {
+        let sources = self.cx.sources;
+        let Some(node) = sources.class_node(self.cx.index) else {
+            return;
+        };
+        let annotated =
+            |n: &SyntaxNode| crate::enter::deprecation_flags(modifiers(n).as_ref()) != 0;
+        if !annotated(&node) || node.kind() == merapi_syntax::SyntaxKind::ANNOTATION_TYPE_DECL {
+            return;
+        }
+        let owner = self.ecj_short_type(&self.types().this_type(self.cx.class));
+        let mut found = Vec::new();
+        for body in node.children() {
+            for m in body.children().filter(member) {
+                let private = modifiers(&m).is_some_and(|mods| {
+                    let mut tokens = mods.syntax().children_with_tokens();
+                    tokens.any(|t| t.kind() == merapi_syntax::SyntaxKind::PRIVATE_KW)
+                });
+                let implicit = m.kind() == CONSTRUCTOR_DECL
+                    && node.kind() == merapi_syntax::SyntaxKind::ENUM_DECL;
+                if private || implicit || annotated(&m) {
+                    continue;
+                }
+                match crate::unused::member_names(&m) {
+                    names if names.is_empty() => {}
+                    names => found.extend(names),
+                }
+            }
+        }
+        for range in found {
+            let at = Span::new(self.cx.file, range);
+            let d = Diagnostic::warning(em::MEMBER_OF_DEPRECATED_TYPE);
+            self.diags.push(d.arg(owner.clone()).at(at));
+        }
+    }
+}
+
+fn member(n: &SyntaxNode) -> bool {
+    use merapi_syntax::SyntaxKind::{COMPACT_CONSTRUCTOR_DECL, ENUM_CONSTANT};
+    let constructor = matches!(n.kind(), CONSTRUCTOR_DECL | COMPACT_CONSTRUCTOR_DECL);
+    let variable = matches!(n.kind(), FIELD_DECL | ENUM_CONSTANT);
+    constructor || variable || n.kind() == METHOD_DECL || crate::enter::class_decl_kind(n.kind())
+}

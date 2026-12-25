@@ -1,0 +1,243 @@
+true
+----------
+1. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                          ^^^^
+The constructor Date(int, int, int) is deprecated
+----------
+2. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                     ^^^^^^^
+The method getYear() from the type Date is deprecated
+----------
+3. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                  ^^
+The type Dq is deprecated
+----------
+4. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                        ^^
+The type Dq is deprecated
+----------
+5. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                 ^^
+The type Dq is deprecated
+----------
+6. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                    ^^
+The type Dq.Ok is deprecated
+----------
+7. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                               ^^
+The type Dq is deprecated
+----------
+8. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                      ^^
+The type Dq is deprecated
+----------
+9. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                      ^^
+The type Dq is deprecated
+----------
+10. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                             ^^
+The type Dq is deprecated
+----------
+11. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                ^
+The field Dq.G is deprecated
+----------
+12. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                          ^^
+The type Dq is deprecated
+----------
+13. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                                       ^^
+The type Dx is deprecated
+----------
+14. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                                                ^^
+The type Dq is deprecated
+----------
+15. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                                                      ^^
+The type Dq is deprecated
+----------
+16. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                                                                 ^^
+The method im() from the type Dq is deprecated
+----------
+17. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                                                                       ^^
+The type Dq is deprecated
+----------
+18. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                                                                          ^
+The value of the local variable w is not used
+----------
+19. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                                                                               ^^
+The type Dq is deprecated
+----------
+20. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                                                                                               ^
+The value of the local variable z is not used
+----------
+21. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                                                                                                   ^^
+The type Dq is deprecated
+----------
+22. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                                                                                                                  ^
+The value of the local variable c is not used
+----------
+23. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                                                                                                                      ^^
+The type Dq is deprecated
+----------
+24. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                                                                                                                                  ^^
+The field Dq.fi is deprecated
+----------
+25. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                                                                                                                                              ^
+The value of the local variable e is not used
+----------
+26. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                                                                                                                                                    ^^
+The field Dq.fi is deprecated
+----------
+27. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                                                                                                                                                          ^^
+The field Dq.fi is deprecated
+----------
+28. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                                                                                                                                                                                  ^^
+The type Dq is deprecated
+----------
+29. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                                                                                                                                                                                                ^^
+The type Dy is deprecated
+----------
+30. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                                                                                                                                                                                                                  ^^
+The type Dq is deprecated
+----------
+31. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                                                                                                                                                                                                                                    ^^
+The type Dz is deprecated
+----------
+32. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                                                                                                                                                                                                                                                                  ^^^^^^^
+The constructor Integer(int) is deprecated since version 9
+----------
+33. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                        ^^^^
+The method stop() from the type Thread has been deprecated since version 1.2 and marked for removal
+----------
+34. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             ^^
+The type Dq is deprecated
+----------
+35. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                ^^
+The type Dq is deprecated
+----------
+36. WARNING in Dp.java (at line 2)
+	class Dp { Object d = new Date(120, 0, 15); int y(Date d) { return d.getYear(); } Dq q; Dq.In r; Dq.Ok s; List<Dq> t; Dq[] u; int v = Dq.F + Dq.G; void m(Dq p) throws Dx { new Dq(); Dq.sm(); p.im(); Dq w = (Dq) p; Runnable z = Dq::sm; Object c = Dq.class; p.fi = 1; int e = p.fi; p.fi++; } class X extends Dq implements Dy { } <T extends Dq> void g() { } @Dz(1) int an; Integer i = new Integer(3); Thread t2; void st() { t2.stop(); } boolean io(Object o) { return o instanceof Dq || o instanceof Dq dd && dd != null; } protected void finalize() throws Throwable { super.finalize(); } }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          ^^^^^^^^
+The method finalize() from the type Object has been deprecated since version 9 and marked for removal
+----------
+37. INFO in Dp.java (at line 3)
+	@Deprecated class Dq { static class In { } @Deprecated static class Ok { } static int F; @Deprecated static int G; static void sm() { } @Deprecated void im() { } @Deprecated int fi; }
+	                                    ^^
+The enclosing type Dq is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+38. INFO in Dp.java (at line 3)
+	@Deprecated class Dq { static class In { } @Deprecated static class Ok { } static int F; @Deprecated static int G; static void sm() { } @Deprecated void im() { } @Deprecated int fi; }
+	                                                                                      ^
+The enclosing type Dq is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+39. INFO in Dp.java (at line 3)
+	@Deprecated class Dq { static class In { } @Deprecated static class Ok { } static int F; @Deprecated static int G; static void sm() { } @Deprecated void im() { } @Deprecated int fi; }
+	                                                                                                                               ^^^^
+The enclosing type Dq is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+40. WARNING in Dp.java (at line 4)
+	@Deprecated class Dx extends Exception { }
+	                  ^^
+The serializable class Dx does not declare a static final serialVersionUID field of type long
+----------
+41. WARNING in Dp.java (at line 7)
+	class Dw { @Deprecated Dq a; Dq b; @Deprecated void m() { new Dq().im(); Dq x; } void n() { new Dq().im(); } @Deprecated class V { Dq q; void o() { Dq z; new Integer(1); } } }
+	                       ^^
+The type Dq is deprecated
+----------
+42. WARNING in Dp.java (at line 7)
+	class Dw { @Deprecated Dq a; Dq b; @Deprecated void m() { new Dq().im(); Dq x; } void n() { new Dq().im(); } @Deprecated class V { Dq q; void o() { Dq z; new Integer(1); } } }
+	                             ^^
+The type Dq is deprecated
+----------
+43. WARNING in Dp.java (at line 7)
+	class Dw { @Deprecated Dq a; Dq b; @Deprecated void m() { new Dq().im(); Dq x; } void n() { new Dq().im(); } @Deprecated class V { Dq q; void o() { Dq z; new Integer(1); } } }
+	                                                                            ^
+The value of the local variable x is not used
+----------
+44. WARNING in Dp.java (at line 7)
+	class Dw { @Deprecated Dq a; Dq b; @Deprecated void m() { new Dq().im(); Dq x; } void n() { new Dq().im(); } @Deprecated class V { Dq q; void o() { Dq z; new Integer(1); } } }
+	                                                                                                ^^
+The type Dq is deprecated
+----------
+45. WARNING in Dp.java (at line 7)
+	class Dw { @Deprecated Dq a; Dq b; @Deprecated void m() { new Dq().im(); Dq x; } void n() { new Dq().im(); } @Deprecated class V { Dq q; void o() { Dq z; new Integer(1); } } }
+	                                                                                                     ^^
+The method im() from the type Dq is deprecated
+----------
+46. INFO in Dp.java (at line 7)
+	class Dw { @Deprecated Dq a; Dq b; @Deprecated void m() { new Dq().im(); Dq x; } void n() { new Dq().im(); } @Deprecated class V { Dq q; void o() { Dq z; new Integer(1); } } }
+	                                                                                                                                      ^
+The enclosing type Dw.V is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+47. INFO in Dp.java (at line 7)
+	class Dw { @Deprecated Dq a; Dq b; @Deprecated void m() { new Dq().im(); Dq x; } void n() { new Dq().im(); } @Deprecated class V { Dq q; void o() { Dq z; new Integer(1); } } }
+	                                                                                                                                              ^^^
+The enclosing type Dw.V is deprecated, perhaps this member should be marked as deprecated, too?
+----------
+48. WARNING in Dp.java (at line 7)
+	class Dw { @Deprecated Dq a; Dq b; @Deprecated void m() { new Dq().im(); Dq x; } void n() { new Dq().im(); } @Deprecated class V { Dq q; void o() { Dq z; new Integer(1); } } }
+	                                                                                                                                                       ^
+The value of the local variable z is not used
+----------
+48 problems (0 errors, 43 warnings, 5 infos)

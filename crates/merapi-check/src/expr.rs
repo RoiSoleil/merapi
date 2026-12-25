@@ -4026,6 +4026,17 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.lint_static_select("method", cand.owner, at);
         }
         self.check_deprecated_cand(&cand, at);
+        if self.syms().ecj {
+            let view = match site {
+                Site::Type => None,
+                Site::Implicit => Some(self.cx.this_type.clone()),
+                Site::Value(_) | Site::Super => Some(site_ty.clone()),
+            };
+            let tokens = node.children_with_tokens().filter_map(|e| e.into_token());
+            let named = tokens.filter(|t| t.kind() == IDENT).last();
+            let range = named.map_or(at.range, |t| t.text_range());
+            self.ecj_deprecated_cand(&cand, view.as_ref(), range);
+        }
         if via_static_import {
             let sym = merapi_span::Symbol::intern(&name);
             if self.cx.sources.options.ecj.active {
@@ -7927,6 +7938,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
                 if !ecj_args_bail {
                     self.check_deprecated_cand(&cand, at);
+                    if self.syms().ecj {
+                        let made = arg_list.as_ref().and_then(|l| l.syntax().parent());
+                        let ranges = made.map_or([Some(at.range), None], |made| {
+                            crate::ecj_deprecation::created_ranges(&made)
+                        });
+                        if diamond && let Some(range) = ranges[0] {
+                            self.ecj_deprecated_diamond(cand.owner, range);
+                        }
+                        for range in ranges.into_iter().flatten() {
+                            self.ecj_deprecated_cand(&cand, Some(&created), range);
+                        }
+                    }
                 }
                 self.check_call_args(
                     &cand,

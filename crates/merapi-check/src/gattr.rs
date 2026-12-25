@@ -864,7 +864,8 @@ impl Attr<'_, '_> {
         at: Span,
     ) {
         use merapi_model::Flags;
-        if !flags.intersects(Flags(Flags::DEPRECATED.0 | Flags::DEPRECATED_REMOVAL.0))
+        if self.syms().ecj
+            || !flags.intersects(Flags(Flags::DEPRECATED.0 | Flags::DEPRECATED_REMOVAL.0))
             || self.outermost(owner) == self.outermost(self.cx.class)
         {
             return;
@@ -1942,6 +1943,7 @@ impl Attr<'_, '_> {
                         self.deprecated_in(q, qt);
                         self.lint_deprecated_name(c.class, ct.syntax());
                     } else {
+                        self.ecj_named_type = self.syms().ecj.then(|| ty.clone());
                         self.lint_deprecated_type(c.class, ct.syntax());
                     }
                 }

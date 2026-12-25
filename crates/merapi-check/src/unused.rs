@@ -1968,6 +1968,24 @@ fn header_end(decl: &SyntaxNode) -> Option<TextSize> {
         .max()
 }
 
+pub(crate) fn member_names(member: &SyntaxNode) -> Vec<TextRange> {
+    let mut names: Vec<TextRange> = Vec::new();
+    if let Some(d) = ast::FieldDecl::cast(member.clone()) {
+        names.extend(d.declarators().filter_map(|v| Some(v.name()?.text_range())));
+        return names;
+    }
+    let mut tokens = member.children_with_tokens().filter_map(|e| e.into_token());
+    let Some(name) = tokens.find(|t| t.kind() == merapi_syntax::SyntaxKind::IDENT) else {
+        return names;
+    };
+    let end = match crate::enter::class_decl_kind(member.kind()) {
+        true => name.text_range().end(),
+        false => header_end(member).unwrap_or(name.text_range().end()),
+    };
+    names.push(TextRange::new(name.text_range().start(), end));
+    names
+}
+
 fn decl_modifiers(node: &SyntaxNode) -> Option<ast::Modifiers> {
     node.children().find_map(ast::Modifiers::cast)
 }

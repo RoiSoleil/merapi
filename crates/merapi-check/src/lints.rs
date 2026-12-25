@@ -1494,6 +1494,7 @@ impl Attr<'_, '_> {
                     self.deprecated_in(&q, &qt);
                     self.lint_deprecated_name(c.class, ct.syntax());
                 } else {
+                    self.ecj_named_type = self.syms().ecj.then(|| ty.clone());
                     self.lint_deprecated_type(c.class, ct.syntax());
                 }
                 if let Some(args) = ct.type_arguments() {
@@ -1567,7 +1568,11 @@ impl Attr<'_, '_> {
         pos: merapi_span::TextSize,
         node: &SyntaxNode,
     ) {
-        self.warn_deprecated_class(class, pos, node);
+        if self.syms().ecj {
+            self.ecj_deprecated_class(class, pos, node);
+        } else {
+            self.warn_deprecated_class(class, pos, node);
+        }
         let preview = self
             .model()
             .complete(class)

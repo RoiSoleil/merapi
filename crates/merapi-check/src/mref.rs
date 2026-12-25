@@ -3468,6 +3468,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         let Some(info) = self.model().method(m) else {
             return;
         };
+        if self.syms().ecj {
+            self.ecj_deprecated_reference(m, at);
+            return;
+        }
         if info.flags.contains(Flags::RESTRICTED) {
             let desc = format!("{}({})", info.name, self.types().display_list(&info.params));
             let owner = self.types().class_symbol(m.class);

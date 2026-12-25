@@ -709,6 +709,11 @@ impl Attr<'_, '_> {
             }
             return None;
         }
+        if self.syms().ecj
+            && let Some(name) = &name_node
+        {
+            self.ecj_deprecated_class(ty, start(name), name);
+        }
         let args: Vec<SyntaxNode> = a
             .args()
             .map(|args| args.syntax().children().collect())

@@ -1907,6 +1907,8 @@ fn attempt(
                             )) == "enabled",
                             super_invocation: c
                                 .enabled(&problem("overridingMethodWithoutSuperInvocation")),
+                            deprecation_everywhere: c.get(&problem("deprecationInDeprecatedCode"))
+                                == "enabled",
                             null_types: c
                                 .get("org.eclipse.jdt.core.compiler.annotation.nullanalysis")
                                 == "enabled",

@@ -316,6 +316,62 @@ pub const UNNECESSARY_ELSE: MessageKey = ecj(
     "Statement unnecessarily nested within else clause. The corresponding then clause does not complete normally",
 );
 
+pub const DEPRECATED_TYPE: MessageKey = ecj("W4671", "The type {0} is deprecated");
+pub const DEPRECATED_TYPE_SINCE: MessageKey =
+    ecj("W4672", "The type {0} is deprecated since version {1}");
+pub const REMOVED_TYPE: MessageKey = ecj(
+    "W4673",
+    "The type {0} has been deprecated and marked for removal",
+);
+pub const REMOVED_TYPE_SINCE: MessageKey = ecj(
+    "W4674",
+    "The type {0} has been deprecated since version {1} and marked for removal",
+);
+pub const DEPRECATED_FIELD: MessageKey = ecj("W4675", "The field {0}.{1} is deprecated");
+pub const DEPRECATED_FIELD_SINCE: MessageKey =
+    ecj("W4676", "The field {0}.{1} is deprecated since version {2}");
+pub const REMOVED_FIELD: MessageKey = ecj(
+    "W4677",
+    "The field {0}.{1} has been deprecated and marked for removal",
+);
+pub const REMOVED_FIELD_SINCE: MessageKey = ecj(
+    "W4678",
+    "The field {0}.{1} has been deprecated since version {2} and marked for removal",
+);
+pub const DEPRECATED_METHOD: MessageKey = ecj(
+    "W4679",
+    "The method {1}({2}) from the type {0} is deprecated",
+);
+pub const DEPRECATED_METHOD_SINCE: MessageKey = ecj(
+    "W4680",
+    "The method {1}({2}) from the type {0} is deprecated since version {3}",
+);
+pub const REMOVED_METHOD: MessageKey = ecj(
+    "W4681",
+    "The method {1}({2}) from the type {0} has been deprecated and marked for removal",
+);
+pub const REMOVED_METHOD_SINCE: MessageKey = ecj(
+    "W4682",
+    "The method {1}({2}) from the type {0} has been deprecated since version {3} and marked for removal",
+);
+pub const DEPRECATED_CONSTRUCTOR: MessageKey =
+    ecj("W4683", "The constructor {0}({1}) is deprecated");
+pub const DEPRECATED_CONSTRUCTOR_SINCE: MessageKey = ecj(
+    "W4684",
+    "The constructor {0}({1}) is deprecated since version {2}",
+);
+pub const REMOVED_CONSTRUCTOR: MessageKey = ecj(
+    "W4685",
+    "The constructor {0}({1}) has been deprecated and marked for removal",
+);
+pub const REMOVED_CONSTRUCTOR_SINCE: MessageKey = ecj(
+    "W4686",
+    "The constructor {0}({1}) has been deprecated since version {2} and marked for removal",
+);
+pub const MEMBER_OF_DEPRECATED_TYPE: MessageKey = ecj(
+    "W4687",
+    "The enclosing type {0} is deprecated, perhaps this member should be marked as deprecated, too?",
+);
 pub const UNHANDLED_WARNING_TOKEN: MessageKey =
     ecj("W4670", "Unsupported @SuppressWarnings(\"{0}\")");
 pub const UNUSED_WARNING_TOKEN: MessageKey = ecj("W4569", "Unnecessary @SuppressWarnings(\"{0}\")");

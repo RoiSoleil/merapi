@@ -206,6 +206,7 @@ pub struct Attr<'a, 'c> {
     pub lambda_start: Option<usize>,
     pub lambda_in_ctor: bool,
     pub constant_only: bool,
+    pub ecj_named_type: Option<Type>,
     pub class_header: bool,
     pub outside_class: bool,
     pub select_super: bool,
@@ -453,6 +454,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             lambda_start: None,
             lambda_in_ctor: false,
             constant_only: false,
+            ecj_named_type: None,
             class_header: false,
             outside_class: false,
             select_super: false,
@@ -3593,6 +3595,11 @@ pub fn attribute_with<'a>(
     }
     let (mut signature, mut component_lints, mut member_signatures) =
         crate::lints::signature_deprecations(&cx, cx.members());
+    if sources.options.ecj.active {
+        let mut attr = Attr::new(&cx, false);
+        attr.ecj_deprecated_type_members();
+        diagnostics.extend(attr.diags);
+    }
     let mut constant_lints: Vec<Vec<Diagnostic>> = Vec::new();
     if defers {
         let node = sources.class_node(index)?;

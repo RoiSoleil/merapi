@@ -849,6 +849,31 @@ fn scan_meta(
     Ok(())
 }
 
+pub(crate) fn deprecated_since(
+    cp: &ConstantPool<'_>,
+    attributes: &merapi_classfile::Attributes<'_>,
+) -> Option<String> {
+    for raw in attributes.iter() {
+        let Attribute::RuntimeVisibleAnnotations(all) = raw.decode(cp).ok()? else {
+            continue;
+        };
+        for a in all.iter().flatten() {
+            if cp.utf8(a.type_index).ok()?.as_bytes() != DEPRECATED {
+                continue;
+            }
+            for pair in a.elements.iter().flatten() {
+                if cp.utf8(pair.name_index).ok()?.as_bytes() == b"since"
+                    && let ElementValue::Const { tag: b's', index } = pair.value
+                {
+                    let since = cp.utf8(index).ok()?.to_str_lossy().to_string();
+                    return Some(since);
+                }
+            }
+        }
+    }
+    None
+}
+
 fn member_flags(
     cp: &ConstantPool<'_>,
     attribute: &Attribute<'_>,

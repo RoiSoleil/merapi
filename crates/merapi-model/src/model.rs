@@ -3614,6 +3614,29 @@ impl Model {
         Some(out)
     }
 
+    pub fn deprecated_since(
+        &self,
+        class: ClassId,
+        member: Option<(&str, Option<&str>)>,
+    ) -> Option<String> {
+        let bytes = self.class_file_bytes(class)?;
+        let cf = merapi_classfile::ClassFile::parse(&bytes).ok()?;
+        let cp = &cf.constant_pool;
+        let Some((name, descriptor)) = member else {
+            return crate::reader::deprecated_since(cp, &cf.attributes);
+        };
+        let named = |m: &merapi_classfile::Member<'_>| {
+            let same = |index: u16, text: &str| {
+                cp.utf8(index)
+                    .is_ok_and(|t| t.as_bytes() == text.as_bytes())
+            };
+            same(m.name_index, name) && descriptor.is_none_or(|d| same(m.descriptor_index, d))
+        };
+        let mut members = cf.methods.iter().chain(cf.fields.iter());
+        let member = members.find(named)?;
+        crate::reader::deprecated_since(cp, &member.attributes)
+    }
+
     pub(crate) fn class_file_signature(&self, class: ClassId) -> Option<String> {
         let bytes = self.class_file_bytes(class)?;
         let cf = merapi_classfile::ClassFile::parse(&bytes).ok()?;

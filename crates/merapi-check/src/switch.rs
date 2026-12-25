@@ -1379,6 +1379,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             return None;
         }
         seen.push((enum_class, sym));
+        if self.syms().ecj {
+            self.ecj_deprecated_constant(enum_class, sym.as_str(), label_at.range);
+        }
         Some(sym)
     }
 
