@@ -570,6 +570,7 @@ fn primitive_patterns_match_javac_with_every_debug_option() {
         "boxed_boolean_grouped.Main",
         "reference_components.Main",
         "constants.Main",
+        "boxed_patterns.Main",
         "nested_components.Main",
     ];
     compare_every_debug_option_on("primitive_patterns", 23..=27, true, &mains);

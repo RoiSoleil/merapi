@@ -674,6 +674,30 @@ impl<'a, 't> Tp<'a, 't> {
                     }
                     test
                 }
+                (_, Type::Primitive(_)) => {
+                    let mut test = exact_true(pos);
+                    if (23..=25).contains(&self.javac) {
+                        let dollar = self.synthetic(
+                            "tmp$".to_string(),
+                            current_ty.clone(),
+                            pos,
+                            VarKind::Local,
+                        );
+                        test = Expr::new(
+                            ExprKind::Let {
+                                stmts: vec![decl(
+                                    dollar,
+                                    Some(local(current, current_ty.clone(), pos)),
+                                    pos,
+                                )],
+                                expr: Box::new(test),
+                            },
+                            bool_ty(),
+                            pos,
+                        );
+                    }
+                    test
+                }
                 _ => {
                     let tested = principal.clone();
                     Expr::new(
@@ -780,6 +804,15 @@ impl<'a, 't> Tp<'a, 't> {
                     pos,
                 );
             }
+        } else if let Type::Primitive(from) = current_ty {
+            value = Expr::new(
+                ExprKind::Box {
+                    expr: Box::new(value),
+                    prim: *from,
+                },
+                self.types.syms.boxed(*from),
+                pos,
+            );
         } else if !self.subtype(current_ty, &target) {
             value = Expr::new(ExprKind::CheckCast(Box::new(value)), target.clone(), pos);
         }
