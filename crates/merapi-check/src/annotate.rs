@@ -676,15 +676,34 @@ impl Attr<'_, '_> {
 
     #[cold]
     fn values_of_missing_annotation(&mut self, a: &ast::Annotation) {
-        for arg in a.args().iter().flat_map(|args| args.syntax().children()) {
+        let args: Vec<SyntaxNode> = a
+            .args()
+            .iter()
+            .flat_map(|args| args.syntax().children())
+            .collect();
+        for arg in &args {
             let value = match arg.kind() {
                 ANNOTATION_PAIR => arg.children().last(),
-                _ => Some(arg),
+                _ => Some(arg.clone()),
             };
+            if args.len() > 1 && arg.kind() != ANNOTATION_PAIR {
+                let at = self.attribute_span(arg);
+                self.error(messages::ANNOTATION_VALUE_MUST_BE_NAME_VALUE, at, &[]);
+            }
             if let Some(value) = value {
                 let _ = self.element_value(&Type::Error, &value);
             }
         }
+    }
+
+    #[cold]
+    fn annotation_of_missing_type(&mut self, a: &ast::Annotation) {
+        if self.syms().ecj {
+            let _ = self.compound(a, None);
+            return;
+        }
+        let _ = self.resolve_annotation_type(a);
+        self.values_of_missing_annotation(a);
     }
 
     pub(crate) fn compound(
@@ -711,6 +730,9 @@ impl Attr<'_, '_> {
                 self.display(&Type::class(e)),
             ];
             self.error(messages::INCOMPATIBLE_TYPES, name_at, &args);
+            if !self.syms().ecj {
+                self.values_of_missing_annotation(a);
+            }
             return None;
         }
         if !self.is_annotation_type(ty) {
@@ -727,6 +749,7 @@ impl Attr<'_, '_> {
                     let args = [shown, named.unwrap_or_else(|| "Annotation".to_string())];
                     self.error(messages::INCOMPATIBLE_TYPES, name_at, &args);
                 }
+                self.values_of_missing_annotation(a);
             }
             return None;
         }
@@ -761,6 +784,9 @@ impl Attr<'_, '_> {
             } else {
                 let at = self.span_of(arg);
                 self.error(messages::ANNOTATION_VALUE_MUST_BE_NAME_VALUE, at, &[]);
+                if !self.syms().ecj {
+                    let _ = self.element_value(&Type::Error, arg);
+                }
                 ok = false;
                 continue;
             };
@@ -1002,6 +1028,14 @@ impl Attr<'_, '_> {
         }
     }
 
+    #[cold]
+    fn created_elements(&mut self, creation: &ast::ArrayCreationExpr, element: &Type) {
+        let initializer = creation.initializer();
+        for value in initializer.iter().flat_map(|i| i.syntax().children()) {
+            let _ = self.element_value(element, &value);
+        }
+    }
+
     pub(crate) fn element_value(&mut self, expected: &Type, node: &SyntaxNode) -> Option<AValue> {
         if let Type::Array(elem) = expected {
             let elems: Vec<SyntaxNode> = match node.kind() {
@@ -1013,6 +1047,9 @@ impl Attr<'_, '_> {
                             None => self.span_of(node),
                         };
                         self.error(messages::NEW_NOT_ALLOWED_IN_ANNOTATION, at, &[]);
+                        if !self.syms().ecj {
+                            self.created_elements(&n, elem);
+                        }
                         return None;
                     }
                     vec![node.clone()]
@@ -1028,7 +1065,11 @@ impl Attr<'_, '_> {
             }
             return ok.then_some(AValue::Array(out));
         }
-        let error_ty = matches!(expected, Type::Error);
+        let error_ty = matches!(expected, Type::Error)
+            || !self.syms().ecj
+                && expected
+                    .class_id()
+                    .is_some_and(|c| crate::enter::is_unresolved_class(self.model(), c));
         if node.kind() == ELEMENT_VALUE_ARRAY {
             if !error_ty {
                 let at = self.span_of(node);
@@ -1046,6 +1087,9 @@ impl Attr<'_, '_> {
             }
             let at = self.span_of(node);
             self.error(messages::ANNOTATION_VALUE_MUST_BE_ANNOTATION, at, &[]);
+            if !self.syms().ecj {
+                let _ = self.element_value(&Type::Error, node);
+            }
             return None;
         }
         if let Some(a) = ast::Annotation::cast(node.clone()) {
@@ -1054,11 +1098,31 @@ impl Attr<'_, '_> {
                 let shown = self.display(expected);
                 self.error(messages::ANNOTATION_NOT_VALID_FOR_TYPE, at, &[shown]);
             }
-            let _ = self.compound(&a, None);
+            self.annotation_of_missing_type(&a);
             return None;
         }
         let expr = ast::Expr::cast(node.clone())?;
-        if !Self::allowed_value_tree(&expr) {
+        if !self.syms().ecj
+            && let ast::Expr::ArrayCreationExpr(n) = &expr
+        {
+            if !error_ty {
+                let at = self.span_of(node);
+                self.error(messages::ANNOTATION_VALUE_NOT_ALLOWABLE_TYPE, at, &[]);
+            }
+            let at = match n.element_type() {
+                Some(t) => self.span_at(start(t.syntax()), t.syntax()),
+                None => self.span_of(node),
+            };
+            self.error(messages::NEW_NOT_ALLOWED_IN_ANNOTATION, at, &[]);
+            self.created_elements(n, &Type::Error);
+            return None;
+        }
+        let this = !self.syms().ecj
+            && matches!(
+                crate::lambda::strip_parens(&expr),
+                ast::Expr::ThisExpr(_) | ast::Expr::SuperExpr(_)
+            );
+        if !this && !Self::allowed_value_tree(&expr) {
             let at = self.attribute_span(node);
             self.error(
                 messages::EXPRESSION_NOT_ALLOWABLE_AS_ANNOTATION_VALUE,
@@ -3665,6 +3729,9 @@ fn valid_element_type(cx: &ClassCx<'_>, t: &Type, top: bool) -> bool {
         Type::Array(e) => top && valid_element_type(cx, e, false),
         Type::Class(c) => {
             if c.class == cx.syms.string || c.class == cx.syms.class {
+                return true;
+            }
+            if !cx.syms.ecj && crate::enter::is_unresolved_class(cx.model, c.class) {
                 return true;
             }
             cx.model

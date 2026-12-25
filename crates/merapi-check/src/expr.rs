@@ -9423,11 +9423,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             && let Some(ast::Expr::Literal(l)) = &operand
         {
             let mut e = self.literal(l, pos);
-            e.constant = e
-                .constant
-                .as_ref()
-                .and_then(|c| constfold::unary(UnaryOp::Neg, c));
-            return e;
+            if self.syms().ecj || e.is_error() || self.numeric_of(&e.ty).is_some() {
+                e.constant = e
+                    .constant
+                    .as_ref()
+                    .and_then(|c| constfold::unary(UnaryOp::Neg, c));
+                return e;
+            }
         }
         match op {
             Some(PLUS2) | Some(MINUS2) => {
