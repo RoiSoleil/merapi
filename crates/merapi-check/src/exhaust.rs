@@ -195,7 +195,14 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let nested = components
                     .iter()
                     .zip(comps.iter())
-                    .map(|(c, t)| self.make_pd(t, &c.pattern))
+                    .map(|(c, t)| match (t, &c.pattern.ty) {
+                        (Type::Primitive(from), Type::Primitive(to))
+                            if self.syms().ecj && crate::types::prim_widens(*from, *to) =>
+                        {
+                            Pd::Binding(t.clone())
+                        }
+                        _ => self.make_pd(t, &c.pattern),
+                    })
                     .collect();
                 Pd::Record {
                     class: *record,
@@ -554,7 +561,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             Pd::Binding(t) => {
                 let s = self.erased(comp);
                 let t = self.erased(t);
-                if !self.syms().ecj && t.is_primitive() && !s.is_primitive() {
+                if t.is_primitive() && !s.is_primitive() {
                     self.syms().unboxed(&s).is_some_and(|from| {
                         self.types()
                             .is_unconditionally_exact(&Type::Primitive(from), &t)

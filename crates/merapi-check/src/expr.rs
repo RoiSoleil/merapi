@@ -8662,22 +8662,25 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::new(ExprKind::Error, bool_ty(), pos);
         }
         if v.ty.is_primitive() || target.is_primitive() {
-            if v.ty.is_primitive() {
-                self.check_preview_primitive(e.syntax());
-            }
-            if target.is_primitive() {
-                self.check_preview_primitive(ty.syntax());
-            }
             let ecj = self.syms().ecj;
-            if ecj && !self.cx.preview {
+            if ecj && !self.ecj_primitive_route(&v.ty, &target) {
+                let at = Span::new(self.cx.file, ecj_instanceof_range(node));
+                let args = [
+                    self.ecj_operand_display(&v.ty, e.syntax()),
+                    self.display(&target),
+                ];
+                self.error(messages::INCOMPATIBLE_TYPES_CONDITIONAL, at, &args);
                 return Expr::new(ExprKind::Error, bool_ty(), pos);
             }
-            let castable = if ecj {
-                self.types().primitive_pattern_castable(&v.ty, &target)
-            } else {
-                self.types().primitive_castable(&v.ty, &target)
-                    && !(target.is_primitive() && crate::types::has_wildcard(&v.ty))
-            };
+            if v.ty.is_primitive() && !ecj {
+                self.check_preview_primitive(e.syntax());
+            }
+            if target.is_primitive() && !ecj {
+                self.check_preview_primitive(ty.syntax());
+            }
+            let castable = ecj
+                || self.types().primitive_castable(&v.ty, &target)
+                    && !(target.is_primitive() && crate::types::has_wildcard(&v.ty));
             if !castable {
                 let at = self.span_of(e.syntax());
                 let shown = self.captured_operand(at, &v.ty);

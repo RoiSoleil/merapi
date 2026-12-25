@@ -550,6 +550,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
                 return SelKind::Error;
             }
+            if self.syms().ecj && !self.cx.preview {
+                if let Some(at) = sel_node.map(|n| self.span_of(n)) {
+                    let shown = self.display(&selector.ty);
+                    self.error(messages::SELECTOR_TYPE_NOT_ALLOWED, at, &[shown]);
+                }
+                return SelKind::Error;
+            }
             if let (Some(n), Some(at)) = (sel_node, sel_at) {
                 self.check_preview_primitive_at(n, at);
             }
@@ -851,7 +858,26 @@ impl<'a, 'c> Attr<'a, 'c> {
                             let bindings = std::mem::take(&mut self.pattern_bindings);
                             let pat_at = self.span_at(start(p.syntax()), p.syntax());
                             let primary = pattern.ty.clone();
-                            if primary.is_primitive() && self.primitive_patterns_removed() {
+                            let mixed = primary.is_primitive() || seltype.is_primitive();
+                            let mut rejected = false;
+                            if self.syms().ecj && (mixed || kind == SelKind::Error) {
+                                if kind != SelKind::Error
+                                    && !matches!(primary, Type::Error)
+                                    && !is_record_pattern(&pattern)
+                                    && !self.ecj_primitive_route(&seltype, &primary)
+                                {
+                                    rejected = true;
+                                    let shown = self.display(&primary);
+                                    if primary.is_primitive() && !self.cx.preview {
+                                        let key =
+                                            crate::ecj_messages::UNEXPECTED_SWITCH_PATTERN_TYPE;
+                                        self.error(key, pat_at, &[shown]);
+                                    } else {
+                                        let args = [self.display(&seltype), shown];
+                                        self.error(messages::INCOMPATIBLE_TYPES, pat_at, &args);
+                                    }
+                                }
+                            } else if primary.is_primitive() && self.primitive_patterns_removed() {
                                 self.class_or_array_required(p.syntax(), &primary);
                             } else if kind != SelKind::Error || !self.primitive_patterns_removed() {
                                 if primary.is_primitive() && primary != seltype {
@@ -881,12 +907,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 guard_expr.as_ref().is_none_or(|g| {
                                     g.constant.as_ref().and_then(Const::as_bool) == Some(true)
                                 }) && !label.guard().is_some_and(|_| guard_expr.is_none());
-                            let erased_pt =
-                                if primary.is_primitive() && self.primitive_patterns_removed() {
-                                    Type::Error
-                                } else {
-                                    self.types().erasure(&primary)
-                                };
+                            let erased_pt = if primary.is_primitive()
+                                && self.primitive_patterns_removed()
+                                || rejected
+                                || self.syms().ecj && kind == SelKind::Error
+                            {
+                                Type::Error
+                            } else {
+                                self.types().erasure(&primary)
+                            };
                             let is_record = matches!(pattern.kind, PatternKind::Record { .. });
                             let unconditional = unguarded
                                 && !is_record
@@ -1021,10 +1050,20 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.check_case_structure(&cases, &label_positions, &case_nodes, has_default);
             self.check_dominance(&cases, &label_positions, &case_nodes, unconditional_label);
         }
+        if self.syms().ecj
+            && self.cx.preview
+            && boolean_switch
+            && has_default
+            && both_booleans(&seen)
+        {
+            let at = Span::new(self.cx.file, crate::unused::trimmed_range(node));
+            self.error(messages::DEFAULT_AND_BOTH_BOOLEAN_VALUES, at, &[]);
+        }
         let unconditional = has_default || has_unconditional || last_pattern_erroneous;
         if last_pattern_erroneous
             && !has_default
             && !has_unconditional
+            && kind != SelKind::Error
             && (expression || pattern_switch)
             && self.cx.sources.options.ecj.active
             && let Some(selector) = &selector_node
@@ -1206,6 +1245,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let failed = self.diags.iter().any(|d| {
             d.severity == merapi_diag::Severity::Error
                 && !d.key.ecj.ends_with("cannot be resolved to a type")
+                && d.key.code != crate::ecj_messages::RECORD_COMPONENT_MISMATCH.code
                 && d.primary.as_ref().is_some_and(|l| {
                     l.span.file == self.cx.file
                         && patterns.iter().any(|p| p.contains_range(l.span.range))
@@ -1458,7 +1498,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             return;
         }
         if seen.iter().any(|known| known.same_value(&c)) {
-            let at = self.span_at(cpos, cnode);
+            let at = match self.syms().ecj {
+                true => self.span_of(e.syntax()),
+                false => self.span_at(cpos, cnode),
+            };
             self.error(messages::DUPLICATE_CASE_LABEL, at, &[]);
             return;
         }
@@ -2089,6 +2132,10 @@ impl<'a, 'c> Attr<'a, 'c> {
         seen.push(c.clone());
         Some(c)
     }
+}
+
+fn is_record_pattern(pattern: &Pattern) -> bool {
+    matches!(pattern.kind, PatternKind::Record { .. })
 }
 
 const EXACT_CONSTANTS_SINCE: u32 = 26;

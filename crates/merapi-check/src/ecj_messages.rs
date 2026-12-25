@@ -698,6 +698,12 @@ pub const NULL_CASE_ONLY_OR_FIRST: MessageKey = ecj(
     "M3203",
     "A null case label has to be either the only expression in a case label or the first expression followed only by a default",
 );
+pub const RECORD_COMPONENT_MISMATCH: MessageKey = ecj(
+    "M3292",
+    "Record component with type {0} is not compatible with type {1}",
+);
+pub const UNEXPECTED_SWITCH_PATTERN_TYPE: MessageKey =
+    ecj("M3293", "Unexpected type {0}, expected class or array type");
 pub const CASE_DEFAULT_ONLY_AS_SECOND: MessageKey = ecj(
     "M3204",
     "A 'default' can occur after 'case' only as a second case label expression and that too only if 'null' precedes  in 'case null, default' ",

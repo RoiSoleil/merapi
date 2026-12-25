@@ -10277,3 +10277,70 @@ interface H2 { <E extends Exception> Object m(Class<E> c) throws E1, E; }
         ],
     );
 }
+
+#[test]
+fn primitive_patterns_without_preview_like_ecj() {
+    exact(
+        "27",
+        r#"class C { record R(int a) { } record B(Integer a) { }
+static int box(int v) { return switch (v) { case Integer i -> 1; default -> 2; }; }
+static int any(char v) { return switch (v) { case Object o -> 1; }; }
+static int prim(Integer v) { return switch (v) { case int i -> 1; default -> 2; }; }
+static int wide(long v) { return switch (v) { case Long l -> 1; default -> 2; }; }
+static boolean test(int v) { return v instanceof Integer i; }
+static boolean type(Object v) { return v instanceof int; }
+static int comp(Object o) { return switch (o) { case R(Integer a) -> 1; case B(int a) -> 2; default -> 3; }; }
+}
+"#,
+        &[
+            (
+                2,
+                50,
+                r#"Integer i"#,
+                r#"Type mismatch: cannot convert from int to Integer"#,
+            ),
+            (
+                3,
+                51,
+                r#"Object o"#,
+                r#"Type mismatch: cannot convert from char to Object"#,
+            ),
+            (
+                4,
+                55,
+                r#"int i"#,
+                r#"Unexpected type int, expected class or array type"#,
+            ),
+            (
+                5,
+                42,
+                r#"v"#,
+                r#"Cannot switch on a value of type long. Only convertible int values, strings or enum variables are permitted"#,
+            ),
+            (
+                6,
+                37,
+                r#"v instanceof Integer i"#,
+                r#"Incompatible conditional operand types int and Integer"#,
+            ),
+            (
+                7,
+                40,
+                r#"v instanceof int"#,
+                r#"Incompatible conditional operand types Object and int"#,
+            ),
+            (
+                8,
+                56,
+                r#"Integer a"#,
+                r#"Record component with type int is not compatible with type Integer"#,
+            ),
+            (
+                8,
+                80,
+                r#"int a"#,
+                r#"Record component with type Integer is not compatible with type int"#,
+            ),
+        ],
+    );
+}

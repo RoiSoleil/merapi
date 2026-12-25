@@ -2759,7 +2759,7 @@ pub const DEFAULT_AND_BOTH_BOOLEAN_VALUES: MessageKey = MessageKey {
     code: "M3291",
     merapi: "switch has both boolean values and a default label",
     javac: "switch has both boolean values and a default label",
-    ecj: "Switch case cannot have both boolean values and default label",
+    ecj: "Switch cannot have both boolean values and a default label",
     raw: "compiler.err.default.and.both.boolean.values",
 };
 

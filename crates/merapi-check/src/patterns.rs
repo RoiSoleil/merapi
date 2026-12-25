@@ -940,7 +940,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         let expr_ty = v.ty.clone();
         let removed = self.primitive_patterns_removed();
         if expr_ty.is_primitive() && !removed {
-            self.check_preview_primitive(e.syntax());
+            if !self.syms().ecj {
+                self.check_preview_primitive(e.syntax());
+            }
         } else if !v.is_error() && !expr_ty.is_reference() {
             let at = self.span_of(e.syntax());
             let shown = self.display(&expr_ty);
@@ -995,6 +997,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         let castable = if !self.syms().ecj && (expr_ty.is_primitive() || target.is_primitive()) {
             self.types().primitive_castable(&expr_ty, &target)
                 && !(target.is_primitive() && crate::types::has_wildcard(&expr_ty))
+        } else if expr_ty.is_primitive() || target.is_primitive() {
+            self.ecj_primitive_route(&expr_ty, &target)
         } else {
             self.types().is_castable(&expr_ty, &target)
         };
@@ -1151,7 +1155,31 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     pub(crate) fn primitive_patterns_removed(&self) -> bool {
         let options = &self.cx.sources.options;
-        options.javac >= 28 || !options.ecj.active && options.javac < PRIMITIVE_PATTERNS_SINCE
+        !options.ecj.active && (options.javac >= 28 || options.javac < PRIMITIVE_PATTERNS_SINCE)
+    }
+
+    pub(crate) fn ecj_primitive_route(&self, expr: &Type, patt: &Type) -> bool {
+        if !self.cx.preview {
+            return false;
+        }
+        self.cx.uses_preview.set(true);
+        let boolean = |p: &PrimitiveType| *p == PrimitiveType::Boolean;
+        match (expr, patt) {
+            (Type::Null, _) => true,
+            (Type::Primitive(from), Type::Primitive(to)) => boolean(from) == boolean(to),
+            (Type::Primitive(from), _) => self.types().is_subtype(&self.syms().boxed(*from), patt),
+            (_, Type::Primitive(to)) => {
+                let erased = self.types().erasure(expr);
+                match self.syms().unboxed(&erased) {
+                    Some(from) => crate::types::prim_widens(from, *to),
+                    None => {
+                        let boxed = self.types().erasure(&self.syms().boxed(*to));
+                        self.types().is_subtype(&boxed, &erased)
+                    }
+                }
+            }
+            _ => true,
+        }
     }
 
     fn castable_primitive(&mut self, at: Span, expr_ty: &Type, patt_ty: &Type) -> bool {
@@ -1254,7 +1282,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                 };
                 if ty.is_primitive()
                     && !self.primitive_patterns_removed()
-                    && (top || self.syms().ecj && ty != *target && !matches!(target, Type::Error))
+                    && top
+                    && !self.syms().ecj
                 {
                     self.check_preview_primitive(node);
                 }
@@ -1404,25 +1433,26 @@ impl<'a, 'c> Attr<'a, 'c> {
                 && !matches!(cty, Type::Error)
             {
                 let pat_at = self.span_at(start(np.syntax()), np.syntax());
-                if p.ty.is_primitive() || cty.is_primitive() {
-                    if !self.syms().ecj {
-                        if self.types().primitive_castable(&cty, &p.ty) {
-                            self.castable_primitive(pat_at, &cty, &p.ty);
-                        } else {
-                            let args = [self.display(&cty), self.display(&p.ty)];
-                            self.error(messages::INCOMPATIBLE_TYPES, pat_at, &args);
-                        }
-                    } else if !(p.ty.is_primitive() && cty.is_primitive() && p.ty == cty) {
-                        if self.types().is_castable_conv(&cty, &p.ty) == Conversion::No {
-                            let args = [self.display(&cty), self.display(&p.ty)];
-                            self.error(messages::INCOMPATIBLE_TYPES, pat_at, &args);
-                        } else if self.primitive_patterns_removed() {
-                            let args = [self.display(&cty), self.display(&p.ty)];
-                            self.error(messages::PATTERN_NOT_APPLICABLE, pat_at, &args);
-                        }
+                let primitive = p.ty.is_primitive() || cty.is_primitive();
+                if self.syms().ecj {
+                    let applicable = match primitive {
+                        true => p.ty == cty || self.ecj_primitive_route(&cty, &p.ty),
+                        false => self.types().is_castable_conv(&cty, &p.ty) != Conversion::No,
+                    };
+                    if !applicable {
+                        let args = [self.display(&cty), self.display(&p.ty)];
+                        let key = crate::ecj_messages::RECORD_COMPONENT_MISMATCH;
+                        self.error(key, pat_at, &args);
+                    } else if !primitive {
+                        self.castable_pattern_from(pat_at, &cty, &p.ty, false);
                     }
-                } else {
+                } else if !primitive {
                     self.castable_pattern_from(pat_at, &cty, &p.ty, false);
+                } else if self.types().primitive_castable(&cty, &p.ty) {
+                    self.castable_primitive(pat_at, &cty, &p.ty);
+                } else {
+                    let args = [self.display(&cty), self.display(&p.ty)];
+                    self.error(messages::INCOMPATIBLE_TYPES, pat_at, &args);
                 }
             }
             let shown = match (
