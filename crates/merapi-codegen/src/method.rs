@@ -3541,6 +3541,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 to: converted.map_or(*p, |c| c.to),
             });
         }
+        if let Some(kept) = self.pruned_branch(cond, then, otherwise) {
+            return self.gen_result(kept, converted);
+        }
         self.stat_begin(cond.pos);
         let c = self.lowered_cond(cond, then, otherwise);
         let else_chain = self.jump_false(&c);
@@ -3551,14 +3554,14 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         };
         if !c.is_false() {
             self.resolve(c.true_jumps);
-            self.stat_begin(then.pos);
+            self.stat_begin(self.kept_pos(then));
             self.gen_result(then, converted);
             self.force_stack_top(&vt);
             then_exit = self.branch(Opcode::Goto);
         }
         if !else_chain.is_empty() {
             self.resolve(else_chain);
-            self.stat_begin(otherwise.pos);
+            self.stat_begin(self.kept_pos(otherwise));
             self.gen_result(otherwise, converted);
             self.force_stack_top(&vt);
         }
@@ -3627,6 +3630,59 @@ impl<'a, 'u> MethodGen<'a, 'u> {
             }
             None => self.convert(from, to),
         }
+    }
+
+    fn pruned_branch<'e>(
+        &self,
+        cond: &Expr,
+        then: &'e Expr,
+        otherwise: &'e Expr,
+    ) -> Option<&'e Expr> {
+        let (kept, dropped) = match cond.constant.as_ref().and_then(Const::as_bool)? {
+            true => (then, otherwise),
+            false => (otherwise, then),
+        };
+        (!self.opts.ecj && self.refs.prunes_expr(cond, dropped)).then_some(kept)
+    }
+
+    fn kept_pos(&self, e: &Expr) -> TextSize {
+        match &e.kind {
+            ExprKind::Conditional {
+                cond,
+                then,
+                otherwise,
+            } => self
+                .pruned_branch(cond, then, otherwise)
+                .map_or(e.pos, |kept| self.kept_pos(kept)),
+            _ => e.pos,
+        }
+    }
+
+    fn flatten_concat(&self, parts: &'u [Expr]) -> Vec<&'u Expr> {
+        let mut flat = Vec::with_capacity(parts.len());
+        for part in parts {
+            let mut inner = part;
+            while let ExprKind::Conditional {
+                cond,
+                then,
+                otherwise,
+            } = &inner.kind
+                && inner.constant.is_none()
+                && let Some(kept) = self.pruned_branch(cond, then, otherwise)
+                && kept.ty == inner.ty
+            {
+                inner = kept;
+            }
+            match &inner.kind {
+                ExprKind::StringConcat(nested)
+                    if inner.constant.is_none() && !std::ptr::eq(inner, part) =>
+                {
+                    flat.extend(self.flatten_concat(nested));
+                }
+                _ => flat.push(part),
+            }
+        }
+        flat
     }
 
     fn lowers_to_cast(&self, cond: &Expr, then: &Expr, otherwise: &Expr) -> bool {
@@ -4115,7 +4171,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
     }
 
     fn append_all(&mut self, parts: &'u [Expr]) {
-        for p in parts {
+        for p in self.flatten_concat(parts) {
             self.gen_expr(p);
             self.append(&p.ty);
         }
@@ -4145,7 +4201,7 @@ impl<'a, 'u> MethodGen<'a, 'u> {
         for arg in first_on_stack
             .into_iter()
             .map(ConcatArg::Stack)
-            .chain(parts.iter().map(ConcatArg::Expr))
+            .chain(self.flatten_concat(parts).into_iter().map(ConcatArg::Expr))
         {
             let need = if is_wide(arg.ty()) { 2 } else { 1 };
             if slots + need >= MAX_INDY_CONCAT_ARG_SLOTS {

@@ -1942,9 +1942,17 @@ impl Rewriter<'_> {
             | ExprKind::Not(a)
             | ExprKind::Convert { expr: a, .. }
             | ExprKind::Box { expr: a, .. }
-            | ExprKind::Unbox { expr: a, .. }
             | ExprKind::InstanceOf { expr: a, .. }
             | ExprKind::NullCheck(a) => self.expr(ctx, a),
+            ExprKind::Unbox { expr: a, .. } => {
+                let boxed = a.ty.clone();
+                self.expr(ctx, a);
+                if matches!(a.ty, Type::Null) && !matches!(boxed, Type::Null) {
+                    let pos = a.pos;
+                    let null = std::mem::replace(&mut **a, Expr::error(pos));
+                    **a = Expr::new(ExprKind::CheckCast(Box::new(null)), boxed, pos);
+                }
+            }
             ExprKind::CheckCast(a) => {
                 let update = e.literal && crate::access::updates_in_place(a);
                 self.expr(ctx, a);
@@ -2065,11 +2073,7 @@ impl Rewriter<'_> {
                 {
                     e.ty = Type::Null;
                 } else if (skip_then || skip_else) && foldable {
-                    e.constant = if skip_then {
-                        otherwise.constant.clone()
-                    } else {
-                        then.constant.clone()
-                    };
+                    e.constant = coerced_constant(if skip_then { otherwise } else { then });
                 }
             }
             ExprKind::Lambda(l) => {
@@ -2214,6 +2218,16 @@ impl Rewriter<'_> {
 }
 
 type CtorParams = Vec<(usize, Option<LocalId>, Vec<(u32, LocalId, LocalId)>)>;
+
+fn coerced_constant(e: &Expr) -> Option<Const> {
+    match (&e.constant, &e.kind) {
+        (Some(value), _) => Some(value.clone()),
+        (None, ExprKind::Convert { expr, to, .. }) if e.literal => {
+            crate::constfold::convert(expr.constant.as_ref()?, *to)
+        }
+        _ => None,
+    }
+}
 
 pub fn is_super_call(s: &Stmt) -> bool {
     match &s.kind {

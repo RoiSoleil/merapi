@@ -519,7 +519,11 @@ fn folded_final_variables_match_javac_without_debug_variables() {
 
 #[test]
 fn generated_code_matches_javac_with_every_debug_option() {
-    let mains = ["merged_lambdas.Main", "true_asserts.Main"];
+    let mains = [
+        "merged_lambdas.Main",
+        "true_asserts.Main",
+        "kept_branches.Main",
+    ];
     compare_every_debug_option("generated_code", 21, &mains);
 }
 
