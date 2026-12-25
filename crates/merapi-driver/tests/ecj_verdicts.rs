@@ -10956,3 +10956,50 @@ class C<ZC extends Comparable<ZC>, A, R extends Itf> {
         ],
     );
 }
+
+#[test]
+fn exceptions_of_references_to_merged_methods_like_ecj() {
+    exact(
+        "25",
+        r#"import java.io.*;
+import java.util.*;
+import java.util.function.*;
+
+class Unchecked extends RuntimeException { }
+interface Named { void writeObject(String n, Object o) throws Unchecked; }
+interface Plain { void writeObject(Object o) throws Unchecked; Object readObject() throws Unchecked; }
+interface Both extends Named, Plain, ObjectOutput, ObjectInput { }
+interface Reversed extends ObjectOutput, ObjectInput, Plain, Named { }
+class Main {
+    void a(Both w, List<Object> l) { l.forEach(w::writeObject); Supplier<Object> s = w::readObject; Function<Both, Object> f = Both::readObject; }
+    void b(Reversed w, List<Object> l) { l.forEach(w::writeObject); Supplier<Object> s = w::readObject; }
+    <Z extends Plain & ObjectOutput> void c(Z w, List<Object> l) { l.forEach(w::writeObject); }
+    void d(Both w, Optional<Object> o) { o.map(x -> 1).ifPresent(w::writeObject); Object r = o.orElseGet(w::readObject); }
+    void e(ObjectOutput w, List<Object> l) { l.forEach(w::writeObject); }
+}
+class E1 extends Exception { }
+class E2 extends Exception { }
+interface A { void m() throws E1; }
+interface B { void m() throws E2; }
+interface C1 extends A, B { }
+interface Fx<F extends Exception> { void r() throws F; }
+class T {
+    static <F extends Exception> void ex(Fx<F> f) throws F { }
+    void a(C1 c) { ex(c::m); }
+    void b(C1 c) { try { ex(c::m); } catch (E1 e) { } }
+    void c(C1 c) { Runnable r = c::m; }
+    void d(A c) { Runnable r = c::m; }
+}
+"#,
+        &[
+            (
+                15,
+                52,
+                r#"w::writeObject"#,
+                r#"Unhandled exception type IOException"#,
+            ),
+            (25, 16, r#"ex(c::m)"#, r#"Unhandled exception type E1"#),
+            (28, 28, r#"c::m"#, r#"Unhandled exception type E1"#),
+        ],
+    );
+}

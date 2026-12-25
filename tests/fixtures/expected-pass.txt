@@ -239,6 +239,7 @@ basic/max-locals-parity
 basic/member-type-package-chain
 basic/member-type-via-type-variable
 basic/merged-abstract-return-types
+basic/merged-abstract-thrown-references
 basic/merged-abstract-thrown-types
 basic/merged-raw-return-types
 basic/method-reference-null-checks
@@ -1039,6 +1040,7 @@ errors/member-class-modifiers
 errors/member-type-package-chain
 errors/merged-abstract-return-types
 errors/merged-abstract-thrown
+errors/merged-abstract-thrown-references
 errors/merged-abstract-thrown-types
 errors/merged-descriptor-throws
 errors/merged-generic-thrown-types

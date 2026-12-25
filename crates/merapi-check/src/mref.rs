@@ -2027,6 +2027,42 @@ impl<'a, 'c> Attr<'a, 'c> {
         target: Target<'_>,
         pos: TextSize,
     ) -> Option<Result<Instantiation<'static>, MethodCheckError>> {
+        let mut r = self.mref_instantiate_selected(l, targs, target, pos);
+        if let Some(Ok(Instantiation::Done(i))) = &mut r
+            && !i.method_type.throws.is_empty()
+            && let Some(m) = l.method
+            && let Some(throws) = self.merged_thrown(&l.site, m, pos)
+        {
+            i.method_type.throws = throws;
+        }
+        r
+    }
+
+    fn merged_thrown(&self, site: &Type, m: MethodId, pos: TextSize) -> Option<Box<[Type]>> {
+        let info = self.model().method(m)?;
+        if !info.flags.contains(Flags::ABSTRACT) || !info.type_params.is_empty() {
+            return None;
+        }
+        let class = self.site_class(site)?;
+        let class = if self.types().is_subclass(class, m.class) {
+            class
+        } else {
+            m.class
+        };
+        let name = info.name.as_str();
+        let (cands, _, _) =
+            self.method_candidates_at_shared(pos, CAPTURE_SITE, site, class, name, None);
+        let found = cands.iter().find(|c| c.method == Some(m))?;
+        Some(found.thrown.clone())
+    }
+
+    fn mref_instantiate_selected(
+        &self,
+        l: &Lookup,
+        targs: Option<&[Type]>,
+        target: Target<'_>,
+        pos: TextSize,
+    ) -> Option<Result<Instantiation<'static>, MethodCheckError>> {
         let mt = self.types().mt?;
         let formals: Vec<Type> = match (l.method, l.diamond) {
             (Some(m), false) => mt
@@ -4687,6 +4723,12 @@ impl<'d> DeferredArg<'d> for MethodRefArg<'_, '_> {
                 self.env
                     .site_capture(TextSize::from(self.pos()), CAPTURE_SITE, self.qual.ty());
             let thrown = cx.types.method_type(&site, m).throws.clone();
+            let pos = TextSize::from(self.pos());
+            let merged = match self.env.syms().ecj || thrown.is_empty() {
+                true => None,
+                false => self.env.merged_thrown(self.qual.ty(), m, pos),
+            };
+            let thrown = merged.unwrap_or(thrown);
             self.ex_constraints(cx, &thrown, &desc);
             return Ok(());
         }
@@ -4703,12 +4745,15 @@ impl<'d> DeferredArg<'d> for MethodRefArg<'_, '_> {
             Kind::ArrayCtor | Kind::ArrayClone => None,
             _ => {
                 let target = if void { Target::None } else { Target::AnyPoly };
-                match env.mref_instantiate(
-                    &lookup,
-                    self.targs.as_deref(),
-                    target,
-                    TextSize::from(self.pos()),
-                ) {
+                let pos = TextSize::from(self.pos());
+                let targs = self.targs.as_deref();
+                let found = if env.syms().ecj {
+                    env.mref_instantiate_selected(&lookup, targs, target, pos)
+                        .and_then(Result::ok)
+                } else {
+                    env.mref_instantiate(&lookup, targs, target, pos)
+                };
+                match found {
                     None if !void => return Err(self.fail("")),
                     i => i,
                 }
