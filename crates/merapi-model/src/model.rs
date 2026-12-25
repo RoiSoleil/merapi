@@ -259,6 +259,7 @@ pub struct Model {
     unresolvable_sources: FxHashSet<Symbol>,
     bad_sources: parking_lot::RwLock<FxHashMap<(ModuleId, Symbol), PathBuf>>,
     has_bad_sources: std::sync::atomic::AtomicBool,
+    enum_citations: parking_lot::Mutex<FxHashMap<Symbol, bool>>,
     classfile_lint: std::sync::atomic::AtomicU8,
     read_phase: std::sync::atomic::AtomicU64,
     max_class_major: std::sync::atomic::AtomicU16,
@@ -392,6 +393,47 @@ fn split_package(internal: &str) -> &str {
     internal.rfind('/').map_or("", |slash| &internal[..slash])
 }
 
+fn cites_enum(bytes: &[u8], class: &[u8]) -> bool {
+    let short =
+        |at: usize| Some(usize::from(*bytes.get(at)?) << 8 | usize::from(*bytes.get(at + 1)?));
+    let mut cited = Vec::new();
+    let mut at = 10;
+    let mut index = 1;
+    let Some(count) = short(8) else {
+        return false;
+    };
+    while index < count {
+        let Some(&tag) = bytes.get(at) else {
+            return true;
+        };
+        let size = match tag {
+            1 => {
+                let Some(length) = short(at + 1) else {
+                    return true;
+                };
+                let text = bytes.get(at + 3..at + 3 + length).unwrap_or(&[]);
+                let rest = text.strip_prefix(class).and_then(|r| r.first());
+                if matches!(rest, Some(b';' | b'$')) {
+                    let [high, low] = (index as u16).to_be_bytes();
+                    cited.push([b'e', high, low]);
+                }
+                3 + length
+            }
+            7 | 8 | 16 | 19 | 20 => 3,
+            15 => 4,
+            5 | 6 => {
+                index += 1;
+                9
+            }
+            _ => 5,
+        };
+        at += size;
+        index += 1;
+    }
+    let rest = bytes.get(at..).unwrap_or(&[]);
+    !cited.is_empty() && rest.windows(3).any(|w| cited.iter().any(|c| c == w))
+}
+
 impl Model {
     pub fn close_class_path(&mut self) {
         self.class_path = Vec::new();
@@ -518,6 +560,7 @@ impl Model {
             unresolvable_sources: FxHashSet::default(),
             bad_sources: parking_lot::RwLock::new(FxHashMap::default()),
             has_bad_sources: std::sync::atomic::AtomicBool::new(false),
+            enum_citations: parking_lot::Mutex::new(FxHashMap::default()),
             classfile_lint: std::sync::atomic::AtomicU8::new(0),
             read_phase: std::sync::atomic::AtomicU64::new(0),
             max_class_major: std::sync::atomic::AtomicU16::new(0),
@@ -3596,6 +3639,20 @@ impl Model {
             Some(source) => source,
             None => entry.located.get_or_init(|| self.locate(entry)),
         }
+    }
+
+    pub fn may_be_annotation_enum(&self, class: ClassId) -> bool {
+        let name = self.class_name(class).as_str();
+        let base = name.rfind('/').map_or(0, |i| i + 1);
+        let end = name[base..].find('$').filter(|&i| i > 0);
+        let outer = Symbol::intern(end.map_or(name, |i| &name[..base + i]));
+        let mut known = self.enum_citations.lock();
+        *known.entry(outer).or_insert_with(|| {
+            let descriptor = format!("L{}", outer.as_str());
+            let platform = |e: &&Entry| !e.path().ends_with("ct.sym");
+            let mut entries = self.class_path.iter().filter(platform);
+            entries.any(|e| e.any_class(&|bytes| cites_enum(bytes, descriptor.as_bytes())))
+        })
     }
 
     pub fn class_available(&self, module: ModuleId, internal: &str) -> bool {

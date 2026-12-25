@@ -9,7 +9,7 @@ use merapi_model::{
 
 use crate::generics::{Conversion, TypeOps};
 use merapi_span::{Span, Symbol, TextSize};
-use merapi_syntax::SyntaxKind::{ASSIGN_EXPR, EQ, PAREN_EXPR};
+use merapi_syntax::SyntaxKind::{ASSIGN_EXPR, EQ, FIELD_ACCESS, METHOD_CALL, PAREN_EXPR};
 use merapi_syntax::SyntaxNode;
 use merapi_syntax::SyntaxToken;
 use merapi_syntax::ast;
@@ -837,6 +837,22 @@ impl Attr<'_, '_> {
         None
     }
 
+    fn read_as_value(&self, at: Span) -> bool {
+        let root = self.cx.sources.root(self.cx.scope.file_index);
+        let found = root.syntax().covering_element(at.range);
+        let inside = |n: &SyntaxNode| {
+            let first = n.first_child();
+            first.is_some_and(|f| f.text_range().contains_range(at.range))
+        };
+        let selected = |n: SyntaxNode| {
+            matches!(n.kind(), ASSIGN_EXPR | FIELD_ACCESS | METHOD_CALL)
+                && n.text_range() != at.range
+                && inside(&n)
+        };
+        let mut outer = found.ancestors().filter(|n| n.text_range() != at.range);
+        !outer.find(|n| n.kind() != PAREN_EXPR).is_some_and(selected)
+    }
+
     pub(crate) fn call_receiver_qualifier(&mut self, r: &ast::Expr) -> Resolved {
         let prev = self.ecj_undefined_name;
         self.ecj_undefined_name = match r {
@@ -1215,6 +1231,13 @@ impl Attr<'_, '_> {
             descriptor,
             owner_is_interface,
         };
+        if !self.syms().ecj
+            && field.class != self.cx.class
+            && let Some(class) = self.missing_value_class(&declared)
+            && self.read_as_value(whole_at)
+        {
+            return self.missing_result(class, at);
+        }
         let constant = self.field_constant(field, &declared);
         let this_type = self.cx.this_type.clone();
         let named = match &receiver {

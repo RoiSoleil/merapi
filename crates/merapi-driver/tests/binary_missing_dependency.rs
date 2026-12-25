@@ -377,3 +377,163 @@ fn arrays_of_missing_classes_are_reported_like_ecj() {
         assert_eq!(text.contains("missing type Dep"), !accepted, "{text}");
     }
 }
+
+const VALUES_OF_MISSING_CLASSES: &[&str] = &[
+    "b.one();",
+    "raw.one();",
+    "Object o = b.one();",
+    "var v = b.one();",
+    "b.all();",
+    "Object o = b.all().get(0);",
+    "b.all().size();",
+    "b.map().get(\"a\");",
+    "Object o = b.field;",
+    "Object o = raw.field;",
+    "Object o = b.list;",
+    "Object o = Buf.shared;",
+    "b.count = b.count + 1;",
+    "Object o = b.field.other;",
+    "Object o = b.one().other;",
+    "Buf.fail();",
+    "try { Buf.fail(); } catch (Exception e) { }",
+    "raw.a(rl);",
+    "raw.d(\"a\");",
+    "raw.o(\"a\");",
+    "raw.put(null);",
+    "raw.in((Class) null);",
+    "for (Object o : raw.all()) { }",
+    "Runnable r = () -> b.one();",
+    "java.util.function.Supplier<Object> s = () -> b.one();",
+    "String.valueOf(b.one());",
+];
+
+#[test]
+fn values_of_missing_classes_match_javac() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    write(
+        root,
+        "old/lib/Buf.java",
+        r#"package lib; import java.util.*; import java.util.function.*;
+public class Buf<T> {
+public Gone field; public Gone[] array; public List<Gone> list; public static Gone shared; public int count;
+public Gone one() { return null; } public Gone[] many() { return null; } public List<Gone> all() { return null; } public Map<String, ? extends Gone> map() { return null; }
+public static void fail() throws GoneEx {} public void set(Gone g) {} public void put(List<Gone> g) {} public void in(Class<? extends Gone> g) {}
+public void a(List<Gone> l) {} public void d(List<Supplier<Gone>> l) {} public void d(String s) {} public void o(Object o) {} public void o(List<Supplier<T>> o) {}
+}"#,
+    );
+    write(
+        root,
+        "old/lib/Gone.java",
+        "package lib; public class Gone { public int size() { return 0; } }",
+    );
+    write(
+        root,
+        "old/lib/GoneEx.java",
+        "package lib; public class GoneEx extends Exception {}",
+    );
+    let sources = [
+        "old/lib/Buf.java",
+        "old/lib/Gone.java",
+        "old/lib/GoneEx.java",
+    ];
+    let library = run(
+        javac(&jdk).args(["-nowarn", "-d", "lib"]).args(sources),
+        root,
+    );
+    assert!(library.status.success(), "{}", stderr(&library));
+    for missing in ["Gone", "GoneEx"] {
+        std::fs::remove_file(root.join(format!("lib/lib/{missing}.class"))).unwrap();
+    }
+    let options = ["-XDrawDiagnostics", "-proc:none", "-cp", "lib", "-d", "out"];
+    let errors = |output: &Output| -> Vec<String> {
+        let text = stderr(output);
+        let lines = text
+            .lines()
+            .filter(|l| l.contains("compiler.err") || l.starts_with("error"));
+        lines.map(str::to_string).collect()
+    };
+    for (i, body) in VALUES_OF_MISSING_CLASSES.iter().enumerate() {
+        let name = format!("src/Q{i}.java");
+        let text = format!(
+            "import lib.*;\nclass Q{i} {{ static void t(Buf raw, Buf<String> b, java.util.List rl) throws Exception {{ {body} }} }}\n"
+        );
+        write(root, &name, &text);
+        let expected = run(javac(&jdk).args(options).arg(&name), root);
+        let actual = run(merapi(&jdk).args(options).arg(&name), root);
+        assert_eq!(errors(&actual), errors(&expected), "{body}");
+        assert_eq!(actual.status.success(), expected.status.success(), "{body}");
+    }
+}
+
+#[test]
+fn missing_enums_of_annotations_are_not_required() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    let library = [
+        ("opt/Mode", "package opt; public enum Mode { X }"),
+        ("opt/Used", "package opt; public enum Used { X }"),
+        ("opt/Free", "package opt; public enum Free { X }"),
+        (
+            "opt/Out",
+            "package opt; public class Out { public enum In { X } }",
+        ),
+        (
+            "lib/Def",
+            "package lib; public @interface Def { opt.Mode mode() default opt.Mode.X; }",
+        ),
+        (
+            "lib/Req",
+            "package lib; public @interface Req { opt.Used mode(); opt.Out.In[] in() default {}; }",
+        ),
+        (
+            "lib/On",
+            "package lib; public class On { static class N { @Req(mode = opt.Used.X, in = opt.Out.In.X) int i; } public opt.Used used() { return null; } public opt.Out.In in() { return null; } }",
+        ),
+        (
+            "lib/Plain",
+            "package lib; public class Plain { public opt.Mode mode() { return null; } public opt.Free free() { return null; } public opt.Free field; }",
+        ),
+    ];
+    let mut sources = Vec::new();
+    for (name, text) in library {
+        write(root, &format!("old/{name}.java"), text);
+        sources.push(format!("old/{name}.java"));
+    }
+    let compiled = run(javac(&jdk).args(["-d", "lib"]).args(&sources), root);
+    assert!(compiled.status.success(), "{}", stderr(&compiled));
+    std::fs::remove_dir_all(root.join("lib/opt")).unwrap();
+    for (i, (body, accepted)) in [
+        ("void m(lib.Def d) { d.mode(); }", true),
+        (
+            "void m(lib.Def d, lib.Plain p) { Object o = p.mode(); }",
+            true,
+        ),
+        ("void m(lib.On o) { o.used(); }", true),
+        ("void m(lib.On o) { o.in(); }", true),
+        ("void m(lib.Plain p) { p.free(); }", false),
+        ("void m(lib.Plain p) { Object o = p.field; }", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = format!("src/Q{i}.java");
+        write(root, &name, &format!("class Q{i} {{ {body} }}"));
+        let options = ["-proc:none", "-cp", "lib", "-d", "out"];
+        let actual = run(merapi(&jdk).args(options).arg(&name), root);
+        let text = stderr(&actual);
+        assert_eq!(actual.status.success(), accepted, "{body}: {text}");
+        if !accepted {
+            let expected = run(javac(&jdk).args(options).arg(&name), root);
+            assert_eq!(text, stderr(&expected), "{body}");
+        }
+    }
+}

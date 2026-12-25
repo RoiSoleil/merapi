@@ -14747,6 +14747,13 @@ pub(crate) fn missing_class(model: &Model, t: &Type) -> Option<ClassId> {
     found.first().copied()
 }
 
+pub(crate) fn missing_top_class(model: &Model, t: &Type) -> Option<ClassId> {
+    match t {
+        Type::Class(c) => is_unresolved_class(model, c.class).then_some(c.class),
+        _ => None,
+    }
+}
+
 pub(crate) fn missing_class_file(model: &Model, class: ClassId, at: Span) -> Diagnostic {
     let name = model.class_name(class);
     let module = model.class_module(class);

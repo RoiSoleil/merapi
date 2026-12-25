@@ -727,6 +727,22 @@ fn open_handle(_path: &Path) -> Option<(File, Metadata)> {
     None
 }
 
+fn any_class_below(dir: &Path, test: &dyn Fn(&[u8]) -> bool) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|e| {
+        let path = e.path();
+        match e.file_type() {
+            Ok(t) if t.is_dir() => any_class_below(&path, test),
+            _ if path.extension().is_some_and(|x| x == "class") => {
+                std::fs::read(&path).is_ok_and(|bytes| test(&bytes))
+            }
+            _ => false,
+        }
+    })
+}
+
 impl Entry {
     pub(crate) fn open(path: &Path, release: Option<u32>) -> Result<Option<Entry>> {
         let handle = open_handle(path);
@@ -864,6 +880,17 @@ impl Entry {
                 .get(package)
                 .map(|c| c.iter().map(|n| n.to_string()).collect())
                 .unwrap_or_default(),
+        }
+    }
+
+    pub(crate) fn any_class(&self, test: &dyn Fn(&[u8]) -> bool) -> bool {
+        match self {
+            Entry::Directory(dir) => any_class_below(dir.path(), test),
+            Entry::Jar(jar) => {
+                let names = jar.index.offsets.keys().map(|n| &**n);
+                let mut names = names.chain(jar.index.versioned.keys().map(|n| &**n));
+                names.any(|n| self.read(n).ok().flatten().is_some_and(|b| test(&b)))
+            }
         }
     }
 

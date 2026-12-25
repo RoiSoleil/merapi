@@ -2317,6 +2317,27 @@ impl<'a, 'c> Attr<'a, 'c> {
         out
     }
 
+    #[inline]
+    pub(crate) fn missing_value_class(&self, t: &Type) -> Option<ClassId> {
+        let syms = self.syms();
+        match t {
+            Type::Class(c) if c.class == syms.string || c.class == syms.object => return None,
+            Type::Class(_) => {}
+            _ => return None,
+        }
+        let found = crate::enter::missing_top_class(self.model(), t);
+        found.filter(|&c| {
+            !self.cx.sources.is_unresolved_name(c) && !self.model().may_be_annotation_enum(c)
+        })
+    }
+
+    #[cold]
+    pub(crate) fn missing_result(&mut self, class: ClassId, at: Span) -> Expr {
+        let d = crate::enter::missing_class_file(self.model(), class, at);
+        self.diags.push(d);
+        Expr::error(at.range.start())
+    }
+
     fn lambda_parameter_call(receiver: &ast::Expr) -> Option<SyntaxNode> {
         let ast::Expr::NameExpr(name) = crate::lambda::strip_parens(receiver) else {
             return None;
@@ -3779,6 +3800,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             (cand, phase, args, Some(arg_unchecked))
         };
+        if !ecj_active
+            && cand.owner != self.cx.class
+            && let Some(class) = self.missing_value_class(&cand.ret)
+        {
+            let at = self.span_at(pos, node);
+            return self.missing_result(class, at);
+        }
         let decl_missing = if self.cx.sources.options.ecj.active {
             self.ecj_decl_missing_info(
                 &cand,

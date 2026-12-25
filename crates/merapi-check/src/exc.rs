@@ -125,6 +125,13 @@ impl<'u, 't> Exc<'u, 't> {
     }
 
     fn mark_thrown(&mut self, pos: TextSize, ty: &Type, kind: Kind) {
+        let model = self.types.model;
+        if let Some(class) = crate::enter::missing_top_class(model, ty) {
+            let at = Span::new(self.file, TextRange::empty(pos));
+            let d = crate::enter::missing_class_file(model, class, at);
+            self.diagnostics.push(d);
+            return;
+        }
         if self.is_unchecked(ty) || !self.sub(ty, &Type::class(self.types.syms.throwable)) {
             return;
         }
