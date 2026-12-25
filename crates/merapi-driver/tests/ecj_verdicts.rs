@@ -11758,3 +11758,55 @@ boolean x130 = y instanceof java.lang.constant.Constable;
         ],
     );
 }
+
+#[test]
+fn colliding_interfaces_in_casts_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*;
+class C { void t(Object l, List<String> s) { Object a = (ArrayList<String> & Iterable<Integer>) l; Object b = (Iterable<Integer> & Collection<String>) l; Object c = (ArrayList<String> & Collection<String>) l; Object d = (ArrayList<String> & Runnable & Iterable<Integer>) s; Object e = (Comparable<String> & Comparable<Integer>) l; } }
+"#,
+        &[
+            (
+                2,
+                58,
+                r#"ArrayList<String> & Iterable<Integer>"#,
+                r#"The interface Iterable cannot be implemented more than once with different arguments: Iterable<String> and Iterable<Integer>"#,
+            ),
+            (
+                2,
+                112,
+                r#"Iterable<Integer> & Collection<String>"#,
+                r#"The interface Iterable cannot be implemented more than once with different arguments: Iterable<String> and Iterable<Integer>"#,
+            ),
+            (
+                2,
+                222,
+                r#"ArrayList<String> & Runnable & Iterable<Integer>"#,
+                r#"The interface Iterable cannot be implemented more than once with different arguments: Iterable<String> and Iterable<Integer>"#,
+            ),
+            (
+                2,
+                287,
+                r#"Comparable<String> & Comparable<Integer>"#,
+                r#"The interface Comparable cannot be implemented more than once with different arguments: Comparable<String> and Comparable<Integer>"#,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn primitive_types_after_the_first_cast_bound_like_ecj() {
+    exact(
+        "25",
+        r#"interface A1 {}
+class C { void t(Object v) { Object b3 = (A1 & int) v; } }
+"#,
+        &[(
+            2,
+            46,
+            r#"& int"#,
+            r#"Syntax error on token(s), misplaced construct(s)"#,
+        )],
+    );
+}
