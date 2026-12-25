@@ -7578,3 +7578,33 @@ interface ZC extends I0, I1, I2 {} static void u(ZC c){ c.g("a").toString(); }
         )],
     );
 }
+
+#[test]
+fn nested_call_with_implicit_lambda_like_ecj() {
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <X> X s(Supplier<X> s) { return s.get(); } static <X> X id(X x) { return x; } static <X> List<X> f(X x, Predicate<X> p) { return null; } static <A, B> B ap(A a, Function<A, B> f) { return f.apply(a); }
+ void u(List<String> l) { String r = s(() -> l == null ? null : id(s(() -> l == null ? null : id(l.stream().filter(x -> x.isEmpty()))))); } }
+"#,
+        &[(
+            3,
+            37,
+            r#"s(() -> l == null ? null : id(s(() -> l == null ? null : id(l.stream().filter(x -> x.isEmpty())))))"#,
+            r#"Type mismatch: cannot convert from Stream<String> to String"#,
+        )],
+    );
+    exact(
+        "25",
+        r#"import java.util.*; import java.util.function.*;
+class C { static <X> X s(Supplier<X> s) { return s.get(); } static <X> X id(X x) { return x; } static <X> List<X> f(X x, Predicate<X> p) { return null; } static <A, B> B ap(A a, Function<A, B> f) { return f.apply(a); }
+ void u(List<String> l) { String r = id(f("a", x -> x.isEmpty())); } }
+"#,
+        &[(
+            3,
+            37,
+            r#"id(f("a", x -> x.isEmpty()))"#,
+            r#"Type mismatch: cannot convert from List<String> to String"#,
+        )],
+    );
+}

@@ -2088,13 +2088,32 @@ impl<'a, 'c> Attr<'a, 'c> {
         let nested_mark = self.cx.nested.borrow().len();
         let cache = std::mem::take(&mut self.poly_args);
         let provisional = self.ecj_provisional.replace(args.text_range());
-        let e = self.value(&node);
+        let quick = self.ecj_partial_type(&node);
+        if quick.is_none() {
+            self.diags.truncate(mark);
+            self.poly_args = Default::default();
+        }
+        let e = match &quick {
+            Some(_) => Expr::error(crate::attr::start(call)),
+            None => self.value(&node),
+        };
         self.ecj_provisional = provisional;
         self.poly_args = cache;
         self.diags.truncate(mark);
         crate::find::truncate(found_mark);
         self.cx.nested.borrow_mut().truncate(nested_mark);
-        (!e.is_error() && !matches!(e.ty, Type::Error)).then_some(e.ty)
+        quick.or_else(|| (!e.is_error() && !matches!(e.ty, Type::Error)).then_some(e.ty))
+    }
+
+    fn ecj_partial_type(&mut self, node: &ast::Expr) -> Option<Type> {
+        let poly = std::mem::replace(&mut self.poly_mode, true);
+        let last = self.last_partial.take();
+        let e = self.value(node);
+        self.poly_mode = poly;
+        let partial = std::mem::replace(&mut self.last_partial, last)?;
+        let mt = self.types().mt.filter(|_| !matches!(e.ty, Type::Error))?;
+        let ty = partial.ecj_return_type(mt);
+        (!crate::resolve::mentions_inference_state(&ty)).then_some(ty)
     }
 
     fn ecj_provisional_mismatch(
