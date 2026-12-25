@@ -3434,6 +3434,7 @@ pub fn attribute_with<'a>(
         };
         (at, constant, shown)
     });
+    let mut abstract_at = None;
     if unimplemented.is_some()
         && info.flags.contains(Flags::ENUM)
         && sources.specialized_enum(index)
@@ -3444,6 +3445,7 @@ pub fn attribute_with<'a>(
         && (!ecj || (own_unimplemented && !is_enum))
     {
         let (at, _, shown) = report.as_ref().expect("report for unimplemented method");
+        abstract_at = Some(diagnostics.len());
         let mut d = Diagnostic::error(messages::DOES_NOT_OVERRIDE_ABSTRACT).at(*at);
         d.args = vec![shown.clone(), method, cx.types.class_symbol(owner)];
         diagnostics.push(d);
@@ -3490,6 +3492,7 @@ pub fn attribute_with<'a>(
     if !defers {
         diagnostics.extend(crate::sealed::check(&cx));
     }
+    let header_at = abstract_at.unwrap_or(diagnostics.len());
     diagnostics.extend(cx.check_value_supertype());
     if ecj {
         let (at, constant, shown) = report.expect("report for ecj verification");
@@ -3598,8 +3601,12 @@ pub fn attribute_with<'a>(
                 crate::deferred::split_deferred(&mut attr.diags, 0, sources.options.javac);
             header_lints.extend(bounds);
         }
-        diagnostics.extend(attr.diags);
+        let end = diagnostics.len();
+        diagnostics.append(&mut attr.diags);
         diagnostics.extend(crate::identity::class_decl(&cx, decl));
+        if !ecj && end < diagnostics.len() {
+            diagnostics[header_at..].rotate_left(end - header_at);
+        }
     } else if sources.classes()[index].kind == crate::enter::NestKind::Anonymous {
         diagnostics.extend(crate::identity::anonymous(&cx));
     }
