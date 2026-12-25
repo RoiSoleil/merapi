@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use merapi_testkit::jdk;
@@ -12,6 +12,21 @@ fn java_sources(dir: &Path, out: &mut Vec<PathBuf>) {
         } else if path.extension().is_some_and(|e| e == "java") {
             out.push(path);
         }
+    }
+}
+
+fn wait(child: &mut Child) -> Option<ExitStatus> {
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return Some(status);
+        }
+        if start.elapsed() > Duration::from_secs(60) {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -41,19 +56,56 @@ fn header_reentrant_inner_classes_compile_without_hanging() {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        let start = Instant::now();
-        let status = loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                break Some(status);
-            }
-            if start.elapsed() > Duration::from_secs(60) {
-                child.kill().unwrap();
-                child.wait().unwrap();
-                break None;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        };
-        let status = status.unwrap_or_else(|| panic!("merapi hung on {name}"));
+        let status = wait(&mut child).unwrap_or_else(|| panic!("merapi hung on {name}"));
         assert!(status.success(), "merapi failed on {name}");
+    }
+}
+
+#[test]
+fn imports_that_complete_a_class_of_their_file_do_not_hang() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        eprintln!("no JDK found: hang test skipped");
+        return;
+    };
+    let work = tempfile::tempdir().unwrap();
+    let root = work.path();
+    for (name, text) in [
+        (
+            "pa/E.java",
+            "package pa;\npublic class E implements E, Out { }\n",
+        ),
+        (
+            "pa/F.java",
+            "package pa;\npublic interface F<A extends String<E>> extends Entry<T>, List { }\n",
+        ),
+        (
+            "pa/Out.java",
+            "package pa;\nimport static pc.D.F;\npublic class Out { public F m(F<B> p) { } }\n",
+        ),
+        (
+            "pb/E.java",
+            "import pa.*;\nclass E2 { static F m() { }\npublic class B implements Entry { } }\n",
+        ),
+        (
+            "pc/D.java",
+            "package pc;\nimport pa.E.*;\npublic class D extends Map<List> implements U { }\n",
+        ),
+    ] {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    for jobs in ["--jobs=1", "--jobs=4"] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .env("JAVA_HOME", &jdk.home)
+            .current_dir(root)
+            .args([jobs, "-sourcepath", ".", "-d", "out", "pb/E.java"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let status = wait(&mut child).unwrap_or_else(|| panic!("merapi hung with {jobs}"));
+        assert_eq!(status.code(), Some(1), "{jobs}");
     }
 }

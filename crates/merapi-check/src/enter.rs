@@ -29,6 +29,7 @@ pub fn clear_thread_caches() {
 }
 
 thread_local! {
+    static REENTERED_IMPORTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static SUPERS: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
     static CLASS_NODE_CACHE: std::cell::RefCell<(u64, rustc_hash::FxHashMap<usize, SyntaxNode>)> =
         std::cell::RefCell::new((0, rustc_hash::FxHashMap::default()));
@@ -569,7 +570,8 @@ impl SourceCompleter for Completer {
                 .get()
                 .and_then(|classes| classes.get(self.index))
                 .is_some_and(|class| {
-                    class.kind == NestKind::Anonymous && class.anon.read().is_none()
+                    (class.kind == NestKind::Anonymous && class.anon.read().is_none())
+                        || self.sources.importing(class.file)
                 })
     }
 }
@@ -2941,7 +2943,22 @@ impl Sources {
             .get_or_init(|| is_class_level(root))
     }
 
+    #[inline(never)]
+    fn importing(&self, file: usize) -> bool {
+        self.files[file].scope.get().is_none()
+            && IMPORTS.with(|s| s.borrow().contains(&self.supers_key(file)))
+    }
+
     pub fn scope(&self, model: &Model, file: usize) -> &FileScope {
+        static IMPORTING: std::sync::LazyLock<FileScope> =
+            std::sync::LazyLock::new(FileScope::default);
+        if let Some(scope) = self.files[file].scope.get() {
+            return scope;
+        }
+        if self.importing(file) {
+            REENTERED_IMPORTS.with(|r| r.set(r.get().wrapping_add(1)));
+            return &IMPORTING;
+        }
         self.files[file].scope.get_or_init(|| {
             IMPORTS.with(|s| s.borrow_mut().push(self.supers_key(file)));
             let out = self.resolve_imports(model, file);
@@ -4441,14 +4458,19 @@ impl Sources {
         {
             return &ENTERING;
         }
-        class.supers.get_or_init(|| {
-            SUPERS.with(|s| s.borrow_mut().push(self.supers_key(index)));
-            let out = self.compute_supers(model, index);
-            SUPERS.with(|s| {
-                s.borrow_mut().pop();
-            });
-            out
-        })
+        if let Some(supers) = class.supers.get() {
+            return supers;
+        }
+        let reentered = REENTERED_IMPORTS.with(std::cell::Cell::get);
+        SUPERS.with(|s| s.borrow_mut().push(self.supers_key(index)));
+        let out = self.compute_supers(model, index);
+        SUPERS.with(|s| {
+            s.borrow_mut().pop();
+        });
+        if REENTERED_IMPORTS.with(std::cell::Cell::get) != reentered {
+            return &ENTERING;
+        }
+        class.supers.get_or_init(|| out)
     }
 
     pub fn import_accessible(
