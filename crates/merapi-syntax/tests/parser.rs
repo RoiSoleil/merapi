@@ -1014,7 +1014,7 @@ fn find<N: AstNode>(text: &str) -> N {
 
 #[test]
 fn accessors_on_error_trees_use_token_positions() {
-    let s: ast::IfStmt = find(&in_method("if (x) finally else y();"));
+    let s: ast::IfStmt = find(&in_method("if (x) finally ; else y();"));
     assert!(s.then_branch().is_none());
     assert!(matches!(s.else_branch(), Some(Stmt::ExprStmt(_))));
     let s: ast::IfStmt = find(&in_method("if (x) a(); else b();"));

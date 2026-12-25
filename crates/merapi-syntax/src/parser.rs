@@ -210,6 +210,8 @@ pub(crate) struct Parser<'t> {
     pub(crate) ecj: bool,
     pub(crate) restricted_array_bracket: bool,
     pub(crate) javac: u32,
+    pub(crate) erroneous_stmt: bool,
+    pub(crate) trials: u32,
     pub(crate) lambda_array_params: Vec<(&'static str, &'static str, TextRange)>,
     pub(crate) last_declarator_name: Option<TextRange>,
     pub(crate) semi_list_started: bool,
@@ -497,6 +499,8 @@ impl<'t> Parser<'t> {
             ecj: false,
             restricted_array_bracket: false,
             javac: 0,
+            erroneous_stmt: false,
+            trials: 0,
             lambda_array_params,
             last_declarator_name: None,
             semi_list_started: false,
@@ -851,6 +855,14 @@ impl<'t> Parser<'t> {
         self.error_end = Some(self.error_end.map_or(self.pos, |e| e.max(self.pos)));
     }
 
+    pub(crate) fn errs_since(&self, javac: u32) -> bool {
+        !self.ecj && (self.javac == 0 || self.javac >= javac)
+    }
+
+    pub(crate) fn error_ends_here(&self) -> bool {
+        self.error_end == Some(self.pos)
+    }
+
     pub(crate) fn last_error_at_current(&self) -> bool {
         self.last_error == Some(self.current_range().start())
     }
@@ -1119,6 +1131,29 @@ impl<'t> Parser<'t> {
         self.ecj_initializer_depth = s.ecj_initializer_depth;
         self.error_end = s.error_end;
         self.last_completed = s.last_completed;
+    }
+
+    #[cold]
+    pub(crate) fn trial(&mut self, parse: impl FnOnce(&mut Self) -> bool) -> bool {
+        let before = self.snapshot();
+        self.trials += 1;
+        let outcome = parse(self);
+        self.trials -= 1;
+        self.restore(before);
+        outcome
+    }
+
+    #[cold]
+    pub(crate) fn closes_one_too_many(&self) -> bool {
+        let mut balance = 0i64;
+        for i in self.pos..self.input.len() {
+            match self.input.kind(i) {
+                L_BRACE => balance += 1,
+                R_BRACE => balance -= 1,
+                _ => {}
+            }
+        }
+        balance == -2
     }
 
     pub(crate) fn ecj_eof_closing_scopes(&mut self, anchor: TextRange) -> bool {

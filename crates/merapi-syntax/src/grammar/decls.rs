@@ -465,7 +465,7 @@ pub(crate) fn parse_decl_type(p: &mut Parser<'_>, local: bool) -> DeclType {
     finish_decl_type(p, restricted, local, annotated_dims)
 }
 
-fn decl_type_restriction(
+pub(crate) fn decl_type_restriction(
     p: &Parser<'_>,
     local: bool,
 ) -> Option<(&'static str, &'static str, merapi_span::TextRange)> {
@@ -492,7 +492,7 @@ fn decl_type_restriction(
     ))
 }
 
-fn finish_decl_type(
+pub(crate) fn finish_decl_type(
     p: &Parser<'_>,
     restricted: Option<(&'static str, &'static str, merapi_span::TextRange)>,
     local: bool,
@@ -1096,7 +1096,7 @@ fn enum_body(p: &mut Parser<'_>, name: Option<&str>) {
 
 fn enum_body_loop(p: &mut Parser<'_>, name: Option<&str>) {
     let m = p.start();
-    if !p.expect(L_BRACE) {
+    if !p.expect(L_BRACE) && p.ecj {
         m.complete(p, ENUM_BODY);
         return;
     }
@@ -3087,6 +3087,7 @@ fn method_declarator_rest(
         member_prev,
         anonymous_body,
     );
+    let unclosed = p.error_ends_here();
     if !is_constructor {
         declarator_dims(p);
     }
@@ -3261,16 +3262,34 @@ fn method_declarator_rest(
         element_value(p);
         d.complete(p, DEFAULT_VALUE);
         p.expect(SEMICOLON);
-    } else {
+    } else if p.ecj || p.errs_since(25) {
         p.expect_or(SEMICOLON, &[L_BRACE, SEMICOLON]);
+    } else {
+        p.expect(SEMICOLON);
     }
-    if p.at_or_before_error_end() {
-        super::skip(p, false, true, false, false);
-        if p.at(L_BRACE) {
-            block_named(p, "MethodBody", "MethodBody");
-        }
+    if p.at_or_before_error_end() && missing_body_follows(p, unclosed) {
+        block_named(p, "MethodBody", "MethodBody");
     }
     abandon
+}
+
+const NESTED_TRIALS_MAX: u32 = 4;
+
+#[cold]
+fn missing_body_follows(p: &mut Parser<'_>, unclosed: bool) -> bool {
+    let statements = p.errs_since(25) && !unclosed;
+    super::skip(p, false, true, statements, statements);
+    if p.at(L_BRACE) || !statements {
+        return p.at(L_BRACE);
+    }
+    match p.current() {
+        CASE_KW | DEFAULT_KW | IF_KW | FOR_KW | WHILE_KW | DO_KW | TRY_KW | SWITCH_KW
+        | RETURN_KW | THROW_KW | BREAK_KW | CONTINUE_KW | ELSE_KW | FINALLY_KW | CATCH_KW
+        | THIS_KW | SUPER_KW | NEW_KW => true,
+        R_BRACE => p.closes_one_too_many(),
+        _ if p.trials >= NESTED_TRIALS_MAX => false,
+        _ => p.trial(super::stmts::trial_block),
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

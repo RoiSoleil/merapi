@@ -42,7 +42,7 @@ pub(crate) fn block_named(p: &mut Parser<'_>, name_a: &'static str, name_b: &'st
     let saved_method_body = p.in_method_body;
     p.in_method_body = name_a == "MethodBody";
     let m = p.start();
-    if !p.expect(L_BRACE) {
+    if !p.expect(L_BRACE) && p.ecj {
         p.in_method_body = saved_method_body;
         m.complete(p, BLOCK);
         return;
@@ -165,6 +165,9 @@ fn block_statements_loop(p: &mut Parser<'_>, is_method_body: bool) -> bool {
             if matches!(p.current(), R_BRACE | CASE_KW | DEFAULT_KW | EOF) {
                 return false;
             }
+            if !p.ecj && last_err_pos == Some(start) {
+                continue;
+            }
             p.bump_error();
         }
         if can_start_block_statement(start_kind)
@@ -173,6 +176,68 @@ fn block_statements_loop(p: &mut Parser<'_>, is_method_body: bool) -> bool {
             p.semi_list_started = true;
         }
     }
+}
+
+pub(crate) fn trial_block(p: &mut Parser<'_>) -> bool {
+    let mut last_err_pos = None;
+    let mut any = false;
+    let mut after_error = false;
+    loop {
+        let start = p.position();
+        p.erroneous_stmt = false;
+        let Some(kind) = block_statement(p) else {
+            return any && !after_error;
+        };
+        let erroneous = kind == ERROR || (kind == EXPR_STMT && p.erroneous_stmt);
+        if last_err_pos == Some(p.position()) {
+            return any && !after_error;
+        }
+        if p.at_or_before_error_end() {
+            super::skip(p, false, true, true, true);
+            last_err_pos = Some(p.position());
+        } else if p.position() == start {
+            return any && !after_error;
+        }
+        let declares = is_declaration_statement(kind) || matches!(kind, LOCAL_VAR_DECL | BLOCK);
+        if after_error || (!declares && !erroneous) {
+            return true;
+        }
+        any = true;
+        after_error = erroneous;
+    }
+}
+
+fn is_declaration_statement(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        CLASS_DECL | INTERFACE_DECL | ENUM_DECL | RECORD_DECL | ANNOTATION_TYPE_DECL
+    )
+}
+
+fn misplaced_part(p: &mut Parser<'_>, key: merapi_diag::MessageKey, catch: bool) {
+    let range = p.current_range();
+    if catch {
+        catch_clause(p);
+    } else {
+        p.bump_any();
+        statement_as_block(p);
+    }
+    p.push_error(range, key, vec![]);
+}
+
+fn generic_type_statement(p: &mut Parser<'_>, m: Marker) -> SyntaxKind {
+    let restricted = super::decls::decl_type_restriction(p, true);
+    let annotated_dims = super::types::annotated_dims(p);
+    let ty = super::types::parse_type_unchecked(p);
+    if is_lax_ident(p.current()) {
+        let decl_type = super::decls::finish_decl_type(p, restricted, true, annotated_dims);
+        return local_variable_rest(p, m, decl_type);
+    }
+    if let Some(ty) = ty {
+        p.push_error_force(p.node_range(&ty), messages::NOT_STMT);
+    }
+    p.expect(SEMICOLON);
+    m.complete(p, ERROR).kind()
 }
 
 fn is_yield_statement(p: &Parser<'_>) -> bool {
@@ -340,6 +405,10 @@ fn block_statement_inner(p: &mut Parser<'_>) -> Option<SyntaxKind> {
             }
             return Some(m.complete(p, ERROR).kind());
         }
+        _ if !p.ecj && starts_with_generic_name(p) => {
+            let m = p.start();
+            return Some(generic_type_statement(p, m));
+        }
         None if starts_with_generic_name(p) => {
             let m = p.start();
             if let Some(count) = broken_generic_local(p) {
@@ -498,6 +567,7 @@ fn expression_statement(p: &mut Parser<'_>) -> SyntaxKind {
         let range = p.node_range(&e);
         p.push_error_force(range, messages::NOT_STMT);
     }
+    p.erroneous_stmt = !stmt_expr || e.is_none_or(|e| e.kind() == ERROR);
     if stmt_expr {
         expect_semi_eof(p, "Statement");
     } else {
@@ -645,6 +715,18 @@ pub(crate) fn statement(p: &mut Parser<'_>) -> SyntaxKind {
         SEMICOLON => {
             p.bump(SEMICOLON);
             EMPTY_STMT
+        }
+        ELSE_KW if !p.ecj => {
+            misplaced_part(p, messages::ELSE_WITHOUT_IF, false);
+            ERROR
+        }
+        FINALLY_KW if !p.ecj => {
+            misplaced_part(p, messages::FINALLY_WITHOUT_TRY, false);
+            ERROR
+        }
+        CATCH_KW if !p.ecj => {
+            misplaced_part(p, messages::CATCH_WITHOUT_TRY, true);
+            ERROR
         }
         ELSE_KW => {
             p.err_and_bump(messages::ELSE_WITHOUT_IF);
@@ -998,7 +1080,7 @@ fn catch_clause(p: &mut Parser<'_>) {
 
 pub(crate) fn switch_block(p: &mut Parser<'_>, is_expr: bool) {
     let m = p.start();
-    if !p.expect(L_BRACE) {
+    if !p.expect(L_BRACE) && p.ecj {
         m.complete(p, SWITCH_BLOCK);
         return;
     }
