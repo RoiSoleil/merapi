@@ -187,7 +187,8 @@ fn misplaced_arguments(p: &mut Parser<'_>, m: Marker) -> CompletedMarker {
     if !p.errs_since(26) || super::exprs::can_start_expr(p.current()) {
         p.error_here(messages::ILLEGAL_START_OF_EXPR);
     }
-    m.complete(p, ERROR)
+    let cm = m.complete(p, ERROR);
+    super::exprs::operators(p, cm)
 }
 
 pub(crate) fn class_type_rest(p: &mut Parser<'_>, m: Marker, diamond: bool) -> CompletedMarker {
@@ -197,15 +198,17 @@ pub(crate) fn class_type_rest(p: &mut Parser<'_>, m: Marker, diamond: bool) -> C
         ident_or_error(p);
     }
     let mut fused = false;
+    let args = p.position();
     if p.at(LT) {
         fused = type_arguments_impl(p, false, diamond).kind() == ERROR;
     }
-    let mut cm = m.complete(p, CLASS_TYPE);
+    let mut cm = m.complete_op(p, CLASS_TYPE, args);
     if fused {
         cm.change_kind(p, ERROR);
     }
     while p.at(DOT) && (!p.ecj || matches!(p.nth(1), IDENT | UNDERSCORE | AT)) {
         let m = cm.precede(p);
+        let dot = p.position();
         p.bump(DOT);
         type_annotations(p);
         ident_or_error(p);
@@ -213,7 +216,7 @@ pub(crate) fn class_type_rest(p: &mut Parser<'_>, m: Marker, diamond: bool) -> C
         if p.at(LT) {
             fused = type_arguments_impl(p, false, diamond).kind() == ERROR;
         }
-        cm = m.complete(p, CLASS_TYPE);
+        cm = m.complete_op(p, CLASS_TYPE, dot);
         if fused {
             cm.change_kind(p, ERROR);
         }
@@ -316,6 +319,10 @@ fn type_arguments_impl(p: &mut Parser<'_>, allow_void: bool, diamond: bool) -> C
     loop {
         if allow_void && !p.ecj && p.at(QUESTION) {
             p.error_here(messages::ILLEGAL_START_OF_TYPE);
+            if !p.eat(COMMA) {
+                break;
+            }
+            continue;
         }
         let wildcard = p.ecj && p.at(QUESTION);
         type_argument(p, allow_void);

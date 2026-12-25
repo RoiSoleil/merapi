@@ -231,6 +231,17 @@ fn misplaced_part(p: &mut Parser<'_>, key: merapi_diag::MessageKey, catch: bool)
 }
 
 fn generic_type_statement(p: &mut Parser<'_>, m: Marker) -> SyntaxKind {
+    if p.at(VOID_KW) {
+        let range = p.current_range();
+        p.bump_any();
+        p.push_error(range, messages::ILLEGAL_START_OF_EXPR, vec![]);
+        if is_lax_ident(p.current()) {
+            let decl_type = super::decls::finish_decl_type(p, None, true, false);
+            return local_variable_rest(p, m, decl_type);
+        }
+        p.expect(SEMICOLON);
+        return m.complete(p, ERROR).kind();
+    }
     let restricted = super::decls::decl_type_restriction(p, true);
     let annotated_dims = super::types::annotated_dims(p);
     let ty = super::types::parse_type_unchecked(p);
@@ -358,12 +369,17 @@ fn block_statement_inner(p: &mut Parser<'_>) -> Option<SyntaxKind> {
         modifiers(p);
         return Some(type_decl(p, m).kind());
     }
-    if matches!(p.current(), IDENT | UNDERSCORE) && p.nth_at(1, COLON) {
+    if (matches!(p.current(), IDENT | UNDERSCORE) || p.at(THIS_KW) && !p.ecj) && p.nth_at(1, COLON)
+    {
         let m = p.start();
         p.bump_any();
         p.bump(COLON);
         statement_as_block(p);
         return Some(m.complete(p, LABELED_STMT).kind());
+    }
+    if p.at(VOID_KW) && !p.ecj && !p.nth_at(1, DOT) {
+        let m = p.start();
+        return Some(generic_type_statement(p, m));
     }
     match scan_type(p, 0) {
         Some(end) if is_lax_ident(p.nth(end)) => {
@@ -413,6 +429,14 @@ fn block_statement_inner(p: &mut Parser<'_>) -> Option<SyntaxKind> {
                 p.bump(SEMICOLON);
             }
             return Some(m.complete(p, ERROR).kind());
+        }
+        Some(end)
+            if !p.ecj
+                && !matches!(p.nth(end), DOT | COLON2 | L_BRACK)
+                && (p.nth(0).is_primitive_type() || p.nth_at(end - 1, R_BRACK)) =>
+        {
+            let m = p.start();
+            return Some(generic_type_statement(p, m));
         }
         _ if !p.ecj && starts_with_generic_name(p) => {
             let m = p.start();
@@ -915,6 +939,7 @@ fn expression_list(p: &mut Parser<'_>, for_init: bool) {
     loop {
         let m = p.start();
         let first = p.current();
+        p.type_allowed_head = for_init && !p.ecj;
         if let Some(e) = exprs::expr(
             p,
             Ctx {
@@ -1080,6 +1105,9 @@ fn catch_clause(p: &mut Parser<'_>) {
         p.note_error(p.current_range());
     } else {
         ident_or_error(p);
+        while !p.ecj && p.eat(DOT) {
+            ident_or_error(p);
+        }
     }
     param.complete(p, CATCH_PARAMETER);
     p.expect(R_PAREN);

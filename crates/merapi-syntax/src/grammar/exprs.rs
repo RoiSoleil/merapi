@@ -400,10 +400,19 @@ fn binary_op(p: &Parser<'_>) -> Option<(SyntaxKind, u8, u8)> {
 }
 
 fn binary(p: &mut Parser<'_>, min_prec: u8, ctx: Ctx) -> Option<CompletedMarker> {
-    let mut lhs = match unary(p, ctx) {
+    let lhs = match unary(p, ctx) {
         None if !p.ecj => p.start().complete(p, ERROR),
         operand => operand?,
     };
+    Some(binary_operators(p, lhs, min_prec, ctx))
+}
+
+fn binary_operators(
+    p: &mut Parser<'_>,
+    mut lhs: CompletedMarker,
+    min_prec: u8,
+    ctx: Ctx,
+) -> CompletedMarker {
     while let Some((kind, n, prec)) = binary_op(p) {
         if prec < min_prec {
             break;
@@ -420,7 +429,28 @@ fn binary(p: &mut Parser<'_>, min_prec: u8, ctx: Ctx) -> Option<CompletedMarker>
         with_expr_completion(p, |p| binary(p, prec + 1, ctx));
         lhs = m.complete_op(p, BINARY_EXPR, op);
     }
-    Some(lhs)
+    lhs
+}
+
+#[cold]
+pub(crate) fn operators(p: &mut Parser<'_>, operand: CompletedMarker) -> CompletedMarker {
+    let ctx = Ctx::default();
+    let mut lhs = binary_operators(p, operand, 4, ctx);
+    if p.at(QUESTION) {
+        let m = lhs.precede(p);
+        p.bump(QUESTION);
+        expr(p, ctx);
+        p.expect(COLON);
+        conditional(p, ctx);
+        lhs = m.complete(p, ERROR);
+    }
+    if let Some((kind, n)) = assign_op(p) {
+        let m = lhs.precede(p);
+        p.bump_composite(kind, n);
+        expr(p, ctx);
+        lhs = m.complete(p, ERROR);
+    }
+    lhs
 }
 
 fn instanceof_rhs(p: &mut Parser<'_>) {

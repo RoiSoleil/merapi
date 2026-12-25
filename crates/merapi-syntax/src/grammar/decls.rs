@@ -4942,6 +4942,9 @@ fn formal_parameter(
     } else if ctx == ParamCtx::Lambda && site.unnamed_lambda && !ident_like {
     } else {
         ident_or_error(p);
+        while !p.ecj && p.eat(DOT) {
+            ident_or_error(p);
+        }
     }
     if !p.ecj && ctx == ParamCtx::Record && p.at(L_BRACK) {
         p.error_here(messages::RECORD_COMPONENT_AND_OLD_ARRAY_SYNTAX);
