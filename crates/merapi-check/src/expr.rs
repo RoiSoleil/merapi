@@ -2566,15 +2566,26 @@ impl<'a, 'c> Attr<'a, 'c> {
         cand: &crate::resolve::Cand,
         site: ClassId,
     ) -> Option<crate::resolve::Cand> {
-        let object = self.syms().object;
         if !self.types().is_interface(cand.owner) || self.types().is_interface(site) {
             return None;
         }
+        self.intersection_object_method(cand)
+    }
+
+    fn intersection_object_method(
+        &self,
+        cand: &crate::resolve::Cand,
+    ) -> Option<crate::resolve::Cand> {
+        let object = self.syms().object;
         let ty = Type::class(object);
         let (cands, _) = self.method_candidates(&ty, object, cand.name.as_str(), None);
         cands
             .iter()
-            .find(|c| c.params == cand.params && !c.flags.contains(Flags::ABSTRACT))
+            .find(|c| {
+                c.params == cand.params
+                    && c.flags.contains(Flags::PUBLIC)
+                    && !c.flags.contains(Flags::ABSTRACT)
+            })
             .cloned()
     }
 
@@ -3869,6 +3880,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.types().class_symbol(sup),
             ];
             self.error(messages::ILLEGAL_DEFAULT_SUPER_CALL_OVERRIDDEN, at, &shown);
+        }
+        if !self.syms().ecj
+            && !super_call
+            && let Site::Value(v) = &site
+            && matches!(name.as_ref(), "equals" | "hashCode" | "toString")
+            && self.types().is_interface(cand.owner)
+            && self.intersection_site(&v.ty)
+            && let Some(inherited) = self.intersection_object_method(&cand)
+        {
+            let ret = cand.ret.clone();
+            *cand.to_mut() = inherited;
+            cand.to_mut().ret = ret;
         }
         if let Some(c) = cand.via {
             site_class = c;

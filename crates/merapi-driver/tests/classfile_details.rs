@@ -524,6 +524,7 @@ fn generated_code_matches_javac_with_every_debug_option() {
         "true_asserts.Main",
         "kept_branches.Main",
         "nested_records.Main",
+        "intersections.Main",
     ];
     compare_every_debug_option("generated_code", 21, &mains);
 }
