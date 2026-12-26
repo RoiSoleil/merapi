@@ -78,7 +78,7 @@ jobs:
           mkdir -p "dist/$name"
           cp target/release/merapi "dist/$name/"
           ln -s merapi "dist/$name/javac"
-          cp scripts/merapi-jdk.sh README.md LICENSE "dist/$name/"
+          cp scripts/merapi-jdk.sh README.md LICENSE NOTICE THIRD-PARTY-LICENSES.txt "dist/$name/"
           mkdir -p "dist/$name/lib"
           cp target/java/merapi-api.jar "dist/$name/lib/"
           case "${{ matrix.target }}" in
@@ -95,7 +95,7 @@ jobs:
           Copy-Item target/release/merapi.exe "dist/$name/merapi.exe"
           Copy-Item target/release/merapi.exe "dist/$name/javac.exe"
           Copy-Item README.md "dist/$name/"
-          Copy-Item LICENSE "dist/$name/"
+          Copy-Item LICENSE, NOTICE, THIRD-PARTY-LICENSES.txt "dist/$name/"
           New-Item -ItemType Directory -Force "dist/$name/lib" | Out-Null
           Copy-Item target/java/merapi-api.jar "dist/$name/lib/"
           Copy-Item target/release-jni/merapi_jni.dll "dist/$name/lib/"

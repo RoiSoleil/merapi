@@ -1,0 +1,40 @@
+Merapi
+https://github.com/RoiSoleil/merapi
+
+Merapi is distributed under the Eclipse Public License 2.0 (see LICENSE).
+
+Eclipse Compiler for Java (ECJ)
+-------------------------------
+
+Merapi contains files and ported code of the Eclipse Compiler for Java
+(https://github.com/eclipse-jdt/eclipse.jdt.core), distributed under the Eclipse
+Public License 2.0 (https://www.eclipse.org/legal/epl-2.0/):
+
+- the parser tables and readable names of
+  crates/merapi-driver/src/ecj/syntax/tables, unmodified, and the Rust port of
+  the parser diagnosis in crates/merapi-driver/src/ecj/syntax. The version, the
+  original copyright notice and the list of classes are in
+  crates/merapi-driver/src/ecj/syntax/tables/NOTICE.txt;
+- crates/merapi-driver/src/ecj/tables.rs, generated from an ECJ build by
+  tests/jdt/tables.sh: default options, problem identifiers and message texts;
+- the command line, the flow, null and resource analyses and other rules of the
+  "ecj" mode, which follow the ECJ sources named in docs/ecj-mode.md.
+
+  Copyright (c) 2000, 2023 IBM Corporation and others.
+  SPDX-License-Identifier: EPL-2.0
+
+tests/jdt/merapi.patch, which is not part of the distributed archives, modifies
+test classes of the same project.
+
+Third-party crates
+------------------
+
+The binaries link the Rust crates listed in THIRD-PARTY-LICENSES.txt, with the
+license declared by each of them and the license texts of their packages, and the
+Rust standard library (https://github.com/rust-lang/rust, MIT OR Apache-2.0).
+
+Java Development Kit
+--------------------
+
+Merapi contains no JDK. It reads the class files of the installed JDK and runs
+its compiler for annotation processors and plug-ins.

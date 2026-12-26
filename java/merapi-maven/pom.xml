@@ -75,6 +75,15 @@
       <resource>
         <directory>../merapi-api/resources</directory>
       </resource>
+      <resource>
+        <directory>../..</directory>
+        <targetPath>META-INF</targetPath>
+        <includes>
+          <include>LICENSE</include>
+          <include>NOTICE</include>
+          <include>THIRD-PARTY-LICENSES.txt</include>
+        </includes>
+      </resource>
     </resources>
     <pluginManagement>
       <plugins>
@@ -170,6 +179,15 @@
           </resource>
           <resource>
             <directory>../merapi-api/resources</directory>
+          </resource>
+          <resource>
+            <directory>../..</directory>
+            <targetPath>META-INF</targetPath>
+            <includes>
+              <include>LICENSE</include>
+              <include>NOTICE</include>
+              <include>THIRD-PARTY-LICENSES.txt</include>
+            </includes>
           </resource>
           <resource>
             <directory>${merapi.natives}</directory>
