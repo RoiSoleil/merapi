@@ -67,6 +67,13 @@ pub fn anon_outer_reads(units: &[ClassUnit]) -> AnonReads {
             out.push((*field, e.pos));
             return;
         }
+        if let ExprKind::StaticField { field, simple, .. } = &e.kind
+            && field.owner != class
+            && *simple
+        {
+            out.push((*field, e.pos));
+            return;
+        }
         e.for_each_child(&mut |c| collect(c, class, out));
     }
     let mut map = AnonReads::default();

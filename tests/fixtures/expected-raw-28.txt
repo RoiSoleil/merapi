@@ -1333,6 +1333,7 @@ errors/space-escape-release11
 errors/static-class-from-parameterized-qualifier
 errors/static-context-ctor
 errors/static-context-javac
+errors/static-final-read-in-anonymous
 errors/static-import-ambiguous
 errors/static-import-member-of
 errors/static-import-of-type-clash
