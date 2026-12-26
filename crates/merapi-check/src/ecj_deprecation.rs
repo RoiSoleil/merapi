@@ -230,6 +230,9 @@ impl Attr<'_, '_> {
             || self.constant_only
             || !removal && !flags.contains(Flags::DEPRECATED)
             || self.outermost(owner) == self.outermost(self.cx.class)
+                && (matches!(what, DeprecatedUse::Type)
+                    || !self.types().is_generic(owner)
+                    || !self.types().is_generic(self.outermost(owner)))
         {
             return;
         }

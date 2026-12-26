@@ -1,0 +1,43 @@
+true
+----------
+1. WARNING in A.java (at line 10)
+	this();
+	^^^^^^^
+The constructor A<T>() is deprecated
+----------
+2. WARNING in A.java (at line 19)
+	return method();
+	       ^^^^^^
+The method method() from the type A<T> is deprecated
+----------
+3. WARNING in A.java (at line 23)
+	b.method();
+	  ^^^^^^
+The method method() from the type A<String> is deprecated
+----------
+4. WARNING in A.java (at line 24)
+	return this.field == a.field ? this.method() : a.method();
+	            ^^^^^
+The field A<T>.field is deprecated
+----------
+5. WARNING in A.java (at line 24)
+	return this.field == a.field ? this.method() : a.method();
+	                       ^^^^^
+The field A<T>.field is deprecated
+----------
+6. WARNING in A.java (at line 24)
+	return this.field == a.field ? this.method() : a.method();
+	                                    ^^^^^^
+The method method() from the type A<T> is deprecated
+----------
+7. WARNING in A.java (at line 24)
+	return this.field == a.field ? this.method() : a.method();
+	                                                 ^^^^^^
+The method method() from the type A<T> is deprecated
+----------
+8. WARNING in A.java (at line 33)
+	return new A<String>();
+	           ^
+The constructor A<String>() is deprecated
+----------
+8 problems (8 warnings)
