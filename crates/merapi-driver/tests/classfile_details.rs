@@ -315,6 +315,11 @@ fn returns_after_initializer_blocks_match_javac() {
 }
 
 #[test]
+fn lines_of_references_made_lambdas_match_javac() {
+    compare_with_every_jdk("converted_mrefs");
+}
+
+#[test]
 fn bound_method_references_match_javac() {
     compare_with_every_jdk("bound_mrefs");
 }

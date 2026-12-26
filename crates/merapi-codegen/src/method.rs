@@ -3496,6 +3496,9 @@ impl<'a, 'u> MethodGen<'a, 'u> {
                 };
                 if let_var {
                     let saved = self.open_scope();
+                    if first.literal {
+                        self.stat_begin(first.pos);
+                    }
                     self.gen_discard(first);
                     self.gen_expr(then);
                     self.close_scope(saved);

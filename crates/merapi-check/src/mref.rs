@@ -4068,7 +4068,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         lambda.annos = mref_annos;
         match prefix {
             Some((rec, checked, ty)) => {
-                let assign = Expr::new(
+                let mut assign = Expr::new(
                     ExprKind::Assign {
                         target: Box::new(Expr::new(ExprKind::Local(rec), ty.clone(), pos)),
                         value: Box::new(checked),
@@ -4076,6 +4076,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     ty,
                     pos,
                 );
+                assign.literal = !legacy;
                 Expr::new(
                     ExprKind::Seq {
                         first: Box::new(assign),
