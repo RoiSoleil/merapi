@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use merapi_model::{ClassId, Flags, MethodId, PrimitiveType, Type, TypeVarId, Wildcard};
 use merapi_span::{Symbol, TextSize};
@@ -3778,12 +3779,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             .unwrap_or_default()
     }
 
-    fn check_mref_deprecated(
-        &mut self,
-        lookup: &Lookup,
-        inst: &MethodType,
-        at: merapi_span::Span,
-    ) {
+    fn check_mref_deprecated(&mut self, lookup: &Lookup, inst: &MethodType, at: merapi_span::Span) {
         let Some(m) = lookup.method else {
             return;
         };
@@ -4542,6 +4538,8 @@ impl<'a, 'c> Attr<'a, 'c> {
     ) -> Option<MethodId> {
         let mt = self.types().mt?;
         let site = q.ty().clone();
+        let given = targs.filter(|_| self.syms().ecj && !mt.is_raw(&site));
+        let given = given.map(<[Type]>::len);
         if m.is_constructor_ref() {
             if matches!(site, Type::Array(_)) {
                 return None;
@@ -4551,7 +4549,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 return None;
             }
             let (cands, _) = self.ctor_candidates(&site, class, None);
-            return single_exact(&cands, mt);
+            return single_exact(&cands, mt, given);
         }
         let name = Self::mref_name(m)?;
         if name == "clone" && matches!(site, Type::Array(_)) {
@@ -4578,13 +4576,17 @@ impl<'a, 'c> Attr<'a, 'c> {
                     found.extend(cands.iter().filter(|c| member(c)).cloned());
                 }
             }
-            return single_exact(&found, mt);
+            return single_exact(&found, mt, given);
         }
-        single_exact(&cands, mt)
+        single_exact(&cands, mt, given)
     }
 }
 
-fn single_exact(cands: &[Cand], mt: &merapi_types::Types) -> Option<MethodId> {
+fn single_exact(
+    cands: &[Cand],
+    mt: &merapi_types::Types,
+    given: Option<usize>,
+) -> Option<MethodId> {
     let [c] = cands else {
         return None;
     };
@@ -4593,7 +4595,10 @@ fn single_exact(cands: &[Cand], mt: &merapi_types::Types) -> Option<MethodId> {
     if flags.contains(Flags::VARARGS) {
         return None;
     }
-    if mt.declared_method_type(m).is_some_and(|t| t.is_generic()) {
+    if mt
+        .declared_method_type(m)
+        .is_some_and(|t| t.is_generic() && given != Some(t.tvars.len()))
+    {
         return None;
     }
     Some(m)
@@ -4755,6 +4760,20 @@ impl MethodRefArg<'_, '_> {
         MethodCheckDetail::functional(self.pos(), message)
     }
 
+    fn exact_type(&self, types: &merapi_types::Types, site: &Type, m: MethodId) -> Arc<MethodType> {
+        let found = types.method_type(site, m);
+        match &self.targs {
+            Some(targs) if targs.len() == found.tvars.len() && self.env.syms().ecj => {
+                let from: Vec<Type> = found.tvars.iter().map(|&v| Type::TypeVar(v)).collect();
+                let subst = |ts: &[Type]| types.subst_all(ts, &from, targs);
+                let ret = types.subst(&found.ret, &from, targs);
+                let throws = subst(&found.throws);
+                Arc::new(MethodType::new(subst(&found.params), ret, throws))
+            }
+            _ => found,
+        }
+    }
+
     fn exact_check(
         &self,
         cx: &mut ArgCheck<'_, '_>,
@@ -4766,12 +4785,10 @@ impl MethodRefArg<'_, '_> {
         let site = self.qual.ty().clone();
         let info = types.model().method(m).ok_or_else(|| self.fail(""))?;
         let ctor = info.is_constructor();
-        let mtype = types.method_type(
-            &self
-                .env
-                .site_capture(TextSize::from(self.pos()), CAPTURE_SITE, &site),
-            m,
-        );
+        let captured = self
+            .env
+            .site_capture(TextSize::from(self.pos()), CAPTURE_SITE, &site);
+        let mtype = self.exact_type(types, &captured, m);
         let n = desc.params.len();
         let k = mtype.params.len();
         let mut unchecked = Warner::new();
@@ -5097,7 +5114,7 @@ impl<'d> DeferredArg<'d> for MethodRefArg<'_, '_> {
             let site =
                 self.env
                     .site_capture(TextSize::from(self.pos()), CAPTURE_SITE, self.qual.ty());
-            let thrown = cx.types.method_type(&site, m).throws.clone();
+            let thrown = self.exact_type(cx.types, &site, m).throws.clone();
             let pos = TextSize::from(self.pos());
             let merged = match self.env.syms().ecj || thrown.is_empty() {
                 true => None,

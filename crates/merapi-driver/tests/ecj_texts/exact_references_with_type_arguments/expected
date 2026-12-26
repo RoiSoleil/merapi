@@ -1,0 +1,93 @@
+false
+----------
+1. WARNING in X.java (at line 1)
+	import java.util.function.*; import java.util.*; class X<Z> { X() { } <W> X(W w) { } static <T> void acc(Supplier<T> s) { } static <T> void acc(Runnable s) { } static <T> void acd(Supplier<T> s) { } static void acd(Runnable s) { } static <T> void f(Function<String, T> s) { } static void f(Consumer<String> s) { } static <T> T g(Function<T, T> f) { return null; } static X mk() { return null; } static <Q> X mq() { return null; } static <Q> Q id(Q q) { return q; } static <Q extends Number> List<Q> li() { return null; } static <Q> void v() { } static <Q> void va(Q... q) { } <Q> Q in(Q q) { return q; } static <Q> int pr(Q q) { return 1; } static void h(ToIntFunction<String> t) { } static void h(Function<String, Integer> t) { } static <A, B> A ab(B b) { return null; }
+	                                                                                                                                                                                                                                                                                                                                                                                   ^
+X is a raw type. References to generic type X<Z> should be parameterized
+----------
+2. WARNING in X.java (at line 1)
+	import java.util.function.*; import java.util.*; class X<Z> { X() { } <W> X(W w) { } static <T> void acc(Supplier<T> s) { } static <T> void acc(Runnable s) { } static <T> void acd(Supplier<T> s) { } static void acd(Runnable s) { } static <T> void f(Function<String, T> s) { } static void f(Consumer<String> s) { } static <T> T g(Function<T, T> f) { return null; } static X mk() { return null; } static <Q> X mq() { return null; } static <Q> Q id(Q q) { return q; } static <Q extends Number> List<Q> li() { return null; } static <Q> void v() { } static <Q> void va(Q... q) { } <Q> Q in(Q q) { return q; } static <Q> int pr(Q q) { return 1; } static void h(ToIntFunction<String> t) { } static void h(Function<String, Integer> t) { } static <A, B> A ab(B b) { return null; }
+	                                                                                                                                                                                                                                                                                                                                                                                                                      ^
+X is a raw type. References to generic type X<Z> should be parameterized
+----------
+3. WARNING in X.java (at line 1)
+	import java.util.function.*; import java.util.*; class X<Z> { X() { } <W> X(W w) { } static <T> void acc(Supplier<T> s) { } static <T> void acc(Runnable s) { } static <T> void acd(Supplier<T> s) { } static void acd(Runnable s) { } static <T> void f(Function<String, T> s) { } static void f(Consumer<String> s) { } static <T> T g(Function<T, T> f) { return null; } static X mk() { return null; } static <Q> X mq() { return null; } static <Q> Q id(Q q) { return q; } static <Q extends Number> List<Q> li() { return null; } static <Q> void v() { } static <Q> void va(Q... q) { } <Q> Q in(Q q) { return q; } static <Q> int pr(Q q) { return 1; } static void h(ToIntFunction<String> t) { } static void h(Function<String, Integer> t) { } static <A, B> A ab(B b) { return null; }
+	                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         ^
+Type safety: Potential heap pollution via varargs parameter q
+----------
+4. ERROR in X.java (at line 2)
+	void c0() { acc(X::<String>mq); }
+	            ^^^
+The method acc(Supplier<X>) is ambiguous for the type X<Z>
+----------
+5. ERROR in X.java (at line 3)
+	void c1() { acd(X::<String>mq); }
+	            ^^^
+The method acd(Supplier<X>) is ambiguous for the type X<Z>
+----------
+6. ERROR in X.java (at line 4)
+	void c2() { acc(X::mq); }
+	            ^^^
+The method acc(Supplier<X>) is ambiguous for the type X<Z>
+----------
+7. ERROR in X.java (at line 5)
+	void c3() { acc(X::mk); }
+	            ^^^
+The method acc(Supplier<X>) is ambiguous for the type X<Z>
+----------
+8. ERROR in X.java (at line 6)
+	void c4() { acc(X::<Integer>li); }
+	            ^^^
+The method acc(Supplier<List<Integer>>) is ambiguous for the type X<Z>
+----------
+9. ERROR in X.java (at line 7)
+	void c7() { f(X::<String>id); }
+	            ^
+The method f(Function<String,String>) is ambiguous for the type X<Z>
+----------
+10. ERROR in X.java (at line 8)
+	void c8() { f(X::<Object>id); }
+	            ^
+The method f(Function<String,Object>) is ambiguous for the type X<Z>
+----------
+11. ERROR in X.java (at line 9)
+	void c10() { f(X::id); }
+	             ^
+The method f(Function<String,String>) is ambiguous for the type X<Z>
+----------
+12. WARNING in X.java (at line 10)
+	void c11() { String s = g(X::<String>id); }
+	                    ^
+The value of the local variable s is not used
+----------
+13. ERROR in X.java (at line 12)
+	void c15() { h(X::<String>pr); }
+	             ^
+The method h(ToIntFunction<String>) is ambiguous for the type X<Z>
+----------
+14. ERROR in X.java (at line 13)
+	void c16() { h(X::pr); }
+	             ^
+The method h(ToIntFunction<String>) is ambiguous for the type X<Z>
+----------
+15. ERROR in X.java (at line 14)
+	void c17() { f(X::<Integer, String>ab); }
+	             ^
+The method f(Function<String,Integer>) is ambiguous for the type X<Z>
+----------
+16. ERROR in X.java (at line 15)
+	void c21() { f(X<String>::<String>new); }
+	             ^
+The method f(Function<String,X<String>>) is ambiguous for the type X<Z>
+----------
+17. WARNING in X.java (at line 16)
+	void c25() { List<String> l = null; l.stream().map(X::<String>id).map(X::<Integer, String>ab).forEach(x -> { int j = x; }); }
+	                                    ^
+Null pointer access: The variable l can only be null at this location
+----------
+18. WARNING in X.java (at line 16)
+	void c25() { List<String> l = null; l.stream().map(X::<String>id).map(X::<Integer, String>ab).forEach(x -> { int j = x; }); }
+	                                                                                                                 ^
+The value of the local variable j is not used
+----------
+18 problems (12 errors, 6 warnings)
