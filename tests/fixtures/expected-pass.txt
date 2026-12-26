@@ -1474,6 +1474,7 @@ errors/xplugin-not-found
 errors/yield-after-switch-expression-old-source
 errors/yield-call
 lints/anonymous-class-positions
+lints/anonymous-constructor-deprecations
 lints/autocloseable-classes
 lints/auxiliaryclass
 lints/capture-fbound-where

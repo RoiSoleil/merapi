@@ -2157,6 +2157,19 @@ impl<'a> Attr<'a, '_> {
             .first()
             .or(info.superclass.as_ref())
             .cloned();
+        if !self.syms().ecj && !crate::find::active() && !self.speculative && !self.constant_only {
+            let types: Vec<Type> = info
+                .super_outer
+                .iter()
+                .chain(&info.ctor_params)
+                .chain(&info.ctor_throws)
+                .filter(|t| crate::lints::is_reported_type(self.cx, t))
+                .cloned()
+                .collect();
+            for t in &types {
+                self.check_written_type(t, start(body.syntax()), body.syntax());
+            }
+        }
         if !crate::find::active() && !self.cx.sources.classes()[index].set_anon(info) {
             self.unsupported(
                 node,

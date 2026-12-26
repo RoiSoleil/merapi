@@ -1823,6 +1823,47 @@ impl Attr<'_, '_> {
         self.check_class_ref(class, pos, node);
     }
 
+    pub(crate) fn check_written_type(
+        &mut self,
+        ty: &Type,
+        pos: merapi_span::TextSize,
+        node: &SyntaxNode,
+    ) {
+        match ty {
+            Type::Array(element) => self.check_written_type(element, pos, node),
+            Type::Class(c) => {
+                match &c.outer {
+                    Some(outer) => self.check_written_type(outer, pos, node),
+                    None => self.check_written_outer(c.class, pos, node),
+                }
+                self.check_class_ref(c.class, pos, node);
+                for a in c.args.iter() {
+                    self.check_written_type(a, pos, node);
+                }
+            }
+            Type::Wildcard(w) => {
+                if let merapi_model::Wildcard::Extends(t) | merapi_model::Wildcard::Super(t) = &**w
+                {
+                    self.check_written_type(t, pos, node);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn check_written_outer(
+        &mut self,
+        class: ClassId,
+        pos: merapi_span::TextSize,
+        node: &SyntaxNode,
+    ) {
+        let nesting = self.model().complete(class).map(|info| info.nesting);
+        if let Ok(merapi_model::Nesting::Member { outer }) = nesting {
+            self.check_written_outer(outer, pos, node);
+            self.check_class_ref(outer, pos, node);
+        }
+    }
+
     pub(crate) fn check_class_ref(
         &mut self,
         class: ClassId,
