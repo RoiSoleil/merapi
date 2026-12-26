@@ -12713,3 +12713,28 @@ fn record_members_reject_the_modifiers_of_ecj() {
         ],
     );
 }
+
+#[test]
+fn constructor_references_check_their_type_like_ecj() {
+    check(
+        r#"import java.util.*;
+import java.util.function.*;
+class A<T> {
+ static abstract class B { }
+ static class G<X> { }
+ Supplier<B> a = B::new;
+ Supplier<G<?>> b = G<?>::new;
+ IntFunction<Object> c = List<String>[]::new;
+ IntFunction<T[]> d = T[]::new;
+ Supplier<G<G<?>>> e = G<G<?>>::new;
+ IntFunction<Object> f = List<?>[]::new;
+}
+"#,
+        &[
+            (6, "Cannot instantiate the type A.B"),
+            (7, "Cannot instantiate the type A.G<?>"),
+            (8, "Cannot create a generic array of List<String>"),
+            (9, "Cannot create a generic array of T"),
+        ],
+    );
+}

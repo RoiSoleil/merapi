@@ -218,6 +218,33 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn value_as_type(&mut self, qualifier: &ast::Expr) {
+        let stripped = crate::lambda::strip_parens(qualifier);
+        let node = stripped.syntax();
+        let keyword = match &stripped {
+            ast::Expr::ThisExpr(t) => Some(("this", t.qualifier().is_some())),
+            ast::Expr::SuperExpr(s) => Some(("super", s.qualifier().is_some())),
+            _ => None,
+        };
+        if let Some((name, false)) = keyword {
+            let at = self.span_of(node);
+            let missing = self.scope.cant_resolve_unqualified(name.to_string(), at);
+            self.diags.push(missing);
+            return;
+        }
+        let found = match keyword {
+            Some(_) => "variable",
+            None if self.value(&stripped).is_error() => return,
+            None => "value",
+        };
+        let at = self.span_at(crate::attr::pref(node), node);
+        self.error(
+            messages::TYPE_FOUND_REQ,
+            at,
+            &[found.to_string(), "class".to_string()],
+        );
+    }
+
     pub(crate) fn mref_qualifier(&mut self, m: &ast::MethodRef) -> Option<Qual> {
         let q = m.qualifier()?;
         match &q {
@@ -225,16 +252,29 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let t = ast::Type::cast(q.syntax().clone())?;
                 let ty = self.resolve_type_node(&t);
                 if let Type::Array(element) = &ty
-                    && !self.syms().ecj
                     && m.is_constructor_ref()
                     && !self.types().is_reifiable(element)
                 {
+                    if self.syms().ecj {
+                        let mut leaf = element;
+                        while let Type::Array(inner) = &**leaf {
+                            leaf = inner;
+                        }
+                        let shown = crate::unused::Short(self.model()).short_type(leaf);
+                        let at = self.span_of(m.syntax());
+                        self.error(messages::GENERIC_ARRAY_CREATION, at, &[shown]);
+                        return None;
+                    }
                     let at = self.span_at(self.array_type_pos(&t), q.syntax());
                     let shown = self.display(element);
                     self.error(messages::GENERIC_ARRAY_CREATION, at, &[shown]);
                     return None;
                 }
                 (!matches!(ty, Type::Error)).then_some(Qual::Type(ty))
+            }
+            ast::Expr::SuperExpr(_) if m.is_constructor_ref() && !self.syms().ecj => {
+                self.value_as_type(&q);
+                None
             }
             ast::Expr::SuperExpr(s) => {
                 if let Some(qual) = s.qualifier() {
@@ -349,6 +389,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                     Resolved::Value(v) if !v.is_error() => Some(Qual::Expr(v)),
                     _ => None,
                 }
+            }
+            other if m.is_constructor_ref() && !self.syms().ecj => {
+                self.value_as_type(other);
+                None
             }
             other => {
                 let v = self.value(other);
@@ -2409,6 +2453,45 @@ impl<'a, 'c> Attr<'a, 'c> {
         out
     }
 
+    fn constructor_ref_type(&mut self, m: &ast::MethodRef, ty: &Type) -> bool {
+        let (Type::Class(c), Some(q)) = (ty, m.qualifier()) else {
+            return true;
+        };
+        let written = ast::Type::cast(q.syntax().clone());
+        let at = match &written {
+            _ if self.syms().ecj => self.span_of(q.syntax()),
+            Some(t) => {
+                let pos = crate::enter::javac_type_pos(t.syntax());
+                self.span_at(pos, q.syntax())
+            }
+            None => self.span_of(q.syntax()),
+        };
+        let flags = self
+            .model()
+            .complete(c.class)
+            .map_or(Flags(0), |info| info.flags);
+        if flags.intersects(Flags(Flags::ABSTRACT.0 | Flags::INTERFACE.0)) {
+            let shown = match self.syms().ecj {
+                true => crate::unused::Short(self.model()).short_type(ty),
+                false => self.types().class_symbol(c.class),
+            };
+            self.error(messages::ABSTRACT_INSTANTIATION, at, &[shown]);
+            return false;
+        }
+        if self.enum_instantiation_error(c.class, at, ty) {
+            return false;
+        }
+        let Some(wildcard) = c.args.iter().find(|a| matches!(a, Type::Wildcard(_))) else {
+            return true;
+        };
+        let shown = match self.syms().ecj {
+            true => crate::unused::Short(self.model()).short_type(ty),
+            false => self.display(wildcard),
+        };
+        self.error(messages::TYPE_FOUND_REQ_EXACT, at, &[shown]);
+        false
+    }
+
     #[cold]
     #[inline(never)]
     fn ecj_walk_reference(&self, m: &ast::MethodRef, class: ClassId) {
@@ -2476,6 +2559,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         if self.syms().ecj
             && let Qual::Type(ty) = &q
             && self.inaccessible_member_class(ty).is_some()
+        {
+            return Expr::error(pos);
+        }
+        if m.is_constructor_ref()
+            && let Qual::Type(ty) = &q
+            && !self.constructor_ref_type(m, ty)
         {
             return Expr::error(pos);
         }
