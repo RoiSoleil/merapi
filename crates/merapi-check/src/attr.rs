@@ -3992,6 +3992,21 @@ pub fn attribute_with<'a>(
         diagnostics.append(&mut functional_errors);
     }
     let mut header_lints = Vec::new();
+    let mut entered = Vec::new();
+    let mut bound_lints = Vec::new();
+    let enters = !ecj
+        && sources.options.javac <= 25
+        && matches!(
+            sources.classes()[index].kind,
+            crate::enter::NestKind::Top | crate::enter::NestKind::Member
+        )
+        && !sources.inside_local(index);
+    let mut enter = |diagnostics: &mut Vec<Diagnostic>| {
+        if enters {
+            let auxiliary = |d: &mut Diagnostic| d.key == crate::lint_messages::AUXILIARY_CLASS_ACCESSED;
+            entered.extend(diagnostics.extract_if(.., auxiliary));
+        }
+    };
     if let Some(decl) = &decl {
         let mut attr = Attr::new(&cx, false);
         let target_void = !info.flags.contains(Flags::RECORD)
@@ -4009,6 +4024,14 @@ pub fn attribute_with<'a>(
         let type_params = sources.decl_type_params(index);
         attr.validate_type_params(type_params.clone());
         attr.note_fused_bound_annotation_errors(type_params, target_void);
+        enter(&mut attr.diags);
+        if !ecj && !defers {
+            let reported = |d: &mut Diagnostic| {
+                d.key == crate::lint_messages::SUN_PROPRIETARY
+                    || matches!(d.lint, Some("deprecation" | "removal" | "auxiliaryclass"))
+            };
+            bound_lints.extend(attr.diags.extract_if(.., reported));
+        }
         let bounds = if defers {
             crate::deferred::split_deferred(&mut attr.diags, 0, sources.options.javac)
         } else {
@@ -4073,12 +4096,15 @@ pub fn attribute_with<'a>(
     }
     let (mut signature, mut component_lints, mut member_signatures) =
         crate::lints::signature_deprecations(&cx, cx.members());
+    enter(&mut signature);
     if !ecj && let Some(decl) = &decl {
         let mut supertypes = crate::lints::supertype_deprecations(&cx, decl);
+        enter(&mut supertypes);
         if defers {
             supertypes.append(&mut header_lints);
             header_lints = supertypes;
-        } else if !supertypes.is_empty() {
+        } else if !supertypes.is_empty() || !bound_lints.is_empty() {
+            supertypes.append(&mut bound_lints);
             supertypes.append(&mut signature);
             signature = supertypes;
         }
@@ -4524,7 +4550,10 @@ pub fn attribute_with<'a>(
                 outers.extend(cx.outers.iter().cloned());
                 crate::nested::recompute_instances(sources, m, &mut outers);
                 if let Some(a) = attribute_with(model, mt, sources, m, outers) {
-                    signature.extend(a.signature_diagnostics);
+                    match sources.options.javac <= 25 {
+                        true => entered.extend(a.signature_diagnostics),
+                        false => signature.extend(a.signature_diagnostics),
+                    }
                     receivers.extend(a.receiver_diagnostics);
                     diagnostics.extend(a.diagnostics);
                     annotate_diagnostics.extend(a.annotate_diagnostics);
@@ -4740,6 +4769,7 @@ pub fn attribute_with<'a>(
         diagnostics.append(&mut signature);
         diagnostics.extend(tail);
     }
+    signature.append(&mut entered);
     if local && !signature.is_empty() {
         let tail = diagnostics.split_off(signature_at);
         diagnostics.append(&mut signature);

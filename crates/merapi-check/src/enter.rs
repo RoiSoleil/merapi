@@ -8156,11 +8156,21 @@ impl Sources {
         for (slot, at) in finished_imports {
             import_slots[slot].0 = at;
         }
+        let mut entries: Vec<(Option<usize>, Diagnostic)> =
+            out.into_iter().map(|d| (None, d)).collect();
         for (slot, file) in import_slots.into_iter().rev() {
             let _read = merapi_model::ReadUnit::enter_phase(model, 1, first_class(file));
             let found = self.static_import_diagnostics(model, file);
-            out.splice(slot..slot, found);
+            entries.splice(slot..slot, found.into_iter().map(|d| (Some(file), d)));
         }
+        let unread = |(_, d): &(Option<usize>, Diagnostic)| {
+            d.key.raw.starts_with("compiler.err.cant.access:")
+        };
+        let ordered = entries.len() < 2
+            || self.options.ecj.active
+            || !cycle_pending.is_empty()
+            || entries.iter().any(unread);
+        let mut thrown = Vec::new();
         for index in 0..self.classes().len() {
             let class = &self.classes()[index];
             if class.supported
@@ -8170,10 +8180,15 @@ impl Sources {
                 continue;
             }
             if let Some(header) = self.header(model, index) {
-                out.extend(self.throws_diagnostics(model, header));
+                thrown.extend(self.throws_diagnostics(model, header));
             }
         }
         self.claim_anon_supertypes(model);
+        let mut out = match ordered {
+            true => entries.into_iter().map(|(_, d)| d).collect(),
+            false => crate::enter_order::sort_entries(model, self, entries),
+        };
+        out.append(&mut thrown);
         out
     }
 

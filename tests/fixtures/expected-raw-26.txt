@@ -882,6 +882,7 @@ errors/encl-class-required-member-name
 errors/enclosing-class-non-denotable
 errors/enclosing-instance-not-reference
 errors/enclosing-instance-void
+errors/entered-errors-order
 errors/enum-and-record-constructor-errors
 errors/enum-constant-body-position
 errors/enum-constant-type-arguments
@@ -1175,6 +1176,7 @@ errors/qualified-new-inaccessible-member
 errors/qualified-new-of-static-class
 errors/qualified-super
 errors/qualified-super-errors
+errors/qualified-supertype-order
 errors/qualified-this-final-assign
 errors/raw-constructor-ref-type-arguments
 errors/raw-qualified-inner-type
@@ -1380,6 +1382,7 @@ errors/yield-call
 lints/anonymous-class-positions
 lints/anonymous-constructor-deprecations
 lints/autocloseable-classes
+lints/auxiliary-enter-order
 lints/auxiliary-supertypes
 lints/auxiliaryclass
 lints/capture-fbound-where
@@ -1434,6 +1437,7 @@ lints/deprecated-types
 lints/deprecation-method-type-var-shadow
 lints/deprecation-parameterized-qualifier
 lints/deprecation-qualifier-type-args
+lints/entered-warnings-order
 lints/exports
 lints/exports-method-type-variable
 lints/find-boolean-numeric

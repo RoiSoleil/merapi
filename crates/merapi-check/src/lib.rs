@@ -45,6 +45,7 @@ pub mod ecj_messages;
 pub mod ecj_spans;
 mod ecj_verify;
 mod ecjcast;
+mod enter_order;
 pub mod ecjflow;
 mod hiding;
 mod lints;
@@ -82,6 +83,7 @@ pub use enter::{
     CheckOptions, EcjChecks, Entered, NestKind, ParsedFile, SourceClass, Sources,
     clear_thread_caches, enter, missing_outer_access, needs_signature,
 };
+pub use enter_order::sort_entered;
 pub use flow::flow_nest;
 pub use import_lints::import_deprecations;
 pub use lower::lower_nest;

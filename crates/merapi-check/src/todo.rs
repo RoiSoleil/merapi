@@ -49,6 +49,9 @@ pub(crate) struct CompletionTimes {
     pub(crate) imports: Vec<usize>,
     pub(crate) hierarchies: Vec<usize>,
     pub(crate) headers: Vec<usize>,
+    pub(crate) records: Vec<usize>,
+    pub(crate) members: Vec<usize>,
+    pub(crate) finished: Vec<usize>,
 }
 
 pub(crate) struct Completion {
@@ -91,6 +94,9 @@ fn simulate<'a>(model: &'a Model, sources: &'a Sources) -> Sim<'a> {
             imports: vec![usize::MAX; sources.files.len()],
             hierarchies: vec![usize::MAX; count],
             headers: vec![usize::MAX; count],
+            records: vec![usize::MAX; count],
+            members: vec![usize::MAX; count],
+            finished: vec![usize::MAX; sources.files.len()],
         },
     };
     for i in 0..count {
@@ -118,23 +124,33 @@ impl Sim<'_> {
     fn complete(&mut self, i: usize) {
         if !self.started[i] {
             self.started[i] = true;
-            self.complete_envs(Phase::Imports, vec![i]);
+            let done = self.complete_envs(Phase::Imports, vec![i]);
+            self.clock += 1;
+            for class in done {
+                let class = &self.sources.classes()[class];
+                let finished = &mut self.times.finished[class.file];
+                if class.kind == NestKind::Top && *finished == usize::MAX {
+                    *finished = self.clock;
+                }
+            }
         } else if self.hierarchy_pending[i] && self.top_level == Some(Phase::Hierarchy) {
             self.hierarchy_pending[i] = false;
             self.run_envs(Phase::Hierarchy, vec![i]);
         }
     }
 
-    fn complete_envs(&mut self, phase: Phase, envs: Vec<usize>) {
+    fn complete_envs(&mut self, phase: Phase, envs: Vec<usize>) -> Vec<usize> {
         let first = self.queues[phase.slot()].is_empty();
         let prev = self.top_level.replace(phase);
         self.do_complete_envs(phase, envs);
         self.top_level = prev;
-        if first {
-            let out = std::mem::take(&mut self.queues[phase.slot()]);
-            if let Some(next) = phase.next() {
-                self.complete_envs(next, out);
-            }
+        if !first {
+            return Vec::new();
+        }
+        let out = std::mem::take(&mut self.queues[phase.slot()]);
+        match phase.next() {
+            Some(next) => self.complete_envs(next, out),
+            None => out,
         }
     }
 
@@ -230,6 +246,7 @@ impl Sim<'_> {
                 self.times.headers[i] = self.clock;
             }
             Phase::Record => {
+                self.times.records[i] = self.clock;
                 let Some(header) = self.sources.header(self.model, i) else {
                     return;
                 };
@@ -251,6 +268,7 @@ impl Sim<'_> {
                 }
             }
             Phase::Members => {
+                self.times.members[i] = self.clock;
                 let Some(header) = self.sources.header(self.model, i) else {
                     return;
                 };
@@ -376,11 +394,21 @@ impl Sim<'_> {
         }
     }
 
+    fn complete_qualifiers(&mut self, class: ClassId) {
+        let classes = self.sources.classes();
+        let outer = self.sources.class_index(class);
+        if let Some(outer) = outer.and_then(|i| classes[i].outer) {
+            self.complete_qualifiers(classes[outer].id);
+            self.complete_class(classes[outer].id);
+        }
+    }
+
     fn complete_type(&mut self, t: &Type, args: bool) {
         match t {
             Type::Class(c) => {
-                if let Some(outer) = &c.outer {
-                    self.complete_type(outer, args);
+                match &c.outer {
+                    Some(outer) => self.complete_type(outer, args),
+                    None => self.complete_qualifiers(c.class),
                 }
                 self.complete_class(c.class);
                 if args {

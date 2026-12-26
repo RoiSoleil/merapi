@@ -2008,7 +2008,22 @@ fn attempt(
         );
         reporter.emit(&entered.diagnostics);
         reporter.times.mark("enter");
-        let header_diags = sources_db.complete_all(&model);
+        let mut header_diags = sources_db.complete_all(&model);
+        let is_entered = |d: &Diagnostic| {
+            d.key == merapi_check::lint_messages::SUN_PROPRIETARY
+                || lint_javac <= 25
+                    && d.key == merapi_check::lint_messages::AUXILIARY_CLASS_ACCESSED
+        };
+        let mut held_entered: Vec<Diagnostic> = Vec::new();
+        if options.ecj.is_none()
+            && lint_javac >= 26
+            && !enter_only
+            && header_diags
+                .iter()
+                .all(|d| d.severity == merapi_diag::Severity::Warning)
+        {
+            held_entered.extend(header_diags.extract_if(.., |d| is_entered(d)));
+        }
         let (enter_newer, mut held_newer): (Vec<_>, Vec<_>) = newer_classfiles(&model, options)
             .into_iter()
             .partition(|(k, _)| *k >> 32 == 0);
@@ -2388,6 +2403,7 @@ fn attempt(
             if reporter.error_count() > 0
                 && options.should_stop.should_stop(CompileState::Attr, true)
             {
+                reporter.emit(&held_entered);
                 return reporter.finish();
             }
             reporter.buffer = buffer;
@@ -2869,6 +2885,7 @@ fn attempt(
                 .load(std::sync::atomic::Ordering::Relaxed);
         let silent = !reporter.holds_warnings()
             && deferred_lints.is_empty()
+            && held_entered.is_empty()
             && results.iter().flatten().all(|(((_, a), flow), _)| {
                 let flow = flow.iter().flat_map(|(flow, warn)| flow.iter().chain(warn));
                 !a.diagnostics
@@ -2884,14 +2901,15 @@ fn attempt(
         if options.ecj.is_none() {
             for &k in &schedule.envs {
                 if let Some(Some((((_, a), _), _))) = results.get_mut(k) {
-                    let signature = std::mem::take(&mut a.signature_diagnostics);
-                    let (entered, queued): (Vec<_>, Vec<_>) = signature
-                        .into_iter()
-                        .partition(|d| d.key == merapi_check::lint_messages::SUN_PROPRIETARY);
-                    reporter.emit(&entered);
-                    a.signature_diagnostics = queued;
+                    held_entered
+                        .extend(a.signature_diagnostics.extract_if(.., |d| is_entered(d)));
                 }
             }
+            reporter.emit(&merapi_check::sort_entered(
+                &model,
+                &sources_db,
+                held_entered,
+            ));
         }
         let file_classes = std::cell::OnceCell::<Vec<Vec<usize>>>::new();
         let mut generated_units: Vec<(usize, Vec<merapi_check::ir::ClassUnit>)> = Vec::new();
