@@ -1,0 +1,24 @@
+true
+----------
+1. WARNING in A.java (at line 3)
+	import module java.sql;
+	              ^^^^^^^^
+The import java.sql is never used
+----------
+2. WARNING in A.java (at line 4)
+	import module java.logging;
+	              ^^^^^^^^^^^^
+The import java.logging is never used
+----------
+3. WARNING in A.java (at line 5)
+	import module java.net.http;
+	              ^^^^^^^^^^^^^
+The import java.net.http is never used
+----------
+----------
+4. WARNING in B.java (at line 1)
+	import module java.base;
+	              ^^^^^^^^^
+The import java.base is never used
+----------
+4 problems (4 warnings)

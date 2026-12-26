@@ -25,6 +25,7 @@ pub enum ImportUse {
     Single(merapi_span::Symbol),
     OnDemand(merapi_span::Symbol),
     Static(ClassId, Option<merapi_span::Symbol>),
+    Module(TextSize),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -891,10 +892,8 @@ pub fn unused_imports(
         .map(|(package, _)| package)
         .collect();
     let mut seen: FxHashSet<(bool, bool, String)> = FxHashSet::default();
+    let scope = sources.scope(model, file_index);
     for import in sources.root(file_index).imports() {
-        if import.is_module() {
-            continue;
-        }
         let Some(name) = import.name() else {
             continue;
         };
@@ -902,6 +901,31 @@ pub fn unused_imports(
             .segments()
             .map(|t| ast::token_name(&t).to_string())
             .collect();
+        if import.is_module() {
+            let start = name.syntax().text_range().start();
+            let known = scope.ecj_module_imports.iter();
+            let Some(i) = known.clone().position(|known| *known == Some(start)) else {
+                continue;
+            };
+            let documented = |packages: &[(merapi_span::Symbol, bool)]| {
+                packages.iter().any(|(p, _)| {
+                    let mut names = doc_refs.iter().map(|r| format!("{p}/{r}"));
+                    names.any(|n| sources.find(model, file_index, &n).is_some())
+                })
+            };
+            let packages = &scope.ecj_module_packages;
+            let provided = !doc_refs.is_empty()
+                && documented(&packages[i])
+                && !packages[..i].contains(&packages[i]);
+            if !provided && !index.has(Used::Import(file, ImportUse::Module(start))) {
+                out.push(
+                    Diagnostic::warning(em::UNUSED_IMPORT)
+                        .arg(texts.join("."))
+                        .at(Span::new(file, name.syntax().text_range())),
+                );
+            }
+            continue;
+        }
         let Some(last) = texts.last() else {
             continue;
         };

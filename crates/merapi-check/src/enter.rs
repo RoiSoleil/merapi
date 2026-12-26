@@ -336,6 +336,7 @@ pub struct FileScope {
     pub star_order: Vec<(bool, usize)>,
     pub module_packages: Vec<Symbol>,
     pub(crate) ecj_module_packages: Vec<Vec<(Symbol, bool)>>,
+    pub ecj_module_imports: Vec<Option<TextSize>>,
     pub diagnostics: Vec<Diagnostic>,
     pub unobservable_packages: Vec<Diagnostic>,
     pub uses_preview: bool,
@@ -694,10 +695,11 @@ fn ecj_module_exports(model: &Model, root: ModuleId, to: Symbol) -> Vec<(Symbol,
 fn ecj_module_type(
     imports: &[Vec<(Symbol, bool)>],
     class_in: impl Fn(Symbol) -> Option<ClassId>,
+    used: impl Fn(usize),
 ) -> Lookup {
     let mut found = None;
     let mut ambiguous = None;
-    for packages in imports {
+    for (i, packages) in imports.iter().enumerate() {
         let mut first: Option<ClassId> = None;
         let mut clash = None;
         for &(package, repeated) in packages {
@@ -709,8 +711,15 @@ fn ecj_module_type(
         }
         match (clash, first, found) {
             (Some(clash), _, _) => ambiguous = ambiguous.or(Some(clash)),
-            (None, Some(c), Some(prev)) if prev != c => return Lookup::Ambiguous(c, prev),
-            (None, first, _) => found = found.or(first),
+            (None, Some(c), Some(prev)) if prev != c => {
+                used(i);
+                return Lookup::Ambiguous(c, prev);
+            }
+            (None, Some(c), None) => {
+                used(i);
+                found = Some(c);
+            }
+            _ => {}
         }
     }
     match (found, ambiguous) {
@@ -3397,6 +3406,7 @@ impl Sources {
                 true => {
                     let packages = ecj_module_exports(model, base, to);
                     scope.ecj_module_packages.push(packages);
+                    scope.ecj_module_imports.push(None);
                 }
                 false => scope.module_packages = module_exports(model, base, to),
             }
@@ -3468,6 +3478,8 @@ impl Sources {
                         let to = model.module_name(file.module);
                         let packages = ecj_module_exports(model, m, to);
                         scope.ecj_module_packages.push(packages);
+                        let start = name.syntax().text_range().start();
+                        scope.ecj_module_imports.push(Some(start));
                     }
                     Some(m) => {
                         let to = model.module_name(file.module);
@@ -11171,7 +11183,12 @@ impl TypeScope<'_> {
                     .find(self.model, self.file_index, &internal)
                     .filter(importable)
             };
-            match ecj_module_type(&scope.ecj_module_packages, class_in) {
+            let used_import = |i: usize| {
+                if let Some(start) = scope.ecj_module_imports[i] {
+                    used(crate::unused::ImportUse::Module(start));
+                }
+            };
+            match ecj_module_type(&scope.ecj_module_packages, class_in, used_import) {
                 Lookup::Found(c) => found = Some(c),
                 Lookup::NotFound => {}
                 ambiguous => return ambiguous,
