@@ -1553,6 +1553,7 @@ lints/lower-error-call-this-escape-find
 lints/maxwarns
 lints/missing-explicit-ctor-module
 lints/nested-signature-deprecation
+lints/nested-superclass-attribution-order
 lints/notes-plural
 lints/nowarn
 lints/nowarn-removal

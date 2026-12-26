@@ -2876,6 +2876,7 @@ fn attempt(
                 }
             }
         }
+        let file_classes = std::cell::OnceCell::<Vec<Vec<usize>>>::new();
         let mut generated_units: Vec<(usize, Vec<merapi_check::ir::ClassUnit>)> = Vec::new();
         while let Some((k, attr_part)) = schedule.next(|| {
             silent
@@ -3014,6 +3015,23 @@ fn attempt(
             };
             let i = *i;
             let mut attributed_diagnostics = std::mem::take(&mut a.diagnostics);
+            if options.ecj.is_none() && shows_several(&sources_db, &attributed_diagnostics) {
+                let classes = sources_db.classes();
+                let by_file = file_classes.get_or_init(|| {
+                    let mut by_file = vec![Vec::new(); sources_db.files.len()];
+                    for (c, class) in classes.iter().enumerate() {
+                        by_file[class.file].push(c);
+                    }
+                    by_file
+                });
+                attributed_diagnostics = merapi_check::sort_attribution(
+                    &model,
+                    &sources_db,
+                    i,
+                    &by_file[classes[i].file],
+                    attributed_diagnostics,
+                );
+            }
             if !a.signature_diagnostics.is_empty() {
                 let mut signature = std::mem::take(&mut a.signature_diagnostics);
                 signature.append(&mut attributed_diagnostics);
@@ -3704,6 +3722,15 @@ fn is_shown(sources: &merapi_check::Sources, d: &Diagnostic) -> bool {
         || d.lint.is_none_or(|category| {
             sources.options.lints & merapi_check::lint::category_bit(category) != 0
         })
+}
+
+fn shows_several(sources: &merapi_check::Sources, diagnostics: &[Diagnostic]) -> bool {
+    diagnostics.len() > 1
+        && diagnostics
+            .iter()
+            .filter(|d| is_shown(sources, d))
+            .nth(1)
+            .is_some()
 }
 
 enum Step {

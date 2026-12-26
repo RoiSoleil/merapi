@@ -1412,6 +1412,7 @@ lints/lambda-mref-raw-unchecked
 lints/lint-key-identity
 lints/missing-explicit-ctor-module
 lints/nested-signature-deprecation
+lints/nested-superclass-attribution-order
 lints/notes-plural
 lints/nowarn-removal
 lints/options-disabled

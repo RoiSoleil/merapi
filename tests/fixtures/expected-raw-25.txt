@@ -1452,6 +1452,7 @@ lints/lint-key-identity
 lints/lower-error-call-this-escape-find
 lints/missing-explicit-ctor-module
 lints/nested-signature-deprecation
+lints/nested-superclass-attribution-order
 lints/notes-plural
 lints/nowarn-removal
 lints/options-disabled
