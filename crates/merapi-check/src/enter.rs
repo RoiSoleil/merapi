@@ -555,6 +555,7 @@ pub struct Sources {
     pub anon_first_sites: parking_lot::Mutex<FxHashMap<ClassId, (usize, u32)>>,
     pub anon_next: FxHashMap<usize, u32>,
     pub binary_flat_names: std::sync::atomic::AtomicBool,
+    implicit_classes: bool,
     pub syms: Symtab,
     pub options: CheckOptions,
 }
@@ -646,6 +647,11 @@ pub fn first_token(node: &SyntaxNode, kind: merapi_syntax::SyntaxKind) -> Option
     node.children_with_tokens()
         .filter_map(|e| e.into_token())
         .find(|t| t.kind() == kind)
+}
+
+fn is_class_file_name(name: &str) -> bool {
+    let tokens = merapi_syntax::tokenize(name);
+    tokens.len() == 1 && tokens.kind(0) == IDENT
 }
 
 fn module_exports(model: &Model, root: ModuleId) -> Vec<Symbol> {
@@ -2159,21 +2165,15 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
                     .at(node_span(unit.file, pos, p.syntax())),
                 );
             }
-            let has_main = root.members().any(|m| match m {
-                ast::Member::MethodDecl(md) => {
-                    md.name().is_some_and(|n| n.text() == "main")
-                        && md.parameters().is_none_or(|p| p.params().count() <= 1)
-                }
-                _ => false,
-            });
-            if !has_main && (options.javac != 21 || options.ecj.active) {
+            if !options.ecj.active && !is_class_file_name(&stem) {
                 let pos = root
                     .members()
                     .next()
                     .map(|m| crate::attr::start(m.syntax()))
                     .unwrap_or_default();
                 discover.diagnostics.push(
-                    Diagnostic::error(messages::IMPLICIT_CLASS_NO_MAIN)
+                    Diagnostic::error(messages::BAD_FILE_NAME)
+                        .arg(stem.clone())
                         .at(Span::new(unit.file, TextRange::empty(pos))),
                 );
             }
@@ -2401,7 +2401,10 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
             implicit_class: OnceLock::new(),
         });
     }
+    let implicit = |c: &SourceClass| c.kind == NestKind::Top && c.node.kind == COMPILATION_UNIT;
+    let implicit_classes = classes.iter().any(implicit);
     let sources = Arc::new(Sources {
+        implicit_classes,
         generation: SOURCES_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,
         files,
         classes: OnceLock::new(),
@@ -2834,7 +2837,17 @@ impl Sources {
     }
 
     pub fn find(&self, model: &Model, file: usize, internal: &str) -> Option<ClassId> {
-        model.find_class(self.files[file].module, internal)
+        let found = model.find_class(self.files[file].module, internal)?;
+        let hidden = self.implicit_classes && self.hides_implicit_class(found, file);
+        (!hidden).then_some(found)
+    }
+
+    #[cold]
+    fn hides_implicit_class(&self, class: ClassId, file: usize) -> bool {
+        self.class_index(class).is_some_and(|i| {
+            let class = &self.classes()[i];
+            class.node.kind == COMPILATION_UNIT && (!self.options.ecj.active || class.file == file)
+        })
     }
 
     pub fn class_visible(
@@ -3267,6 +3280,9 @@ impl Sources {
         let mut scope = FileScope::default();
         for &index in &file.classes {
             let class = &self.classes()[index];
+            if class.node.kind == COMPILATION_UNIT {
+                continue;
+            }
             scope.single.insert(class.simple_name, class.id);
         }
         scope.on_demand.push(Symbol::intern("java/lang"));

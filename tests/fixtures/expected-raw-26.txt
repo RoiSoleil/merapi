@@ -52,6 +52,7 @@ basic/cast-super-wildcard-between-interfaces
 basic/chars
 basic/class-annotation-scope
 basic/class-rules
+basic/compact-class-members
 basic/compound-assignment-operand-writes-target
 basic/compound-assignment-operand-writes-target-release8
 basic/compound-assignment-unary-operand-names-target
@@ -815,6 +816,9 @@ errors/class-file-version-newer-transitive
 errors/class-names-in-messages
 errors/class-type-required
 errors/compact-cast-argument
+errors/compact-class-file-name
+errors/compact-class-main-method
+errors/compact-class-name
 errors/compact-ctor-return
 errors/compact-members-after-class
 errors/compound-boxed-final

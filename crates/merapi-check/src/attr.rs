@@ -4728,8 +4728,6 @@ pub fn attribute_with<'a>(
         fields.push(field);
     }
     if class_node.kind() == merapi_syntax::SyntaxKind::COMPILATION_UNIT
-        && crate::features::Feature::ImplicitClasses.preview_in(cx.sources.options.javac)
-        && !cx.sources.options.ecj.active
         && !info.methods.iter().any(|m| {
             m.name.as_str() == "main"
                 && !m.flags.contains(Flags::PRIVATE)
@@ -4738,22 +4736,24 @@ pub fn attribute_with<'a>(
         && let Some(member) =
             ast::CompilationUnit::cast(class_node.clone()).and_then(|root| root.members().next())
     {
+        let options = &cx.sources.options;
+        let unnamed = crate::features::Feature::ImplicitClasses.preview_in(options.javac);
         let name = match &member {
+            _ if options.ecj.active || !unnamed => None,
             ast::Member::MethodDecl(md) => md.name(),
             ast::Member::FieldDecl(f) => f.declarators().next().and_then(|d| d.name()),
             _ => None,
         };
-        let pos = name.map_or_else(
-            || member.syntax().text_range().start(),
-            |n| n.text_range().start(),
-        );
-        diagnostics.push(
-            Diagnostic::error(messages::UNNAMED_CLASS_NO_MAIN).at(node_span(
+        let pos = name.map_or_else(|| start(member.syntax()), |n| n.text_range().start());
+        diagnostics.push(match options.ecj.active || !unnamed {
+            true => Diagnostic::error(messages::IMPLICIT_CLASS_NO_MAIN)
+                .at(Span::new(cx.file, TextRange::empty(pos))),
+            false => Diagnostic::error(messages::UNNAMED_CLASS_NO_MAIN).at(node_span(
                 cx.file,
                 pos,
                 member.syntax(),
             )),
-        );
+        });
     }
     let interfaces = info.interfaces.iter().filter_map(Type::class_id).collect();
     let module = if class_node.kind() == merapi_syntax::SyntaxKind::MODULE_DECL {

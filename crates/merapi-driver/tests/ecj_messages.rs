@@ -28006,3 +28006,31 @@ fn ecj_bounds_of_record_components() {
         ],
     );
 }
+
+#[test]
+fn ecj_compact_classes() {
+    let no_main = "Implicitly declared class must have a candidate main method";
+    assert_ecj_errors(
+        &["-25"],
+        &[
+            ("int main() { return 1; }", &[no_main]),
+            ("void main(int i) { }", &[no_main]),
+            ("private void main() { }", &[no_main]),
+            ("static void main(String... args) { }", &[]),
+            (
+                "void main() { Object o = Main.class; }",
+                &["Main cannot be resolved to a type"],
+            ),
+            (
+                "void main() { } class I { Main m; }",
+                &["Main cannot be resolved to a type"],
+            ),
+        ],
+    );
+    let files = [
+        ("Main.java", "void main() { }"),
+        ("Other.java", "class Other { Main main; }"),
+    ];
+    let found = ecj_problems(&files, &["-25", "-warn:none"]);
+    assert!(found.is_none_or(|f| f.is_empty()));
+}

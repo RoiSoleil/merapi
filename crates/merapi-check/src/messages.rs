@@ -2995,6 +2995,14 @@ pub const IMPLICIT_CLASS_NO_MAIN: MessageKey = MessageKey {
     raw: "compiler.err.implicit.class.does.not.have.main.method",
 };
 
+pub const BAD_FILE_NAME: MessageKey = MessageKey {
+    code: "M4760",
+    merapi: "`{0}` is not a valid class name, so {0}.java cannot be a compact source file",
+    javac: "bad file name: {0}",
+    ecj: "bad file name: {0}",
+    raw: "compiler.err.bad.file.name: {0}",
+};
+
 pub const MODULE_NOT_FOUND: MessageKey = MessageKey {
     code: "M2334",
     merapi: "module `{0}` not found",
