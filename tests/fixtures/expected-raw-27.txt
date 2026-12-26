@@ -837,6 +837,7 @@ errors/diamond-anonymous
 errors/diamond-anonymous-inaccessible-argument
 errors/diamond-array-creation
 errors/diamond-enclosing-type
+errors/diamond-inference-details
 errors/diamond-source-class-throws-var
 errors/diamond-type-parameter-bound
 errors/diamond-type-positions

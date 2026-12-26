@@ -438,7 +438,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         class: ClassId,
         indent: usize,
     ) -> String {
-        let inner = crate::lambda::indent(&self.detail_message_at(detail, 4), indent - 2);
+        let inner = crate::lambda::indent(&self.detail_message_at(detail, 4), indent - 4);
         format!(
             "cannot infer type arguments for {}<>\n{}reason: {}",
             self.types().class_symbol(class),
@@ -2083,8 +2083,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             let reason = self.check_error_message_diamond(cargs, &e);
             let reason = match diamond {
                 Some(c) => format!(
-                    "cannot infer type arguments for {}<>\n    reason: {reason}",
-                    self.types().class_symbol(c)
+                    "cannot infer type arguments for {}<>\n    reason: {}",
+                    self.types().class_symbol(c),
+                    crate::lambda::indent(&reason, 2)
                 ),
                 None => reason,
             };
@@ -2862,6 +2863,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             match failing {
                 [(c, e)] => {
                     if let Some(detail) = Self::arg_detail(e)
+                        && (self.syms().ecj || matches!(e, MethodCheckError::ArgMismatch { .. }))
                         && self.compressed_diamond(cargs, detail, &c.params, c.varargs)
                     {
                         return;
@@ -2996,6 +2998,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 self.member_params(c)
             };
             if let Some(detail) = Self::arg_detail(e)
+                && (self.syms().ecj || matches!(e, MethodCheckError::ArgMismatch { .. }))
                 && self.compressed_diamond(cargs, detail, &params, c.varargs)
             {
                 return;
