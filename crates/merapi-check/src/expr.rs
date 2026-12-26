@@ -11027,7 +11027,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         if matches!(y, Type::Null) {
             return x;
         }
-        if self.types().is_subtype(&x, &y) {
+        if !syms.ecj && self.branch_fits(&y, &x) {
+            x
+        } else if self.branch_fits(&x, &y) || self.types().is_subtype(&x, &y) {
             y
         } else if self.types().is_subtype(&y, &x) {
             x

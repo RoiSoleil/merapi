@@ -837,6 +837,8 @@ errors/conditional-arg-captured-branch
 errors/conditional-arg-most-specific
 errors/conditional-branch-mismatch
 errors/conditional-poly-classification
+errors/conditional-raw-branch
+errors/conditional-raw-branch-wildcard
 errors/constant-expression-super-qualified
 errors/constant-field-case-label
 errors/constant-without-value

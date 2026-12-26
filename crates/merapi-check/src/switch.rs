@@ -305,6 +305,16 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    pub(crate) fn branch_fits(&self, other: &Type, t: &Type) -> bool {
+        let types = self.types();
+        match types.mt {
+            Some(mt) if !self.syms().ecj && self.cx.sources.options.javac < 28 => {
+                mt.is_subtype_unchecked(other, &mt.capture(t), &mut merapi_types::Warner::new())
+            }
+            _ => types.is_subtype(other, t),
+        }
+    }
+
     pub(crate) fn cond_type(&self, found: &[(TextSize, Type, Option<Const>)]) -> Type {
         let types: Vec<Type> = found.iter().map(|(_, t, _)| t.clone()).collect();
         let Some(first) = types.first() else {
@@ -367,15 +377,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                 other => other.clone(),
             })
             .collect();
-        for (i, t) in boxed.iter().enumerate() {
-            if boxed
-                .iter()
-                .enumerate()
-                .filter(|(j, _)| *j != i)
-                .all(|(_, o)| self.types().is_subtype(o, t))
-            {
-                return t.clone();
-            }
+        let widest = |fits: &dyn Fn(&Type, &Type) -> bool| {
+            boxed.iter().enumerate().find_map(|(i, t)| {
+                let mut others = boxed.iter().enumerate().filter(|(j, _)| *j != i);
+                others.all(|(_, o)| fits(o, t)).then(|| t.clone())
+            })
+        };
+        if let Some(t) = widest(&|o, t| self.branch_fits(o, t))
+            .or_else(|| widest(&|o, t| self.types().is_subtype(o, t)))
+        {
+            return t;
         }
         let refs: Vec<Type> = boxed
             .into_iter()
