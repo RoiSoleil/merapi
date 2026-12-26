@@ -987,6 +987,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             && !hidden_target
             && !target.is_primitive()
             && !self.types().is_reifiable(&target)
+            && !(self.syms().ecj
+                && matches!(expr_ty, Type::TypeVar(_))
+                && self.types().is_subtype(&expr_ty, &target))
         {
             let at = self.span_of(e.syntax());
             if !self.castable_pattern(at, &expr_ty, &target) {
