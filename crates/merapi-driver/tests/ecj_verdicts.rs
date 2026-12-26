@@ -13031,3 +13031,27 @@ class A {
         &[],
     );
 }
+
+#[test]
+fn raw_types_inferred_through_an_equality_are_kept_like_ecj() {
+    check(
+        r#"import java.util.*; import java.util.function.*; import java.util.stream.*;
+class A {
+ static <T> Collection<T> set(Collection<T> c) { return c; }
+ static <T> int size(Collection<T> c) { return 1; }
+ static <T, C extends Collection<T>> C fill(T t, Supplier<C> s) { return null; }
+ void m(Stream<String> s, Supplier<List> lists, Supplier raw) {
+  int a = s.collect(Collectors.toCollection(lists)).size();
+  int b = fill("a", lists).size();
+  for (Object o : s.collect(Collectors.toCollection(lists))) { }
+  Collection<String> c = set(s.collect(Collectors.toCollection(lists)));
+  List<Integer> d = s.collect(Collectors.toCollection(lists));
+  int e = size(s.collect(Collectors.toCollection(lists)));
+  List<String> f = new ArrayList<>(s.collect(Collectors.toCollection(lists)));
+  int g = s.collect(Collectors.toCollection(raw)).size();
+ }
+}
+"#,
+        &[(14, "The method size() is undefined for the type Object")],
+    );
+}

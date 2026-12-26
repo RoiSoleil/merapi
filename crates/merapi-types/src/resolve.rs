@@ -1179,6 +1179,12 @@ impl PartialCall<'_> {
         self.ic.as_origin_type(types, &self.mt.ret)
     }
 
+    fn returns_raw_type(&self, types: &Types) -> bool {
+        matches!(&self.mt.ret, Type::Infer(v) if self.ic.bounds_of(*v, BoundKind::Eq)
+            .iter()
+            .any(|t| types.is_raw(t)))
+    }
+
     pub fn returns_inferred_type(&self) -> bool {
         crate::types::contains_infer(&self.mt.ret)
     }
@@ -3671,7 +3677,8 @@ impl Types<'_> {
     ) -> Result<Instantiation<'d>, MethodCheckError> {
         let mut warn = Warner::new();
         warn.keeps_bounds = self.ecj
-            && matches!(target, Target::Assign(_) | Target::AnyPoly)
+            && (matches!(target, Target::Assign(_) | Target::AnyPoly)
+                || matches!(target, Target::None) && Self::returns_own_variable(sig))
             && type_args.is_none()
             && crate::types::mentions(
                 &sig.ret,
@@ -3697,15 +3704,27 @@ impl Types<'_> {
         let erased = || self.raw_instantiate(sig, args, type_args, phase, ri, &mut Warner::new());
         let raw = match raw {
             Ok(Raw::Partial(kept)) => {
-                if let Ok(Raw::Partial(partial)) = erased() {
+                if !kept.returns_raw_type(self)
+                    && let Ok(Raw::Partial(partial)) = erased()
+                {
                     let _ = kept.erased.set(partial);
                 }
                 Raw::Partial(kept)
+            }
+            Ok(raw)
+                if matches!(target, Target::None)
+                    && !matches!(&raw, Raw::Done { mt, .. } if self.is_raw(&mt.ret)) =>
+            {
+                erased()?
             }
             Ok(raw) => raw,
             Err(_) => erased()?,
         };
         Ok(self.finish(raw, sig, phase))
+    }
+
+    fn returns_own_variable(sig: &CallSig<'_>) -> bool {
+        matches!(&sig.ret, Type::TypeVar(v) if sig.tvars.contains(v))
     }
 
     fn has_unchecked_bound(&self, sig: &CallSig<'_>, type_args: &[Type]) -> bool {
