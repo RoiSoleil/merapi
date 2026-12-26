@@ -11108,6 +11108,37 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    fn ecj_same_static_field(
+        &self,
+        left: (&ast::Expr, &crate::ir::MemberRef),
+        right: (&ast::Expr, &crate::ir::MemberRef),
+    ) -> bool {
+        let declared = |field: &crate::ir::MemberRef| match self
+            .model()
+            .find_field(field.owner, field.name.as_str())
+        {
+            Ok(merapi_model::FieldLookup::Found(f)) => Some(f.class),
+            _ => None,
+        };
+        let (Some(owner), Some(other)) = (declared(left.1), declared(right.1)) else {
+            return false;
+        };
+        let view = |(node, field): (&ast::Expr, &crate::ir::MemberRef)| {
+            let typed = match node {
+                ast::Expr::FieldAccess(f) => !matches!(
+                    f.receiver().as_ref().map(crate::lambda::strip_parens),
+                    Some(ast::Expr::ThisExpr(_))
+                ),
+                _ => false,
+            };
+            match typed {
+                true => self.types().as_super(&Type::class(field.owner), owner),
+                false => Some(self.ecj_implicit_owner(owner)),
+            }
+        };
+        owner == other && (self.types().type_params(owner).is_empty() || view(left) == view(right))
+    }
+
     fn ecj_assignment_without_effect(
         &mut self,
         target: &Expr,
@@ -11171,8 +11202,13 @@ impl<'a, 'c> Attr<'a, 'c> {
                     frame: f, local: o, ..
                 },
             ) => frame == f && local == o,
-            (ExprKind::Field { field: a, .. }, ExprKind::Field { field: b, .. })
-            | (ExprKind::StaticField { field: a, .. }, ExprKind::StaticField { field: b, .. }) => {
+            (ExprKind::StaticField { field: a, .. }, ExprKind::StaticField { field: b, .. }) => {
+                self.ecj_same_static_field((&assigned, a), (&read, b))
+                    && self
+                        .field_flags(a)
+                        .is_some_and(|(_, flags)| !flags.contains(Flags::VOLATILE))
+            }
+            (ExprKind::Field { field: a, .. }, ExprKind::Field { field: b, .. }) => {
                 a.owner == b.owner
                     && self
                         .field_flags(a)

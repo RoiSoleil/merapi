@@ -1,0 +1,58 @@
+false
+----------
+1. WARNING in A.java (at line 5)
+	f = f;
+	^^^^^
+The assignment to variable f has no effect
+----------
+2. WARNING in A.java (at line 6)
+	List r = null;
+	^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+3. WARNING in A.java (at line 6)
+	List r = null;
+	     ^
+The value of the local variable r is not used
+----------
+4. WARNING in A.java (at line 11)
+	k = k;
+	^^^^^
+The assignment to variable k has no effect
+----------
+5. WARNING in A.java (at line 12)
+	List r2 = null;
+	^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+6. WARNING in A.java (at line 12)
+	List r2 = null;
+	     ^^
+The value of the local variable r2 is not used
+----------
+7. WARNING in A.java (at line 13)
+	class L<X> {
+	        ^
+The type parameter X is hiding the type X
+----------
+8. ERROR in A.java (at line 18)
+	foo( ;
+	   ^
+Syntax error, insert ")" to complete Expression
+----------
+9. WARNING in A.java (at line 24)
+	g = g;
+	^^^^^
+The assignment to variable g has no effect
+----------
+10. WARNING in A.java (at line 25)
+	List r3 = null;
+	^^^^
+List is a raw type. References to generic type List<E> should be parameterized
+----------
+11. WARNING in A.java (at line 25)
+	List r3 = null;
+	     ^^
+The value of the local variable r3 is not used
+----------
+11 problems (1 error, 10 warnings)

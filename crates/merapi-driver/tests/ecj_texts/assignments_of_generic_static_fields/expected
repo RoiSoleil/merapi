@@ -1,0 +1,73 @@
+true
+----------
+1. WARNING in A.java (at line 6)
+	G0.q = G0.q;
+	^^^^^^^^^^^
+The assignment to variable q has no effect
+----------
+2. WARNING in A.java (at line 7)
+	q = q;
+	^^^^^
+The assignment to variable q has no effect
+----------
+3. WARNING in A.java (at line 15)
+	k = I0.k;
+	^^^^^^^^
+The assignment to variable k has no effect
+----------
+4. WARNING in A.java (at line 16)
+	I0.k = k;
+	^^^^^^^^
+The assignment to variable k has no effect
+----------
+5. WARNING in A.java (at line 18)
+	q = q;
+	^^^^^
+The assignment to variable q has no effect
+----------
+6. WARNING in A.java (at line 24)
+	k = S.k;
+	^^^^^^^
+The assignment to variable k has no effect
+----------
+7. WARNING in A.java (at line 25)
+	k = G0.S.k;
+	^^^^^^^^^^
+The assignment to variable k has no effect
+----------
+8. WARNING in A.java (at line 33)
+	k = k;
+	^^^^^
+The assignment to variable k has no effect
+----------
+9. WARNING in A.java (at line 42)
+	q = B1.q;
+	^^^^^^^^
+The assignment to variable q has no effect
+----------
+10. WARNING in A.java (at line 44)
+	q = q;
+	^^^^^
+The assignment to variable q has no effect
+----------
+11. WARNING in A.java (at line 48)
+	class C1 extends A1 {
+	                 ^^
+A1 is a raw type. References to generic type A1<X> should be parameterized
+----------
+12. WARNING in A.java (at line 50)
+	q = C1.q;
+	^^^^^^^^
+The assignment to variable q has no effect
+----------
+13. WARNING in A.java (at line 51)
+	q = A1.q;
+	^^^^^^^^
+The assignment to variable q has no effect
+----------
+14. WARNING in A.java (at line 58)
+	D1.q = A1.q;
+	^^^^^^^^^^^
+The assignment to variable q has no effect
+----------
+14 problems (14 warnings)

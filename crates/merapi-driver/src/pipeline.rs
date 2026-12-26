@@ -2728,7 +2728,15 @@ fn attempt(
             .collect();
         reporter.times.mark("flow");
         let mut attributed_files = FxHashSet::default();
-        reporter.emit(&sources_db.take_ecj_diags());
+        let mut collected = sources_db.take_ecj_diags();
+        if let Some((_, tainted)) = &use_index {
+            collected.retain(|d| {
+                d.primary
+                    .as_ref()
+                    .is_none_or(|l| !tainted.syntax_suppressed(l.span.file, l.span.range.start()))
+            });
+        }
+        reporter.emit(&collected);
         let (indirect_resolution, indirect_analysis) = sources_db.ecj_indirect_files();
         let unit_file =
             |class_index: usize| sources_db.files[sources_db.classes()[class_index].file].file;
