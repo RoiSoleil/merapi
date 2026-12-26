@@ -3575,13 +3575,14 @@ impl<'a> Walker<'a> {
                     return Some(format!("local:{}:{}", l.var.slot, l.name));
                 }
                 let text = trimmed(&e);
+                let owner = self.facts.field_owners.get(&crate::attr::pref(&e));
                 match text.rsplit_once('.') {
-                    None => Some(format!("field:{text}")),
+                    None => Some(format!("field:{owner:?}:{text}")),
                     Some((_, last)) => self
                         .facts
                         .static_fields
                         .contains(&crate::attr::pref(&e))
-                        .then(|| format!("field:{last}")),
+                        .then(|| format!("field:{owner:?}:{last}")),
                 }
             }
             FIELD_ACCESS => {
@@ -3592,17 +3593,18 @@ impl<'a> Walker<'a> {
                     .filter(|t| t.kind() == IDENT)
                     .last()?;
                 let recv = strip(&recv);
+                let owner = self.facts.field_owners.get(&crate::attr::pref(&e));
                 if recv.kind() == THIS_EXPR
                     && expr_child(&recv).is_none()
                     && trimmed(&recv) == "this"
                 {
-                    return Some(format!("field:{}", name.text()));
+                    return Some(format!("field:{owner:?}:{}", name.text()));
                 }
                 if self.facts.static_fields.contains(&crate::attr::pref(&e))
                     && matches!(recv.kind(), NAME_EXPR | FIELD_ACCESS)
                     && self.local_of(&recv).is_none()
                 {
-                    return Some(format!("field:{}", name.text()));
+                    return Some(format!("field:{owner:?}:{}", name.text()));
                 }
                 None
             }

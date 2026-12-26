@@ -1,0 +1,18 @@
+true
+----------
+1. WARNING in A.java (at line 9)
+	return System.in == java.lang.System.in || size == this.size || A.count == count;
+	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Comparing identical expressions
+----------
+2. WARNING in A.java (at line 9)
+	return System.in == java.lang.System.in || size == this.size || A.count == count;
+	                                           ^^^^^^^^^^^^^^^^^
+Comparing identical expressions
+----------
+3. WARNING in A.java (at line 9)
+	return System.in == java.lang.System.in || size == this.size || A.count == count;
+	                                                                ^^^^^^^^^^^^^^^^
+Comparing identical expressions
+----------
+3 problems (3 warnings)

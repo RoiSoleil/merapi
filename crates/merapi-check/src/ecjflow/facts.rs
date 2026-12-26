@@ -53,6 +53,7 @@ pub struct Facts {
     pub asserts: FxHashMap<TextSize, Vec<AssertKind>>,
     pub string_compounds: FxHashSet<TextSize>,
     pub static_fields: FxHashSet<TextSize>,
+    pub field_owners: FxHashMap<TextSize, merapi_model::ClassId>,
     pub string_concats: FxHashSet<TextSize>,
     pub numeric_binaries: FxHashSet<TextSize>,
     pub float_compares: FxHashSet<TextSize>,
@@ -1712,6 +1713,25 @@ impl Collect<'_> {
         }
     }
 
+    fn declaring_class(&self, field: &crate::ir::MemberRef) -> merapi_model::ClassId {
+        let model = self.types.model;
+        let mut seen = FxHashSet::default();
+        let mut current = Some(field.owner);
+        while let Some(c) = current.filter(|c| seen.insert(*c)) {
+            let declares = model.complete(c).is_ok_and(|info| {
+                info.fields.iter().any(|f| {
+                    f.name.as_str() == field.name.as_str()
+                        && f.descriptor.as_str() == field.descriptor.as_str()
+                })
+            });
+            if declares {
+                return c;
+            }
+            current = model.superclass(c).ok().flatten();
+        }
+        field.owner
+    }
+
     fn expr(&mut self, e: &Expr) {
         if self.leak {
             self.leak_facts(e);
@@ -1739,30 +1759,15 @@ impl Collect<'_> {
                 let shown = self.short.short_type(&expr.ty);
                 self.facts.unboxed.entry(expr.pos).or_insert(shown);
             }
-            ExprKind::StaticField { .. } => {
+            ExprKind::StaticField { field, .. } => {
                 self.facts.static_fields.insert(e.pos);
+                let owner = self.declaring_class(field);
+                self.facts.field_owners.insert(e.pos, owner);
             }
             ExprKind::Field { field, .. } => {
+                let declaring = self.declaring_class(field);
+                self.facts.field_owners.insert(e.pos, declaring);
                 if let Some(o) = self.owning {
-                    let model = self.types.model;
-                    let mut declaring = field.owner;
-                    let mut seen = FxHashSet::default();
-                    let mut cur = Some(field.owner);
-                    while let Some(c) = cur {
-                        if !seen.insert(c) {
-                            break;
-                        }
-                        if let Ok(info) = model.complete(c)
-                            && info.fields.iter().any(|f| {
-                                f.name.as_str() == field.name.as_str()
-                                    && f.descriptor.as_str() == field.descriptor.as_str()
-                            })
-                        {
-                            declaring = c;
-                            break;
-                        }
-                        cur = model.superclass(c).ok().flatten();
-                    }
                     let name = field.name.to_string();
                     if let Some(tags) = o.field_tags(declaring, &name) {
                         self.facts.field_refs.insert(e.pos, (declaring, name, tags));
