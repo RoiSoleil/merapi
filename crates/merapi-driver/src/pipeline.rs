@@ -2008,6 +2008,9 @@ fn attempt(
         let (enter_newer, mut held_newer): (Vec<_>, Vec<_>) = newer_classfiles(&model, options)
             .into_iter()
             .partition(|(k, _)| *k >> 32 == 0);
+        if options.ecj.is_none() {
+            reporter.emit(&merapi_check::import_deprecations(&model, &sources_db));
+        }
         reporter.emit(&preview_classfiles(&model, options, &reporter));
         reporter.emit(&merge_enter_newer(&sources_db, &header_diags, enter_newer));
         reporter.times.mark("complete");

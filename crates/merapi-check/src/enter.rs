@@ -328,6 +328,8 @@ pub struct FileScope {
     pub static_by_name: FxHashMap<Symbol, Vec<ClassId>>,
     pub static_single_at: Vec<Span>,
     pub static_on_demand: Vec<ClassId>,
+    pub completed: Vec<ClassId>,
+    pub qualifiers: Vec<ClassId>,
     pub star_order: Vec<(bool, usize)>,
     pub module_packages: Vec<Symbol>,
     pub diagnostics: Vec<Diagnostic>,
@@ -489,6 +491,7 @@ pub struct SourceClass {
     constants: OnceLock<Vec<OnceLock<Option<Const>>>>,
     class_vars: OnceLock<Vec<(Symbol, TypeVarId)>>,
     syntax_path: OnceLock<Option<Vec<TextRange>>>,
+    deprecation: OnceLock<u32>,
     absent_members: parking_lot::RwLock<FxHashSet<Symbol>>,
 }
 
@@ -523,6 +526,7 @@ pub struct Sources {
     read_units: OnceLock<Vec<u32>>,
     dangling: OnceLock<crate::deferred::DanglingLints>,
     pub(crate) local_children: OnceLock<Vec<Vec<usize>>>,
+    pub(crate) completion: OnceLock<crate::todo::Completion>,
     pub switch_maps: parking_lot::Mutex<FxHashMap<usize, crate::switchmap::SwitchMaps>>,
     pub uses: parking_lot::Mutex<FxHashSet<crate::unused::Use>>,
     unresolved_names: parking_lot::Mutex<FxHashSet<ClassId>>,
@@ -1620,6 +1624,7 @@ impl Discover<'_> {
             constants: OnceLock::new(),
             class_vars: OnceLock::new(),
             syntax_path: OnceLock::new(),
+            deprecation: OnceLock::new(),
             absent_members: Default::default(),
         });
         let name_span = decl
@@ -2325,6 +2330,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         read_units: OnceLock::new(),
         dangling: OnceLock::new(),
         local_children: OnceLock::new(),
+        completion: OnceLock::new(),
         switch_maps: parking_lot::Mutex::new(FxHashMap::default()),
         uses: parking_lot::Mutex::new(FxHashSet::default()),
         unresolved_names: parking_lot::Mutex::new(FxHashSet::default()),
@@ -2772,6 +2778,20 @@ impl Sources {
         })
     }
 
+    pub(crate) fn class_deprecation(&self, model: &Model, class: ClassId) -> Flags {
+        let Some(i) = self.class_index(class) else {
+            return model.complete(class).map(|i| i.flags).unwrap_or_default();
+        };
+        let flags = self.classes()[i].deprecation.get_or_init(|| {
+            let Some(node) = self.class_node(i) else {
+                return model.complete(class).map_or(0, |i| i.flags.0);
+            };
+            let mods = self.decl(i).as_ref().and_then(decl_modifiers);
+            decl_deprecation(&node, mods.as_ref(), self.options.ecj.active)
+        });
+        Flags(*flags)
+    }
+
     pub fn functional_interface_annotation(
         &self,
         model: &Model,
@@ -3057,6 +3077,36 @@ impl Sources {
             });
             out
         })
+    }
+
+    fn complete_import(
+        &self,
+        model: &Model,
+        scope: &mut FileScope,
+        class: ClassId,
+        simple: Option<&str>,
+    ) {
+        let itself = simple.is_none();
+        let nested = || {
+            let name = model.class_name(class).as_str().as_bytes();
+            let before = name.len().checked_sub(simple.map_or(0, str::len) + 1);
+            before.is_some_and(|i| name[i] == b'$')
+        };
+        if itself || self.options.source <= 8 || nested() {
+            scope.qualifiers.push(class);
+        }
+        let Some(mut index) = self.class_index(class) else {
+            return;
+        };
+        let from = scope.completed.len();
+        if itself {
+            scope.completed.push(class);
+        }
+        while let Some(outer) = self.classes()[index].outer {
+            scope.completed.push(self.classes()[outer].id);
+            index = outer;
+        }
+        scope.completed[from..].reverse();
     }
 
     fn resolve_imports(&self, model: &Model, file_index: usize) -> FileScope {
@@ -3353,6 +3403,7 @@ impl Sources {
                     continue;
                 }
                 if let Ok(c) = class {
+                    self.complete_import(model, &mut scope, c, None);
                     let canonical = self.canonical_name(model, c);
                     if javac && !is_bad_class_file(model, c) && canonical != texts.join(".") {
                         scope.diagnostics.push(
@@ -3777,6 +3828,8 @@ impl Sources {
                 }
                 continue;
             };
+            let simple = (!import.is_static()).then(|| texts[class_segments - 1].as_str());
+            self.complete_import(model, &mut scope, class, simple);
             let restricted = match texts[class_segments - 1].as_str() {
                 "yield" => self.options.source >= 14,
                 "var" => self.options.source >= 10,
@@ -8949,7 +9002,7 @@ fn green_child_of(green: &rowan::GreenNodeData, kind: u16) -> Option<&rowan::Gre
     None
 }
 
-fn green_token_positions(
+pub(crate) fn green_token_positions(
     green: &rowan::GreenNodeData,
     base: TextSize,
     kind: u16,

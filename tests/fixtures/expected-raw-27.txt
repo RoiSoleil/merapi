@@ -1455,6 +1455,8 @@ lints/find-throwaway-passes
 lints/identity
 lints/identity-release
 lints/identity-requires
+lints/import-deprecations
+lints/import-deprecations-release8
 lints/intersection-lints
 lints/lambda-mref-raw-unchecked
 lints/lint-key-identity

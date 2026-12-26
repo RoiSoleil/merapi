@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use merapi_model::{ClassSource, Model, Type, Wildcard};
+use merapi_model::{ClassId, ClassSource, Model, Type, Wildcard};
 
 use crate::enter::{MethodSource, NestKind, Sources};
 
@@ -39,9 +39,36 @@ struct Sim<'a> {
     members_todo: [VecDeque<usize>; 2],
     completing: [bool; 2],
     top_level: Option<Phase>,
+    clock: usize,
+    times: CompletionTimes,
 }
 
-pub fn javac_todo_order(model: &Model, sources: &Sources) -> Vec<usize> {
+#[derive(Default)]
+pub(crate) struct CompletionTimes {
+    pub(crate) imports: Vec<usize>,
+    pub(crate) headers: Vec<usize>,
+}
+
+pub(crate) struct Completion {
+    pub(crate) todo: Vec<usize>,
+    pub(crate) times: CompletionTimes,
+}
+
+pub(crate) fn completion<'a>(model: &Model, sources: &'a Sources) -> &'a Completion {
+    sources.completion.get_or_init(|| {
+        let sim = simulate(model, sources);
+        Completion {
+            todo: sim.todo,
+            times: sim.times,
+        }
+    })
+}
+
+pub fn javac_todo_order<'a>(model: &Model, sources: &'a Sources) -> &'a [usize] {
+    &completion(model, sources).todo
+}
+
+fn simulate<'a>(model: &'a Model, sources: &'a Sources) -> Sim<'a> {
     let count = sources.classes().len();
     let mut sim = Sim {
         model,
@@ -53,6 +80,11 @@ pub fn javac_todo_order(model: &Model, sources: &Sources) -> Vec<usize> {
         members_todo: Default::default(),
         completing: [false; 2],
         top_level: None,
+        clock: 0,
+        times: CompletionTimes {
+            imports: vec![usize::MAX; sources.files.len()],
+            headers: vec![usize::MAX; count],
+        },
     };
     for i in 0..count {
         if sim.enterable(i) {
@@ -62,7 +94,7 @@ pub fn javac_todo_order(model: &Model, sources: &Sources) -> Vec<usize> {
             sim.todo.push(i);
         }
     }
-    sim.todo
+    sim
 }
 
 impl Sim<'_> {
@@ -139,9 +171,18 @@ impl Sim<'_> {
 
     fn run_phase(&mut self, phase: Phase, i: usize) {
         let class = &self.sources.classes()[i];
+        self.clock += 1;
         match phase {
             Phase::Imports => match class.kind {
-                NestKind::Top => self.todo.push(i),
+                NestKind::Top => {
+                    if self.times.imports[class.file] == usize::MAX {
+                        self.times.imports[class.file] = self.clock;
+                        for &c in &self.sources.scope(self.model, class.file).completed {
+                            self.complete_class(c);
+                        }
+                    }
+                    self.todo.push(i);
+                }
                 _ => {
                     if let Some(outer) = class.outer {
                         self.complete(outer);
@@ -167,6 +208,8 @@ impl Sim<'_> {
                 for &var in info.type_params.iter() {
                     self.complete_bounds(var);
                 }
+                self.clock += 1;
+                self.times.headers[i] = self.clock;
             }
             Phase::Record => {
                 let Some(header) = self.sources.header(self.model, i) else {
@@ -306,18 +349,22 @@ impl Sim<'_> {
         }
     }
 
+    fn complete_class(&mut self, class: ClassId) {
+        if let ClassSource::Source(_) = self.model.source(class)
+            && let Some(i) = self.sources.class_index(class)
+            && self.enterable(i)
+        {
+            self.complete(i);
+        }
+    }
+
     fn complete_type(&mut self, t: &Type, args: bool) {
         match t {
             Type::Class(c) => {
                 if let Some(outer) = &c.outer {
                     self.complete_type(outer, args);
                 }
-                if let ClassSource::Source(_) = self.model.source(c.class)
-                    && let Some(i) = self.sources.class_index(c.class)
-                    && self.enterable(i)
-                {
-                    self.complete(i);
-                }
+                self.complete_class(c.class);
                 if args {
                     for a in c.args.iter() {
                         self.complete_type(a, true);

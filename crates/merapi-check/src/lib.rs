@@ -26,6 +26,7 @@ mod flow;
 mod gattr;
 pub mod generics;
 mod identity;
+mod import_lints;
 mod infer;
 pub mod init_return;
 pub mod ir;
@@ -79,6 +80,7 @@ pub use enter::{
     clear_thread_caches, enter, missing_outer_access, needs_signature,
 };
 pub use flow::flow_nest;
+pub use import_lints::import_deprecations;
 pub use lower::lower_nest;
 pub use resolve::outermost_class;
 pub use switchmap::order_switch_maps;
