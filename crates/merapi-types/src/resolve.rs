@@ -489,6 +489,16 @@ impl ArgCheck<'_, '_> {
         Ok(vec![(at, self.call_thrown(partial, record)?)])
     }
 
+    pub fn collects_branches(&mut self, branches: &[ArgType<'_>], formal: &Type) -> bool {
+        let waits = |a: &ArgType<'_>| matches!(a, ArgType::Call(p) if !p.nodes.is_empty());
+        let waiting = self.types.ecj
+            && self.mode == DeferredMode::Check
+            && branches.iter().any(waits)
+            && crate::types::mentions(formal, &mut |t| matches!(t, Type::Infer(_)));
+        self.warn.waiting |= waiting;
+        waiting && self.warn.collects
+    }
+
     pub fn complete_pending(&mut self, pending: PendingNodes<'_>) -> Result<(), MethodCheckDetail> {
         match self.ics.first() {
             Some(o) if !pending.0.is_empty() => {
@@ -2504,12 +2514,14 @@ impl Types<'_> {
             let before = POSTPONED_NESTED.with(|c| c.get());
             let saved = ic.save();
             let mut eager_warn = Warner::new();
+            eager_warn.collects = warn.collects;
             let checked = self.complete_deferred(
                 ic,
                 vec![node.clone()],
                 DeferredMode::CheckEager,
                 &mut eager_warn,
             );
+            warn.waiting |= eager_warn.waiting;
             let postponed = POSTPONED_NESTED.with(|c| c.replace(before)) != before;
             if postponed {
                 ic.rollback(saved);
@@ -3441,7 +3453,18 @@ impl Types<'_> {
         let mut warn = Warner::new();
         warn.keeps_bounds = self.ecj && matches!(target, Target::Assign(_) | Target::AnyPoly);
         let args = Args::Actual(args);
-        let raw = self.raw_instantiate(sig, args, type_args, phase, target.into(), &mut warn);
+        let mut raw = self.raw_instantiate(sig, args, type_args, phase, target.into(), &mut warn);
+        if raw.is_err() && warn.waiting {
+            let mut collecting = Warner::new();
+            collecting.keeps_bounds = warn.keeps_bounds;
+            collecting.collects = true;
+            let ri = target.into();
+            let checked = self.raw_instantiate(sig, args, type_args, phase, ri, &mut collecting);
+            if checked.is_ok() {
+                raw = checked;
+                warn = collecting;
+            }
+        }
         if !warn.incorporated {
             return Ok(self.finish(raw?, sig, phase));
         }

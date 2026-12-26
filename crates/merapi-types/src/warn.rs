@@ -5,6 +5,8 @@ pub struct Warner {
     pub varargs: bool,
     pub(crate) incorporated: bool,
     pub(crate) keeps_bounds: bool,
+    pub(crate) collects: bool,
+    pub(crate) waiting: bool,
 }
 
 impl Warner {
@@ -43,5 +45,6 @@ impl Warner {
         self.silent_unchecked |= other.silent_unchecked;
         self.varargs |= other.varargs;
         self.incorporated |= other.incorporated;
+        self.waiting |= other.waiting;
     }
 }

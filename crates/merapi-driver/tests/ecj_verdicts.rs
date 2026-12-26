@@ -12554,3 +12554,28 @@ class C { static class P<T> { P<T> self(P<T> p) { return this; } String str(P<T>
         &[(12, "Type mismatch"), (13, "Type mismatch")],
     );
 }
+
+#[test]
+fn branches_with_method_references_are_inferred_together_like_ecj() {
+    check(
+        r#"import java.util.*;
+import java.util.stream.*;
+class B {
+ static class Box<T> { T t; Box(T t) { this.t = t; } T get() { return t; } }
+ static <Z> Box<Z> box(Z z) { return new Box<>(z); }
+ static <T> T id(T t) { return t; }
+ static Stream<String> s() { return Stream.of("a"); }
+ int m(boolean b, int i) {
+  List<String> x = id(b ? s().collect(ArrayList::new, ArrayList::add, ArrayList::addAll) : List.of("a"));
+  Object o = id(b ? s().collect(() -> new ArrayList<>(), (l, e) -> l.add(e), (l, e) -> l.addAll(e)) : List.of("a"));
+  return box(switch (i) {
+   case 1 -> s().collect(ArrayList::new, ArrayList::add, ArrayList::addAll);
+   case 2 -> (List.of("a"));
+   default -> b ? s().collect(ArrayList::new, ArrayList::add, ArrayList::addAll) : List.of("b");
+  }).get().size();
+ }
+}
+"#,
+        &[],
+    );
+}

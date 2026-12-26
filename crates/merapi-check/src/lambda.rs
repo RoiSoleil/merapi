@@ -2470,6 +2470,13 @@ impl<'c> DeferredArg<'c> for ConditionalArg<'c> {
         formal: &Type,
         pending: &mut PendingNodes<'c>,
     ) -> Result<(), MethodCheckDetail> {
+        if cx.collects_branches(&self.branches, formal) {
+            cx.mode = DeferredMode::Partial;
+            let checked = self.check(cx, formal, pending);
+            cx.mode = DeferredMode::Check;
+            checked?;
+            return cx.complete_pending(std::mem::take(pending));
+        }
         if cx.mode != DeferredMode::Recovery {
             for (i, b) in self.branches.iter().enumerate() {
                 if self.ecj_narrowed(cx, i, formal) {
@@ -2498,6 +2505,14 @@ impl<'c> DeferredArg<'c> for ConditionalArg<'c> {
         formal: &Type,
         pending: &mut PendingNodes<'c>,
     ) -> Result<Vec<Type>, MethodCheckDetail> {
+        if cx.collects_branches(&self.branches, formal) {
+            cx.mode = DeferredMode::Partial;
+            let thrown = self.check_thrown(cx, formal, pending);
+            cx.mode = DeferredMode::Check;
+            let thrown = thrown?;
+            cx.complete_pending(std::mem::take(pending))?;
+            return Ok(thrown);
+        }
         let mut thrown = Vec::new();
         for (i, b) in self.branches.iter().enumerate() {
             thrown.extend(
@@ -2514,6 +2529,14 @@ impl<'c> DeferredArg<'c> for ConditionalArg<'c> {
         formal: &Type,
         pending: &mut PendingNodes<'c>,
     ) -> Result<Vec<(u32, Vec<Type>)>, MethodCheckDetail> {
+        if cx.collects_branches(&self.branches, formal) {
+            cx.mode = DeferredMode::Partial;
+            let thrown = self.check_thrown_at(cx, formal, pending);
+            cx.mode = DeferredMode::Check;
+            let thrown = thrown?;
+            cx.complete_pending(std::mem::take(pending))?;
+            return Ok(thrown);
+        }
         let mut thrown = Vec::new();
         for (i, b) in self.branches.iter().enumerate() {
             let at = self.keys.get(i).copied().unwrap_or(u32::MAX);
