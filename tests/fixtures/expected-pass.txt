@@ -1184,6 +1184,7 @@ errors/pattern-infer-bounds
 errors/pattern-modifiers
 errors/patterns-attr
 errors/patterns-flow
+errors/permits-clauses
 errors/permits-cycles
 errors/permitted-class-in-other-package
 errors/preview-api-ct-sym

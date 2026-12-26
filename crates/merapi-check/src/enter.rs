@@ -1076,6 +1076,14 @@ fn check_sealed_modifiers(
     if found.is_some() {
         return found;
     }
+    if flags.contains(Flags::FINAL) {
+        return Some(
+            Diagnostic::error(messages::ILLEGAL_COMBINATION_OF_MODIFIERS)
+                .arg("final")
+                .arg(if sealed { "sealed" } else { "non-sealed" })
+                .at(at),
+        );
+    }
     let other = if non_sealed {
         "non-sealed"
     } else if flags.contains(Flags::ANNOTATION) {

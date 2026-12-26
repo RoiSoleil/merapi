@@ -827,11 +827,9 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                 }
                 let mut resolve_diags = Vec::new();
                 let mut sub_found = scope.resolve_type(&t, &mut resolve_diags).class_id();
-                if ecj {
-                    for d in resolve_diags {
-                        if d.key == messages::ECJ_TYPE_NOT_VISIBLE {
-                            out.push(d);
-                        }
+                for d in resolve_diags {
+                    if !ecj && sub_found.is_none() || d.key == messages::ECJ_TYPE_NOT_VISIBLE {
+                        out.push(d);
                     }
                 }
                 if ecj
@@ -906,6 +904,15 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                                     cx.types.simple_name(sub)
                                 ))
                                 .arg(crate::unused::Short(model).short_class(sub))
+                                .at(at),
+                        );
+                    } else {
+                        out.push(
+                            Diagnostic::error(messages::INVALID_PERMITS_CLAUSE)
+                                .arg(format!(
+                                    "must not contain duplicates: {}",
+                                    cx.types.class_display(sub)
+                                ))
                                 .at(at),
                         );
                     }
@@ -1001,6 +1008,7 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
         .cloned()
         .collect();
     let mut sealed_super = false;
+    let mut local_reported = false;
     let is_local_ecj =
         ecj && (matches!(class.kind, NestKind::Local) || sources.inside_local(index));
     for s in &supers {
@@ -1068,6 +1076,14 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                     .at(sup_ref_span(cx, sup, at)),
             );
             continue;
+        }
+        if !ecj
+            && !std::mem::replace(&mut local_reported, true)
+            && !is_enum_decl
+            && !matches!(class.kind, NestKind::Anonymous)
+            && (matches!(class.kind, NestKind::Local) || sources.inside_local(index))
+        {
+            out.push(Diagnostic::error(messages::LOCAL_EXTENDS_SEALED).at(at));
         }
         if !permitted.contains(&cx.class) {
             let key = if info.is_interface() {

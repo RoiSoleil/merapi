@@ -1739,6 +1739,14 @@ pub const ECJ_INTERFACE_ARGUMENTS: MessageKey = MessageKey {
     raw: "compiler.err.anon.class.impl.intf.no.args",
 };
 
+pub const LOCAL_EXTENDS_SEALED: MessageKey = MessageKey {
+    code: "M4203",
+    merapi: "a local class cannot extend a sealed class",
+    javac: "local classes must not extend sealed classes",
+    ecj: "A local class cannot extend a sealed class",
+    raw: "compiler.err.local.classes.cant.extend.sealed: (compiler.misc.local)",
+};
+
 pub const ANONYMOUS_EXTENDS_SEALED: MessageKey = MessageKey {
     code: "M3166",
     merapi: "an anonymous class cannot extend a sealed class",

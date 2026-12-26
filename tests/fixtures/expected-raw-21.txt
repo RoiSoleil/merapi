@@ -1108,6 +1108,7 @@ errors/pattern-infer-bounds
 errors/pattern-modifiers
 errors/patterns-attr
 errors/patterns-flow
+errors/permits-clauses
 errors/permitted-class-in-other-package
 errors/preview21-preview-api-disabled
 errors/preview21-preview-api-imports-disabled
