@@ -1,0 +1,1 @@
+--release 21 -cp lib.jar[-b/**] Inherited.java

@@ -1,0 +1,184 @@
+true
+----------
+1. WARNING in Members.java (at line 3)
+	void a(R r) { r.x(); r.y(); r.equals(r); r.hashCode(); r.toString(); r.own(); new R(1, ""); new R(1); }
+	       ^
+Access restriction: The type 'R' is not accessible (restriction on classpath entry 'lib')
+----------
+2. WARNING in Members.java (at line 3)
+	void a(R r) { r.x(); r.y(); r.equals(r); r.hashCode(); r.toString(); r.own(); new R(1, ""); new R(1); }
+	                                                                       ^^^
+Access restriction: The method 'R.own()' is not accessible (restriction on classpath entry 'lib')
+----------
+3. WARNING in Members.java (at line 3)
+	void a(R r) { r.x(); r.y(); r.equals(r); r.hashCode(); r.toString(); r.own(); new R(1, ""); new R(1); }
+	                                                                                  ^
+Access restriction: The type 'R' is not accessible (restriction on classpath entry 'lib')
+----------
+4. WARNING in Members.java (at line 3)
+	void a(R r) { r.x(); r.y(); r.equals(r); r.hashCode(); r.toString(); r.own(); new R(1, ""); new R(1); }
+	                                                                                                ^
+Access restriction: The type 'R' is not accessible (restriction on classpath entry 'lib')
+----------
+5. WARNING in Members.java (at line 3)
+	void a(R r) { r.x(); r.y(); r.equals(r); r.hashCode(); r.toString(); r.own(); new R(1, ""); new R(1); }
+	                                                                                                ^
+Access restriction: The constructor 'R(int)' is not accessible (restriction on classpath entry 'lib')
+----------
+6. WARNING in Members.java (at line 4)
+	void b() { new Df(); new Df() { }; new Df().f = 1; java.util.function.Function<R, ?> f = R::x; java.util.function.Supplier<?> s = Df::new; }
+	               ^^
+Access restriction: The type 'Df' is not accessible (restriction on classpath entry 'lib')
+----------
+7. WARNING in Members.java (at line 4)
+	void b() { new Df(); new Df() { }; new Df().f = 1; java.util.function.Function<R, ?> f = R::x; java.util.function.Supplier<?> s = Df::new; }
+	               ^^
+Access restriction: The constructor 'Df()' is not accessible (restriction on classpath entry 'lib')
+----------
+8. WARNING in Members.java (at line 4)
+	void b() { new Df(); new Df() { }; new Df().f = 1; java.util.function.Function<R, ?> f = R::x; java.util.function.Supplier<?> s = Df::new; }
+	                         ^^
+Access restriction: The type 'Df' is not accessible (restriction on classpath entry 'lib')
+----------
+9. WARNING in Members.java (at line 4)
+	void b() { new Df(); new Df() { }; new Df().f = 1; java.util.function.Function<R, ?> f = R::x; java.util.function.Supplier<?> s = Df::new; }
+	                         ^^
+Access restriction: The constructor 'Df()' is not accessible (restriction on classpath entry 'lib')
+----------
+10. WARNING in Members.java (at line 4)
+	void b() { new Df(); new Df() { }; new Df().f = 1; java.util.function.Function<R, ?> f = R::x; java.util.function.Supplier<?> s = Df::new; }
+	                                       ^^
+Access restriction: The type 'Df' is not accessible (restriction on classpath entry 'lib')
+----------
+11. WARNING in Members.java (at line 4)
+	void b() { new Df(); new Df() { }; new Df().f = 1; java.util.function.Function<R, ?> f = R::x; java.util.function.Supplier<?> s = Df::new; }
+	                                       ^^
+Access restriction: The constructor 'Df()' is not accessible (restriction on classpath entry 'lib')
+----------
+12. WARNING in Members.java (at line 4)
+	void b() { new Df(); new Df() { }; new Df().f = 1; java.util.function.Function<R, ?> f = R::x; java.util.function.Supplier<?> s = Df::new; }
+	                                            ^
+Access restriction: The field 'Df.f' is not accessible (restriction on classpath entry 'lib')
+----------
+13. WARNING in Members.java (at line 4)
+	void b() { new Df(); new Df() { }; new Df().f = 1; java.util.function.Function<R, ?> f = R::x; java.util.function.Supplier<?> s = Df::new; }
+	                                                                               ^
+Access restriction: The type 'R' is not accessible (restriction on classpath entry 'lib')
+----------
+14. WARNING in Members.java (at line 4)
+	void b() { new Df(); new Df() { }; new Df().f = 1; java.util.function.Function<R, ?> f = R::x; java.util.function.Supplier<?> s = Df::new; }
+	                                                                                     ^
+The value of the local variable f is not used
+----------
+15. WARNING in Members.java (at line 4)
+	void b() { new Df(); new Df() { }; new Df().f = 1; java.util.function.Function<R, ?> f = R::x; java.util.function.Supplier<?> s = Df::new; }
+	                                                                                         ^
+Access restriction: The type 'R' is not accessible (restriction on classpath entry 'lib')
+----------
+16. WARNING in Members.java (at line 4)
+	void b() { new Df(); new Df() { }; new Df().f = 1; java.util.function.Function<R, ?> f = R::x; java.util.function.Supplier<?> s = Df::new; }
+	                                                                                                                              ^
+The value of the local variable s is not used
+----------
+17. WARNING in Members.java (at line 4)
+	void b() { new Df(); new Df() { }; new Df().f = 1; java.util.function.Function<R, ?> f = R::x; java.util.function.Supplier<?> s = Df::new; }
+	                                                                                                                                  ^^
+Access restriction: The type 'Df' is not accessible (restriction on classpath entry 'lib')
+----------
+18. WARNING in Members.java (at line 4)
+	void b() { new Df(); new Df() { }; new Df().f = 1; java.util.function.Function<R, ?> f = R::x; java.util.function.Supplier<?> s = Df::new; }
+	                                                                                                                                  ^^^^^^^
+Access restriction: The constructor 'Df()' is not accessible (restriction on classpath entry 'lib')
+----------
+19. WARNING in Members.java (at line 5)
+	static class D extends Df { D() { super(); } }
+	                       ^^
+Access restriction: The type 'Df' is not accessible (restriction on classpath entry 'lib')
+----------
+20. WARNING in Members.java (at line 5)
+	static class D extends Df { D() { super(); } }
+	                                  ^^^^^
+Access restriction: The constructor 'Df()' is not accessible (restriction on classpath entry 'lib')
+----------
+21. WARNING in Members.java (at line 6)
+	void c() { if (Bo.T) { } if ((Bo.T)) { } while (Bo.T) { break; } synchronized (R.Z) { } boolean b = Bo.T ? Bo.T : (Bo.T); }
+	               ^^^^
+Access restriction: The type 'Bo' is not accessible (restriction on classpath entry 'lib')
+----------
+22. WARNING in Members.java (at line 6)
+	void c() { if (Bo.T) { } if ((Bo.T)) { } while (Bo.T) { break; } synchronized (R.Z) { } boolean b = Bo.T ? Bo.T : (Bo.T); }
+	                  ^
+Access restriction: The field 'Bo.T' is not accessible (restriction on classpath entry 'lib')
+----------
+23. WARNING in Members.java (at line 6)
+	void c() { if (Bo.T) { } if ((Bo.T)) { } while (Bo.T) { break; } synchronized (R.Z) { } boolean b = Bo.T ? Bo.T : (Bo.T); }
+	                             ^^^^^^
+Access restriction: The type 'Bo' is not accessible (restriction on classpath entry 'lib')
+----------
+24. WARNING in Members.java (at line 6)
+	void c() { if (Bo.T) { } if ((Bo.T)) { } while (Bo.T) { break; } synchronized (R.Z) { } boolean b = Bo.T ? Bo.T : (Bo.T); }
+	                                 ^
+Access restriction: The field 'Bo.T' is not accessible (restriction on classpath entry 'lib')
+----------
+25. WARNING in Members.java (at line 6)
+	void c() { if (Bo.T) { } if ((Bo.T)) { } while (Bo.T) { break; } synchronized (R.Z) { } boolean b = Bo.T ? Bo.T : (Bo.T); }
+	                                                ^^^^
+Access restriction: The type 'Bo' is not accessible (restriction on classpath entry 'lib')
+----------
+26. WARNING in Members.java (at line 6)
+	void c() { if (Bo.T) { } if ((Bo.T)) { } while (Bo.T) { break; } synchronized (R.Z) { } boolean b = Bo.T ? Bo.T : (Bo.T); }
+	                                                   ^
+Access restriction: The field 'Bo.T' is not accessible (restriction on classpath entry 'lib')
+----------
+27. WARNING in Members.java (at line 6)
+	void c() { if (Bo.T) { } if ((Bo.T)) { } while (Bo.T) { break; } synchronized (R.Z) { } boolean b = Bo.T ? Bo.T : (Bo.T); }
+	                                                                               ^^^
+Access restriction: The type 'R' is not accessible (restriction on classpath entry 'lib')
+----------
+28. WARNING in Members.java (at line 6)
+	void c() { if (Bo.T) { } if ((Bo.T)) { } while (Bo.T) { break; } synchronized (R.Z) { } boolean b = Bo.T ? Bo.T : (Bo.T); }
+	                                                                                 ^
+Access restriction: The field 'R.Z' is not accessible (restriction on classpath entry 'lib')
+----------
+29. WARNING in Members.java (at line 6)
+	void c() { if (Bo.T) { } if ((Bo.T)) { } while (Bo.T) { break; } synchronized (R.Z) { } boolean b = Bo.T ? Bo.T : (Bo.T); }
+	                                                                                                ^
+The value of the local variable b is not used
+----------
+30. WARNING in Members.java (at line 6)
+	void c() { if (Bo.T) { } if ((Bo.T)) { } while (Bo.T) { break; } synchronized (R.Z) { } boolean b = Bo.T ? Bo.T : (Bo.T); }
+	                                                                                                    ^^^^
+Access restriction: The type 'Bo' is not accessible (restriction on classpath entry 'lib')
+----------
+31. WARNING in Members.java (at line 6)
+	void c() { if (Bo.T) { } if ((Bo.T)) { } while (Bo.T) { break; } synchronized (R.Z) { } boolean b = Bo.T ? Bo.T : (Bo.T); }
+	                                                                                                       ^
+Access restriction: The field 'Bo.T' is not accessible (restriction on classpath entry 'lib')
+----------
+32. WARNING in Members.java (at line 6)
+	void c() { if (Bo.T) { } if ((Bo.T)) { } while (Bo.T) { break; } synchronized (R.Z) { } boolean b = Bo.T ? Bo.T : (Bo.T); }
+	                                                                                                           ^^^^
+Access restriction: The type 'Bo' is not accessible (restriction on classpath entry 'lib')
+----------
+33. WARNING in Members.java (at line 6)
+	void c() { if (Bo.T) { } if ((Bo.T)) { } while (Bo.T) { break; } synchronized (R.Z) { } boolean b = Bo.T ? Bo.T : (Bo.T); }
+	                                                                                                              ^
+Access restriction: The field 'Bo.T' is not accessible (restriction on classpath entry 'lib')
+----------
+34. WARNING in Members.java (at line 6)
+	void c() { if (Bo.T) { } if ((Bo.T)) { } while (Bo.T) { break; } synchronized (R.Z) { } boolean b = Bo.T ? Bo.T : (Bo.T); }
+	                                                                                                                  ^^^^^^
+Access restriction: The type 'Bo' is not accessible (restriction on classpath entry 'lib')
+----------
+35. WARNING in Members.java (at line 6)
+	void c() { if (Bo.T) { } if ((Bo.T)) { } while (Bo.T) { break; } synchronized (R.Z) { } boolean b = Bo.T ? Bo.T : (Bo.T); }
+	                                                                                                                      ^
+Access restriction: The field 'Bo.T' is not accessible (restriction on classpath entry 'lib')
+----------
+----------
+36. WARNING in R.java (at line 1)
+	package s; public record R(int x, String y) { public R(int a) { this(a, ""); } public void own() { } public static final R Z = null; }
+	                                                                                                                         ^
+Access restriction: The type 'R' is not accessible (restriction on classpath entry 'lib')
+----------
+36 problems (36 warnings)

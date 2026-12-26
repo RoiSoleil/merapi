@@ -1228,7 +1228,18 @@ impl Attr<'_, '_> {
         }
         if !missing_type_problem {
             let warned = crate::ecj_deprecation::flagged(flags);
-            if warned && self.syms().ecj {
+            let component = self.cx.sources.class_index(field.class).is_some()
+                && !flags.contains(merapi_model::Flags::STATIC)
+                && self
+                    .model()
+                    .complete(field.class)
+                    .is_ok_and(|i| i.flags.contains(merapi_model::Flags::RECORD));
+            let restriction = match component {
+                true => None,
+                false => self.ecj_restriction(field.class),
+            };
+            if (warned || restriction.is_some()) && self.syms().ecj {
+                let selected = site;
                 let site = receiver.as_ref().map(|r| r.ty.clone());
                 let shown = match &site {
                     Some(site) => {
@@ -1238,12 +1249,18 @@ impl Attr<'_, '_> {
                         self.ecj_captured_type(&captured.unwrap_or(viewed))
                     }
                     None if explicit_type && whole_at.range != name_at.range => {
-                        self.ecj_short_type(&Type::class(field.class))
+                        let through = Some(Type::class(selected));
+                        let through = through.filter(|_| selected != field.class);
+                        let viewed = through.and_then(|t| self.types().as_super(&t, field.class));
+                        self.ecj_short_type(&viewed.unwrap_or_else(|| Type::class(field.class)))
                     }
                     None => self.ecj_short_type(&self.ecj_implicit_owner(field.class)),
                 };
                 let what = crate::ecj_deprecation::DeprecatedUse::Field(name.to_string());
                 let signature = (Some(descriptor.as_str()), 0);
+                if let Some(restriction) = restriction {
+                    self.ecj_restricted(&what, restriction, &shown, name_at.range);
+                }
                 self.ecj_deprecated(what, flags, field.class, shown, signature, name_at.range);
             } else if warned {
                 self.check_deprecated(flags, field.class, name.to_string(), at);

@@ -9,6 +9,7 @@ use parking_lot::RwLock;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::access::{AccessKind, AccessRestriction, AccessRules};
 use crate::arena::AppendVec;
 use crate::classpath::{Directory, Entry};
 use crate::error::{Error, ErrorKind, Result};
@@ -97,6 +98,21 @@ pub struct ModelOptions {
     pub type_annotations: bool,
     pub unnamed_reads_module_path: bool,
     pub ecj_class_reader: bool,
+    pub access: AccessOptions,
+}
+
+#[derive(Default)]
+pub struct AccessOptions {
+    pub class_path: Vec<(PathBuf, AccessRules)>,
+    pub source_path: Vec<(PathBuf, AccessRules)>,
+    pub boot_class_path: Vec<(PathBuf, Option<AccessRules>)>,
+}
+
+#[derive(Default)]
+struct Access {
+    class_path: Vec<Option<AccessRules>>,
+    source_path: Vec<(PathBuf, AccessRules)>,
+    boot_class_path: Vec<(Entry, Option<AccessRules>)>,
 }
 
 struct ModuleEntry {
@@ -286,8 +302,10 @@ pub struct Model {
     object: OnceLock<ClassId>,
     source_dirs: Vec<Arc<Directory>>,
     prefer_source: bool,
+    explicit_source_path: bool,
     known_file_names: FxHashSet<String>,
     requested_sources: RwLock<FxHashMap<Symbol, Vec<PathBuf>>>,
+    access: Access,
     owner_sources: parking_lot::Mutex<Vec<(Symbol, PathBuf)>>,
     unresolvable_sources: FxHashSet<Symbol>,
     bad_sources: parking_lot::RwLock<FxHashMap<(ModuleId, Symbol), PathBuf>>,
@@ -475,6 +493,15 @@ impl Model {
     pub fn new(options: ModelOptions) -> Result<Model> {
         let mut class_path = Vec::new();
         let mut bad_class_path = Vec::new();
+        let mut access = Access {
+            source_path: options.access.source_path.clone(),
+            ..Access::default()
+        };
+        for (path, rules) in &options.access.boot_class_path {
+            if let Ok(Some(entry)) = Entry::open(path, options.multi_release) {
+                access.boot_class_path.push((entry, rules.clone()));
+            }
+        }
         let opened: Vec<_> = options
             .class_path
             .par_iter()
@@ -482,7 +509,14 @@ impl Model {
             .collect();
         for (path, opened) in options.class_path.iter().zip(opened) {
             match opened {
-                Ok(Some(entry)) => class_path.push(entry),
+                Ok(Some(entry)) => {
+                    if !options.access.class_path.is_empty() {
+                        let mut rules = options.access.class_path.iter();
+                        let rules = rules.find(|(entry, _)| entry == path);
+                        access.class_path.push(rules.map(|(_, r)| r.clone()));
+                    }
+                    class_path.push(entry)
+                }
                 Ok(None) => {}
                 Err(e) => bad_class_path.push((path.clone(), e)),
             }
@@ -592,8 +626,10 @@ impl Model {
             object: OnceLock::new(),
             source_dirs: Vec::new(),
             prefer_source: false,
+            explicit_source_path: false,
             known_file_names: FxHashSet::default(),
             requested_sources: RwLock::new(FxHashMap::default()),
+            access,
             owner_sources: parking_lot::Mutex::new(Vec::new()),
             unresolvable_sources: FxHashSet::default(),
             bad_sources: parking_lot::RwLock::new(FxHashMap::default()),
@@ -656,6 +692,7 @@ impl Model {
     }
 
     pub fn set_source_path(&mut self, source_path: Option<Vec<PathBuf>>, prefer_source: bool) {
+        self.explicit_source_path = source_path.is_some();
         self.source_dirs = match source_path {
             Some(dirs) => dirs
                 .into_iter()
@@ -3991,6 +4028,81 @@ impl Model {
         source
     }
 
+    fn unnamed_entry(&self, name: &str) -> Option<usize> {
+        let mut entries = self.class_path[..self.unnamed_entries].iter().enumerate();
+        if self.access.class_path.is_empty() {
+            return entries.find(|(_, e)| e.contains(name)).map(|(i, _)| i);
+        }
+        let mut suggested: Option<(usize, AccessRestriction)> = None;
+        for (i, _) in entries.filter(|(_, e)| e.contains(name)) {
+            let rules = self.access.class_path.get(i).and_then(Option::as_ref);
+            let Some(restriction) = rules.and_then(|r| r.violated(name)) else {
+                return Some(i);
+            };
+            if suggested.is_none_or(|(_, s)| restriction.rank() < s.rank()) {
+                if restriction.kind != AccessKind::ForbiddenUnlessBetter {
+                    return Some(i);
+                }
+                suggested = Some((i, restriction));
+            }
+        }
+        suggested.map(|(i, _)| i)
+    }
+
+    fn source_precedes(&self, source: &std::path::Path, class: usize, name: &str) -> bool {
+        if !self.restricts_access() {
+            return false;
+        }
+        let mut entries = self.class_path[..self.unnamed_entries].iter();
+        let holder = entries.position(|e| match e {
+            Entry::Directory(dir) => source.starts_with(dir.path()),
+            Entry::Jar(_) => false,
+        });
+        let rules = self.access.class_path.get(class).and_then(Option::as_ref);
+        let of_class = rules.and_then(|r| r.violated(name));
+        let of_source = self.source_access_restriction(source);
+        let first = self.explicit_source_path || holder.is_some_and(|i| i < class);
+        let (tried, other) = match first {
+            true => (of_source, of_class),
+            false => (of_class, of_source),
+        };
+        let replaced = tried.is_some_and(|tried| {
+            tried.kind == AccessKind::ForbiddenUnlessBetter
+                && other.is_none_or(|other| other.rank() < tried.rank())
+        });
+        holder != Some(class) && first != replaced
+    }
+
+    pub fn restricts_access(&self) -> bool {
+        !self.access.class_path.is_empty()
+            || !self.access.source_path.is_empty()
+            || !self.access.boot_class_path.is_empty()
+    }
+
+    pub fn class_access_restriction(&self, class: ClassId) -> Option<AccessRestriction> {
+        let name = self.class_name(class);
+        match self.source(class) {
+            ClassSource::ClassPath(i) => {
+                let rules = self.access.class_path.get(*i as usize)?;
+                rules.as_ref()?.violated(name.as_str())
+            }
+            ClassSource::Platform | ClassSource::Bytes(_) => {
+                let mut entries = self.access.boot_class_path.iter();
+                let (_, rules) = entries.find(|(e, _)| e.contains(name.as_str()))?;
+                rules.as_ref()?.violated(name.as_str())
+            }
+            _ => None,
+        }
+    }
+
+    pub fn source_access_restriction(&self, file: &std::path::Path) -> Option<AccessRestriction> {
+        let mut entries = self.access.source_path.iter();
+        let (relative, rules) =
+            entries.find_map(|(dir, rules)| Some((file.strip_prefix(dir).ok()?, rules)))?;
+        let name = relative.with_extension("");
+        rules.violated(&name.to_string_lossy().replace('\\', "/"))
+    }
+
     fn locate_name(&self, module_id: ModuleId, name: Symbol) -> (ClassSource, Option<PathBuf>) {
         let name = name.as_str();
         let module = self.module_entry(module_id);
@@ -4052,11 +4164,10 @@ impl Model {
             }
         }
         if module.kind == ModuleKind::Unnamed {
-            let found = self.class_path[..self.unnamed_entries]
-                .iter()
-                .position(|cp| cp.contains(name));
+            let found = self.unnamed_entry(name);
             if let Some(source) = self.find_source(name)
-                && self.source_wins(&source, found.map(|i| &self.class_path[i]), name)
+                && (self.source_wins(&source, found.map(|i| &self.class_path[i]), name)
+                    || found.is_some_and(|i| self.source_precedes(&source, i, name)))
             {
                 return (ClassSource::Missing, Some(source));
             }

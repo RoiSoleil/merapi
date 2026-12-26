@@ -1,3 +1,4 @@
+mod access;
 mod arena;
 mod classfile_lint;
 mod classpath;
@@ -11,6 +12,7 @@ mod reader;
 mod symbols;
 pub mod types;
 
+pub use access::{AccessKind, AccessRestriction, AccessRules};
 pub use classfile_lint::{ClassfileFinding, ClassfileLintOptions, ClassfileWalkState};
 pub use classpath::exact_file;
 pub use error::{BadClassDetail, Error, ErrorKind, Result};
@@ -18,8 +20,8 @@ pub use flags::Flags;
 pub use ids::{ClassId, FieldId, MethodId, ModuleId, PackageId, TypeVarId};
 pub use members::FieldLookup;
 pub use model::{
-    ClassSource, MissingOwner, Model, ModelOptions, ModuleGraph, ModuleKind, PackageAccess,
-    ReadUnit, SourceCompleter, SupertypeProblem, set_read_pos, speculation_aborted,
+    AccessOptions, ClassSource, MissingOwner, Model, ModelOptions, ModuleGraph, ModuleKind,
+    PackageAccess, ReadUnit, SourceCompleter, SupertypeProblem, set_read_pos, speculation_aborted,
     transient_failures,
 };
 pub use modules::{

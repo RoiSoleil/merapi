@@ -1,0 +1,38 @@
+true
+----------
+1. WARNING in U3.java (at line 1)
+	import a.*; class U3 { P<String> p; E e = E.X; b.Q q; int z = a.I.C; void k() { q.m(); p.m(); a.P.sm(""); } }
+	                       ^
+Discouraged access: The type 'P<String>' is not API (restriction on classpath entry 'classes')
+----------
+2. WARNING in U3.java (at line 1)
+	import a.*; class U3 { P<String> p; E e = E.X; b.Q q; int z = a.I.C; void k() { q.m(); p.m(); a.P.sm(""); } }
+	                                    ^
+Access restriction: The type 'E' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+3. WARNING in U3.java (at line 1)
+	import a.*; class U3 { P<String> p; E e = E.X; b.Q q; int z = a.I.C; void k() { q.m(); p.m(); a.P.sm(""); } }
+	                                          ^^^
+Access restriction: The type 'E' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+4. WARNING in U3.java (at line 1)
+	import a.*; class U3 { P<String> p; E e = E.X; b.Q q; int z = a.I.C; void k() { q.m(); p.m(); a.P.sm(""); } }
+	                                            ^
+Access restriction: The field 'E.X' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+5. WARNING in U3.java (at line 1)
+	import a.*; class U3 { P<String> p; E e = E.X; b.Q q; int z = a.I.C; void k() { q.m(); p.m(); a.P.sm(""); } }
+	                                                                                         ^
+Discouraged access: The method 'P<String>.m()' is not API (restriction on classpath entry 'classes')
+----------
+6. WARNING in U3.java (at line 1)
+	import a.*; class U3 { P<String> p; E e = E.X; b.Q q; int z = a.I.C; void k() { q.m(); p.m(); a.P.sm(""); } }
+	                                                                                              ^^^
+Discouraged access: The type 'P<T>' is not API (restriction on classpath entry 'classes')
+----------
+7. WARNING in U3.java (at line 1)
+	import a.*; class U3 { P<String> p; E e = E.X; b.Q q; int z = a.I.C; void k() { q.m(); p.m(); a.P.sm(""); } }
+	                                                                                                  ^^
+Discouraged access: The method 'P.sm(String, Object[])' is not API (restriction on classpath entry 'classes')
+----------
+7 problems (7 warnings)

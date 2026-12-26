@@ -1,0 +1,81 @@
+true
+----------
+1. WARNING in U3.java (at line 1)
+	import a.*; class U3 { P<String> p; E e = E.X; b.Q q; int z = a.I.C; void k() { q.m(); p.m(); a.P.sm(""); } }
+	                       ^
+Discouraged access: The type 'P<String>' is not API (restriction on classpath entry 'lib')
+----------
+2. WARNING in U3.java (at line 1)
+	import a.*; class U3 { P<String> p; E e = E.X; b.Q q; int z = a.I.C; void k() { q.m(); p.m(); a.P.sm(""); } }
+	                                    ^
+Access restriction: The type 'E' is not accessible (restriction on classpath entry 'lib')
+----------
+3. WARNING in U3.java (at line 1)
+	import a.*; class U3 { P<String> p; E e = E.X; b.Q q; int z = a.I.C; void k() { q.m(); p.m(); a.P.sm(""); } }
+	                                          ^^^
+Access restriction: The type 'E' is not accessible (restriction on classpath entry 'lib')
+----------
+4. WARNING in U3.java (at line 1)
+	import a.*; class U3 { P<String> p; E e = E.X; b.Q q; int z = a.I.C; void k() { q.m(); p.m(); a.P.sm(""); } }
+	                                            ^
+Access restriction: The field 'E.X' is not accessible (restriction on classpath entry 'lib')
+----------
+5. WARNING in U3.java (at line 1)
+	import a.*; class U3 { P<String> p; E e = E.X; b.Q q; int z = a.I.C; void k() { q.m(); p.m(); a.P.sm(""); } }
+	                                                              ^^^^^
+Access restriction: The type 'I' is not accessible (restriction on classpath entry 'lib')
+----------
+6. WARNING in U3.java (at line 1)
+	import a.*; class U3 { P<String> p; E e = E.X; b.Q q; int z = a.I.C; void k() { q.m(); p.m(); a.P.sm(""); } }
+	                                                                  ^
+Access restriction: The field 'I.C' is not accessible (restriction on classpath entry 'lib')
+----------
+7. WARNING in U3.java (at line 1)
+	import a.*; class U3 { P<String> p; E e = E.X; b.Q q; int z = a.I.C; void k() { q.m(); p.m(); a.P.sm(""); } }
+	                                                                                         ^
+Discouraged access: The method 'P<String>.m()' is not API (restriction on classpath entry 'lib')
+----------
+8. WARNING in U3.java (at line 1)
+	import a.*; class U3 { P<String> p; E e = E.X; b.Q q; int z = a.I.C; void k() { q.m(); p.m(); a.P.sm(""); } }
+	                                                                                              ^^^
+Discouraged access: The type 'P<T>' is not API (restriction on classpath entry 'lib')
+----------
+9. WARNING in U3.java (at line 1)
+	import a.*; class U3 { P<String> p; E e = E.X; b.Q q; int z = a.I.C; void k() { q.m(); p.m(); a.P.sm(""); } }
+	                                                                                                  ^^
+Discouraged access: The method 'P.sm(String, Object[])' is not API (restriction on classpath entry 'lib')
+----------
+----------
+10. WARNING in E.java (at line 1)
+	package a; public enum E { X, Y; }
+	                           ^
+Access restriction: The constructor 'E()' is not accessible (restriction on classpath entry 'lib')
+----------
+11. WARNING in E.java (at line 1)
+	package a; public enum E { X, Y; }
+	                              ^
+Access restriction: The constructor 'E()' is not accessible (restriction on classpath entry 'lib')
+----------
+----------
+12. WARNING in P.java (at line 1)
+	package a; public class P<T> { public P() { } public P(String s, int... i) { } public static class N { public int q; public static class M { } } public int f; public static int sf; public static final int K = 3; public P<T> next; public N n; public void m() { } public static void sm(String s, Object... o) { } public T g(T t) { return t; } protected void pm() { } public class In { } public static <Q> Q gen(Q q) { return q; } }
+	                                                                                                                                                                                                                           ^
+Discouraged access: The type 'P<T>' is not API (restriction on classpath entry 'lib')
+----------
+13. WARNING in P.java (at line 1)
+	package a; public class P<T> { public P() { } public P(String s, int... i) { } public static class N { public int q; public static class M { } } public int f; public static int sf; public static final int K = 3; public P<T> next; public N n; public void m() { } public static void sm(String s, Object... o) { } public T g(T t) { return t; } protected void pm() { } public class In { } public static <Q> Q gen(Q q) { return q; } }
+	                                                                                                                                                                                                                                             ^
+Discouraged access: The type 'P.N' is not API (restriction on classpath entry 'lib')
+----------
+----------
+14. WARNING in Q.java (at line 1)
+	package b; public class Q extends a.P<String> { public static a.P<String> make() { return null; } public Q() { } }
+	                                  ^^^
+Discouraged access: The type 'P<String>' is not API (restriction on classpath entry 'lib')
+----------
+15. WARNING in Q.java (at line 1)
+	package b; public class Q extends a.P<String> { public static a.P<String> make() { return null; } public Q() { } }
+	                                                              ^^^
+Discouraged access: The type 'P<String>' is not API (restriction on classpath entry 'lib')
+----------
+15 problems (15 warnings)

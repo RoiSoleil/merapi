@@ -1,3 +1,4 @@
+use merapi_model::{AccessKind, AccessRules};
 use std::path::{Path, PathBuf};
 
 use super::{DISABLED, ENABLED, ERROR, IGNORE, INFO, Settings, WARNING, bind, default_settings};
@@ -63,6 +64,9 @@ pub struct Config {
     pub destination: Option<String>,
     pub classpaths: Vec<String>,
     pub bootclasspaths: Vec<String>,
+    pub class_access: Vec<AccessRules>,
+    pub source_access: Vec<AccessRules>,
+    pub boot_access: Vec<AccessRules>,
     pub sourcepath: Option<String>,
     pub annotation_paths: Vec<String>,
     pub module_path: Option<String>,
@@ -107,6 +111,9 @@ impl Config {
             destination: None,
             classpaths: Vec::new(),
             bootclasspaths: Vec::new(),
+            class_access: Vec::new(),
+            source_access: Vec::new(),
+            boot_access: Vec::new(),
             sourcepath: None,
             annotation_paths: Vec::new(),
             module_path: None,
@@ -152,6 +159,25 @@ impl Config {
 
     pub fn no_output(&self) -> bool {
         self.destination.as_deref() == Some(NONE)
+    }
+
+    pub fn access_options(&self) -> merapi_model::AccessOptions {
+        let by_path = |rules: &AccessRules| (PathBuf::from(rules.entry.as_str()), rules.clone());
+        let boot = |path: &String| {
+            let mut rules = self.boot_access.iter();
+            let rules = rules.find(|r| r.entry.as_str() == path);
+            (PathBuf::from(path), rules.cloned())
+        };
+        let sources = self.source_access.iter().chain(&self.class_access);
+        let boot_entries: &[String] = match self.boot_access.is_empty() {
+            true => &[],
+            false => &self.bootclasspaths,
+        };
+        merapi_model::AccessOptions {
+            class_path: self.class_access.iter().map(by_path).collect(),
+            source_path: sources.map(by_path).collect(),
+            boot_class_path: boot_entries.iter().map(boot).collect(),
+        }
     }
 
     pub fn has_module_source_path(&self) -> bool {
@@ -389,6 +415,156 @@ fn process_paths(args: &[String], index: &mut usize, current: &str) -> Result<St
             return Err(invalid("configure.unexpectedBracket", &[next]));
         }
     }
+}
+
+type RuledEntry = (String, Option<AccessRules>);
+
+fn ruled_entries(
+    path: &str,
+    sources: bool,
+    pending: &mut Vec<String>,
+) -> Result<Vec<RuledEntry>, String> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum State {
+        Start,
+        ReadyToClose,
+        EndingWithRules,
+        OtherEntry,
+        NeedAnotherRule,
+        RulesStart,
+        RulesReadyToClose,
+        DestinationReadyToClose,
+        EndingWithDestination,
+        DestinationStart,
+        BracketOpened,
+        BracketClosed,
+        Error,
+    }
+    use State::*;
+    let separator = if cfg!(windows) { ";" } else { ":" };
+    let delimiter = |c: char| c == '[' || c == ']' || separator.starts_with(c);
+    let mut tokens: Vec<&str> = Vec::new();
+    for part in path.split_inclusive(delimiter) {
+        let word = part.trim_end_matches(delimiter);
+        tokens.extend([word, &part[word.len()..]].iter().filter(|t| !t.is_empty()));
+    }
+    let mut out = Vec::new();
+    let mut rejected: Option<String> = None;
+    let mut add = |name: &str, rules: &mut Vec<&str>, destination: &Option<String>| {
+        let rules = std::mem::take(rules);
+        let archive = !Path::new(name).is_dir() && classpath_entry_accepted(name);
+        if destination.is_some() && !sources && archive {
+            rejected.get_or_insert(name.to_string());
+        }
+        if rules.is_empty() {
+            out.push((name.to_string(), None));
+            return;
+        }
+        let parsed = rules.iter().map(|rule| {
+            let mut chars = rule.chars();
+            let kind = match chars.next()? {
+                '+' => AccessKind::Accessible,
+                '~' => AccessKind::Discouraged,
+                '-' => AccessKind::Forbidden,
+                '?' => AccessKind::ForbiddenUnlessBetter,
+                _ => return None,
+            };
+            let pattern = chars.as_str().to_string();
+            (!pattern.is_empty()).then_some((kind, pattern))
+        });
+        match parsed.collect() {
+            Some(rules) => {
+                let entry = merapi_span::Symbol::intern(name);
+                out.push((name.to_string(), Some(AccessRules { entry, rules })));
+            }
+            None if name.is_empty() => {}
+            None => pending.push(bind("configure.incorrectClasspath", &[name])),
+        }
+    };
+    let mut state = Start;
+    let mut name = String::new();
+    let mut destination: Option<String> = None;
+    let mut rules: Vec<&str> = Vec::new();
+    let (mut cursor, mut bracket) = (0, 0);
+    while cursor < tokens.len() && state != Error {
+        let token = tokens[cursor];
+        cursor += 1;
+        state = match (token, state) {
+            (t, Start | OtherEntry | BracketOpened) if t == separator => state,
+            (t, ReadyToClose | EndingWithRules | EndingWithDestination) if t == separator => {
+                add(&name, &mut rules, &destination);
+                OtherEntry
+            }
+            (t, RulesReadyToClose) if t == separator => NeedAnotherRule,
+            (t, DestinationReadyToClose) if t == separator => {
+                return Err(invalid("configure.incorrectDestinationPathEntry", &[path]));
+            }
+            (t, BracketClosed) if t == separator => {
+                cursor = bracket + 1;
+                RulesStart
+            }
+            (t, _) if t == separator => Error,
+            ("[", Start) => {
+                name.clear();
+                bracket = cursor - 1;
+                BracketOpened
+            }
+            ("[", ReadyToClose) => {
+                bracket = cursor - 1;
+                BracketOpened
+            }
+            ("[", BracketClosed) => BracketOpened,
+            ("[", EndingWithRules) => DestinationStart,
+            ("[", EndingWithDestination) => RulesStart,
+            ("]", RulesReadyToClose) => EndingWithRules,
+            ("]", DestinationReadyToClose) => EndingWithDestination,
+            ("]", BracketOpened) => BracketClosed,
+            ("[" | "]", _) => Error,
+            (word, Start | OtherEntry) => {
+                name = word.to_string();
+                ReadyToClose
+            }
+            (word, RulesStart | DestinationStart) if word.starts_with("-d ") => {
+                if state == RulesStart && destination.is_some() {
+                    return Err(invalid("configure.duplicateDestinationPathEntry", &[path]));
+                }
+                destination = Some(word[3..].trim().to_string());
+                DestinationReadyToClose
+            }
+            (word, RulesStart | NeedAnotherRule) => {
+                if destination.is_some() {
+                    return Err(invalid("configure.accessRuleAfterDestinationPath", &[path]));
+                }
+                rules.push(word);
+                RulesReadyToClose
+            }
+            (_, BracketClosed) => {
+                name.extend(tokens[bracket..cursor].iter().copied());
+                ReadyToClose
+            }
+            (_, BracketOpened) => BracketOpened,
+            _ => Error,
+        };
+        if state == BracketClosed && cursor == tokens.len() {
+            cursor = bracket + 1;
+            state = RulesStart;
+        }
+    }
+    match state {
+        OtherEntry => {}
+        ReadyToClose | EndingWithRules | EndingWithDestination => {
+            add(&name, &mut rules, &destination)
+        }
+        _ if path.is_empty() => {}
+        _ => pending.push(bind("configure.incorrectClasspath", &[path])),
+    }
+    if let Some(name) = rejected {
+        return Err(invalid(
+            "configure.unexpectedDestinationPathEntryFile",
+            &[&name],
+        ));
+    }
+    Ok(out)
 }
 
 pub fn path_entries(path: &str) -> Vec<String> {
@@ -1030,27 +1206,34 @@ fn configure_with(
         config.pending_errors = pending;
     } else {
         for path in &classpaths {
-            for entry in path_entries(path) {
+            for (entry, rules) in ruled_entries(path, false, &mut config.pending_errors)? {
                 if !Path::new(&entry).exists() {
                     config
                         .pending_errors
                         .push(bind("configure.incorrectClasspath", &[&entry]));
                 } else {
                     config.classpaths.push(entry);
+                    config.class_access.extend(rules);
                 }
             }
         }
     }
     for path in &bootclasspaths {
-        for entry in path_entries(path) {
+        for (entry, rules) in ruled_entries(path, false, &mut config.pending_errors)? {
             if !Path::new(&entry).exists() {
                 config
                     .pending_errors
                     .push(bind("configure.incorrectClasspath", &[&entry]));
             } else {
                 config.bootclasspaths.push(entry);
+                config.boot_access.extend(rules);
             }
         }
+    }
+    if let Some(path) = &config.sourcepath {
+        let entries = ruled_entries(path, true, &mut config.pending_errors)?;
+        let rules = entries.into_iter().filter_map(|(_, rules)| rules);
+        config.source_access.extend(rules);
     }
     if config.has_module_source_path() {
         let entries = path_entries(config.module_source_path.as_deref().unwrap_or_default());

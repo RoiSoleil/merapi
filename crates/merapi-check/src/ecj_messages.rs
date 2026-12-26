@@ -938,6 +938,9 @@ pub const SERVICE_IMPL_DEFAULT_CONSTRUCTOR_NOT_PUBLIC: MessageKey = ecj(
     "The no-arg constructor of service implementation {0} is not public",
 );
 
+pub const DISCOURAGED_REFERENCE: MessageKey = ecj("W4950", "Discouraged access: {0}");
+pub const FORBIDDEN_REFERENCE: MessageKey = ecj("W4951", "Access restriction: {0}");
+
 #[cfg(test)]
 mod tests {
     use super::*;

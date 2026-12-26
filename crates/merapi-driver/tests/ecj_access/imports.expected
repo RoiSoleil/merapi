@@ -1,0 +1,44 @@
+true
+----------
+1. WARNING in U1.java (at line 1)
+	import a.*; class U1 { P<String> p = new P<>(); @SuppressWarnings("restriction") P<String> q; @SuppressWarnings("all") P<String> r = new P<>(); }
+	                       ^
+Access restriction: The type 'P<String>' is not accessible (restriction on classpath entry 'classes')
+----------
+2. WARNING in U1.java (at line 1)
+	import a.*; class U1 { P<String> p = new P<>(); @SuppressWarnings("restriction") P<String> q; @SuppressWarnings("all") P<String> r = new P<>(); }
+	                                         ^
+Access restriction: The type 'P' is not accessible (restriction on classpath entry 'classes')
+----------
+3. WARNING in U1.java (at line 1)
+	import a.*; class U1 { P<String> p = new P<>(); @SuppressWarnings("restriction") P<String> q; @SuppressWarnings("all") P<String> r = new P<>(); }
+	                                         ^
+Access restriction: The constructor 'P<String>()' is not accessible (restriction on classpath entry 'classes')
+----------
+----------
+4. WARNING in U3.java (at line 1)
+	import a.*; class U3 { P<String> p; E e = E.X; b.Q q; int z = a.I.C; void k() { q.m(); p.m(); a.P.sm(""); } }
+	                       ^
+Access restriction: The type 'P<String>' is not accessible (restriction on classpath entry 'classes')
+----------
+5. WARNING in U3.java (at line 1)
+	import a.*; class U3 { P<String> p; E e = E.X; b.Q q; int z = a.I.C; void k() { q.m(); p.m(); a.P.sm(""); } }
+	                                               ^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'classes')
+----------
+6. WARNING in U3.java (at line 1)
+	import a.*; class U3 { P<String> p; E e = E.X; b.Q q; int z = a.I.C; void k() { q.m(); p.m(); a.P.sm(""); } }
+	                                                                                         ^
+Access restriction: The method 'P<String>.m()' is not accessible (restriction on classpath entry 'classes')
+----------
+7. WARNING in U3.java (at line 1)
+	import a.*; class U3 { P<String> p; E e = E.X; b.Q q; int z = a.I.C; void k() { q.m(); p.m(); a.P.sm(""); } }
+	                                                                                              ^^^
+Access restriction: The type 'P<T>' is not accessible (restriction on classpath entry 'classes')
+----------
+8. WARNING in U3.java (at line 1)
+	import a.*; class U3 { P<String> p; E e = E.X; b.Q q; int z = a.I.C; void k() { q.m(); p.m(); a.P.sm(""); } }
+	                                                                                                  ^^
+Access restriction: The method 'P.sm(String, Object[])' is not accessible (restriction on classpath entry 'classes')
+----------
+8 problems (8 warnings)

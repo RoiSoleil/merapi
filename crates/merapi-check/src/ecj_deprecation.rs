@@ -1,13 +1,15 @@
 use merapi_diag::{Diagnostic, MessageKey};
-use merapi_model::{ClassId, Flags, MethodId, Type};
+use merapi_model::{AccessKind, AccessRestriction, ClassId, Flags, MethodId, Type};
 use merapi_span::{Span, TextRange, TextSize};
 use merapi_syntax::SyntaxKind::{
     ANNOTATION, ANNOTATION_PAIR, ARG_LIST, ARRAY_TYPE, CAST_EXPR, CLASS_BODY, CLASS_TYPE,
-    COMPILATION_UNIT, CONSTRUCTOR_DECL, DOT, ELLIPSIS, ENUM_CONSTANT, FIELD_ACCESS, FIELD_DECL,
-    IDENT, METHOD_DECL, METHOD_REF, MODIFIERS, NAME_EXPR, STRING_LITERAL,
+    COMPILATION_UNIT, CONSTRUCTOR_DECL, DO_STMT, DOT, ELLIPSIS, ENUM_CONSTANT, FIELD_ACCESS,
+    FIELD_DECL, IDENT, IF_STMT, METHOD_DECL, METHOD_REF, MODIFIERS, NAME, NAME_EXPR, PAREN_EXPR,
+    STRING_LITERAL, SUPER_KW, SWITCH_EXPR, SWITCH_STMT, SYNCHRONIZED_STMT, THIS_KW, WHILE_STMT,
 };
 use merapi_syntax::SyntaxNode;
 use merapi_syntax::ast::{self, AstNode};
+use merapi_types::MethodType;
 
 use crate::attr::Attr;
 use crate::ecj_messages as em;
@@ -110,7 +112,22 @@ pub(crate) fn preview_range(node: &SyntaxNode, pos: TextSize) -> TextRange {
     if matches!(node.kind(), NAME_EXPR | FIELD_ACCESS) {
         let dotted = node.ancestors().skip(1);
         let whole = dotted.take_while(|n| n.kind() == FIELD_ACCESS).last();
-        return crate::unused::trimmed_range(whole.as_ref().unwrap_or(node));
+        let whole = whole.as_ref().unwrap_or(node);
+        let parens = whole.ancestors().skip(1);
+        let outer = parens.take_while(|n| {
+            let statement = |p: &SyntaxNode| {
+                matches!(
+                    p.kind(),
+                    IF_STMT | WHILE_STMT | DO_STMT | SWITCH_STMT | SWITCH_EXPR | SYNCHRONIZED_STMT
+                )
+            };
+            n.kind() == PAREN_EXPR && !n.parent().is_some_and(|p| statement(&p))
+        });
+        let outer = outer.last();
+        return crate::unused::trimmed_range(outer.as_ref().unwrap_or(whole));
+    }
+    if node.kind() == NAME {
+        return crate::unused::trimmed_range(node);
     }
     if node.kind() != CLASS_TYPE {
         return name_range(node, pos);
@@ -123,16 +140,40 @@ pub(crate) fn preview_range(node: &SyntaxNode, pos: TextSize) -> TextRange {
     let named = name.map_or(range, |t| {
         TextRange::new(range.start(), t.text_range().end())
     });
-    let Some(parent) = whole.parent() else {
-        return named;
-    };
-    let mut tokens = parent.children_with_tokens();
+    let arrays = whole.ancestors().skip(1);
+    let array = arrays.take_while(|n| n.kind() == ARRAY_TYPE).last();
+    let holder = array.as_ref().unwrap_or(&whole).parent();
+    let mut tokens = holder.iter().flat_map(|p| p.children_with_tokens());
     match tokens.find(|t| t.kind() == ELLIPSIS) {
         Some(dots) => TextRange::new(range.start(), dots.text_range().end()),
-        None if parent.kind() == ARRAY_TYPE => crate::unused::trimmed_range(&parent),
-        None if parent.kind() == CAST_EXPR => range,
-        None => named,
+        None if holder
+            .as_ref()
+            .is_some_and(|p| matches!(p.kind(), CAST_EXPR | METHOD_REF)) =>
+        {
+            array.map_or(range, |a| crate::unused::trimmed_range(&a))
+        }
+        None => array.map_or(named, |a| crate::unused::trimmed_range(&a)),
     }
+}
+
+fn constant_name(node: &SyntaxNode) -> Option<TextRange> {
+    let mut tokens = node.children_with_tokens().filter_map(|e| e.into_token());
+    let name = tokens.find(|t| t.kind() == IDENT)?;
+    Some(name.text_range())
+}
+
+pub(crate) fn called_range(node: &SyntaxNode) -> Option<TextRange> {
+    if node.children().any(|n| n.kind() == CLASS_TYPE) {
+        return created_ranges(node)[0];
+    }
+    if node.kind() == ENUM_CONSTANT {
+        return constant_name(node);
+    }
+    let mut tokens = node
+        .descendants_with_tokens()
+        .filter_map(|e| e.into_token());
+    let called = tokens.find(|t| matches!(t.kind(), SUPER_KW | THIS_KW))?;
+    Some(called.text_range())
 }
 
 pub(crate) fn created_ranges(node: &SyntaxNode) -> [Option<TextRange>; 2] {
@@ -159,7 +200,13 @@ pub(crate) fn created_ranges(node: &SyntaxNode) -> [Option<TextRange>; 2] {
 }
 
 impl Attr<'_, '_> {
-    pub(crate) fn ecj_deprecated_reference(&mut self, method: MethodId, site: &Type, at: Span) {
+    pub(crate) fn ecj_deprecated_reference(
+        &mut self,
+        method: MethodId,
+        site: &Type,
+        inst: &MethodType,
+        at: Span,
+    ) {
         let Some(info) = self.model().method(method) else {
             return;
         };
@@ -179,6 +226,25 @@ impl Attr<'_, '_> {
         let token = root.and_then(|r| r.token_at_offset(at.range.start()).right_biased());
         let reference = token.and_then(|t| t.parent_ancestors().find(|n| n.kind() == METHOD_REF));
         let range = reference.map_or(at.range, |n| crate::unused::trimmed_range(&n));
+        if let Some(restriction) = self.ecj_restriction(method.class)
+            && !self.implicit_member(method)
+        {
+            let params = inst.params.iter().map(|p| self.ecj_short_type(p));
+            let params = params.collect::<Vec<_>>().join(", ");
+            let (what, owner) = match &what {
+                DeprecatedUse::Method(name, _) => {
+                    (DeprecatedUse::Method(name.clone(), params), owner.clone())
+                }
+                _ => {
+                    let created = match &inst.ret {
+                        Type::Void => owner.clone(),
+                        created => self.ecj_short_type(created),
+                    };
+                    (DeprecatedUse::Constructor(params), created)
+                }
+            };
+            self.ecj_restricted(&what, restriction, &owner, range);
+        }
         let member = Some((info.name.as_str(), descriptor.as_str()));
         self.ecj_preview_api(flags, method.class, member, range);
         self.ecj_deprecated(what, flags, method.class, owner, signature, range);
@@ -339,6 +405,62 @@ impl Attr<'_, '_> {
         self.diags.push(d);
     }
 
+    pub(crate) fn ecj_restriction(&self, class: ClassId) -> Option<AccessRestriction> {
+        let model = self.model();
+        if !model.restricts_access() || self.speculative || self.constant_only {
+            return None;
+        }
+        let sources = self.cx.sources;
+        match sources.class_index(class) {
+            Some(index) => {
+                let file = sources.classes()[index].file;
+                let implicit = file >= sources.options.explicit_files;
+                implicit.then(|| model.source_access_restriction(&sources.files[file].path))?
+            }
+            None => model.class_access_restriction(class),
+        }
+    }
+
+    fn implicit_member(&self, method: MethodId) -> bool {
+        let sources = self.cx.sources;
+        let index = sources.class_index(method.class);
+        let header = index.and_then(|i| sources.header(self.model(), i));
+        let source = header.and_then(|h| h.methods.get(method.index as usize));
+        source.is_some_and(|s| {
+            use crate::enter::MethodSource::{Declared, DefaultConstructor};
+            !matches!(s, Declared { .. } | DefaultConstructor)
+        })
+    }
+
+    pub(crate) fn ecj_restricted(
+        &mut self,
+        what: &DeprecatedUse,
+        restriction: AccessRestriction,
+        shown: &str,
+        range: TextRange,
+    ) {
+        let used = match what {
+            DeprecatedUse::Type | DeprecatedUse::Parameterized => format!("type '{shown}'"),
+            DeprecatedUse::Field(name) => format!("field '{shown}.{name}'"),
+            DeprecatedUse::Method(name, params) => {
+                let params = params.replace("...", "[]");
+                format!("method '{shown}.{name}({params})'")
+            }
+            DeprecatedUse::Constructor(params) => {
+                format!("constructor '{shown}({})'", params.replace("...", "[]"))
+            }
+        };
+        let (key, verdict) = match restriction.kind {
+            AccessKind::Discouraged => (em::DISCOURAGED_REFERENCE, "API"),
+            _ => (em::FORBIDDEN_REFERENCE, "accessible"),
+        };
+        let entry = restriction.entry.as_str();
+        let text =
+            format!("The {used} is not {verdict} (restriction on classpath entry '{entry}')");
+        let at = Span::new(self.cx.file, range);
+        self.diags.push(Diagnostic::warning(key).arg(text).at(at));
+    }
+
     pub(crate) fn ecj_deprecated(
         &mut self,
         what: DeprecatedUse,
@@ -405,6 +527,9 @@ impl Attr<'_, '_> {
             _ => None,
         };
         let shown = raw.unwrap_or_else(|| self.ecj_short_type(&Type::class(class)));
+        if let Some(restriction) = self.ecj_restriction(class) {
+            self.ecj_restricted(&DeprecatedUse::Type, restriction, &shown, range);
+        }
         let flags = parameterized(self.class_deprecation(class));
         self.ecj_deprecated(
             DeprecatedUse::Parameterized,
@@ -424,12 +549,17 @@ impl Attr<'_, '_> {
         let flags = model.field(field).map(|f| f.flags).unwrap_or_default();
         let shown = self.ecj_short_type(&Type::class(class));
         let what = DeprecatedUse::Field(name.to_string());
+        if let Some(restriction) = self.ecj_restriction(class) {
+            self.ecj_restricted(&what, restriction, &shown, range);
+        }
         self.ecj_deprecated(what, flags, class, shown, (None, 0), range);
     }
 
     pub(crate) fn ecj_name_type(&mut self, class: ClassId, ty: &Type) {
-        if self.cx.sources.options.ecj.deprecation {
-            let warned = flagged(self.class_deprecation(class));
+        let deprecation = self.cx.sources.options.ecj.deprecation;
+        if deprecation || self.model().restricts_access() {
+            let warned = deprecation && flagged(self.class_deprecation(class))
+                || self.ecj_restriction(class).is_some();
             self.ecj_named_type = warned.then(|| ty.clone());
         }
     }
@@ -456,20 +586,20 @@ impl Attr<'_, '_> {
         pos: TextSize,
         node: &SyntaxNode,
     ) {
-        if !self.cx.sources.options.ecj.deprecation {
-            return;
+        let mut flags = Flags::default();
+        if self.cx.sources.options.ecj.deprecation {
+            flags = self.class_deprecation(class);
         }
-        let mut flags = self.class_deprecation(class);
-        if !flagged(flags) {
+        let mut deprecated = flagged(flags);
+        let restriction = self.ecj_restriction(class);
+        if !deprecated && restriction.is_none() {
             return;
         }
         let named = &mut self.ecj_named_type;
         let mut what = DeprecatedUse::Type;
         let ty = match named.take_if(|t| t.class_id() == Some(class)) {
             Some(ty) if crate::enter::needs_signature(&ty) => {
-                if self.deprecated_too_late(class, &ty) {
-                    return;
-                }
+                deprecated = deprecated && !self.deprecated_too_late(class, &ty);
                 flags = parameterized(flags);
                 if ty != self.types().this_type(class)
                     || !self.types().type_params(class).is_empty()
@@ -485,6 +615,13 @@ impl Attr<'_, '_> {
             _ => self.types().this_type(class),
         };
         let shown = self.ecj_short_type(&ty);
+        if let Some(restriction) = restriction {
+            let range = preview_range(node, pos);
+            self.ecj_restricted(&DeprecatedUse::Type, restriction, &shown, range);
+        }
+        if !deprecated {
+            return;
+        }
         let range = match node.kind() {
             NAME_EXPR | FIELD_ACCESS => name_range(node, crate::attr::start(node)),
             _ => name_range(node, pos),
@@ -512,6 +649,40 @@ impl Attr<'_, '_> {
         if !flagged(cand.flags) {
             return;
         }
+        let (what, shown) = self.ecj_shown_cand(cand, site);
+        let count = cand
+            .method
+            .and_then(|m| self.model().method(m))
+            .map_or(cand.params.len(), |m| m.params.len());
+        let descriptor = cand.descriptor;
+        let signature = (Some(descriptor.as_str()), count);
+        self.ecj_deprecated(what, cand.flags, cand.owner, shown, signature, range);
+    }
+
+    pub(crate) fn ecj_constant_range(&self, at: Span) -> Option<TextRange> {
+        let node = self.cx.sources.class_node(self.cx.index)?;
+        let root = node.ancestors().last()?;
+        let token = root.token_at_offset(at.range.start()).right_biased()?;
+        let mut parents = token.parent_ancestors();
+        let constant = parents.find(|n| matches!(n.kind(), ENUM_CONSTANT | CLASS_BODY))?;
+        constant_name(&constant).filter(|_| constant.kind() == ENUM_CONSTANT)
+    }
+
+    pub(crate) fn ecj_restricted_cand(
+        &mut self,
+        cand: &Cand,
+        site: Option<&Type>,
+        range: TextRange,
+    ) {
+        if let Some(restriction) = self.ecj_restriction(cand.owner)
+            && !cand.method.is_some_and(|m| self.implicit_member(m))
+        {
+            let (what, shown) = self.ecj_shown_cand(cand, site);
+            self.ecj_restricted(&what, restriction, &shown, range);
+        }
+    }
+
+    fn ecj_shown_cand(&self, cand: &Cand, site: Option<&Type>) -> (DeprecatedUse, String) {
         let params = self.ecj_shown_params(cand);
         let shown = match site {
             Some(site) => {
@@ -524,13 +695,7 @@ impl Attr<'_, '_> {
             "<init>" => DeprecatedUse::Constructor(params),
             name => DeprecatedUse::Method(name.to_string(), params),
         };
-        let count = cand
-            .method
-            .and_then(|m| self.model().method(m))
-            .map_or(cand.params.len(), |m| m.params.len());
-        let descriptor = cand.descriptor;
-        let signature = (Some(descriptor.as_str()), count);
-        self.ecj_deprecated(what, cand.flags, cand.owner, shown, signature, range);
+        (what, shown)
     }
 
     pub(crate) fn ecj_deprecated_imports(&mut self) {
@@ -563,13 +728,17 @@ impl Attr<'_, '_> {
             let Some(class) = named else {
                 continue;
             };
+            let restriction = self.ecj_restriction(class);
+            let shown = self.ecj_short_type(&self.types().this_type(class));
+            let range = crate::unused::trimmed_range(name.syntax());
+            if let Some(restriction) = restriction {
+                self.ecj_restricted(&DeprecatedUse::Type, restriction, &shown, range);
+            }
             let flags = self.class_deprecation(class);
             let hidden = !flags.contains(Flags::DEPRECATED_REMOVAL) && !everywhere;
             if !flagged(flags) || hidden && deprecated(&node) {
                 continue;
             }
-            let shown = self.ecj_short_type(&self.types().this_type(class));
-            let range = crate::unused::trimmed_range(name.syntax());
             self.ecj_deprecated(DeprecatedUse::Type, flags, class, shown, (None, 0), range);
         }
     }

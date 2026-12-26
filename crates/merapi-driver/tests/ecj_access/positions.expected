@@ -1,0 +1,369 @@
+false
+----------
+1. WARNING in Positions.java (at line 1)
+	import a.*; class Positions { E[][] c8; Object c9 = (P.sf); @a.An Object d1; @An int d2; <Z extends List2<? extends I>> E[][] d4() { return null; } void d6(E... e) { } void d8(@An E e, final @a.An E[][]... n) { } Object x = (E[][]) null; Object y = (a.E[]) null; Object z = new a.E[2][]; int k = (P.K); P<String>[][] pp; Object w = (P<String>[][]) null; int l = ((P.sf)); { (P.sf) = 1; } } class List2<T> { }
+	                              ^^^^^
+Access restriction: The type 'E' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+2. WARNING in Positions.java (at line 1)
+	import a.*; class Positions { E[][] c8; Object c9 = (P.sf); @a.An Object d1; @An int d2; <Z extends List2<? extends I>> E[][] d4() { return null; } void d6(E... e) { } void d8(@An E e, final @a.An E[][]... n) { } Object x = (E[][]) null; Object y = (a.E[]) null; Object z = new a.E[2][]; int k = (P.K); P<String>[][] pp; Object w = (P<String>[][]) null; int l = ((P.sf)); { (P.sf) = 1; } } class List2<T> { }
+	                                                    ^^^^^^
+Access restriction: The type 'P<T>' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+3. WARNING in Positions.java (at line 1)
+	import a.*; class Positions { E[][] c8; Object c9 = (P.sf); @a.An Object d1; @An int d2; <Z extends List2<? extends I>> E[][] d4() { return null; } void d6(E... e) { } void d8(@An E e, final @a.An E[][]... n) { } Object x = (E[][]) null; Object y = (a.E[]) null; Object z = new a.E[2][]; int k = (P.K); P<String>[][] pp; Object w = (P<String>[][]) null; int l = ((P.sf)); { (P.sf) = 1; } } class List2<T> { }
+	                                                       ^^
+Access restriction: The field 'P.sf' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+4. WARNING in Positions.java (at line 1)
+	import a.*; class Positions { E[][] c8; Object c9 = (P.sf); @a.An Object d1; @An int d2; <Z extends List2<? extends I>> E[][] d4() { return null; } void d6(E... e) { } void d8(@An E e, final @a.An E[][]... n) { } Object x = (E[][]) null; Object y = (a.E[]) null; Object z = new a.E[2][]; int k = (P.K); P<String>[][] pp; Object w = (P<String>[][]) null; int l = ((P.sf)); { (P.sf) = 1; } } class List2<T> { }
+	                                                             ^^^^
+Access restriction: The type 'An' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+5. WARNING in Positions.java (at line 1)
+	import a.*; class Positions { E[][] c8; Object c9 = (P.sf); @a.An Object d1; @An int d2; <Z extends List2<? extends I>> E[][] d4() { return null; } void d6(E... e) { } void d8(@An E e, final @a.An E[][]... n) { } Object x = (E[][]) null; Object y = (a.E[]) null; Object z = new a.E[2][]; int k = (P.K); P<String>[][] pp; Object w = (P<String>[][]) null; int l = ((P.sf)); { (P.sf) = 1; } } class List2<T> { }
+	                                                                              ^^
+Access restriction: The type 'An' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+6. WARNING in Positions.java (at line 1)
+	import a.*; class Positions { E[][] c8; Object c9 = (P.sf); @a.An Object d1; @An int d2; <Z extends List2<? extends I>> E[][] d4() { return null; } void d6(E... e) { } void d8(@An E e, final @a.An E[][]... n) { } Object x = (E[][]) null; Object y = (a.E[]) null; Object z = new a.E[2][]; int k = (P.K); P<String>[][] pp; Object w = (P<String>[][]) null; int l = ((P.sf)); { (P.sf) = 1; } } class List2<T> { }
+	                                                                                                                    ^
+Access restriction: The type 'I' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+7. WARNING in Positions.java (at line 1)
+	import a.*; class Positions { E[][] c8; Object c9 = (P.sf); @a.An Object d1; @An int d2; <Z extends List2<? extends I>> E[][] d4() { return null; } void d6(E... e) { } void d8(@An E e, final @a.An E[][]... n) { } Object x = (E[][]) null; Object y = (a.E[]) null; Object z = new a.E[2][]; int k = (P.K); P<String>[][] pp; Object w = (P<String>[][]) null; int l = ((P.sf)); { (P.sf) = 1; } } class List2<T> { }
+	                                                                                                                        ^^^^^
+Access restriction: The type 'E' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+8. WARNING in Positions.java (at line 1)
+	import a.*; class Positions { E[][] c8; Object c9 = (P.sf); @a.An Object d1; @An int d2; <Z extends List2<? extends I>> E[][] d4() { return null; } void d6(E... e) { } void d8(@An E e, final @a.An E[][]... n) { } Object x = (E[][]) null; Object y = (a.E[]) null; Object z = new a.E[2][]; int k = (P.K); P<String>[][] pp; Object w = (P<String>[][]) null; int l = ((P.sf)); { (P.sf) = 1; } } class List2<T> { }
+	                                                                                                                                                            ^^^^
+Access restriction: The type 'E' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+9. WARNING in Positions.java (at line 1)
+	import a.*; class Positions { E[][] c8; Object c9 = (P.sf); @a.An Object d1; @An int d2; <Z extends List2<? extends I>> E[][] d4() { return null; } void d6(E... e) { } void d8(@An E e, final @a.An E[][]... n) { } Object x = (E[][]) null; Object y = (a.E[]) null; Object z = new a.E[2][]; int k = (P.K); P<String>[][] pp; Object w = (P<String>[][]) null; int l = ((P.sf)); { (P.sf) = 1; } } class List2<T> { }
+	                                                                                                                                                                                 ^^
+Access restriction: The type 'An' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+10. WARNING in Positions.java (at line 1)
+	import a.*; class Positions { E[][] c8; Object c9 = (P.sf); @a.An Object d1; @An int d2; <Z extends List2<? extends I>> E[][] d4() { return null; } void d6(E... e) { } void d8(@An E e, final @a.An E[][]... n) { } Object x = (E[][]) null; Object y = (a.E[]) null; Object z = new a.E[2][]; int k = (P.K); P<String>[][] pp; Object w = (P<String>[][]) null; int l = ((P.sf)); { (P.sf) = 1; } } class List2<T> { }
+	                                                                                                                                                                                    ^
+Access restriction: The type 'E' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+11. WARNING in Positions.java (at line 1)
+	import a.*; class Positions { E[][] c8; Object c9 = (P.sf); @a.An Object d1; @An int d2; <Z extends List2<? extends I>> E[][] d4() { return null; } void d6(E... e) { } void d8(@An E e, final @a.An E[][]... n) { } Object x = (E[][]) null; Object y = (a.E[]) null; Object z = new a.E[2][]; int k = (P.K); P<String>[][] pp; Object w = (P<String>[][]) null; int l = ((P.sf)); { (P.sf) = 1; } } class List2<T> { }
+	                                                                                                                                                                                                ^^^^
+Access restriction: The type 'An' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+12. WARNING in Positions.java (at line 1)
+	import a.*; class Positions { E[][] c8; Object c9 = (P.sf); @a.An Object d1; @An int d2; <Z extends List2<? extends I>> E[][] d4() { return null; } void d6(E... e) { } void d8(@An E e, final @a.An E[][]... n) { } Object x = (E[][]) null; Object y = (a.E[]) null; Object z = new a.E[2][]; int k = (P.K); P<String>[][] pp; Object w = (P<String>[][]) null; int l = ((P.sf)); { (P.sf) = 1; } } class List2<T> { }
+	                                                                                                                                                                                                     ^^^^^^^^
+Access restriction: The type 'E' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+13. WARNING in Positions.java (at line 1)
+	import a.*; class Positions { E[][] c8; Object c9 = (P.sf); @a.An Object d1; @An int d2; <Z extends List2<? extends I>> E[][] d4() { return null; } void d6(E... e) { } void d8(@An E e, final @a.An E[][]... n) { } Object x = (E[][]) null; Object y = (a.E[]) null; Object z = new a.E[2][]; int k = (P.K); P<String>[][] pp; Object w = (P<String>[][]) null; int l = ((P.sf)); { (P.sf) = 1; } } class List2<T> { }
+	                                                                                                                                                                                                                                 ^^^^^
+Access restriction: The type 'E' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+14. WARNING in Positions.java (at line 1)
+	import a.*; class Positions { E[][] c8; Object c9 = (P.sf); @a.An Object d1; @An int d2; <Z extends List2<? extends I>> E[][] d4() { return null; } void d6(E... e) { } void d8(@An E e, final @a.An E[][]... n) { } Object x = (E[][]) null; Object y = (a.E[]) null; Object z = new a.E[2][]; int k = (P.K); P<String>[][] pp; Object w = (P<String>[][]) null; int l = ((P.sf)); { (P.sf) = 1; } } class List2<T> { }
+	                                                                                                                                                                                                                                                          ^^^^^
+Access restriction: The type 'E' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+15. WARNING in Positions.java (at line 1)
+	import a.*; class Positions { E[][] c8; Object c9 = (P.sf); @a.An Object d1; @An int d2; <Z extends List2<? extends I>> E[][] d4() { return null; } void d6(E... e) { } void d8(@An E e, final @a.An E[][]... n) { } Object x = (E[][]) null; Object y = (a.E[]) null; Object z = new a.E[2][]; int k = (P.K); P<String>[][] pp; Object w = (P<String>[][]) null; int l = ((P.sf)); { (P.sf) = 1; } } class List2<T> { }
+	                                                                                                                                                                                                                                                                                      ^^^
+Access restriction: The type 'E' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+16. WARNING in Positions.java (at line 1)
+	import a.*; class Positions { E[][] c8; Object c9 = (P.sf); @a.An Object d1; @An int d2; <Z extends List2<? extends I>> E[][] d4() { return null; } void d6(E... e) { } void d8(@An E e, final @a.An E[][]... n) { } Object x = (E[][]) null; Object y = (a.E[]) null; Object z = new a.E[2][]; int k = (P.K); P<String>[][] pp; Object w = (P<String>[][]) null; int l = ((P.sf)); { (P.sf) = 1; } } class List2<T> { }
+	                                                                                                                                                                                                                                                                                                        ^^^^^
+Access restriction: The type 'P<T>' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+17. WARNING in Positions.java (at line 1)
+	import a.*; class Positions { E[][] c8; Object c9 = (P.sf); @a.An Object d1; @An int d2; <Z extends List2<? extends I>> E[][] d4() { return null; } void d6(E... e) { } void d8(@An E e, final @a.An E[][]... n) { } Object x = (E[][]) null; Object y = (a.E[]) null; Object z = new a.E[2][]; int k = (P.K); P<String>[][] pp; Object w = (P<String>[][]) null; int l = ((P.sf)); { (P.sf) = 1; } } class List2<T> { }
+	                                                                                                                                                                                                                                                                                                           ^
+Access restriction: The field 'P.K' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+18. WARNING in Positions.java (at line 1)
+	import a.*; class Positions { E[][] c8; Object c9 = (P.sf); @a.An Object d1; @An int d2; <Z extends List2<? extends I>> E[][] d4() { return null; } void d6(E... e) { } void d8(@An E e, final @a.An E[][]... n) { } Object x = (E[][]) null; Object y = (a.E[]) null; Object z = new a.E[2][]; int k = (P.K); P<String>[][] pp; Object w = (P<String>[][]) null; int l = ((P.sf)); { (P.sf) = 1; } } class List2<T> { }
+	                                                                                                                                                                                                                                                                                                               ^^^^^^^^^^^^^
+Access restriction: The type 'P<String>' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+19. WARNING in Positions.java (at line 1)
+	import a.*; class Positions { E[][] c8; Object c9 = (P.sf); @a.An Object d1; @An int d2; <Z extends List2<? extends I>> E[][] d4() { return null; } void d6(E... e) { } void d8(@An E e, final @a.An E[][]... n) { } Object x = (E[][]) null; Object y = (a.E[]) null; Object z = new a.E[2][]; int k = (P.K); P<String>[][] pp; Object w = (P<String>[][]) null; int l = ((P.sf)); { (P.sf) = 1; } } class List2<T> { }
+	                                                                                                                                                                                                                                                                                                                                             ^^^^^^^^^^^^^
+Access restriction: The type 'P<String>' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+20. WARNING in Positions.java (at line 1)
+	import a.*; class Positions { E[][] c8; Object c9 = (P.sf); @a.An Object d1; @An int d2; <Z extends List2<? extends I>> E[][] d4() { return null; } void d6(E... e) { } void d8(@An E e, final @a.An E[][]... n) { } Object x = (E[][]) null; Object y = (a.E[]) null; Object z = new a.E[2][]; int k = (P.K); P<String>[][] pp; Object w = (P<String>[][]) null; int l = ((P.sf)); { (P.sf) = 1; } } class List2<T> { }
+	                                                                                                                                                                                                                                                                                                                                                                          ^^^^^^^^
+Access restriction: The type 'P<T>' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+21. WARNING in Positions.java (at line 1)
+	import a.*; class Positions { E[][] c8; Object c9 = (P.sf); @a.An Object d1; @An int d2; <Z extends List2<? extends I>> E[][] d4() { return null; } void d6(E... e) { } void d8(@An E e, final @a.An E[][]... n) { } Object x = (E[][]) null; Object y = (a.E[]) null; Object z = new a.E[2][]; int k = (P.K); P<String>[][] pp; Object w = (P<String>[][]) null; int l = ((P.sf)); { (P.sf) = 1; } } class List2<T> { }
+	                                                                                                                                                                                                                                                                                                                                                                              ^^
+Access restriction: The field 'P.sf' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+22. WARNING in Positions.java (at line 1)
+	import a.*; class Positions { E[][] c8; Object c9 = (P.sf); @a.An Object d1; @An int d2; <Z extends List2<? extends I>> E[][] d4() { return null; } void d6(E... e) { } void d8(@An E e, final @a.An E[][]... n) { } Object x = (E[][]) null; Object y = (a.E[]) null; Object z = new a.E[2][]; int k = (P.K); P<String>[][] pp; Object w = (P<String>[][]) null; int l = ((P.sf)); { (P.sf) = 1; } } class List2<T> { }
+	                                                                                                                                                                                                                                                                                                                                                                                      ^^^^^^
+Access restriction: The type 'P<T>' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+23. WARNING in Positions.java (at line 1)
+	import a.*; class Positions { E[][] c8; Object c9 = (P.sf); @a.An Object d1; @An int d2; <Z extends List2<? extends I>> E[][] d4() { return null; } void d6(E... e) { } void d8(@An E e, final @a.An E[][]... n) { } Object x = (E[][]) null; Object y = (a.E[]) null; Object z = new a.E[2][]; int k = (P.K); P<String>[][] pp; Object w = (P<String>[][]) null; int l = ((P.sf)); { (P.sf) = 1; } } class List2<T> { }
+	                                                                                                                                                                                                                                                                                                                                                                                         ^^
+Access restriction: The field 'P.sf' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+----------
+24. ERROR in Inherited.java (at line 1)
+	import b.Q; import b.Q.N; import java.util.*;
+	                   ^^^^^
+The import b.Q.N cannot be resolved
+----------
+25. WARNING in Inherited.java (at line 2)
+	class Inherited { b.Q.N a; Q.N b; N c; b.Q.N.M d; List<b.Q.N> e; b.Q.N[] f; Q.N.M g;
+	                  ^^^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+26. WARNING in Inherited.java (at line 2)
+	class Inherited { b.Q.N a; Q.N b; N c; b.Q.N.M d; List<b.Q.N> e; b.Q.N[] f; Q.N.M g;
+	                           ^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+27. ERROR in Inherited.java (at line 2)
+	class Inherited { b.Q.N a; Q.N b; N c; b.Q.N.M d; List<b.Q.N> e; b.Q.N[] f; Q.N.M g;
+	                                  ^
+N cannot be resolved to a type
+----------
+28. WARNING in Inherited.java (at line 2)
+	class Inherited { b.Q.N a; Q.N b; N c; b.Q.N.M d; List<b.Q.N> e; b.Q.N[] f; Q.N.M g;
+	                                       ^^^^^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+29. WARNING in Inherited.java (at line 2)
+	class Inherited { b.Q.N a; Q.N b; N c; b.Q.N.M d; List<b.Q.N> e; b.Q.N[] f; Q.N.M g;
+	                                       ^^^^^^^
+Access restriction: The type 'P.N.M' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+30. WARNING in Inherited.java (at line 2)
+	class Inherited { b.Q.N a; Q.N b; N c; b.Q.N.M d; List<b.Q.N> e; b.Q.N[] f; Q.N.M g;
+	                                                       ^^^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+31. WARNING in Inherited.java (at line 2)
+	class Inherited { b.Q.N a; Q.N b; N c; b.Q.N.M d; List<b.Q.N> e; b.Q.N[] f; Q.N.M g;
+	                                                                 ^^^^^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+32. WARNING in Inherited.java (at line 2)
+	class Inherited { b.Q.N a; Q.N b; N c; b.Q.N.M d; List<b.Q.N> e; b.Q.N[] f; Q.N.M g;
+	                                                                            ^^^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+33. WARNING in Inherited.java (at line 2)
+	class Inherited { b.Q.N a; Q.N b; N c; b.Q.N.M d; List<b.Q.N> e; b.Q.N[] f; Q.N.M g;
+	                                                                            ^^^^^
+Access restriction: The type 'P.N.M' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+34. WARNING in Inherited.java (at line 3)
+	Object h = new b.Q.N(); Object i = new Q.N(); Object j = new N(); Class<?> k = b.Q.N.class; Class<?> l = Q.N.class; Class<?> l2 = N.class;
+	               ^^^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+35. WARNING in Inherited.java (at line 3)
+	Object h = new b.Q.N(); Object i = new Q.N(); Object j = new N(); Class<?> k = b.Q.N.class; Class<?> l = Q.N.class; Class<?> l2 = N.class;
+	               ^^^^^
+Access restriction: The constructor 'P.N()' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+36. WARNING in Inherited.java (at line 3)
+	Object h = new b.Q.N(); Object i = new Q.N(); Object j = new N(); Class<?> k = b.Q.N.class; Class<?> l = Q.N.class; Class<?> l2 = N.class;
+	                                       ^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+37. WARNING in Inherited.java (at line 3)
+	Object h = new b.Q.N(); Object i = new Q.N(); Object j = new N(); Class<?> k = b.Q.N.class; Class<?> l = Q.N.class; Class<?> l2 = N.class;
+	                                       ^^^
+Access restriction: The constructor 'P.N()' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+38. ERROR in Inherited.java (at line 3)
+	Object h = new b.Q.N(); Object i = new Q.N(); Object j = new N(); Class<?> k = b.Q.N.class; Class<?> l = Q.N.class; Class<?> l2 = N.class;
+	                                                             ^
+N cannot be resolved to a type
+----------
+39. WARNING in Inherited.java (at line 3)
+	Object h = new b.Q.N(); Object i = new Q.N(); Object j = new N(); Class<?> k = b.Q.N.class; Class<?> l = Q.N.class; Class<?> l2 = N.class;
+	                                                                               ^^^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+40. WARNING in Inherited.java (at line 3)
+	Object h = new b.Q.N(); Object i = new Q.N(); Object j = new N(); Class<?> k = b.Q.N.class; Class<?> l = Q.N.class; Class<?> l2 = N.class;
+	                                                                                                         ^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+41. ERROR in Inherited.java (at line 3)
+	Object h = new b.Q.N(); Object i = new Q.N(); Object j = new N(); Class<?> k = b.Q.N.class; Class<?> l = Q.N.class; Class<?> l2 = N.class;
+	                                                                                                                                  ^
+N cannot be resolved to a type
+----------
+42. WARNING in Inherited.java (at line 4)
+	static class E1 extends b.Q.N { } static class E2 extends Q.N { } static class E3 extends N { }
+	                        ^^^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+43. WARNING in Inherited.java (at line 4)
+	static class E1 extends b.Q.N { } static class E2 extends Q.N { } static class E3 extends N { }
+	                                                          ^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+44. ERROR in Inherited.java (at line 4)
+	static class E1 extends b.Q.N { } static class E2 extends Q.N { } static class E3 extends N { }
+	                                                                                          ^
+N cannot be resolved to a type
+----------
+45. WARNING in Inherited.java (at line 5)
+	Object m(Object o) { if (o instanceof Q.N z) return (b.Q.N) o; return o instanceof Q.N ? (Q.N) o : null; }
+	                                      ^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+46. WARNING in Inherited.java (at line 5)
+	Object m(Object o) { if (o instanceof Q.N z) return (b.Q.N) o; return o instanceof Q.N ? (Q.N) o : null; }
+	                                                     ^^^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+47. WARNING in Inherited.java (at line 5)
+	Object m(Object o) { if (o instanceof Q.N z) return (b.Q.N) o; return o instanceof Q.N ? (Q.N) o : null; }
+	                                                                                   ^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+48. WARNING in Inherited.java (at line 5)
+	Object m(Object o) { if (o instanceof Q.N z) return (b.Q.N) o; return o instanceof Q.N ? (Q.N) o : null; }
+	                                                                                          ^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+49. WARNING in Inherited.java (at line 6)
+	java.util.function.Supplier<Object> s = Q.N::new, s2 = b.Q.N::new, s3 = N::new; Q.In w; b.Q.In w2; Q x; Object in = x.new In();
+	                                        ^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+50. WARNING in Inherited.java (at line 6)
+	java.util.function.Supplier<Object> s = Q.N::new, s2 = b.Q.N::new, s3 = N::new; Q.In w; b.Q.In w2; Q x; Object in = x.new In();
+	                                        ^^^^^^^^
+Access restriction: The constructor 'P.N()' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+51. WARNING in Inherited.java (at line 6)
+	java.util.function.Supplier<Object> s = Q.N::new, s2 = b.Q.N::new, s3 = N::new; Q.In w; b.Q.In w2; Q x; Object in = x.new In();
+	                                                       ^^^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+52. WARNING in Inherited.java (at line 6)
+	java.util.function.Supplier<Object> s = Q.N::new, s2 = b.Q.N::new, s3 = N::new; Q.In w; b.Q.In w2; Q x; Object in = x.new In();
+	                                                       ^^^^^^^^^^
+Access restriction: The constructor 'P.N()' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+53. ERROR in Inherited.java (at line 6)
+	java.util.function.Supplier<Object> s = Q.N::new, s2 = b.Q.N::new, s3 = N::new; Q.In w; b.Q.In w2; Q x; Object in = x.new In();
+	                                                                        ^
+N cannot be resolved to a type
+----------
+54. WARNING in Inherited.java (at line 6)
+	java.util.function.Supplier<Object> s = Q.N::new, s2 = b.Q.N::new, s3 = N::new; Q.In w; b.Q.In w2; Q x; Object in = x.new In();
+	                                                                                ^^^^
+Access restriction: The type 'P<String>.In' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+55. WARNING in Inherited.java (at line 6)
+	java.util.function.Supplier<Object> s = Q.N::new, s2 = b.Q.N::new, s3 = N::new; Q.In w; b.Q.In w2; Q x; Object in = x.new In();
+	                                                                                        ^^^^^^
+Access restriction: The type 'P<String>.In' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+56. WARNING in Inherited.java (at line 6)
+	java.util.function.Supplier<Object> s = Q.N::new, s2 = b.Q.N::new, s3 = N::new; Q.In w; b.Q.In w2; Q x; Object in = x.new In();
+	                                                                                                                          ^^
+Access restriction: The type 'P<String>.In' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+57. WARNING in Inherited.java (at line 6)
+	java.util.function.Supplier<Object> s = Q.N::new, s2 = b.Q.N::new, s3 = N::new; Q.In w; b.Q.In w2; Q x; Object in = x.new In();
+	                                                                                                                          ^^
+Access restriction: The constructor 'P<String>.In()' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+58. WARNING in Inherited.java (at line 7)
+	void t(Q.N[]... v) throws a.Ex { try { } catch (a.Ex e) { } Q.N.M q = new Q.N.M(); Q.sm(""); int k = Q.K + b.Q.sf + Q.sf; var y = new Q.N[2]; var y2 = new b.Q.N[2][]; }
+	       ^^^^^^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+59. WARNING in Inherited.java (at line 7)
+	void t(Q.N[]... v) throws a.Ex { try { } catch (a.Ex e) { } Q.N.M q = new Q.N.M(); Q.sm(""); int k = Q.K + b.Q.sf + Q.sf; var y = new Q.N[2]; var y2 = new b.Q.N[2][]; }
+	                          ^^^^
+Access restriction: The type 'Ex' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+60. WARNING in Inherited.java (at line 7)
+	void t(Q.N[]... v) throws a.Ex { try { } catch (a.Ex e) { } Q.N.M q = new Q.N.M(); Q.sm(""); int k = Q.K + b.Q.sf + Q.sf; var y = new Q.N[2]; var y2 = new b.Q.N[2][]; }
+	                                                ^^^^
+Access restriction: The type 'Ex' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+61. WARNING in Inherited.java (at line 7)
+	void t(Q.N[]... v) throws a.Ex { try { } catch (a.Ex e) { } Q.N.M q = new Q.N.M(); Q.sm(""); int k = Q.K + b.Q.sf + Q.sf; var y = new Q.N[2]; var y2 = new b.Q.N[2][]; }
+	                                                            ^^^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+62. WARNING in Inherited.java (at line 7)
+	void t(Q.N[]... v) throws a.Ex { try { } catch (a.Ex e) { } Q.N.M q = new Q.N.M(); Q.sm(""); int k = Q.K + b.Q.sf + Q.sf; var y = new Q.N[2]; var y2 = new b.Q.N[2][]; }
+	                                                            ^^^^^
+Access restriction: The type 'P.N.M' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+63. WARNING in Inherited.java (at line 7)
+	void t(Q.N[]... v) throws a.Ex { try { } catch (a.Ex e) { } Q.N.M q = new Q.N.M(); Q.sm(""); int k = Q.K + b.Q.sf + Q.sf; var y = new Q.N[2]; var y2 = new b.Q.N[2][]; }
+	                                                                          ^^^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+64. WARNING in Inherited.java (at line 7)
+	void t(Q.N[]... v) throws a.Ex { try { } catch (a.Ex e) { } Q.N.M q = new Q.N.M(); Q.sm(""); int k = Q.K + b.Q.sf + Q.sf; var y = new Q.N[2]; var y2 = new b.Q.N[2][]; }
+	                                                                          ^^^^^
+Access restriction: The type 'P.N.M' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+65. WARNING in Inherited.java (at line 7)
+	void t(Q.N[]... v) throws a.Ex { try { } catch (a.Ex e) { } Q.N.M q = new Q.N.M(); Q.sm(""); int k = Q.K + b.Q.sf + Q.sf; var y = new Q.N[2]; var y2 = new b.Q.N[2][]; }
+	                                                                          ^^^^^
+Access restriction: The constructor 'P.N.M()' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+66. WARNING in Inherited.java (at line 7)
+	void t(Q.N[]... v) throws a.Ex { try { } catch (a.Ex e) { } Q.N.M q = new Q.N.M(); Q.sm(""); int k = Q.K + b.Q.sf + Q.sf; var y = new Q.N[2]; var y2 = new b.Q.N[2][]; }
+	                                                                                                       ^
+Access restriction: The field 'P<String>.K' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+67. ERROR in Inherited.java (at line 7)
+	void t(Q.N[]... v) throws a.Ex { try { } catch (a.Ex e) { } Q.N.M q = new Q.N.M(); Q.sm(""); int k = Q.K + b.Q.sf + Q.sf; var y = new Q.N[2]; var y2 = new b.Q.N[2][]; }
+	                                                                                                             ^
+Q cannot be resolved or is not a field
+----------
+68. WARNING in Inherited.java (at line 7)
+	void t(Q.N[]... v) throws a.Ex { try { } catch (a.Ex e) { } Q.N.M q = new Q.N.M(); Q.sm(""); int k = Q.K + b.Q.sf + Q.sf; var y = new Q.N[2]; var y2 = new b.Q.N[2][]; }
+	                                                                                                                      ^^
+Access restriction: The field 'P<String>.sf' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+69. WARNING in Inherited.java (at line 7)
+	void t(Q.N[]... v) throws a.Ex { try { } catch (a.Ex e) { } Q.N.M q = new Q.N.M(); Q.sm(""); int k = Q.K + b.Q.sf + Q.sf; var y = new Q.N[2]; var y2 = new b.Q.N[2][]; }
+	                                                                                                                                      ^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+70. WARNING in Inherited.java (at line 7)
+	void t(Q.N[]... v) throws a.Ex { try { } catch (a.Ex e) { } Q.N.M q = new Q.N.M(); Q.sm(""); int k = Q.K + b.Q.sf + Q.sf; var y = new Q.N[2]; var y2 = new b.Q.N[2][]; }
+	                                                                                                                                                           ^^^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+71. WARNING in Inherited.java (at line 8)
+	<T extends Q.N> void u() { this.<Q.N>u(); Inherited.<b.Q.N>v(); } static <T> void v() { } }
+	           ^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+72. WARNING in Inherited.java (at line 8)
+	<T extends Q.N> void u() { this.<Q.N>u(); Inherited.<b.Q.N>v(); } static <T> void v() { } }
+	                                 ^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+73. WARNING in Inherited.java (at line 8)
+	<T extends Q.N> void u() { this.<Q.N>u(); Inherited.<b.Q.N>v(); } static <T> void v() { } }
+	                                                     ^^^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+73 problems (7 errors, 66 warnings)

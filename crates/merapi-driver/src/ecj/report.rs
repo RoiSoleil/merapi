@@ -566,6 +566,8 @@ impl EcjReport {
                     merapi_check::ecj_messages::REMOVED_TYPE_SINCE,
                     merapi_check::ecj_messages::PREVIEW_API_USED,
                     merapi_check::ecj_messages::PREVIEW_API_DISABLED,
+                    merapi_check::ecj_messages::FORBIDDEN_REFERENCE,
+                    merapi_check::ecj_messages::DISCOURAGED_REFERENCE,
                 ]
                 .contains(&d.key)
                     || d.key == merapi_check::messages::INDIRECTLY_REFERENCED_MISSING_TYPE

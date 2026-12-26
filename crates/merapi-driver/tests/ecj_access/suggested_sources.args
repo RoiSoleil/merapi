@@ -1,0 +1,1 @@
+--release 21 -cp lib.jar -sourcepath lib[?a/P:-a/E] U3.java

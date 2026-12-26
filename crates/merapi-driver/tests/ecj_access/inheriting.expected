@@ -1,0 +1,198 @@
+false
+----------
+1. ERROR in Inherited.java (at line 1)
+	import b.Q; import b.Q.N; import java.util.*;
+	                   ^^^^^
+The import b.Q.N cannot be resolved
+----------
+2. WARNING in Inherited.java (at line 2)
+	class Inherited { b.Q.N a; Q.N b; N c; b.Q.N.M d; List<b.Q.N> e; b.Q.N[] f; Q.N.M g;
+	                  ^^^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+3. WARNING in Inherited.java (at line 2)
+	class Inherited { b.Q.N a; Q.N b; N c; b.Q.N.M d; List<b.Q.N> e; b.Q.N[] f; Q.N.M g;
+	                           ^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+4. ERROR in Inherited.java (at line 2)
+	class Inherited { b.Q.N a; Q.N b; N c; b.Q.N.M d; List<b.Q.N> e; b.Q.N[] f; Q.N.M g;
+	                                  ^
+N cannot be resolved to a type
+----------
+5. WARNING in Inherited.java (at line 2)
+	class Inherited { b.Q.N a; Q.N b; N c; b.Q.N.M d; List<b.Q.N> e; b.Q.N[] f; Q.N.M g;
+	                                       ^^^^^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+6. WARNING in Inherited.java (at line 2)
+	class Inherited { b.Q.N a; Q.N b; N c; b.Q.N.M d; List<b.Q.N> e; b.Q.N[] f; Q.N.M g;
+	                                                       ^^^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+7. WARNING in Inherited.java (at line 2)
+	class Inherited { b.Q.N a; Q.N b; N c; b.Q.N.M d; List<b.Q.N> e; b.Q.N[] f; Q.N.M g;
+	                                                                 ^^^^^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+8. WARNING in Inherited.java (at line 2)
+	class Inherited { b.Q.N a; Q.N b; N c; b.Q.N.M d; List<b.Q.N> e; b.Q.N[] f; Q.N.M g;
+	                                                                            ^^^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+9. WARNING in Inherited.java (at line 3)
+	Object h = new b.Q.N(); Object i = new Q.N(); Object j = new N(); Class<?> k = b.Q.N.class; Class<?> l = Q.N.class; Class<?> l2 = N.class;
+	               ^^^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+10. WARNING in Inherited.java (at line 3)
+	Object h = new b.Q.N(); Object i = new Q.N(); Object j = new N(); Class<?> k = b.Q.N.class; Class<?> l = Q.N.class; Class<?> l2 = N.class;
+	                                       ^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+11. ERROR in Inherited.java (at line 3)
+	Object h = new b.Q.N(); Object i = new Q.N(); Object j = new N(); Class<?> k = b.Q.N.class; Class<?> l = Q.N.class; Class<?> l2 = N.class;
+	                                                             ^
+N cannot be resolved to a type
+----------
+12. WARNING in Inherited.java (at line 3)
+	Object h = new b.Q.N(); Object i = new Q.N(); Object j = new N(); Class<?> k = b.Q.N.class; Class<?> l = Q.N.class; Class<?> l2 = N.class;
+	                                                                               ^^^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+13. WARNING in Inherited.java (at line 3)
+	Object h = new b.Q.N(); Object i = new Q.N(); Object j = new N(); Class<?> k = b.Q.N.class; Class<?> l = Q.N.class; Class<?> l2 = N.class;
+	                                                                                                         ^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+14. ERROR in Inherited.java (at line 3)
+	Object h = new b.Q.N(); Object i = new Q.N(); Object j = new N(); Class<?> k = b.Q.N.class; Class<?> l = Q.N.class; Class<?> l2 = N.class;
+	                                                                                                                                  ^
+N cannot be resolved to a type
+----------
+15. WARNING in Inherited.java (at line 4)
+	static class E1 extends b.Q.N { } static class E2 extends Q.N { } static class E3 extends N { }
+	                        ^^^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+16. WARNING in Inherited.java (at line 4)
+	static class E1 extends b.Q.N { } static class E2 extends Q.N { } static class E3 extends N { }
+	                                                          ^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+17. ERROR in Inherited.java (at line 4)
+	static class E1 extends b.Q.N { } static class E2 extends Q.N { } static class E3 extends N { }
+	                                                                                          ^
+N cannot be resolved to a type
+----------
+18. WARNING in Inherited.java (at line 5)
+	Object m(Object o) { if (o instanceof Q.N z) return (b.Q.N) o; return o instanceof Q.N ? (Q.N) o : null; }
+	                                      ^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+19. WARNING in Inherited.java (at line 5)
+	Object m(Object o) { if (o instanceof Q.N z) return (b.Q.N) o; return o instanceof Q.N ? (Q.N) o : null; }
+	                                                     ^^^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+20. WARNING in Inherited.java (at line 5)
+	Object m(Object o) { if (o instanceof Q.N z) return (b.Q.N) o; return o instanceof Q.N ? (Q.N) o : null; }
+	                                                                                   ^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+21. WARNING in Inherited.java (at line 5)
+	Object m(Object o) { if (o instanceof Q.N z) return (b.Q.N) o; return o instanceof Q.N ? (Q.N) o : null; }
+	                                                                                          ^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+22. WARNING in Inherited.java (at line 6)
+	java.util.function.Supplier<Object> s = Q.N::new, s2 = b.Q.N::new, s3 = N::new; Q.In w; b.Q.In w2; Q x; Object in = x.new In();
+	                                        ^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+23. WARNING in Inherited.java (at line 6)
+	java.util.function.Supplier<Object> s = Q.N::new, s2 = b.Q.N::new, s3 = N::new; Q.In w; b.Q.In w2; Q x; Object in = x.new In();
+	                                                       ^^^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+24. ERROR in Inherited.java (at line 6)
+	java.util.function.Supplier<Object> s = Q.N::new, s2 = b.Q.N::new, s3 = N::new; Q.In w; b.Q.In w2; Q x; Object in = x.new In();
+	                                                                        ^
+N cannot be resolved to a type
+----------
+25. WARNING in Inherited.java (at line 6)
+	java.util.function.Supplier<Object> s = Q.N::new, s2 = b.Q.N::new, s3 = N::new; Q.In w; b.Q.In w2; Q x; Object in = x.new In();
+	                                                                                ^^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+26. WARNING in Inherited.java (at line 6)
+	java.util.function.Supplier<Object> s = Q.N::new, s2 = b.Q.N::new, s3 = N::new; Q.In w; b.Q.In w2; Q x; Object in = x.new In();
+	                                                                                        ^^^^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+27. WARNING in Inherited.java (at line 6)
+	java.util.function.Supplier<Object> s = Q.N::new, s2 = b.Q.N::new, s3 = N::new; Q.In w; b.Q.In w2; Q x; Object in = x.new In();
+	                                                                                                   ^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+28. WARNING in Inherited.java (at line 7)
+	void t(Q.N[]... v) throws a.Ex { try { } catch (a.Ex e) { } Q.N.M q = new Q.N.M(); Q.sm(""); int k = Q.K + b.Q.sf + Q.sf; var y = new Q.N[2]; var y2 = new b.Q.N[2][]; }
+	       ^^^^^^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+29. WARNING in Inherited.java (at line 7)
+	void t(Q.N[]... v) throws a.Ex { try { } catch (a.Ex e) { } Q.N.M q = new Q.N.M(); Q.sm(""); int k = Q.K + b.Q.sf + Q.sf; var y = new Q.N[2]; var y2 = new b.Q.N[2][]; }
+	                                                            ^^^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+30. WARNING in Inherited.java (at line 7)
+	void t(Q.N[]... v) throws a.Ex { try { } catch (a.Ex e) { } Q.N.M q = new Q.N.M(); Q.sm(""); int k = Q.K + b.Q.sf + Q.sf; var y = new Q.N[2]; var y2 = new b.Q.N[2][]; }
+	                                                                          ^^^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+31. WARNING in Inherited.java (at line 7)
+	void t(Q.N[]... v) throws a.Ex { try { } catch (a.Ex e) { } Q.N.M q = new Q.N.M(); Q.sm(""); int k = Q.K + b.Q.sf + Q.sf; var y = new Q.N[2]; var y2 = new b.Q.N[2][]; }
+	                                                                                   ^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+32. WARNING in Inherited.java (at line 7)
+	void t(Q.N[]... v) throws a.Ex { try { } catch (a.Ex e) { } Q.N.M q = new Q.N.M(); Q.sm(""); int k = Q.K + b.Q.sf + Q.sf; var y = new Q.N[2]; var y2 = new b.Q.N[2][]; }
+	                                                                                                     ^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+33. ERROR in Inherited.java (at line 7)
+	void t(Q.N[]... v) throws a.Ex { try { } catch (a.Ex e) { } Q.N.M q = new Q.N.M(); Q.sm(""); int k = Q.K + b.Q.sf + Q.sf; var y = new Q.N[2]; var y2 = new b.Q.N[2][]; }
+	                                                                                                             ^
+Q cannot be resolved or is not a field
+----------
+34. WARNING in Inherited.java (at line 7)
+	void t(Q.N[]... v) throws a.Ex { try { } catch (a.Ex e) { } Q.N.M q = new Q.N.M(); Q.sm(""); int k = Q.K + b.Q.sf + Q.sf; var y = new Q.N[2]; var y2 = new b.Q.N[2][]; }
+	                                                                                                                    ^^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+35. WARNING in Inherited.java (at line 7)
+	void t(Q.N[]... v) throws a.Ex { try { } catch (a.Ex e) { } Q.N.M q = new Q.N.M(); Q.sm(""); int k = Q.K + b.Q.sf + Q.sf; var y = new Q.N[2]; var y2 = new b.Q.N[2][]; }
+	                                                                                                                                      ^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+36. WARNING in Inherited.java (at line 7)
+	void t(Q.N[]... v) throws a.Ex { try { } catch (a.Ex e) { } Q.N.M q = new Q.N.M(); Q.sm(""); int k = Q.K + b.Q.sf + Q.sf; var y = new Q.N[2]; var y2 = new b.Q.N[2][]; }
+	                                                                                                                                                           ^^^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+37. WARNING in Inherited.java (at line 8)
+	<T extends Q.N> void u() { this.<Q.N>u(); Inherited.<b.Q.N>v(); } static <T> void v() { } }
+	           ^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+38. WARNING in Inherited.java (at line 8)
+	<T extends Q.N> void u() { this.<Q.N>u(); Inherited.<b.Q.N>v(); } static <T> void v() { } }
+	                                 ^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+39. WARNING in Inherited.java (at line 8)
+	<T extends Q.N> void u() { this.<Q.N>u(); Inherited.<b.Q.N>v(); } static <T> void v() { } }
+	                                                     ^^^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+39 problems (7 errors, 32 warnings)

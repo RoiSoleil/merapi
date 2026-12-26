@@ -4403,7 +4403,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             let range = crate::unused::trimmed_range(node);
             self.ecj_preview_api(cand.flags, cand.owner, member, range);
         }
-        if self.syms().ecj && flagged(cand.flags) {
+        if self.syms().ecj && (flagged(cand.flags) || self.ecj_restriction(cand.owner).is_some()) {
             let view = match site {
                 Site::Type => None,
                 Site::Implicit => Some(self.ecj_implicit_owner(cand.owner)),
@@ -4412,6 +4412,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             let tokens = node.children_with_tokens().filter_map(|e| e.into_token());
             let named = tokens.filter(|t| t.kind() == IDENT).last();
             let range = named.map_or(at.range, |t| t.text_range());
+            let receiver = match site {
+                Site::Value(_) | Site::Super => self.types().erasure(&site_ty).class_id(),
+                Site::Type | Site::Implicit => Some(site_class),
+            };
+            if receiver == Some(cand.owner) {
+                self.ecj_restricted_cand(&cand, view.as_ref(), range);
+            }
             self.ecj_deprecated_cand(&cand, view.as_ref(), range);
         }
         if via_static_import {
@@ -8372,8 +8379,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                         }
                         let warned = flagged(cand.flags)
                             || diamond
-                                && self.cx.sources.options.ecj.deprecation
-                                && flagged(self.class_deprecation(cand.owner));
+                                && (self.cx.sources.options.ecj.deprecation
+                                    && flagged(self.class_deprecation(cand.owner))
+                                    || self.ecj_restriction(cand.owner).is_some());
+                        let called = self.ecj_restriction(cand.owner).and_then(|_| {
+                            let made = made.as_ref();
+                            made.map_or_else(
+                                || self.ecj_constant_range(at),
+                                crate::ecj_deprecation::called_range,
+                            )
+                        });
                         let made = made.filter(|_| warned);
                         let whole = warned.then_some(at.range);
                         let ranges = made.map_or([whole, None], |made| {
@@ -8381,6 +8396,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                         });
                         if diamond && let Some(range) = ranges[0] {
                             self.ecj_deprecated_diamond(cand.owner, &created, range);
+                        }
+                        if let Some(range) = called {
+                            self.ecj_restricted_cand(&cand, Some(&created), range);
                         }
                         for range in ranges.into_iter().flatten() {
                             self.ecj_deprecated_cand(&cand, Some(&created), range);

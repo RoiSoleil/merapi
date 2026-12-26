@@ -1712,6 +1712,11 @@ fn attempt(
             }),
             unnamed_reads_module_path: options.ecj.is_some() && source_level >= 9,
             ecj_class_reader: options.ecj.is_some(),
+            access: options
+                .ecj
+                .as_ref()
+                .map(|c| c.access_options())
+                .unwrap_or_default(),
         }) {
             Ok(m) => m,
             Err(e) => {

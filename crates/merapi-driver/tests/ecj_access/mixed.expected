@@ -1,0 +1,303 @@
+false
+----------
+1. WARNING in U.java (at line 1)
+	import a.*; import a.P.N; import static a.P.sm; import static a.P.sf; import a.An; import java.util.*; import java.util.function.*;
+	                   ^^^^^
+The import a.P.N is never used
+----------
+2. WARNING in U.java (at line 1)
+	import a.*; import a.P.N; import static a.P.sm; import static a.P.sf; import a.An; import java.util.*; import java.util.function.*;
+	                                        ^^^^^^
+The import a.P.sm is never used
+----------
+3. WARNING in U.java (at line 1)
+	import a.*; import a.P.N; import static a.P.sm; import static a.P.sf; import a.An; import java.util.*; import java.util.function.*;
+	                                                              ^^^^^^
+The import a.P.sf is never used
+----------
+4. WARNING in U.java (at line 2)
+	class U<T extends P<String>> extends P<String> implements I {
+	                                                          ^
+Access restriction: The type 'I' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+5. WARNING in U.java (at line 3)
+	P<String> p; P raw; a.P<Integer> qp; P<String>[] arr; a.P.N n; N.M nm; List<? extends P<?>> w; P<String>.In in;
+	             ^
+P is a raw type. References to generic type P<T> should be parameterized
+----------
+6. WARNING in U.java (at line 3)
+	P<String> p; P raw; a.P<Integer> qp; P<String>[] arr; a.P.N n; N.M nm; List<? extends P<?>> w; P<String>.In in;
+	                                                      ^^^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+7. WARNING in U.java (at line 3)
+	P<String> p; P raw; a.P<Integer> qp; P<String>[] arr; a.P.N n; N.M nm; List<? extends P<?>> w; P<String>.In in;
+	                                                               ^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+8. WARNING in U.java (at line 3)
+	P<String> p; P raw; a.P<Integer> qp; P<String>[] arr; a.P.N n; N.M nm; List<? extends P<?>> w; P<String>.In in;
+	                                                               ^^^
+Access restriction: The type 'P.N.M' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+9. WARNING in U.java (at line 3)
+	P<String> p; P raw; a.P<Integer> qp; P<String>[] arr; a.P.N n; N.M nm; List<? extends P<?>> w; P<String>.In in;
+	                                                                                               ^^^^^^^^^^^^
+Access restriction: The type 'P<String>.In' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+10. WARNING in U.java (at line 5)
+	public void i() { m(); this.m(); super.m(); sm("a"); P.sm("a", 1); sf = 1; f = 2; this.f++; int k = P.K + P.sf + p.f; p.n.q = 1; }
+	                                                                                                ^
+The value of the local variable k is not used
+----------
+11. WARNING in U.java (at line 5)
+	public void i() { m(); this.m(); super.m(); sm("a"); P.sm("a", 1); sf = 1; f = 2; this.f++; int k = P.K + P.sf + p.f; p.n.q = 1; }
+	                                                                                                                          ^
+Access restriction: The field 'P.N.q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+12. WARNING in U.java (at line 6)
+	void a() throws Ex { new P<String>(); new P<>(); new P<String>() { }; new P<String>("x") { }; P.N x = new P.N(); p.new In(); p.g("a").length(); P.<String>gen("a"); d(); I.s(); int c = I.C + C; }
+	                ^^
+Access restriction: The type 'Ex' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+13. WARNING in U.java (at line 6)
+	void a() throws Ex { new P<String>(); new P<>(); new P<String>() { }; new P<String>("x") { }; P.N x = new P.N(); p.new In(); p.g("a").length(); P.<String>gen("a"); d(); I.s(); int c = I.C + C; }
+	                                                                                              ^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+14. WARNING in U.java (at line 6)
+	void a() throws Ex { new P<String>(); new P<>(); new P<String>() { }; new P<String>("x") { }; P.N x = new P.N(); p.new In(); p.g("a").length(); P.<String>gen("a"); d(); I.s(); int c = I.C + C; }
+	                                                                                                  ^
+The value of the local variable x is not used
+----------
+15. WARNING in U.java (at line 6)
+	void a() throws Ex { new P<String>(); new P<>(); new P<String>() { }; new P<String>("x") { }; P.N x = new P.N(); p.new In(); p.g("a").length(); P.<String>gen("a"); d(); I.s(); int c = I.C + C; }
+	                                                                                                          ^^^
+Access restriction: The type 'P.N' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+16. WARNING in U.java (at line 6)
+	void a() throws Ex { new P<String>(); new P<>(); new P<String>() { }; new P<String>("x") { }; P.N x = new P.N(); p.new In(); p.g("a").length(); P.<String>gen("a"); d(); I.s(); int c = I.C + C; }
+	                                                                                                          ^^^
+Access restriction: The constructor 'P.N()' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+17. WARNING in U.java (at line 6)
+	void a() throws Ex { new P<String>(); new P<>(); new P<String>() { }; new P<String>("x") { }; P.N x = new P.N(); p.new In(); p.g("a").length(); P.<String>gen("a"); d(); I.s(); int c = I.C + C; }
+	                                                                                                                       ^^
+Access restriction: The type 'P<String>.In' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+18. WARNING in U.java (at line 6)
+	void a() throws Ex { new P<String>(); new P<>(); new P<String>() { }; new P<String>("x") { }; P.N x = new P.N(); p.new In(); p.g("a").length(); P.<String>gen("a"); d(); I.s(); int c = I.C + C; }
+	                                                                                                                       ^^
+Access restriction: The constructor 'P<String>.In()' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+19. WARNING in U.java (at line 6)
+	void a() throws Ex { new P<String>(); new P<>(); new P<String>() { }; new P<String>("x") { }; P.N x = new P.N(); p.new In(); p.g("a").length(); P.<String>gen("a"); d(); I.s(); int c = I.C + C; }
+	                                                                                                                                                                         ^
+Access restriction: The type 'I' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+20. WARNING in U.java (at line 6)
+	void a() throws Ex { new P<String>(); new P<>(); new P<String>() { }; new P<String>("x") { }; P.N x = new P.N(); p.new In(); p.g("a").length(); P.<String>gen("a"); d(); I.s(); int c = I.C + C; }
+	                                                                                                                                                                           ^
+Access restriction: The method 'I.s()' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+21. WARNING in U.java (at line 6)
+	void a() throws Ex { new P<String>(); new P<>(); new P<String>() { }; new P<String>("x") { }; P.N x = new P.N(); p.new In(); p.g("a").length(); P.<String>gen("a"); d(); I.s(); int c = I.C + C; }
+	                                                                                                                                                                                    ^
+The value of the local variable c is not used
+----------
+22. WARNING in U.java (at line 6)
+	void a() throws Ex { new P<String>(); new P<>(); new P<String>() { }; new P<String>("x") { }; P.N x = new P.N(); p.new In(); p.g("a").length(); P.<String>gen("a"); d(); I.s(); int c = I.C + C; }
+	                                                                                                                                                                                        ^^^
+Access restriction: The type 'I' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+23. WARNING in U.java (at line 6)
+	void a() throws Ex { new P<String>(); new P<>(); new P<String>() { }; new P<String>("x") { }; P.N x = new P.N(); p.new In(); p.g("a").length(); P.<String>gen("a"); d(); I.s(); int c = I.C + C; }
+	                                                                                                                                                                                          ^
+Access restriction: The field 'I.C' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+24. WARNING in U.java (at line 6)
+	void a() throws Ex { new P<String>(); new P<>(); new P<String>() { }; new P<String>("x") { }; P.N x = new P.N(); p.new In(); p.g("a").length(); P.<String>gen("a"); d(); I.s(); int c = I.C + C; }
+	                                                                                                                                                                                              ^
+Access restriction: The field 'I.C' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+25. WARNING in U.java (at line 7)
+	void b(Object o) { if (o instanceof P<?> z) { z.m(); } P<String> c = (P<String>) o; Class<?> k = P.class; Supplier<P<String>> s = P::new; Runnable r = p::m; Function<String, String> g = p::g; Consumer<String> cs = P::sm; }
+	                                                                 ^
+The value of the local variable c is not used
+----------
+26. WARNING in U.java (at line 7)
+	void b(Object o) { if (o instanceof P<?> z) { z.m(); } P<String> c = (P<String>) o; Class<?> k = P.class; Supplier<P<String>> s = P::new; Runnable r = p::m; Function<String, String> g = p::g; Consumer<String> cs = P::sm; }
+	                                                                     ^^^^^^^^^^^^^
+Type safety: Unchecked cast from Object to P<String>
+----------
+27. WARNING in U.java (at line 7)
+	void b(Object o) { if (o instanceof P<?> z) { z.m(); } P<String> c = (P<String>) o; Class<?> k = P.class; Supplier<P<String>> s = P::new; Runnable r = p::m; Function<String, String> g = p::g; Consumer<String> cs = P::sm; }
+	                                                                                             ^
+The value of the local variable k is not used
+----------
+28. WARNING in U.java (at line 7)
+	void b(Object o) { if (o instanceof P<?> z) { z.m(); } P<String> c = (P<String>) o; Class<?> k = P.class; Supplier<P<String>> s = P::new; Runnable r = p::m; Function<String, String> g = p::g; Consumer<String> cs = P::sm; }
+	                                                                                                                              ^
+The value of the local variable s is not used
+----------
+29. WARNING in U.java (at line 7)
+	void b(Object o) { if (o instanceof P<?> z) { z.m(); } P<String> c = (P<String>) o; Class<?> k = P.class; Supplier<P<String>> s = P::new; Runnable r = p::m; Function<String, String> g = p::g; Consumer<String> cs = P::sm; }
+	                                                                                                                                                   ^
+The value of the local variable r is not used
+----------
+30. WARNING in U.java (at line 7)
+	void b(Object o) { if (o instanceof P<?> z) { z.m(); } P<String> c = (P<String>) o; Class<?> k = P.class; Supplier<P<String>> s = P::new; Runnable r = p::m; Function<String, String> g = p::g; Consumer<String> cs = P::sm; }
+	                                                                                                                                                                                      ^
+The value of the local variable g is not used
+----------
+31. WARNING in U.java (at line 7)
+	void b(Object o) { if (o instanceof P<?> z) { z.m(); } P<String> c = (P<String>) o; Class<?> k = P.class; Supplier<P<String>> s = P::new; Runnable r = p::m; Function<String, String> g = p::g; Consumer<String> cs = P::sm; }
+	                                                                                                                                                                                                                 ^^
+The value of the local variable cs is not used
+----------
+32. ERROR in U.java (at line 8)
+	int s(E e) { switch (e) { case X: return 1; default: } return switch (e) { case Y -> 1; case X -> 2; }; }
+	      ^
+Discouraged access: The type 'E' is not API (restriction on classpath entry 'lib.jar')
+----------
+33. ERROR in U.java (at line 8)
+	int s(E e) { switch (e) { case X: return 1; default: } return switch (e) { case Y -> 1; case X -> 2; }; }
+	                               ^
+Discouraged access: The field 'E.X' is not API (restriction on classpath entry 'lib.jar')
+----------
+34. ERROR in U.java (at line 8)
+	int s(E e) { switch (e) { case X: return 1; default: } return switch (e) { case Y -> 1; case X -> 2; }; }
+	                                                                                ^
+Discouraged access: The field 'E.Y' is not API (restriction on classpath entry 'lib.jar')
+----------
+35. ERROR in U.java (at line 8)
+	int s(E e) { switch (e) { case X: return 1; default: } return switch (e) { case Y -> 1; case X -> 2; }; }
+	                                                                                             ^
+Discouraged access: The field 'E.X' is not API (restriction on classpath entry 'lib.jar')
+----------
+36. WARNING in U.java (at line 9)
+	@An void an() { } @An(3) void an2() { } @An(value = 4, c = P.class) void an3() { }
+	 ^^
+Access restriction: The type 'An' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+37. WARNING in U.java (at line 9)
+	@An void an() { } @An(3) void an2() { } @An(value = 4, c = P.class) void an3() { }
+	                   ^^
+Access restriction: The type 'An' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+38. WARNING in U.java (at line 9)
+	@An void an() { } @An(3) void an2() { } @An(value = 4, c = P.class) void an3() { }
+	                                         ^^
+Access restriction: The type 'An' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+39. WARNING in U.java (at line 10)
+	void t() { try { } catch (Ex e) { } b.Q.make().m(); new b.Q().m(); b.Q q = null; q.f = 1; q.next = null; Sub sub = new Sub(); sub.m(); sub.i(); sub.d(); sub.f++; E.valueOf("X"); E.X.name(); E.values(); var v = b.Q.make(); v.m(); p.toString(); }
+	                          ^^
+Access restriction: The type 'Ex' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+40. WARNING in U.java (at line 10)
+	void t() { try { } catch (Ex e) { } b.Q.make().m(); new b.Q().m(); b.Q q = null; q.f = 1; q.next = null; Sub sub = new Sub(); sub.m(); sub.i(); sub.d(); sub.f++; E.valueOf("X"); E.X.name(); E.values(); var v = b.Q.make(); v.m(); p.toString(); }
+	                                    ^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+41. WARNING in U.java (at line 10)
+	void t() { try { } catch (Ex e) { } b.Q.make().m(); new b.Q().m(); b.Q q = null; q.f = 1; q.next = null; Sub sub = new Sub(); sub.m(); sub.i(); sub.d(); sub.f++; E.valueOf("X"); E.X.name(); E.values(); var v = b.Q.make(); v.m(); p.toString(); }
+	                                        ^^^^
+Access restriction: The method 'Q.make()' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+42. WARNING in U.java (at line 10)
+	void t() { try { } catch (Ex e) { } b.Q.make().m(); new b.Q().m(); b.Q q = null; q.f = 1; q.next = null; Sub sub = new Sub(); sub.m(); sub.i(); sub.d(); sub.f++; E.valueOf("X"); E.X.name(); E.values(); var v = b.Q.make(); v.m(); p.toString(); }
+	                                                        ^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+43. WARNING in U.java (at line 10)
+	void t() { try { } catch (Ex e) { } b.Q.make().m(); new b.Q().m(); b.Q q = null; q.f = 1; q.next = null; Sub sub = new Sub(); sub.m(); sub.i(); sub.d(); sub.f++; E.valueOf("X"); E.X.name(); E.values(); var v = b.Q.make(); v.m(); p.toString(); }
+	                                                        ^^^
+Access restriction: The constructor 'Q()' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+44. WARNING in U.java (at line 10)
+	void t() { try { } catch (Ex e) { } b.Q.make().m(); new b.Q().m(); b.Q q = null; q.f = 1; q.next = null; Sub sub = new Sub(); sub.m(); sub.i(); sub.d(); sub.f++; E.valueOf("X"); E.X.name(); E.values(); var v = b.Q.make(); v.m(); p.toString(); }
+	                                                                   ^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+45. WARNING in U.java (at line 10)
+	void t() { try { } catch (Ex e) { } b.Q.make().m(); new b.Q().m(); b.Q q = null; q.f = 1; q.next = null; Sub sub = new Sub(); sub.m(); sub.i(); sub.d(); sub.f++; E.valueOf("X"); E.X.name(); E.values(); var v = b.Q.make(); v.m(); p.toString(); }
+	                                                                                 ^
+Null pointer access: The variable q can only be null at this location
+----------
+46. WARNING in U.java (at line 10)
+	void t() { try { } catch (Ex e) { } b.Q.make().m(); new b.Q().m(); b.Q q = null; q.f = 1; q.next = null; Sub sub = new Sub(); sub.m(); sub.i(); sub.d(); sub.f++; E.valueOf("X"); E.X.name(); E.values(); var v = b.Q.make(); v.m(); p.toString(); }
+	                                                                                                         ^^^
+Access restriction: The type 'Sub' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+47. WARNING in U.java (at line 10)
+	void t() { try { } catch (Ex e) { } b.Q.make().m(); new b.Q().m(); b.Q q = null; q.f = 1; q.next = null; Sub sub = new Sub(); sub.m(); sub.i(); sub.d(); sub.f++; E.valueOf("X"); E.X.name(); E.values(); var v = b.Q.make(); v.m(); p.toString(); }
+	                                                                                                                       ^^^
+Access restriction: The type 'Sub' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+48. WARNING in U.java (at line 10)
+	void t() { try { } catch (Ex e) { } b.Q.make().m(); new b.Q().m(); b.Q q = null; q.f = 1; q.next = null; Sub sub = new Sub(); sub.m(); sub.i(); sub.d(); sub.f++; E.valueOf("X"); E.X.name(); E.values(); var v = b.Q.make(); v.m(); p.toString(); }
+	                                                                                                                       ^^^
+Access restriction: The constructor 'Sub()' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+49. WARNING in U.java (at line 10)
+	void t() { try { } catch (Ex e) { } b.Q.make().m(); new b.Q().m(); b.Q q = null; q.f = 1; q.next = null; Sub sub = new Sub(); sub.m(); sub.i(); sub.d(); sub.f++; E.valueOf("X"); E.X.name(); E.values(); var v = b.Q.make(); v.m(); p.toString(); }
+	                                                                                                                                           ^
+Access restriction: The method 'Sub.i()' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+50. ERROR in U.java (at line 10)
+	void t() { try { } catch (Ex e) { } b.Q.make().m(); new b.Q().m(); b.Q q = null; q.f = 1; q.next = null; Sub sub = new Sub(); sub.m(); sub.i(); sub.d(); sub.f++; E.valueOf("X"); E.X.name(); E.values(); var v = b.Q.make(); v.m(); p.toString(); }
+	                                                                                                                                                                  ^
+Discouraged access: The type 'E' is not API (restriction on classpath entry 'lib.jar')
+----------
+51. ERROR in U.java (at line 10)
+	void t() { try { } catch (Ex e) { } b.Q.make().m(); new b.Q().m(); b.Q q = null; q.f = 1; q.next = null; Sub sub = new Sub(); sub.m(); sub.i(); sub.d(); sub.f++; E.valueOf("X"); E.X.name(); E.values(); var v = b.Q.make(); v.m(); p.toString(); }
+	                                                                                                                                                                    ^^^^^^^
+Discouraged access: The method 'E.valueOf(String)' is not API (restriction on classpath entry 'lib.jar')
+----------
+52. ERROR in U.java (at line 10)
+	void t() { try { } catch (Ex e) { } b.Q.make().m(); new b.Q().m(); b.Q q = null; q.f = 1; q.next = null; Sub sub = new Sub(); sub.m(); sub.i(); sub.d(); sub.f++; E.valueOf("X"); E.X.name(); E.values(); var v = b.Q.make(); v.m(); p.toString(); }
+	                                                                                                                                                                                  ^^^
+Discouraged access: The type 'E' is not API (restriction on classpath entry 'lib.jar')
+----------
+53. ERROR in U.java (at line 10)
+	void t() { try { } catch (Ex e) { } b.Q.make().m(); new b.Q().m(); b.Q q = null; q.f = 1; q.next = null; Sub sub = new Sub(); sub.m(); sub.i(); sub.d(); sub.f++; E.valueOf("X"); E.X.name(); E.values(); var v = b.Q.make(); v.m(); p.toString(); }
+	                                                                                                                                                                                    ^
+Discouraged access: The field 'E.X' is not API (restriction on classpath entry 'lib.jar')
+----------
+54. ERROR in U.java (at line 10)
+	void t() { try { } catch (Ex e) { } b.Q.make().m(); new b.Q().m(); b.Q q = null; q.f = 1; q.next = null; Sub sub = new Sub(); sub.m(); sub.i(); sub.d(); sub.f++; E.valueOf("X"); E.X.name(); E.values(); var v = b.Q.make(); v.m(); p.toString(); }
+	                                                                                                                                                                                              ^
+Discouraged access: The type 'E' is not API (restriction on classpath entry 'lib.jar')
+----------
+55. ERROR in U.java (at line 10)
+	void t() { try { } catch (Ex e) { } b.Q.make().m(); new b.Q().m(); b.Q q = null; q.f = 1; q.next = null; Sub sub = new Sub(); sub.m(); sub.i(); sub.d(); sub.f++; E.valueOf("X"); E.X.name(); E.values(); var v = b.Q.make(); v.m(); p.toString(); }
+	                                                                                                                                                                                                ^^^^^^
+Discouraged access: The method 'E.values()' is not API (restriction on classpath entry 'lib.jar')
+----------
+56. WARNING in U.java (at line 10)
+	void t() { try { } catch (Ex e) { } b.Q.make().m(); new b.Q().m(); b.Q q = null; q.f = 1; q.next = null; Sub sub = new Sub(); sub.m(); sub.i(); sub.d(); sub.f++; E.valueOf("X"); E.X.name(); E.values(); var v = b.Q.make(); v.m(); p.toString(); }
+	                                                                                                                                                                                                                  ^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+57. WARNING in U.java (at line 10)
+	void t() { try { } catch (Ex e) { } b.Q.make().m(); new b.Q().m(); b.Q q = null; q.f = 1; q.next = null; Sub sub = new Sub(); sub.m(); sub.i(); sub.d(); sub.f++; E.valueOf("X"); E.X.name(); E.values(); var v = b.Q.make(); v.m(); p.toString(); }
+	                                                                                                                                                                                                                      ^^^^
+Access restriction: The method 'Q.make()' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+58. WARNING in U.java (at line 12)
+	class V extends b.Q { } class X2 extends P<String> { } @An class Y2 { P<String> m(P<String> p, a.P<?>... q) { return p; } <Z extends P<Z> & I> Z q() { return null; } }
+	                ^^^
+Access restriction: The type 'Q' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+59. WARNING in U.java (at line 12)
+	class V extends b.Q { } class X2 extends P<String> { } @An class Y2 { P<String> m(P<String> p, a.P<?>... q) { return p; } <Z extends P<Z> & I> Z q() { return null; } }
+	                                                        ^^
+Access restriction: The type 'An' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+60. WARNING in U.java (at line 12)
+	class V extends b.Q { } class X2 extends P<String> { } @An class Y2 { P<String> m(P<String> p, a.P<?>... q) { return p; } <Z extends P<Z> & I> Z q() { return null; } }
+	                                                                                                                                            ^
+Access restriction: The type 'I' is not accessible (restriction on classpath entry 'lib.jar')
+----------
+60 problems (10 errors, 50 warnings)

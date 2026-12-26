@@ -357,11 +357,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 Some(Qual::Type(Type::parameterized(c, Vec::new(), outer)))
             }
             ast::Expr::NameExpr(_) | ast::Expr::FieldAccess(_)
-                if m.is_constructor_ref()
-                    && !matches!(
-                        self.type_named(&q),
-                        Some(Resolved::Type(_) | Resolved::TypeVar(_) | Resolved::Error)
-                    ) =>
+                if m.is_constructor_ref() && !self.names_type(&q) =>
             {
                 let mark = self.diags.len();
                 self.missing_type_name(&q, true);
@@ -420,6 +416,18 @@ impl<'a, 'c> Attr<'a, 'c> {
                 (!v.is_error()).then_some(Qual::Expr(v))
             }
         }
+    }
+
+    fn names_type(&mut self, q: &ast::Expr) -> bool {
+        let mark = self.diags.len();
+        let named = self.type_named(q);
+        if self.syms().ecj && matches!(named, Some(Resolved::Type(_))) {
+            self.diags.truncate(mark);
+        }
+        matches!(
+            named,
+            Some(Resolved::Type(_) | Resolved::TypeVar(_) | Resolved::Error)
+        )
     }
 
     fn obscured_by_variable(&mut self, q: &ast::Expr) -> bool {
@@ -3204,7 +3212,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 }
             }
         }
-        self.check_mref_deprecated(&lookup, at);
+        self.check_mref_deprecated(&lookup, &inst, at);
         if self.cx.sources.options.ecj.active
             && lookup.kind == Kind::Static
             && let Some(mid) = lookup.method
@@ -3770,7 +3778,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             .unwrap_or_default()
     }
 
-    fn check_mref_deprecated(&mut self, lookup: &Lookup, at: merapi_span::Span) {
+    fn check_mref_deprecated(
+        &mut self,
+        lookup: &Lookup,
+        inst: &MethodType,
+        at: merapi_span::Span,
+    ) {
         let Some(m) = lookup.method else {
             return;
         };
@@ -3781,7 +3794,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             return;
         };
         if self.syms().ecj {
-            self.ecj_deprecated_reference(m, &lookup.site, at);
+            self.ecj_deprecated_reference(m, &lookup.site, inst, at);
             return;
         }
         if info.flags.contains(Flags::RESTRICTED) {

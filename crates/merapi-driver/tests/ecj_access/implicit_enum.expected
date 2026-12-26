@@ -1,0 +1,74 @@
+true
+----------
+1. WARNING in Enums.java (at line 2)
+	class Enums { void a() { En.values(); En.valueOf("A"); En.A.own(); En.A.name(); switch (En.A) { default: } int i = switch ((En.A)) { default -> 1; }; } }
+	                         ^^
+Access restriction: The type 'En' is not accessible (restriction on classpath entry 'lib')
+----------
+2. WARNING in Enums.java (at line 2)
+	class Enums { void a() { En.values(); En.valueOf("A"); En.A.own(); En.A.name(); switch (En.A) { default: } int i = switch ((En.A)) { default -> 1; }; } }
+	                                      ^^
+Access restriction: The type 'En' is not accessible (restriction on classpath entry 'lib')
+----------
+3. WARNING in Enums.java (at line 2)
+	class Enums { void a() { En.values(); En.valueOf("A"); En.A.own(); En.A.name(); switch (En.A) { default: } int i = switch ((En.A)) { default -> 1; }; } }
+	                                                       ^^^^
+Access restriction: The type 'En' is not accessible (restriction on classpath entry 'lib')
+----------
+4. WARNING in Enums.java (at line 2)
+	class Enums { void a() { En.values(); En.valueOf("A"); En.A.own(); En.A.name(); switch (En.A) { default: } int i = switch ((En.A)) { default -> 1; }; } }
+	                                                          ^
+Access restriction: The field 'En.A' is not accessible (restriction on classpath entry 'lib')
+----------
+5. WARNING in Enums.java (at line 2)
+	class Enums { void a() { En.values(); En.valueOf("A"); En.A.own(); En.A.name(); switch (En.A) { default: } int i = switch ((En.A)) { default -> 1; }; } }
+	                                                            ^^^
+Access restriction: The method 'En.own()' is not accessible (restriction on classpath entry 'lib')
+----------
+6. WARNING in Enums.java (at line 2)
+	class Enums { void a() { En.values(); En.valueOf("A"); En.A.own(); En.A.name(); switch (En.A) { default: } int i = switch ((En.A)) { default -> 1; }; } }
+	                                                                   ^^^^
+Access restriction: The type 'En' is not accessible (restriction on classpath entry 'lib')
+----------
+7. WARNING in Enums.java (at line 2)
+	class Enums { void a() { En.values(); En.valueOf("A"); En.A.own(); En.A.name(); switch (En.A) { default: } int i = switch ((En.A)) { default -> 1; }; } }
+	                                                                      ^
+Access restriction: The field 'En.A' is not accessible (restriction on classpath entry 'lib')
+----------
+8. WARNING in Enums.java (at line 2)
+	class Enums { void a() { En.values(); En.valueOf("A"); En.A.own(); En.A.name(); switch (En.A) { default: } int i = switch ((En.A)) { default -> 1; }; } }
+	                                                                                        ^^^^
+Access restriction: The type 'En' is not accessible (restriction on classpath entry 'lib')
+----------
+9. WARNING in Enums.java (at line 2)
+	class Enums { void a() { En.values(); En.valueOf("A"); En.A.own(); En.A.name(); switch (En.A) { default: } int i = switch ((En.A)) { default -> 1; }; } }
+	                                                                                           ^
+Access restriction: The field 'En.A' is not accessible (restriction on classpath entry 'lib')
+----------
+10. WARNING in Enums.java (at line 2)
+	class Enums { void a() { En.values(); En.valueOf("A"); En.A.own(); En.A.name(); switch (En.A) { default: } int i = switch ((En.A)) { default -> 1; }; } }
+	                                                                                                               ^
+The value of the local variable i is not used
+----------
+11. WARNING in Enums.java (at line 2)
+	class Enums { void a() { En.values(); En.valueOf("A"); En.A.own(); En.A.name(); switch (En.A) { default: } int i = switch ((En.A)) { default -> 1; }; } }
+	                                                                                                                           ^^^^^^
+Access restriction: The type 'En' is not accessible (restriction on classpath entry 'lib')
+----------
+12. WARNING in Enums.java (at line 2)
+	class Enums { void a() { En.values(); En.valueOf("A"); En.A.own(); En.A.name(); switch (En.A) { default: } int i = switch ((En.A)) { default -> 1; }; } }
+	                                                                                                                               ^
+Access restriction: The field 'En.A' is not accessible (restriction on classpath entry 'lib')
+----------
+----------
+13. WARNING in En.java (at line 1)
+	package s; public enum En { A, B; public void own() { } }
+	                            ^
+Access restriction: The constructor 'En()' is not accessible (restriction on classpath entry 'lib')
+----------
+14. WARNING in En.java (at line 1)
+	package s; public enum En { A, B; public void own() { } }
+	                               ^
+Access restriction: The constructor 'En()' is not accessible (restriction on classpath entry 'lib')
+----------
+14 problems (14 warnings)

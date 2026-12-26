@@ -4147,9 +4147,12 @@ pub fn attribute_with<'a>(
             signature = supertypes;
         }
     }
-    if sources.options.ecj.deprecation {
+    let restricts = ecj && model.restricts_access();
+    if sources.options.ecj.deprecation || restricts {
         let mut attr = Attr::new(&cx, false);
-        attr.ecj_deprecated_type_members();
+        if sources.options.ecj.deprecation {
+            attr.ecj_deprecated_type_members();
+        }
         if sources.options.source <= 8 {
             attr.ecj_deprecated_imports();
         }

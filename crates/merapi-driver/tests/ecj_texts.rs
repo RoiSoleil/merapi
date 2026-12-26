@@ -182,3 +182,57 @@ fn required_modules_are_checked_like_ecj() {
     ];
     assert_eq!(found, expected, "{text}");
 }
+
+#[cfg(unix)]
+#[test]
+fn access_rules_match_ecj() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/ecj_access");
+    let work = tempfile::tempdir().unwrap();
+    let copy = |from: &Path, to: &Path| {
+        fs::create_dir_all(to).unwrap();
+        for file in fs::read_dir(from).unwrap().flatten() {
+            fs::copy(file.path(), to.join(file.file_name())).unwrap();
+        }
+    };
+    copy(&root.join("src"), work.path());
+    copy(&root.join("lib/a"), &work.path().join("lib/a"));
+    copy(&root.join("lib/b"), &work.path().join("lib/b"));
+    copy(&root.join("lib/s"), &work.path().join("lib/s"));
+    let run = |program: &Path, args: &[&str]| {
+        let mut command = Command::new(program);
+        command.args(args).current_dir(work.path());
+        command.env("JAVA_HOME", &jdk.home).output().unwrap()
+    };
+    let library = ["-sourcepath", "lib", "-d", "classes", "--release", "8"];
+    let sources = ["Sub", "E", "An", "Ex", "I", "P"].map(|n| format!("lib/a/{n}.java"));
+    let mut args = library.to_vec();
+    args.extend(sources.iter().map(String::as_str));
+    args.push("lib/b/Q.java");
+    let output = run(&jdk.javac(), &args);
+    assert!(output.status.success(), "{output:?}");
+    let output = run(&jdk.tool("jar"), &["cf", "lib.jar", "-C", "classes", "."]);
+    assert!(output.status.success(), "{output:?}");
+    let mut cases: Vec<_> = fs::read_dir(&root).unwrap().flatten().collect();
+    cases.retain(|c| c.path().extension().is_some_and(|e| e == "args"));
+    assert!(!cases.is_empty());
+    for case in cases {
+        let options = fs::read_to_string(case.path()).unwrap();
+        let mut args = vec!["--mode=ecj", "-proc:none", "-d", "none"];
+        args.extend(options.split_whitespace());
+        let output = run(Path::new(env!("CARGO_BIN_EXE_merapi")), &args);
+        let mut found = format!("{}\n", output.status.success());
+        for line in String::from_utf8(output.stderr).unwrap().lines() {
+            let shown = line
+                .split_once(" in /")
+                .map(|(kind, path)| format!("{kind} in {}", path.rsplit_once('/').unwrap().1));
+            found += &shown.unwrap_or_else(|| line.to_string());
+            found.push('\n');
+        }
+        let expected = fs::read_to_string(case.path().with_extension("expected")).unwrap();
+        assert_eq!(found, expected, "{:?}", case.file_name());
+    }
+}
