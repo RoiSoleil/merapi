@@ -783,6 +783,16 @@ impl Types<'_> {
         true
     }
 
+    pub fn distinct_enclosing(&self, a: &Type, b: &Type) -> Option<bool> {
+        let (Type::Class(x), Type::Class(y)) = (a, b) else {
+            return None;
+        };
+        if x.args.is_empty() || !Self::has_direct_wildcard(b) {
+            return None;
+        }
+        Some(x.class != y.class || !self.is_equivalent_to(a, b))
+    }
+
     fn has_direct_wildcard(t: &Type) -> bool {
         match t {
             Type::Class(c) => c

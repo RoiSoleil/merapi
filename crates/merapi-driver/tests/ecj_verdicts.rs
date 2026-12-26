@@ -12760,6 +12760,23 @@ fn groups_do_not_fall_through_to_a_pattern_like_ecj() {
 }
 
 #[test]
+fn casts_ignore_the_final_class_behind_a_bounding_variable_like_ecj() {
+    check(
+        r#"import java.util.*;
+class O<T> { class Q { } }
+final class Fin { }
+class X {
+ <A extends Fin, B extends A> Object a(O<Runnable>.Q v) { return (O<? extends B>.Q) v; }
+ <A extends Fin, B extends A> boolean b(O<Runnable>.Q v, O<? extends B>.Q w) { return v == w; }
+ <A extends Fin, B extends A> Object c(List<Runnable> v) { return (List<? extends B>) v; }
+ <A extends Fin> Object d(List<Runnable> v) { return (List<? extends A>) v; }
+}
+"#,
+        &[(8, "Cannot cast from List<Runnable>")],
+    );
+}
+
+#[test]
 fn casts_compare_the_enclosing_type_arguments_like_ecj() {
     check(
         r#"class Outer<T> { class Maybe<U> { } class Sub<V> extends Maybe<V> { } }

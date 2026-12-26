@@ -2232,10 +2232,11 @@ impl Attr<'_, '_> {
                 return;
             }
         }
-        let captured = match found {
-            Type::Class(c) => c.args.iter().any(|a| matches!(a, Type::Wildcard(_))),
-            _ => false,
-        };
+        let levels = std::iter::successors(Some(found), |t| t.as_class()?.outer.as_ref());
+        let captured = levels.filter_map(Type::as_class).any(|c| {
+            let mut args = c.args.iter();
+            args.any(|a| matches!(a, Type::Wildcard(_)))
+        });
         let erroneous = |t: &Type| match t {
             Type::Error => true,
             Type::Class(c) => crate::enter::is_unresolved_class(self.model(), c.class),

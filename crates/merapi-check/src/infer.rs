@@ -862,8 +862,15 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     pub(crate) fn castable_from(&self, s: &Type, t: &Type) -> crate::generics::Conversion {
         let captured = self.captured_wildcards(s);
-        self.types()
-            .is_castable_conv(captured.as_ref().unwrap_or(s), t)
+        let found = self
+            .types()
+            .is_castable_conv(captured.as_ref().unwrap_or(s), t);
+        match found {
+            crate::generics::Conversion::Ok if self.ecj_unsafe_from_variable(s, t) => {
+                crate::generics::Conversion::Unchecked
+            }
+            _ => found,
+        }
     }
 
     fn captured_wildcards(&self, t: &Type) -> Option<Type> {

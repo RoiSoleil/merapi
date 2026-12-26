@@ -1,0 +1,33 @@
+false
+----------
+1. WARNING in A.java (at line 1)
+	class O<A> { class I<B> { class D { } } class J<B> extends I<B> { } class JJ extends I<A> { } }
+	        ^
+The type parameter A is hiding the type A<T,U>
+----------
+2. ERROR in A.java (at line 8)
+	Object d(O<Integer>.I<?>.D v) { return (O<String>.J<?>.D) v; }
+	                                       ^^^^^^^^^^^^^^^^^^^^
+Cannot cast from O<Integer>.I<?>.D to O<String>.I<?>.D
+----------
+3. ERROR in A.java (at line 10)
+	Object f(OS<T>.P<?>.Q<T> v) { return (OS<? super T>.PS<?>.Q<T>) v; }
+	                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot cast from OS<T>.P<?>.Q<T> to OS<? super T>.P<?>.Q<T>
+----------
+4. WARNING in A.java (at line 13)
+	Object i(O<String>.I<?>.D v) { return (O<String>.JJ.D) v; }
+	                                      ^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from O<String>.I<?>.D to O<String>.I<String>.D
+----------
+5. WARNING in A.java (at line 14)
+	Object j(Object v) { return (O<String>.J<?>.D) v; }
+	                            ^^^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Object to O<String>.I<?>.D
+----------
+6. WARNING in A.java (at line 15)
+	boolean k(O<T>.J<T>.D v) { return v instanceof O<T>.I<T>.D d; }
+	                                                           ^
+The value of the local variable d is not used
+----------
+6 problems (2 errors, 4 warnings)

@@ -1,0 +1,88 @@
+false
+----------
+1. ERROR in A.java (at line 4)
+	boolean a(T t) { return t instanceof C<String>; }
+	                        ^
+Type T cannot be safely cast to C<String>
+----------
+2. ERROR in A.java (at line 5)
+	boolean b(T t) { return t instanceof C<String> c && c != null; }
+	                        ^^^^^^^^^^^^^^^^^^^^^^^^
+Type T cannot be safely cast to C<String>
+----------
+3. WARNING in A.java (at line 6)
+	Object c(T t) { return (C<String>) t; }
+	                       ^^^^^^^^^^^^^
+Type safety: Unchecked cast from T to C<String>
+----------
+4. ERROR in A.java (at line 7)
+	boolean d(T t) { return t instanceof C<Integer>; }
+	                        ^
+Type T cannot be safely cast to C<Integer>
+----------
+5. ERROR in A.java (at line 9)
+	boolean f(U t) { return t instanceof C<String>; }
+	                        ^
+Type U cannot be safely cast to C<String>
+----------
+6. ERROR in A.java (at line 15)
+	boolean l(L t) { return t instanceof ArrayList<String>; }
+	                        ^
+Type L cannot be safely cast to ArrayList<String>
+----------
+7. WARNING in A.java (at line 16)
+	Object m(L t) { return (ArrayList<String>) t; }
+	                       ^^^^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from L to ArrayList<String>
+----------
+8. WARNING in A.java (at line 17)
+	Object n(O t) { return (List<String>) t; }
+	                       ^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from O to List<String>
+----------
+9. ERROR in A.java (at line 19)
+	int q(T t) { return switch (t) { case C<String> z -> 1; default -> 2; }; }
+	                                      ^^^^^^^^^^^
+Type T cannot be safely cast to C<String>
+----------
+10. ERROR in A.java (at line 20)
+	boolean r(T[] t) { return t instanceof C<String>[]; }
+	                          ^
+Type T[] cannot be safely cast to C<String>[]
+----------
+11. WARNING in A.java (at line 22)
+	Object u(T t) { return (F<String>) t; }
+	                       ^^^^^^^^^^^^^
+Type safety: Unchecked cast from T to F<String>
+----------
+12. ERROR in A.java (at line 24)
+	class W<O> {  boolean b(O t) { return t instanceof List<String> x && x != null; } boolean c(Object t) { return t instanceof List<String> x && x != null; }
+	                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Type O cannot be safely cast to List<String>
+----------
+13. ERROR in A.java (at line 24)
+	class W<O> {  boolean b(O t) { return t instanceof List<String> x && x != null; } boolean c(Object t) { return t instanceof List<String> x && x != null; }
+	                                                                                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Type Object cannot be safely cast to List<String>
+----------
+14. ERROR in A.java (at line 25)
+	int d(Object t) { return switch (t) { case List<String> x -> 1; default -> 2; }; }
+	                                           ^^^^^^^^^^^^^^
+Type Object cannot be safely cast to List<String>
+----------
+15. ERROR in A.java (at line 26)
+	boolean e(O t) { return t instanceof ArrayList<String> x && x != null; } boolean f(Object[] t) { return t instanceof List<String>[] x && x != null; } }
+	                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Type O cannot be safely cast to ArrayList<String>
+----------
+16. ERROR in A.java (at line 26)
+	boolean e(O t) { return t instanceof ArrayList<String> x && x != null; } boolean f(Object[] t) { return t instanceof List<String>[] x && x != null; } }
+	                                                                                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Type Object[] cannot be safely cast to List<String>[]
+----------
+17. ERROR in A.java (at line 31)
+	boolean b(T t) { return t instanceof Box<B>(var s) && s != null; }
+	                        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+Type T cannot be safely cast to Box<B>
+----------
+17 problems (13 errors, 4 warnings)

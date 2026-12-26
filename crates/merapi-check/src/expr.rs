@@ -9338,8 +9338,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                 },
             },
             (s, t) => {
-                self.castable_from(s, t) != crate::generics::Conversion::No
-                    || syms.ecj && self.ecj_class_cast_ok(t, s)
+                let castable = self.castable_from(s, t) != crate::generics::Conversion::No;
+                match syms.ecj {
+                    true => {
+                        let captured = self.ecj_direct_capture(s);
+                        (castable || self.ecj_cast_ok(t, s, &captured))
+                            && !self.ecj_enclosing_distinct(t, &captured)
+                    }
+                    false => castable,
+                }
             }
         };
         if !ok {
@@ -9412,8 +9419,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         if inner_ok {
             let unchecked = v.ty.is_reference()
                 && target.is_reference()
-                && self.types().is_castable_conv(&v.ty, &target)
-                    == crate::generics::Conversion::Unchecked;
+                && self.castable_from(&v.ty, &target) == crate::generics::Conversion::Unchecked;
             let polymorphic = match &v.kind {
                 ExprKind::Invoke { method, .. } => self
                     .model()
@@ -9766,7 +9772,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             && !crate::enter::mentions_unresolved_class(self.model(), &target)
             && !self.types().is_reifiable(&target)
         {
-            let conv = self.types().is_castable_conv(&v.ty, &target);
+            let conv = self.castable_from(&v.ty, &target);
             if !(matches!(v.ty, Type::TypeVar(_)) && self.types().is_subtype(&v.ty, &target))
                 && (conv == crate::generics::Conversion::Unchecked
                     || !self.types().is_castable(&v.ty, &target))
@@ -10488,9 +10494,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                     {
                         return Expr::error(pos);
                     }
+                    let ecj = self.cx.sources.options.ecj.active;
                     if !self.comparable(&lhs.ty, &rhs.ty)
-                        && !(self.cx.sources.options.ecj.active
-                            && self.ecj_comparable(&lhs.ty, &rhs.ty))
+                        && !(ecj && self.ecj_comparable(&lhs.ty, &rhs.ty))
+                        || ecj && {
+                            let left = self.ecj_direct_capture(&lhs.ty);
+                            let right = self.ecj_direct_capture(&rhs.ty);
+                            self.ecj_enclosing_distinct(&left, &right)
+                                && self.ecj_enclosing_distinct(&right, &left)
+                        }
                     {
                         if self.permitted_misses(&lhs.ty, &rhs.ty, pos, node) {
                             return Expr::error(pos);

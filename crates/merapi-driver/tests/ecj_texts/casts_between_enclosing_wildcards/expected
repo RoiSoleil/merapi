@@ -1,0 +1,53 @@
+false
+----------
+1. ERROR in A.java (at line 3)
+	void a(Outer<? extends Number>.Maybe<Long> m) { Object x = (Outer<?>.Maybe<Long>) m; }
+	                                                           ^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot cast from Outer<? extends Number>.Maybe<Long> to Outer<?>.Maybe<Long>
+----------
+2. WARNING in A.java (at line 4)
+	void b(Outer<?>.Maybe<Long> m) { Object x = (Outer<? extends Number>.Maybe<Long>) m; }
+	                                        ^
+The value of the local variable x is not used
+----------
+3. WARNING in A.java (at line 4)
+	void b(Outer<?>.Maybe<Long> m) { Object x = (Outer<? extends Number>.Maybe<Long>) m; }
+	                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Outer<?>.Maybe<Long> to Outer<? extends Number>.Maybe<Long>
+----------
+4. ERROR in A.java (at line 5)
+	void c(Outer<? extends Number>.Maybe<Long> m) { Object x = (Outer<? super Integer>.Sub<Long>) m; }
+	                                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Cannot cast from Outer<? extends Number>.Maybe<Long> to Outer<? super Integer>.Sub<Long>
+----------
+5. WARNING in A.java (at line 6)
+	void d(Outer<Z>.Sub<Long> m) { Object x = (Outer<?>.Maybe<?>) m; }
+	                                      ^
+The value of the local variable x is not used
+----------
+6. ERROR in A.java (at line 7)
+	void e(Outer<? extends Number>.Maybe<Long> m) { Object x = (Outer<Z>.Maybe<?>) m; }
+	                                                           ^^^^^^^^^^^^^^^^^^^^^
+Cannot cast from Outer<? extends Number>.Maybe<Long> to Outer<Z>.Maybe<?>
+----------
+7. WARNING in A.java (at line 8)
+	void f(Outer.Maybe m) { Object x = (Outer<? extends Number>.Maybe<Long>) m; }
+	       ^^^^^^^^^^^
+Outer.Maybe is a raw type. References to generic type Outer<T>.Maybe<U> should be parameterized
+----------
+8. WARNING in A.java (at line 8)
+	void f(Outer.Maybe m) { Object x = (Outer<? extends Number>.Maybe<Long>) m; }
+	                               ^
+The value of the local variable x is not used
+----------
+9. WARNING in A.java (at line 8)
+	void f(Outer.Maybe m) { Object x = (Outer<? extends Number>.Maybe<Long>) m; }
+	                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Outer.Maybe to Outer<? extends Number>.Maybe<Long>
+----------
+10. ERROR in A.java (at line 9)
+	boolean g(Outer<? extends Number>.Maybe<Long> m, Outer<? extends CharSequence>.Maybe<Long> n) { return m == n; }
+	                                                                                                       ^^^^^^
+Incompatible operand types Outer<? extends Number>.Maybe<Long> and Outer<? extends CharSequence>.Maybe<Long>
+----------
+10 problems (4 errors, 6 warnings)

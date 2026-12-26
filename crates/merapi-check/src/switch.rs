@@ -951,7 +951,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 let missing = !self.types().is_castable(&seltype, &primary)
                                     && self.permitted_misses(&seltype, &primary, start(node), node);
                                 if !missing {
-                                    let _ = self.castable_pattern(pat_at, &seltype, &primary);
+                                    let _ = self
+                                        .castable_written_pattern(pat_at, &seltype, &primary, &p);
                                 }
                             }
                             lb.when_true = bindings;

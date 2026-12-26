@@ -992,7 +992,16 @@ impl<'a, 'c> Attr<'a, 'c> {
                 && self.types().is_subtype(&expr_ty, &target))
         {
             let at = self.span_of(e.syntax());
-            if !self.castable_pattern(at, &expr_ty, &target) {
+            let mark = self.diags.len();
+            if !self.castable_written_pattern(at, &expr_ty, &target, pat) {
+                let range = crate::expr::ecj_instanceof_range(node);
+                for d in &mut self.diags[mark..] {
+                    if d.key == messages::UNSAFE_CAST
+                        && let Some(label) = &mut d.primary
+                    {
+                        label.span = Span::new(self.cx.file, range);
+                    }
+                }
                 target = Type::Error;
                 failed = true;
             }
@@ -1053,6 +1062,24 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.castable_pattern_from(at, expr_ty, patt_ty, true)
     }
 
+    pub(crate) fn castable_written_pattern(
+        &mut self,
+        at: Span,
+        expr_ty: &Type,
+        patt_ty: &Type,
+        written: &ast::Pattern,
+    ) -> bool {
+        let inferred = self.syms().ecj
+            && match written {
+                ast::Pattern::RecordPattern(r) => {
+                    let ty = r.ty();
+                    !matches!(ty, Some(ast::Type::ClassType(t)) if t.type_arguments().is_some())
+                }
+                _ => false,
+            };
+        self.castable_pattern_from(at, expr_ty, patt_ty, !inferred)
+    }
+
     fn castable_pattern_from(
         &mut self,
         at: Span,
@@ -1105,6 +1132,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         if conv == Conversion::Unchecked
             && !crate::enter::mentions_unresolved_class(self.model(), patt_ty)
         {
+            if self.syms().ecj {
+                let found = self.ecj_direct_capture(expr_ty);
+                let args = [self.ecj_captured_type(&found), self.ecj_short_type(patt_ty)];
+                self.error(messages::UNSAFE_CAST, at, &args);
+                return false;
+            }
             let args = [self.display(&shown(self)), self.display(patt_ty)];
             self.error(messages::INSTANCEOF_REIFIABLE_NOT_SAFE, at, &args);
             return false;

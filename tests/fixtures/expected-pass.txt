@@ -46,7 +46,9 @@ basic/bridges-of-nested-subclass-of-enclosing
 basic/bridges-package-private-across-packages
 basic/captured-variables-with-one-name
 basic/cast-array-creation
+basic/cast-inherited-enclosing-types
 basic/cast-lambda-wildcard-target
+basic/cast-lint-enclosing-wildcards
 basic/cast-primitive-to-reference
 basic/cast-super-wildcard-between-interfaces
 basic/chars

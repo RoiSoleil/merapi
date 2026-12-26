@@ -155,14 +155,30 @@ impl Types<'_> {
                 }
                 let info = self.model.complete(c.class).ok()?;
                 let raw = c.args.is_empty() && !info.type_params.is_empty();
+                let mut from = Vec::new();
+                let mut to = Vec::new();
+                if !c.args.is_empty() {
+                    from.extend_from_slice(&info.type_params);
+                    to.extend_from_slice(&c.args);
+                }
+                let mut outer = c.outer.as_ref().filter(|_| !raw);
+                while let Some(Type::Class(o)) = outer {
+                    if let Ok(info) = self.model.complete(o.class)
+                        && info.type_params.len() == o.args.len()
+                    {
+                        from.extend_from_slice(&info.type_params);
+                        to.extend_from_slice(&o.args);
+                    }
+                    outer = o.outer.as_ref();
+                }
                 let supers = info.superclass.iter().chain(info.interfaces.iter());
                 for st in supers {
                     let st = if raw {
                         st.erasure(self.model)
-                    } else if info.type_params.is_empty() || c.args.is_empty() {
+                    } else if from.is_empty() {
                         st.clone()
                     } else {
-                        self.subst_inner(st, &info.type_params, &c.args)
+                        self.subst_inner(st, &from, &to)
                     };
                     if let Some(found) = self.as_super_depth(&st, class, depth + 1) {
                         return Some(found);

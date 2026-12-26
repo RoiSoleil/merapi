@@ -1737,10 +1737,16 @@ enum EcjArgBounds {
 
 impl Attr<'_, '_> {
     pub(crate) fn ecj_comparable(&self, left: &Type, right: &Type) -> bool {
-        self.ecj_class_cast_ok(left, right) || self.ecj_class_cast_ok(right, left)
+        let captured = [left, right].map(|t| self.ecj_direct_capture(t));
+        self.ecj_cast_ok(left, right, &captured[1]) || self.ecj_cast_ok(right, left, &captured[0])
     }
 
-    pub(crate) fn ecj_class_cast_ok(&self, cast: &Type, expr: &Type) -> bool {
+    pub(crate) fn ecj_cast_ok(&self, cast: &Type, expr: &Type, captured: &Type) -> bool {
+        self.ecj_class_cast_ok(cast, expr)
+            || captured != expr && self.ecj_class_cast_ok(cast, captured)
+    }
+
+    fn ecj_class_cast_ok(&self, cast: &Type, expr: &Type) -> bool {
         let types = self.types();
         let (Type::Class(c), Type::Class(e)) = (cast, expr) else {
             return false;
@@ -1752,6 +1758,45 @@ impl Attr<'_, '_> {
             return self.ecj_unsafe_cast_ok(cast, expr, &m, true);
         }
         false
+    }
+
+    pub(crate) fn ecj_unsafe_from_variable(&self, expr: &Type, cast: &Type) -> bool {
+        if let (Type::Array(e), Type::Array(c)) = (expr, cast) {
+            return self.ecj_unsafe_from_variable(e, c);
+        }
+        self.syms().ecj
+            && matches!(expr, Type::TypeVar(_))
+            && matches!(cast, Type::Class(c) if self.types().as_super(expr, c.class).is_none())
+            && !self.types().is_reifiable(cast)
+    }
+
+    pub(crate) fn ecj_enclosing_distinct(&self, cast: &Type, expr: &Type) -> bool {
+        let types = self.types();
+        let (Type::Class(c), Type::Class(e), Some(mt)) = (cast, expr, types.mt) else {
+            return false;
+        };
+        if c.outer.is_none() && e.outer.is_none() {
+            return false;
+        }
+        let upcast = types.as_super(expr, c.class);
+        let (a, b) = match upcast {
+            Some(m) => (cast.clone(), m),
+            None => match types.as_super(cast, e.class) {
+                Some(m) => (m, expr.clone()),
+                None => return false,
+            },
+        };
+        let (Type::Class(x), Type::Class(y)) = (&a, &b) else {
+            return false;
+        };
+        a != b
+            && x.outer
+                .as_ref()
+                .zip(y.outer.as_ref())
+                .is_some_and(|(p, q)| {
+                    let distinct = mt.distinct_enclosing(p, q);
+                    distinct.or_else(|| self.ecj_provably_distinct(p, q)) == Some(true)
+                })
     }
 
     fn ecj_unsafe_cast_ok(&self, cast: &Type, expr: &Type, m: &Type, narrowing: bool) -> bool {
@@ -1820,10 +1865,12 @@ impl Attr<'_, '_> {
         if x.class != y.class {
             return Some(true);
         }
-        if let (Some(p), Some(q)) = (&x.outer, &y.outer)
-            && self.ecj_provably_distinct(p, q) == Some(true)
-        {
-            return Some(true);
+        if let (Some(p), Some(q)) = (&x.outer, &y.outer) {
+            let types = self.types().mt;
+            let distinct = types.and_then(|types| types.distinct_enclosing(p, q));
+            if distinct.or_else(|| self.ecj_provably_distinct(p, q)) == Some(true) {
+                return Some(true);
+            }
         }
         if x.args.is_empty() || y.args.is_empty() {
             return Some(false);
@@ -1942,20 +1989,30 @@ impl Attr<'_, '_> {
         let types = self.types();
         let interface = |t: &Type| matches!(t, Type::Class(c) if types.is_interface(c.class));
         let closed = |t: &Type| match t {
-            Type::Array(_) => Some(true),
-            Type::Class(c) => Some(types.is_final(c.class)),
-            Type::TypeVar(_) | Type::Captured(_) => None,
-            _ => Some(false),
+            Type::Array(_) => true,
+            Type::Class(c) => types.is_final(c.class),
+            Type::TypeVar(_) | Type::Captured(_) => {
+                let of_variable = match t {
+                    Type::TypeVar(v) => types
+                        .type_var_bounds(*v)
+                        .first()
+                        .is_some_and(|b| matches!(b, Type::TypeVar(_))),
+                    Type::Captured(c) => {
+                        matches!(&c.wildcard, Wildcard::Extends(Type::TypeVar(_)))
+                    }
+                    _ => false,
+                };
+                let superclass = types.erasure(t).class_id();
+                !of_variable && superclass.is_some_and(|c| types.is_final(c))
+            }
+            _ => false,
         };
         let compatible = |s: &Type, t: &Type| self.ecj_wildcard_compatible(s, t);
         if interface(other) {
-            if interface(this) {
-                return Some(false);
-            }
-            return Some(closed(this)? && !compatible(this, other));
+            return Some(!interface(this) && closed(this) && !compatible(this, other));
         }
         if interface(this) {
-            return Some(closed(other)? && !compatible(this, other));
+            return Some(closed(other) && !compatible(this, other));
         }
         if matches!(this, Type::TypeVar(_) | Type::Captured(_))
             || matches!(other, Type::TypeVar(_) | Type::Captured(_))
