@@ -604,9 +604,13 @@ impl Attr<'_, '_> {
         let name = match &label {
             ast::Expr::NameExpr(n) => n.name().map(|t| ast::token_name(&t).to_string()),
             ast::Expr::FieldAccess(f) => {
+                let mark = self.diags.len();
                 let ok = f.receiver().is_some_and(|r| {
                     matches!(self.qualifier(&r, true, false), Resolved::Type(c) if c == enum_class)
                 });
+                if !ok && !self.syms().ecj {
+                    self.diags.truncate(mark);
+                }
                 if ok {
                     f.name().map(|t| ast::token_name(&t).to_string())
                 } else {

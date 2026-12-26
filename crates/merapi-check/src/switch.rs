@@ -1368,9 +1368,13 @@ impl<'a, 'c> Attr<'a, 'c> {
         let name = match &label {
             ast::Expr::NameExpr(n) => n.name().map(|t| ast::token_name(&t).to_string()),
             ast::Expr::FieldAccess(f) => {
+                let mark = self.diags.len();
                 let ok = f.receiver().is_some_and(|r| {
                     matches!(self.qualifier(&r, true, false), Resolved::Type(c) if c == enum_class)
                 });
+                if !ok && !self.syms().ecj {
+                    self.diags.truncate(mark);
+                }
                 if ok {
                     f.name().map(|t| ast::token_name(&t).to_string())
                 } else {
@@ -1438,6 +1442,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         {
             let at = self.span_of(e.syntax());
             self.error(messages::PATTERN_EXPECTED, at, &[]);
+            return;
+        }
+        if self.selected_label_fails(e, seltype) {
             return;
         }
         let v = self.value(e);
@@ -1775,6 +1782,9 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.enum_label_assignable(class, &seltype, e);
             return Some((class, name));
         }
+        if self.selected_label_fails(e, &seltype) {
+            return None;
+        }
         if self.is_type_name(e) {
             self.error(messages::ENUM_LABEL_MUST_BE_ENUM_CONSTANT, at, &[]);
             return None;
@@ -1796,6 +1806,27 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
         self.error(messages::ENUM_LABEL_MUST_BE_ENUM_CONSTANT, at, &[]);
         None
+    }
+
+    fn selected_label_fails(&mut self, e: &ast::Expr, seltype: &Type) -> bool {
+        if self.syms().ecj || !matches!(e, ast::Expr::FieldAccess(_)) {
+            return false;
+        }
+        let mark = self.diags.len();
+        let found_mark = crate::find::mark();
+        let resolved = self.qualifier(e, true, false);
+        match resolved {
+            Resolved::Error if self.diags.len() > mark => true,
+            Resolved::Type(class) => {
+                let label = Expr::new(ExprKind::Null, Type::class(class), pref(e.syntax()));
+                !self.case_label_assignable(&label, seltype, e.syntax())
+            }
+            _ => {
+                self.diags.truncate(mark);
+                crate::find::truncate(found_mark);
+                false
+            }
+        }
     }
 
     fn is_type_name(&mut self, e: &ast::Expr) -> bool {
@@ -2123,7 +2154,15 @@ impl<'a, 'c> Attr<'a, 'c> {
         case_pos: TextSize,
         case_node: &SyntaxNode,
     ) -> Option<Const> {
+        let mark = self.diags.len();
         let v = self.value(e);
+        if v.is_error() && !self.syms().ecj && matches!(e, ast::Expr::FieldAccess(_)) {
+            let found = self.diags.split_off(mark);
+            if !self.selected_label_fails(e, seltype) {
+                self.diags.extend(found);
+            }
+            return None;
+        }
         if let crate::ir::ExprKind::Local(id) = v.kind {
             self.case_label_uses.push((id, v.pos));
         } else if crate::lower::may_prune_in(&v, self.cx.class, None, false) {

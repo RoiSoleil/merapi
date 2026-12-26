@@ -1250,6 +1250,7 @@ errors/sealed-errors
 errors/sealed-member-modifiers
 errors/sealed-member-permits-order
 errors/sealed-record-and-enum
+errors/selected-case-labels
 errors/signature-polymorphic-cast
 errors/source-15-local-enum-and-labels
 errors/source-24-early-assignment
