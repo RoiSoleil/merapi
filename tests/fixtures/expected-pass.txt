@@ -1540,6 +1540,7 @@ lints/find-nowarn
 lints/find-statements
 lints/find-switch-yield
 lints/find-throwaway-passes
+lints/flow-analyzer-order
 lints/header-supertype-deprecations
 lints/identity
 lints/identity-release

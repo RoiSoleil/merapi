@@ -2631,12 +2631,18 @@ fn attempt(
         let flows: Vec<Option<(Vec<Diagnostic>, Vec<Diagnostic>)>> = attributed
             .par_iter()
             .zip(&wanted)
-            .map(|((_, a), &wanted)| {
+            .map(|((i, a), &wanted)| {
                 wanted.then(|| {
                     let mut flow = merapi_check::flow_nest(
                         &a.units,
                         &types,
                         null_env.as_ref().map(|e| (&*sources_db, e)),
+                        |diagnostics| {
+                            shows_several(&sources_db, diagnostics)
+                                .then(|| sources_db.class_node(*i))
+                                .flatten()
+                        },
+                        sources_db.options.javac,
                     );
                     if options.ecj.is_some() {
                         flow.retain(|d| {

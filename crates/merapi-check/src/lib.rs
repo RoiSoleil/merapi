@@ -24,6 +24,7 @@ mod expr;
 pub mod features;
 pub mod find;
 mod flow;
+mod flow_order;
 mod gattr;
 pub mod generics;
 mod identity;

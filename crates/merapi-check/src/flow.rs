@@ -718,6 +718,8 @@ pub fn flow_nest(
     units: &[ClassUnit],
     types: &Types<'_>,
     null: Option<(&crate::enter::Sources, &crate::ecjflow::nulls::NullEnv<'_>)>,
+    root: impl Fn(&[Diagnostic]) -> Option<merapi_syntax::SyntaxNode>,
+    javac: u32,
 ) -> Vec<Diagnostic> {
     crate::types::clear_captures();
     let mut diagnostics = Vec::new();
@@ -726,6 +728,19 @@ pub fn flow_nest(
         let (d, f) = alive(unit, types);
         diagnostics.extend(d);
         facts.push(f);
+    }
+    if !types.syms.ecj
+        && diagnostics.len() > 1
+        && let Some(root) = root(&diagnostics)
+    {
+        use crate::flow_order::{Analyzer, sort};
+        let (mut resources, mut alive): (Vec<_>, Vec<_>) = diagnostics
+            .drain(..)
+            .partition(|d| d.key == lm::TRY_RESOURCE_NOT_REFERENCED);
+        sort(&mut alive, &root, Analyzer::Alive, javac);
+        sort(&mut resources, &root, Analyzer::Assign, javac);
+        diagnostics.append(&mut alive);
+        diagnostics.append(&mut resources);
     }
     let anon_reads = crate::assign::anon_outer_reads(units);
     let nulls = null.map(|(sources, env)| {

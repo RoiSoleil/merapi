@@ -60,7 +60,13 @@ fn check(source: &str) -> Option<(Vec<ClassUnit>, Vec<Diagnostic>)> {
         if let Some(a) = merapi_check::attribute(&model, None, &db, i) {
             diagnostics.extend(a.diagnostics);
             if diagnostics.is_empty() {
-                diagnostics.extend(merapi_check::flow_nest(&a.units, &types, None));
+                diagnostics.extend(merapi_check::flow_nest(
+                    &a.units,
+                    &types,
+                    None,
+                    |_| None,
+                    db.options.javac,
+                ));
             }
             units.extend(a.units);
         }
