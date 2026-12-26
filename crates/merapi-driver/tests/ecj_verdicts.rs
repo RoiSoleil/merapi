@@ -12673,3 +12673,17 @@ class C { static class P<T> { P<T> self(P<T> p) { return p; } T get(P<T> p) { re
         ],
     );
 }
+
+#[test]
+fn permits_cycles_end_like_ecj() {
+    check(
+        r#"class A {
+ sealed interface Q permits R { }
+ sealed interface R extends Q permits S { }
+ sealed interface S extends R permits Q { }
+ int q(Q q) { return switch (q) { case R r -> 1; }; }
+}
+"#,
+        &[(4, "Permitted type")],
+    );
+}

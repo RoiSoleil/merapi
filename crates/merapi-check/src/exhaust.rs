@@ -265,11 +265,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         while let Some(cur) = todo.pop() {
             if self.is_sealed_abstract(cur) {
                 for p in self.permitted(cur) {
-                    if self.applicable_subtype(target, p) {
+                    if !out.contains(&p) && self.applicable_subtype(target, p) {
                         todo.push(p);
-                        if !out.contains(&p) {
-                            out.push(p);
-                        }
+                        out.push(p);
                     }
                 }
             }
@@ -280,7 +278,12 @@ impl<'a, 'c> Attr<'a, 'c> {
     fn leaf_permitted(&self, root: &Type, target: &Type) -> Vec<ClassId> {
         let mut out = Vec::new();
         let mut todo = self.base_classes(root);
+        let mut seen = Vec::new();
         while let Some(cur) = todo.pop() {
+            if seen.contains(&cur) {
+                continue;
+            }
+            seen.push(cur);
             if self.is_sealed_abstract(cur) {
                 for p in self.permitted(cur) {
                     if self.applicable_subtype(target, p) {

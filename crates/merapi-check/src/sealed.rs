@@ -921,6 +921,23 @@ pub fn check(cx: &ClassCx<'_>) -> Vec<Diagnostic> {
                         .chain(i.interfaces.iter())
                         .any(|s| s.class_id() == Some(cx.class))
                 });
+                if !ecj && cx.types.is_subclass(cx.class, sub) {
+                    let detail = match sub == cx.class {
+                        true => "illegal self-reference in permits clause".to_string(),
+                        false => {
+                            format!(
+                                "illegal reference to supertype {}",
+                                cx.types.class_display(sub)
+                            )
+                        }
+                    };
+                    out.push(
+                        Diagnostic::error(messages::INVALID_PERMITS_CLAUSE)
+                            .arg(detail)
+                            .at(at),
+                    );
+                    continue;
+                }
                 if !direct
                     && !(ecj && (sources.class_is_cyclic(cx.class) || sources.class_is_cyclic(sub)))
                 {
