@@ -215,10 +215,14 @@ pub(crate) fn new_is_diamond(n: &ast::NewExpr) -> bool {
     !args.children().any(|child| child.as_node().is_some())
 }
 
-pub(crate) type PolyArgCache<'c> = rustc_hash::FxHashMap<
-    (merapi_span::TextRange, merapi_syntax::SyntaxKind),
-    (Expr, std::rc::Rc<merapi_types::PartialCall<'c>>),
->;
+pub(crate) type PolyArgCache<'c> =
+    rustc_hash::FxHashMap<(merapi_span::TextRange, merapi_syntax::SyntaxKind), CachedArg<'c>>;
+
+#[derive(Clone)]
+pub(crate) enum CachedArg<'c> {
+    Call(Expr, std::rc::Rc<merapi_types::PartialCall<'c>>),
+    Branches(Option<ArgType<'c>>),
+}
 
 fn is_conditional_expr(e: &ast::Expr) -> bool {
     match e {
@@ -733,6 +737,20 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.diags.append(&mut late);
     }
 
+    fn branches_arg(
+        &mut self,
+        a: &ast::Expr,
+        attribute: impl FnOnce(&mut Self) -> Option<ArgType<'c>>,
+    ) -> Option<ArgType<'c>> {
+        let key = (a.syntax().text_range(), a.syntax().kind());
+        if let Some(CachedArg::Branches(arg)) = self.poly_args.get(&key) {
+            return arg.clone();
+        }
+        let arg = attribute(self);
+        self.poly_args.insert(key, CachedArg::Branches(arg.clone()));
+        arg
+    }
+
     pub(crate) fn arg_of(&mut self, a: &ast::Expr) -> (Expr, ArgType<'c>, Option<ast::Expr>) {
         let speculate = self.types().mt.is_some();
         if speculate {
@@ -755,14 +773,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                     return (placeholder, self.lambda_arg(l), Some(a.clone()));
                 }
                 ast::Expr::ConditionalExpr(c) => {
-                    if let Some(t) = self.conditional_arg(c) {
+                    if let Some(t) = self.branches_arg(a, |s| s.conditional_arg(c)) {
                         let pos = crate::attr::start(a.syntax());
                         let placeholder = Expr::new(ExprKind::Error, Type::Error, pos);
                         return (placeholder, t, Some(a.clone()));
                     }
                 }
                 ast::Expr::SwitchExpr(sw) => {
-                    if let Some((_, Some(t))) = self.switch_arg(sw) {
+                    let arg = |s: &mut Self| s.switch_arg(sw).and_then(|(_, arg)| arg);
+                    if let Some(t) = self.branches_arg(a, arg) {
                         let pos = crate::attr::start(a.syntax());
                         let placeholder = Expr::new(ExprKind::Error, Type::Error, pos);
                         return (placeholder, t, Some(a.clone()));
@@ -786,7 +805,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             if poly_call {
                 let key = (a.syntax().text_range(), a.syntax().kind());
-                if let Some((e, p)) = self.poly_args.get(&key) {
+                if let Some(CachedArg::Call(e, p)) = self.poly_args.get(&key) {
                     return (e.clone(), ArgType::Call(p.clone()), Some(a.clone()));
                 }
                 let mark = self.diags.len();
@@ -801,7 +820,8 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.diags.truncate(mark);
                     crate::find::truncate(found_mark);
                     self.cx.nested.borrow_mut().truncate(nested_mark);
-                    self.poly_args.insert(key, (e.clone(), p.clone()));
+                    let cached = CachedArg::Call(e.clone(), p.clone());
+                    self.poly_args.insert(key, cached);
                     return (e, ArgType::Call(p), Some(a.clone()));
                 }
                 let t = ArgType::Standalone(self.arg_capture(&e));

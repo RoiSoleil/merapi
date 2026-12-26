@@ -137,3 +137,37 @@ fn nested_invalid_assignments_do_not_hang() {
         assert!(!status.success(), "{mode}");
     }
 }
+
+#[test]
+fn nested_branches_as_arguments_of_overloads_do_not_hang() {
+    let Some(jdk) = jdk::latest() else {
+        assert!(std::env::var_os("CI").is_none(), "no JDK found on CI");
+        return;
+    };
+    let nested = |open: &str, close: &str| format!("{}\"x\"{}", open.repeat(40), close.repeat(40));
+    let source = format!(
+        "class A {{
+    static String f(Object o) {{ return \"O\"; }}
+    static String f(String s) {{ return \"S\"; }}
+    static String f(Integer i) {{ return \"I\"; }}
+    static String a(int n) {{ return {}; }}
+    static String b(boolean b) {{ return {}; }}
+}}",
+        nested("f(switch (n) { case 1 -> 2; default -> ", "; })"),
+        nested("f(b ? 1 : ", ")"),
+    );
+    let out = tempfile::tempdir().unwrap();
+    std::fs::write(out.path().join("A.java"), source).unwrap();
+    for mode in ["--mode=javac", "--mode=ecj"] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(out.path())
+            .env("JAVA_HOME", &jdk.home)
+            .args([mode, "--release", "21", "-d", "out", "A.java"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let status = wait(&mut child).unwrap_or_else(|| panic!("merapi hung in {mode}"));
+        assert!(status.success(), "merapi failed in {mode}");
+    }
+}
