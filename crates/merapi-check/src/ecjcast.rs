@@ -1302,14 +1302,11 @@ impl Attr<'_, '_> {
         self.ecj_class_cast_ok(left, right) || self.ecj_class_cast_ok(right, left)
     }
 
-    fn ecj_class_cast_ok(&self, cast: &Type, expr: &Type) -> bool {
+    pub(crate) fn ecj_class_cast_ok(&self, cast: &Type, expr: &Type) -> bool {
         let types = self.types();
         let (Type::Class(c), Type::Class(e)) = (cast, expr) else {
             return false;
         };
-        if types.is_interface(c.class) || types.is_interface(e.class) {
-            return false;
-        }
         if let Some(m) = types.as_super(expr, c.class) {
             return self.ecj_unsafe_cast_ok(cast, expr, &m, false);
         }
@@ -1385,6 +1382,11 @@ impl Attr<'_, '_> {
         if x.class != y.class {
             return Some(true);
         }
+        if let (Some(p), Some(q)) = (&x.outer, &y.outer)
+            && self.ecj_provably_distinct(p, q) == Some(true)
+        {
+            return Some(true);
+        }
         if x.args.is_empty() || y.args.is_empty() {
             return Some(false);
         }
@@ -1398,7 +1400,7 @@ impl Attr<'_, '_> {
         Some(distinct)
     }
 
-    fn ecj_arg_bounds(t: &Type) -> Option<EcjArgBounds> {
+    fn ecj_arg_bounds(&self, t: &Type) -> Option<EcjArgBounds> {
         let of = |w: &Wildcard| match w {
             Wildcard::Unbounded => EcjArgBounds::Unbounded,
             Wildcard::Extends(b) => EcjArgBounds::Bounds(Some(b.clone()), None),
@@ -1407,6 +1409,10 @@ impl Attr<'_, '_> {
         match t {
             Type::Wildcard(w) => Some(of(w)),
             Type::Captured(c) => Some(of(&c.wildcard)),
+            Type::TypeVar(_) => match self.ecj_without_vars(t, &mut Vec::new()) {
+                Type::Wildcard(w) => Some(of(&w)),
+                _ => None,
+            },
             Type::Class(_) | Type::Array(_) => Some(EcjArgBounds::Bounds(None, None)),
             _ => None,
         }
@@ -1416,10 +1422,10 @@ impl Attr<'_, '_> {
         if a == b {
             return Some(false);
         }
-        let EcjArgBounds::Bounds(upper1, lower1) = Self::ecj_arg_bounds(a)? else {
+        let EcjArgBounds::Bounds(upper1, lower1) = self.ecj_arg_bounds(a)? else {
             return Some(false);
         };
-        let EcjArgBounds::Bounds(upper2, lower2) = Self::ecj_arg_bounds(b)? else {
+        let EcjArgBounds::Bounds(upper2, lower2) = self.ecj_arg_bounds(b)? else {
             return Some(false);
         };
         let compatible = |s: &Type, t: &Type| self.ecj_wildcard_compatible(s, t);

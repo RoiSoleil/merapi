@@ -9255,7 +9255,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     None => self.types().is_castable(s, &syms.boxed(*b)),
                 },
             },
-            (s, t) => self.types().is_castable(s, t),
+            (s, t) => self.types().is_castable(s, t) || syms.ecj && self.ecj_class_cast_ok(t, s),
         };
         if !ok {
             let at = self.span_of(inner.syntax());

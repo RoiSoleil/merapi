@@ -12760,6 +12760,39 @@ fn groups_do_not_fall_through_to_a_pattern_like_ecj() {
 }
 
 #[test]
+fn casts_compare_the_enclosing_type_arguments_like_ecj() {
+    check(
+        r#"class Outer<T> { class Maybe<U> { } class Sub<V> extends Maybe<V> { } }
+class A {
+ Object a(Outer<Integer>.Maybe<?> m) { return (Outer<String>.Maybe<?>) m; }
+ Object b(Outer<?>.Maybe<?> m) { return (Outer<String>.Sub<Long>) m; }
+ boolean c(Outer<Integer>.Sub<?> m, Outer<String>.Maybe<?> n) { return m == n; }
+ boolean d(Outer<Integer>.Sub<?> m, Outer<?>.Maybe<?> n) { return m == n; }
+}
+"#,
+        &[
+            (3, "Cannot cast from Outer<Integer>.Maybe<"),
+            (5, "Incompatible operand types"),
+        ],
+    );
+}
+
+#[test]
+fn casts_compare_the_type_arguments_like_ecj() {
+    check(
+        r#"import java.util.*;
+class A {
+ Object a(List<Object> x) { return (Collection<? extends CharSequence>) x; }
+ boolean b(List<Object> x, Collection<? extends CharSequence> y) { return x == y; }
+ Object c(List<List<Object>> x) { return (Collection<? extends List<String>>) x; }
+ Object d(List<Integer> x) { return (Collection<? extends CharSequence>) x; }
+}
+"#,
+        &[(6, "Cannot cast from List<Integer>")],
+    );
+}
+
+#[test]
 fn type_annotations_are_placed_like_ecj() {
     check(
         r#"import java.lang.annotation.*;
