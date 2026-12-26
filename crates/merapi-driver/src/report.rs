@@ -817,7 +817,7 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
     }
 
     fn mapped_warning(&mut self, d: &Diagnostic) {
-        if self.suppressed_at(d) || !self.passes_lint(d) {
+        if !self.passes_lint(d) || self.suppressed_at(d) {
             return;
         }
         let flags = lint::flags(d);
@@ -927,8 +927,8 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
             let flags = lint::flags(d);
             if (bit != 0 && !self.lint.is_enabled(bit) && !flags.default_enabled)
                 || self.awaited_lint(d).is_some()
-                || self.suppressed_at(d)
                 || !self.passes_lint(d)
+                || self.suppressed_at(d)
             {
                 continue;
             }
