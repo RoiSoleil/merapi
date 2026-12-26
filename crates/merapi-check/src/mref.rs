@@ -2342,6 +2342,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 "invalid {what} reference\n  {}",
                 e.fragment.replace('\n', "\n  ")
             );
+            let frag = self.in_context(m.syntax(), &frag);
             self.functional_error(at, &frag, &e.fragment);
         } else {
             let detail = e.fragment.replace('\n', "\n  ");
@@ -2516,7 +2517,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             Err(frag) => {
                 self.functional_error(
                     at,
-                    &frag,
+                    &self.in_context(node, &frag),
                     "The target type of this expression must be a functional interface",
                 );
                 return Expr::error(pos);
@@ -2998,6 +2999,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                     self.display(&res_ty),
                     self.display(&desc.ret)
                 );
+                let frag = self.in_context(node, &frag);
                 let ecj = format!(
                     "The type of {}() from the type {} is {}, this is incompatible with the descriptor's return type: {}",
                     Self::mref_name(m).unwrap_or_default(),

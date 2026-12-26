@@ -511,7 +511,24 @@ impl<'a, 'c> Attr<'a, 'c> {
             let args = [self.display(&self.shown_type(&v)), self.display(target)];
             let from = self.diags.len();
             if !self.ecj_uninferred_diamond(&inner, at) {
-                self.error(key, at, &args);
+                let [found, req] = &args;
+                let detail = match key {
+                    k if k == messages::POSSIBLE_LOSS_IN_SWITCH_EXPRESSION => {
+                        Some(format!("possible lossy conversion from {found} to {req}"))
+                    }
+                    k if k == messages::INCOMPATIBLE_IN_SWITCH_EXPRESSION => {
+                        Some(format!("{found} cannot be converted to {req}"))
+                    }
+                    _ => None,
+                };
+                let detail = detail.filter(|_| self.nested_context(e.syntax()));
+                match detail {
+                    Some(d) => {
+                        let fragment = self.in_context(e.syntax(), &d);
+                        self.functional_error(at, &fragment, &fragment);
+                    }
+                    None => self.error(key, at, &args),
+                }
             }
             let to = self.diags.len();
             let generic = self.ecj_generic_call(&inner, &v);

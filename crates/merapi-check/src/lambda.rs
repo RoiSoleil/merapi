@@ -1142,9 +1142,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                 && !(self.syms().ecj && block_has_bare_return(&block))
             {
                 let at = self.lambda_target_span(l, self.span_at(lambda_pos, node));
+                let missing = "bad return type in lambda expression\n  missing return value";
                 self.functional_error(
                     at,
-                    "bad return type in lambda expression\n  missing return value",
+                    &self.in_context(node, missing),
                     &format!(
                         "This lambda expression must return a result of type {}",
                         self.display(ret)
@@ -1185,9 +1186,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                     .any(|d| !self.syms().ecj && d.key == messages::CANT_ACCESS_MISSING_OUTER);
                 if !expr_stmt && !missing {
                     let at = self.span_of(e.syntax());
+                    let void = "lambda body is not compatible with a void functional interface\n  (consider using a block lambda body, or use a statement expression instead)";
                     self.functional_error(
                         at,
-                        "lambda body is not compatible with a void functional interface\n  (consider using a block lambda body, or use a statement expression instead)",
+                        &self.in_context(node, void),
                         "Void methods cannot return a value",
                     );
                 }
@@ -1323,9 +1325,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             if self.ecj_uninferred_diamond(&strip_parens(e), at) {
                 return Expr::error(v.pos);
             }
+            let fragment = match self.syms().ecj {
+                true => format!("bad return type in lambda expression\n  {detail}"),
+                false => self.in_context(e.syntax(), &detail),
+            };
             self.functional_error(
                 at,
-                &format!("bad return type in lambda expression\n  {detail}"),
+                &fragment,
                 &format!("Type mismatch: cannot convert from {found} to {req}"),
             );
             return Expr::new(v.kind, Type::Error, v.pos);
@@ -1398,7 +1404,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 };
                 self.functional_error(
                     at,
-                    "bad return type in lambda expression\n  unexpected return value",
+                    &self.in_context(e.syntax(), "unexpected return value"),
                     "Void methods cannot return a value",
                 );
                 StmtKind::Return(None)
@@ -1413,9 +1419,15 @@ impl<'a, 'c> Attr<'a, 'c> {
                     && r.syntax().children().any(|c| c.kind() == ERROR);
                 if !broken {
                     let shown = self.display(ty);
+                    let owner = r.syntax().ancestors().find(|a| a.kind() == LAMBDA_EXPR);
+                    let missing = "bad return type in lambda expression\n  missing return value";
+                    let missing = match owner {
+                        Some(l) => self.in_context(&l, missing),
+                        None => missing.to_string(),
+                    };
                     self.functional_error(
                         at,
-                        "bad return type in lambda expression\n  missing return value",
+                        &missing,
                         &format!("This lambda expression must return a result of type {shown}"),
                     );
                 }
@@ -1440,6 +1452,66 @@ impl<'a, 'c> Attr<'a, 'c> {
         let e = self.lambda_expr_in(l, pt, argument);
         self.lambda_is_argument = argument;
         e
+    }
+
+    fn check_contexts(source: &merapi_syntax::SyntaxNode) -> Vec<&'static str> {
+        let mut contexts = Vec::new();
+        let mut node = source.clone();
+        while let Some(parent) = node.parent() {
+            let (context, outer) = match parent.kind() {
+                PAREN_EXPR | EXPR_STMT => {
+                    node = parent;
+                    continue;
+                }
+                CONDITIONAL_EXPR => {
+                    let cond = ast::ConditionalExpr::cast(parent.clone());
+                    let cond = cond.and_then(|c| c.condition());
+                    if cond.is_some_and(|c| *c.syntax() == node) {
+                        break;
+                    }
+                    ("bad type in conditional expression", Some(parent))
+                }
+                LAMBDA_EXPR => ("bad return type in lambda expression", Some(parent)),
+                RETURN_STMT => {
+                    let owner = parent.ancestors().find(|a| {
+                        matches!(
+                            a.kind(),
+                            LAMBDA_EXPR | METHOD_DECL | CONSTRUCTOR_DECL | CLASS_BODY
+                        )
+                    });
+                    let lambda = owner.filter(|o| o.kind() == LAMBDA_EXPR);
+                    ("bad return type in lambda expression", lambda)
+                }
+                YIELD_STMT | SWITCH_RULE => {
+                    let owner = parent
+                        .ancestors()
+                        .find(|a| matches!(a.kind(), SWITCH_EXPR | SWITCH_STMT));
+                    let switch = owner.filter(|o| o.kind() == SWITCH_EXPR);
+                    ("bad type in switch expression", switch)
+                }
+                _ => break,
+            };
+            let Some(outer) = outer else {
+                break;
+            };
+            contexts.push(context);
+            node = outer;
+        }
+        contexts
+    }
+
+    pub(crate) fn nested_context(&self, source: &merapi_syntax::SyntaxNode) -> bool {
+        !self.syms().ecj && Self::check_contexts(source).len() > 1
+    }
+
+    pub(crate) fn in_context(&self, source: &merapi_syntax::SyntaxNode, fragment: &str) -> String {
+        let mut out = fragment.to_string();
+        if !self.syms().ecj {
+            for context in Self::check_contexts(source) {
+                out = format!("{context}\n  {}", out.replace('\n', "\n  "));
+            }
+        }
+        out
     }
 
     pub(crate) fn explicit_mismatch_detail(
@@ -1608,7 +1680,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             Err(frag) => {
                 self.functional_error(
                     at_target,
-                    &frag,
+                    &self.in_context(l.syntax(), &frag),
                     "The target type of this expression must be a functional interface",
                 );
                 return self.recover_lambda(l);
@@ -1654,6 +1726,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 ecj.push(' ');
                 ecj.push_str(&self.ecj_sam_short_signature(mid, &info.desc.params));
             }
+            let frag = self.in_context(l.syntax(), &frag);
             self.functional_error(at_target, &frag, &ecj);
             if ecj_mode && let Some(ex) = &explicit {
                 self.ecj_lambda_void_params(l, ex, at);
@@ -1719,6 +1792,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 });
                 if !same {
                     let frag = self.parameter_mismatch(&info.desc.params, ex);
+                    let frag = self.in_context(l.syntax(), &frag);
                     self.functional_error(at, &frag, "Lambda expression's signature does not match the signature of the functional interface method");
                     return self.recover_lambda(l);
                 }

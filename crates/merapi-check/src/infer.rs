@@ -1962,6 +1962,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             Some(vars) => vars,
             None => self.method_tvars(base.method),
         };
+        let checked = matches!(e, MethodCheckError::Inference(_));
         let msg = self.numbered(&tvars, || {
             let reason = self.check_error_message_diamond(cargs, &e);
             let reason = match diamond {
@@ -1974,6 +1975,14 @@ impl<'a, 'c> Attr<'a, 'c> {
             format!("{reason}{}", self.shown_where_clause(&tvars))
         });
         let at = diamond_at.unwrap_or(call_at);
+        let call = cargs.list.as_ref().and_then(|l| l.syntax().parent());
+        let msg = match call.filter(|_| checked) {
+            Some(call) if !self.syms().ecj => {
+                let msg = self.in_context(&call, &msg.replace("\n  ", "\n"));
+                msg.replace('\n', "\n  ")
+            }
+            _ => msg,
+        };
         self.error(messages::PROB_FOUND_REQ, at, &[msg]);
         self.finish_failed_call(Some(base), true, cargs);
     }

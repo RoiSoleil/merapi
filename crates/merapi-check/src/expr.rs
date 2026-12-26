@@ -10330,6 +10330,17 @@ impl<'a, 'c> Attr<'a, 'c> {
         Some(e)
     }
 
+    fn mismatch_text(key: merapi_diag::MessageKey, args: &[String; 2]) -> Option<String> {
+        let [found, req] = args;
+        if key == messages::POSSIBLE_LOSS_IN_CONDITIONAL {
+            Some(format!("possible lossy conversion from {found} to {req}"))
+        } else if key == messages::INCOMPATIBLE_IN_CONDITIONAL {
+            Some(format!("{found} cannot be converted to {req}"))
+        } else {
+            None
+        }
+    }
+
     fn conditional_branch_to(
         &mut self,
         e: &ast::Expr,
@@ -10358,7 +10369,19 @@ impl<'a, 'c> Attr<'a, 'c> {
             let at = self.span_of(e.syntax());
             let args = [self.display(&self.shown_type(&v)), self.display(target)];
             if !self.ecj_uninferred_diamond(&inner, at) {
-                self.error(key, at, &args);
+                let nested = e.syntax().ancestors().skip(1);
+                let mut nested = nested.filter(|a| a.kind() == CONDITIONAL_EXPR);
+                let detail = match nested.next().map(|c| self.in_context(&c, "")) {
+                    Some(outer) if !outer.is_empty() => Self::mismatch_text(key, &args),
+                    _ => None,
+                };
+                match detail {
+                    Some(d) => {
+                        let fragment = self.in_context(e.syntax(), &d);
+                        self.functional_error(at, &fragment, &fragment);
+                    }
+                    None => self.error(key, at, &args),
+                }
             }
             let mismatch = !self.ecj_generic_call(&inner, &v);
             let v = Expr::new(v.kind, Type::Error, v.pos);

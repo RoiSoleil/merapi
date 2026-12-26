@@ -786,6 +786,7 @@ errors/cast-inaccessible-class
 errors/cast-is-not-a-variable
 errors/cast-wildcard-to-primitive
 errors/casts
+errors/check-contexts-in-messages
 errors/class-file-version-newer
 errors/class-file-version-newer-header-order
 errors/class-file-version-newer-order
