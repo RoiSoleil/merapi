@@ -10677,6 +10677,8 @@ impl<'a, 'c> Attr<'a, 'c> {
             _ => None,
         }
         .filter(|_| target.is_primitive() || *target == self.syms().string_type());
+        let (mut cond, mut then, mut otherwise) = (cond, then, otherwise);
+        self.conditional_lines((&ce, &mut cond), [(&te, &mut then), (&ee, &mut otherwise)]);
         let mut e = Expr::new(
             ExprKind::Conditional {
                 cond: Box::new(cond),
@@ -10806,6 +10808,33 @@ impl<'a, 'c> Attr<'a, 'c> {
         e
     }
 
+    fn conditional_lines(
+        &self,
+        cond: (&ast::Expr, &mut Expr),
+        branches: [(&ast::Expr, &mut Expr); 2],
+    ) {
+        if self.syms().ecj {
+            return;
+        }
+        let (node, value) = cond;
+        if matches!(node, ast::Expr::ParenExpr(_))
+            && matches!(
+                value.kind,
+                ExprKind::CondAnd(..)
+                    | ExprKind::CondOr(..)
+                    | ExprKind::Binary { .. }
+                    | ExprKind::RefCompare { .. }
+            )
+        {
+            value.move_to(start(node.syntax()));
+        }
+        for (node, value) in branches {
+            if is_folded_literal(node.syntax()) {
+                value.move_to(start(node.syntax()));
+            }
+        }
+    }
+
     fn conditional(&mut self, c: &ast::ConditionalExpr) -> Expr {
         let node = c.syntax();
         let pos = pref(node);
@@ -10821,6 +10850,8 @@ impl<'a, 'c> Attr<'a, 'c> {
         let at = self.span_at(pos, node);
         let combined = self.conditional_bindings(at, &cb, &tb, &fb);
         self.ecj_walk_cast(&then.ty, &otherwise.ty, node);
+        let (mut cond, mut then, mut otherwise) = (cond, then, otherwise);
+        self.conditional_lines((&ce, &mut cond), [(&te, &mut then), (&ee, &mut otherwise)]);
         let r = self.conditional_rest(cond, then, otherwise, pos);
         self.bindings = combined;
         r
@@ -11803,4 +11834,20 @@ fn element_of(ty: &Type) -> &Type {
         element = e;
     }
     element
+}
+
+fn is_folded_literal(node: &SyntaxNode) -> bool {
+    node.kind() == BINARY_EXPR
+        && node.descendants().all(|n| {
+            n.kind() == BINARY_EXPR
+                || n.children_with_tokens()
+                    .filter_map(|t| t.into_token())
+                    .all(|t| {
+                        t.kind().is_trivia() || matches!(t.kind(), STRING_LITERAL | TEXT_BLOCK)
+                    })
+        })
+        && node
+            .descendants_with_tokens()
+            .filter_map(|t| t.into_token())
+            .all(|t| t.kind().is_trivia() || matches!(t.kind(), STRING_LITERAL | TEXT_BLOCK | PLUS))
 }
