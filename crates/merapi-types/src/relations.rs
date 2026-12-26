@@ -260,19 +260,19 @@ impl Types<'_> {
         };
         let cacheable = !crate::types::contains_synthetic_var(t);
         let cached = if cacheable {
-            self.wild_captures.read().get(t).cloned()
+            self.wild_captures.get(self.model, t)
         } else {
             None
         };
         let cap = match cached {
             Some(cap) => cap,
             None => {
-                let cap = self.capture(t);
+                let (cap, reads) = self.model.logged_reads(|| self.capture(t));
                 let self_bounded = self.type_args(&cap).iter().any(|a| {
                     matches!(a, Type::Captured(cv) if crate::types::contains_synthetic_var(cv.upper()))
                 });
                 if cacheable && !self_bounded {
-                    self.wild_captures.write().insert(t.clone(), cap.clone());
+                    self.wild_captures.insert(t.clone(), cap.clone(), reads);
                 }
                 cap
             }

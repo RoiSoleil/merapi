@@ -9,6 +9,7 @@ mod members;
 mod model;
 mod modules;
 mod reader;
+mod reads;
 mod symbols;
 pub mod types;
 
@@ -29,6 +30,7 @@ pub use modules::{
     ModulePathError, SourceModule, automatic_name, parse_add_exports, parse_add_reads,
     read_module_info,
 };
+pub use reads::{OwnReads, ReadCache, Reads};
 pub use symbols::{
     AnnoSummary, AnnotationMeta, ClassInfo, ConstValue, EnclosingMethodInfo, ExportsInfo,
     FieldInfo, MethodInfo, ModuleInfo, Nesting, ParameterInfo, ProvidesInfo, RecordComponentInfo,

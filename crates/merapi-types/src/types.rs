@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use merapi_model::{
     CapturedType, ClassId, ClassInfo, Flags, InferVar, MethodId, Model, Nesting, PrimitiveType,
-    Type, TypeContext, TypeVarId, TypeVarInfo, Wildcard,
+    ReadCache, Type, TypeContext, TypeVarId, TypeVarInfo, Wildcard,
 };
 use merapi_span::Symbol;
 use parking_lot::RwLock;
@@ -75,12 +75,12 @@ pub struct Types<'m> {
     object_type: Type,
     array_super: Type,
     pub(crate) ivars: Arc<IvarRegistry>,
-    tvar_upper: RwLock<FxHashMap<TypeVarId, Type>>,
-    pub(crate) as_super_cache: RwLock<FxHashMap<u64, Option<Type>>>,
-    pub(crate) closure_cache: RwLock<FxHashMap<crate::closure::ClosureKey, Arc<[Type]>>>,
-    pub(crate) wild_captures: RwLock<FxHashMap<Type, Type>>,
-    pub(crate) rank_cache: RwLock<FxHashMap<ClassId, u32>>,
-    pub(crate) names: RwLock<FxHashMap<ClassId, Arc<str>>>,
+    tvar_upper: ReadCache<TypeVarId, Type>,
+    pub(crate) as_super_cache: ReadCache<u64, Option<Type>>,
+    pub(crate) closure_cache: ReadCache<crate::closure::ClosureKey, Arc<[Type]>>,
+    pub(crate) wild_captures: ReadCache<Type, Type>,
+    pub(crate) rank_cache: ReadCache<ClassId, u32>,
+    pub(crate) names: ReadCache<ClassId, Arc<str>>,
     pub(crate) descriptors: DescriptorCache,
     pub(crate) declared_cache: RwLock<FxHashMap<u64, Arc<crate::methods::MethodType>>>,
     pub(crate) method_type_cache:
@@ -132,12 +132,12 @@ impl<'m> Types<'m> {
             object_type,
             array_super,
             ivars: Arc::new(IvarRegistry::new()),
-            tvar_upper: RwLock::new(FxHashMap::default()),
-            as_super_cache: RwLock::new(FxHashMap::default()),
-            closure_cache: RwLock::new(FxHashMap::default()),
-            wild_captures: RwLock::new(FxHashMap::default()),
-            rank_cache: RwLock::new(FxHashMap::default()),
-            names: RwLock::new(FxHashMap::default()),
+            tvar_upper: ReadCache::default(),
+            as_super_cache: ReadCache::default(),
+            closure_cache: ReadCache::default(),
+            wild_captures: ReadCache::default(),
+            rank_cache: ReadCache::default(),
+            names: ReadCache::default(),
             descriptors: DescriptorCache::default(),
             declared_cache: RwLock::new(FxHashMap::default()),
             method_type_cache: RwLock::new(FxHashMap::default()),
@@ -303,11 +303,11 @@ impl<'m> Types<'m> {
         } else {
             return f(&self.object_type);
         }
-        let cached = self.tvar_upper.read().get(&var).cloned();
+        let cached = self.tvar_upper.get(self.model, &var);
         if let Some(t) = cached {
             return f(&t);
         }
-        let upper = match self.model.type_var_info(var) {
+        let compute = || match self.model.type_var_info(var) {
             Some(info) => {
                 let extra = info.interface_bounds.len();
                 let mut all = Vec::with_capacity(info.class_bound.is_some() as usize + extra);
@@ -319,13 +319,7 @@ impl<'m> Types<'m> {
             }
             None => self.object_type(),
         };
-        let cached = self
-            .tvar_upper
-            .write()
-            .entry(var)
-            .or_insert_with(|| upper.clone())
-            .clone();
-        f(&cached)
+        f(&self.tvar_upper.get_or_compute(self.model, var, compute))
     }
 
     pub fn type_var_upper(&self, var: TypeVarId) -> Type {
@@ -590,12 +584,11 @@ impl<'m> Types<'m> {
     }
 
     pub(crate) fn qualified_name(&self, class: ClassId) -> Arc<str> {
-        if let Some(n) = self.names.read().get(&class) {
-            return n.clone();
+        if let Some(name) = self.names.get(self.model, &class) {
+            return name;
         }
-        let name: Arc<str> = Type::class(class).display(self).into();
-        self.names.write().insert(class, name.clone());
-        name
+        let display = || Type::class(class).display(self).into();
+        self.names.get_or_compute(self.model, class, display)
     }
 
     pub fn display(&self, t: &Type) -> String {

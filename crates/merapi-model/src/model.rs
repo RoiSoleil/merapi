@@ -322,6 +322,8 @@ pub struct Model {
     has_erroneous: std::sync::atomic::AtomicBool,
     has_newer: std::sync::atomic::AtomicBool,
     track_reads: std::sync::atomic::AtomicBool,
+    reads_tracked: std::sync::atomic::AtomicBool,
+    nested_reads: RwLock<FxHashMap<ClassId, Arc<[ClassId]>>>,
     fail_complete: Vec<String>,
     member_annotations: bool,
     type_annotations: bool,
@@ -329,7 +331,7 @@ pub struct Model {
     ecj_class_reader: bool,
     pub(crate) classfile_notes:
         parking_lot::Mutex<Vec<(ClassId, PathBuf, crate::classfile_lint::ClassfileNotes)>>,
-    preview_classfiles: parking_lot::Mutex<Vec<(PathBuf, u16)>>,
+    preview_classfiles: parking_lot::Mutex<Vec<(ClassId, PathBuf, u16)>>,
     recovered_modules: parking_lot::Mutex<FxHashSet<ModuleId>>,
 }
 
@@ -395,6 +397,12 @@ impl ReadUnit {
         if model.tracks_reads() {
             READ.with(|r| r.set(((index as u64) << 4 | u64::from(phase), None)));
         }
+        saved
+    }
+
+    pub fn frozen() -> ReadUnit {
+        let saved = ReadUnit::saved();
+        READ.with(|r| r.set((saved.at, None)));
         saved
     }
 
@@ -655,6 +663,8 @@ impl Model {
             has_erroneous: std::sync::atomic::AtomicBool::new(false),
             has_newer: std::sync::atomic::AtomicBool::new(false),
             track_reads: std::sync::atomic::AtomicBool::new(false),
+            reads_tracked: std::sync::atomic::AtomicBool::new(false),
+            nested_reads: RwLock::new(FxHashMap::default()),
             fail_complete: Vec::new(),
             member_annotations: options.member_annotations,
             type_annotations: options.type_annotations,
@@ -882,7 +892,12 @@ impl Model {
     }
 
     pub fn take_preview_classfiles(&self) -> Vec<(PathBuf, u16)> {
-        std::mem::take(&mut *self.preview_classfiles.lock())
+        let mut found = std::mem::take(&mut *self.preview_classfiles.lock());
+        found.sort_by_cached_key(|(class, path, _)| {
+            (self.first_read(*class), path.with_extension(""))
+        });
+        let found = found.into_iter();
+        found.map(|(_, path, major)| (path, major)).collect()
     }
 
     pub fn set_fail_complete(&mut self, names: Vec<String>) {
@@ -1051,15 +1066,7 @@ impl Model {
                 taken.push((key, found.seq, found.path.clone(), found.major));
             }
         }
-        taken.sort_by(|a, b| {
-            a.0.cmp(&b.0).then_with(|| {
-                if a.0 == u64::MAX || a.0 == 0 {
-                    a.2.cmp(&b.2)
-                } else {
-                    a.1.cmp(&b.1)
-                }
-            })
-        });
+        taken.sort_by_cached_key(|found| (found.0, found.2.with_extension("")));
         taken
             .into_iter()
             .map(|(key, _, path, major)| (key, path, major))
@@ -1125,6 +1132,7 @@ impl Model {
     #[cold]
     #[inline(never)]
     fn record_read(&self, class: ClassId, entry: &ClassEntry) {
+        crate::reads::log_read(class);
         let flags = entry.newer.load(Ordering::Relaxed);
         if flags != 0 {
             self.link_readers(class, flags);
@@ -1133,7 +1141,7 @@ impl Model {
         if flags == 0 && first == u64::MAX && self.classfile_lint.load(Ordering::Relaxed) == 0 {
             return;
         }
-        if SPECULATION.with(|s| s.get() != Speculation::Off) {
+        if self.noting_key().is_none() {
             return;
         }
         if flags == 0 {
@@ -1173,6 +1181,21 @@ impl Model {
             u64::MAX => self.read_phase.load(Ordering::Relaxed),
             at => at,
         }
+    }
+
+    #[inline]
+    pub(crate) fn current_read_key(&self) -> u64 {
+        self.read_key().min(LATE_READ)
+    }
+
+    pub(crate) fn completes_headers(&self) -> bool {
+        self.completion_reads_tracked() && self.read_phase.load(Ordering::Relaxed) != u64::MAX
+    }
+
+    pub(crate) fn noting_key(&self) -> Option<u64> {
+        let speculating = SPECULATION.with(|s| s.get() != Speculation::Off);
+        let noting = crate::reads::noting(speculating);
+        noting.then(|| self.current_read_key())
     }
 
     pub fn supertype_problems(&self, root: ClassId, trigger: usize) -> Vec<SupertypeProblem> {
@@ -1410,16 +1433,13 @@ impl Model {
             return Ok(());
         }
         if major == max + 1 && minor != 0xFFFF {
-            let key = if SPECULATION.with(|s| s.get() == Speculation::Off) {
-                match self.read_key() {
-                    u64::MAX => LATE_READ,
-                    key => key,
-                }
-            } else {
-                SPECULATED_READ
+            let key = match self.noting_key() {
+                Some(key) => key,
+                None => SPECULATED_READ,
             };
             let mut newer = self.newer_classfiles.lock();
             self.has_newer.store(true, Ordering::Release);
+            self.reads_tracked.store(true, Ordering::Release);
             if !newer.index.contains_key(&class) {
                 let at = newer.found.len();
                 newer.index.insert(class, at);
@@ -1478,6 +1498,7 @@ impl Model {
             1 + u8::from(full) + 4 * u8::from(reject_param_annotations),
             Ordering::Relaxed,
         );
+        self.reads_tracked.store(true, Ordering::Release);
     }
 
     pub fn bad_class_path(&self) -> &[(PathBuf, Error)] {
@@ -3866,6 +3887,10 @@ impl Model {
             })
     }
 
+    pub(crate) fn only_probed(&self, class: ClassId) -> bool {
+        self.class_entry(class).first_read.load(Ordering::Relaxed) >= SPECULATED_READ
+    }
+
     pub(crate) fn first_read(&self, class: ClassId) -> u64 {
         match self.class_entry(class).first_read.load(Ordering::Relaxed) {
             LATE_READ | SPECULATED_READ => u64::MAX,
@@ -4211,10 +4236,13 @@ impl Model {
     }
 
     pub fn record_read_if_needed(&self, class: ClassId) {
+        let entry = self.class_entry(class);
+        if self.classfile_lint.load(Ordering::Relaxed) != 0 {
+            self.note_first_read(class, entry);
+        }
         if !self.has_newer.load(Ordering::Acquire) {
             return;
         }
-        let entry = self.class_entry(class);
         if entry.newer.load(Ordering::Relaxed) & (NEWER_CLASS | READS_NEWER) == 0 {
             return;
         }
@@ -4225,7 +4253,7 @@ impl Model {
     pub fn complete(&self, class: ClassId) -> Result<&ClassInfo> {
         let entry = self.class_entry(class);
         if self.classfile_lint.load(Ordering::Relaxed) != 0 {
-            self.note_first_read(entry);
+            self.note_first_read(class, entry);
         }
         if let Some(done) = entry.info_cell().get() {
             if self.has_newer.load(Ordering::Acquire) {
@@ -4239,13 +4267,29 @@ impl Model {
         self.complete_miss(class, entry)
     }
 
+    #[inline(never)]
+    fn note_first_read(&self, class: ClassId, entry: &ClassEntry) {
+        crate::reads::log_read(class);
+        if self.current_read_key() < entry.first_read.load(Ordering::Relaxed) {
+            self.note_earlier_read(class, entry);
+        }
+    }
+
     #[cold]
     #[inline(never)]
-    fn note_first_read(&self, entry: &ClassEntry) {
-        if SPECULATION.with(|s| s.get() == Speculation::Off) {
-            let at = self.read_key();
-            if at < entry.first_read.load(Ordering::Relaxed) {
-                entry.first_read.fetch_min(at, Ordering::Relaxed);
+    fn note_earlier_read(&self, class: ClassId, entry: &ClassEntry) {
+        if let Some(at) = self.noting_key() {
+            self.lower_read(class, entry, at);
+        }
+    }
+
+    fn lower_read(&self, class: ClassId, entry: &ClassEntry, at: u64) {
+        if at < entry.first_read.load(Ordering::Relaxed)
+            && at < entry.first_read.fetch_min(at, Ordering::SeqCst)
+        {
+            let nested = self.nested_reads.read().get(&class).cloned();
+            for &read in nested.iter().flat_map(|reads| reads.iter()) {
+                self.lower_read(read, self.class_entry(read), at);
             }
         }
     }
@@ -4253,7 +4297,23 @@ impl Model {
     #[cold]
     #[inline(never)]
     fn complete_miss<'a>(&'a self, class: ClassId, entry: &'a ClassEntry) -> Result<&'a ClassInfo> {
-        let result = self.complete_entry(class, entry);
+        let nests = self.classfile_lint.load(Ordering::Relaxed) != 0
+            && !matches!(self.source(class), ClassSource::Source(_));
+        let result = match nests {
+            false => self.complete_entry(class, entry),
+            true => {
+                let (result, reads) = crate::reads::logged(|| self.complete_entry(class, entry));
+                if !reads.is_empty() {
+                    let reads: Arc<[ClassId]> = reads.into();
+                    self.nested_reads.write().insert(class, reads.clone());
+                    let at = entry.first_read.load(Ordering::SeqCst);
+                    for &read in reads.iter() {
+                        self.lower_read(read, self.class_entry(read), at);
+                    }
+                }
+                result
+            }
+        };
         if self.has_newer.load(Ordering::Acquire) {
             self.record_read(class, entry);
         }
@@ -4273,7 +4333,7 @@ impl Model {
         entry: &'a ClassEntry,
     ) -> Option<&'a ClassInfo> {
         if self.classfile_lint.load(Ordering::Relaxed) != 0 {
-            self.note_first_read(entry);
+            self.note_first_read(class, entry);
         }
         if let Some(done) = entry.info_cell().get() {
             if self.has_newer.load(Ordering::Acquire) {
@@ -4313,7 +4373,7 @@ impl Model {
 
     #[inline]
     pub fn completion_reads_tracked(&self) -> bool {
-        self.classfile_lint.load(Ordering::Relaxed) != 0 || self.has_newer.load(Ordering::Acquire)
+        self.reads_tracked.load(Ordering::Acquire)
     }
 
     #[cold]
@@ -4323,7 +4383,7 @@ impl Model {
         let mut entry = entry;
         for _ in 0..=257 {
             if self.classfile_lint.load(Ordering::Relaxed) != 0 {
-                self.note_first_read(entry);
+                self.note_first_read(class, entry);
             }
             if self.has_newer.load(Ordering::Acquire) {
                 self.record_read(class, entry);
@@ -4553,7 +4613,7 @@ impl Model {
                     let file = platform.class_file_name(module.as_str(), name);
                     self.preview_classfiles
                         .lock()
-                        .push((PathBuf::from(file), major));
+                        .push((class, PathBuf::from(file), major));
                 }
                 Ok(info)
             }
@@ -4563,9 +4623,11 @@ impl Model {
                 self.check_class_version(class, entry, name, &bytes)?;
                 if bytes.get(4..6) == Some(&[0xFF, 0xFF][..]) {
                     let major = u16::from_be_bytes([bytes[6], bytes[7]]);
-                    self.preview_classfiles
-                        .lock()
-                        .push((entry_class_file(entry, name), major));
+                    self.preview_classfiles.lock().push((
+                        class,
+                        entry_class_file(entry, name),
+                        major,
+                    ));
                 }
                 let mode = self.classfile_lint.load(Ordering::Relaxed);
                 if mode == 0 {

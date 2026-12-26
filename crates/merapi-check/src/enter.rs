@@ -534,6 +534,7 @@ pub struct Sources {
     entered_names: OnceLock<FxHashMap<String, usize>>,
     pub(crate) local_children: OnceLock<Vec<Vec<usize>>>,
     pub(crate) completion: OnceLock<crate::todo::Completion>,
+    pub constant_reads: merapi_model::ReadCache<(usize, usize), ()>,
     pub switch_maps: parking_lot::Mutex<FxHashMap<usize, crate::switchmap::SwitchMaps>>,
     pub uses: parking_lot::Mutex<FxHashSet<crate::unused::Use>>,
     unresolved_names: parking_lot::Mutex<FxHashSet<ClassId>>,
@@ -573,6 +574,7 @@ struct Completer {
 
 impl SourceCompleter for Completer {
     fn complete(&self, model: &Model, class: ClassId) -> Result<ClassInfo> {
+        let _own = merapi_model::OwnReads::enter(model, self.index);
         self.sources.complete_class(model, self.index, class)
     }
 
@@ -2510,6 +2512,7 @@ pub fn enter(model: &Model, units: Vec<ParsedFile>, options: CheckOptions) -> En
         ecj_concrete_inherited: parking_lot::Mutex::new(FxHashMap::default()),
         assertion_holders: parking_lot::Mutex::new(FxHashMap::default()),
         module_infos: parking_lot::Mutex::new(FxHashMap::default()),
+        constant_reads: Default::default(),
         bridges: crate::bridges::BridgeCache::default(),
         ecj_cache: crate::ecj_verify::EcjCache::default(),
         anon_claims: parking_lot::Mutex::new(FxHashMap::default()),
@@ -2689,7 +2692,7 @@ impl Sources {
         if hierarchy_complete(model, class) {
             return Vec::new();
         }
-        let found = javac_method_lookup_missing(model, class);
+        let found = model.probe(|| javac_method_lookup_missing(model, class));
         if found.is_empty() {
             model.mark_hierarchy_complete(class);
         }

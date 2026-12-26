@@ -979,7 +979,7 @@ fn merge_classfile(
     for (k, w) in std::mem::take(warnings) {
         let u = k >> 32;
         if u == unit {
-            slots[reached.partition_point(|&p| p <= k as u32)].push(w);
+            slots[reached.partition_point(|&p| p < k as u32)].push(w);
         } else if !own_only && u < unit {
             slots[0].push(w);
         } else {

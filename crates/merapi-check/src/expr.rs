@@ -534,11 +534,15 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub(crate) fn bad_class_of(&self, t: &Type) -> Option<ClassId> {
-        self.bad_class_direct(t)
+        self.bad_class_read(t)
             .or_else(|| self.bad_tv_bound(t, &mut HashSet::new(), &mut HashSet::new()))
     }
 
     pub(crate) fn bad_class_direct(&self, t: &Type) -> Option<ClassId> {
+        self.model().probe(|| self.bad_class_read(t))
+    }
+
+    fn bad_class_read(&self, t: &Type) -> Option<ClassId> {
         let mut t = t;
         while let Type::Array(e) = t {
             t = e;
@@ -554,19 +558,23 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub(crate) fn bad_tv_bound_of(&self, t: &Type) -> Option<ClassId> {
-        self.bad_tv_bound(t, &mut HashSet::new(), &mut HashSet::new())
+        let look = || self.bad_tv_bound(t, &mut HashSet::new(), &mut HashSet::new());
+        self.model().probe(look)
     }
 
     pub(crate) fn bad_class_anywhere_of(&self, t: &Type) -> Option<ClassId> {
-        self.bad_class_anywhere(t, &mut HashSet::new(), &mut HashSet::new())
+        let look = || self.bad_class_anywhere(t, &mut HashSet::new(), &mut HashSet::new());
+        self.model().probe(look)
     }
 
     pub(crate) fn bad_or_missing_class(&self, class: ClassId) -> bool {
-        crate::enter::is_bad_class_file(self.model(), class)
-            || (matches!(
-                self.model().source(class),
-                merapi_model::ClassSource::ClassPath(_) | merapi_model::ClassSource::Missing
-            ) && self.model().complete(class).is_err())
+        self.model().probe(|| {
+            crate::enter::is_bad_class_file(self.model(), class)
+                || (matches!(
+                    self.model().source(class),
+                    merapi_model::ClassSource::ClassPath(_) | merapi_model::ClassSource::Missing
+                ) && self.model().complete(class).is_err())
+        })
     }
 
     pub(crate) fn bad_direct_unreadable(&self, t: &Type) -> bool {

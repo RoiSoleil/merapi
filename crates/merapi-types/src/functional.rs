@@ -1,7 +1,5 @@
-use merapi_model::{ClassId, ClassSource, Flags, MethodId, Type, Wildcard};
+use merapi_model::{ClassId, ClassSource, Flags, MethodId, ReadCache, Type, Wildcard};
 use merapi_span::Symbol;
-use parking_lot::RwLock;
-use rustc_hash::FxHashMap;
 
 use crate::infer::{BoundKind, InferenceContext, VarKind};
 use crate::methods::MethodType;
@@ -25,7 +23,7 @@ pub(crate) struct Descriptor {
 
 #[derive(Default)]
 pub(crate) struct DescriptorCache {
-    map: RwLock<FxHashMap<ClassId, Result<Descriptor, FunctionalError>>>,
+    map: ReadCache<ClassId, Result<Descriptor, FunctionalError>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -388,12 +386,12 @@ impl Types<'_> {
     }
 
     fn descriptor(&self, class: ClassId) -> Result<Descriptor, FunctionalError> {
-        if let Some(d) = self.descriptors.map.read().get(&class) {
-            return d.clone();
+        let descriptors = &self.descriptors.map;
+        if let Some(descriptor) = descriptors.get(self.model, &class) {
+            return descriptor;
         }
-        let d = self.compute_descriptor(class);
-        self.descriptors.map.write().insert(class, d.clone());
-        d
+        let compute = || self.compute_descriptor(class);
+        descriptors.get_or_compute(self.model, class, compute)
     }
 
     fn bridged_in(&self, class: ClassId, name: Symbol, descriptor: Symbol) -> bool {

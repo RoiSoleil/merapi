@@ -424,12 +424,11 @@ impl Types<'_> {
     pub fn rank(&self, t: &Type) -> u32 {
         match t {
             Type::Class(c) => {
-                if let Some(r) = self.rank_cache.read().get(&c.class) {
-                    return *r;
+                if let Some(rank) = self.rank_cache.get(self.model, &c.class) {
+                    return rank;
                 }
-                let r = self.compute_rank(t);
-                self.rank_cache.write().insert(c.class, r);
-                r
+                let compute = || self.compute_rank(t);
+                self.rank_cache.get_or_compute(self.model, c.class, compute)
             }
             Type::TypeVar(_) | Type::Captured(_) | Type::Infer(_) | Type::Intersection(_) => {
                 self.compute_rank(t)
@@ -483,16 +482,11 @@ impl Types<'_> {
             return self.closure_compute(t);
         }
         let key = ClosureKey::new(t, props.hash);
-        if let Some(cl) = self.closure_cache.read().get(&key) {
-            return cl.clone();
+        if let Some(closure) = self.closure_cache.get(self.model, &key) {
+            return closure;
         }
-        let arc = self.closure_compute(t);
-        let mut cache = self.closure_cache.write();
-        if let Some(cl) = cache.get(&key) {
-            return cl.clone();
-        }
-        cache.insert(key, arc.clone());
-        arc
+        let compute = || self.closure_compute(t);
+        self.closure_cache.get_or_compute(self.model, key, compute)
     }
 
     fn closure_compute(&self, t: &Type) -> Arc<[Type]> {

@@ -299,8 +299,8 @@ impl Types<'_> {
             return Some(self.declared_type(class));
         }
         let key = crate::types::pair_key(class, sym);
-        if let Some(r) = self.as_super_cache.read().get(&key) {
-            return r.clone();
+        if let Some(found) = self.as_super_cache.get(self.model, &key) {
+            return found;
         }
         self.class_as_super_miss(class, sym)
     }
@@ -318,16 +318,16 @@ impl Types<'_> {
         if reentrant {
             return None;
         }
-        let result = self.compute_class_as_super(class, sym);
+        let compute = || self.compute_class_as_super(class, sym);
+        let (result, reads) = self.model.logged_reads(compute);
         AS_SUPER_SEEN.with(|s| {
             let mut s = s.borrow_mut();
             if let Some(p) = s.iter().rposition(|c| *c == class) {
                 s.remove(p);
             }
         });
-        self.as_super_cache
-            .write()
-            .insert(crate::types::pair_key(class, sym), result.clone());
+        let key = crate::types::pair_key(class, sym);
+        self.as_super_cache.insert(key, result.clone(), reads);
         result
     }
 
@@ -356,12 +356,12 @@ impl Types<'_> {
         if class == base || base == self.syms.object {
             return true;
         }
+        let key = crate::types::pair_key(class, base);
         if let Some(found) = self
             .as_super_cache
-            .read()
-            .get(&crate::types::pair_key(class, base))
+            .get_with(self.model, &key, Option::is_some)
         {
-            return found.is_some();
+            return found;
         }
         self.class_as_super_miss(class, base).is_some()
     }

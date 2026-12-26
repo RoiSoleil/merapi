@@ -1136,10 +1136,10 @@ impl Model {
     }
 
     fn take_records(&self, walk: &mut Walk, out: &mut Vec<(u64, ClassfileFinding)>) {
-        let mut records: Vec<(u64, Record)> = std::mem::take(&mut *self.classfile_notes.lock())
-            .into_iter()
-            .map(|r| (self.first_read(r.0), r))
-            .collect();
+        let mut notes = self.classfile_notes.lock();
+        let read = notes.extract_if(.., |record| !self.only_probed(record.0));
+        let mut records: Vec<(u64, Record)> = read.map(|r| (self.first_read(r.0), r)).collect();
+        drop(notes);
         records.sort_by(|a, b| (a.0, &a.1.1, a.1.0).cmp(&(b.0, &b.1.1, b.1.0)));
         for (key, record) in records {
             let key = if key == u64::MAX { walk.key } else { key };

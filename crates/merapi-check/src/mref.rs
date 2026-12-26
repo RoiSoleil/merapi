@@ -671,7 +671,9 @@ impl<'a, 'c> Attr<'a, 'c> {
     fn may_be_bad_class_head(&self, class: ClassId) -> bool {
         let model = self.model();
         matches!(model.source(class), merapi_model::ClassSource::ClassPath(_))
-            && (!model.is_completed(class) || model.completion_failed(class))
+            && (model.completion_reads_tracked()
+                || !model.is_completed(class)
+                || model.completion_failed(class))
     }
 
     pub(crate) fn cand_may_be_bad(&self, c: &Cand) -> bool {

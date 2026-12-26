@@ -1202,3 +1202,167 @@ fn array_casts_of_specialized_enums_follow_the_jdk() {
         assert_eq!(output.status.success(), jdk.feature < 21, "{output:?}");
     }
 }
+
+#[test]
+fn first_reads_behind_type_caches_ignore_thread_count_and_file_size() {
+    let shapes = [
+        "Make.a0(Make.a3());",
+        "boolean r = Make.b3() == null; Make.b0(Make.b3());",
+        "var r = o == null ? Make.d3() : Make.d2(); r.toString();",
+        "Make.f(x -> x);",
+        "Object r = Make.e3().getClass();",
+        "int r = S.C;",
+    ];
+    let mut library = vec![(
+        "Missing".to_string(),
+        "public @interface Missing { int x() default 0; }".to_string(),
+    )];
+    let mut makers = String::from("public static void f(F2<String> f) { } ");
+    for kind in ["A", "B", "D", "E"] {
+        let name = kind.to_lowercase();
+        for i in 0..4 {
+            let sup = match i {
+                0 => String::new(),
+                _ => format!(" extends {kind}{}<T>", i - 1),
+            };
+            library.push((
+                format!("{kind}{i}"),
+                format!("@Missing(x = {i}) public class {kind}{i}<T>{sup} {{ }}"),
+            ));
+        }
+        makers.push_str(&format!(
+            "public static {kind}3<String> {name}3() {{ return null; }}
+             public static {kind}2<Integer> {name}2() {{ return null; }}
+             public static void {name}0({kind}0<String> v) {{ }}\n"
+        ));
+    }
+    let interfaces = [
+        ("F0", "F0<T> { T f(T t); }"),
+        ("F1", "F1<T> extends F0<T> { }"),
+        ("F2", "F2<T> extends F1<T> { }"),
+    ];
+    for (name, text) in interfaces {
+        library.push((
+            name.into(),
+            format!("@Missing(x = 1) public interface {text}"),
+        ));
+    }
+    let constant = "@Missing(x = 1) public class K { public static final int V = 3; }";
+    library.push(("K".into(), constant.into()));
+    library.push(("Make".into(), format!("public class Make {{ {makers} }}")));
+    let jdks = jdk::discover();
+    for jdk in jdks.iter().filter(|jdk| (17..27).contains(&jdk.feature)) {
+        let work = tempfile::tempdir().unwrap();
+        let root = work.path();
+        let mut javac = Command::new(jdk.javac());
+        javac.current_dir(root).args(["-d", "lib"]);
+        for (name, text) in &library {
+            let file = format!("{name}.java");
+            std::fs::write(root.join(&file), text).unwrap();
+            javac.arg(file);
+        }
+        assert!(javac.status().unwrap().success());
+        std::fs::remove_file(root.join("lib/Missing.class")).unwrap();
+        let constant =
+            "class S { java.util.Map a; static final int C = K.V + 1; java.util.Map b; }";
+        std::fs::write(root.join("S.java"), constant).unwrap();
+        for shape in shapes {
+            let mut expected: Option<String> = None;
+            for (large, jobs) in [(0, "1"), (1, "1"), (3, "1"), (0, "16"), (1, "4"), (3, "16")] {
+                for unit in 0..4 {
+                    let padding = match unit == large {
+                        true => " ".repeat(4000),
+                        false => String::new(),
+                    };
+                    let text = format!(
+                        "class U{unit} {{ java.util.List a; void m(Object o) {{ {shape} }} java.util.Set b; }}\n/*{padding}*/\n"
+                    );
+                    std::fs::write(root.join(format!("U{unit}.java")), text).unwrap();
+                }
+                let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+                    .current_dir(root)
+                    .env("JAVA_HOME", &jdk.home)
+                    .args(["--mode=javac", "-Xlint:all", "-XDrawDiagnostics"])
+                    .args(["-cp", "lib", "-d", "out"])
+                    .arg(format!("--jobs={jobs}"))
+                    .args(["U0.java", "U1.java", "U2.java", "U3.java", "S.java"])
+                    .output()
+                    .unwrap();
+                let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+                assert!(output.status.success(), "{shape} {stderr}");
+                assert!(stderr.contains("annotation.method.not.found"), "{stderr}");
+                let expected = expected.get_or_insert_with(|| stderr.clone());
+                assert_eq!(&stderr, expected, "{shape} {} {large} {jobs}", jdk.feature);
+            }
+        }
+    }
+}
+
+fn compile_library(jdk: &jdk::Jdk, root: &Path, library: &[(&str, &str)]) {
+    let mut javac = Command::new(jdk.javac());
+    javac
+        .current_dir(root)
+        .args(["-proc:none", "-nowarn", "-d", "lib"]);
+    std::fs::create_dir_all(root.join("l")).unwrap();
+    for (name, text) in library {
+        let file = format!("l/{name}.java");
+        std::fs::write(root.join(&file), text).unwrap();
+        javac.arg(file);
+    }
+    assert!(javac.status().unwrap().success());
+}
+
+fn compare_reads(jdk: &jdk::Jdk, root: &Path, sources: &[(&str, &str)], runs: usize) {
+    let mut args = vec!["-Xlint:all", "-XDrawDiagnostics", "-cp", "lib", "-d", "out"];
+    for (file, text) in sources {
+        std::fs::write(root.join(file), text).unwrap();
+        args.push(file);
+    }
+    let shown = |output: std::process::Output| {
+        let text = String::from_utf8_lossy(&output.stderr).replace("\r\n", "\n");
+        (output.status.success(), text)
+    };
+    let mut javac = Command::new(jdk.javac());
+    let expected = shown(javac.current_dir(root).args(&args).output().unwrap());
+    for run in 0..runs {
+        let jobs = ["--jobs=1", "--jobs=16", "--jobs=4"][run % 3];
+        let output = Command::new(env!("CARGO_BIN_EXE_merapi"))
+            .current_dir(root)
+            .env("JAVA_HOME", &jdk.home)
+            .args(["--mode=javac", jobs])
+            .args(&args)
+            .output()
+            .unwrap();
+        assert_eq!(shown(output), expected, "{} {jobs} {run}", jdk.feature);
+    }
+}
+
+#[test]
+fn class_files_read_by_shared_constants_keep_their_position() {
+    let library = [
+        (
+            "An",
+            "package l; public @interface An { int x() default 0; }",
+        ),
+        (
+            "C",
+            "package l; @Deprecated @An(x = 1) public class C { public static final int K = 1; }",
+        ),
+        (
+            "D",
+            "package l; @Deprecated @An(x = 2) public class D { public static final int K = 2; }",
+        ),
+    ];
+    let first = "import l.*;\nclass U0 {\n    static final int R = 1;\n    static final int Q = D.K;\n    static final int S = Q + C.K;\n}\n";
+    let second = "class U1 { static final int Q = U0.Q + 1; static final int S = U0.S + Q; }";
+    for jdk in jdk::discover()
+        .iter()
+        .filter(|jdk| (17..27).contains(&jdk.feature))
+    {
+        let work = tempfile::tempdir().unwrap();
+        let root = work.path();
+        compile_library(jdk, root, &library);
+        std::fs::remove_file(root.join("lib/l/An.class")).unwrap();
+        compare_reads(jdk, root, &[("U0.java", first), ("U1.java", second)], 60);
+    }
+}

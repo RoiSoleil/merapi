@@ -26,7 +26,8 @@ struct M {
     tvars: Vec<merapi_model::TypeVarId>,
 }
 
-type Shared<V> = parking_lot::RwLock<FxHashMap<ClassId, Arc<V>>>;
+type Shared<V> = merapi_model::ReadCache<ClassId, Arc<V>>;
+type Reads = Option<Arc<merapi_model::Reads>>;
 
 type Computed = Arc<Vec<(M, M)>>;
 type ComputedMap = FxHashMap<ClassId, Computed>;
@@ -49,7 +50,7 @@ pub(crate) struct BridgeCache {
     saw_cycle: std::sync::atomic::AtomicBool,
     order: std::sync::OnceLock<FxHashMap<ClassId, u32>>,
     verdicts: [parking_lot::RwLock<VerdictMap>; VERDICT_SHARDS],
-    indexes: Shared<MethodIndex>,
+    indexes: parking_lot::RwLock<FxHashMap<ClassId, Arc<MethodIndex>>>,
     raw_superclasses: parking_lot::RwLock<FxHashMap<ClassId, Option<ClassId>>>,
     unrelated: parking_lot::RwLock<FxHashSet<(ClassId, ClassId)>>,
     symbols: std::sync::OnceLock<(Symbol, Symbol)>,
@@ -122,9 +123,10 @@ impl BridgeCache {
         if info.methods.len() <= SCANNED_METHODS {
             return None;
         }
-        Some(shared_get(&self.indexes, class).unwrap_or_else(|| {
+        let known = self.indexes.read().get(&class).cloned();
+        Some(known.unwrap_or_else(|| {
             let index = Arc::new(MethodIndex::new(info.methods.iter().map(signature)));
-            shared_put(&self.indexes, class, &index);
+            self.indexes.write().insert(class, index.clone());
             index
         }))
     }
@@ -375,12 +377,12 @@ impl Members {
     }
 }
 
-fn shared_get<V>(map: &Shared<V>, c: ClassId) -> Option<Arc<V>> {
-    map.read().get(&c).map(Arc::clone)
+fn shared_get<V>(map: &Shared<V>, model: &Model, c: ClassId) -> Option<Arc<V>> {
+    map.get(model, &c)
 }
 
-fn shared_put<V>(map: &Shared<V>, c: ClassId, v: &Arc<V>) {
-    map.write().entry(c).or_insert_with(|| Arc::clone(v));
+fn shared_put<V>(map: &Shared<V>, c: ClassId, v: &Arc<V>, reads: Reads) {
+    map.insert(c, Arc::clone(v), reads);
 }
 
 struct Level {
@@ -459,13 +461,17 @@ impl Bridges<'_> {
         if let Some(v) = self.declared.borrow().get(&c) {
             return Arc::clone(v);
         }
-        let v = match self.shared().and_then(|s| shared_get(&s.declared, c)) {
+        let v = match self
+            .shared()
+            .and_then(|s| shared_get(&s.declared, self.model, c))
+        {
             Some(v) => v,
             None => {
-                let (completed, members) = self.declared_uncached(c);
+                let ((completed, members), reads) =
+                    self.model.logged_reads(|| self.declared_uncached(c));
                 let v = Arc::new(Members::new(members));
                 if completed && let Some(s) = self.shared() {
-                    shared_put(&s.declared, c, &v);
+                    shared_put(&s.declared, c, &v, reads);
                 }
                 v
             }
@@ -479,7 +485,7 @@ impl Bridges<'_> {
             return Arc::clone(v);
         }
         if let Some(s) = self.shared()
-            && let Some(v) = shared_get(&s.computed, c)
+            && let Some(v) = shared_get(&s.computed, self.model, c)
         {
             self.computed_tainted.borrow_mut().insert(c, false);
             self.computed_local.borrow_mut().insert(c, Arc::clone(&v));
@@ -487,13 +493,13 @@ impl Bridges<'_> {
         }
         let before = self.tainted.get();
         self.active.borrow_mut().insert(c);
-        let v = Arc::new(self.compute(c));
+        let (v, reads) = self.model.logged_reads(|| Arc::new(self.compute(c)));
         self.active.borrow_mut().remove(&c);
         let tainted = self.tainted.get() != before;
         self.computed_tainted.borrow_mut().insert(c, tainted);
         if !tainted {
             if let Some(s) = self.shared() {
-                shared_put(&s.computed, c, &v);
+                shared_put(&s.computed, c, &v, reads);
             }
             self.computed_local.borrow_mut().insert(c, Arc::clone(&v));
         }
@@ -543,12 +549,15 @@ impl Bridges<'_> {
                 .store(true, std::sync::atomic::Ordering::Relaxed);
             return self.declared(c);
         }
-        let v = match self.shared().and_then(|s| shared_get(&s.members, c)) {
+        let v = match self
+            .shared()
+            .and_then(|s| shared_get(&s.members, self.model, c))
+        {
             Some(v) => v,
             None => {
                 let before = self.tainted.get();
-                let declared = self.declared(c);
-                let computed = self.computed(c);
+                let look = || (self.declared(c), self.computed(c));
+                let ((declared, computed), reads) = self.model.logged_reads(look);
                 let v = if computed.is_empty() {
                     declared
                 } else {
@@ -559,7 +568,7 @@ impl Bridges<'_> {
                 if self.tainted.get() == before
                     && let Some(s) = self.shared()
                 {
-                    shared_put(&s.members, c, &v);
+                    shared_put(&s.members, c, &v, reads);
                 }
                 v
             }
@@ -572,18 +581,19 @@ impl Bridges<'_> {
         if let Some(v) = self.graph.borrow().get(&c) {
             return Arc::clone(v);
         }
-        if let Some(v) = shared_get(&self.sources.bridges.graph, c) {
+        if let Some(v) = shared_get(&self.sources.bridges.graph, self.model, c) {
             self.graph.borrow_mut().insert(c, Arc::clone(&v));
             return v;
         }
-        let Ok(info) = self.model.complete(c) else {
+        let (info, reads) = self.model.logged_reads(|| self.model.complete(c));
+        let Ok(info) = info else {
             return Arc::new((None, Vec::new()));
         };
         let v = Arc::new((
             info.superclass_id(),
             info.interfaces.iter().filter_map(Type::class_id).collect(),
         ));
-        shared_put(&self.sources.bridges.graph, c, &v);
+        shared_put(&self.sources.bridges.graph, c, &v, reads);
         self.graph.borrow_mut().insert(c, Arc::clone(&v));
         v
     }

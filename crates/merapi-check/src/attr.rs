@@ -4385,7 +4385,7 @@ pub fn attribute_with<'a>(
                     let FieldSource { declarator, .. } = header.fields[fi];
                     let finfo = &info.fields[fi];
                     let d = f.declarators().nth(declarator);
-                    let constant = crate::body::field_constant(&cx, fi);
+                    let constant = crate::body::declared_constant(&cx, fi);
                     let init = d.as_ref().and_then(|d| d.initializer());
                     let is_static = finfo.flags.contains(Flags::STATIC);
                     let name_tok = d

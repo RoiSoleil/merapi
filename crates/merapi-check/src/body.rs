@@ -19,6 +19,10 @@ fn constant_candidate(finfo: &merapi_model::FieldInfo, syms: &crate::types::Symt
     finfo.flags.contains(Flags::FINAL) && (finfo.ty.is_primitive() || syms.is_string(&finfo.ty))
 }
 
+fn evaluated(model: &Model, sources: &Sources, key: (usize, usize)) -> bool {
+    !model.completion_reads_tracked() || sources.constant_reads.get(model, &key).is_some()
+}
+
 pub fn source_field_constant(
     model: &Model,
     sources: &Sources,
@@ -32,6 +36,7 @@ pub fn source_field_constant(
     if let Some(v) = sources
         .field_constant_cell(index, field)
         .and_then(|cell| cell.get())
+        && evaluated(model, sources, (index, field))
     {
         return v.clone();
     }
@@ -45,15 +50,27 @@ pub fn source_field_constant(
 }
 
 pub fn field_constant(cx: &ClassCx<'_>, field: usize) -> Option<Const> {
+    let _frozen = merapi_model::ReadUnit::frozen();
+    constant_at(cx, field, false)
+}
+
+pub fn declared_constant(cx: &ClassCx<'_>, field: usize) -> Option<Const> {
+    constant_at(cx, field, cx.model.completion_reads_tracked())
+}
+
+fn constant_at(cx: &ClassCx<'_>, field: usize, afresh: bool) -> Option<Const> {
     let finfo = cx.info.fields.get(field)?;
     if !constant_candidate(finfo, cx.syms) {
         return None;
     }
     let cell = cx.sources.field_constant_cell(cx.index, field)?;
-    if let Some(v) = cell.get() {
+    let key = (cx.index, field);
+    if let Some(v) = cell.get()
+        && !afresh
+        && evaluated(cx.model, cx.sources, key)
+    {
         return v.clone();
     }
-    let key = (cx.index, field);
     if EVALUATING.with(|e| e.borrow().contains(&key)) {
         return None;
     }
@@ -67,11 +84,18 @@ pub fn field_constant(cx: &ClassCx<'_>, field: usize) -> Option<Const> {
             _ => None,
         })
         .and_then(|d| d.initializer());
-    let value = init.and_then(|init| {
+    let evaluate = |init: ast::Expr| {
         let mut attr = Attr::new(cx, finfo.flags.contains(Flags::STATIC));
         attr.constant_only = true;
         let e = attr.initializer(&init, &finfo.ty);
         e.constant
+    };
+    let value = init.and_then(|init| {
+        let (value, reads) = cx.model.logged_reads(|| evaluate(init));
+        if reads.is_some() {
+            cx.sources.constant_reads.insert(key, (), reads);
+        }
+        value
     });
     EVALUATING.with(|e| {
         let mut e = e.borrow_mut();
