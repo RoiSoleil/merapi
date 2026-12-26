@@ -1050,6 +1050,7 @@ errors/mref-static-kind
 errors/mref-unchecked-erased-return
 errors/mref-unchecked-lint
 errors/mref-unchecked-lint-arity
+errors/mref-unchecked-lint-candidates
 errors/mref-unchecked-lint-verbose
 errors/multi-class-order
 errors/multiple-case-patterns-source-21
