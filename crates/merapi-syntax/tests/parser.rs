@@ -934,6 +934,18 @@ fn deep_nesting_does_not_overflow() {
 }
 
 #[test]
+fn an_annotation_type_in_an_expression_ends_the_parsing() {
+    for value in [
+        "@interface",
+        "@A @interface",
+        "1 + @interface",
+        "@A T.@interface",
+    ] {
+        assert!(parse(&format!("class K {{ int a = {value}; }}")).has_errors());
+    }
+}
+
+#[test]
 fn indented_blank_lines_detach_comments() {
     for sep in ["\n  \n  ", "\r\n  \r\n  ", "\r  \r  "] {
         let text = format!(

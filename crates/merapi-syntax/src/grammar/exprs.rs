@@ -909,7 +909,8 @@ fn annotated_twice(p: &Parser<'_>) -> bool {
     if p.ecj || p.errs_since(28) {
         return false;
     }
-    let mut n = skip_annotations(p, 0);
+    let first = skip_annotations(p, 0);
+    let mut n = first;
     while p.nth_at(n, IDENT) {
         n += 1;
         if p.nth_at(n, LT) {
@@ -923,7 +924,7 @@ fn annotated_twice(p: &Parser<'_>) -> bool {
         }
         n += 1;
     }
-    p.nth_at(n, AT)
+    n > first && p.nth_at(n, AT)
 }
 
 fn annotated_class_literal(p: &Parser<'_>) -> bool {
