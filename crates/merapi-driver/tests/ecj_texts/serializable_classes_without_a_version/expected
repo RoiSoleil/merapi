@@ -1,0 +1,23 @@
+true
+----------
+1. WARNING in A.java (at line 24)
+	class ReplacedWithoutException implements Serializable {
+	      ^^^^^^^^^^^^^^^^^^^^^^^^
+The serializable class ReplacedWithoutException does not declare a static final serialVersionUID field of type long
+----------
+2. WARNING in A.java (at line 38)
+	class OtherExceptions implements Serializable {
+	      ^^^^^^^^^^^^^^^
+The serializable class OtherExceptions does not declare a static final serialVersionUID field of type long
+----------
+3. WARNING in A.java (at line 46)
+	class NotLong implements Serializable {
+	      ^^^^^^^
+The serializable class NotLong does not declare a static final serialVersionUID field of type long
+----------
+4. WARNING in A.java (at line 50)
+	class NotFinal implements Serializable {
+	      ^^^^^^^^
+The serializable class NotFinal does not declare a static final serialVersionUID field of type long
+----------
+4 problems (4 warnings)

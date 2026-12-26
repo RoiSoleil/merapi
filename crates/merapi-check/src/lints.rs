@@ -762,6 +762,46 @@ impl Attr<'_, '_> {
         }
     }
 
+    fn ecj_needs_serial_version(&self) -> bool {
+        use merapi_model::Flags;
+        let info = self.cx.info;
+        let model = self.model();
+        let named = |t: &Type, name: &str| {
+            t.class_id()
+                .is_some_and(|c| model.class_name(c).as_str() == name)
+        };
+        let method = |name: &str, param: Option<&str>| {
+            info.methods.iter().find(|m| {
+                m.name.as_str() == name
+                    && m.params.len() == usize::from(param.is_some())
+                    && param.is_none_or(|p| named(&m.params[0], p))
+            })
+        };
+        let throws_only = |m: &merapi_model::MethodInfo, name: &str| {
+            m.throws.len() == 1 && named(&m.throws[0], name)
+        };
+        let stream = |name: &str, param: &str| {
+            method(name, Some(param)).is_some_and(|m| {
+                m.flags == Flags::PRIVATE
+                    && matches!(m.ret, Type::Void)
+                    && throws_only(m, "java/io/IOException")
+            })
+        };
+        let replaced = method("writeReplace", None).is_some_and(|m| {
+            named(&m.ret, "java/lang/Object") && throws_only(m, "java/io/ObjectStreamException")
+        });
+        let declared = info.fields.iter().any(|f| {
+            f.name.as_str() == "serialVersionUID"
+                && f.flags.contains(Flags(Flags::STATIC.0 | Flags::FINAL.0))
+                && f.ty == Type::Primitive(merapi_model::PrimitiveType::Long)
+        });
+        !declared
+            && !replaced
+            && !self.serializable(&self.cx.this_type, "java/io/Externalizable")
+            && !(stream("writeObject", "java/io/ObjectOutputStream")
+                && stream("readObject", "java/io/ObjectInputStream"))
+    }
+
     fn lint_serial(
         &mut self,
         members: &[ast::Member],
@@ -803,12 +843,17 @@ impl Attr<'_, '_> {
         if !svuid_only {
             self.serial_ctor_access(at);
         }
-        if kind == SerialKind::Class
-            && !info
-                .fields
-                .iter()
-                .any(|f| f.name.as_str() == "serialVersionUID")
-        {
+        let missing = match self.cx.sources.options.ecj.active {
+            true => self.ecj_needs_serial_version(),
+            false => {
+                kind == SerialKind::Class
+                    && !info
+                        .fields
+                        .iter()
+                        .any(|f| f.name.as_str() == "serialVersionUID")
+            }
+        };
+        if missing {
             let (at, name) = if self.cx.sources.options.ecj.active {
                 match ast::TypeDecl::cast(node.clone()).and_then(|d| crate::enter::decl_name(&d)) {
                     Some(tok) => (
