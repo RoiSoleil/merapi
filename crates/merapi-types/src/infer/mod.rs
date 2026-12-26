@@ -741,6 +741,35 @@ impl InferenceContext {
         *vars = out;
     }
 
+    pub(crate) fn keep_reachable(&self, root: &Type) {
+        let mut vars = self.vars.borrow_mut();
+        if vars.len() < 2 {
+            return;
+        }
+        let mut reached: Vec<InferVar> = Vec::new();
+        let collect = |t: &Type, reached: &mut Vec<InferVar>| {
+            mentions(t, &mut |x| {
+                if let Type::Infer(v) = x
+                    && !reached.contains(v)
+                {
+                    reached.push(*v);
+                }
+                false
+            });
+        };
+        collect(root, &mut reached);
+        let mut next = 0;
+        while next < reached.len() {
+            if let Some(d) = vars.iter().find(|d| d.var == reached[next]) {
+                for bound in d.bounds.iter().flat_map(|b| b.iter()) {
+                    collect(bound, &mut reached);
+                }
+            }
+            next += 1;
+        }
+        vars.retain(|d| d.inst.is_some() || reached.contains(&d.var));
+    }
+
     pub(crate) fn dup_to(&self, that: &InferenceContext, reverse_bounds: bool) {
         let mine = self.vars.borrow().clone();
         let mut theirs = that.vars.borrow_mut();

@@ -277,7 +277,9 @@ basic/nested-access-boxed
 basic/nested-access-release8
 basic/nested-call-eager-capture-once
 basic/nested-call-lambda-bound
+basic/nested-call-overloads
 basic/nested-call-parent-context
+basic/nested-call-reachable-variables
 basic/nested-generic
 basic/nested-lambdas
 basic/nested-local-anon
@@ -1051,7 +1053,10 @@ errors/names-and-throws
 errors/nested-attr
 errors/nested-call-captured-arg-bounds
 errors/nested-call-eager-capture-once
+errors/nested-call-implicit-lambda-overloads
 errors/nested-call-stuck-lambda
+errors/nested-call-unchecked-conversions
+errors/nested-call-waiting-arguments
 errors/nested-capture-in-arg
 errors/nested-capture-lambda
 errors/nested-class-location

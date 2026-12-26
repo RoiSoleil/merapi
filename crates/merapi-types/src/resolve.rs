@@ -317,6 +317,7 @@ struct DeferredNode<'d> {
     strict: bool,
     phase: Phase,
     stuck: Vec<InferVar>,
+    overload: bool,
     deps: Vec<InferVar>,
     call: Option<Rc<PartialCall<'d>>>,
 }
@@ -2199,7 +2200,7 @@ impl Types<'_> {
                         !phase.boxing(),
                         finish_ic,
                         &child_diag,
-                        warn,
+                        &mut Warner::new(),
                     )?;
                 }
             }
@@ -2220,7 +2221,7 @@ impl Types<'_> {
                         !phase.boxing(),
                         finish_ic,
                         &child_diag,
-                        warn,
+                        &mut Warner::new(),
                     )?;
                 }
             }
@@ -2268,7 +2269,7 @@ impl Types<'_> {
                 !inst.phase.boxing(),
                 finish_ic,
                 &child_diag,
-                warn,
+                &mut Warner::new(),
             )?;
         }
         Ok(())
@@ -2373,7 +2374,10 @@ impl Types<'_> {
                 n.stuck
                     .iter()
                     .all(|v| ic.owns(*v) && ic.instantiation(*v).is_some())
-                    && !(self.ecj && n.arg.stuck(&cx, &n.formal).overload)
+                    && match self.ecj {
+                        true => !n.arg.stuck(&cx, &n.formal).overload,
+                        false => mode != DeferredMode::Speculative || !n.overload,
+                    }
             });
         *nodes = rest;
         if self.ecj && mode == DeferredMode::Check {
@@ -2448,6 +2452,7 @@ impl Types<'_> {
         mode: DeferredMode,
         warn: &mut Warner,
     ) -> Result<bool, MethodCheckError> {
+        let mut handed = Warner::new();
         let mut progress = false;
         let mut i = 0;
         while i < nodes.len() {
@@ -2465,7 +2470,10 @@ impl Types<'_> {
                 ics: &ics,
                 strict: nodes[i].strict,
                 phase: nodes[i].phase,
-                warn,
+                warn: match nodes[i].call {
+                    Some(_) => &mut handed,
+                    None => &mut *warn,
+                },
                 mode,
             };
             if mode == DeferredMode::Partial && nodes[i].arg.stuck(&cx, &nodes[i].formal).overload {
@@ -2474,9 +2482,14 @@ impl Types<'_> {
             }
             let node = nodes.remove(i);
             let formal = ic.as_inst_type(self, &node.formal);
+            let later = match self.ecj {
+                true => Vec::new(),
+                false => nodes.split_off(i),
+            };
             let mut pending = PendingNodes(std::mem::take(nodes));
             let checked = node.arg.check(&mut cx, &formal, &mut pending);
             *nodes = pending.0;
+            nodes.extend(later);
             checked.map_err(|d| self.deferred_failure(ic, &node, d))?;
             progress = true;
         }
@@ -3043,6 +3056,7 @@ impl Types<'_> {
                         phase,
                         stuck: stuck.vars,
                         deps: stuck.deps,
+                        overload: stuck.overload,
                         call: None,
                     });
                 } else {
@@ -3198,32 +3212,51 @@ impl Types<'_> {
         };
         let mut mt = partial.mt.clone();
         let mut pending = partial.nodes.clone();
+        let returns_var = matches!(&mt.ret, Type::Infer(v) if nested.owns(*v));
+        let isolated = !self.ecj;
+        let mut own = Warner::new();
+        own.keeps_bounds = warn.keeps_bounds;
+        let inner = match isolated {
+            true => &mut own,
+            false => &mut *warn,
+        };
         if !partial.unchecked && self.primitive_return_target(&ri, &mt.ret, &nested) {
-            self.complete_ready(&nested, &mut pending, mode, warn)
+            self.complete_ready(&nested, &mut pending, mode, inner)
                 .map_err(|e| e.into_detail(self))?;
             nested
-                .do_incorporation(self, warn)
+                .do_incorporation(self, inner)
                 .map_err(MethodCheckDetail::Inference)?;
         } else if !partial.unchecked
             && !pending.is_empty()
             && !(self.ecj && pending.iter().any(|n| !n.stuck.is_empty()))
-            && matches!(&mt.ret, Type::Infer(v) if nested.owns(*v))
+            && (isolated || returns_var)
         {
             match mode {
                 DeferredMode::Partial | DeferredMode::Check | DeferredMode::CheckEager => {
-                    self.complete_before_return(&nested, &mut pending, mode, warn)
+                    self.complete_before_return(&nested, &mut pending, mode, inner)
                 }
                 DeferredMode::Speculative | DeferredMode::Recovery => {
-                    self.complete_ready(&nested, &mut pending, mode, warn)
+                    self.complete_ready(&nested, &mut pending, mode, inner)
                 }
             }
             .map_err(|e| e.into_detail(self))?;
             nested
-                .do_incorporation(self, warn)
+                .do_incorporation(self, inner)
                 .map_err(MethodCheckDetail::Inference)?;
         }
-        if !partial.unchecked {
+        if isolated && mode == DeferredMode::Speculative && !pending.is_empty() {
+            if partial.unchecked {
+                self.complete_ready(&nested, &mut pending, mode, inner)
+                    .map_err(|e| e.into_detail(self))?;
+            }
+            pending.clear();
+        }
+        let mut unchecked = partial.unchecked || own.has_non_silent_unchecked();
+        if !unchecked {
             let should_propagate = self.should_propagate(&mt.ret, &ri, &nested);
+            if should_propagate && !self.ecj && mode == DeferredMode::Speculative {
+                nested.keep_reachable(&mt.ret);
+            }
             let new_ret = self
                 .generate_return_constraints(&ri, &mt, &nested, Some(&partial.captured_ret))
                 .map_err(MethodCheckDetail::Inference)?;
@@ -3256,7 +3289,14 @@ impl Types<'_> {
                 return Ok(rec);
             }
         }
-        complete_nested(self, &nested, pending, mode, warn).map_err(|e| e.into_detail(self))?;
+        let inner = match isolated {
+            true => &mut own,
+            false => &mut *warn,
+        };
+        complete_nested(self, &nested, pending, mode, inner).map_err(|e| e.into_detail(self))?;
+        unchecked |= own.has_non_silent_unchecked();
+        warn.incorporated |= own.incorporated;
+        warn.varargs |= own.varargs;
         let mut nw = Warner::new();
         nested
             .solve(self, &mut nw)
@@ -3271,7 +3311,7 @@ impl Types<'_> {
             }
         };
         let inferred_ret = apply(&mt.ret);
-        let ret = if partial.unchecked {
+        let ret = if unchecked {
             self.erasure(&inferred_ret)
         } else {
             inferred_ret.clone()
@@ -3291,7 +3331,7 @@ impl Types<'_> {
             throws: mt.throws.iter().map(&apply).collect(),
         };
         let mut method_type = inferred.clone();
-        if partial.unchecked {
+        if unchecked {
             method_type.ret = ret;
             method_type.throws = method_type.throws.iter().map(|t| self.erasure(t)).collect();
         }
@@ -3304,7 +3344,7 @@ impl Types<'_> {
                 .iter()
                 .map(|&v| nested.instantiation(v).unwrap_or(Type::Infer(v)))
                 .collect(),
-            unchecked: partial.unchecked,
+            unchecked,
             varargs: partial.varargs,
             poly_args: partial
                 .poly
