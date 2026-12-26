@@ -5017,6 +5017,9 @@ impl Attr<'_, '_> {
             } else {
                 types.display_list(&m.params)
             };
+            if types.syms.names {
+                params = types.method_params(c.method, &m.params, m.is_varargs());
+            }
             if m.is_varargs() && params.ends_with("[]") {
                 params.truncate(params.len() - 2);
                 params.push_str("...");

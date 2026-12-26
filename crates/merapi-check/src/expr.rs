@@ -3425,11 +3425,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                     && let Some(info) = cand.method.and_then(|m| self.model().method(m))
                 {
                     owner = self.types().class_symbol(cand.owner);
-                    let mut params = self.types().display_list(&info.params);
-                    if info.is_varargs() && params.ends_with("[]") {
-                        params.truncate(params.len() - 2);
-                        params.push_str("...");
-                    }
+                    let varargs = info.is_varargs();
+                    let params = self
+                        .types()
+                        .method_params(cand.method, &info.params, varargs);
                     let tvars = crate::check::type_params_prefix(self.types(), &info.type_params);
                     desc = format!("{tvars}{name}({params})");
                 }
@@ -10479,8 +10478,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         match info.filter(|_| !self.syms().ecj) {
             Some(m) => {
                 let tvars = crate::check::type_params_prefix(types, &m.type_params);
-                let params = types.display_list(&m.params);
-                let params = crate::types::method_args(params, m.is_varargs());
+                let params = types.method_params(cand.method, &m.params, m.is_varargs());
                 (format!("{tvars}{}", m.name), params)
             }
             None => (cand.name.to_string(), types.display_list(&cand.params)),

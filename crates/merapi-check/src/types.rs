@@ -796,6 +796,36 @@ impl<'a> Types<'a> {
             .join(",")
     }
 
+    pub(crate) fn method_params(
+        &self,
+        method: Option<merapi_model::MethodId>,
+        params: &[Type],
+        varargs: bool,
+    ) -> String {
+        let shown = method_args(self.display_list(params), varargs);
+        match method {
+            Some(m) if (21..27).contains(&self.syms.javac) => {
+                self.annotated_params(m, params, varargs)
+            }
+            _ => shown,
+        }
+    }
+
+    fn annotated_params(
+        &self,
+        m: merapi_model::MethodId,
+        params: &[Type],
+        varargs: bool,
+    ) -> String {
+        let shown = method_args(self.display_list(params), varargs);
+        if !self.syms.names || self.syms.javac < 21 {
+            return shown;
+        }
+        let mut out = String::new();
+        merapi_diag::names::mark_parameters(&mut out, m.class.index(), m.index, &shown);
+        out
+    }
+
     pub fn display_list_source(&self, types: &[Type]) -> String {
         types
             .iter()
@@ -1165,11 +1195,7 @@ impl merapi_diag::names::Resolve for Types<'_> {
                         if let Some(mi) = self.model.method(m) {
                             let tvars: Vec<Type> =
                                 mi.type_params.iter().map(|v| Type::TypeVar(*v)).collect();
-                            let mut params = self.display_list(&mi.params);
-                            if mi.is_varargs() && params.ends_with("[]") {
-                                params.truncate(params.len() - 2);
-                                params.push_str("...");
-                            }
+                            let params = self.annotated_params(m, &mi.params, mi.is_varargs());
                             let (kind, name) = if mi.is_constructor() {
                                 ("constructor", self.class_symbol(m.class))
                             } else {
@@ -1206,22 +1232,49 @@ impl merapi_diag::names::Resolve for Types<'_> {
 
 pub struct NameTable {
     model: std::sync::Arc<Model>,
-    syms: Symtab,
+    sources: std::sync::Arc<crate::enter::Sources>,
+    headers_done: std::sync::atomic::AtomicBool,
 }
 
 impl NameTable {
-    pub fn new(model: std::sync::Arc<Model>, syms: Symtab) -> NameTable {
-        NameTable { model, syms }
+    pub fn new(
+        model: std::sync::Arc<Model>,
+        sources: std::sync::Arc<crate::enter::Sources>,
+    ) -> NameTable {
+        NameTable {
+            model,
+            sources,
+            headers_done: std::sync::atomic::AtomicBool::new(false),
+        }
     }
 }
 
 impl merapi_diag::names::Resolve for NameTable {
+    fn finish_headers(&self) {
+        let done = &self.headers_done;
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
     fn class(&self, id: usize, form: merapi_diag::names::Form) -> (String, String) {
-        Types::new(&self.model, &self.syms).class(id, form)
+        Types::new(&self.model, &self.sources.syms).class(id, form)
     }
 
     fn type_var(&self, class: usize, index: u32, clause: bool) -> merapi_diag::names::TypeVar {
-        Types::new(&self.model, &self.syms).type_var(class, index, clause)
+        let types = Types::new(&self.model, &self.sources.syms);
+        let mut var = types.type_var(class, index, clause);
+        let done = &self.headers_done;
+        if done.load(std::sync::atomic::Ordering::Relaxed)
+            && let Some([_, _, bounds]) = &mut var.clause
+            && let Some(shown) = crate::annotated::bounds(&types, &self.sources, class, index)
+        {
+            *bounds = shown;
+        }
+        var
+    }
+
+    fn parameters(&self, class: usize, method: u32) -> Option<String> {
+        let types = Types::new(&self.model, &self.sources.syms);
+        crate::annotated::parameters(&types, &self.sources, class, method)
     }
 }
 

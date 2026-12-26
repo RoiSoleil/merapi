@@ -144,6 +144,12 @@ impl Emitter {
         self.names = names;
     }
 
+    pub fn finish_headers(&self) {
+        if let Some(names) = &self.names {
+            names.finish_headers();
+        }
+    }
+
     fn render_names(&self, message: String, diagnostic: &Diagnostic, tail: &str) -> String {
         let Some(names) = self.names.as_deref() else {
             return message + tail;

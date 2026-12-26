@@ -1373,6 +1373,7 @@ errors/try-attr
 errors/twr-effectively-final
 errors/type-annotation-values-hide-locals
 errors/type-annotations-in-expressions
+errors/type-annotations-in-messages
 errors/type-annotations-on-outer-classes
 errors/type-annotations-on-package-names
 errors/type-import-on-demand-skips-inherited-types

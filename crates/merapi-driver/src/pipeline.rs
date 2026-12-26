@@ -1965,7 +1965,7 @@ fn attempt(
         sources_db.set_dangling(std::mem::take(&mut dangling_lints));
         if sources_db.syms.names {
             reporter.emitter.resolve_names(Some(std::sync::Arc::new(
-                merapi_check::types::NameTable::new(model.clone(), sources_db.syms.clone()),
+                merapi_check::types::NameTable::new(model.clone(), sources_db.clone()),
             )));
         }
         reporter.set_decls(
@@ -2394,6 +2394,7 @@ fn attempt(
         for (_, a) in &attributed {
             reporter.emit(&a.annotate_diagnostics);
         }
+        reporter.emitter.finish_headers();
         for (_, a) in &attributed {
             reporter.emit(&a.validate_diagnostics);
         }

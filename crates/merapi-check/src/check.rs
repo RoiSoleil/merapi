@@ -325,11 +325,10 @@ impl<'a> ClassCx<'a> {
 
     fn method_desc(&self, m: &Meth<'_>) -> String {
         let tvars = type_params_prefix(&self.types, &m.info.type_params);
-        let mut params = self.types.display_list(&m.info.params);
-        if m.info.is_varargs() && params.ends_with("[]") {
-            params.truncate(params.len() - 2);
-            params.push_str("...");
-        }
+        let varargs = m.info.is_varargs();
+        let params = self
+            .types
+            .method_params(Some(m.id()), &m.info.params, varargs);
         let ret = self.types.hidden(std::slice::from_ref(&m.info.ret));
         if m.info.is_constructor() {
             format!("{tvars}{}({params}){ret}", self.types.class_symbol(m.owner))

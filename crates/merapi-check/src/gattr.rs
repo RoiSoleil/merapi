@@ -112,7 +112,16 @@ impl Attr<'_, '_> {
 
     pub fn method_desc(&self, cand: &Cand) -> (String, Vec<Type>) {
         let (tvars, params) = self.declared_signature(cand);
-        let declared = self.types().display_list(&params);
+        let own = cand.method.filter(|m| {
+            let info = self.model().method(*m);
+            info.is_some_and(|i| i.params[..] == params[..])
+        });
+        let varargs = !self.syms().ecj
+            && cand
+                .method
+                .and_then(|m| self.model().method(m))
+                .is_some_and(|i| i.is_varargs());
+        let declared = self.types().method_params(own, &params, varargs);
         let name = if cand.name.as_str() == "<init>" {
             self.types().class_symbol(cand.owner)
         } else {
@@ -161,7 +170,14 @@ impl Attr<'_, '_> {
         } else {
             self.types().display_list(&params)
         };
-        let shown = crate::types::method_args(shown, cand.varargs);
+        let own = cand.method.filter(|m| {
+            let info = self.model().method(*m);
+            info.is_some_and(|i| i.params[..] == params[..])
+        });
+        let shown = match own {
+            Some(_) => self.types().method_params(own, &params, cand.varargs),
+            None => crate::types::method_args(shown, cand.varargs),
+        };
         let ret = match cand.name.as_str() {
             "<init>" => String::new(),
             _ => self.types().hidden(std::slice::from_ref(&cand.ret)),

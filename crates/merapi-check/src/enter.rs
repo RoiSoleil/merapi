@@ -9934,6 +9934,14 @@ impl TypeScope<'_> {
                 .contains(&Symbol::intern(name))
     }
 
+    pub(crate) fn names_type_var(&self, ct: &ast::ClassType) -> bool {
+        let Some(name) = ct.name().filter(|_| ct.qualifier().is_none()) else {
+            return false;
+        };
+        let found = self.lookup_type_in_scope(&ast::token_name(&name), ct.syntax());
+        matches!(found, Lookup::TypeVar(..))
+    }
+
     pub fn resolve_dotted(&self, segments: &[String], node: &SyntaxNode) -> Option<ClassId> {
         let first = segments.first()?;
         let (mut current, next) = match self.lookup_type(first, node) {

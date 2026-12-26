@@ -39,6 +39,12 @@ pub struct TypeVar {
 pub trait Resolve {
     fn class(&self, id: usize, form: Form) -> (String, String);
     fn type_var(&self, class: usize, index: u32, clause: bool) -> TypeVar;
+
+    fn finish_headers(&self) {}
+
+    fn parameters(&self, _class: usize, _method: u32) -> Option<String> {
+        None
+    }
 }
 
 pub fn mark_class(out: &mut String, id: usize, form: Form) {
@@ -61,6 +67,19 @@ pub fn mark_unattributed_type_var(out: &mut String, class: usize, index: u32) {
     let at = out.len() + OPEN.len_utf8();
     mark_type_var(out, class, index);
     out.replace_range(at..=at, "E");
+}
+
+pub fn unattribute(text: &str, class: usize) -> String {
+    let marked = |tag: char| format!("{OPEN}{tag}{class}.");
+    text.replace(&marked('V'), &marked('E'))
+}
+
+pub fn mark_parameters(out: &mut String, class: usize, method: u32, params: &str) {
+    out.push(OPEN);
+    out.push_str(&format!("P{class}.{method}"));
+    out.push(PART);
+    out.push_str(params);
+    out.push(CLOSE);
 }
 
 pub fn open_hidden(out: &mut String) {
@@ -175,6 +194,18 @@ impl Parser<'_, '_> {
         let body = &self.text[self.at..];
         let end = body.find([OPEN, CLOSE, PART]).unwrap_or(body.len());
         let id = &body[..end];
+        if tag == 'P' && body[end..].starts_with(PART) {
+            self.at += end + PART.len_utf8();
+            let params = self.seq();
+            self.close();
+            let (class, method) = id.split_once('.')?;
+            let method = (class.parse().ok()?, method.parse().ok()?);
+            let shown = self.resolve.and_then(|r| r.parameters(method.0, method.1));
+            return Some(Node::Seq(match shown {
+                Some(text) => parse(&text, self.resolve),
+                None => params,
+            }));
+        }
         if !body[end..].starts_with(CLOSE) {
             return Some(Node::Text(self.text[start..self.at].to_string()));
         }
