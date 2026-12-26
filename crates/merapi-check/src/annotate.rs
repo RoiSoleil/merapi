@@ -2562,6 +2562,13 @@ impl Attr<'_, '_> {
         }
     }
 
+    pub(crate) fn flush_type_annotations(&mut self, at: usize) {
+        if !self.syms().ecj {
+            let flushed = DEFERRED.with(|d| std::mem::take(&mut *d.borrow_mut()));
+            self.diags.splice(at..at, flushed);
+        }
+    }
+
     pub(crate) fn defer_type_annotation_diags(&mut self, mark: usize) {
         let moved: Vec<Diagnostic> = self.diags.drain(mark..).collect();
         DEFERRED.with(|d| d.borrow_mut().extend(moved));
@@ -3007,8 +3014,13 @@ pub(crate) fn take_deferred() -> Vec<Diagnostic> {
     out
 }
 
-pub(crate) fn restore_deferred(saved: Vec<Diagnostic>) {
-    DEFERRED.with(|d| *d.borrow_mut() = saved);
+pub(crate) fn suspend_deferred() -> [Vec<Diagnostic>; 2] {
+    [&DEFERRED, &LATE].map(|queue| queue.with(|d| std::mem::take(&mut *d.borrow_mut())))
+}
+
+pub(crate) fn restore_deferred([deferred, late]: [Vec<Diagnostic>; 2]) {
+    DEFERRED.with(|d| *d.borrow_mut() = deferred);
+    LATE.with(|d| *d.borrow_mut() = late);
 }
 
 pub(crate) type Queues = [Vec<Diagnostic>; 3];

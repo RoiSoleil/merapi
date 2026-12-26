@@ -2224,9 +2224,7 @@ impl Attr<'_, '_> {
                                 let name_at = Span::new(self.cx.file, tok.text_range());
                                 self.ecj_static_field(f.class, &e.ty, false, &name, name_at);
                             }
-                            if is_static && site_ok && !ecj {
-                                self.lint_static_select("variable", f.class, at);
-                            }
+                            let selected = self.diags.len();
                             let whole_at = crate::enter::span(
                                 self.cx.file,
                                 site_node.text_range().start(),
@@ -2254,8 +2252,18 @@ impl Attr<'_, '_> {
                                         .is_some_and(|i| self.field_constant(f, &i.ty).is_some());
                                 self.check_field_init(f, constant, false, tok, pos, at);
                             }
-                            if is_static && !site_ok && !ecj {
+                            if is_static && !ecj {
+                                let after = self.diags.len();
                                 self.lint_static_select("variable", f.class, at);
+                                let found = &self.diags[selected..after];
+                                let is_error = |d: &merapi_diag::Diagnostic| {
+                                    d.severity == merapi_diag::Severity::Error
+                                };
+                                if site_ok && self.diags.len() > after {
+                                    let kept = found.iter().rposition(is_error);
+                                    let to = selected + kept.map_or(0, |i| i + 1);
+                                    self.diags[to..].rotate_right(1);
+                                }
                             }
                             if <ast::ThisExpr as ast::AstNode>::cast(site_node.clone())
                                 .is_some_and(|t| t.qualifier().is_some())

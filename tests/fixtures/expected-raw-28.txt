@@ -756,6 +756,7 @@ errors/binary-name-missing-outer
 errors/binary-name-nested-access
 errors/binary-name-protected-access
 errors/binding-scope-dead-break
+errors/body-type-annotation-order
 errors/boxed-case-constant
 errors/candidate-lists
 errors/candidate-scope-order

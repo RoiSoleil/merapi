@@ -3480,7 +3480,7 @@ pub fn attribute_with<'a>(
             )),
         );
     }
-    let outer_deferred = crate::annotate::take_deferred();
+    let outer_deferred = crate::annotate::suspend_deferred();
     let (annotations, anno_diags) = crate::annotate::class_annotations(&cx);
     let local = matches!(
         sources.classes()[index].kind,
@@ -3902,6 +3902,7 @@ pub fn attribute_with<'a>(
                         attr.suppress |=
                             crate::lint::decl_suppressions(f.syntax(), f.modifiers().as_ref());
                         let value = attr.initializer(init, &finfo.ty);
+                        attr.flush_type_annotations(0);
                         diagnostics.extend(attr.diags);
                         constant_inits.push((field_pos, value));
                     }
@@ -3918,6 +3919,7 @@ pub fn attribute_with<'a>(
                             crate::lint::decl_suppressions(f.syntax(), f.modifiers().as_ref());
                         let snapshot = attr.find_begin();
                         let value = attr.initializer(&init, &finfo.ty);
+                        attr.flush_type_annotations(0);
                         if let Some(d) = &d {
                             attr.find_end(snapshot, d.syntax());
                         }
@@ -4026,6 +4028,7 @@ pub fn attribute_with<'a>(
                     Some(b) => attr.block(&b),
                     None => Block::default(),
                 };
+                attr.flush_type_annotations(0);
                 diagnostics.extend(attr.diags);
                 init_order.push(InitEntry {
                     is_static,
@@ -4070,6 +4073,7 @@ pub fn attribute_with<'a>(
     diagnostics.extend(functional_errors);
     diagnostics.extend(crate::lints::class_lints(
         &cx,
+        &|name| crate::lints::first_reference(cx.class, name, &methods, &initializers),
         members,
         decl_pos,
         &class_node,

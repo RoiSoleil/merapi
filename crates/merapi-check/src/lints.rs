@@ -474,8 +474,65 @@ pub(crate) fn autocloseable_class(
     attr.diags
 }
 
+type FirstReference<'a> = &'a dyn Fn(Symbol) -> Option<merapi_span::TextSize>;
+
+pub(crate) fn first_reference(
+    class: ClassId,
+    name: Symbol,
+    methods: &[crate::ir::MethodUnit],
+    initializers: &[crate::ir::Initializer],
+) -> Option<merapi_span::TextSize> {
+    use crate::ir::{Expr, ExprKind, Initializer, Stmt};
+    struct Scan {
+        class: ClassId,
+        name: Symbol,
+        first: Option<merapi_span::TextSize>,
+    }
+    impl Scan {
+        fn expr(&mut self, e: &Expr) {
+            match &e.kind {
+                ExprKind::Field { field, .. }
+                    if field.name == self.name && field.owner == self.class =>
+                {
+                    self.first = Some(self.first.map_or(e.pos, |p| p.min(e.pos)));
+                }
+                ExprKind::Lambda(l) => self.stmts(&l.body.stmts),
+                _ => {}
+            }
+            e.for_each_child(&mut |c| self.expr(c));
+        }
+
+        fn stmts(&mut self, all: &[Stmt]) {
+            for s in all {
+                s.visit_parts(&mut |part| match part {
+                    crate::walk::Part::Expr(e) => self.expr(e),
+                    crate::walk::Part::Stmt(s) => self.stmts(std::slice::from_ref(s)),
+                });
+            }
+        }
+    }
+    let mut scan = Scan {
+        class,
+        name,
+        first: None,
+    };
+    for m in methods {
+        if let Some(body) = &m.body {
+            scan.stmts(&body.stmts);
+        }
+    }
+    for i in initializers {
+        match i {
+            Initializer::Field { value, .. } => scan.expr(value),
+            Initializer::Block { body, .. } => scan.stmts(&body.stmts),
+        }
+    }
+    scan.first
+}
+
 pub(crate) fn class_lints(
     cx: &crate::attr::ClassCx<'_>,
+    first_reference: FirstReference<'_>,
     members: &[ast::Member],
     decl_pos: merapi_span::TextSize,
     class_node: &SyntaxNode,
@@ -483,7 +540,7 @@ pub(crate) fn class_lints(
     let mut attr = Attr::new(cx, false);
     let at = attr.span_at(decl_pos, class_node);
     if cx.sources.options.lints & crate::lint::category_bit("serial") != 0 {
-        attr.lint_serial(members, at, class_node);
+        attr.lint_serial(members, at, class_node, first_reference);
     }
     attr.diags
 }
@@ -684,7 +741,13 @@ impl Attr<'_, '_> {
         }
     }
 
-    fn lint_serial(&mut self, members: &[ast::Member], at: Span, node: &SyntaxNode) {
+    fn lint_serial(
+        &mut self,
+        members: &[ast::Member],
+        at: Span,
+        node: &SyntaxNode,
+        first_reference: FirstReference<'_>,
+    ) {
         use merapi_model::Flags;
         let info = self.cx.info;
         let anonymous =
@@ -785,11 +848,19 @@ impl Attr<'_, '_> {
                 .find(|(n, _)| n == f.name.as_str())
                 .map(|(_, p)| *p)
                 .unwrap_or(at.range.start());
-            let fat = self.span_at(pos, node);
+            let field_span = |this: &Self| match first_reference(f.name) {
+                Some(p) if p < pos && !this.syms().ecj => this.span_at(p, node),
+                _ => this.span_at(pos, node),
+            };
             if !spf && !f.flags.contains(Flags::TRANSIENT) && !f.flags.contains(Flags::STATIC) {
                 let ty = f.ty.clone();
                 if !ty.is_primitive() && !self.serializable(&ty, "java/io/Serializable") {
-                    self.warn("serial", lm::NON_SERIALIZABLE_INSTANCE_FIELD, fat, &[]);
+                    self.warn(
+                        "serial",
+                        lm::NON_SERIALIZABLE_INSTANCE_FIELD,
+                        field_span(self),
+                        &[],
+                    );
                 } else if let Type::Array(_) = ty {
                     let mut element = ty.clone();
                     while let Type::Array(e) = element {
@@ -802,31 +873,31 @@ impl Attr<'_, '_> {
                         self.warn(
                             "serial",
                             lm::NON_SERIALIZABLE_INSTANCE_FIELD_ARRAY,
-                            fat,
+                            field_span(self),
                             &[shown],
                         );
                     }
                 }
             }
             match f.name.as_str() {
-                "serialVersionUID" => self.serial_svuid(fi, fat),
+                "serialVersionUID" => self.serial_svuid(fi, field_span(self)),
                 "serialPersistentFields" => {
                     let wanted = Flags::PRIVATE.0 | Flags::STATIC.0 | Flags::FINAL.0;
                     if f.flags.0 & wanted != wanted {
-                        self.warn("serial", lm::IMPROPER_SPF, fat, &[]);
+                        self.warn("serial", lm::IMPROPER_SPF, field_span(self), &[]);
                     }
                     let osf = self
                         .model()
                         .find("java/io/ObjectStreamField")
                         .map(|c| Type::Array(std::sync::Arc::new(Type::class(c))));
                     if osf.is_none_or(|t| !self.types().is_same_type(&f.ty, &t)) {
-                        self.warn("serial", lm::OSF_ARRAY_SPF, fat, &[]);
+                        self.warn("serial", lm::OSF_ARRAY_SPF, field_span(self), &[]);
                     }
                     if externalizable {
                         self.warn(
                             "serial",
                             lm::INEFFECTUAL_SERIAL_FIELD_EXTERNALIZABLE,
-                            fat,
+                            field_span(self),
                             &[],
                         );
                     }

@@ -495,6 +495,7 @@ pub fn method_with<'a>(
     }
     let mut kind = MethodKind::Method;
     let body_pos = body_node.as_ref().map_or(pos, |b| start(b.syntax()));
+    let body_at = attr.diags.len();
     let body = body_node.map(|b| {
         if !is_ctor {
             return attr.block(&b);
@@ -640,6 +641,7 @@ pub fn method_with<'a>(
             end,
         }
     });
+    attr.flush_type_annotations(body_at);
     if is_ctor && body.is_none() {
         kind = MethodKind::Constructor {
             calls_this: false,
