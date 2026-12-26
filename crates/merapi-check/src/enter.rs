@@ -4828,6 +4828,13 @@ impl Sources {
                 .is_some_and(|cycles| cycles.javac_erroneous_refs.contains(&(index, start)))
     }
 
+    fn duplicate_type_param_key(&self) -> merapi_diag::MessageKey {
+        match self.options.ecj.active {
+            true => crate::ecj_messages::DUPLICATE_TYPE_PARAMETER,
+            false => messages::ALREADY_DEFINED_METHOD,
+        }
+    }
+
     fn compute_supers(&self, model: &Model, index: usize) -> Supers {
         let class = &self.classes()[index];
         if class.kind == NestKind::Anonymous {
@@ -4848,7 +4855,7 @@ impl Sources {
         if let Some(tps) = self.decl_type_params(index) {
             for tok in duplicate_type_params(&tps) {
                 diagnostics.push(
-                    Diagnostic::error(messages::ALREADY_DEFINED_METHOD)
+                    Diagnostic::error(self.duplicate_type_param_key())
                         .arg("type variable")
                         .arg(ast::token_name(&tok).to_string())
                         .arg(match self.decl(index) {
@@ -6115,7 +6122,7 @@ impl Sources {
                         if let Some(tps) = m.type_parameters() {
                             for tok in duplicate_type_params(&tps) {
                                 diagnostics.push(
-                                    Diagnostic::error(messages::ALREADY_DEFINED_METHOD)
+                                    Diagnostic::error(self.duplicate_type_param_key())
                                         .arg("type variable")
                                         .arg(ast::token_name(&tok).to_string())
                                         .arg("method")
@@ -6258,6 +6265,16 @@ impl Sources {
                         }
                         let mut cscope = scope.clone();
                         let tv_mark = type_vars.len();
+                        if let Some(tps) = c.type_parameters().filter(|_| self.options.ecj.active) {
+                            for tok in duplicate_type_params(&tps) {
+                                diagnostics.push(
+                                    Diagnostic::error(self.duplicate_type_param_key())
+                                        .arg("type variable")
+                                        .arg(ast::token_name(&tok).to_string())
+                                        .at(token_span(file.file, &tok)),
+                                );
+                            }
+                        }
                         let ctype_params = match c.type_parameters() {
                             Some(tps) => self.declare_type_params(
                                 &mut cscope,

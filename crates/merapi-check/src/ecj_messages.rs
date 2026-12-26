@@ -266,6 +266,7 @@ pub const ENUM_SPECIAL_METHOD: MessageKey = ecj(
     "W4593",
     "The enum {2} already defines the method {0}({1}) implicitly",
 );
+pub const DUPLICATE_TYPE_PARAMETER: MessageKey = ecj("W4696", "Duplicate type parameter {1}");
 pub const DUPLICATE_METHOD: MessageKey = ecj("W4590", "Duplicate method {0}({1}) in type {2}");
 pub const DUPLICATE_METHOD_ERASURE: MessageKey = ecj(
     "W4591",

@@ -1,0 +1,18 @@
+false
+----------
+1. ERROR in Rg.java (at line 1)
+	class Rg<A, A> {
+	            ^
+Duplicate type parameter A
+----------
+2. ERROR in Rg.java (at line 2)
+	<T, T> void m(T t) { }
+	    ^
+Duplicate type parameter T
+----------
+3. ERROR in Rg.java (at line 3)
+	<B, C, B> Rg(int i) { }
+	       ^
+Duplicate type parameter B
+----------
+3 problems (3 errors)
