@@ -1044,10 +1044,20 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     fn ecj_annotation_superinterfaces(&mut self, nodes: &[ast::Type]) {
         let interfaces = &self.cx.info.interfaces;
+        let mut found: Vec<Type> = interfaces.to_vec();
         if interfaces.len() != nodes.len() {
-            return;
+            let resolved = nodes
+                .iter()
+                .map(|n| self.scope.resolve_type(n, &mut Vec::new()));
+            found = resolved.collect();
+            for i in 0..found.len() {
+                let known = |t: &Type| t.class_id() == found[i].class_id();
+                if !interfaces.iter().any(known) || found[..i].iter().any(known) {
+                    found[i] = Type::Error;
+                }
+            }
         }
-        for (ty, node) in interfaces.iter().zip(nodes) {
+        for (ty, node) in found.iter().zip(nodes) {
             let class = ty.class_id().and_then(|c| self.model().complete(c).ok());
             if class.is_some_and(|c| c.flags.contains(Flags::ANNOTATION)) {
                 let at = Span::new(self.cx.file, crate::unused::trimmed_range(node.syntax()));

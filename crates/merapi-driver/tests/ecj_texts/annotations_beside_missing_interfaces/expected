@@ -1,0 +1,103 @@
+false
+----------
+1. ERROR in A.java (at line 4)
+	abstract class A implements Undefd, Q { }
+	                            ^^^^^^
+Undefd cannot be resolved to a type
+----------
+2. WARNING in A.java (at line 4)
+	abstract class A implements Undefd, Q { }
+	                                    ^
+The annotation type Q should not be used as a superinterface for A
+----------
+3. WARNING in A.java (at line 5)
+	abstract class B implements Q, Undefd { }
+	                            ^
+The annotation type Q should not be used as a superinterface for B
+----------
+4. ERROR in A.java (at line 5)
+	abstract class B implements Q, Undefd { }
+	                               ^^^^^^
+Undefd cannot be resolved to a type
+----------
+5. ERROR in A.java (at line 6)
+	interface C extends Undefd, Runnable, Q { }
+	                    ^^^^^^
+Undefd cannot be resolved to a type
+----------
+6. WARNING in A.java (at line 6)
+	interface C extends Undefd, Runnable, Q { }
+	                                      ^
+The annotation type Q should not be used as a superinterface for C
+----------
+7. ERROR in A.java (at line 7)
+	enum D implements Undefd, Q { A; }
+	     ^
+The type D must implement the inherited abstract method Annotation.annotationType()
+----------
+8. ERROR in A.java (at line 7)
+	enum D implements Undefd, Q { A; }
+	                  ^^^^^^
+Undefd cannot be resolved to a type
+----------
+9. WARNING in A.java (at line 7)
+	enum D implements Undefd, Q { A; }
+	                          ^
+The annotation type Q should not be used as a superinterface for D
+----------
+10. ERROR in A.java (at line 8)
+	record F() implements Undefd<String>, Q { }
+	       ^
+The type F must implement the inherited abstract method Annotation.annotationType()
+----------
+11. ERROR in A.java (at line 8)
+	record F() implements Undefd<String>, Q { }
+	                      ^^^^^^
+Undefd cannot be resolved to a type
+----------
+12. WARNING in A.java (at line 8)
+	record F() implements Undefd<String>, Q { }
+	                                      ^
+The annotation type Q should not be used as a superinterface for F
+----------
+13. ERROR in A.java (at line 9)
+	class G { void m() { abstract class Z implements a.Undefd, Q { } } }
+	                                                 ^
+a cannot be resolved to a type
+----------
+14. WARNING in A.java (at line 9)
+	class G { void m() { abstract class Z implements a.Undefd, Q { } } }
+	                                                           ^
+The annotation type Q should not be used as a superinterface for Z
+----------
+15. ERROR in A.java (at line 10)
+	abstract class H implements String, Q { }
+	                            ^^^^^^
+The type String cannot be a superinterface of H; a superinterface must be an interface
+----------
+16. WARNING in A.java (at line 10)
+	abstract class H implements String, Q { }
+	                                    ^
+The annotation type Q should not be used as a superinterface for H
+----------
+17. ERROR in A.java (at line 11)
+	abstract class I implements Map.Undefd, List<Undefd>, Q { }
+	                            ^^^^^^^^^^
+Map.Undefd cannot be resolved to a type
+----------
+18. ERROR in A.java (at line 11)
+	abstract class I implements Map.Undefd, List<Undefd>, Q { }
+	                                             ^^^^^^
+Undefd cannot be resolved to a type
+----------
+19. WARNING in A.java (at line 11)
+	abstract class I implements Map.Undefd, List<Undefd>, Q { }
+	                                                      ^
+The annotation type Q should not be used as a superinterface for I
+----------
+20. ERROR in A.java (at line 12)
+	abstract class J implements Runnable, Undefd { }
+	                                      ^^^^^^
+Undefd cannot be resolved to a type
+----------
+20 problems (12 errors, 8 warnings)
