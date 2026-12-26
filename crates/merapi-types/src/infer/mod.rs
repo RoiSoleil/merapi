@@ -1119,6 +1119,7 @@ impl InferenceContext {
         if uppers.len() < 2 || types.is_object_type(t) {
             return Ok(());
         }
+        types.walk_hierarchies(&uppers);
         let mut closure: Vec<Type> = Vec::new();
         for u in uppers.iter() {
             closure = types.insert_with(&closure, u, &|a, b| types.is_same_type(a, b));
@@ -1154,7 +1155,7 @@ impl InferenceContext {
         t: &Type,
         s: &Type,
     ) -> Vec<(Type, Type)> {
-        let lub = types.lub(&[t.clone(), s.clone()]);
+        let lub = types.inferred_lub(&[t.clone(), s.clone()]);
         if matches!(lub, Type::Error | Type::Null) {
             return Vec::new();
         }
@@ -1296,7 +1297,7 @@ impl InferenceContext {
                 let t = if lo.len() == 1 {
                     lo[0].clone()
                 } else {
-                    types.lub(&lo)
+                    types.inferred_lub(&lo)
                 };
                 if t.is_primitive() || matches!(t, Type::Error) {
                     Err(InferenceError::NoUniqueMinimalInstance {

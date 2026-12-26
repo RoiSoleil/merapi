@@ -18,6 +18,7 @@ pub use functional::{FunctionalError, FunctionalInstError};
 pub use infer::{
     BoundKind, InferenceContext, InferenceError, VarKind, display_bound_list, display_var_list,
 };
+pub use lub::take_walked;
 pub use methods::MethodType;
 pub use resolve::{
     ArgCheck, ArgType, BadBranch, Candidate, CandidateOutcome, DeferredArg, DeferredMode,

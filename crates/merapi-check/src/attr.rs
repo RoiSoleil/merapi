@@ -3183,7 +3183,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         None
     }
 
-    fn members_missing(&self, class: ClassId) -> Option<ClassId> {
+    pub(crate) fn members_missing(&self, class: ClassId) -> Option<ClassId> {
         let sources = self.cx.sources;
         if sources.options.ecj.active
             || self.speculative

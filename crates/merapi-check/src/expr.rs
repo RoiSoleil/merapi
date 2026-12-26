@@ -2468,6 +2468,35 @@ impl<'a, 'c> Attr<'a, 'c> {
         })
     }
 
+    fn appended_missing(&self, operand: &Expr) -> Option<ClassId> {
+        if self.syms().ecj || !self.incomplete(&operand.ty) {
+            return None;
+        }
+        let exact = matches!(
+            operand.kind,
+            ExprKind::Local(_) | ExprKind::New { .. } | ExprKind::CheckCast(_)
+        );
+        match exact {
+            true => self.walks_missing(&operand.ty, &Type::Null),
+            false => None,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn walked_missing(&self) -> Option<ClassId> {
+        let walked = merapi_types::take_walked();
+        match walked.is_empty() {
+            true => None,
+            false => self.walked_missing_slow(&walked),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn walked_missing_slow(&self, walked: &[ClassId]) -> Option<ClassId> {
+        walked.iter().find_map(|&c| self.members_missing(c))
+    }
+
     #[cold]
     pub(crate) fn missing_result(&mut self, class: ClassId, at: Span) -> Expr {
         let d = crate::enter::missing_class_file(self.model(), class, at);
@@ -4123,6 +4152,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             (cand, phase, args, Some(arg_unchecked))
         };
+        if !ecj_active && let Some(class) = self.walked_missing() {
+            let at = match mc.receiver() {
+                Some(_) => at,
+                None => self.span_at(start(node), node),
+            };
+            return self.missing_result(class, at);
+        }
         if !ecj_active
             && cand.owner != self.cx.class
             && let Some(class) = self.missing_value_class(&cand.ret)
@@ -8300,6 +8336,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                         &cargs.types,
                     );
                 }
+                if !self.syms().ecj
+                    && let Some(class) = self.walked_missing()
+                {
+                    return (self.missing_result(class, at), created);
+                }
                 if !ecj_args_bail {
                     self.check_deprecated_cand(&cand, at);
                     if self.syms().ecj {
@@ -10319,6 +10360,10 @@ impl<'a, 'c> Attr<'a, 'c> {
             if self.syms().ecj {
                 self.ecj_char_array_operand(&lhs.ty, &rhs.ty, node);
             }
+            let missing = self.appended_missing(&lhs);
+            if let Some(class) = missing.or_else(|| self.appended_missing(&rhs)) {
+                return self.missing_result(class, at);
+            }
             return self.concat(lhs, rhs, pos, at);
         }
         let ln = self.numeric_of(&lhs.ty);
@@ -11620,6 +11665,12 @@ impl<'a, 'c> Attr<'a, 'c> {
         let value_ty = value.ty.clone();
         let value_constant = value.constant.clone();
         let value_at = self.span_of(r.syntax());
+        if syms.is_string(&ty)
+            && let Some(class) = self.appended_missing(&value)
+        {
+            let at = self.span_at(pos, node);
+            return self.missing_result(class, at);
+        }
         let string_target = syms.is_string(&ty)
             || (syms.is_string(&value.ty)
                 && ty.is_reference()

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use merapi_model::{ClassType, Type, Wildcard};
+use merapi_model::{ClassId, ClassType, Type, Wildcard};
 use rustc_hash::FxHashSet;
 
 use crate::closure::MergeCache;
@@ -10,7 +10,48 @@ const UNKNOWN_BOUND: u8 = 0;
 const ARRAY_BOUND: u8 = 1;
 const CLASS_BOUND: u8 = 2;
 
+thread_local! {
+    static WALKED: std::cell::RefCell<Vec<ClassId>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cold]
+#[inline(never)]
+fn note_walked(class: ClassId) {
+    WALKED.with(|walked| {
+        let mut walked = walked.borrow_mut();
+        if !walked.contains(&class) {
+            walked.push(class);
+        }
+    });
+}
+
+pub fn take_walked() -> Vec<ClassId> {
+    WALKED.with(|walked| match walked.try_borrow_mut() {
+        Ok(mut walked) if !walked.is_empty() => std::mem::take(&mut *walked),
+        _ => Vec::new(),
+    })
+}
+
 impl Types<'_> {
+    pub(crate) fn inferred_lub(&self, ts: &[Type]) -> Type {
+        self.walk_hierarchies(ts);
+        self.lub(ts)
+    }
+
+    pub(crate) fn walk_hierarchies(&self, ts: &[Type]) {
+        for t in ts.iter().filter(|_| !self.ecj) {
+            let mut t = t;
+            while let Type::Array(elem) = t {
+                t = elem;
+            }
+            if let Type::Class(c) = t
+                && !self.model.hierarchy_known_complete(c.class)
+            {
+                note_walked(c.class);
+            }
+        }
+    }
+
     pub fn lub(&self, ts: &[Type]) -> Type {
         let mut cache = MergeCache::default();
         self.lub_helper(&mut cache, ts)

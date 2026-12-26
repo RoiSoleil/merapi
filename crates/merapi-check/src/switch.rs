@@ -652,6 +652,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             selector.set_start(paren.text_range().start());
             selector.literal |= selector.is_retyped();
         }
+        if self.incomplete(&selector.ty)
+            && !self.syms().ecj
+            && let Some(class) = self.walks_missing(&selector.ty, &Type::Null)
+        {
+            let at = self.span_at(start(node), node);
+            selector = self.missing_result(class, at);
+        }
         let cases_ast: Vec<ast::SwitchCase> = block.iter().flat_map(|b| b.cases()).collect();
         let has_pattern_labels = cases_ast.iter().any(|c| {
             case_label_of(c).is_some_and(|l| {
@@ -1104,6 +1111,10 @@ impl<'a, 'c> Attr<'a, 'c> {
                     .iter()
                     .any(|(l, _)| matches!(l, CaseLabel::Pattern(_) | CaseLabel::Null))
             });
+        if pattern_switch && !self.syms().ecj {
+            let selector = sel_at.filter(|_| !expression && self.cx.sources.options.javac < 27);
+            self.walk_pattern_types(&cases, selector, node);
+        }
         if pattern_switch || error_primitive_patterns {
             self.check_case_structure(&cases, &label_positions, &case_nodes, has_default);
             self.check_dominance(&cases, &label_positions, &case_nodes, unconditional_label);
@@ -2176,6 +2187,40 @@ impl<'a, 'c> Attr<'a, 'c> {
                 prior.push((ci, cur));
             }
         }
+    }
+
+    fn walk_pattern_types(&mut self, cases: &[Case], selector: Option<Span>, node: &SyntaxNode) {
+        let labels = cases
+            .iter()
+            .flat_map(|c| c.pats.iter().map(move |(l, _)| (c, l)));
+        let patterns = labels.filter(|(_, l)| matches!(l, CaseLabel::Pattern(_)));
+        let types: Vec<(Type, bool)> = patterns
+            .map(|(c, l)| (self.label_type(l), c.guard.is_some()))
+            .collect();
+        if !types.iter().any(|(t, _)| self.incomplete(t)) {
+            return;
+        }
+        for (i, (t, guarded)) in types.iter().enumerate() {
+            let mut prior = types[..i].iter().map(|(s, _)| s);
+            let walked = prior.find_map(|s| self.walks_missing(t, s));
+            let missing = t.class_id().filter(|_| selector.is_some() && !guarded);
+            let missing = missing.and_then(|c| self.missing_direct_supertype(c));
+            let at = match walked {
+                Some(_) => Some(self.span_at(start(node), node)),
+                None => selector,
+            };
+            if let (Some(class), Some(at)) = (walked.or(missing), at) {
+                self.push_missing(class, at, self.diags.len());
+                return;
+            }
+        }
+    }
+
+    fn missing_direct_supertype(&self, class: ClassId) -> Option<ClassId> {
+        self.members_missing(class)?;
+        let info = self.model().complete(class).ok()?;
+        let mut direct = info.supertype_ids();
+        direct.find(|&c| crate::enter::is_unresolved_class(self.model(), c))
     }
 
     fn label_type(&self, l: &CaseLabel) -> Type {
