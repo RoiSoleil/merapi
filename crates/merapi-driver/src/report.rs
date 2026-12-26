@@ -411,31 +411,38 @@ impl<'e, 'o, 'w> Reporter<'e, 'o, 'w> {
         let Some(tree) = self.trees.get(&file) else {
             return false;
         };
-        let at = lint_position(d, label);
+        let shown = lint_position(d, label);
+        let positions = match d.declared_at {
+            Some(declared) if self.preview_version <= 25 => [declared, declared],
+            Some(declared) => [declared, shown],
+            None => [shown, shown],
+        };
         let ranges = self
             .suppressed
             .entry(file)
             .or_insert_with(|| lint::suppression_ranges(tree));
-        let covered = ranges
-            .iter()
-            .any(|(range, set)| set & bit != 0 && (range.start() == at || range.contains(at)));
+        let covered = ranges.iter().any(|(range, set)| {
+            set & bit != 0
+                && positions
+                    .iter()
+                    .any(|at| range.start() == *at || range.contains(*at))
+        });
         if covered || self.preview_version <= 25 || !self.rewritten.contains_key(&file) {
             return covered;
         }
         let source = self.sources.get(file);
         let original = |offset| source.origin(offset).and_then(|origin| origin.from);
-        let Some(at) = original(at) else {
-            return false;
-        };
-        ranges
-            .iter()
-            .filter(|(_, set)| set & bit != 0)
-            .any(|(range, _)| {
-                let last = range.end() - merapi_span::TextSize::from(1);
-                original(range.start()).is_some_and(|start| {
-                    start == at || start < at && original(last).is_some_and(|end| at <= end)
+        positions.into_iter().filter_map(original).any(|at| {
+            ranges
+                .iter()
+                .filter(|(_, set)| set & bit != 0)
+                .any(|(range, _)| {
+                    let last = range.end() - merapi_span::TextSize::from(1);
+                    original(range.start()).is_some_and(|start| {
+                        start == at || start < at && original(last).is_some_and(|end| at <= end)
+                    })
                 })
-            })
+        })
     }
 
     pub fn attributed(&mut self, file: FileId, range: TextRange) {

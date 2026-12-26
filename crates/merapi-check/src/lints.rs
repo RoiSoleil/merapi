@@ -1,3 +1,4 @@
+use merapi_diag::MessageKey;
 use merapi_model::{ClassId, MethodId, MethodInfo, PrimitiveType, Type};
 use merapi_span::{Span, Symbol};
 
@@ -476,30 +477,37 @@ pub(crate) fn autocloseable_class(
 
 type FirstReference<'a> = &'a dyn Fn(Symbol) -> Option<merapi_span::TextSize>;
 
-pub(crate) fn first_reference(
+type FirstReferences = rustc_hash::FxHashMap<Symbol, merapi_span::TextSize>;
+
+pub(crate) fn first_references<'u>(
     class: ClassId,
-    name: Symbol,
     methods: &[crate::ir::MethodUnit],
     initializers: &[crate::ir::Initializer],
-) -> Option<merapi_span::TextSize> {
-    use crate::ir::{Expr, ExprKind, Initializer, Stmt};
+    constants: &[(merapi_span::TextSize, crate::ir::Expr)],
+    nested: impl Iterator<Item = &'u crate::ir::ClassUnit>,
+) -> FirstReferences {
+    use crate::ir::{Expr, ExprKind, Initializer, MethodUnit, Stmt};
     struct Scan {
         class: ClassId,
-        name: Symbol,
-        first: Option<merapi_span::TextSize>,
+        enclosing: Vec<Symbol>,
+        first: FirstReferences,
     }
     impl Scan {
         fn expr(&mut self, e: &Expr) {
+            let depth = self.enclosing.len();
             match &e.kind {
-                ExprKind::Field { field, .. }
-                    if field.name == self.name && field.owner == self.class =>
+                ExprKind::Field { field, .. } | ExprKind::StaticField { field, .. }
+                    if field.owner == self.class && !self.enclosing.contains(&field.name) =>
                 {
-                    self.first = Some(self.first.map_or(e.pos, |p| p.min(e.pos)));
+                    let first = self.first.entry(field.name).or_insert(e.pos);
+                    *first = e.pos.min(*first);
+                    self.enclosing.push(field.name);
                 }
                 ExprKind::Lambda(l) => self.stmts(&l.body.stmts),
                 _ => {}
             }
             e.for_each_child(&mut |c| self.expr(c));
+            self.enclosing.truncate(depth);
         }
 
         fn stmts(&mut self, all: &[Stmt]) {
@@ -510,22 +518,35 @@ pub(crate) fn first_reference(
                 });
             }
         }
+
+        fn members(
+            &mut self,
+            methods: &[MethodUnit],
+            initializers: &[Initializer],
+            constants: &[(merapi_span::TextSize, Expr)],
+        ) {
+            for body in methods.iter().filter_map(|m| m.body.as_ref()) {
+                self.stmts(&body.stmts);
+            }
+            for i in initializers {
+                match i {
+                    Initializer::Field { value, .. } => self.expr(value),
+                    Initializer::Block { body, .. } => self.stmts(&body.stmts),
+                }
+            }
+            for (_, value) in constants {
+                self.expr(value);
+            }
+        }
     }
     let mut scan = Scan {
         class,
-        name,
-        first: None,
+        enclosing: Vec::new(),
+        first: FirstReferences::default(),
     };
-    for m in methods {
-        if let Some(body) = &m.body {
-            scan.stmts(&body.stmts);
-        }
-    }
-    for i in initializers {
-        match i {
-            Initializer::Field { value, .. } => scan.expr(value),
-            Initializer::Block { body, .. } => scan.stmts(&body.stmts),
-        }
+    scan.members(methods, initializers, constants);
+    for unit in nested {
+        scan.members(&unit.methods, &unit.initializers, &unit.constant_inits);
     }
     scan.first
 }
@@ -770,16 +791,23 @@ impl Attr<'_, '_> {
         } else {
             SerialKind::Class
         };
-        if kind != SerialKind::Class {
+        let svuid_only = self.checks_only_svuid();
+        if svuid_only && matches!(kind, SerialKind::Enum | SerialKind::Interface) {
+            return;
+        }
+        if !svuid_only && kind != SerialKind::Class {
             self.serial_special(kind, members, node);
             return;
         }
         let name = self.display(&Type::class(self.cx.class));
-        self.serial_ctor_access(at);
-        if !info
-            .fields
-            .iter()
-            .any(|f| f.name.as_str() == "serialVersionUID")
+        if !svuid_only {
+            self.serial_ctor_access(at);
+        }
+        if kind == SerialKind::Class
+            && !info
+                .fields
+                .iter()
+                .any(|f| f.name.as_str() == "serialVersionUID")
         {
             let (at, name) = if self.cx.sources.options.ecj.active {
                 match ast::TypeDecl::cast(node.clone()).and_then(|d| crate::enter::decl_name(&d)) {
@@ -830,6 +858,11 @@ impl Attr<'_, '_> {
         let externalizable = self.serializable(&self.cx.this_type, "java/io/Externalizable");
         let mut appropriate: Vec<(Symbol, Span)> = Vec::new();
         for (field, method) in elems {
+            if svuid_only
+                && field.is_none_or(|fi| info.fields[fi].name.as_str() != "serialVersionUID")
+            {
+                continue;
+            }
             if let Some(mi) = method {
                 if let Some(found) = self.serial_method(mi, members, node, externalizable) {
                     appropriate.push(found);
@@ -848,19 +881,17 @@ impl Attr<'_, '_> {
                 .find(|(n, _)| n == f.name.as_str())
                 .map(|(_, p)| *p)
                 .unwrap_or(at.range.start());
-            let field_span = |this: &Self| match first_reference(f.name) {
-                Some(p) if p < pos && !this.syms().ecj => this.span_at(p, node),
-                _ => this.span_at(pos, node),
+            let mut warn = |this: &mut Self, key: MessageKey, args: &[String]| {
+                this.warn_serial_field(key, f.name, pos, node, first_reference, args);
             };
-            if !spf && !f.flags.contains(Flags::TRANSIENT) && !f.flags.contains(Flags::STATIC) {
+            if !svuid_only
+                && !spf
+                && !f.flags.contains(Flags::TRANSIENT)
+                && !f.flags.contains(Flags::STATIC)
+            {
                 let ty = f.ty.clone();
                 if !ty.is_primitive() && !self.serializable(&ty, "java/io/Serializable") {
-                    self.warn(
-                        "serial",
-                        lm::NON_SERIALIZABLE_INSTANCE_FIELD,
-                        field_span(self),
-                        &[],
-                    );
+                    warn(self, lm::NON_SERIALIZABLE_INSTANCE_FIELD, &[]);
                 } else if let Type::Array(_) = ty {
                     let mut element = ty.clone();
                     while let Type::Array(e) = element {
@@ -870,36 +901,26 @@ impl Attr<'_, '_> {
                         && !self.serializable(&element, "java/io/Serializable")
                     {
                         let shown = self.display(&element);
-                        self.warn(
-                            "serial",
-                            lm::NON_SERIALIZABLE_INSTANCE_FIELD_ARRAY,
-                            field_span(self),
-                            &[shown],
-                        );
+                        warn(self, lm::NON_SERIALIZABLE_INSTANCE_FIELD_ARRAY, &[shown]);
                     }
                 }
             }
             match f.name.as_str() {
-                "serialVersionUID" => self.serial_svuid(fi, field_span(self)),
+                "serialVersionUID" => self.serial_svuid(fi, &mut warn),
                 "serialPersistentFields" => {
                     let wanted = Flags::PRIVATE.0 | Flags::STATIC.0 | Flags::FINAL.0;
                     if f.flags.0 & wanted != wanted {
-                        self.warn("serial", lm::IMPROPER_SPF, field_span(self), &[]);
+                        warn(self, lm::IMPROPER_SPF, &[]);
                     }
                     let osf = self
                         .model()
                         .find("java/io/ObjectStreamField")
                         .map(|c| Type::Array(std::sync::Arc::new(Type::class(c))));
                     if osf.is_none_or(|t| !self.types().is_same_type(&f.ty, &t)) {
-                        self.warn("serial", lm::OSF_ARRAY_SPF, field_span(self), &[]);
+                        warn(self, lm::OSF_ARRAY_SPF, &[]);
                     }
                     if externalizable {
-                        self.warn(
-                            "serial",
-                            lm::INEFFECTUAL_SERIAL_FIELD_EXTERNALIZABLE,
-                            field_span(self),
-                            &[],
-                        );
+                        warn(self, lm::INEFFECTUAL_SERIAL_FIELD_EXTERNALIZABLE, &[]);
                     }
                     let init = header
                         .fields
@@ -926,19 +947,54 @@ impl Attr<'_, '_> {
         }
     }
 
-    fn serial_svuid(&mut self, fi: usize, at: Span) {
+    fn checks_only_svuid(&self) -> bool {
+        let options = &self.cx.sources.options;
+        options.javac < 18 && !options.ecj.active
+    }
+
+    fn warn_serial_field(
+        &mut self,
+        key: MessageKey,
+        name: Symbol,
+        declared: merapi_span::TextSize,
+        node: &SyntaxNode,
+        first_reference: FirstReference<'_>,
+        args: &[String],
+    ) {
+        let first = match self.syms().ecj {
+            true => None,
+            false => first_reference(name).filter(|p| *p < declared),
+        };
+        let count = self.diags.len();
+        let at = self.span_at(first.unwrap_or(declared), node);
+        self.warn("serial", key, at, args);
+        if first.is_some() {
+            for d in &mut self.diags[count..] {
+                d.declared_at = Some(declared);
+            }
+        }
+    }
+
+    fn serial_svuid(&mut self, fi: usize, warn: &mut dyn FnMut(&mut Self, MessageKey, &[String])) {
         use merapi_model::Flags;
         let f = &self.cx.info.fields[fi];
         let name = self.display(&Type::class(self.cx.class));
         let args = std::slice::from_ref(&name);
+        let first_only = self.checks_only_svuid();
         if !(f.flags.contains(Flags::STATIC) && f.flags.contains(Flags::FINAL)) {
-            self.warn("serial", lm::IMPROPER_SVUID, at, args);
+            warn(self, lm::IMPROPER_SVUID, args);
+            if first_only {
+                return;
+            }
         }
         if f.ty != Type::Primitive(PrimitiveType::Long) {
-            self.warn("serial", lm::LONG_SVUID, at, args);
+            warn(self, lm::LONG_SVUID, args);
+            if first_only {
+                return;
+            }
         }
         if crate::body::field_constant(self.cx, fi).is_none() {
-            self.warn("serial", lm::CONSTANT_SVUID, at, args);
+            warn(self, lm::CONSTANT_SVUID, args);
         }
     }
 
@@ -1012,7 +1068,9 @@ impl Attr<'_, '_> {
                                 if let Some(fi) =
                                     info.fields.iter().position(|f| f.name.as_str() == name)
                                 {
-                                    self.serial_svuid(fi, at);
+                                    self.serial_svuid(fi, &mut |this, key, args| {
+                                        this.warn("serial", key, at, args);
+                                    });
                                 }
                             }
                         }

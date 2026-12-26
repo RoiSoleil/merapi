@@ -4080,9 +4080,22 @@ pub fn attribute_with<'a>(
         }
     }
     diagnostics.extend(functional_errors);
+    let first_references = std::cell::OnceCell::new();
     diagnostics.extend(crate::lints::class_lints(
         &cx,
-        &|name| crate::lints::first_reference(cx.class, name, &methods, &initializers),
+        &|name| {
+            let first = first_references.get_or_init(|| {
+                let nested = cx.nested.borrow();
+                crate::lints::first_references(
+                    cx.class,
+                    &methods,
+                    &initializers,
+                    &constant_inits,
+                    nested.iter().chain(&member_units),
+                )
+            });
+            first.get(&name).copied()
+        },
         members,
         decl_pos,
         &class_node,
