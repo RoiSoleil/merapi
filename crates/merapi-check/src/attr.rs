@@ -2637,11 +2637,39 @@ impl<'a, 'c> Attr<'a, 'c> {
         false
     }
 
+    fn has_varargs_type(&self, e: &Expr, param: crate::ir::LocalId) -> bool {
+        if e.ty != self.locals[param.index()].ty {
+            return false;
+        }
+        let (method, args) = match &e.kind {
+            ExprKind::Local(l) => return *l == param,
+            ExprKind::CheckCast(inner) => match &inner.kind {
+                ExprKind::Invoke { method, args, .. } => (method, args),
+                _ => return false,
+            },
+            ExprKind::Invoke { method, args, .. } => (method, args),
+            _ => return false,
+        };
+        let model = self.model();
+        let named = model.methods_named(method.owner, method.name.as_str());
+        let mut methods = named.into_iter().flatten().filter_map(|m| model.method(m));
+        let Some(m) = methods.find(|m| m.descriptor == method.descriptor) else {
+            return false;
+        };
+        let Type::TypeVar(var) = &m.ret else {
+            return false;
+        };
+        m.type_params.contains(var)
+            && m.params
+                .iter()
+                .zip(args)
+                .any(|(p, a)| *p == m.ret && self.has_varargs_type(a, param))
+    }
+
     pub fn warn_unsafe_varargs_use(&mut self, e: &Expr, target: &Type) {
         if let Some(p) = self.unsafe_varargs.filter(|_| !self.syms().ecj)
             && matches!(target, Type::Class(_) | Type::Array(_))
-            && matches!(e.kind, ExprKind::Local(l) if l == p)
-            && e.ty == self.locals[p.index()].ty
+            && self.has_varargs_type(e, p)
         {
             let name = self.locals[p.index()].name.to_string();
             let at = merapi_span::Span::new(self.cx.file, merapi_span::TextRange::empty(e.pos));

@@ -1467,6 +1467,7 @@ lints/unchecked-varargs-references
 lints/user-safevarargs-annotation
 lints/varargs
 lints/varargs-passed-to-generic-method
+lints/varargs-through-generic-call
 lints/varargs-unsafe
 lints/werror-implicit-parse-warning
 lints/werror-keys

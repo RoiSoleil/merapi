@@ -1511,6 +1511,7 @@ lints/user-safevarargs-annotation
 lints/value-based-patched-sources
 lints/varargs
 lints/varargs-passed-to-generic-method
+lints/varargs-through-generic-call
 lints/varargs-unsafe
 lints/werror-custom
 lints/werror-implicit-parse-warning
