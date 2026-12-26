@@ -141,6 +141,7 @@ impl Sources {
             local_classes,
             enclosing_method: self
                 .enclosing_method(model, index)
+                .filter(|_| class.kind == NestKind::Anonymous || !self.owned_by_variable(index))
                 .map(|e| (e.class, e.method)),
             captured: Vec::new(),
             permitted: self.permitted(model, index),
@@ -152,6 +153,25 @@ impl Sources {
                     .anon_info()
                     .is_some_and(|a| a.interfaces.is_empty() || a.diamond),
         }
+    }
+
+    fn owned_by_variable(&self, index: usize) -> bool {
+        use merapi_syntax::SyntaxKind::*;
+        let node = self.class_node(index);
+        let mut owners = node.iter().flat_map(|n| n.ancestors().skip(1));
+        let owner = owners.find(|n| {
+            let code = matches!(
+                n.kind(),
+                LAMBDA_EXPR
+                    | METHOD_DECL
+                    | CONSTRUCTOR_DECL
+                    | COMPACT_CONSTRUCTOR_DECL
+                    | INITIALIZER
+            );
+            code || matches!(n.kind(), FIELD_DECL | ENUM_CONSTANT)
+                || crate::enter::is_class_level(n)
+        });
+        owner.is_some_and(|n| matches!(n.kind(), FIELD_DECL | ENUM_CONSTANT))
     }
 
     fn local_children(&self, index: usize) -> Vec<usize> {
