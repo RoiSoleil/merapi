@@ -1766,8 +1766,17 @@ impl<'a, 'c> Attr<'a, 'c> {
             return;
         }
         let standard = 0xfff | merapi_model::Flags::DEFAULT.0;
-        let flags = crate::enter::modifier_flags(mods).0 & standard & !merapi_model::Flags::FINAL.0;
-        if flags == 0 || self.speculative || header && !self.syms().ecj {
+        let (written, sealed) = crate::enter::member_modifiers(mods);
+        let flags = written.0 & standard & !merapi_model::Flags::FINAL.0;
+        let flags = match header && !self.syms().ecj {
+            true => flags & merapi_model::Flags::DEFAULT.0,
+            false => flags,
+        };
+        let sealed = match self.syms().ecj {
+            true => Default::default(),
+            false => sealed,
+        };
+        if flags == 0 && !sealed.sealed && !sealed.non_sealed || self.speculative {
             return;
         }
         if self.syms().ecj {
@@ -1779,8 +1788,13 @@ impl<'a, 'c> Attr<'a, 'c> {
             };
             self.error(key, at, &[name.to_string()]);
         } else {
-            let shown = crate::enter::flag_set(flags);
-            self.error(messages::MOD_NOT_ALLOWED_HERE, at, &[shown]);
+            let shown = [
+                (flags != 0).then(|| crate::enter::flag_set(flags)),
+                sealed.sealed.then(|| "sealed".to_string()),
+                sealed.non_sealed.then(|| "non-sealed".to_string()),
+            ];
+            let shown: Vec<String> = shown.into_iter().flatten().collect();
+            self.error(messages::MOD_NOT_ALLOWED_HERE, at, &[shown.join(",")]);
         }
     }
 
@@ -1790,26 +1804,31 @@ impl<'a, 'c> Attr<'a, 'c> {
             return;
         };
         let mods = crate::enter::decl_modifiers(&decl);
-        let mut illegal = 0xfff | Flags::DEFAULT.0;
-        illegal &= !(Flags::FINAL.0 | Flags::ABSTRACT.0 | Flags::STRICT.0);
-        if !self.syms().ecj {
-            illegal &= !Flags::STATIC.0;
-        }
-        let flags = crate::enter::modifier_flags(mods.as_ref()).0 & illegal;
-        let Some(name) = crate::enter::decl_name(&decl).filter(|_| flags != 0) else {
+        let declared = crate::enter::modifier_flags(mods.as_ref()).0 & (0xfff | Flags::DEFAULT.0);
+        let Some(name) = crate::enter::decl_name(&decl).filter(|_| declared != 0) else {
             return;
         };
         if self.syms().ecj {
-            if node.kind() == CLASS_DECL {
+            let legal = Flags::FINAL.0 | Flags::ABSTRACT.0 | Flags::STRICT.0;
+            if node.kind() == CLASS_DECL && declared & !legal != 0 {
                 let at = Span::new(self.cx.file, name.text_range());
                 let shown = ast::token_name(&name).to_string();
                 self.error(messages::ILLEGAL_MODIFIER_FOR_LOCAL_CLASS, at, &[shown]);
             }
-        } else if matches!(node.kind(), CLASS_DECL | INTERFACE_DECL) {
-            let at = self.span_at(crate::enter::decl_keyword_pos(&decl), node);
-            let shown = crate::enter::flag_set(flags);
-            self.error(messages::MOD_NOT_ALLOWED_HERE, at, &[shown]);
+            return;
         }
+        let interface = match node.kind() {
+            INTERFACE_DECL => Flags::INTERFACE.0,
+            ANNOTATION_TYPE_DECL => return,
+            _ => 0,
+        };
+        let target = crate::enter::ModTarget::LocalClass {
+            enumeration: node.kind() == ENUM_DECL,
+            record: node.kind() == RECORD_DECL,
+        };
+        let at = self.span_at(crate::enter::decl_keyword_pos(&decl), node);
+        let found = crate::enter::check_flags(target, Flags(declared | interface), at);
+        self.diags.extend(found);
     }
 
     pub(crate) fn check_annotation_types(

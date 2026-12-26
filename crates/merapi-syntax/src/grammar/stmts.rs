@@ -1107,7 +1107,9 @@ fn catch_clause(p: &mut Parser<'_>) {
     }
     p.expect(L_PAREN);
     let param = p.start();
-    modifiers(p);
+    if let Some(mods) = modifiers(p).filter(|_| !p.ecj) {
+        super::decls::misplaced_modifier(p, mods.flags);
+    }
     let ty = p.start();
     let mut parsed_type = parse_type(p).is_some();
     let mut union = false;

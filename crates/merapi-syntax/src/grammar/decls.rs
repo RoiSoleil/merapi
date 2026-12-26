@@ -6612,7 +6612,7 @@ pub(crate) fn check_restricted_decl_type(
 }
 
 #[cold]
-fn misplaced_modifier(p: &mut Parser<'_>, flags: u32) {
+pub(super) fn misplaced_modifier(p: &mut Parser<'_>, flags: u32) {
     if let Some(name) = javac_lowest_modifier(flags & !modifier_flag(FINAL_KW)) {
         p.push_error(
             p.current_range(),

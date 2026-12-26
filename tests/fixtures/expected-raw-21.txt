@@ -780,6 +780,7 @@ errors/cast-inaccessible-class
 errors/cast-is-not-a-variable
 errors/cast-wildcard-to-primitive
 errors/casts
+errors/catch-modifiers
 errors/check-contexts-in-messages
 errors/class-file-version-newer
 errors/class-file-version-newer-header-order
@@ -1011,6 +1012,7 @@ errors/local-class-member-type-scope
 errors/local-class-names-skip-explicit-classes
 errors/local-class-static-instantiation
 errors/local-interface-source-15
+errors/local-modifiers
 errors/local-variable-modifiers
 errors/lossy
 errors/lower-error-after-flow
@@ -1165,6 +1167,7 @@ errors/record-generic-equals-erasure-clash
 errors/record-generic-members
 errors/record-header-syntax
 errors/record-illegal-component-names
+errors/record-member-modifiers
 errors/record-missing-header
 errors/record-non-canonical-ctor
 errors/record-pattern-modifiers

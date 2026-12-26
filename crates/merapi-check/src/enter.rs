@@ -845,8 +845,8 @@ pub fn modifier_flags(mods: Option<&ast::Modifiers>) -> Flags {
 
 #[derive(Clone, Copy, Default)]
 pub struct SealedModifiers {
-    sealed: bool,
-    non_sealed: bool,
+    pub(crate) sealed: bool,
+    pub(crate) non_sealed: bool,
 }
 
 pub fn member_modifiers(mods: Option<&ast::Modifiers>) -> (Flags, SealedModifiers) {
@@ -912,7 +912,12 @@ pub enum ModTarget {
     Ctor,
     Method {
         iface: bool,
+        record: bool,
         value: bool,
+    },
+    LocalClass {
+        enumeration: bool,
+        record: bool,
     },
 }
 
@@ -1146,8 +1151,27 @@ pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnost
         }
         ModTarget::Field { iface: true } => Flags::FINAL.0 | Flags::STATIC.0 | Flags::PUBLIC.0,
         ModTarget::Ctor => access,
+        ModTarget::LocalClass {
+            enumeration,
+            record,
+        } => {
+            let mut mask = Flags::STATIC.0
+                | Flags::FINAL.0
+                | Flags::ABSTRACT.0
+                | Flags::STRICT.0
+                | Flags::INTERFACE.0
+                | Flags::VALUE_CLASS.0;
+            if enumeration {
+                mask &= !(Flags::ABSTRACT.0 | Flags::FINAL.0);
+            }
+            if record {
+                mask &= !Flags::ABSTRACT.0;
+            }
+            mask
+        }
         ModTarget::Method {
             iface: false,
+            record,
             value,
         } => {
             let synchronized = if value && f & Flags::STATIC.0 == 0 {
@@ -1158,7 +1182,7 @@ pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnost
             access
                 | Flags::ABSTRACT.0
                 | Flags::STATIC.0
-                | Flags::NATIVE.0
+                | if record { 0 } else { Flags::NATIVE.0 }
                 | synchronized
                 | Flags::FINAL.0
                 | Flags::STRICT.0
@@ -1214,7 +1238,9 @@ pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnost
         if i == 0
             && matches!(
                 target,
-                ModTarget::TopClass { .. } | ModTarget::MemberClass { .. }
+                ModTarget::TopClass { .. }
+                    | ModTarget::MemberClass { .. }
+                    | ModTarget::LocalClass { .. }
             )
         {
             continue;
@@ -1230,7 +1256,7 @@ pub fn check_flags(target: ModTarget, flags: Flags, at: Span) -> Option<Diagnost
     }
     if !matches!(
         target,
-        ModTarget::TopClass { .. } | ModTarget::MemberClass { .. }
+        ModTarget::TopClass { .. } | ModTarget::MemberClass { .. } | ModTarget::LocalClass { .. }
     ) && f & (Flags::ABSTRACT.0 | Flags::NATIVE.0) != 0
         && f & Flags::STRICT.0 != 0
     {
@@ -6124,6 +6150,7 @@ impl Sources {
                                 } else {
                                     ModTarget::Method {
                                         iface: class.is_interface,
+                                        record: is_record && !self.options.ecj.active,
                                         value: class_flags & Flags::VALUE_CLASS.0 != 0,
                                     }
                                 },
@@ -6574,8 +6601,19 @@ impl Sources {
                                 ),
                                 None => Vec::new(),
                             };
-                        let mflags = modifier_flags(c.modifiers().as_ref()).0
-                            & (Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0);
+                        let (raw_ctor, sealed) = member_modifiers(c.modifiers().as_ref());
+                        if let Some(name_tok) = c.name()
+                            && !self.options.ecj.active
+                        {
+                            diagnostics.extend(check_modifiers(
+                                ModTarget::Ctor,
+                                raw_ctor,
+                                sealed,
+                                token_span(file.file, &name_tok),
+                            ));
+                        }
+                        let mflags =
+                            raw_ctor.0 & (Flags::PUBLIC.0 | Flags::PRIVATE.0 | Flags::PROTECTED.0);
                         let lcx = LocalCx {
                             model,
                             class: id,
