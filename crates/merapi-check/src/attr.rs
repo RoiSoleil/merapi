@@ -2356,7 +2356,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                 _ => match &init_node {
                     Some(e) => {
                         if let ast::Expr::ArrayInitializer(_) = e {
-                            self.error(messages::CANT_INFER_NO_INIT, at, &[name.to_string()]);
+                            let key = match self.syms().ecj {
+                                true => messages::CANT_INFER_NO_INIT,
+                                false => messages::CANT_INFER_ARRAY_INITIALIZER,
+                            };
+                            self.error(key, at, &[name.to_string()]);
                             (Type::Error, None)
                         } else {
                             let v = self.value(e);

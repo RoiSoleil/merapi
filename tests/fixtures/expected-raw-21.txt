@@ -1302,6 +1302,7 @@ errors/var-lambda-parameter-release8
 errors/var-top-level-pattern
 errors/var-upward-recursive-capture
 errors/void-array-parameter
+errors/void-expressions
 errors/void-parameters
 errors/void-value
 errors/where-clause-of-hidden-types

@@ -2105,6 +2105,14 @@ impl Attr<'_, '_> {
         {
             return;
         }
+        if value.is_error()
+            && self.diags.last().is_some_and(|d| {
+                d.key == crate::messages::INCOMPATIBLE_TYPES
+                    && d.args.first() == Some(&self.display(&Type::Void))
+            })
+        {
+            return;
+        }
         let at = self.span_at(start(node), node);
         let args = [self.numbered(std::slice::from_ref(target), || {
             format!(

@@ -406,11 +406,105 @@ impl<'a, 'c> Attr<'a, 'c> {
     pub fn value(&mut self, e: &ast::Expr) -> Expr {
         let v = self.expr(e);
         if matches!(v.ty, Type::Void) {
-            let at = self.span_of(e.syntax());
-            self.error(messages::VOID_NOT_ALLOWED, at, &[]);
+            self.misused_void(e);
             return Expr::error(v.pos);
         }
         v
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn misused_void(&mut self, e: &ast::Expr) {
+        let at = self.span_of(e.syntax());
+        let outside = e.syntax().ancestors().skip(1);
+        let mut parents = outside.skip_while(|n| n.kind() == PAREN_EXPR);
+        let Some(parent) = parents.next().filter(|_| !self.syms().ecj) else {
+            self.error(messages::VOID_NOT_ALLOWED, at, &[]);
+            return;
+        };
+        let first = || {
+            let child = parent.children().next();
+            child.is_some_and(|c| c.text_range().contains_range(e.syntax().text_range()))
+        };
+        let void = self.display(&Type::Void);
+        let expected = match parent.kind() {
+            FIELD_ACCESS | METHOD_CALL => {
+                let dot = token_of(&parent, |k| k == DOT).map(|t| t.text_range().start());
+                let name = parent
+                    .children_with_tokens()
+                    .filter_map(|c| c.into_token())
+                    .filter(|t| t.kind() == IDENT)
+                    .last();
+                if let (Some(dot), Some(name)) = (dot, name) {
+                    let at = self.span_at(dot, &parent);
+                    let name = ast::token_name(&name).to_string();
+                    let shown = match parent.kind() {
+                        METHOD_CALL => format!("{name}()"),
+                        _ => name,
+                    };
+                    self.error(messages::CANT_DEREF, at, &[void, shown]);
+                    return;
+                }
+                None
+            }
+            ARRAY_ACCESS if first() => {
+                let at = self.span_at(pref(&parent), &parent);
+                self.error(messages::ARRAY_REQUIRED, at, &[void]);
+                return;
+            }
+            SYNCHRONIZED_STMT | INSTANCEOF_EXPR if first() => {
+                let at = match parent.kind() {
+                    SYNCHRONIZED_STMT => self.span_of(&parent),
+                    _ => at,
+                };
+                self.error(merapi_syntax::messages::ILLEGAL_START_OF_TYPE, at, &[]);
+                return;
+            }
+            CAST_EXPR => {
+                let ty = ast::CastExpr::cast(parent.clone()).and_then(|c| c.ty());
+                let ty = ty.map(|t| self.scope.resolve_type(&t, &mut Vec::new()));
+                if let Some(ty) = ty.filter(|t| !matches!(t, Type::Error)) {
+                    let args = [void, self.display(&ty)];
+                    self.error(messages::INCOMPATIBLE_TYPES, at, &args);
+                }
+                return;
+            }
+            FOREACH_STMT => {
+                let statement = self.span_of(&parent);
+                self.error(messages::VOID_NOT_ALLOWED, statement, &[]);
+                self.error(messages::FOREACH_NOT_APPLICABLE, at, &[void]);
+                return;
+            }
+            VARIABLE_DECLARATOR => {
+                let name = parent
+                    .children_with_tokens()
+                    .filter_map(|c| c.into_token())
+                    .find(|t| t.kind() == IDENT);
+                if let Some(name) = name {
+                    let at = self.span_at(name.text_range().start(), &parent);
+                    let name = ast::token_name(&name).to_string();
+                    self.error(messages::CANT_INFER_VOID, at, &[name]);
+                    return;
+                }
+                None
+            }
+            IF_STMT | WHILE_STMT | DO_STMT | FOR_STMT => Some("boolean"),
+            ASSERT_STMT | CONDITIONAL_EXPR if first() => Some("boolean"),
+            THROW_STMT => {
+                let at = self.span_of(&parent);
+                let throwable = self.display(&self.syms().throwable_type());
+                self.error(messages::INCOMPATIBLE_TYPES, at, &[void, throwable]);
+                return;
+            }
+            _ => None,
+        };
+        match expected {
+            Some(expected) => {
+                let args = [void, expected.to_string()];
+                self.error(messages::INCOMPATIBLE_TYPES, at, &args);
+            }
+            None => self.error(messages::VOID_NOT_ALLOWED, at, &[]),
+        }
     }
 
     pub fn expr(&mut self, e: &ast::Expr) -> Expr {

@@ -539,6 +539,22 @@ pub const CANT_INFER_NULL: MessageKey = MessageKey {
     raw: "compiler.err.cant.infer.local.var.type: {0}, (compiler.misc.local.cant.infer.null)",
 };
 
+pub const CANT_INFER_VOID: MessageKey = MessageKey {
+    code: "M4106",
+    merapi: "cannot infer the type of `{0}` from a `void` expression",
+    javac: "cannot infer type for local variable {0}\n  (variable initializer is 'void')",
+    ecj: "Variable initializer is 'void' -- cannot infer variable type",
+    raw: "compiler.err.cant.infer.local.var.type: {0}, (compiler.misc.local.cant.infer.void)",
+};
+
+pub const CANT_INFER_ARRAY_INITIALIZER: MessageKey = MessageKey {
+    code: "M4107",
+    merapi: "cannot infer the type of `{0}` from an array initializer",
+    javac: "cannot infer type for local variable {0}\n  (array initializer needs an explicit target-type)",
+    ecj: "Array initializer needs an explicit target-type",
+    raw: "compiler.err.cant.infer.local.var.type: {0}, (compiler.misc.local.array.missing.target)",
+};
+
 pub const CANT_INFER_NO_INIT: MessageKey = MessageKey {
     code: "M2037",
     merapi: "`var` requires an initializer for `{0}`",
