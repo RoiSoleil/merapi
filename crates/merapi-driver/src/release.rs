@@ -7,6 +7,7 @@ use crate::options::Options;
 
 pub const MIN_LEVEL: u32 = 8;
 const LEGACY_CONFLICT_BEFORE: u32 = 22;
+const RELEASE_7_REMOVED_SINCE: u32 = 20;
 const RELEASE_NOTE_SINCE: u32 = 22;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -274,6 +275,7 @@ pub fn validate(
             );
         }
     }
+    let obsolete_level = jdk >= RELEASE_7_REMOVED_SINCE;
     let mut obsolete = false;
     if source < MIN_LEVEL {
         out.push(
@@ -282,7 +284,7 @@ pub fn validate(
                 .arg(MIN_LEVEL.to_string()),
         );
         failed = true;
-    } else if source == MIN_LEVEL {
+    } else if source == MIN_LEVEL && obsolete_level {
         out.push(
             Diagnostic::warning(messages::OPTION_OBSOLETE_SOURCE)
                 .arg(name(source))
@@ -297,7 +299,7 @@ pub fn validate(
                 .arg(MIN_LEVEL.to_string()),
         );
         failed = true;
-    } else if target == MIN_LEVEL {
+    } else if target == MIN_LEVEL && obsolete_level {
         out.push(
             Diagnostic::warning(messages::OPTION_OBSOLETE_TARGET)
                 .arg(name(target))
@@ -383,6 +385,24 @@ mod tests {
         let options = crate::options::parse(Mode::Javac, args).unwrap();
         let (diags, outcome) = validate(&options, 27, None, true);
         (diags.iter().map(|d| d.key.code).collect(), outcome)
+    }
+
+    #[test]
+    fn level_8_is_obsolete_since_jdk_20() {
+        let args = ["-source", "8", "-target", "8"].map(str::to_string);
+        let options = crate::options::parse(Mode::Javac, args.to_vec()).unwrap();
+        let obsolete = |jdk| {
+            let (diags, _) = validate(&options, jdk, None, false);
+            diags
+                .iter()
+                .filter(|d| {
+                    d.key == messages::OPTION_OBSOLETE_SOURCE
+                        || d.key == messages::OPTION_OBSOLETE_TARGET
+                })
+                .count()
+        };
+        assert_eq!(obsolete(17), 0);
+        assert_eq!(obsolete(21), 2);
     }
 
     #[test]
