@@ -2901,8 +2901,7 @@ fn attempt(
         if options.ecj.is_none() {
             for &k in &schedule.envs {
                 if let Some(Some((((_, a), _), _))) = results.get_mut(k) {
-                    held_entered
-                        .extend(a.signature_diagnostics.extract_if(.., |d| is_entered(d)));
+                    held_entered.extend(a.signature_diagnostics.extract_if(.., |d| is_entered(d)));
                 }
             }
             reporter.emit(&merapi_check::sort_entered(
@@ -2913,6 +2912,7 @@ fn attempt(
         }
         let file_classes = std::cell::OnceCell::<Vec<Vec<usize>>>::new();
         let mut generated_units: Vec<(usize, Vec<merapi_check::ir::ClassUnit>)> = Vec::new();
+        let mut paused: FxHashMap<usize, Vec<(usize, Vec<Diagnostic>)>> = FxHashMap::default();
         while let Some((k, attr_part)) = schedule.next(|| {
             silent
                 || stop(
@@ -3050,7 +3050,19 @@ fn attempt(
             };
             let i = *i;
             let mut attributed_diagnostics = std::mem::take(&mut a.diagnostics);
-            if options.ecj.is_none() && shows_several(&sources_db, &attributed_diagnostics) {
+            if let Some(mut parts) = paused.remove(&k) {
+                if let Some((_, part)) = parts.pop() {
+                    attributed_diagnostics = part;
+                }
+                if let Some((superclass, _)) = parts.last() {
+                    schedule.pause(k, *superclass);
+                    paused.insert(k, parts);
+                }
+            } else if options.ecj.is_none()
+                && !silent
+                && (schedule.awaits_superclass(k)
+                    || shows_several(&sources_db, &attributed_diagnostics))
+            {
                 let classes = sources_db.classes();
                 let by_file = file_classes.get_or_init(|| {
                     let mut by_file = vec![Vec::new(); sources_db.files.len()];
@@ -3059,13 +3071,23 @@ fn attempt(
                     }
                     by_file
                 });
-                attributed_diagnostics = merapi_check::sort_attribution(
+                let (mut sorted, pauses) = merapi_check::sort_attribution(
                     &model,
                     &sources_db,
                     i,
                     &by_file[classes[i].file],
                     attributed_diagnostics,
+                    |class| schedule.is_unattributed(class) && !schedule.returns_to(class, k),
                 );
+                let mut parts: Vec<(usize, Vec<Diagnostic>)> = Vec::new();
+                for (at, superclass) in pauses.into_iter().rev() {
+                    parts.push((superclass, sorted.split_off(at)));
+                }
+                if let Some((superclass, _)) = parts.last() {
+                    schedule.pause(k, *superclass);
+                    paused.insert(k, parts);
+                }
+                attributed_diagnostics = sorted;
             }
             if !a.signature_diagnostics.is_empty() {
                 let mut signature = std::mem::take(&mut a.signature_diagnostics);
@@ -3098,7 +3120,7 @@ fn attempt(
                     .into_iter()
                     .partition(merapi_check::find::lower_phase_error)
             };
-            lowered[k] = lower;
+            lowered[k].extend(lower);
             if let Some((_, tainted)) = &use_index {
                 let kept: Vec<Diagnostic> = diagnostics
                     .iter()
@@ -3786,6 +3808,7 @@ struct Schedule<'a> {
     next_env: usize,
     supers_done: Vec<bool>,
     attributed: Vec<bool>,
+    begun: Vec<bool>,
     flowed: Vec<bool>,
     steps: Vec<Step>,
     trees: Vec<Vec<usize>>,
@@ -3807,6 +3830,7 @@ impl<'a> Schedule<'a> {
             next_env: 0,
             supers_done: Vec::new(),
             attributed: vec![false; count],
+            begun: vec![false; count],
             flowed: vec![false; count],
             steps: Vec::new(),
             trees: Vec::new(),
@@ -3855,7 +3879,10 @@ impl<'a> Schedule<'a> {
     fn next(&mut self, mut stopped: impl FnMut() -> bool) -> Option<(usize, bool)> {
         loop {
             match self.steps.pop() {
-                Some(Step::Attribute(k)) => return Some((k, true)),
+                Some(Step::Attribute(k)) => {
+                    self.begun[k] = true;
+                    return Some((k, true));
+                }
                 Some(Step::Flow(k)) => {
                     self.flowed[k] = true;
                     return Some((k, false));
@@ -3908,6 +3935,67 @@ impl<'a> Schedule<'a> {
             .extend(attributed.into_iter().rev().map(Step::Attribute));
     }
 
+    fn is_unattributed(&self, class: usize) -> bool {
+        let k = self.pos.get(&self.top(class));
+        k.is_some_and(|&k| !self.begun[k])
+    }
+
+    fn superclass(&self, class: usize) -> Option<usize> {
+        let info = self.model.complete(self.sources.classes()[class].id).ok()?;
+        self.sources.class_index(info.superclass_id()?)
+    }
+
+    fn returns_to(&self, class: usize, k: usize) -> bool {
+        let tree = self.pos.get(&self.top(class)).map(|&k| &self.trees[k]);
+        tree.into_iter().flatten().any(|&nested| {
+            self.superclass(nested).is_some_and(|c| {
+                self.pos.get(&self.top(c)) == Some(&k) && self.superclass(c) == Some(class)
+            })
+        })
+    }
+
+    fn awaits_superclass(&mut self, k: usize) -> bool {
+        self.fill_trees();
+        self.trees[k].iter().any(|&class| {
+            self.superclass(class)
+                .is_some_and(|superclass| self.is_unattributed(superclass))
+        })
+    }
+
+    fn pause(&mut self, k: usize, superclass: usize) {
+        let mut waiting = Vec::new();
+        for step in &self.steps {
+            if let Step::Attribute(k) = *step
+                && !self.begun[k]
+            {
+                self.attributed[k] = false;
+                self.supers_done[self.classes[k]] = false;
+                waiting.push(k);
+            }
+        }
+        let mut attributed = Vec::new();
+        attrib_class_order(
+            self.model,
+            self.sources,
+            superclass,
+            &self.pos,
+            &mut self.supers_done,
+            &mut self.attributed,
+            &mut attributed,
+        );
+        if !waiting.is_empty() {
+            self.steps.retain(|step| {
+                !matches!(step, Step::Attribute(k) if !self.begun[*k] && self.attributed[*k])
+            });
+            for k in waiting {
+                self.attributed[k] = true;
+            }
+        }
+        self.steps.push(Step::Attribute(k));
+        self.steps
+            .extend(attributed.into_iter().rev().map(Step::Attribute));
+    }
+
     fn top(&self, mut class: usize) -> usize {
         while let Some(outer) = self.sources.classes()[class].outer {
             class = outer;
@@ -3915,18 +4003,23 @@ impl<'a> Schedule<'a> {
         class
     }
 
-    fn dependencies(&mut self, k: usize) -> Vec<usize> {
-        if self.trees.is_empty() {
-            self.trees = vec![Vec::new(); self.classes.len()];
-            for class in 0..self.sources.classes().len() {
-                if let Some(&k) = self.pos.get(&self.top(class)) {
-                    self.trees[k].push(class);
-                }
-            }
-            for tree in &mut self.trees {
-                tree.sort_by_key(|&c| self.sources.classes()[c].node.range.start());
+    fn fill_trees(&mut self) {
+        if !self.trees.is_empty() {
+            return;
+        }
+        self.trees = vec![Vec::new(); self.classes.len()];
+        for class in 0..self.sources.classes().len() {
+            if let Some(&k) = self.pos.get(&self.top(class)) {
+                self.trees[k].push(class);
             }
         }
+        for tree in &mut self.trees {
+            tree.sort_by_key(|&c| self.sources.classes()[c].node.range.start());
+        }
+    }
+
+    fn dependencies(&mut self, k: usize) -> Vec<usize> {
+        self.fill_trees();
         let mut found = Vec::new();
         self.scan_nested(k, k, &mut found);
         found

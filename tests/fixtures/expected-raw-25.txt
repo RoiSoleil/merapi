@@ -926,6 +926,7 @@ errors/flow-try-switch
 errors/foreach-typevar-implicit-lambda
 errors/foreach-typevar-wildcard-reiterated
 errors/foreach-typevar-wildcard-unsubstituted-bound
+errors/foreign-superclass-order
 errors/functional-annotation-after-body
 errors/functional-class-weaker-access
 errors/functional-descriptor-checks
@@ -1466,6 +1467,7 @@ lints/lambda-mref-raw-unchecked
 lints/lint-key-identity
 lints/lower-error-call-this-escape-find
 lints/missing-explicit-ctor-module
+lints/mutual-superclass-order
 lints/nested-signature-deprecation
 lints/nested-superclass-attribution-order
 lints/notes-plural
@@ -1528,6 +1530,7 @@ lints/varargs
 lints/varargs-passed-to-generic-method
 lints/varargs-through-generic-call
 lints/varargs-unsafe
+lints/waiting-superclass-order
 lints/werror-implicit-parse-warning
 lints/werror-keys
 lints/werror-maxwarns-zero

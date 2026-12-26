@@ -8,6 +8,7 @@ use crate::enter::{NestKind, Sources};
 struct Class {
     range: TextRange,
     superclass: Option<usize>,
+    foreign: Option<usize>,
     owner: Option<usize>,
     parent: usize,
     children: Vec<usize>,
@@ -24,6 +25,7 @@ enum Event {
 struct Order {
     classes: Vec<Class>,
     out: Vec<Diagnostic>,
+    pauses: Vec<(usize, usize)>,
 }
 
 impl Order {
@@ -39,6 +41,9 @@ impl Order {
     }
 
     fn attribute(&mut self, class: usize) {
+        if let Some(superclass) = self.classes[class].foreign.take() {
+            self.pauses.push((self.out.len(), superclass));
+        }
         if let Some(superclass) = self.classes[class].superclass
             && !self.classes[superclass].done
         {
@@ -67,10 +72,8 @@ pub fn sort_attribution(
     top: usize,
     in_file: &[usize],
     diagnostics: Vec<Diagnostic>,
-) -> Vec<Diagnostic> {
-    if diagnostics.len() < 2 {
-        return diagnostics;
-    }
+    foreign: impl Fn(usize) -> bool,
+) -> (Vec<Diagnostic>, Vec<(usize, usize)>) {
     let file = sources.classes()[top].file;
     let range = sources.classes()[top].node.range;
     let mut members: Vec<usize> = in_file
@@ -85,16 +88,26 @@ pub fn sort_attribution(
     let slots: FxHashMap<usize, usize> = members.iter().enumerate().map(|(s, &c)| (c, s)).collect();
     let superclass = |c: usize| {
         let info = model.complete(sources.classes()[c].id).ok()?;
-        let superclass = sources.class_index(info.superclass_id()?)?;
-        slots.get(&superclass).copied()
+        sources.class_index(info.superclass_id()?)
     };
-    let supers: Vec<Option<usize>> = members.iter().map(|&c| superclass(c)).collect();
-    if supers.iter().all(Option::is_none) {
-        return diagnostics;
+    let named: Vec<Option<usize>> = members.iter().map(|&c| superclass(c)).collect();
+    let supers: Vec<Option<usize>> = named
+        .iter()
+        .map(|c| slots.get(&(*c)?).copied())
+        .collect();
+    let foreigners: Vec<Option<usize>> = named
+        .iter()
+        .enumerate()
+        .map(|(slot, c)| c.filter(|c| slot > 0 && !slots.contains_key(c) && foreign(*c)))
+        .collect();
+    let paused = foreigners.iter().any(Option::is_some);
+    if !paused && (diagnostics.len() < 2 || supers.iter().all(Option::is_none)) {
+        return (diagnostics, Vec::new());
     }
     let mut order = Order {
         classes: Vec::with_capacity(members.len()),
         out: Vec::with_capacity(diagnostics.len()),
+        pauses: Vec::new(),
     };
     for (slot, (&c, superclass)) in members.iter().zip(supers).enumerate() {
         let class = &sources.classes()[c];
@@ -107,6 +120,7 @@ pub fn sort_attribution(
         order.classes.push(Class {
             range: class.node.range,
             superclass,
+            foreign: foreigners[slot],
             owner: owner.and_then(|o| slots.get(&o).copied()),
             parent,
             children: Vec::new(),
@@ -152,7 +166,7 @@ pub fn sort_attribution(
         enter_before(&mut order, &mut entered, class, TextSize::from(u32::MAX));
     }
     order.attribute(0);
-    order.out
+    (order.out, order.pauses)
 }
 
 fn enter_before(order: &mut Order, entered: &mut [bool], class: usize, pos: TextSize) {
