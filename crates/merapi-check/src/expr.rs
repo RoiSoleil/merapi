@@ -5827,8 +5827,17 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn ecj_intersection_name(&self, target: &Type) -> String {
-        let Type::Intersection(all) = target else {
+        if !matches!(target, Type::Intersection(_)) {
             return self.display(target);
+        }
+        let parts = self.ecj_intersection_parts(target);
+        let names: Vec<String> = parts.iter().map(|c| self.ecj_short_type(c)).collect();
+        names.join(" & ")
+    }
+
+    pub(crate) fn ecj_intersection_parts<'t>(&self, target: &'t Type) -> Vec<&'t Type> {
+        let Type::Intersection(all) = target else {
+            return vec![target];
         };
         let object = self.syms().object_type();
         let mut parts: Vec<&Type> = all.components.iter().filter(|c| **c != object).collect();
@@ -5840,8 +5849,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 (!class(t), name)
             });
         }
-        let names: Vec<String> = parts.iter().map(|c| self.ecj_short_type(c)).collect();
-        names.join(" & ")
+        parts
     }
 
     fn ecj_member_class(&self, class: ClassId) -> bool {
@@ -9312,6 +9320,12 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.expected = None;
             if v.is_error() {
                 return self.failed_assignment(target, pos);
+            }
+            if self.syms().ecj && components.len() > 1 && self.ecj_unsafe_functional_cast(&target) {
+                let at = self.span_of(inner.syntax());
+                let name = self.ecj_intersection_name(&target);
+                let args = [name.clone(), name];
+                self.warn("unchecked", messages::UNCHECKED_CAST_TO_TYPE, at, &args);
             }
             let typed_like_target = matches!(v.kind, ExprKind::Seq { .. })
                 && self.cx.sources.options.javac >= crate::mref::LEGACY_MREF_LAMBDA_BEFORE;

@@ -1,0 +1,8 @@
+true
+----------
+1. WARNING in A.java (at line 10)
+	Object m() { return (Function<String, String> & Serializable) x -> x; }
+	                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Type safety: Unchecked cast from Serializable & Function<String,String> to Serializable & Function<String,String>
+----------
+1 problem (1 warning)

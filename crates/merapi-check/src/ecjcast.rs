@@ -1813,6 +1813,15 @@ impl Attr<'_, '_> {
             && !types.is_reifiable(cast)
     }
 
+    pub(crate) fn ecj_unsafe_functional_cast(&self, target: &Type) -> bool {
+        let components = self.ecj_intersection_parts(target);
+        components.iter().any(|cast| {
+            let conversions = components.iter().map(|expr| self.castable_from(expr, cast));
+            let mut possible = conversions.filter(|c| *c != crate::generics::Conversion::No);
+            possible.next() == Some(crate::generics::Conversion::Unchecked)
+        })
+    }
+
     pub(crate) fn ecj_enclosing_distinct(&self, cast: &Type, expr: &Type) -> bool {
         let types = self.types();
         let (Type::Class(c), Type::Class(e), Some(mt)) = (cast, expr, types.mt) else {
