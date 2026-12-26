@@ -32,7 +32,7 @@ validation may differ), **planned** (milestone in parentheses).
 | `--module-version` | done | |
 | `-nowarn` | done | Keeps mandatory (aggregated) and strict warnings, like `Log.emitWarnings`. |
 | `-parameters` | done | `MethodParameters` with names (runtime fixture). |
-| `-proc:{none,only,full}`, `-processor`, `--processor-path`, `-processorpath`, `--processor-module-path` | done | JDK 21–22 can discover processors implicitly on the class path. JDK 23+ requires an explicit request such as `-proc:full`. `-proc:none` disables processing. See [the host and probe](jvm-bridge.md#compilations-no-processor-claims). |
+| `-proc:{none,only,full}`, `-processor`, `--processor-path`, `-processorpath`, `--processor-module-path` | done | Processors need a JDK 21 or later. JDK 21–22 can discover processors implicitly on the class path. JDK 23+ requires an explicit request such as `-proc:full`. `-proc:none` disables processing. See [the host and probe](jvm-bridge.md#compilations-no-processor-claims). |
 | `-profile` | accepted | Value and target validated like `Arguments`; the profile does not limit the API. |
 | `--release` | done | M6, `ct.sym`. |
 | `-s` | done | `Filer` source output. |
@@ -63,9 +63,10 @@ validation may differ), **planned** (milestone in parentheses).
 | `-Xlint:<key>(,<key>)*` | done | Set semantics of `Options.getLintCategoriesOf`, `all`, `none`, `-key`, aliases. |
 | `-Xmaxerrs`, `-Xmaxwarns` | done | Non-positive values mean unlimited, ill-formed numbers are ignored, `count.*.recompile` lines. |
 | `-Xpkginfo:{always,legacy,nonempty}` | done | |
-| `-Xplugin:` | done | Plug-ins run in the javac host up to `FLOW`, in parallel with the native compilation (`docs/jvm-bridge.md`). |
+| `-Xplugin:` | done | Plug-ins need a JDK 21 or later. They run in the javac host up to `FLOW`, in parallel with the native compilation (`docs/jvm-bridge.md`). |
 | `-Xprefer:{source,newer}` | partial | `source` is honoured. |
-| `-Xprint`, `-XprintRounds`, `-XprintProcessorInfo` | partial | Run by the javac host; their output goes to stderr. |
+| `-Xprint` | partial | Run by the javac host (JDK 21 or later); its output goes to stdout. |
+| `-XprintRounds`, `-XprintProcessorInfo` | partial | Run by the javac host (JDK 21 or later). |
 | `-Xstdout <file>` | done | Diagnostics go to the file. |
 
 ## Hidden options
@@ -78,6 +79,23 @@ validation may differ), **planned** (milestone in parentheses).
 | `--multi-release`, `--preview-mode`, `--inherit-runtime-environment` | accepted | |
 | `-warnunchecked` | done | Same as `-Xlint:unchecked`. |
 | `-moreinfo`, `-prompt`, `-doe`, `-printsource`, `-O`, `-Xjcov`, `-XXuserPathsFirst` | accepted | No effect. |
+
+## Merapi options
+
+These options and variables do not exist in javac.
+
+| Option | Effect |
+|---|---|
+| `--mode={merapi,javac,ecj}` | Compatibility mode. The default follows the name of the executable: `javac` and `ecj` select their mode, any other name `merapi`. |
+| `--diagnostics={human,javac,ecj}` | Format of the diagnostics, whatever the mode. |
+| `--jobs=N` | Number of worker threads, one per CPU by default. |
+| `--times` | Time spent in each phase, on standard error. |
+| `-XDmerapi.processing=annotated` | Gives the processors only the annotated units ([conditions](jvm-bridge.md#only-the-annotated-units--xdmerapiprocessingannotated)). |
+
+| Environment variable | Effect |
+|---|---|
+| `MERAPI_DAEMON=1` | Keeps the host JVM between compilations, on Unix. `MERAPI_DAEMON_DIR`, `MERAPI_DAEMON_IDLE`, `MERAPI_DAEMON_MAX` and `MERAPI_DAEMON_MAX_RSS` configure it ([daemon](jvm-bridge.md#9-cli-daemon)). |
+| `MERAPI_CACHE_DIR` | Directory of the files that Merapi keeps between compilations. |
 
 ## Lint categories
 

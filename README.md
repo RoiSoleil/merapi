@@ -14,7 +14,7 @@
 
 Merapi is a Java compiler written in Rust that aims to be a drop-in replacement for `javac`: same command line, equivalent class files, same diagnostics, much faster.
 
-> **Preview.** Keep a `javac` build as a reference. Compare generated classes and test results, and report any differences. See [known limitations](#known-limitations-of-this-preview).
+> Keep a `javac` build as a reference when you adopt Merapi: compare the generated classes and the test results, and report any differences. See [known limitations](#known-limitations).
 
 ## What works
 
@@ -32,19 +32,27 @@ Each project used the same JDK for both compilers. Of 999 projects attempted, 99
 
 ## Requirements
 
-A JDK must be installed: Merapi reads the platform classes (and `ct.sym` for `--release`) from it, and starts it when annotation processors or plug-ins are needed. Merapi uses the JDK given by `JAVA_HOME`, or the one found on `PATH`. Annotation processors, plug-ins and `-Xprint` need a JDK 21 or later; compiling without them also works with a JDK 17.
+A JDK must be installed: Merapi reads the platform classes (and `ct.sym` for `--release`) from it, and starts it when annotation processors or plug-ins are needed. Merapi uses the JDK given by `JAVA_HOME`, or the one found on `PATH`.
+
+| JDK | Compilation without processors | Annotation processors, plug-ins, `-Xprint` | In the Maven JVM |
+|---|---|---|---|
+| 17 | yes | no | no |
+| 21 and later | yes | yes | yes |
+
+The [continuous integration](.github/workflows/ci.yml) runs the tests with JDK 21 and 25. The [fixture lists](tests/fixtures) also cover JDK 26, 27 and 28 early access. The JDK is the one that Merapi runs with: `--release` still accepts 8 and later.
 
 Building from source requires Rust 1.100.1 or later. The workspace uses the stable Rust channel. Run `rustup update stable` to update an existing toolchain.
 
 ## Install
 
-Download the archive for your platform from the [releases page](https://github.com/RoiSoleil/merapi/releases) and unpack it: either a preview (`v0.1.0-preview.N`) or [`latest`](https://github.com/RoiSoleil/merapi/releases/tag/latest), rebuilt from the newest commit of `main` on every push. It contains:
+Download the archive for your platform from the [releases page](https://github.com/RoiSoleil/merapi/releases) and unpack it: either a release or [`latest`](https://github.com/RoiSoleil/merapi/releases/tag/latest), rebuilt from the newest commit of `main` on every push. It contains:
 
 - `merapi` (`merapi.exe`): the compiler;
 - `javac` (`javac.exe`): the same compiler under the name `javac`, which selects `--mode=javac`;
 - `merapi-jdk.sh` (Linux and macOS): a script that builds a "JDK" whose `javac` is Merapi, for build tools that want a full JDK;
 - `lib/merapi-maven.jar`: the `merapi` compiler of the Maven compiler plug-in, with native libraries for the platforms built by the release workflow;
-- `lib/merapi-api.jar` and `lib/libmerapi_jni.so` (`libmerapi_jni.dylib`, `merapi_jni.dll`): Merapi as a `javax.tools.JavaCompiler` named `merapi`, for tools that load compilers through `ServiceLoader`.
+- `lib/merapi-api.jar` and `lib/libmerapi_jni.so` (`libmerapi_jni.dylib`, `merapi_jni.dll`): Merapi as a `javax.tools.JavaCompiler` named `merapi`, for tools that load compilers through `ServiceLoader`;
+- `LICENSE`, `NOTICE` and `THIRD-PARTY-LICENSES.txt`.
 
 ## Use from the command line
 
@@ -55,7 +63,7 @@ merapi -d out $(find src -name '*.java')      # Merapi-style diagnostics
 
 `--mode=javac`, `--mode=ecj` and `--mode=merapi` choose the behaviour explicitly. When the output is not a terminal, diagnostics use the `javac` format.
 
-`--jobs=N` sets the number of worker threads (default: one per CPU). `--times` prints the time spent in each compilation phase on standard error.
+`--jobs=N` sets the number of worker threads (default: one per CPU). `--times` prints the time spent in each compilation phase on standard error. See the [other options and environment variables of Merapi](docs/javac-options.md#merapi-options).
 
 ## Use with Maven
 
@@ -67,7 +75,7 @@ Merapi runs inside Maven's own JVM, like the default in-process `javac`: no proc
 mvn install:install-file -Dfile=/path/to/merapi/lib/merapi-maven.jar
 ```
 
-then select the `merapi` compiler of maven-compiler-plugin 3.13.0 or later, with the version of your Merapi release (`0.1.0` for `latest`):
+then select the `merapi` compiler of maven-compiler-plugin 3.13.0 or later, with the version of your Merapi release. The version of the jar in `lib/` is in its `META-INF/maven/io.github.roisoleil/merapi-maven/pom.properties`:
 
 ```xml
 <plugin>
@@ -134,7 +142,7 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-## Known limitations of this preview
+## Known limitations
 
 - **Options and warnings.** Native compilation accepts `-Xdoclint` and `-verbose` without running doclint or printing the verbose trace. Legacy boot class path and extension directory options do not change native lookup. Coverage of `-Xlint:classfile`, `module` and `preview` is partial. See the [option table](docs/javac-options.md).
 - **Class lookup and diagnostics.** A nested class named using its binary name (`Outer$Inner`) can resolve in Merapi where `javac` rejects it depending on class loading order. Use `Outer.Inner` in source. Cyclic inheritance can also produce fewer follow-up errors. See [the M7 examples](PLAN.md#milestone-results).
@@ -146,4 +154,4 @@ If something does not compile with Merapi but does with `javac`, rerun with `jav
 
 ## License
 
-[Eclipse Public License 2.0](LICENSE)
+[Eclipse Public License 2.0](LICENSE). [NOTICE](NOTICE) names the parts that come from the Eclipse Compiler for Java, and [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt) gives the licenses of the linked Rust crates.

@@ -134,7 +134,7 @@ The rungs are taken from ecj-non-regression-test's `projects.json`, so each one 
 
 ### Milestone results
 
-The figures below record individual runs at each milestone. For current limitations see the [README](README.md#known-limitations-of-this-preview); for the real-project benchmark see M12. The earlier jtreg and JDT counts are historical, not a current list of failing tests.
+The figures below record individual runs at each milestone. For current limitations see the [README](README.md#known-limitations); for the real-project benchmark see M12. The earlier jtreg and JDT counts are historical, not a current list of failing tests.
 
 | Milestone | Status | Measured |
 |---|---|---|
