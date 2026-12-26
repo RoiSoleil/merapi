@@ -1113,8 +1113,8 @@ impl PartialCall<'_> {
         self.ic.as_origin_type(types, &self.mt.ret)
     }
 
-    pub fn declared_return(&self) -> &Type {
-        &self.mt.ret
+    pub fn returns_inferred_type(&self) -> bool {
+        crate::types::contains_infer(&self.mt.ret)
     }
 
     pub fn ecj_return_type(&self, types: &Types) -> Type {
