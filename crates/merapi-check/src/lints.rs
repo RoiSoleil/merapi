@@ -1796,7 +1796,11 @@ impl Attr<'_, '_> {
             && let Ok(merapi_model::Nesting::Member { outer }) =
                 self.model().complete(class).map(|info| info.nesting)
         {
-            self.lint_deprecated_type(outer, &qualifier);
+            let written = ast::ClassType::cast(qualifier.clone()).and_then(|q| {
+                let node = ast::Type::ClassType(q);
+                self.scope.resolve_type(&node, &mut Vec::new()).class_id()
+            });
+            self.lint_deprecated_type(written.unwrap_or(outer), &qualifier);
         }
         self.lint_deprecated_name(class, node);
     }
@@ -1813,6 +1817,29 @@ impl Attr<'_, '_> {
         }
     }
 
+    fn written_qualifier(
+        &self,
+        tokens: &[merapi_syntax::SyntaxToken],
+        node: &SyntaxNode,
+    ) -> Option<ClassId> {
+        if node.children().any(|n| n.kind() == SyntaxKind::CLASS_TYPE) {
+            return None;
+        }
+        let names = tokens.iter().filter(|t| t.kind() == SyntaxKind::IDENT);
+        let names: Vec<String> = names.map(|t| ast::token_name(t).to_string()).collect();
+        let (model, sources) = (self.model(), self.cx.sources);
+        let member = |c: ClassId, name: &String| sources.find_member_type(model, c, name);
+        if let crate::enter::Lookup::Found(first) =
+            self.scope.lookup_type_in_scope(names.first()?, node)
+        {
+            return names[1..].iter().try_fold(first, member);
+        }
+        (2..=names.len()).find_map(|n| {
+            let found = sources.find(model, self.cx.scope.file_index, &names[..n].join("/"))?;
+            names[n..].iter().try_fold(found, member)
+        })
+    }
+
     fn deprecated_at(
         &mut self,
         class: ClassId,
@@ -1827,7 +1854,8 @@ impl Attr<'_, '_> {
             && let Ok(merapi_model::Nesting::Member { outer }) =
                 self.model().complete(class).map(|info| info.nesting)
         {
-            self.deprecated_at(outer, tokens, i - 2, node);
+            let written = self.written_qualifier(&tokens[..i - 1], node);
+            self.deprecated_at(written.unwrap_or(outer), tokens, i - 2, node);
         }
         let pos = if dotted {
             tokens[i - 1].text_range().start()

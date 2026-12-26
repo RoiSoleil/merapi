@@ -93,6 +93,7 @@ basic/default-beats-abstract-superclass-method
 basic/default-over-private-method
 basic/default-overrides-inherited-abstract
 basic/definite-assignment
+basic/deprecation-inherited-member-type
 basic/deprecation-note
 basic/deprecation-signature-order
 basic/deprecation-type-arguments
