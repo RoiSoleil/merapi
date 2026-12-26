@@ -1253,14 +1253,6 @@ impl Attr<'_, '_> {
             Type::Class(c) if is_raw(self.types(), c) => c.class,
             _ => return,
         };
-        let at = self.span_at(crate::lints::type_name_pos(node), node);
-        if self.cx.sources.options.ecj.active {
-            let short = crate::unused::Short(self.model());
-            let args = [short.raw_short(raw), short.short_class(raw)];
-            let at = Span::new(self.cx.file, crate::unused::trimmed_range(node));
-            self.warn("rawtypes", messages::RAW_CLASS_USE, at, &args);
-            return;
-        }
         let qualified_creation = || {
             let creation = node.parent().and_then(ast::NewExpr::cast);
             creation.is_some_and(|n| n.outer().is_some())
@@ -1269,6 +1261,14 @@ impl Attr<'_, '_> {
             && !qualified_creation()
             && !self.raw_reference(raw, ast::ClassType::cast(node.clone()).as_ref())
         {
+            return;
+        }
+        let at = self.span_at(crate::lints::type_name_pos(node), node);
+        if self.cx.sources.options.ecj.active {
+            let short = crate::unused::Short(self.model());
+            let args = [short.raw_short(raw), short.short_class(raw)];
+            let at = Span::new(self.cx.file, crate::unused::trimmed_range(node));
+            self.warn("rawtypes", messages::RAW_CLASS_USE, at, &args);
             return;
         }
         let ty = &self.types().erasure(ty);

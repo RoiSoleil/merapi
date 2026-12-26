@@ -1,0 +1,8 @@
+true
+----------
+1. WARNING in Rh.java (at line 6)
+	StringBuilder unused = new StringBuilder("abc");
+	              ^^^^^^
+The value of the local variable unused is not used
+----------
+1 problem (1 warning)

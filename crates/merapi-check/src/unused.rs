@@ -2104,7 +2104,7 @@ impl Writes<'_> {
 
     fn expr(&mut self, e: &Expr, value: bool) {
         match &e.kind {
-            ExprKind::Assign { target, .. } => {
+            ExprKind::Assign { target, value } if target.pos != value.pos => {
                 self.assigned.insert((self.file, target.pos));
                 self.target(target)
             }
