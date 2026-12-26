@@ -22,6 +22,7 @@ fn javac_reference(jdk: &Jdk, releases: &[u32]) -> Reference {
         .join("java")
         .join("ListPlatform.java");
     let out = run(Command::new(jdk.java())
+        .arg("-XX:-UsePerfData")
         .arg("--add-exports")
         .arg("jdk.compiler/com.sun.tools.javac.platform=ALL-UNNAMED")
         .arg(source)

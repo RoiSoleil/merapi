@@ -56,6 +56,7 @@ fn rounding_result_types_are_not_skipped() {
     let work = tempfile::tempdir().unwrap();
     compile(merapi(&jdk), &source, work.path());
     let output = Command::new(jdk.java())
+        .arg("-XX:-UsePerfData")
         .args(["-Xverify:all", "-cp"])
         .arg(work.path())
         .arg("Main")
@@ -208,6 +209,7 @@ fn conditionals_with_a_switch_are_poly_expressions_in_ecj_mode() {
         .unwrap();
     assert!(status.success());
     let output = Command::new(jdk.java())
+        .arg("-XX:-UsePerfData")
         .args(["-Xverify:all", "-cp"])
         .arg(work.path())
         .arg("Main")
@@ -386,6 +388,7 @@ fn ordinary_methods_win_over_unbounded_type_variables_in_ecj_mode() {
     assert!(!compile("--mode=javac").status.success());
     assert!(compile("--mode=ecj").status.success());
     let output = Command::new(jdk.java())
+        .arg("-XX:-UsePerfData")
         .args(["-Xverify:all", "-cp"])
         .arg(work.path())
         .arg("Main")

@@ -1249,6 +1249,7 @@ fn inherited_static_members_of_inaccessible_classes_link() {
         .arg(&out)
         .args(&sources));
     let output = Command::new(jdk.java())
+        .arg("-XX:-UsePerfData")
         .arg("--module-path")
         .arg(&out)
         .args(["-m", "mb/y.First"])

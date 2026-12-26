@@ -35,6 +35,7 @@ impl Compiler {
             }
             Compiler::Ecj { jar, jdk } => {
                 let mut command = Command::new(jdk.java());
+                command.arg("-XX:-UsePerfData");
                 command.arg("-jar").arg(jar);
                 command
             }
@@ -95,6 +96,7 @@ pub fn run(jdk: &Jdk, classes: &Path, fixture: &Fixture) -> std::io::Result<Opti
         return Ok(None);
     };
     let mut command = Command::new(jdk.java());
+    command.arg("-XX:-UsePerfData");
     if fixture.options.iter().any(|o| o == "--enable-preview") {
         command.arg("--enable-preview");
     }

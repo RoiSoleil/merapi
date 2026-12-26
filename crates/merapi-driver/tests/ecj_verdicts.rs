@@ -12315,6 +12315,7 @@ class C {
     let text = String::from_utf8(output.stderr).unwrap();
     assert!(output.status.success(), "{text}");
     let output = Command::new(jdk.home.join("bin/java"))
+        .arg("-XX:-UsePerfData")
         .arg("-cp")
         .arg(work.path())
         .arg("C")

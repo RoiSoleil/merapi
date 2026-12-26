@@ -327,6 +327,7 @@ fn corpus_jdk() -> Option<merapi_testkit::Jdk> {
 pub fn run_main(classes: &Path, main: &str) -> Option<String> {
     let jdk = corpus_jdk()?;
     let o = Command::new(jdk.java())
+        .arg("-XX:-UsePerfData")
         .arg("-Xverify:all")
         .arg("-cp")
         .arg(classes)

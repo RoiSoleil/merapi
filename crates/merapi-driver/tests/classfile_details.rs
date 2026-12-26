@@ -201,6 +201,7 @@ fn class_file_details_match_javac() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/classfile_details");
     let work = compare_details(&jdk, &fixture, &[]);
     let run = Command::new(jdk.java())
+        .arg("-XX:-UsePerfData")
         .arg("-cp")
         .arg(work.path().join("merapi-out"))
         .arg("castcheck.Q")
@@ -208,6 +209,7 @@ fn class_file_details_match_javac() {
         .unwrap();
     assert_eq!(stdout_text(&run.stdout), "CCE");
     let run = Command::new(jdk.java())
+        .arg("-XX:-UsePerfData")
         .arg("-cp")
         .arg(work.path().join("merapi-out"))
         .arg("pool.superlam.Sub")
@@ -216,6 +218,7 @@ fn class_file_details_match_javac() {
     assert!(run.status.success());
     assert_eq!(stdout_text(&run.stdout), "5 fc 8 5 fc");
     let run = Command::new(jdk.java())
+        .arg("-XX:-UsePerfData")
         .arg("-cp")
         .arg(work.path().join("merapi-out"))
         .arg("pool.superstatic.Sub")
@@ -224,6 +227,7 @@ fn class_file_details_match_javac() {
     assert!(run.status.success());
     assert_eq!(stdout_text(&run.stdout), "5 6 o7");
     let run = Command::new(jdk.java())
+        .arg("-XX:-UsePerfData")
         .arg("-cp")
         .arg(work.path().join("merapi-out"))
         .arg("pool.qualsub.Sub")
@@ -235,6 +239,7 @@ fn class_file_details_match_javac() {
         "2 st sty 6\n7 7 5 20\ntrue sty45 67 5"
     );
     let run = Command::new(jdk.java())
+        .arg("-XX:-UsePerfData")
         .arg("-cp")
         .arg(work.path().join("merapi-out"))
         .arg("pool.boxedsub.Sub")
@@ -246,6 +251,7 @@ fn class_file_details_match_javac() {
         "ANnull\nCMnull\nB3\n2\n1\n2\nB4\n8"
     );
     let run = Command::new(jdk.java())
+        .arg("-XX:-UsePerfData")
         .arg("-cp")
         .arg(work.path().join("merapi-out"))
         .arg("pool.boxedlam.Sub")
@@ -257,6 +263,7 @@ fn class_file_details_match_javac() {
         "1 11 100 99 6 61\n5 24\n30\n31 99 61"
     );
     let run = Command::new(jdk.java())
+        .arg("-XX:-UsePerfData")
         .arg("-cp")
         .arg(work.path().join("merapi-out"))
         .arg("pool.supermethod.p.Same")
@@ -265,6 +272,7 @@ fn class_file_details_match_javac() {
     assert!(run.status.success());
     assert_eq!(stdout_text(&run.stdout), "3 6 6");
     let run = Command::new(jdk.java())
+        .arg("-XX:-UsePerfData")
         .arg("-cp")
         .arg(work.path().join("merapi-out"))
         .arg("pool.supermethod.q.Sub")
@@ -273,6 +281,7 @@ fn class_file_details_match_javac() {
     assert!(run.status.success());
     assert_eq!(stdout_text(&run.stdout), "4 3 5 9 7 8 x\nS3x4");
     let run = Command::new(jdk.java())
+        .arg("-XX:-UsePerfData")
         .arg("-cp")
         .arg(work.path().join("merapi-out"))
         .arg("enclosingctor.Enclosing")
@@ -405,6 +414,7 @@ public class Main {
             .unwrap();
         assert!(status.success());
         let run = Command::new(jdk.java())
+            .arg("-XX:-UsePerfData")
             .arg("-cp")
             .arg(work.path())
             .arg("Main")
@@ -493,6 +503,7 @@ fn compare_every_debug_option_on(
             for main in mains {
                 let [expected, actual] = [&javac, &merapi].map(|dir| {
                     let run = Command::new(jdk.java())
+                        .arg("-XX:-UsePerfData")
                         .arg("-Xverify:all")
                         .args(preview.iter().flatten().take(1))
                         .arg("-cp")

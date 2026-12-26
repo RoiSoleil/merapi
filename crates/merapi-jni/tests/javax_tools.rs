@@ -119,6 +119,7 @@ fn merapi_through_javax_tools() {
     assert!(status.success());
     let separator = if cfg!(windows) { ";" } else { ":" };
     let output = Command::new(jdk.java())
+        .arg("-XX:-UsePerfData")
         .arg("-cp")
         .arg(format!(
             "{}{separator}{}",
@@ -239,6 +240,7 @@ fn processors_run_in_the_calling_jvm() {
     let separator = if cfg!(windows) { ";" } else { ":" };
     let run = |attach: bool| {
         let output = Command::new(jdk.java())
+            .arg("-XX:-UsePerfData")
             .arg("-cp")
             .arg(format!(
                 "{}{separator}{}",
@@ -341,6 +343,7 @@ fn javac_fallback_is_reported() {
     assert!(status.success());
     let separator = if cfg!(windows) { ";" } else { ":" };
     let mut java = Command::new(jdk.java());
+    java.arg("-XX:-UsePerfData");
     for package in ["code", "processing", "tree", "util"] {
         java.arg(format!(
             "--add-exports=jdk.compiler/com.sun.tools.javac.{package}=ALL-UNNAMED"
@@ -474,6 +477,7 @@ fn processor_jars_can_be_replaced_between_compilations() {
         let work = dir.path().join(mode);
         std::fs::create_dir_all(&work).unwrap();
         let output = Command::new(jdk.java())
+            .arg("-XX:-UsePerfData")
             .arg("-cp")
             .arg(format!(
                 "{}{separator}{}",
@@ -611,6 +615,7 @@ fn lombok_is_reused_beside_other_processors() {
     }
     let separator = if cfg!(windows) { ";" } else { ":" };
     let output = Command::new(jdk.java())
+        .arg("-XX:-UsePerfData")
         .arg("-cp")
         .arg(format!(
             "{}{separator}{}",
@@ -655,6 +660,7 @@ fn annotated_rounds_do_not_leak_between_compilations() {
     assert!(status.success());
     let separator = if cfg!(windows) { ";" } else { ":" };
     let output = Command::new(jdk.java())
+        .arg("-XX:-UsePerfData")
         .arg("-cp")
         .arg(format!(
             "{}{separator}{}",

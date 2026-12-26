@@ -2821,6 +2821,7 @@ fn build_jar(
 ) -> PathBuf {
     let jar = root.join(name);
     let mut command = Command::new(jdk.java());
+    command.arg("-XX:-UsePerfData");
     command
         .current_dir(root)
         .arg("-cp")
@@ -3982,6 +3983,7 @@ fn processor_loaders_are_reused_only_when_verified_and_reset() {
     files.push(sources.join("LoaderCheck.java"));
     compile(&classes, files);
     let mut command = Command::new(jdk.java());
+    command.arg("-XX:-UsePerfData");
     for package in packages {
         command.arg(format!(
             "--add-opens=jdk.compiler/com.sun.tools.javac.{package}=ALL-UNNAMED"

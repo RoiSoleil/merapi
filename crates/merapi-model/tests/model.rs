@@ -396,7 +396,10 @@ fn members_match_class_file_api() {
         .join("java")
         .join("Members.java");
     let packages = ["java/lang", "java/util"];
-    let expected = run(Command::new(jdk.java()).arg(source).args(packages));
+    let expected = run(Command::new(jdk.java())
+        .arg("-XX:-UsePerfData")
+        .arg(source)
+        .args(packages));
     let model = model(&jdk, Vec::new());
     let start = Instant::now();
     let mut actual = Vec::new();

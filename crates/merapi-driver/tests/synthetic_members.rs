@@ -191,6 +191,7 @@ fn package_private_bridges_across_packages_follow_each_compiler() {
             String::from_utf8_lossy(&output.stderr)
         );
         let run = Command::new(jdk.java())
+            .arg("-XX:-UsePerfData")
             .current_dir(root)
             .args(["-cp", mode, "p.A"])
             .output()

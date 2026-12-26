@@ -875,6 +875,7 @@ fn monitors_in_switch_expressions_keep_the_stack_with_every_jdk() {
             .unwrap();
         assert!(output.status.success(), "{output:?}");
         let run = Command::new(jdk.java())
+            .arg("-XX:-UsePerfData")
             .args(["-Xverify:all", "-cp", ".", "S"])
             .current_dir(work.path())
             .output()
@@ -911,6 +912,7 @@ fn decimal_constants_are_printed_like_java() {
                 .unwrap();
             assert!(output.status.success(), "{output:?}");
             let run = Command::new(jdk.java())
+                .arg("-XX:-UsePerfData")
                 .args(["-cp", ".", "S"])
                 .current_dir(work.path())
                 .output()

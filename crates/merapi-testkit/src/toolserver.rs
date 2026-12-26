@@ -44,6 +44,7 @@ fn read_text(reader: &mut impl Read) -> std::io::Result<String> {
 impl Server {
     fn start(jdk: &Jdk, classes: &Path) -> std::io::Result<Server> {
         let mut child = Command::new(jdk.java())
+            .arg("-XX:-UsePerfData")
             .arg("-Xshare:auto")
             .arg("-XX:TieredStopAtLevel=1")
             .arg("-cp")

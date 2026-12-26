@@ -12030,6 +12030,7 @@ class T {
         .join("bin")
         .join(if cfg!(windows) { "java.exe" } else { "java" });
     let run = Command::new(java)
+        .arg("-XX:-UsePerfData")
         .args(["-cp"])
         .arg(&out)
         .arg("T")
