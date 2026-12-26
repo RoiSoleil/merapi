@@ -1445,7 +1445,7 @@ pub(crate) fn type_kind_name(kind: merapi_syntax::SyntaxKind) -> &'static str {
     }
 }
 
-fn guarded<R>(f: impl FnOnce() -> R) -> R {
+pub(crate) fn guarded<R>(f: impl FnOnce() -> R) -> R {
     stacker::maybe_grow(128 * 1024, 8 * 1024 * 1024, f)
 }
 

@@ -7,6 +7,7 @@ use crate::ir::*;
 
 const DIAMOND_HIERARCHIES_SINCE: u32 = 26;
 const COVERED_PERMITTED_SINCE: u32 = 27;
+const MAX_SEALED_DEPTH: u32 = 1000;
 
 #[derive(Clone, Debug)]
 enum Pd {
@@ -667,9 +668,13 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     fn covered_by(&self, sel: &Type, patterns: &[Pd], depth: u32) -> bool {
-        if depth > 32 {
+        if depth > MAX_SEALED_DEPTH {
             return false;
         }
+        crate::enter::guarded(|| self.covered_at(sel, patterns, depth))
+    }
+
+    fn covered_at(&self, sel: &Type, patterns: &[Pd], depth: u32) -> bool {
         let recursive = self.syms().ecj || self.cx.sources.options.javac >= COVERED_PERMITTED_SINCE;
         for p in patterns {
             if self.bp_covered(sel, p) {
@@ -695,9 +700,7 @@ impl<'a, 'c> Attr<'a, 'c> {
     fn coverage(&self, sel: &Type, mut patterns: Vec<Pd>) -> (bool, Vec<Pd>) {
         let mut hashes = true;
         let mut seen: Vec<Vec<Pd>> = Vec::new();
-        let mut rounds = 0;
         loop {
-            rounds += 1;
             let mut updated = self.reduce_bindings(sel, &patterns);
             updated = self.reduce_nested(&updated, hashes);
             updated = self.reduce_records(&updated);
@@ -716,7 +719,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 hashes = true;
             }
             patterns = updated;
-            if !repeat || rounds > 200 {
+            if !repeat {
                 break;
             }
         }
