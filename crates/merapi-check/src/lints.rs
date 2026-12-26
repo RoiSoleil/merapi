@@ -1826,17 +1826,17 @@ impl Attr<'_, '_> {
             return None;
         }
         let names = tokens.iter().filter(|t| t.kind() == SyntaxKind::IDENT);
-        let names: Vec<String> = names.map(|t| ast::token_name(t).to_string()).collect();
+        let mut names = names.map(ast::token_name);
         let (model, sources) = (self.model(), self.cx.sources);
-        let member = |c: ClassId, name: &String| sources.find_member_type(model, c, name);
-        if let crate::enter::Lookup::Found(first) =
-            self.scope.lookup_type_in_scope(names.first()?, node)
-        {
-            return names[1..].iter().try_fold(first, member);
+        let member = |c: ClassId, name: &str| sources.find_member_type(model, c, name);
+        let name = names.next()?;
+        if let crate::enter::Lookup::Found(first) = self.scope.lookup_type_in_scope(&name, node) {
+            return names.try_fold(first, |c, name| member(c, &name));
         }
+        let names: Vec<_> = std::iter::once(name).chain(names).collect();
         (2..=names.len()).find_map(|n| {
             let found = sources.find(model, self.cx.scope.file_index, &names[..n].join("/"))?;
-            names[n..].iter().try_fold(found, member)
+            names[n..].iter().try_fold(found, |c, name| member(c, name))
         })
     }
 
