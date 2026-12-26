@@ -1,0 +1,138 @@
+true
+----------
+1. WARNING in A.java (at line 2)
+	void a0(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { Object[] x1 = (Object[]) i; }
+	                                                                                                                                    ^^^^^^^^^^^^
+Unnecessary cast from Integer[] to Object[]
+----------
+2. WARNING in A.java (at line 3)
+	void a1(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { int z3 = ((int[]) p)[0]; }
+	                                                                                                                               ^^^^^^^^^^^
+Unnecessary cast from int[] to int[]
+----------
+3. WARNING in A.java (at line 4)
+	void a2(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { Object z5 = ((Object[]) i)[0]; }
+	                                                                                                                                  ^^^^^^^^^^^^^^
+Unnecessary cast from Integer[] to Object[]
+----------
+4. WARNING in A.java (at line 5)
+	void a3(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { Object z6 = ((Object[]) i).clone(); }
+	                                                                                                                                  ^^^^^^^^^^^^^^
+Unnecessary cast from Integer[] to Object[]
+----------
+5. WARNING in A.java (at line 6)
+	void a4(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { boolean b = (Object[]) i instanceof Object; }
+	                                                                                                                                  ^^^^^^^^^^^^
+Unnecessary cast from Integer[] to Object[]
+----------
+6. WARNING in A.java (at line 6)
+	void a4(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { boolean b = (Object[]) i instanceof Object; }
+	                                                                                                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+The expression of type Object[] is already an instance of type Object
+----------
+7. WARNING in A.java (at line 7)
+	void a5(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { ((Object[]) o)[0] = ""; }
+	                                                                                                                      ^^^^^^^^^^^^^^
+Unnecessary cast from Object[] to Object[]
+----------
+8. WARNING in A.java (at line 8)
+	void a6(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { synchronized ((Object[]) i) { } }
+	                                                                                                                                    ^^^^^^^^^^^^
+Unnecessary cast from Integer[] to Object[]
+----------
+9. WARNING in A.java (at line 9)
+	void a7(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { synchronized ((Object) i) { } }
+	                                                                                                                                    ^^^^^^^^^^
+Unnecessary cast from Integer[] to Object
+----------
+10. WARNING in A.java (at line 10)
+	void a8(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { o = (Object[]) (Object[]) i; }
+	                                                                                                                          ^^^^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Object[] to Object[]
+----------
+11. WARNING in A.java (at line 10)
+	void a8(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { o = (Object[]) (Object[]) i; }
+	                                                                                                                                     ^^^^^^^^^^^^
+Unnecessary cast from Integer[] to Object[]
+----------
+12. WARNING in A.java (at line 12)
+	void a10(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { o = (Object[]) i.clone(); }
+	                                                                                                                           ^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Integer[] to Object[]
+----------
+13. WARNING in A.java (at line 13)
+	void a11(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { ob = (Object[]) i; }
+	                                                                                                                            ^^^^^^^^^^^^
+Unnecessary cast from Integer[] to Object[]
+----------
+14. WARNING in A.java (at line 14)
+	void a12(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { o = (Object[]) i; }
+	                                                                                                                           ^^^^^^^^^^^^
+Unnecessary cast from Integer[] to Object[]
+----------
+15. WARNING in A.java (at line 15)
+	void a13(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { java.util.function.Supplier<Object> u = () -> (Object[]) i; }
+	                                                                                                                                                                     ^^^^^^^^^^^^
+Unnecessary cast from Integer[] to Object[]
+----------
+16. WARNING in A.java (at line 17)
+	void a15(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { Object q = ((Object[]) (Object) null)[0]; }
+	                                                                                                                                              ^^^^^^^^^^^^^
+Unnecessary cast from null to Object
+----------
+17. WARNING in A.java (at line 18)
+	void a16(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { Object q = (((Object[]) i))[0]; }
+	                                                                                                                                  ^^^^^^^^^^^^^^^^
+Unnecessary cast from Integer[] to Object[]
+----------
+18. WARNING in A.java (at line 19)
+	void a17(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { Object q = ((Object[]) (Object) i)[0]; }
+	                                                                                                                                              ^^^^^^^^^^
+Unnecessary cast from Integer[] to Object
+----------
+19. WARNING in A.java (at line 21)
+	void a19(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { int q = ((int[][]) pp)[0][1]; }
+	                                                                                                                               ^^^^^^^^^^^^^^
+Unnecessary cast from int[][] to int[][]
+----------
+20. WARNING in A.java (at line 22)
+	void a20(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { ((int[]) p)[0]++; }
+	                                                                                                                       ^^^^^^^^^^^
+Unnecessary cast from int[] to int[]
+----------
+21. WARNING in A.java (at line 23)
+	void a21(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { ((int[]) p)[0] += 2; }
+	                                                                                                                       ^^^^^^^^^^^
+Unnecessary cast from int[] to int[]
+----------
+22. WARNING in A.java (at line 24)
+	void a22(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { Object q = ((Object[]) rl)[0]; }
+	                                                                                                                                  ^^^^^^^^^^^^^^^
+Unnecessary cast from List[] to Object[]
+----------
+23. WARNING in A.java (at line 25)
+	void a23(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { synchronized (((Object) i)) { } }
+	                                                                                                                                     ^^^^^^^^^^^^
+Unnecessary cast from Integer[] to Object
+----------
+24. WARNING in A.java (at line 26)
+	void a24(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { synchronized (((Integer[]) o).clone()) { } }
+	                                                                                                                                     ^^^^^^^^^^^^^^^
+Unnecessary cast from Object[] to Integer[]
+----------
+25. WARNING in A.java (at line 27)
+	void a25(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { Object q = ((Object[]) o.clone())[0]; }
+	                                                                                                                                  ^^^^^^^^^^^^^^^^^^^^^^
+Unnecessary cast from Object[] to Object[]
+----------
+26. WARNING in A.java (at line 28)
+	void a26(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { Object q = ((T[]) o)[0]; }
+	                                                                                                                                  ^^^^^^^^^
+Type safety: Unchecked cast from Object[] to T[]
+----------
+27. WARNING in A.java (at line 29)
+	void a27(Object[] o, Integer[] i, int[] p, int[][] pp, List<String>[] l, List[] rl, String[][] ss, T[] t, Object ob) { Object q = (((Object[]) i)).clone(); }
+	                                                                                                                                  ^^^^^^^^^^^^^^^^
+Unnecessary cast from Integer[] to Object[]
+----------
+27 problems (27 warnings)

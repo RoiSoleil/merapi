@@ -225,7 +225,19 @@ fn context(outer: &SyntaxNode) -> Context {
             Context::Disabled
         }
         ARRAY_ACCESS if is(ast::ArrayAccess::cast(p.clone()).and_then(|a| a.array())) => {
-            Context::Disabled
+            let null = |n: SyntaxNode| {
+                let innermost = std::iter::successors(cast_node(&n), |c| {
+                    let inner = ast::CastExpr::cast(c.clone()).and_then(|c| c.expr());
+                    inner.and_then(|e| cast_node(e.syntax()))
+                });
+                let innermost = innermost.last().and_then(ast::CastExpr::cast);
+                let inner = innermost.and_then(|c| c.expr());
+                inner.is_some_and(|e| stripped(e.syntax()).text() == "null")
+            };
+            match null(outer.clone()) {
+                true => Context::Disabled,
+                false => Context::Own,
+            }
         }
         FIELD_ACCESS if is(ast::FieldAccess::cast(p.clone()).and_then(|f| f.receiver())) => {
             Context::FieldReceiver
@@ -752,7 +764,14 @@ impl Attr<'_, '_> {
         let captured = self.types().mt.map(|mt| mt.capture(inner));
         let inner = captured.as_ref().unwrap_or(inner);
         let outer = outermost_paren(node);
-        let at = Span::new(self.cx.file, crate::unused::trimmed_range(&outer));
+        let locked = outer
+            .parent()
+            .is_some_and(|p| p.kind() == SYNCHRONIZED_STMT);
+        let shown = match outer.first_child().filter(|_| locked && outer != *node) {
+            Some(inner) => inner,
+            None => outer.clone(),
+        };
+        let at = Span::new(self.cx.file, crate::unused::trimmed_range(&shown));
         let functional = crate::lambda::is_functional_expr(inner_node);
         let note = EcjCast {
             inner: inner.clone(),
@@ -1243,6 +1262,14 @@ impl Attr<'_, '_> {
             {
                 continue;
             }
+            self.ecj_unnecessary(&note);
+        }
+    }
+
+    pub(crate) fn ecj_array_clone_cast(&mut self, receiver: &ast::Expr) {
+        if let Some(note) = self.ecj_cast_of(receiver.syntax())
+            && matches!(note.inner, Type::Array(_))
+        {
             self.ecj_unnecessary(&note);
         }
     }

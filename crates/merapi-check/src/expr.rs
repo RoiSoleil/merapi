@@ -3373,6 +3373,9 @@ impl<'a, 'c> Attr<'a, 'c> {
                                 self.error(messages::NOT_DEF_ACCESS_CLASS_INTF, at, &args);
                                 return Expr::error(pos);
                             }
+                            if let Some(receiver) = &receiver_node {
+                                self.ecj_array_clone_cast(receiver);
+                            }
                             return self.array_clone(v, pos);
                         }
                         (self.syms().object, v.ty.clone(), Site::Value(v))
