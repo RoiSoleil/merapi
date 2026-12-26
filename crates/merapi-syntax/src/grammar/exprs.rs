@@ -678,6 +678,13 @@ fn literal(p: &mut Parser<'_>, negated: bool) -> CompletedMarker {
         if let Some((e, ty)) = error {
             let range = p.current_range();
             match e {
+                IntLiteralError::IllegalDigit { radix: 2, offset }
+                    if !p.ecj && !matches!(p.javac, 1..22) =>
+                {
+                    let start = range.start() + merapi_span::TextSize::from(offset as u32 - 2);
+                    let digit = merapi_span::TextRange::new(start, range.end());
+                    p.push_error_force(digit, messages::ILLEGAL_DIGIT_IN_BINARY_LITERAL);
+                }
                 IntLiteralError::IllegalDigit { radix, offset } => {
                     let start = range.start() + merapi_span::TextSize::from(offset as u32);
                     let key = if radix == 2 {

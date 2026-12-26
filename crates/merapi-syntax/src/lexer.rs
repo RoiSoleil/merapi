@@ -194,8 +194,9 @@ impl<'a> Lexed<'a> {
     pub(crate) fn split_literal(&mut self, at: u32) -> bool {
         match self.tokens.iter().rposition(|t| t.0 < at) {
             Some(token) if self.tokens.get(token + 1).is_none_or(|t| t.0 > at) => {
-                self.tokens
-                    .insert(token + 1, (at, INT_LITERAL, INT_LITERAL));
+                let (start, kind, contextual) = self.tokens[token];
+                self.tokens.insert(token + 1, (at, kind, contextual));
+                self.tokens[token] = (start, INT_LITERAL, INT_LITERAL);
                 true
             }
             _ => false,

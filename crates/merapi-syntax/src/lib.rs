@@ -181,9 +181,10 @@ fn parse_lexed(mut lexed: Lexed<'_>, options: ParseOptions) -> Parse {
         (events, std::mem::take(&mut p.errors), p.implicit_class)
     };
     if matches!(options.javac, 1..22)
-        && let Some((_, error)) = parse_errors
-            .iter()
-            .find(|(_, e)| e.key == messages::ILLEGAL_DIGIT_IN_OCTAL_LITERAL)
+        && let Some((_, error)) = parse_errors.iter().find(|(_, e)| {
+            e.key == messages::ILLEGAL_DIGIT_IN_OCTAL_LITERAL
+                || e.key == messages::ILLEGAL_DIGIT_IN_BINARY_LITERAL
+        })
         && lexed.split_literal(error.range.start().into())
     {
         return parse_lexed(lexed, options);
