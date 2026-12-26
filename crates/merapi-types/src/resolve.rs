@@ -3317,8 +3317,7 @@ impl Types<'_> {
             inferred_ret.clone()
         };
         let ret = self.cached_capture(Some(&partial.captured_ret), &ret);
-        let generic = outer.iter().any(|ic| !ic.inference_vars().is_empty());
-        let kept = generic && warn.keeps_bounds && !warn.unchecked;
+        let kept = warn.keeps_bounds && !warn.unchecked;
         self.check_type(&ret, formal, strict, warn, outer)?;
         if kept && warn.unchecked {
             warn.leave_unchecked();
@@ -3491,7 +3490,13 @@ impl Types<'_> {
         target: Target,
     ) -> Result<Instantiation<'d>, MethodCheckError> {
         let mut warn = Warner::new();
-        warn.keeps_bounds = self.ecj && matches!(target, Target::Assign(_) | Target::AnyPoly);
+        warn.keeps_bounds = self.ecj
+            && matches!(target, Target::Assign(_) | Target::AnyPoly)
+            && type_args.is_none()
+            && crate::types::mentions(
+                &sig.ret,
+                &mut |t| matches!(t, Type::TypeVar(v) if sig.tvars.contains(v)),
+            );
         let args = Args::Actual(args);
         let mut raw = self.raw_instantiate(sig, args, type_args, phase, target.into(), &mut warn);
         if raw.is_err() && warn.waiting {

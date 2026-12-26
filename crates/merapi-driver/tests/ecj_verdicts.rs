@@ -12579,3 +12579,34 @@ class B {
         &[],
     );
 }
+
+#[test]
+fn only_a_poly_call_keeps_its_result_around_a_raw_generic_call_like_ecj() {
+    check(
+        r#"import java.util.*; import java.util.function.*;
+class C { static class P<T> { P<T> self(P<T> p) { return p; } <U> P<T> gs(P<T> p, U u) { return p; } static <X> P<X> of(List<X> l) { return new P<>(); } <U> U gu(P<T> p, U u) { return u; } }
+ static List raw() { return new ArrayList(List.of("b")); } static P rp() { return new P(); } static <T> T id(T t) { return t; } static <U> P<String> g(P<String> p, U u) { return p; } static <U> P<U> gg(P<String> p, U u) { return null; } static <U> List<String> gl(List<String> p, U u) { return p; } static <U> void gv(P<String> p, U u) { } static <U> int gi(P<String> p, U u) { return 1; }
+ static List rawf;
+ void m(P<?> w, P<String> ps, boolean b, int n) {
+  P<Integer> a1 = g(id(rp()), 1);
+  P<Integer> a2 = g(rp(), 1);
+  P<Integer> a3 = id(g(id(rp()), 1));
+  P<Integer> a4 = ps.gs(id(rp()), 1);
+  P<Integer> a5 = gg(id(rp()), 1);
+  P<Integer> a6 = gg(rp(), 1);
+  List<Integer> a7 = gl(id(raw()), 1);
+  P<Integer> a9 = C.<Integer>g(id(rp()), 1);
+  P<String> b1 = w.self(P.of(id(raw())));
+  P<String> b2 = w.self(P.of(raw()));
+  P<String> b3 = w.self(id(P.of(id(raw()))));
+  P<String> b4 = w.gs(P.of(id(raw())), 1);
+  P<Integer> b5 = ps.self(P.of(id(raw())));
+  P<Integer> b6 = ps.self(P.of(raw()));
+  P<Integer> b7 = g(P.of(id(raw())), 1);
+  P<Integer> e6 = ps.self((id(rp())));
+ }
+}
+"#,
+        &[],
+    );
+}
