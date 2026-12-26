@@ -909,6 +909,38 @@ impl<'a, 'c> Attr<'a, 'c> {
         }
     }
 
+    pub(crate) fn branch_capture(&self, e: &Expr) -> Option<Type> {
+        let upper = self.captured_upper(e)?;
+        let captures = self.cx.mref_captures.borrow();
+        let key = (e.pos, crate::mref::CAPTURE_ARG, upper);
+        captures.get(&key).cloned()
+    }
+
+    fn captured_upper(&self, e: &Expr) -> Option<Type> {
+        let Type::Captured(_) = &e.ty else {
+            return None;
+        };
+        let mt = self.types().mt.filter(|_| !self.syms().ecj)?;
+        Some(mt.cvar_upper_bound(&e.ty)).filter(|t| !capture_identity(t))
+    }
+
+    pub(crate) fn branch_arg(&self, node: &ast::Expr, e: &Expr, arg: ArgType<'c>) -> ArgType<'c> {
+        let ArgType::Standalone(_) = &arg else {
+            return arg;
+        };
+        let Some(upper) = self.captured_upper(e) else {
+            return arg;
+        };
+        let mut outer = node.syntax().ancestors().skip(1).map(|n| n.kind());
+        match outer.find(|k| matches!(k, ARG_LIST | LAMBDA_EXPR)) {
+            Some(ARG_LIST) => {
+                let captured = self.mref_capture(e.pos, crate::mref::CAPTURE_ARG, &upper);
+                ArgType::Standalone(captured)
+            }
+            _ => arg,
+        }
+    }
+
     fn compressed_functional(&mut self, e: &MethodCheckError) -> bool {
         if !self.cx.sources.options.compact_diags && !self.syms().ecj {
             return false;

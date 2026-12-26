@@ -31,6 +31,7 @@ basic/assertion-flag-field-order
 basic/binding-in-loop-condition
 basic/boolean-condition-target
 basic/boxing
+basic/branch-captured-variable
 basic/break-out-of-scope-frame
 basic/break-out-of-switch-expression
 basic/bridge-inherited-annotations

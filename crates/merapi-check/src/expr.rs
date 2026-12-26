@@ -10938,13 +10938,17 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     pub(crate) fn with_cached_capture(&mut self, mut e: Expr, target: &Type) -> Expr {
-        if !self.cx.sources.options.ecj.active && crate::infer::capture_identity(&e.ty) {
+        let upper = self.branch_capture(&e);
+        if !self.cx.sources.options.ecj.active
+            && upper.is_none()
+            && crate::infer::capture_identity(&e.ty)
+        {
             return e;
         }
         if self.conversion_error(&e, target).is_none() {
             return e;
         }
-        let captured = self.arg_capture(&e);
+        let captured = upper.unwrap_or_else(|| self.arg_capture(&e));
         if captured != e.ty {
             let probe = Expr::new(ExprKind::Error, captured.clone(), e.pos);
             if self.conversion_error(&probe, target).is_none() {

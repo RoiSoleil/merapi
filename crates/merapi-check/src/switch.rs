@@ -446,6 +446,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let (v, arg, poly) = self.arg_of(e);
                 let error = self.ecj_arg_error(e, &v, &arg, poly.is_some());
                 let source = self.javac_unwrapped(e);
+                let arg = self.branch_arg(e, &v, arg);
                 if let Some(args) = self.yields.last_mut().and_then(|cx| cx.args.as_mut()) {
                     args.push((
                         u32::from(pref(source.syntax())),

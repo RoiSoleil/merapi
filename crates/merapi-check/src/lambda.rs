@@ -2045,6 +2045,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let (ee, b, pb) = fork.in_bindings(&cb.when_false, |s| s.arg_of(&e));
                 let ecj_error = fork.ecj_arg_error(&t, &te, &a, pa.is_some())
                     || fork.ecj_arg_error(&e, &ee, &b, pb.is_some());
+                let (a, b) = (self.branch_arg(&t, &te, a), self.branch_arg(&e, &ee, b));
                 (a, b, ecj_error, [&te, &ee].map(int_constant))
             }
             _ => {
@@ -2052,6 +2053,7 @@ impl<'a, 'c> Attr<'a, 'c> {
                 let (ee, b, pb) = self.arg_of(&e);
                 let ecj_error = self.ecj_arg_error(&t, &te, &a, pa.is_some())
                     || self.ecj_arg_error(&e, &ee, &b, pb.is_some());
+                let (a, b) = (self.branch_arg(&t, &te, a), self.branch_arg(&e, &ee, b));
                 (a, b, ecj_error, [&te, &ee].map(int_constant))
             }
         };
