@@ -173,9 +173,11 @@ impl Printer<'_> {
                 leading.extend(node.annotations());
                 plain()
             }
-            (Type::Primitive(_), _) => plain(),
             _ => return plain(),
         };
+        if self.types.syms.javac >= 27 && !matches!(ty, Type::TypeVar(_)) {
+            return base;
+        }
         let mut out: String = leading.iter().filter_map(|a| self.annotation(a)).collect();
         out.push_str(&base);
         out
