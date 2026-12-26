@@ -47,6 +47,7 @@ basic/captured-variables-with-one-name
 basic/cast-array-creation
 basic/cast-lambda-wildcard-target
 basic/cast-primitive-to-reference
+basic/cast-super-wildcard-between-interfaces
 basic/chars
 basic/class-annotation-scope
 basic/class-rules
@@ -103,6 +104,7 @@ basic/early-construction-classes
 basic/early-construction-nested
 basic/early-construction-type-vars
 basic/early-local-ctor-receiver
+basic/enclosing-method-in-field-switch
 basic/enum-basic
 basic/enum-features
 basic/enum-switch
@@ -378,6 +380,7 @@ basic/receiver-typevar-site
 basic/record-accessor-override
 basic/record-basic
 basic/record-compact-abrupt
+basic/record-compact-type-annotations
 basic/record-component-qualified-annotation
 basic/record-constructor-order
 basic/record-equals-overload
@@ -887,6 +890,7 @@ errors/enclosing-instance-void
 errors/entered-errors-order
 errors/enum-and-record-constructor-errors
 errors/enum-constant-body-position
+errors/enum-constant-missing-interface-method
 errors/enum-constant-type-arguments
 errors/enum-label-qualified
 errors/enum-label-qualified-release17

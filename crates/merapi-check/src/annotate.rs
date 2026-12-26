@@ -60,6 +60,8 @@ const WARNING_TOKENS: [&str; 29] = [
 pub type TypeAnno = (Compound, Vec<(u8, u8)>, u8, u8);
 pub type PathAnno = (Compound, Vec<(u8, u8)>, u32);
 
+const COMPACT_PARAMETER_TYPES_AS_FIELDS_UNTIL: u32 = 26;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TypeTarget {
     ClassTypeParameter(u8),
@@ -3876,7 +3878,18 @@ fn record_annotations(cx: &ClassCx<'_>, attr: &mut Attr<'_, '_>, out: &mut Class
         canonical_params.push(param);
     }
     canonical_types.extend(canonical_elements.into_iter().flatten());
-    canonical_types.extend(canonical_rest.into_iter().flatten());
+    let as_field = !cx.syms.ecj
+        && cx.sources.options.javac <= COMPACT_PARAMETER_TYPES_AS_FIELDS_UNTIL
+        && canonical.is_some_and(|mi| {
+            let kind = crate::records::canonical_kind(cx, mi);
+            kind == Some(crate::enter::CanonicalKind::Compact)
+        });
+    canonical_types.extend(canonical_rest.into_iter().flatten().map(|mut t| {
+        if as_field {
+            t.target = TypeTarget::Field;
+        }
+        t
+    }));
     let Some(mi) = canonical else {
         return;
     };
