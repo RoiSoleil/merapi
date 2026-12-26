@@ -2811,6 +2811,44 @@ impl<'a, 'c> Attr<'a, 'c> {
     }
 
     #[inline]
+    pub(crate) fn incomplete(&self, t: &Type) -> bool {
+        matches!(t, Type::Class(c) if !crate::enter::hierarchy_complete(self.model(), c.class))
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn conversion_misses(
+        &mut self,
+        from: &Type,
+        to: &Type,
+        pos: TextSize,
+        node: &SyntaxNode,
+    ) -> bool {
+        self.ecj_walk_cast(from, to, node);
+        let walked = self.walks_missing(from, to).or_else(|| {
+            self.walks_missing(to, from)
+                .filter(|_| !self.types().is_subtype(from, to))
+        });
+        let Some(class) = walked else {
+            return false;
+        };
+        let at = self.span_at(pos, node);
+        self.push_missing(class, at, self.diags.len());
+        true
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn operand_misses(&mut self, operands: &[&Type], pos: TextSize) -> bool {
+        let mut walked = operands.iter();
+        let Some(class) = walked.find_map(|t| self.walks_missing(t, &Type::Null)) else {
+            return false;
+        };
+        let at = Span::new(self.cx.file, TextRange::empty(pos));
+        self.push_missing(class, at, self.diags.len());
+        true
+    }
+
     pub(crate) fn walks_missing(&self, from: &Type, to: &Type) -> Option<ClassId> {
         let Type::Class(from) = from else {
             return None;
@@ -2854,6 +2892,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         self.diags.push(d);
     }
 
+    #[inline(never)]
     pub(crate) fn missing_argument(
         &self,
         cands: &[crate::resolve::Cand],
@@ -2961,11 +3000,7 @@ impl<'a, 'c> Attr<'a, 'c> {
 
     #[inline]
     pub fn assign_convert(&mut self, e: Expr, target: &Type, node: &SyntaxNode) -> Expr {
-        let complete = match &e.ty {
-            Type::Class(c) => crate::enter::hierarchy_complete(self.model(), c.class),
-            _ => true,
-        };
-        if complete && self.last_missing.is_none() {
+        if self.last_missing.is_none() && !self.incomplete(&e.ty) {
             return self.assign_convert_inner(e, target, node);
         }
         self.assign_convert_incomplete(e, target, node)

@@ -9115,14 +9115,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         } else {
             (&v.ty, &target)
         };
-        self.ecj_walk_cast(&v.ty, &target, node);
-        let walked = self.walks_missing(&v.ty, &target).or_else(|| {
-            self.walks_missing(&target, &v.ty)
-                .filter(|_| !self.types().is_subtype(&v.ty, &target))
-        });
-        if let Some(class) = walked {
-            let at = self.span_at(pos, node);
-            self.push_missing(class, at, self.diags.len());
+        if (self.incomplete(&v.ty) || self.incomplete(&target))
+            && self.conversion_misses(&v.ty, &target, pos, node)
+        {
             return Expr::error(pos);
         }
         let ok = match (cast_s, cast_t) {
@@ -10249,14 +10244,11 @@ impl<'a, 'c> Attr<'a, 'c> {
                         self.coerce(rhs, &ty),
                     )
                 } else if lhs.ty.is_reference() && rhs.ty.is_reference() {
-                    self.ecj_walk_cast(&lhs.ty, &rhs.ty, node);
-                    let walked = self
-                        .walks_missing(&lhs.ty, &rhs.ty)
-                        .or_else(|| self.walks_missing(&rhs.ty, &lhs.ty))
-                        .filter(|_| !matches!(lhs.ty, Type::Null) && !matches!(rhs.ty, Type::Null));
-                    if let Some(class) = walked {
-                        let at = self.span_at(pos, node);
-                        self.push_missing(class, at, self.diags.len());
+                    if (self.incomplete(&lhs.ty) || self.incomplete(&rhs.ty))
+                        && !matches!(lhs.ty, Type::Null)
+                        && !matches!(rhs.ty, Type::Null)
+                        && self.conversion_misses(&lhs.ty, &rhs.ty, pos, node)
+                    {
                         return Expr::error(pos);
                     }
                     if !self.types().is_castable(&lhs.ty, &rhs.ty)
@@ -10529,9 +10521,7 @@ impl<'a, 'c> Attr<'a, 'c> {
             }
             return Some(Expr::error(pos));
         }
-        if let Some(class) = self.walks_missing(&then.ty, &Type::Null) {
-            let at = Span::new(self.cx.file, TextRange::empty(pos));
-            self.push_missing(class, at, self.diags.len());
+        if self.incomplete(&then.ty) && self.operand_misses(&[&then.ty], pos) {
             return Some(Expr::error(pos));
         }
         let constant = match (
@@ -10777,12 +10767,9 @@ impl<'a, 'c> Attr<'a, 'c> {
         if then.is_error() || otherwise.is_error() || cond.is_error() && self.syms().ecj {
             return Expr::error(pos);
         }
-        let walked = self
-            .walks_missing(&then.ty, &Type::Null)
-            .or_else(|| self.walks_missing(&otherwise.ty, &Type::Null));
-        if let Some(class) = walked {
-            let at = Span::new(self.cx.file, TextRange::empty(pos));
-            self.push_missing(class, at, self.diags.len());
+        if (self.incomplete(&then.ty) || self.incomplete(&otherwise.ty))
+            && self.operand_misses(&[&then.ty, &otherwise.ty], pos)
+        {
             return Expr::error(pos);
         }
         let ty = self.conditional_type(&then, &otherwise);
