@@ -144,6 +144,31 @@ impl Types<'_> {
         }
     }
 
+    fn with_enclosing(
+        &self,
+        c: &merapi_model::ClassType,
+        info: &merapi_model::ClassInfo,
+        outer: &Type,
+    ) -> (Vec<TypeVarId>, Vec<Type>) {
+        let mut from = Vec::new();
+        let mut to = Vec::new();
+        if !c.args.is_empty() {
+            from.extend_from_slice(&info.type_params);
+            to.extend_from_slice(&c.args);
+        }
+        let mut outer = Some(outer);
+        while let Some(Type::Class(o)) = outer {
+            if let Ok(info) = self.model.complete(o.class)
+                && info.type_params.len() == o.args.len()
+            {
+                from.extend_from_slice(&info.type_params);
+                to.extend_from_slice(&o.args);
+            }
+            outer = o.outer.as_ref();
+        }
+        (from, to)
+    }
+
     fn as_super_depth(&self, t: &Type, class: ClassId, depth: u32) -> Option<Type> {
         if depth > 64 {
             return None;
@@ -155,22 +180,13 @@ impl Types<'_> {
                 }
                 let info = self.model.complete(c.class).ok()?;
                 let raw = c.args.is_empty() && !info.type_params.is_empty();
-                let mut from = Vec::new();
-                let mut to = Vec::new();
-                if !c.args.is_empty() {
-                    from.extend_from_slice(&info.type_params);
-                    to.extend_from_slice(&c.args);
-                }
-                let mut outer = c.outer.as_ref().filter(|_| !raw);
-                while let Some(Type::Class(o)) = outer {
-                    if let Ok(info) = self.model.complete(o.class)
-                        && info.type_params.len() == o.args.len()
-                    {
-                        from.extend_from_slice(&info.type_params);
-                        to.extend_from_slice(&o.args);
-                    }
-                    outer = o.outer.as_ref();
-                }
+                let enclosing = c.outer.as_ref().filter(|_| !raw);
+                let enclosing = enclosing.map(|outer| self.with_enclosing(c, info, outer));
+                let (from, to) = match &enclosing {
+                    Some((from, to)) => (from.as_slice(), to.as_slice()),
+                    None if c.args.is_empty() => Default::default(),
+                    None => (&*info.type_params, &*c.args),
+                };
                 let supers = info.superclass.iter().chain(info.interfaces.iter());
                 for st in supers {
                     let st = if raw {
@@ -178,7 +194,7 @@ impl Types<'_> {
                     } else if from.is_empty() {
                         st.clone()
                     } else {
-                        self.subst_inner(st, &from, &to)
+                        self.subst_inner(st, from, to)
                     };
                     if let Some(found) = self.as_super_depth(&st, class, depth + 1) {
                         return Some(found);
