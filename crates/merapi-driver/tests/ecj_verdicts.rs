@@ -12530,3 +12530,27 @@ fn yield_before_a_parenthesis_with_a_body_is_a_statement_like_ecj() {
         &[],
     );
 }
+
+#[test]
+fn a_method_erases_its_result_around_a_raw_generic_call_like_ecj() {
+    check(
+        r#"import java.util.*;
+class C { static class P<T> { P<T> self(P<T> p) { return this; } String str(P<T> p) { return null; } List<T> l(List<T> x) { return null; } }
+ static List raw() { return null; } static <T> T id(T t) { return t; } static <T> T max(Collection<? extends T> c) { return null; } static P rp() { return null; } static List<String> k(List<String> x) { return null; }
+ void m(P<?> w, P<String> s, P<Integer> i) {
+  List<String> a = w.l(id(raw())) ;
+  P<String> b = w.self(id(rp()));
+  P<Integer> c = s.self(id(rp()));
+  String d = id(s.str(id(rp())));
+  List<Integer> e = k(id(raw()));
+  List<Integer> f = id(k(id(raw())));
+  String g = max(id(raw()));
+  String h = max(raw());
+  String j = max(k(id(raw())));
+  List<Integer> q = k(raw());
+ }
+}
+"#,
+        &[(12, "Type mismatch"), (13, "Type mismatch")],
+    );
+}

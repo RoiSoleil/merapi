@@ -3265,7 +3265,8 @@ impl Types<'_> {
             inferred_ret.clone()
         };
         let ret = self.cached_capture(Some(&partial.captured_ret), &ret);
-        let kept = warn.keeps_bounds && !warn.unchecked;
+        let generic = outer.iter().any(|ic| !ic.inference_vars().is_empty());
+        let kept = generic && warn.keeps_bounds && !warn.unchecked;
         self.check_type(&ret, formal, strict, warn, outer)?;
         if kept && warn.unchecked {
             warn.leave_unchecked();
