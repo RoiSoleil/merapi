@@ -1557,7 +1557,12 @@ fn attempt(
             }
             return reporter.finish();
         }
-        if only_processed {
+        if only_processed
+            && options
+                .ecj
+                .as_ref()
+                .is_none_or(|c| c.class_names.is_empty())
+        {
             return reporter.finish();
         }
         if !host
@@ -1751,6 +1756,9 @@ fn attempt(
         {
             let _ = writeln!(reporter.out.stderr, "{}", crate::ecj::bind(key, &[name]));
             return ExitCode::Error;
+        }
+        if only_processed {
+            return reporter.finish();
         }
         model.set_source_path(
             options.source_path.clone(),

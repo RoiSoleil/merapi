@@ -172,6 +172,10 @@ fn ecj_rejects_the_values_of_options() {
             "File A.java is specified more than once",
         ),
         (&["A.java", "./A.java"], "The type A is already defined"),
+        (
+            &["-proc:only", "-classNames", "p.Missing", "A.java"],
+            "invalid class name: p.Missing",
+        ),
     ];
     for (args, expected) in cases {
         let Some((code, text)) = run("ecj", args) else {
@@ -186,6 +190,7 @@ fn ecj_rejects_the_values_of_options() {
 fn ecj_succeeds_without_compiling() {
     let cases: &[&[&str]] = &[
         &["-proc:only", "Bad.java"],
+        &["-proc:only", "-classNames", "java.lang.String", "Bad.java"],
         &["-noExit", "Bad.java"],
         &["-s", "file", "-proc:none", "A.java"],
         &["-classNames", "p.Missing", "-proc:none", "A.java"],
