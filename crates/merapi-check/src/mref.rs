@@ -3032,11 +3032,15 @@ impl<'a, 'c> Attr<'a, 'c> {
             return Expr::error(pos);
         }
         let mut res_ty = self.mref_result_type(&lookup, &inst);
+        let raw_site = self.warn_raw_mref(&lookup, node, at);
         if unchecked {
             if !(lookup.kind == Kind::Ctor && !lookup.diamond) {
                 res_ty = self.types().erasure(&res_ty);
             }
             self.warn_unchecked_mref(&lookup, at);
+        }
+        if !raw_site {
+            self.warn_varargs_mref(&lookup, &inst, at);
         }
         if !void {
             let mt = self.types().mt.expect("merapi-types");
@@ -3154,6 +3158,83 @@ impl<'a, 'c> Attr<'a, 'c> {
             self.identity_type_args(lookup.method, m.type_arguments(), targs.as_deref());
         }
         self.build_mref(q, lookup, inst, &info, pos, mref_annos)
+    }
+
+    fn warn_raw_mref(
+        &mut self,
+        lookup: &Lookup,
+        node: &merapi_syntax::SyntaxNode,
+        at: merapi_span::Span,
+    ) -> bool {
+        let (Some(m), Some(mt)) = (lookup.method, self.types().mt) else {
+            return false;
+        };
+        if self.syms().ecj || lookup.diamond || lookup.kind == Kind::Static {
+            return false;
+        }
+        if lookup.kind == Kind::Unbound
+            && mt.is_raw(&lookup.site)
+            && let Some(qualifier) = node.first_child()
+        {
+            self.check_raw_type(&lookup.site, &qualifier);
+        }
+        let Some(raw) = mt.as_outer_super(&lookup.site, m.class) else {
+            return false;
+        };
+        if !mt.is_raw(&raw) {
+            return false;
+        }
+        let info = self.model().method(m).expect("method info");
+        if info.params.iter().any(|p| mt.erasure(p) != *p) {
+            let declared = MethodType::new(info.params.to_vec(), info.ret.clone(), Vec::new());
+            let cand = self.mref_cand(m, &declared);
+            self.warn_unchecked_call(&cand, &raw, at);
+        }
+        true
+    }
+
+    fn warn_varargs_mref(&mut self, lookup: &Lookup, inst: &MethodType, at: merapi_span::Span) {
+        let info = lookup.method.and_then(|m| self.model().method(m));
+        if self.syms().ecj
+            || lookup.phase != Phase::Varargs
+            || info.is_none_or(|i| i.flags.contains(Flags::SAFE_VARARGS))
+        {
+            return;
+        }
+        if let Some(last) = inst.params.last()
+            && !self.types().is_reifiable(last)
+        {
+            let shown = self.display(last);
+            let key = messages::UNCHECKED_GENERIC_ARRAY_CREATION;
+            self.warn("unchecked", key, at, &[shown]);
+        }
+    }
+
+    fn mref_cand(&self, method: MethodId, inst: &MethodType) -> Cand {
+        let minfo = self.model().method(method).expect("method info");
+        Cand {
+            owner: method.class,
+            name: minfo.name,
+            params: inst.params.iter().cloned().collect(),
+            unerased_params: None,
+            varargs: minfo.flags.contains(Flags::VARARGS),
+            flags: minfo.flags,
+            ret: inst.ret.clone(),
+            descriptor: minfo.descriptor,
+            thrown: inst.throws.clone(),
+            infer: false,
+            raw_site: None,
+            erased_params_changed: false,
+            bad_type_args: None,
+            bad_bound: None,
+            unchecked_targs: false,
+            unchecked_infer: false,
+            method: Some(method),
+            via: None,
+            inaccessible: false,
+            unmerged: false,
+            may_be_bad: std::cell::Cell::new(None),
+        }
     }
 
     fn warn_unchecked_mref(&mut self, lookup: &Lookup, at: merapi_span::Span) {
@@ -4170,29 +4251,7 @@ impl<'a, 'c> Attr<'a, 'c> {
         let model = self.model();
         let method = lookup.method.expect("method");
         let minfo = model.method(method).expect("method info");
-        let cand = Cand {
-            owner: method.class,
-            name: minfo.name,
-            params: inst.params.iter().cloned().collect(),
-            unerased_params: None,
-            varargs: minfo.flags.contains(Flags::VARARGS),
-            flags: minfo.flags,
-            ret: inst.ret.clone(),
-            descriptor: minfo.descriptor,
-            thrown: inst.throws.clone(),
-            infer: false,
-            raw_site: None,
-            erased_params_changed: false,
-            bad_type_args: None,
-            bad_bound: None,
-            unchecked_targs: false,
-            unchecked_infer: false,
-            method: Some(method),
-            via: None,
-            inaccessible: false,
-            unmerged: false,
-            may_be_bad: std::cell::Cell::new(None),
-        };
+        let cand = self.mref_cand(method, inst);
         let phase = match lookup.phase {
             Phase::Basic => 1,
             Phase::Box => 2,

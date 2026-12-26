@@ -1596,6 +1596,7 @@ lints/unchecked-override-anonymous
 lints/unchecked-override-suppressed
 lints/unchecked-override-where
 lints/unchecked-raw-enclosing-inner
+lints/unchecked-varargs-references
 lints/user-safevarargs-annotation
 lints/value-based-patched-sources
 lints/varargs
